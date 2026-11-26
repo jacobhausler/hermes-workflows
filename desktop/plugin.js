@@ -2070,7 +2070,7 @@ NODE_TONE.cancelled = NODE_TONE.skipped
 // tests/ship20-style-identity.mjs. The consolidated sheet in the
 // stylesheet-identity block emits this table exactly once; nothing else may
 // register a --dur-* or --ease-* custom property.
-export const MOTION_TOKENS = {
+export const MOTION_TOKENS=Object.freeze({
   '--dur-pulse-fresh': '2000ms',
   '--dur-pulse-quiet': '4000ms',
   '--dur-flow': '1200ms',
@@ -2086,7 +2086,9 @@ export const MOTION_TOKENS = {
   '--ease-settle': 'cubic-bezier(.16,1,.3,1)',
   '--ease-step': 'steps(1,end)',
   '--ease-expand': 'linear'
-}
+})
+// the motion-allocator region registers the SAME frozen object as data — one
+// source of truth serves the emission digest and admission timing alike.
 // @scope motion-tokens end
 
 // @scope stylesheet-identity begin (bd_2026-11-13-s20-motion-style)
@@ -3287,25 +3289,9 @@ export const MOTION_CAP = 12
 // Priority classes, highest first: transitions, attention, running glyphs,
 // edges. A lower index is higher priority.
 export const MOTION_CLASSES = ['transition', 'attention', 'glyph', 'edge']
-// Exactly the fifteen DESIGN dur/ease tokens — registered as data; nothing
-// else may enter the vocabulary.
-export const MOTION_TOKENS=Object.freeze({
-  '--dur-pulse-fresh': '2000ms',
-  '--dur-pulse-quiet': '4000ms',
-  '--dur-flow': '1200ms',
-  '--dur-attention': '4000ms',
-  '--dur-failed': '320ms',
-  '--dur-done': '240ms',
-  '--dur-insert': '240ms',
-  '--dur-collapse': '240ms',
-  '--dur-expand': '0ms',
-  '--dur-progress': '0ms',
-  '--ease-breathe': 'cubic-bezier(.4,0,.6,1)',
-  '--ease-flow': 'linear',
-  '--ease-settle': 'cubic-bezier(.16,1,.3,1)',
-  '--ease-step': 'steps(1,end)',
-  '--ease-expand': 'linear'
-})
+// The registered dur/ease vocabulary is the single frozen MOTION_TOKENS table
+// in the @scope motion-tokens region above — one source of truth for the
+// emitted sheet and for this allocator; nothing else may enter the vocabulary.
 
 const tokenMs = name => {
   const raw = MOTION_TOKENS[name]
