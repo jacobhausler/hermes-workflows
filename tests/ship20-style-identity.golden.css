@@ -1,0 +1,27 @@
+:root {
+  --dur-pulse-fresh: 2000ms;
+  --dur-pulse-quiet: 4000ms;
+  --dur-flow: 1200ms;
+  --dur-attention: 4000ms;
+  --dur-failed: 320ms;
+  --dur-done: 240ms;
+  --dur-insert: 240ms;
+  --dur-collapse: 240ms;
+  --dur-expand: 0ms;
+  --dur-progress: 0ms;
+  --ease-breathe: cubic-bezier(.4,0,.6,1);
+  --ease-flow: linear;
+  --ease-settle: cubic-bezier(.16,1,.3,1);
+  --ease-step: steps(1,end);
+  --ease-expand: linear;
+}
+@media (prefers-reduced-motion: no-preference) {
+@keyframes wf-gate-nag {
+  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }
+  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) 30%, transparent); }
+}
+@keyframes wf-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+}
