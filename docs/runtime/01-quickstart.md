@@ -35,13 +35,13 @@ it with `workflow {action:"run", graph:{...}}`:
   "name": "first-run",
   "nodes": [
     {"id": "draft", "type": "agent",
-     "goal": "Draft one haiku about gates. Return one fenced JSON object with a haiku field."},
+     "goal": "Draft one poem about gates. Return one fenced JSON object with a poem field."},
     {"id": "approve", "type": "gate", "after": ["draft"],
-     "question": "Publish the haiku? Answer 'ship' to publish, 'hold' to stop.",
+     "question": "Publish the poem? Answer 'ship' to publish, 'hold' to stop.",
      "options": ["ship", "hold"]},
     {"id": "publish", "type": "agent", "after": ["approve"],
      "when": "out.approve.answer == 'ship'",
-     "goal": "Publish the approved haiku. Return one fenced JSON object with published true."}
+     "goal": "Publish the approved poem. Return one fenced JSON object with published true."}
   ]
 }
 ```

@@ -26,7 +26,7 @@
 // tests/test_fanout_expand.mjs) — no React, no DOM, no app launch.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -122,9 +122,8 @@ const council = childStatuses => ({
 //    page-mount law still yields the council's ten identities from it.
 {
   const fxPath = process.env.SHIP20_COUNCIL_FIXTURE
-    || '/Users/jacobhausler/research/hermes-workflows-rust-ax/2026-11-13/ui2/synthesis/fixtures-real/20261122-121032-wave6-council.json'
   const SHA = '8ad015ceb58e0dd8e61d017a279e654c5c33bd70ffcbfcbf159b4e7ae5139922'
-  if (existsSync(fxPath)) {
+  if (fxPath) {
     const buf = readFileSync(fxPath)
     const got = createHash('sha256').update(buf).digest('hex')
     check('historical fixture unchanged: shelf council sha256 matches the ratified pin', got === SHA, got)
@@ -139,7 +138,7 @@ const council = childStatuses => ({
       fanItems(detail.graph.nodes.find(n => n.id === 'critics'), detail.nodes.critics, detail.events)
         .every(r => r.recorded && r.status === 'done'))
   } else {
-    console.log(`SKIP historical fixture absent (${fxPath}) — sha pin ${SHA} applies wherever it is read-only mounted`)
+    console.log(`SKIP historical fixture: SHIP20_COUNCIL_FIXTURE not set (sha256 ${SHA})`)
   }
 }
 
