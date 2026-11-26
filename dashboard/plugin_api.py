@@ -418,8 +418,11 @@ if router is not None:
         # _list_runs clamps negatives — no new 422 class, no import growth.
         # Default call answers exactly the pre-est-ey31s payload (newest 100
         # + summary).
-        return _list_runs(offset, limit, _record=_runs_snapshot())
+        rec = _runs_snapshot()
+        return _list_runs(offset, limit, _record=rec)
 
+
+if router is not None:
     @router.get("/settings")
     def get_settings():
         """est-z717: the desktop's tray-gate bootstrap read. Answers ONLY the
