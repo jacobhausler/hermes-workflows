@@ -1,0 +1,43 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Ship20 carrier CI qualification — R100 discovery names, one-case shards, honest manual boundary",
+    "quality_profile": "showcase",
+    "output": "ship20-carrier-ci.html",
+    "subtitle": "Problem: carrier b74c331c claimed 'the three owned tests under real discovery names' but graph/tray matched neither stock glob — those greens were manual-only and the mermaid body failed the PNG gate. Story: git mv renames keep blobs byte-identical (R100), the stock runner now discovers both proofs, one-case shards exit 0, and a committed archify PNG plus prose header clears compliance."
+  },
+  "lanes": [
+    { "id": "broken", "label": "Carrier b74c331c — claimed discovered, actually invisible to the suite", "variant": "exception" },
+    { "id": "fixed", "label": "Registration head — stock discovery, shards green, gate exit 0" },
+    { "id": "manual", "label": "Claims that stay manual (NOT suite-discovered)" }
+  ],
+  "mainPath": ["r100", "discover", "shardG", "shardT", "gate"],
+  "nodes": [
+    { "id": "bgraph", "lane": "broken", "col": 0, "type": "backend", "label": "tests/ship20-graph.mjs", "sublabel": "matches no test_* glob", "width": 180 },
+    { "id": "btray", "lane": "broken", "col": 1, "type": "backend", "label": "tests/ship20-tray-order.mjs", "sublabel": "matches no test_* glob", "width": 200 },
+    { "id": "bclaim", "lane": "broken", "col": 2, "type": "security", "label": "draft Verification claim", "sublabel": "false at manifest 479; mermaid fails C1", "width": 190 },
+    { "id": "r100", "lane": "fixed", "col": 1, "type": "backend", "label": "git mv (R100)", "sublabel": "blobs 0a50ad01 / 8d51e0e1 unchanged", "width": 180 },
+    { "id": "discover", "lane": "fixed", "col": 2, "type": "database", "label": "suite.py discovery", "sublabel": "manifest 481: exactly +2 names", "width": 180 },
+    { "id": "shardG", "lane": "fixed", "col": 3, "type": "security", "label": "one-case shard graph", "sublabel": "--shard P/481 · exit 0 · total 1", "width": 170 },
+    { "id": "shardT", "lane": "fixed", "col": 4, "type": "security", "label": "one-case shard tray", "sublabel": "--shard Q/481 · exit 0 · total 1", "width": 170 },
+    { "id": "gate", "lane": "fixed", "col": 5, "type": "external", "label": "pr-compliance", "sublabel": "PNG in diff + prose header: exit 0", "width": 190 },
+    { "id": "msmoke", "lane": "manual", "col": 2, "type": "backend", "label": "registration smoke", "sublabel": "dock metadata, not native callback", "width": 190 },
+    { "id": "mdoc", "lane": "manual", "col": 3, "type": "backend", "label": "doc-vs-behavior harness", "sublabel": "doc_lane_claim 9/9 manual run", "width": 180 },
+    { "id": "mfals", "lane": "manual", "col": 4, "type": "backend", "label": "lane-control falsifier", "sublabel": "payload identical, exit 1 by design", "width": 190 },
+    { "id": "mshim", "lane": "manual", "col": 5, "type": "security", "label": "fanout_ui 3.14 shim", "sublabel": "PATH-qualified, not hosted Node/Python", "width": 190 }
+  ],
+  "edges": [
+    { "id": "e1", "from": "bgraph", "to": "r100", "label": "rename", "role": "main" },
+    { "id": "e2", "from": "btray", "to": "r100", "label": "rename", "role": "main" },
+    { "id": "e4", "from": "r100", "to": "discover", "label": "stock names", "role": "main" },
+    { "id": "e5", "from": "discover", "to": "shardG", "role": "main" },
+    { "id": "e6", "from": "shardG", "to": "shardT", "role": "main" },
+    { "id": "e7", "from": "shardT", "to": "gate", "label": "raw exits", "role": "main" }
+  ],
+  "cards": [
+    { "dot": "rose", "title": "broken at carrier", "items": ["owned proofs matched no discovery glob", "CI never invoked them", "claim credited manual greens as suite greens"] },
+    { "dot": "emerald", "title": "discovered at new head", "items": ["test_ship20_graph.mjs (R100)", "test_ship20_tray_order.mjs (R100)", "test_census_full_fetch_yjp.mjs (was already registered)"] },
+    { "dot": "cyan", "title": "manual-only, labeled", "items": ["registration smoke metadata", "doc harness + falsifier", "python-shim qualification"] }
+  ]
+}
