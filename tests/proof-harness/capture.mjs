@@ -591,6 +591,19 @@ export function recordStyleProbe(style) {
     ` s.getAttribute('data-plugin') === p && s.getAttribute('href') === h); })()`;
 }
 
+// The FULL record-page proof as ONE expression, evaluated against ONE DOM
+// snapshot: the emitted sheet (identity from the STAGED plugin bytes) AND an
+// element stamped [data-graph-run] with the exact seeded run id — the id
+// plugin.js GraphView stamps from the read model's answer for runQuery(id),
+// never from a click label. Sheet presence alone is only a stylesheet-presence
+// predicate: a WRONG run wearing the right sheet passes it. The join is what
+// makes "record page for <seeded row>" a true statement before the shot.
+export function recordPageProbe(style, runId) {
+  return `(() => { const sheet = ${recordStyleProbe(style)}; const id = ${JSON.stringify(runId)};` +
+    ` return sheet && Array.from(document.querySelectorAll('[data-graph-run]'))` +
+    `.some(e => e.getAttribute('data-graph-run') === id); })()`;
+}
+
 async function portFree(port) {
   const net = await import('node:net');
   return new Promise(res => {
@@ -1792,20 +1805,30 @@ async function main() {
         shots.push({ surface: 'pane_workflows', state: `counted row ${deepest} rendered past the first 100`,
                      ...(await shoot(cdp, A.outDir, '04-coverage-deepest-row.png', rowPt.rect)) });
         await trustedClick(cdp, deepest);
-        // Bind the lookup to the ACTUAL emission: the expected element props
-        // are read off the staged plugin bytes (preflight proved these bytes
-        // are the candidate's), so the wait tracks the digest href itself —
-        // never the retired hand-bumped `.3.css`, never a re-typed literal.
-        const recordStyle = recordStyleProbe(
-          await emittedRecordStyle(fs.readFileSync(pluginSrc, 'utf8')));
+        // Bind the lookup to the STAGED plugin bytes — identity.plugin.staged,
+        // the copy preflight re-hashed against the candidate before boot and
+        // boot re-hashed after load: exactly the bytes the app mounts. A fresh
+        // read of the INPUT path here could have drifted after staging and
+        // would defeat the correct staged digest. The expected props come off
+        // the emission itself — never the retired hand-bumped `.3.css`, never
+        // a re-typed literal.
+        const expectedStyle = await emittedRecordStyle(
+          fs.readFileSync(identity.plugin.staged, 'utf8'));
+        // Before the shot the OPEN record must be the seeded row itself:
+        // sheet identity and the exact seeded run id (GraphView's
+        // data-graph-run stamp — the id the read model served for
+        // runQuery(id)) must hold in ONE evaluated DOM snapshot. A wrong run
+        // wearing the right stylesheet can never satisfy the join, so the
+        // shot claim stays truthful by construction.
+        const recordPage = recordPageProbe(expectedStyle, seeded.ids[0]);
         let recordUp = false;
         const recT0 = Date.now();
         while (!recordUp && Date.now() - recT0 < 20_000) {
-          recordUp = await cdp.evl(recordStyle);
+          recordUp = await cdp.evl(recordPage);
           if (!recordUp) await sleep(400);
         }
-        if (!recordUp) die(EX.api, 'the deepest counted row never opened its record page (hoisted record style absent)');
-        shots.push({ surface: 'pane_workflows', state: `record page for ${deepest} opened by runQuery(id)`,
+        if (!recordUp) die(EX.api, `the deepest counted row never opened the seeded record page — no DOM carried the hoisted style ${JSON.stringify(expectedStyle)} AND [data-graph-run="${seeded.ids[0]}"] (shot refused)`);
+        shots.push({ surface: 'pane_workflows', state: `record page for ${deepest} opened by runQuery(id): seeded id ${seeded.ids[0]} proven on the emitted sheet ${expectedStyle.href}`,
                      ...(await shoot(cdp, A.outDir, '05-coverage-record-page.png')) });
 
         // 06 ERROR with cached data: fail every /runs poll — the fixture rows
