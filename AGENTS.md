@@ -158,13 +158,17 @@ Rules that bite:
 { "id": "hold", "type": "gate", "after": ["judge"], "when": "out.judge.verdict != 'ship'", "on_skip": "prune" }
 ```
 
-A human gate holds until `release`; the desktop view shows the question and hands
-the answer back to the owning session. Gate decisions ride wave
-boundaries: non-blocking commit pre-wave, park/hold post; a deferred gate
-journals gate.deferred/blocked_by (grammar.md). `hold_timeout` + `default_option` makes a
-decorative gate release itself (`gate.auto_released`); `hold_timeout` alone logs
-`gate.expired` once and keeps holding, bounded by the park-watchdog floor
-(default 6 h, `gate.watchdog_settled`). Fan-out `quorum` (optional) races: once N
+<!-- @gate-operations -->
+A human gate holds until `release`; `next` names the first ready gate and its
+options. An answer is durable and one-shot; an answer never lands on a stopped
+run. `hold_timeout` + `default_option` auto-releases (`gate.auto_released`);
+`hold_timeout` alone logs `gate.expired` once, keeps holding, and rides the
+park-watchdog floor (`gate.watchdog_settled`). Wave boundaries:
+gate.deferred/blocked_by. Moves:
+[operator runbook](references/operations.md#operator-runbook-gates-failure-recovery).
+<!-- @end gate-operations -->
+
+Fan-out `quorum` (optional) races: once N
 succeed, the rest are cancelled; without it the fan-out waits for every item;
 `goal` is optional when items carry their own. Machine gates: `wait:{"wait_s":N}` or
 `wait:{"until_argv":[…],"every_s":60,"timeout_s":3600}`. Template guarantees: [references/example-tour.md](references/example-tour.md). Tested examples:

@@ -30,6 +30,165 @@ Owner-session wake visibility has a deliberate boundary (#8 crash-visibility leg
 
 Mixed-version door/runner skew (#152): the door that answers a gate respawns the runner from ITS OWN bundled `wf.py`, so a release from an older install can consume a gate answer into an admission death the old runner inflicts on a newer committed graph (`crashed: graph invalid`) — the answer is then unrecoverable (`gate already answered`) and the lap must be re-walked. Two fail-closed laws keep the answer durable: the door runs the respawner's own admission validator over the committed `graph.json` BEFORE writing `gates/<id>.json` and refuses (`this door cannot drive this graph — drive it from its own tree (<offending node/field>)`, zero writes, hold intact); and a runner that still dies at admission graph-invalid un-consumes any answer whose gate node never committed done/skipped — `gates/<id>.json` -> `gates/<id>.json.unconsumed` (evidence, never deleted), event `gate.answer_unconsumed` carrying the prior answer's `at`, the exit record reads `interrupted: admission graph invalid` so the run stays resumeable and the next release from a capable door re-lands the answer. An answer already committed at a real boundary (node done/skipped) never un-consumes.
 
+## Operator runbook: gates, failure, recovery
+
+Procedure only — what you DO when a run waits on you, when its work dies, and when
+the machinery dies. Every step leans on laws documented elsewhere in this file
+(pointers inline); repair lines per `error_class` live in [death-table.md](death-table.md)
+and the measured field lessons in [operator-playbook.md](operator-playbook.md).
+The runbook adds no knob: every flag named here already ships, and nothing on an
+operator's to-do list is an opt-in invented for the occasion.
+
+**At a gate** (the run reads `held`). Gate decisions ride wave boundaries:
+non-blocking commit pre-wave, park/hold post; a deferred gate journals
+`gate.deferred`/`blocked_by` (grammar.md).
+
+1. Read `next`. A held run answers `next: [{"action": "release", "gate_id": "<id>",
+   "options": [...]}]` — the FIRST ready gate in graph.json node order (the
+   collapse-to-one contract), its `question`, `options` and `context` mirrored under
+   `gate`; a broken `when` shows as held with `when_error`, never a silent skip
+   (the fail-safe law applies to the read model too). `status` is read-only and never
+   spawns; the same projection rides `wait`. On a live row, a `wake` note appears
+   exactly when run.json carries the owner-session stamp — then end your turn, do not poll.
+2. Ask the owner (or answer inside an authority already on the table), then answer
+   exactly: `workflow {"action": "release", "run_id": "<id>", "gate_id": "<gate>",
+   "answer": "<choice>"}`. `gate_id` must name a `type:"gate"` node in the run's
+   COMMITTED graph — anything else is refused `no such gate node in this run` with
+   zero writes. The door does not match `answer` against the options list: options
+   guide the human, the graph's consumers read the committed string — so where a gate
+   lists options, answer with one of them verbatim. An optional compare-and-set rides
+   `graph_revision`: answering under a revision you never saw is refused
+   `graph_revision_stale` naming the head, with nothing written; `release` never
+   bumps the revision (it does not touch graph.json).
+3. The answer is durable and one-shot. The door atomically writes
+   `gates/<gate_id>.json` — `{answer, _def: the gate's efp, fp_rule_version, at}`
+   (plus `_ui: true` on the dashboard path) — and a second release reads
+   `gate already answered (current graph)`. A stale answer never blocks: the file is
+   overwritten iff absent-or-stale, and "stale" is exactly the efp law — an amend
+   that moved the gate's definition reopens the hold, and re-answering is a fresh
+   release. An answer NEVER lands on a run that is stopped or being stopped:
+   stop→release is serialized (`run is stopped/stop pending — answer refused;
+   amend or re-run to continue`).
+4. Read the receipt. The success response carries the server-stamped `at` (a durable
+   timestamp, never a client clock) and a `hint` naming the OBSERVED effect:
+   `auto_resumed` (the door respawned the runner), "committed it at its boundary"
+   (the live runner consumed the answer), or "durable, commit NOT observed" — verify
+   at the next `status`, and if the run then reads `interrupted`, re-drive with
+   `wait`. On an already-terminal run the answer is inert for this run: nothing will
+   commit it and no re-drive exists — re-run the graph to continue.
+5. A machine gate (`wait:{...}`) is `running`, never `held`: its park projects
+   `nodes[<id>].parked` — `{kind: timer|check, attempt, ...}` from
+   `gates/<id>.parked.json`. Read the park and the check's exit/tail; it answers itself.
+6. The only hold timers are shipped opt-ins. `hold_timeout` + `default_option`
+   releases the gate itself at expiry with the default as a machine-stamped answer
+   (`gate.auto_released`, record `_machine: "auto_release"`) — a human answer that
+   landed first outranks the expiry. `hold_timeout` alone logs `gate.expired` ONCE
+   and KEEPS holding: expiration is not cancellation, release or an answer. Every
+   hold rides the park-watchdog floor (owner setting `park_watch`, default 6 h and 3
+   dispatcher strikes — a probe that ran and honestly reported "not ready" is not a
+   strike) which settles an unreachable hold failed, loudly
+   (`gate.watchdog_settled`).
+
+**When work fails** (the run reads `failed`):
+
+1. Read the class, not the prose. Every `status`/`wait` payload carries derived
+   `failed_nodes` `[{id, error, error_class}]` — derived from the SAME efp-valid
+   committed states the verdict used, never stored; a crash verdict with no failed
+   node reads `[]` (honest absence: the runner died, not a node). `error_class` comes
+   from the closed set (`wf.py ERROR_CLASSES`); [death-table.md](death-table.md) is
+   the one-row-per-class index (signature → where it surfaces → the one documented
+   repair). `cancelled` is never a failure: the run reads `stopped` and a `wait`
+   re-drives it.
+2. Bank the facts before you re-drive. Failed and partial nodes ship `node_facts`
+   (`error_class`, `refusal`, `attempts`, `attempts_log`, the child's `final` words,
+   `log_path`, `prompt_path`), and the `run.blocked` event ships `dead_letter` per
+   failed id. The unknown-vs-zero law: every `attempts_log`/`last` count reads
+   from state.db and a row-less count reads as the literal string `unknown`,
+   NEVER as a zero; missing API-call evidence is unknown, never zero, and
+   retrying after uncertain effects may duplicate them. A `refusal: "lifetime_cap_spent"` says the node's persisted
+   re-drive grant was spent before this boot — re-running the same graph dies
+   identically until the ledger resets.
+3. Scope the blast radius from `run.blocked` (events.jsonl): `failed`, `blocked`,
+   `unconverged`, `blocked_by`, plus `residue` — `data_dead` needs the dead work
+   redone, `order_dead` was gated only by a convoy death and its own work never
+   depended on it — and `verdicts` per unconverged id: read the verdict, never
+   `status` alone (a `done` merge seat whose verdict is `not-approved` merged
+   nothing). A node that ran past a dead convoy member logged `node.spliced`.
+   `node.action_required` is notice before sibling drain: it grants no new authority.
+4. Pick the ONE recovery verb:
+   - `amend` (live or interrupted run): a whole replacement graph or a `patch`
+     node-field merge — a failed node needs an amend, not a repeated wait.
+     Confirm first: `diff` (or `amend` with `dry_run:true`) answers
+     `{added, removed, changed, will_rerun, unchanged, graph_diff}` and touches
+     nothing; `will_rerun` is the efp law — whatever moved re-runs, unchanged
+     siblings replay-skip.
+   - `redrive` (a terminal `failed` verdict with no live runner): tool action, or
+     CLI `wf.py redrive <run_id>`. An omitted mode rides `same-fingerprint-resume`;
+     a `redrive_fingerprint_drift` refusal writes NOTHING, names the drifted nodes,
+     and points at `--mode=new-fingerprint-rerun` — the token-spending rerun, which
+     stays explicit-only.
+   - `stop` is terminal, not rollback; external effects need reconciliation before
+     any rerun.
+5. A run reading `interrupted` is unfinished work with no live runner: inspect saved
+   outputs and uncertain side effects, then `wait` — the only resume verb, and it
+   heals a PROVEN-wedged runner.lock as it spawns (next section, step 3). Finished
+   nodes replay-skip by efp, and the committed `nodes/*.json` parsed against the
+   current `graph.json` is the sole recovery state (the #134 partial-rescue law:
+   there is no rescue-snapshot file and none may be added).
+
+**When the machinery is dead:**
+
+1. Silent death is loud: the first `wait`/`release`/`amend`/`stop` that respawns a
+   runner whose predecessor died verdict-less appends `runner.reaped` (prev_pid +
+   observed reason, once per death) and one `node.interrupted` per child still
+   claiming life to `events.jsonl` BEFORE the replacement spawns — tail the events,
+   never infer death from absence. Read verbs never write it; a verifiably-live
+   child is adopted, never interrupted.
+2. Ask the run once, from disk only: `wf.py recover <run_id>` prints the
+   recovery-state readout (applied-set, torn-record, safe-redrive-order) as one JSON
+   line computed from the journal alone — after a kill, an operator reads nothing
+   from memory.
+3. A lock that outlives every process: when `LOCK_EX` on `<run>/runner.lock` keeps
+   answering Errno 11 with no visible holder, the lock truth is tri-state
+   `free | busy | eacces | wedged` — EACCES is never `free` (a permission failure
+   proves nothing about holders), and `wedged` requires the failed probe AND zero
+   kernel-ledger rows AND a proven-dead lease. Heal explicitly: `wf.py
+   release-lock <run_id>` (tool action `release_lock`) renames the stranded inode
+   aside — evidence kept, never unlinked — and hands the lane a fresh lock path; a
+   legacy lease-absent run dir refuses the automatic heal and needs this operator
+   verb. A heal never steals from a live holder and never heals on EACCES.
+4. A door that cannot drive the graph refuses BEFORE writing the answer (zero
+   writes, hold intact); a runner that still dies at admission graph-invalid
+   un-consumes the answer to `gates/<id>.json.unconsumed` (never deleted) and logs
+   `gate.answer_unconsumed` — the run stays resumeable and the next release from a
+   capable door re-lands it. An answer already committed at a real boundary never
+   un-consumes (the #152 skew law, top of this file).
+5. Tooling rotations: every run froze `hermes_bin` and the plugin spawn cwd into
+   `run.json` at launch, so spawn-typed deaths on vanished paths are the rotation,
+   not a defect in the definition. Repair the frozen paths in `run.json` (`amend`
+   never rewrites run meta), re-drive, and census sibling runs before treating one
+   death as isolated: `python3 scripts/shelf-census.py` (report-only — it prints and
+   writes its `--out` artifact and mutates nothing else; the census root is
+   `--wf-root`) prints the canonical counters `{total, by_status, live_runners,
+   husks, gate_held}` — every run dir in exactly one bucket, `husks` aged past
+   `--husk-grace` (24 h default), and `gate_held` in its marker shape
+   (`gates/<id>.held.json` with no answer file — a released hold is no longer a
+   hold; the read model re-derives holds from the graph bytes).
+6. Lanes (in-flight dedupe for pollers): while a claim is held, a duplicate `run`
+   never spawns — the UNFINISHED INCUMBENT WINS. `status lane_key=<key>` answers
+   `needs_resume` (unfinished AND runner dead, judged on /proc truth, not a
+   persisted marker); `wait run_id=<incumbent>` resumes it — never re-`run` over an
+   interrupted incumbent. A terminal status releases the key — `done`, `partial`,
+   `failed` or `stopped` all end the claim (`_lane_state`'s terminal set): after a
+   `done` verdict the same key admits a fresh run, which replaces the registry
+   entry, with no `stop.request` written. `stop` on the incumbent is the explicit
+   abandonment only while the run is still unfinished; an `orphaned` incumbent is
+   terminal-by-evidence and is superseded loudly (`superseded_orphan`).
+7. Close the loop the way you opened it: read `status`, do what `next` says, `wait`
+   again until `next` is empty. An empty `next` at a terminal status means the run is
+   closed; an ABSENT `next` means the read could not ground a guess — re-read, do
+   not assume.
+
 ## The efp field law: which fields move a fingerprint (fp_rule_version = 2)
 
 Every node definition has an **effective fingerprint (efp)**: the 16-hex `sha256` of
@@ -144,7 +303,7 @@ execution completion, never independent verification or an ETA.
 
 ## Lanes: in-flight dedupe for pollers
 
-`run` accepts an optional `lane_key` (≤128 chars) and `status` accepts `lane_key` as an alternative to `run_id` (never spawning anything). The registry is an advisory index under a per-key kernel lock: while a claim is held, a second `run` with the same key never spawns — the UNFINISHED INCUMBENT WINS. Dedupe response: `{deduped:true, run_id, state, runner_live, needs_resume, last_event_ts, hint}` with the incumbent's ids, regardless of runner liveness — an interrupted incumbent is RESUMED (`wait run_id=<id>`), never replaced; an `orphaned` incumbent (its run dir is gone or renamed, e.g. wedge quarantine) has no resumable state, so it does NOT dedupe: the fresh run is admitted, overwrites the entry, and the response carries `superseded_orphan=<old run_id>` instead of the dedupe row; resume stays with `wait`/supervisor under the existing per-run flock. `stop` on the incumbent is the explicit abandonment: terminal `stopped` releases the key and the next claim creates a fresh run. Keys are global per runs root — callers prefix `<team>/` themselves. Entries are append-only (never deleted); a stored key must equal the supplied key exactly (collision → error, never dedupe against a different key). `status lane_key=<key>` answers `{lane_key, run_id, state, runner_live, unfinished, needs_resume, last_event_ts}` (runner_live is /proc truth, not a persisted marker; `needs_resume` = unfinished AND runner dead — the poller's signal to `wait`); an unseen key returns `run_id:null, unfinished:false`. `list` rows carry `lane_key`/`team` when present. A `team` label (≤64) on `run` stamps run.json and shows in `list`; it changes nothing about scheduling. `list` also answers a per-root provenance rollup `provenance:{dispatched_by_set,total}` — a fold over the run.jsons the list loop already reads (zero extra scans): runs with a `dispatched_by` stamp count toward both counters, runs without it (or with a null stamp) count toward `total` only. The key is emitted ONLY when at least one run carries the stamp — a plain single-profile root keeps the original `{runs,total,counts}` key set. These field names are a published contract — consumers read `provenance.dispatched_by_set` / `provenance.total`; renaming them is a breaking change for consumers.
+`run` accepts an optional `lane_key` (≤128 chars) and `status` accepts `lane_key` as an alternative to `run_id` (never spawning anything). The registry is an advisory index under a per-key kernel lock: while a claim is held, a second `run` with the same key never spawns — the UNFINISHED INCUMBENT WINS. Dedupe response: `{deduped:true, run_id, state, runner_live, needs_resume, last_event_ts, hint}` with the incumbent's ids, regardless of runner liveness — an interrupted incumbent is RESUMED (`wait run_id=<id>`), never replaced; an `orphaned` incumbent (its run dir is gone or renamed, e.g. wedge quarantine) has no resumable state, so it does NOT dedupe: the fresh run is admitted, overwrites the entry, and the response carries `superseded_orphan=<old run_id>` instead of the dedupe row; resume stays with `wait`/supervisor under the existing per-run flock. `stop` on the incumbent is the explicit abandonment only while the run is still unfinished; any terminal status (`done`, `partial`, `failed`, `stopped`) already releases the key — after a graph-bound `done` verdict no `stop.request` is needed and the fresh run replaces the registry entry. Keys are global per runs root — callers prefix `<team>/` themselves. Entries are append-only (never deleted); a stored key must equal the supplied key exactly (collision → error, never dedupe against a different key). `status lane_key=<key>` answers `{lane_key, run_id, state, runner_live, unfinished, needs_resume, last_event_ts}` (runner_live is /proc truth, not a persisted marker; `needs_resume` = unfinished AND runner dead — the poller's signal to `wait`); an unseen key returns `run_id:null, unfinished:false`. `list` rows carry `lane_key`/`team` when present. A `team` label (≤64) on `run` stamps run.json and shows in `list`; it changes nothing about scheduling. `list` also answers a per-root provenance rollup `provenance:{dispatched_by_set,total}` — a fold over the run.jsons the list loop already reads (zero extra scans): runs with a `dispatched_by` stamp count toward both counters, runs without it (or with a null stamp) count toward `total` only. The key is emitted ONLY when at least one run carries the stamp — a plain single-profile root keeps the original `{runs,total,counts}` key set. These field names are a published contract — consumers read `provenance.dispatched_by_set` / `provenance.total`; renaming them is a breaking change for consumers.
 
 **Instance-label-first display law (l8i, owner axiom 2026-11-24).** The name of a run INSTANCE describing it outranks the template name: every title surface (in-chat pill, tray accordion row, fleet landing row, rail, record header) resolves ONE display title — the last human segment of `lane_key` (after the final `/`; a door-synthesized `start-<slug>` segment is machine-derived and skipped), else the `description`'s first clause (one line, clipped), else `run.name`. The template name renders ONLY as secondary metadata (muted badge / hover on the compact surfaces; the fleet row has width and keeps a template column). To feed the resolver, the read model carries the label datum honestly: `run_state` publishes `lane_key` (from the run.json identity stamp) and `description` (from the graph root) when present — no key when absent, so an unlabeled/legacy row falls to `name` exactly as before — and the dashboard `/runs` projection passes both through on every row. A shelf envelope's `meta.description` is instance datum: `run from=<name>` injects it into the launched graph root when the graph carries none. A launch replayed FROM THE SHELF carrying NEITHER `lane_key` NOR description gets a `run_warnings` door note naming both missing data and the fix — WARN, never block: the launch succeeded and an unlabeled run is legal, only less legible.
 

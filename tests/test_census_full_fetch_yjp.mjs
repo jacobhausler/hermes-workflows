@@ -14,7 +14,10 @@
 //  (4) unknown totals: no `total` key -> walk while pages are full; the
 //      total is never fabricated (census line says 'runs unknown').
 //  (5) the walk is BOUNDED: a server whose answer never covers stops at the
-//      hard page cap instead of hammering forever.
+//      hard page cap instead of hammering forever — and the clip is recorded
+//      as an explicit `truncated` fact on the result, independent of any
+//      total (ASTRA REVIEW-2 F1), pinned MOUNTED: the pane shows the cap
+//      disclosure for an unknown-total capped census and a lying-total one.
 //  (6) cancellation: an aborted signal (react-query cancels on invalidate /
 //      unmount / key change) stops the walk — no further requests, and the
 //      half-walk result is never written. No cross-wiring of runs.
@@ -25,6 +28,28 @@
 //      scanned). Retry REALLY invalidates: the click calls
 //      invalidateQueries on ['hermes-workflows','runs'] — the queryFn re-
 //      walks from offset 0 (no client-side memo exists to defeat it).
+//  (7h) F4 (ASTRA REVIEW-2): a POSITIVE counted census with ZERO loaded rows
+//      wears an honest PENDING state with a working re-walk — never the
+//      'No runs' costume; only an ANSWERED-empty census (measured zero, or a
+//      legacy empty first page) may say 'No runs'.
+//  (8) scan-cache contract (bd_2026-11-13-s20-census-product): the walk rides
+//      the route's TTL snapshot — the server-side cache itself is pinned by
+//      the landed tests (test_runs_offloop_ey31s.py T/C/I,
+//      test_census_pages_full_yjp.py W4, both rerun at this head). Here the
+//      CLIENT-VISIBLE consequences are behavior-pinned against a fake that
+//      mirrors the route's cache shape (one record per window, responses built
+//      per request): N page reads pay ONE scan inside the window; a
+//      mid-window seeding cannot split a walk and appears after the window; a
+//      TTL-boundary stale page response dedupes, reports honestly and
+//      recovers on the next poll; a counted-positive empty walk is PENDING
+//      through the transport, not only mounted; a retry re-walks from offset
+//      0. Every walk above 100 rows asserts DISTINCT deterministic ids.
+//  (9) independent-review HOLD replay (recover-the-four #726): the cap proves
+//      the scan STOPPED, not that an unread row EXISTS once the total was
+//      omitted — the exactly-3000 and 3001-row no-total worlds are
+//      indistinguishable through page 30. Replayed through the ACTUAL mounted
+//      pane: both controls disclose the clip identically and NEITHER may
+//      claim 'more exist'; only a CONFIRMED total carries a shortfall claim.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -132,6 +157,7 @@ const row = i => ({ id: `20990101-${String(i).padStart(6, '0')}-yjp`, name: `run
   assert.equal(out.total, 237, 'the counted census is NOT rewritten down to the loaded rows')
   assert.equal(out.loaded, 200, 'loaded reports the shortfall — the pane renders the partial')
   assert.equal(srv.calls.length, 3, 'no request after the empty page')
+  assert.equal('truncated' in out, false, 'a natural shrink stop is NOT the cap clip — no marker fabricated')
 }
 
 // (4) unknown totals stay unavailable: no `total` key -> walk while full.
@@ -142,9 +168,11 @@ const row = i => ({ id: `20990101-${String(i).padStart(6, '0')}-yjp`, name: `run
   assert.equal(out.runs.length, 137, 'short page ends the walk without any total')
   assert.equal(srv.calls.length, 2, 'exactly ceil(137/100) requests — stopped at the short page')
   assert.equal('total' in out, false, 'no total key was fabricated')
+  assert.equal('truncated' in out, false, 'a walk that ended on a short page was NOT clipped — no marker fabricated')
 }
 
 // (5) bounded: a server whose pages never "cover" stops at the hard cap.
+let CAPPED, CAPPED_TOTAL
 {
   let i = 0
   const srv = { calls: [], async request(path) {
@@ -156,6 +184,26 @@ const row = i => ({ id: `20990101-${String(i).padStart(6, '0')}-yjp`, name: `run
   const out = await mod.runsIndexFetcher(srv.request)()
   assert.equal(srv.calls.length, 30, 'hard page cap 30 — the walk is finite')
   assert.equal(out.runs.length, 3000, 'what loaded stays visible (rendered as a partial)')
+  // F1 (ASTRA REVIEW-2): the clip is a MEASURED FACT on the result, not a
+  // reading the pane must infer — this payload has no total at all.
+  assert.equal(out.truncated, true, 'the capped walk records truncated:true without any total')
+  CAPPED = out
+}
+{
+  // The cap under a LYING numeric total: truncated stays explicit, and the
+  // counted total rides through un-fabricated (the pane will pair them).
+  let i = 0
+  const srv = { calls: [], async request(path) {
+    const url = new URL('http://x' + path)
+    srv.calls.push(Number(url.searchParams.get('offset')))
+    const page = Array.from({ length: 100 }, () => row(i++))
+    return { runs: page, total: 99999, counts: { running: 0 } } // a total the pages never reach
+  } }
+  const out = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(out.truncated, true, 'a cap clip is recorded even when a (lying) total exists')
+  assert.equal(out.total, 99999, 'the counted census is not rewritten by the walk')
+  assert.equal(out.loaded, 3000, 'loaded reports what the capped walk actually holds')
+  CAPPED_TOTAL = out
 }
 
 // (6) cancellation: session-change/invalidate cancels the walk, mid-page.
@@ -204,6 +252,7 @@ const texts = tree => {
     if (typeof n === 'string') return t.push(n) // bare string child (box(..., census))
     if (typeof n !== 'object') return
     if (typeof n.props?.children === 'string') t.push(n.props.children)
+    if (typeof n.props?.description === 'string') t.push(n.props.description) // EmptyState frame text
     w(n.props?.children)
   }
   w(tree)
@@ -266,5 +315,240 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   assert.deepEqual(emptyStates(tree), ['No runs'], 'empty says empty only when the census ANSWERED empty')
   assert.match(texts(tree), /roots: \/home\/u\/\.hermes\/workflows/, 'where it looked is honest, not fabricated')
 }
+{
+  // A legacy payload (no counts, no total) whose FIRST PAGE itself answered
+  // empty is still an answered-empty census — the walk stopped at offset 0 on
+  // the server's own nothing-here answer. This pins that the F4 defensive
+  // branch below does not rob the legacy shape of its honest 'No runs'.
+  const tree = mount({ data: { runs: [], loaded: 0, roots: ['/x'] } })
+  assert.deepEqual(emptyStates(tree), ['No runs'], 'no-counts empty first page still owns the empty costume')
+}
 
-console.log('ALL PASS: full-census fetch — paged, deduped, bounded, cancellable; pane states honest')
+// (7g) ASTRA REVIEW-2 F1, MOUNTED: the capped no-total census — the ACTUAL
+// fetcher output from (5) (3000 rows, truncated:true, no numeric total) must
+// disclose the clip on the pane, not hide behind 'runs unknown'. The reviewer
+// probe recorded the faulty render as `runs unknown | THE REST · 3000` with
+// hasPartial=false; the disclosure line below is the flip of that exact pin.
+// Independent-review repair: the clip is a STOPPED-SCAN fact; under an omitted
+// total it discloses the cap WITHOUT asserting unread rows (see (9)).
+{
+  const tree = mount({ data: CAPPED })
+  assert.match(texts(tree), /runs unknown.*first 3000 loaded — more unknown \(page cap\)/,
+    'an unknown-total cap clip is VISIBLE, without claiming unread rows')
+  assert.doesNotMatch(texts(tree), /more exist/,
+    'a reached page cap is not an existence proof (recover-the-four review HOLD)')
+  assert.match(texts(tree), /THE REST · 3000/, 'the loaded rows stay rendered — truncation hides them neither')
+}
+{
+  // The cap under a lying total: ONE honest disclosure (loaded of total), no
+  // doubled suffix — the cap fact is already carried by the shortfall reading.
+  const tree = mount({ data: CAPPED_TOTAL })
+  assert.match(texts(tree), /runs 99999 · running 0 · held 0 · failed 0 · loaded 3000 of 99999/)
+  assert.doesNotMatch(texts(tree), /page cap/, 'no double disclosure when loaded-of-total already says it')
+}
+
+// (7h) ASTRA REVIEW-2 F4, MOUNTED: a POSITIVE counted census with ZERO loaded
+// rows wears the honest PENDING state — never the 'No runs' costume.
+{
+  const tree = mount({ data: { runs: [], total: 237, loaded: 0, counts: { running: 0 } } })
+  assert.ok(!emptyStates(tree).includes('No runs'),
+    'loaded 0 of 237 must not simultaneously say No runs (the reviewer probe produced both at once)')
+  assert.ok(emptyStates(tree).includes('Runs pending…'), 'the pending state names the real state')
+  assert.match(texts(tree), /runs 237 · running 0 · held 0 · failed 0 · loaded 0 of 237/,
+    'the census line stays honest about the shortfall')
+  assert.match(texts(tree), /237 counted · 0 loaded/, 'the frame carries the counted-vs-loaded facts')
+  const walk = buttons(tree).find(b => String(b.props.children).includes('re-walk'))
+  assert.ok(walk, 'the pending frame offers a real re-walk')
+  walk.props.onClick({})
+  assert.deepEqual(globalThis.__WF_INV__, [{ queryKey: ['hermes-workflows', 'runs'] }],
+    'the pending re-walk invalidates the runs key — same recovery as every other honest frame')
+}
+
+// (8) scan-cache contract — the walk rides the route's TTL snapshot.
+// The server-side cache is pinned landed by test_runs_offloop_ey31s.py
+// (T/C/I) and test_census_pages_full_yjp.py (W4); this fake mirrors the SAME
+// shape (one record per window, double-check on the clock seam, responses
+// built per request, `roots` only on an answered-empty census) so the
+// CLIENT-visible consequences of the cache are behavior-pinned here.
+function makeCachedServer(rows0, { ttl = 2.0 } = {}) {
+  const state = { rows: rows0.slice() }
+  const srv = {
+    calls: [], scans: 0, clock: 1000.0, record: null, ts: 0.0,
+    seed(r, at = 0) { state.rows.splice(at, 0, r) },   // newest-first, like the route's name-DESC order
+    advance(dt) { srv.clock += dt },
+    async request(path) {
+      const url = new URL('http://x' + path)
+      const offset = Number(url.searchParams.get('offset') || 0)
+      const limit = Number(url.searchParams.get('limit') || 100)
+      srv.calls.push({ offset, limit })
+      if (srv.record === null || srv.clock - srv.ts >= ttl) {
+        srv.scans++
+        srv.record = { runs: state.rows.slice(), total: state.rows.length, counts: { running: 0 } }
+        srv.ts = srv.clock
+      }
+      const rec = srv.record
+      const body = { runs: rec.runs.slice(offset, offset + limit),
+                     counts: { ...rec.counts }, total: rec.total }
+      if (!rec.runs.length) body.roots = ['/x']
+      return body
+    },
+  }
+  return srv
+}
+
+// (8a) inside one TTL window the whole walk is ONE snapshot: N page reads pay
+// EXACTLY ONE scan, and the merged index carries >100 DISTINCT deterministic
+// ids in exact window order.
+{
+  const N = 237
+  const rows = Array.from({ length: N }, (_, i) => row(i))
+  const srv = makeCachedServer(rows)
+  const out = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(srv.calls.length, 3, 'the census needs three page reads')
+  assert.equal(srv.scans, 1, 'scan-cache: three page reads pay EXACTLY ONE scan inside the window')
+  assert.equal(new Set(out.runs.map(r => r.id)).size, N, '>100 DISTINCT ids — the one cached snapshot lands each run once')
+  assert.deepEqual(out.runs.map(r => r.id), rows.map(r => r.id), 'the walk reads the snapshot exactly — no duplicate and no lost page')
+  assert.equal(out.loaded, N, 'a covered walk reports loaded == total')
+}
+
+// (8b) a run seeded mid-window cannot split the walk: it stays invisible to
+// every read inside the window, and the FIRST read after the window shows it.
+// Staleness is bounded by the TTL, not permanent.
+{
+  const N = 237
+  const srv = makeCachedServer(Array.from({ length: N }, (_, i) => row(i)))
+  await mod.runsIndexFetcher(srv.request)()
+  const late = row(7777)
+  srv.seed(late)
+  const out2 = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(srv.scans, 1, 'inside the window the route does NOT rescan')
+  assert.ok(!out2.runs.some(r => r.id === late.id), 'a second walk inside the same window agrees with the first — pages cannot disagree mid-window')
+  assert.equal(out2.total, N, 'no half-updated census ever answers')
+  srv.advance(2.0 + 0.01)
+  const out3 = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(srv.scans, 2, 'after the window the next read pays exactly ONE fresh scan')
+  assert.ok(out3.runs.some(r => r.id === late.id), 'the seeded run appears the moment the window passes')
+  assert.equal(out3.total, N + 1, 'the new census counts it')
+  assert.equal(out3.loaded, N + 1, 'and the walk covers it — no dupes carried over, nothing lost')
+}
+
+// (8c) STALE page response: the walk crosses the TTL boundary mid-walk and
+// page 2+ answers from a FRESH snapshot while page 1 rode the old one — the
+// head-insert shifts every window by one. The repeat lands deduped, the
+// summary stays the first page's (never mid-walk rewritten), the boundary-
+// skipped row is invisible this cycle and reachable on the NEXT poll.
+{
+  const rows = Array.from({ length: 237 }, (_, i) => row(i))
+  const srv = makeCachedServer(rows)
+  const fresh = row(5555)
+  const wrapped = async path => {
+    const p = await srv.request(path)
+    if (srv.calls.length === 1) { srv.seed(fresh); srv.advance(2.0 + 0.01) }
+    return p
+  }
+  const out = await mod.runsIndexFetcher(wrapped)()
+  assert.equal(srv.scans, 2, 'the boundary forced a rescan mid-walk')
+  assert.equal(new Set(out.runs.map(r => r.id)).size, out.runs.length, 'the shifted window repeated rows — deduped, never doubled')
+  assert.equal(out.runs.length, 237, 'loaded reports exactly what the walk holds (one row fell out of the passed window)')
+  assert.ok(!out.runs.some(r => r.id === fresh.id), 'the head-inserted row sat behind the walk — honestly absent, not fabricated')
+  assert.equal(out.total, 237, 'the summary rides through from the FIRST page — never mid-walk rewritten')
+  assert.equal('truncated' in out, false, 'a boundary loss is not the cap clip — no marker fabricated')
+  const out2 = await mod.runsIndexFetcher(srv.request)()
+  assert.ok(out2.runs.some(r => r.id === fresh.id), 'recovery is ONE poll: the next walk on the stable snapshot reaches the skipped row')
+  assert.equal(out2.loaded, 238, 'fully covered — the transient undercount does not stick')
+}
+
+// (8d) a server wedged on one stale snapshot answers every page with the SAME
+// first window: dedupe lands each row once, and loaded<total keeps the pane
+// honest — never a false full index, never 3000 phantom rows.
+{
+  const base = makeCachedServer(Array.from({ length: 237 }, (_, i) => row(i)))
+  const page1 = await base.request('/runs?offset=0&limit=100')
+  let n = 0
+  const srv = { async request() { n++; return { ...page1, runs: page1.runs.slice(), counts: { ...page1.counts } } } }
+  const out = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(n, 3, 'the walk stops on its covered arithmetic, not on a cap')
+  assert.equal(out.runs.length, 100, 'a repeating window lands each row ONCE')
+  assert.equal(out.total, 237, 'the counted census rides through untouched')
+  assert.equal(out.loaded, 100, 'loaded 100 vs counted 237 — the shortfall renders as a partial (7b), never as full')
+  assert.equal('truncated' in out, false, 'this stop was arithmetic, not the page cap')
+}
+
+// (8e) pending LIFECYCLE through the transport (not only mounted): a counted-
+// positive, answered-empty first page stops the walk at ONE request, carries
+// no truncation marker, and produces the F4 pending frame with the real
+// re-walk affordance.
+{
+  const srv = { calls: 0, async request() { srv.calls++; return { runs: [], total: 237, counts: { running: 0 }, roots: ['/x'] } } }
+  const out = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(srv.calls, 1, 'an answered-empty first page stops the walk — no hammering')
+  assert.equal(out.runs.length, 0, 'the fetcher fabricates no rows')
+  assert.equal(out.loaded, 0, 'loaded 0 rides with counted 237')
+  assert.equal('truncated' in out, false, 'a natural stop is never marked as a clip')
+  const tree = mount({ data: out })
+  assert.ok(!emptyStates(tree).includes('No runs'), 'counted-237/loaded-0 from the REAL walk must not wear the empty costume')
+  assert.ok(emptyStates(tree).includes('Runs pending…'), 'the transport result renders the honest pending frame')
+  const walk = buttons(tree).find(b => String(b.props.children).includes('re-walk'))
+  assert.ok(walk, 'the pending frame offers a real re-walk')
+  walk.props.onClick({})
+  assert.deepEqual(globalThis.__WF_INV__, [{ queryKey: ['hermes-workflows', 'runs'] }],
+    'the re-walk invalidates the runs key — the transport-produced pending state recovers like every honest state')
+}
+
+// (8f) retry really re-walks: after a transport death the next attempt
+// requests offset 0 again — no client-side memo defeats the invalidation
+// (the pane-side invalidation pins live in 7a/7d/7h).
+{
+  const srv = makeCachedServer(Array.from({ length: 137 }, (_, i) => row(i)))
+  let first = true
+  const flaky = async path => { if (first) { first = false; throw new Error('ECONNREFUSED') } return srv.request(path) }
+  await assert.rejects(mod.runsIndexFetcher(flaky)(), /ECONNREFUSED/)
+  const out = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(srv.calls[0].offset, 0, 'the retry re-walks from offset 0')
+  assert.equal(out.runs.length, 137, 'the recovered walk reaches every counted run')
+  assert.equal(new Set(out.runs.map(r => r.id)).size, 137, '>100 DISTINCT ids after the retry, no dupes')
+}
+
+// (9) The indistinguishable 3000/3001 no-total control, replayed through the
+// ACTUAL mounted pane (recover-the-four independent review, decisive probe):
+// a full final page at the cap proves the scan STOPPED, not that an unread
+// row EXISTS — the exactly-3000 world and the 3001 world answer page 30 the
+// same way. Both must disclose the clip with the SAME honest census, and
+// neither may claim 'more exist'. A CONFIRMED total is the only honest
+// source of a shortfall claim: the same walk with total=3001 reads
+// `loaded 3000 of 3001` and carries no cap guesswork.
+{
+  const censusLines = []
+  for (const n of [3000, 3001]) {
+    const srv = makeServer(Array.from({ length: n }, (_, i) => row(i)), { withTotal: false })
+    const data = await mod.runsIndexFetcher(srv.request)()
+    assert.equal(data.loaded, 3000, `control ${n}: the walk loads exactly the 3000-row cap window`)
+    assert.equal(srv.calls.length, 30, `control ${n}: the walk stops AT the hard page cap`)
+    assert.equal(data.truncated, true, `control ${n}: the clip itself stays a recorded fact`)
+    assert.equal('total' in data, false, `control ${n}: no total is fabricated to explain the stop`)
+    const line = texts(mount({ data }))
+    assert.match(line, /first 3000 loaded — more unknown \(page cap\)/,
+      `control ${n}: the clip is disclosed honestly on the mounted pane`)
+    assert.doesNotMatch(line, /more exist/,
+      `control ${n}: a full final page without a total cannot prove an unread row`)
+    censusLines.push(line.split(' | ').find(t => t.startsWith('runs')))
+  }
+  assert.equal(censusLines[0], censusLines[1],
+    'the two worlds render the SAME census — the mount cannot tell them apart, so neither claims more exist')
+}
+{
+  // The CONFIRMED-total counterpart through the same walk: the shortfall is a
+  // reported fact, so the census states it with numbers — and still without
+  // the unknown-cap guesswork.
+  const srv = makeServer(Array.from({ length: 3001 }, (_, i) => row(i)), { withTotal: true })
+  const data = await mod.runsIndexFetcher(srv.request)()
+  assert.equal(data.total, 3001, 'the reported census rides through un-fabricated')
+  assert.equal(data.loaded, 3000, 'the walk still stops at the cap')
+  assert.equal(data.truncated, true, 'the clip is recorded whatever the total claims')
+  const line = texts(mount({ data }))
+  assert.match(line, /runs 3001 · running 0 · held 0 · failed 0 · loaded 3000 of 3001/,
+    'a confirmed total keeps the numeric shortfall reading')
+  assert.doesNotMatch(line, /more unknown/, 'no unknown-cap hedge when the total confirms the shortfall')
+}
+
+console.log('ALL PASS: full-census fetch — paged, deduped, bounded, cancellable; pane states honest; scan-cache walk proven; capped no-total disclosure honest (3000/3001 indistinguishable)')

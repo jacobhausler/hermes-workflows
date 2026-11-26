@@ -1,12 +1,201 @@
-# Quickstart: one run, its directory, its read model
+# Quickstart: your first workflow, end to end
 
-`workflow {action:"run", graph:{...}}` returns a `run_id`. The run's whole
-world is `$HERMES_HOME/workflows/<run_id>/` (§"The run directory"); its state
-answers come from `workflow {action:"status", run_id:"<run>"}` (§"Reading a
-run"). The door writes the run directory and a detached runner owns it; you
-observe with `status` / `wait` and the lifecycle wakes (`wake.jsonl` is the
-wake ledger). Verbs and payload semantics: `references/operations.md`. This
-page is the on-disk map — what exists, and when it appears.
+One tool — `workflow` — and one page for the records. You submit a graph, a
+detached runner executes it off the chat loop, and every state change is
+answerable from the read model and the run directory. This page walks one run
+through its five moments — started, held, answered, resumed, completed — and
+names, for each, the exact payload and the exact on-disk artifact you can
+point at. The run-dir map and read-model reference follow the walkthrough.
+
+## Before you start: a fresh, isolated home
+
+`$HERMES_HOME` is the root; a run's whole world is
+`$HERMES_HOME/workflows/<run_id>/` (`WF_RUNS_ROOT` overrides the workflows
+root; install is AGENTS.md §2). For a first try, point `HERMES_HOME` at a
+scratch directory so the run cannot touch your real profile's state:
+
+```text
+export HERMES_HOME="$PWD/first-home"
+```
+
+Visible result: `$HERMES_HOME/workflows` does not exist yet — a listing there
+fails with "No such file or directory" until the first submit.
+
+## The graph
+
+Three nodes: one draft agent, one human gate with two options, one publish
+agent that only runs if the answer was `ship`. The branch lives in the graph,
+not in hope: the publish node carries a `when` predicate that reads the gate's
+answer, so `hold` settles that arm with zero spawns (grammar:
+[Gates and branches](../../references/grammar.md#gates-and-branches)). Submit
+it with `workflow {action:"run", graph:{...}}`:
+
+```json
+{
+  "name": "first-run",
+  "nodes": [
+    {"id": "draft", "type": "agent",
+     "goal": "Draft one haiku about gates. Return one fenced JSON object with a haiku field."},
+    {"id": "approve", "type": "gate", "after": ["draft"],
+     "question": "Publish the haiku? Answer 'ship' to publish, 'hold' to stop.",
+     "options": ["ship", "hold"]},
+    {"id": "publish", "type": "agent", "after": ["approve"],
+     "when": "out.approve.answer == 'ship'",
+     "goal": "Publish the approved haiku. Return one fenced JSON object with published true."}
+  ]
+}
+```
+
+## 1. Started
+
+The submit response carries `run_id` (the `<date>-<time>-<name>` slug),
+`routes` (per model-pinned node: what was requested, resolved, and whether it
+was pinged — nodes with no explicit provider+model note "ping skipped" and
+ride the seat default), `models`, `card`, `hint`, and a `lifecycle_notice`.
+
+Visible results, immediately:
+
+- The run directory exists — `graph.json` (the frozen plan), `run.json`
+  (meta: hermes_bin, name, launch-frozen bake), `events.jsonl`, `wf.pid`,
+  plus `logs/`, `nodes/`, `gates/`, `work/`, `steer/`, `runner.lock`,
+  `runner.lease`, `runner.log` and `spawn-ledger.jsonl` as the runner starts.
+- `events.jsonl` opens with `run.started`, then `node.started` for the draft
+  cell (the row carries the child's session key `skey`).
+- `workflow {action:"status", run_id:"<run>"}` reads `running` with
+  `runner_live` true while the first node works — a quick first node can
+  already read `held` by the time you ask.
+- The chat reply renders the `::workflow` card (the read model ships it in
+  `card`).
+
+## 2. Held
+
+The runner finishes draft, reaches the gate, and parks — the runner exits, so
+a held run costs zero tokens. Visible results:
+
+- Status reads `held` and shows the gate: a `gate` block with the gate's
+  `id`, `question` and `options`, and
+  `next: [{action:"release", gate_id:"approve", options:["ship","hold"]}]`.
+  The `explain` line names the blockage and the `blocked_by` field on every
+  downstream cell reads `approve: held at gate`.
+- The gate's clock block reads `phase: "held"` with a `hold` entry
+  (`elapsed_s`; a gate with no `hold_timeout_s` is ceiling `"unbounded"`).
+- On disk: `gates/approve.held.json` (the efp-stamped hold marker) and the
+  `gate.held` event row in `events.jsonl`.
+- The runner records its exit verdict for the hold — `runner_exit.json`
+  with reason `held at approve` (stamped as the runner process exits, a
+  heartbeat after `gate.held`; the status payload then mirrors it under
+  `runner_exit`).
+- The app shows the held run with the question and the requester; each
+  option is its own button, labelled verbatim from `options`.
+
+The handoff is exact: `next` names the gate and lists the permitted answer
+words. The engine records any answer string verbatim — gate options are answer
+data, and the graph's `when` predicates decide what each word does: the
+release commit carries the answer under its `answer` key, and every downstream
+predicate routes on that one field. Answering with one of the listed options
+exactly is therefore the contract between you and the branch — an unknown word
+would commit fine and silently take no arm. An answer NEVER lands on a stopped
+or stopping run (refused: "run is
+stopped/stop pending — answer refused; amend or re-run to continue"), and a
+second answer on the same graph is refused ("gate already answered (current
+graph)").
+
+## 3. Answered — the answer records, nothing restarts
+
+There are two doors onto ONE writer (`_release_core`), and their effects
+differ on purpose:
+
+- **The app card** (POST `runs/<id>/gate` route). Clicking `ship` answers
+  through the UI door. The response is `{"ok": true, "at": "<server ts>"}`;
+  the visible confirmation is a toast ("◇ Answer saved · …") plus a receipt
+  in the gate panel: "Answer saved · nothing will be sent on this path.",
+  "Answered · <at>" and "Nothing restarted." On disk, exactly one new file:
+  `gates/approve.json` — the answer, the graph fingerprint (`_def`) it was
+  answered under, and an `_ui` provenance mark.
+- **The chat tool** — `workflow {action:"release", run_id:"<run>",
+  gate_id:"approve", answer:"ship"}`. Same file written; plus, because the
+  runner is dead, this door also bridges: the response comes back with
+  `auto_resumed` and a hint. On the tool path the answer and a resume travel
+  together.
+
+After the app-card answer and before any resume, status reads
+**`interrupted`** — the shipped word for *answer on record, work not
+running* — and `next` becomes `[{action:"wait"}]`. No answer has resumed
+anything: the UI answer path records only. The one event of this moment is
+the answer file itself; `gate.released` and the committed gate record arrive
+with the resume, not the answer.
+
+## 4. Resumed
+
+Read-only verbs (`status`, `list`) never spawn; the owning agent resumes
+unfinished work with the explicit verb:
+
+`workflow {action:"wait", run_id:"<run>"}`
+
+respawns the runner when it is not live (only this explicit `wait` resumes
+pending or interrupted work) and then blocks, streaming the run to its next
+boundary. Visible results on both arms: `gate.released` in `events.jsonl`,
+and the now-committed gate record `nodes/approve.json` carrying the answer.
+The arms then part, at the same boundary:
+
+- Answered `ship` — the predicate is true, so publish spawns: `node.started`
+  for it follows, with its own `logs/publish.a0.prompt.md` and transcript.
+- Answered `hold` — the predicate is false, so publish is decided WITHOUT any
+  spawn: an `agent.skipped` event names it (default `on_skip: "prune"` commits
+  the terminal skip), and no publish file ever appears under `logs/`.
+
+If the run was submitted from a chat whose session stamp is on
+`run.json`, the resume pushes an owner wake and ledger-records it in
+`wake.jsonl` (tri-state `delivered`); a headless run has no wake target and
+writes no rows — honest absence.
+
+## 5. Completed
+
+Both arms reach the same terminal verdict — a `hold` is a decision, not a
+dropout, and the run finishes deliberately. Status reads `done` with `next`
+empty; on the hold arm the counters show the skip (`skipped` reads 1 of 3).
+Visible results on both arms: `run.done` in the event log,
+`runner_exit.json` now reads reason `done`, every node record committed under
+`nodes/`, and `summary.md` written by the terminal path. The arms differ only
+in publish's receipt: the ship arm adds the child's transcript under
+`logs/publish.a0.log`; on the hold arm publish's committed record reads
+`skipped` and its total absence from `logs/` is the proof the answer was
+never paid a spawn. The run answers `status` forever after — the directory is
+the receipt.
+
+## The five moments, and what points at each
+
+| Moment | Read model says | On disk you can point at |
+|---|---|---|
+| started | `running`, `runner_live` true | run dir with `graph.json`, `run.json`, `wf.pid`; `run.started` |
+| held | `held`; `gate` block; `next` names the gate + options | `gates/approve.held.json`; `gate.held`; `runner_exit.json` reason `held at approve` |
+| answered | `interrupted`; `next: [{action:"wait"}]` | `gates/approve.json` (answer, `_def`, `_ui`) |
+| resumed | `running` again | `gate.released`; `nodes/approve.json` committed; `wake.jsonl` (only when a chat owns the run) |
+| completed | `done`; `next` empty (hold arm: `skipped` 1 of 3) | `run.done`; `runner_exit.json` reason `done`; `summary.md`; hold arm: publish record terminal-skipped, no publish logs |
+
+## Watching from the app: the card, the rail, and the separate opt-in tray
+
+Three surfaces, distinct effects:
+
+- **The chat card is inspection.** The `::workflow` card collapses to one
+  line; its expander opens the view in place (an in-memory toggle — a reload
+  never resurrects it, and expanding answers nothing and resumes nothing).
+  The jump action "View exact gate" only selects that run and gate on the
+  records page; viewing writes nothing anywhere.
+- **The rail is always on, per chat.** One pill per live run the focused
+  chat owns (`runtray` rail: folded into at most three pills with the run's
+  name, state tone, and `${nodes_done}/${nodes_total}` progress); clicking
+  the open pill closes it, clicking another opens that one.
+- **The tray is opt-in and separate.** The collapsible live-run tray in the
+  composer area is hidden by default until the owner setting answers —
+  `plugins.entries.hermes-workflows.settings.tray` through the door's
+  settings read — and it stays optional while the native tray area lands
+  upstream. The rail is untouched by that gate.
+
+The records page folds the fleet into the same sections the list uses —
+Held, Interrupted, Running, Finished (held first; All is the union,
+uncapped). Every row is a read-model row; nothing on that page resumes a
+run.
 
 For a council or census that must hear from every lane, pin the waiting policy
 on that fan-out:
@@ -32,18 +221,20 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | `graph.json` | door at submit; runner on amend consumption | frozen plan — the committed definitions whose efp decides staleness |
 | `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder, `max_seats`) |
 | `amends.jsonl` | door | one row per admitted amendment; the physical line ordinal IS the amendment revision |
-| `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded` … |
-| `nodes/<id>.json` | runner | committed node records (efp-guarded). Failed/partial records carry `node_facts` (`error_class`, `final`, `log_path`, `prompt_path`, attempts) and, on a wall death, the `wall_account` ([03-incidents.md](03-incidents.md)) |
+| `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded`, `gate.held`/`gate.released` … |
+| `nodes/<id>.json` | runner | committed node records (efp-guarded). A gate's commit carries the answer. Failed/partial records carry `node_facts` (`error_class`, `final`, `log_path`, `prompt_path`, attempts) and, on a wall death, the `wall_account` ([03-incidents.md](03-incidents.md)) |
 | `nodes/<id>.<i>.json` | runner | fan-out item records; finalized records carry `disposition` and, once quarantined, `quarantine: {rows_path, rows}` ([02-disposition.md](02-disposition.md), [03-incidents.md](03-incidents.md)) |
 | `nodes/<id>/amendment-applied.json` + `logs/boundary.log` | runner | amendment APPLICATION evidence — the per-node efp movement and one boundary row per amends revision ([04-amendments.md](04-amendments.md)); ships in #691 (open), layout final |
 | `inbox.jsonl` | owner (via `steer`) | steering / kill lines dropped by the owner — the ONE steer channel ([05-steering.md](05-steering.md)) |
 | `steer/<node>[.<i>].a<n>.jsonl` + `.cursor` | runner at spawn | the per-spawn bake of addressed steering lines + its read cursor |
 | `quarantine/<node>[.<i>].jsonl` | runner | durable #61 tree-quarantine rows, one per kill/reap/fail-closed instant; ships in #691 (open), layout final |
-| `gates/<id>.json` | door on `release` | human-gate answers (`<id>.json.unconsumed` when an admission death refused to swallow one) |
-| `wake.jsonl` | runner | every owner-wake attempt with its tri-state `delivered` field |
-| `logs/<id>.a<n>.log` | runner | per-attempt child stdout (the `log_path` the records name) |
+| `gates/<id>.held.json` | runner at the hold | the efp-stamped hold marker — the fact the gate is parked, before any answer |
+| `gates/<id>.json` | door on `release` (tool or UI answer) | human-gate answers (`<id>.json.unconsumed` when an admission death refused to swallow one) |
+| `wake.jsonl` | runner | every owner-wake attempt with its tri-state `delivered` field; no rows when the run carries no chat owner |
+| `logs/<id>.a<n>.log` | runner | per-attempt child stdout (the `log_path` the records name); attempt numbering starts at 0 |
 | `nodes/<id>[.<i>].corpus/` | runner | the banked corpse of a wall-killed lane (`work/`, `stdout_tail.txt`, `manifest.json`) — death-table row `timeout` |
-| `stop.request`, `restart.request`, `wf.pid`, `runner_exit.json` | door / runner | control markers, live pid, the recorded exit verdict |
+| `stop.request`, `restart.request`, `wf.pid`, `runner_exit.json` | door / runner | control markers, live pid, the recorded exit verdict — written at every boundary, including the hold (reason `held at <gate>`) |
+| `summary.md` | runner | written on the terminal path; the one-page account of the finished run |
 | `side_effects.jsonl` | runner | the committed side-effect journal; `wf.py recover <run_id>` reads it back as `{applied, torn, unprovable, safe_redrive}` (ships in #691) |
 
 One level up, the door's other roots: `library/` (shelved graphs),
@@ -71,3 +262,27 @@ death and its one sanctioned repair is in `references/death-table.md`.
 - Banked corpus + `timeout` row: `references/death-table.md` (`_bank_the_corpse`,
   `nodes/<id>[.<i>].corpus/`).
 - Amendment ledger/evidence: [04-amendments.md](04-amendments.md).
+- The hold marker written before the park: `wf.py` (`gates/<id>.held.json,
+  efp-stamped`); the exit verdict at the hold: `wf.py` (`write_runner_exit`).
+- One gate-answer path for tool and UI, refusal texts, the `_ui` provenance
+  mark, and the tool path's `auto_resumed` bridge: `__init__.py`
+  (`_release_core`, `act_release`).
+- `wait` is the only verb that respawns unfinished work: `__init__.py`
+  (`act_wait`, "only this explicit wait resumes unfinished work").
+- The UI receipt copy and the answer-nothing-sent wording:
+  `desktop/plugin.js` (GateActions; "Answer saved · nothing will be sent on
+  this path.", "Nothing restarted. The UI answer path records only").
+- The view-only jump: `desktop/plugin.js` (`gateViewAction`, "View exact
+  gate" — "No session hydration, no composer, no resume").
+- The rail pill model and the in-memory open toggle: `desktop/plugin.js`
+  (`pillModel`, `toggleRail`, `railModel`); the tray opt-in and the
+  always-on rail: `desktop/plugin.js` (`$trayGate`, "SETTINGS GATE"; the
+  PillRail is untouched by the gate).
+- Gate answer validity and efp stamping: `wfcommon.py` (`gate_answer_valid`).
+- The bounded `when` grammar and the answer-routing law: `wfcommon.py`
+  (`when_true`, `when_expr_ok`), references/grammar.md §"Gates and branches"
+  ("Route arms on `out.<gate>.answer`").
+- Agent-level zero-spawn skip (false predicate + `on_skip: "prune"` commits
+  terminal-skipped with `agent.skipped`): `wf.py` (`est-xd3b` branch, before
+  any Popen), pinned by tests/test_when_on_agent_engine.py and
+  examples/basics/approve-publish.json.
