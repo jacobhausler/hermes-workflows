@@ -10,6 +10,19 @@ Every invocation appends one line to $FAKE_LOG so tests can count spawns.
 import sys, os, json, time
 
 args = sys.argv[1:]
+if args[:2] == ["chat", "--help"]:   # s20-label-child capability probe (wf.py
+    # _cli_display_title_capable): print the flag table and exit 0 like the real
+    # argparse; write no logs, no answers. FAKE_DT_CAP=1 advertises the flag.
+    _pl = os.environ.get("FAKE_DT_PROBE_LOG")
+    if _pl:
+        with open(_pl, "a") as _f:
+            _f.write("probe" + chr(10))
+    if os.environ.get("FAKE_DT_PROBE_FAIL") == "1":
+        sys.exit(3)
+    print("usage: fake hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
+    if os.environ.get("FAKE_DT_CAP") == "1":
+        print("  --display-title LABEL   display-only session label (creation metadata)")
+    sys.exit(0)
 _FAKE_HOME = os.environ.get("HERMES_HOME") or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tmp-fake-home")
 os.makedirs(_FAKE_HOME, exist_ok=True)
 if "--query-file" in args:

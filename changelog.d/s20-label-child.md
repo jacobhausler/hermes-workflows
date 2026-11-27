@@ -16,3 +16,14 @@ machine session key stays the join for search, KPIs, spend accounting and Stop
 attribution, and a node without the key (or a runner without this slice, or an
 older gateway that never advertised the field) spawns byte-identical argv — no
 shim renames storage.
+
+The pair is gated on MEASURED CLI capability, never a version guess: before a
+labelled spawn the runner probes `chat --help` on the configured child CLI
+(argparse prints the flag table and exits before any connection or gateway
+touch) and checks the exact `--display-title` token. One probe per runner,
+cached. A clean help without the flag is a real pre-feature negative: the pair
+is omitted, the argv is byte-identical to the pre-label shape, and a
+`dispatch.warn kind=display_title_unsupported` names the spawn — an old core is
+never handed an unknown flag. Any other probe outcome (non-zero help, timeout,
+unreadable bin) is undecidable: the node fails typed `spawn` naming the probe
+instead of guessing.

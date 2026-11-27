@@ -8746,13 +8746,21 @@ def _cli_display_title_capable(meta):
     # flag token in the help text. Any death (timeout, non-zero, unreadable
     # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
     # of guessing. One probe per runner, cached in meta like the clamp cache.
+    if "_dt_capable" in meta:
+        return meta["_dt_capable"]
     cap = meta.get("_dt_capable")
     if cap is None:
         try:
             r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
                                capture_output=True, text=True, timeout=30, input="")
-            toks = set((r.stdout or "").split())
-            cap = bool(r.returncode == 0 and "--display-title" in toks)
+            # rc==0 with the exact token = capable; rc==0 without it = a genuinely
+            # pre-feature CLI (argparse help always exits 0, so a clean table with
+            # no flag is a real negative). ANY other outcome (non-zero help = a
+            # broken CLI that would die on every invocation, timeout, unreadable
+            # bin) is undecidable — the caller refuses the spawn rather than
+            # guessing, and the answer is cached so the refusal is once, not a
+            # retry storm.
+            cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
         except Exception:
             cap = None
         meta["_dt_capable"] = cap
@@ -8868,11 +8876,32 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # the flag anywhere it cannot create); the attempt re-spawn carries the SAME
         # bytes and the gateway's fresh-only stamp keeps the first label — re-entry
         # never mutates it. Verbatim author bytes: the gateway's sanitize law is the
-        # one label/time/fallback law, the runner adds no formatting of its own, and
-        # an older core that never advertised the field stores nothing and is unharmed.
+        # one label/time/fallback law, the runner adds no formatting of its own. The
+        # pair is gated on MEASURED capability only (helper above): a core whose help
+        # does not advertise the flag is pre-feature, so the pair is omitted and the
+        # argv stays byte-identical to the pre-label shape; an unmeasurable probe fails
+        # closed — the node dies typed and an old core never eats the unknown flag.
         # The machine title stays the join for state.db counters, KPIs and Stop.
         if node.get("display_title"):
-            cmd += ["--display-title", str(node["display_title"])]
+            cap = _cli_display_title_capable(meta)
+            if cap is None:
+                log(run, "dispatch.fail", node=node["id"], spawn=spawn_no,
+                    detail="display-title capability probe died — failing closed "
+                           "instead of guessing the child CLI's argv shape")
+                return {"status": "failed",
+                        "error": f"spawn failed ({spawn_no}x): display-title "
+                                 "capability probe undecidable; refused the spawn",
+                        "error_class": "spawn", "ms": 0, "spawn": spawn_no,
+                        "attempts": 1}
+            log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
+                display_title="carried" if cap else "omitted")
+            if cap:
+                cmd += ["--display-title", str(node["display_title"])]
+            else:
+                log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
+                    kind="display_title_unsupported",
+                    detail="child CLI does not advertise --display-title; pair "
+                           "omitted (argv identical to pre-label shape)")
     # est-2ek.1.164: the fallback ladder re-spawns THIS node on a declared
     # alternate model — the ask reaches the CLI as -m, the node DEF is never
     # mutated (author-form provenance law: a ladder rung is a spawn choice,
@@ -8918,6 +8947,18 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                                         model_override=model_override)
     if _rx is not None:
         return _rx
+    # s20-label-child fail-closed twin: whatever happened between plan and here,
+    # a not-capable measurement must NEVER reach Popen with the pair in argv.
+    if (node.get("display_title") and meta.get("_dt_capable") is False
+            and "--display-title" in cmd):
+        log(run, "dispatch.fail", node=node["id"], spawn=spawn_no,
+            detail="labelled argv reached Popen under an old-core measurement — "
+                   "refusing the spawn (fail closed)")
+        return {"status": "failed",
+                "error": f"spawn failed ({spawn_no}x): display-title pair reached "
+                         "the argv under a not-capable CLI measurement",
+                "error_class": "spawn", "ms": 0, "spawn": spawn_no,
+                "attempts": 1}
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox
