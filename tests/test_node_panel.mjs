@@ -372,4 +372,34 @@ const activeTabOf = tree => {
     'the node view with no item picked retains the aggregate and marker')
 }
 
+// ---- bd_2026-11-13-s20-jtf-panel (retention): parked, steer and the model
+// line are DISTINCT recorded facts; a migration that drops any of them or
+// renders an absent parked as a zero re-breaks the panel's source truth. The
+// opt badge is NodeCard's delegation marker (outside this harness): its pin is
+// a source-level retention law, exactly like the Drawer-alias pin up top.
+{
+  assert.ok(/def\.optional \? jsx\('span', \{ children: 'opt' \}\)/.test(src),
+    "the graph card keeps its 'opt' badge (retention law)")
+  const shown = {
+    status: 'failed', type: 'agent', error_class: 'provider_400', error: 'boom',
+    attempts: 1, attempts_log: null, final: null, harvest: null, output: null, ms: 1, started: 1,
+    log_path: null, prompt_path: null, efp: null, skey: null,
+    steer: { queued: 3, baked: 1, consumed: 0 },
+    parked: { reason: 'ratelimit', backoff_s: 300 }
+  }
+  const tree = render({ detail: detailFor(graphNode({}), shown), sel: { runId: 'r1', nodeId: 'a' }, tab: ['a:failed', 'Output'] })
+  const t = texts(tree).join('|')
+  assert.ok(/queued 3 .*baked 1 .*consumed 0/.test(t), 'steer triple renders with a real zero — recorded zeros are facts, not fabrications')
+  assert.ok(t.includes('"reason": "ratelimit"') && t.includes('"backoff_s": 300'), 'parked renders its recorded reason and backoff')
+  assert.ok(t.includes('m · p · medium'), 'model·provider·reasoning badges retained')
+  const secTitles = walk(tree).filter(n => n.type === 'div' && typeof n.props?.children === 'string').map(n => n.props.children)
+  assert.ok(secTitles.includes('parked') && secTitles.includes('steer'), 'parked and steer are separate labeled sections, never one merged chip')
+  // An absent parked hides (no zero, no empty chip); the model line shows only
+  // the parts the def carries.
+  const bare = render({ detail: detailFor(graphNode({ provider: 'unknown', reasoning: 'unknown' }), { ...shown, parked: undefined }), sel: { runId: 'r1', nodeId: 'a' }, tab: ['a:failed', 'Output'] })
+  const tb = texts(bare).join('|')
+  assert.ok(!/\bparked\b/.test(tb), 'no parked section when the record names none')
+  assert.ok(/(^|\|)m(\||$)/.test(tb), 'a def with only a model prints only the model — unknowns are dropped, never printed')
+}
+
 console.log('ALL PASS: NodePanel — one node truth, closed facts, unknown-not-zero, tabs by status, one tail, no second assembler')
