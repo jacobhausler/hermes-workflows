@@ -1,25 +1,54 @@
-# Manual installation — Hermes Workflows 1.4.13
+# Manual installation and rollback — Hermes Workflows X.Y.Z
 
-The catalog path (`hermes plugins install hermes-workflows`) is the recommended install; see [README.md](README.md). This file covers installing from a release zip, or by hand from a checkout. Backend and desktop app may be on different machines.
+**Release draft.** `X.Y.Z` is the single substitution freeze performs: replace
+every `X.Y.Z` with the published tag's version (no leading `v`) and require it
+to equal `install.json.version` inside the release ZIP. No other text changes
+at freeze. This document was rehearsed on a disposable prefix (a throwaway
+`HERMES_HOME` and staging directory) — it certifies the procedure, not any
+production machine. Per-target verification after installation is rollout
+work and belongs on host receipts.
+
+The catalog path (`hermes plugins install hermes-workflows`) is the recommended
+install; see [README.md](README.md). This file covers installing from a release
+zip and the upgrade and rollback lanes. Backend and desktop app may be on
+different machines. On each machine, `HERMES_HOME` is the active profile home
+(the default is `$HOME/.hermes`; a named profile is that profile's home — every
+command below honors the variable and nothing here is host-specific). Do not
+copy state or workflow runs into the package, and do not copy one machine's
+`HERMES_HOME` layout onto another's app.
+
+## Requirements (both machines)
+
+- Hermes Agent v2026.9.21 or newer (package version >=0.21.4) is required for
+  the measured stock quiet one-shot and turn-report contract. Older core
+  versions may skip plugin admission.
+- `python3` (or an explicit Python 3 interpreter path) and `unzip`; on macOS
+  `shasum -a 256` substitutes for `sha256sum`.
+- Node.js is needed only to run the desktop-half syntax gate and the suite.
 
 ## Verify and unpack on each machine that needs a component
 
-Place the ZIP and `.zip.sha256` sidecar together. Use `python3` (or an explicit Python 3 interpreter path) and `unzip`; on macOS `shasum -a 256` substitutes for `sha256sum`:
+Place the ZIP and `.zip.sha256` sidecar together:
 
     cd "$HOME"
-    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-1.4.13.zip.sha256; else shasum -a 256 -c hermes-workflows-1.4.13.zip.sha256; fi
+    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-X.Y.Z.zip.sha256; else shasum -a 256 -c hermes-workflows-X.Y.Z.zip.sha256; fi
     PACKAGE_STAGE="$(mktemp -d "$HOME/hermes-workflows.XXXXXX")"
-    unzip -q "$HOME/hermes-workflows-1.4.13.zip" -d "$PACKAGE_STAGE"
-    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-1.4.13"
+    unzip -q "$HOME/hermes-workflows-X.Y.Z.zip" -d "$PACKAGE_STAGE"
+    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-X.Y.Z"
     (cd "$PACKAGE_DIR" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
 
-Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the archive stores executable modes, but Python extraction may discard them. In particular, `tests/fake` — the fake Hermes launcher the hermetic tests use in place of a real install — must stay executable. Keep the staging tree until verification completes.
+Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
+archive stores executable modes, but Python extraction may discard them. In
+particular, `tests/fake` — the fake Hermes launcher the hermetic tests use in
+place of a real install — must stay executable. Keep the staging tree until
+verification completes. The in-package `SHA256SUMS` covers every shipped file,
+including `desktop/plugin.js`, so the app half's provenance rides the same
+verification step.
 
-Hermes Agent v2026.9.21 or newer (package version >=0.21.4) is required for the measured stock quiet one-shot and turn-report contract. Older core versions may skip plugin admission.
+## Backend host — fresh install
 
-## Backend host
-
-Set `HERMES_HOME` to the active backend profile home; the default is `$HOME/.hermes`. If an older plugin directory already exists, stop and back it up rather than overlay it. Do not copy state or workflow runs into the package.
+Set `HERMES_HOME` to the active backend profile home. If an older plugin
+directory already exists, do not overlay it — use the upgrade lane below.
 
     HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
     test ! -e "$HERMES_HOME/plugins/hermes-workflows"
@@ -28,53 +57,208 @@ Set `HERMES_HOME` to the active backend profile home; the default is `$HOME/.her
     hermes plugins validate "$HERMES_HOME/plugins/hermes-workflows"
     hermes plugins enable hermes-workflows
 
-The package root's `install.json` — the one sidecar schema `pack.py` stamps at build
-time (`version`, `source_commit`, `packaged_at`, `source_repo`) — rides the copy, so
-the plugin directory records its origin in the same step as the code — one copy,
-no separate write step (the documented step is `test ! -e` + `cp -R`, not an
-atomic write); the door's
-`doctor_version` reads that origin back in one pass. A plugin directory installed
-before `source_repo` existed keeps working: the field reads `null`, never an
-invented origin.
+The package root's `install.json` — the one sidecar schema `pack.py` stamps at
+build time (`version`, `source_commit`, `packaged_at`, `source_repo`) — rides
+the copy, so the plugin directory records its origin in the same step as the
+code — one copy, no separate write step (the documented step is `test ! -e` +
+`cp -R`, not an atomic write); the door's `doctor_version` reads that origin
+back in one pass. A plugin directory installed before `source_repo` existed
+keeps working: the field reads `null`, never an invented origin.
 
-The bundled skill is registered by the plugin as `hermes-workflows:workflow`; that registration is the skill's single source of truth. For direct CLI discovery outside plugin registration, link the INSTALLED plugin directory's skill into the active profile so it tracks every plugin update — do NOT maintain a copied fork (a copy silently freezes at the plugin version it was taken from and trains stale grammar), and do not link the temporary `$PACKAGE_DIR` staging tree (it vanishes when unpacked, leaving a dangling link):
+The bundled skill is registered by the plugin as `hermes-workflows:workflow`;
+that registration is the skill's single source of truth. For direct CLI
+discovery outside plugin registration, link the INSTALLED plugin directory's
+skill into the active profile so it tracks every plugin update — do NOT
+maintain a copied fork (a copy silently freezes at the plugin version it was
+taken from and trains stale grammar), and do not link the temporary
+`$PACKAGE_DIR` staging tree (it vanishes when unpacked, leaving a dangling
+link):
 
     test ! -e "$HERMES_HOME/skills/workflow"
     mkdir -p "$HERMES_HOME/skills"
     ln -s "$HERMES_HOME/plugins/hermes-workflows" "$HERMES_HOME/skills/workflow"
 
-If a symlink is impossible on the host, copy instead — but then re-copy after every plugin update, and treat drift as a bug. If a copied or hand-edited skill already exists where the link would go, stop and reconcile it with the package before linking; never silently discard local edits, upstream them (issue on the plugin repo) so the package can carry them.
+If a symlink is impossible on the host, copy instead — but then re-copy after
+every plugin update, and treat drift as a bug. If a copied or hand-edited skill
+already exists where the link would go, stop and reconcile it with the package
+before linking; never silently discard local edits, upstream them (issue on the
+plugin repo) so the package can carry them.
 
-Enablement and copied source are not proof the running gateway loaded them. Restart the process that hosts `hermes serve` after applying the verified plugin (on rigs with separate systemd units, that is the serve/dashboard unit — `hermes plugins enable` hot-loads gateway commands only), then verify plugin admission, mounted API and tool registration in the new process. Dashboard registration is API-only with a hidden tab.
+Enablement and copied source are not proof the running gateway loaded them.
+Restart the process that hosts `hermes serve` after applying the verified
+plugin (on rigs with separate systemd units, that is the serve/dashboard unit
+— `hermes plugins enable` hot-loads gateway commands only), then run the
+Verification section below in the new process. Dashboard registration is
+API-only with a hidden tab.
+
+## Backend host — upgrade (an install already exists)
+
+An existing plugin directory may carry local hotpatches, so its bytes can match
+neither the previous release nor the tracked pin. Never overlay; back up first
+— that backup is the rollback point.
+
+    HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
+    hermes plugins list --json | python3 -c 'import json,sys; print([ (p.get("name"), p.get("version")) for p in json.load(sys.stdin) if "workflow" in str(p) ]) '
+    BACKUP="$HERMES_HOME/plugins/hermes-workflows.pre-$(date +%Y%m%dT%H%M%S)"
+    mv "$HERMES_HOME/plugins/hermes-workflows" "$BACKUP"
+    cp -R "$PACKAGE_DIR" "$HERMES_HOME/plugins/hermes-workflows"
+    hermes plugins validate "$HERMES_HOME/plugins/hermes-workflows"
+    hermes plugins enable hermes-workflows
+
+Before the `mv`, call `workflow {"action":"list"}` and stop every live run with
+`workflow {"action":"stop","run_id":"<id>"}` — detached runners survive session
+end, restart, and disable. If this host keeps the optional skill link, refresh
+it after the swap (it points at the directory, so `ln -sfn` re-points nothing;
+verify with `readlink`). Restart the process hosting `hermes serve`, then run
+Verification below — the version must read `X.Y.Z`, and the `BACKUP` path
+belongs on the host receipt.
+
+A tracked install may alternatively run `hermes plugins update
+hermes-workflows` (add `--force` when the security scan returns a caution
+verdict; a dangerous verdict still blocks): it reinstalls from the recorded
+update URL. On any hand-touched tree, take the `mv` backup anyway — an update
+is not a backup.
 
 ## Desktop app machine
 
-Verify/unpack the same archive locally as above. Use that machine's `HERMES_HOME`, not the backend machine's. The app-level plugin is a separate file:
+Verify/unpack the same archive locally as above. Use that machine's
+`HERMES_HOME`, not the backend machine's. The app-level plugin is one file —
+`desktop/plugin.js` is the app half's ONLY runtime asset; the repo's
+`desktop/src/` mirrors are development-time, never installed.
 
     HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
     mkdir -p "$HERMES_HOME/desktop-plugins/hermes-workflows"
     cp "$PACKAGE_DIR/desktop/plugin.js" "$HERMES_HOME/desktop-plugins/hermes-workflows/plugin.js"
 
-The desktop plugin watcher loads the changed file. Enable/check it in Settings → Plugins or Capabilities → Plugins; use Reload desktop plugins if needed. Verify the app file checksum matches the archive and the backend API is mounted.
+Upgrade: stamp the previous file first, then copy over it.
+
+    cd "$HERMES_HOME/desktop-plugins/hermes-workflows"
+    test ! -e plugin.js || mv plugin.js "plugin.js.pre-$(date +%Y%m%dT%H%M%S)"
+    cp "$PACKAGE_DIR/desktop/plugin.js" plugin.js
+
+The desktop plugin watcher loads the changed file. Enable/check it in
+Settings → Plugins or Capabilities → Plugins; use Reload desktop plugins if
+needed. Two surfaces are opt-in on a fresh app: the live-run tray renders only
+when the plugin's `tray` setting reads true (config key
+`plugins.entries.hermes-workflows.settings.tray`; an unanswered or unreachable
+settings read keeps it hidden — the under-composer pill strip is always on),
+and a Desktop gate answer is record-only: it writes through the backend's
+answer door with `_ui` provenance and never auto-resumes the run — the owning
+agent drives it.
+
+## Verification (after fresh install, upgrade, or rollback)
+
+1. **Admission.** In the restarted serving process's log
+   (`$HERMES_HOME/logs/gui.log`) a `Mounted plugin API routes:
+   /api/plugins/hermes-workflows/` line NEWER than the restart must appear.
+   A `401` on `/api/plugins/hermes-workflows/runs` is *not* proof — the auth
+   layer answers 401 for any path, mounted or not.
+2. **Version truth.** `hermes plugins list --enabled` shows the plugin;
+   `hermes plugins list --json` carries its version. Then ask the door:
+   `workflow {"action":"doctor_version"}` returns `{live_version,
+   newest_packaged, source_commit, source_repo, drift}` read-only, no
+   network. After an upgrade or rollback to this release, `live_version` and
+   `newest_packaged` must equal the release version and `source_commit` the
+   release commit; `drift` reports a mismatch between the declared
+   `plugin.yaml` version and the `install.json` provenance actually on disk
+   — it is a version/provenance comparison over the declared fields, not a
+   byte-integrity check of the plugin's code.
+3. **Tool + skill registration.** The `workflow` tool answers in a fresh
+   session on this profile; the skill is served by the plugin registration
+   (no separate install step).
+4. **One live smoke.** Run a cheap single-node graph with `model`/`provider`
+   pinned to a route verified on this seat (an unset model rides the seat
+   default and surfaces as `provider_400`/`429` on every child), then
+   `wait` it to `done` and read its committed output. Prior receipts or
+   copied plugin bytes do not prove the newly loaded install.
+5. **Watchdog.** The first accepted launch arms one self-terminating core
+   cron job, `hermes-workflows-tick` (`no_agent`, default cadence `every 2m`,
+   tunable via `WF_TICK_SCHEDULE` or config `workflows.tick_schedule`); it
+   revives dead runners and deletes itself once no run stays active — between
+   runs there is no job and nothing fires.
+6. **Desktop half.** The installed app file's SHA-256 equals the
+   `desktop/plugin.js` row of the release `SHA256SUMS`, and the WORKFLOWS
+   strip renders (Settings → Plugins toggle, then Reload desktop plugins).
+
+## Rollback
+
+Rollback restores code, never state: workflow runs, the library, `state.db`,
+logs, profile data and archives are forward-only and stay in place. Stop
+newer-version runs BEFORE rolling back the plugin — an older runner makes no
+promise about parsing receipts written by a newer one.
+
+1. `workflow {"action":"list"}`, then `workflow {"action":"stop",
+   "run_id":"<id>"}` for every live run.
+2. `hermes plugins disable hermes-workflows`. Disablement persists in the
+   profile's plugin-selection state — the enabled allow-list and disabled
+   list are written by the same admission transaction the Desktop toggle
+   uses — so it survives swapping the files under `plugins/` and it survives
+   a restart. A rollback that stops at "the files are back" leaves the
+   plugin disabled.
+3. Backend: move the current directory aside and restore the backup taken in
+   the upgrade lane:
+
+       mv "$HERMES_HOME/plugins/hermes-workflows" "$HERMES_HOME/plugins/hermes-workflows.rolledback-$(date +%Y%m%dT%H%M%S)"
+       mv "$BACKUP" "$HERMES_HOME/plugins/hermes-workflows"
+
+4. Re-enable through the persisted law: the restored files do not undo step
+   2 — the supported command does.
+
+       hermes plugins enable hermes-workflows
+
+   `hermes plugins list --enabled` must name the plugin again before the
+   restart below.
+5. Desktop: `mv` the stamped `plugin.js.pre-<ts>` back into place (the
+   watcher hot-loads the restore; reload desktop plugins if the tab lags).
+6. Restart the process hosting `hermes serve`.
+7. Re-run the Verification section: admission line fresh, `doctor_version`
+   `live_version` reading the PRIOR release, one live smoke green.
+   `doctor_version` compares the restored `plugin.yaml` declared version
+   against the `install.json` provenance on disk and reads no other bytes:
+   a manual hotpatch carried inside the backup is invisible to it — `drift`
+   reports version/provenance mismatch only. If the backup may carry local
+   edits, reconcile it against your host receipt notes and the release
+   `SHA256SUMS`; that check is rollback work on the host, not something
+   this release detects for you.
+
+If there is no backup (rolling back a fresh install), disable and remove the
+paths listed in Removal instead.
 
 ## Source-tree verification
 
-Use the active host's Python 3 and Node.js, not a hard-coded installation path. Run in a disposable extracted checkout; the suite harness sandboxes `HERMES_HOME` itself, and the hermetic tests drive the bundled fake Hermes launcher (`tests/fake`, executable) instead of a real Hermes install.
+Use the active host's Python 3 and Node.js, not a hard-coded installation
+path. Run in a disposable extracted checkout; the suite harness sandboxes
+`HERMES_HOME` itself, and the hermetic tests drive the bundled fake Hermes
+launcher (`tests/fake`, executable) instead of a real Hermes install.
 
-The one canonical suite entry is the same command CI runs: it executes every Python and Node test serially, bounds each test with its own timeout, sandboxes `HERMES_HOME`, and writes a pass/fail ledger plus per-test logs into the output directory:
+The one canonical suite entry is the same command CI runs: it executes every
+Python and Node test serially, bounds each test with its own timeout,
+sandboxes `HERMES_HOME`, and writes a pass/fail ledger plus per-test logs into
+the output directory:
 
     cd "$PACKAGE_DIR"
     test -x tests/fake
     node --check desktop/plugin.js
     python3 scripts/suite.py . ci-out
 
-`node --check desktop/plugin.js` is the quick syntax gate for the desktop half; `python3 scripts/suite.py . ci-out` is the full verification. Check `ci-out/exits.json` for the result: any non-zero exit row means a failing test, and its log file sits beside it.
+`node --check desktop/plugin.js` is the quick syntax gate for the desktop
+half; `python3 scripts/suite.py . ci-out` is the full verification. Check
+`ci-out/exits.json` for the result: any non-zero exit row means a failing
+test, and its log file sits beside it.
 
 ## Removal
 
-Before disabling, call `workflow {"action":"list"}` and stop every live run with `workflow {"action":"stop","run_id":"<id>"}`. Detached runners can survive session end, gateway restart and plugin disable; disable is not a stop command. Then disable the plugin, remove only its source directory and app-level plugin file, then restart the backend and reload desktop plugins. Remove the optional skill link (or copied skill, if this host could not symlink) only if you installed it. Workflow runs, the library, state.db, logs, existing profile data and archives are preserved, not uninstalled.
+Before disabling, call `workflow {"action":"list"}` and stop every live run
+with `workflow {"action":"stop","run_id":"<id>"}`. Detached runners can
+survive session end, gateway restart and plugin disable; disable is not a stop
+command. Then disable the plugin, remove only its source directory and
+app-level plugin file, then restart the backend and reload desktop plugins.
+Remove the optional skill link (or copied skill, if this host could not
+symlink) only if you installed it. Workflow runs, the library, state.db, logs,
+existing profile data and archives are preserved, not uninstalled.
 
     hermes plugins disable hermes-workflows
     printf '%s\n' "$HERMES_HOME/plugins/hermes-workflows" "$HERMES_HOME/desktop-plugins/hermes-workflows" "$HERMES_HOME/skills/workflow"
 
-After checking these paths, remove selected source directories manually. This candidate does not execute deletion, restart, publication or installation.
+After checking these paths, remove selected source directories manually. This
+candidate does not execute deletion, restart, publication or installation.

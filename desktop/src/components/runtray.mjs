@@ -52,6 +52,23 @@ const parseTime = v => {
   const t = Date.parse(v)
   return Number.isFinite(t) ? t : NaN
 }
+// The ONE comparator law for the tray's time axes (live `started`, finished
+// `updated`) — a TOTAL order (AGENTS 4c.12). Buckets first: a row with a
+// parseable time outranks a row without one; inside the known bucket times
+// compare DESC; unparseable-vs-unparseable and exact ties compare 0, so V8's
+// stable sort resolves them by ledger INPUT order. Because-clause for the
+// bottom bucket: an unparseable timestamp is never fabricated onto the axis,
+// and the old NaN→+0 law ("tied with EVERY valid time") was intransitive —
+// older~unknown, unknown~newer, yet newer>older — so a ledger
+// [older, unknown, newer] could keep older ahead of newer (est-s20 review:
+// tray_probe.js.txt). A fixed bucket breaks no tie law that was real: ties
+// among knowns and among unknowns still fall to input order.
+const timeDesc = axis => (a, b) => {
+  const ta = parseTime(a[axis]), tb = parseTime(b[axis])
+  const ka = Number.isFinite(ta), kb = Number.isFinite(tb)
+  if (ka && kb) return tb - ta
+  return ka ? -1 : kb ? 1 : 0
+}
 const runStatusOf = r => (r && r.status) || 'pending'
 // Root parity (review #233): the public status word is the FINAL lifecycle
 // table law — done reads Finished; every other raw status keeps its exact
@@ -92,16 +109,39 @@ export function trayScoping(runs, sid) {
   })
 }
 
-/** RUNNING-ONLY ledger: rows = runs whose status ∉ TERMINAL (terminal runs
- *  LEAVE: no ack ledger, no 60 s recap); order = the splitRuns comparator
- *  (held first, then the rest by started desc), uncapped (every live run
- *  listed); null/empty ledgers are clean empties, never a throw. */
-export function trayRunModel(runs) {
+/** THE SOLE live comparator (s20; 3gh law: 'held input order then other live
+ *  runs started-desc with documented tie law'). Total order, named in code
+ *  per the collapse-to-one law (AGENTS 4c.12):
+ *   - held rows stay in the ledger's INPUT order, on top, never re-sorted;
+ *   - every other live run is ordered by `started` DESC;
+ *   - TOTAL ORDER (timeDesc('started')): equal `started` values keep the
+ *     ledger's INPUT order (comparator 0 + V8 stable sort); an unparseable
+ *     `started` is never fabricated onto the time axis and sinks BELOW every
+ *     known time (bottom bucket), unparseable-vs-unparseable keeping INPUT
+ *     order — the old NaN→+0 'tied with every valid time' law was
+ *     intransitive and let [older, unknown, newer] keep older ahead of newer
+ *     (est-s20 review, tray_probe.js.txt).
+ *  splitRuns / railModel / trayRunModel are THE SAME law; no second
+ *  comparator may be born (tests/ship20-tray-order.mjs asserts trayOrder ==
+ *  splitRuns.active on one shared ledger — the sole-comparator contract the
+ *  mount lanes must honor when they wire plugin.js; the mount patch must
+ *  carry timeDesc verbatim, since splitRuns' subtraction at plugin.js:1099
+ *  still has the pairwise-tie defect). Pure. */
+export function trayOrder(runs) {
   const live = (runs || []).filter(r => r && !TERMINAL.has(runStatusOf(r)))
   const held = live.filter(r => runStatusOf(r) === 'held')
   const rest = live.filter(r => runStatusOf(r) !== 'held')
-    .sort((a, b) => parseTime(b.started) - parseTime(a.started))
-  return { rows: [...held, ...rest].map(r => ({ id: r.id, status: runStatusOf(r), run: r })) }
+    .sort(timeDesc('started'))
+  return [...held, ...rest]
+}
+
+/** RUNNING-ONLY ledger: rows = runs whose status ∉ TERMINAL (terminal runs
+ *  LEAVE: no ack ledger, no 60 s recap); order = the splitRuns comparator
+ *  (held first, then the rest by started desc), uncapped (every live run
+ *  listed); null/empty ledgers are clean empties, never a throw. Rows are
+ *  trayOrder's output — one comparator, one table (s20). */
+export function trayRunModel(runs) {
+  return { rows: trayOrder(runs).map(r => ({ id: r.id, status: runStatusOf(r), run: r })) }
 }
 
 /** #22-parity alias — the ledger model, one name per the mirror contract. */
@@ -111,6 +151,58 @@ export const trayModel = trayRunModel
  *  uncapped. Terminal runs leave outright (no recap window). */
 export function trayLiveModel(runs) {
   return trayRunModel(runs).rows.map(r => r.run)
+}
+
+/** The clean-finished fold threshold (est-s20; the more-than-six fold rule):
+ *  the fold EXISTS only when the clean-finished count is STRICTLY GREATER
+ *  than six — six exposes every row with no disclosure, seven defaults
+ *  closed, seventeen opens all 17. A cap-5 list with silent loss is retired:
+ *  +K honesty — the opened fold renders the ENTIRE counted set. */
+export const FOLD_MIN_CLEAN = 6
+
+/** The clean-finished fold over one owned ledger (pure, MOUNT-FREE — the
+ *  mount lanes wire it into the expanded tray / collection when plugin.js
+ *  replaces the cap-5 terminalFold; until then this mirror is the contract).
+ *  Partitions (DESIGN.md:72): failures and unresolved attention are partitioned
+ *  OUT before the clean count, so a failure can never enter the fold,
+ *  including transiently:
+ *   - live:      the SOLE-comparator live rows (trayOrder — held input order,
+ *                then started desc; held IS the attention partition, visible
+ *                outside the fold, never counted as finished);
+ *   - outside:   terminal-but-not-clean rows (raw failed / raw stopped) —
+ *                explicit outside the fold, never renamed, never counted;
+ *   - fold:      the clean-finished group — membership is the RAW status
+ *                'done' only (the row chip reads 'Finished', every other raw
+ *                status keeps its exact word), ordered by `updated` DESC with
+ *                the SAME one total order (timeDesc('updated'): exact ties and
+ *                unparseable-vs-unparseable keep ledger input order; an
+ *                unparseable `updated` sinks below every known time — the
+ *                recently-finished-first axis of the one time comparator, as
+ *                splitRuns' terminal list sorts).
+ *                Folds iff count > FOLD_MIN_CLEAN; closed renders NO rows
+ *                behind the disclosure (closed-by-default, right chevron);
+ *                open renders every counted row, uncapped, so all 17 stay
+ *                reachable. Disclosure copy `▸ N finished` closed,
+ *                `▾ N finished` open, N = exact membership (aria-expanded
+ *                rides `fold.open`). Pure; null ledgers are clean empties. */
+export function trayCleanFoldModel(runs, foldOpen = false) {
+  const list = (runs || []).filter(Boolean)
+  const row = r => ({ id: r.id, status: runStatusOf(r), run: r })
+  const clean = list.filter(r => runStatusOf(r) === 'done')
+    .sort(timeDesc('updated'))
+  const outside = list.filter(r => TERMINAL.has(runStatusOf(r)) && runStatusOf(r) !== 'done')
+  const folds = clean.length > FOLD_MIN_CLEAN
+  const open = folds ? !!foldOpen : true
+  return {
+    live: trayOrder(list).map(row),
+    outside: outside.map(row),
+    fold: {
+      folds, open,
+      count: clean.length,
+      label: folds ? `${open ? '▾' : '▸'} ${clean.length} finished` : null,
+      rows: open ? clean.map(row) : [],
+    },
+  }
 }
 
 /** Pictured density label over the given (already-scoped) set — the
