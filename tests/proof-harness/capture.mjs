@@ -511,6 +511,99 @@ const EX = { usage: 2, notImplemented: 3, preflight: 4, boot: 5, api: 6, capture
 class Bail extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const die = (code, msg) => { throw new Bail(code, msg); };
 
+// -- Record-page style identity (baseline shots 04/05) ------------------------
+// The record-page proof is the hoisted <style> ONLY WorkflowsPage mounts, and
+// that element now identifies itself by a CONTENT DIGEST href over the full
+// emitted bytes (plugin.js stylesheet-identity block; the hand-bumped
+// `hermes-workflows.3.css` counter is retired). The expected identity is read
+// off the STAGED plugin bytes themselves — same stub-SDK module load as
+// tests/ship20-style-identity.mjs — so this harness owns no copy of the
+// vocabulary or the digest: any token/keyframe edit in the plugin re-versions
+// the emission and re-binds this lookup automatically. No compat shim, no
+// runtime CSS, no build deps, no second token source.
+export async function emittedRecordStyle(pluginSource) {
+  const stubSdk = `
+const atom = v => { let x = v; return { get: () => x, set: n => { x = n } } }
+export { atom }
+export const atom0 = atom
+export const Badge = 'Badge', Button = 'Button', cn = (...a) => a.filter(Boolean).join(' ')
+export const Codicon = 'Codicon', EmptyState = 'EmptyState', ScrollArea = 'ScrollArea'
+export const StatusDot = 'StatusDot', PanelListRow = 'PanelListRow', PanelPill = 'PanelPill'
+export const PanelSectionLabel = 'PanelSectionLabel'
+export const atoms = { focusedSessionId: atom(''), focusedStoredSessionId: atom('') }
+export const host = { state: atoms, navigate: () => {}, notify: () => {} }
+export const ROUTES_AREA = 'routes', PANES_AREA = 'panes', TRANSCRIPT_DIRECTIVE_AREA = 'transcript.directives'
+export const COMPOSER_AREAS = { top: 'composer.top' }
+export const Tip = 'Tip'
+export const SIDEBAR_NAV_AREA = 'sidebar.nav', STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' }
+export const queries = { list: { runs: [] }, run: null }
+export const useMutation = () => ({ isPending: false, mutate: () => {} })
+export const useQuery = q => (Array.isArray(q.queryKey) && q.queryKey[1] === 'run'
+  ? { data: queries.run, error: null }
+  : { data: queries.list, error: null })
+export const useQueryClient = () => ({ invalidateQueries: () => {} })
+export const useValue = a => (a && typeof a.get === 'function' ? a.get() : null)
+export const ctxRestStub = () => Promise.reject(new Error('no backend in test'))
+`
+  const stubReact = `
+export const useEffect = () => {}, useId = () => 't-0', useRef = () => ({ current: null }), useState = i => [typeof i === 'function' ? i() : i, () => {}]
+export default { useEffect, useId, useRef, useState }
+`
+  const stubJsx = `
+export const jsx = (type, props, key) => ({ type, props: props || {}, key })
+export const jsxs = jsx
+export const Fragment = 'Fragment'
+`
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui2-proof-style-'));
+  try {
+    const f = (name, text) => { const p = path.join(tmp, name); fs.writeFileSync(p, text); return pathToFileURL(p).href; };
+    const sdkHref = f('sdk-stub.mjs', stubSdk);
+    const reactHref = f('react-stub.mjs', stubReact);
+    const jsxHref = f('jsx-stub.mjs', stubJsx);
+    const modHref = f('plugin-under-test.mjs', pluginSource
+      .replaceAll("'@hermes/plugin-sdk'", JSON.stringify(sdkHref))
+      .replaceAll("'react'", JSON.stringify(reactHref))
+      .replaceAll("'react/jsx-runtime'", JSON.stringify(jsxHref)));
+    let mod;
+    try { mod = await import(modHref); }
+    catch (e) { die(EX.preflight, `staged plugin failed to evaluate for style identity: ${String(e && e.message || e).slice(0, 200)}`); }
+    let el;
+    try { el = mod.PolishStyles(); }
+    catch (e) { die(EX.preflight, `staged plugin has no mountable PolishStyles: ${String(e && e.message || e).slice(0, 200)}`); }
+    const identity = { 'data-plugin': el?.props?.['data-plugin'], href: el?.props?.href };
+    if (el?.type !== 'style' || typeof identity['data-plugin'] !== 'string'
+        || !/^[\w-]+\.\d+\.css$/.test(String(identity.href))) {
+      die(EX.preflight, `staged plugin does not emit a digest style identity, got ${JSON.stringify(identity)}`);
+    }
+    return identity;
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// The page-side lookup as ONE expression string for cdp.evl: existence of a
+// <style> carrying BOTH identity attributes of the emitted element, matched by
+// exact attribute equality — the digest value is interpolated as data, and a
+// stale hand-bumped or unrelated sheet can never satisfy it.
+export function recordStyleProbe(style) {
+  return `(() => { const p = ${JSON.stringify(style['data-plugin'])}; const h = ${JSON.stringify(style.href)};` +
+    ` return !!Array.from(document.querySelectorAll('style')).find(s =>` +
+    ` s.getAttribute('data-plugin') === p && s.getAttribute('href') === h); })()`;
+}
+
+// The FULL record-page proof as ONE expression, evaluated against ONE DOM
+// snapshot: the emitted sheet (identity from the STAGED plugin bytes) AND an
+// element stamped [data-graph-run] with the exact seeded run id — the id
+// plugin.js GraphView stamps from the read model's answer for runQuery(id),
+// never from a click label. Sheet presence alone is only a stylesheet-presence
+// predicate: a WRONG run wearing the right sheet passes it. The join is what
+// makes "record page for <seeded row>" a true statement before the shot.
+export function recordPageProbe(style, runId) {
+  return `(() => { const sheet = ${recordStyleProbe(style)}; const id = ${JSON.stringify(runId)};` +
+    ` return sheet && Array.from(document.querySelectorAll('[data-graph-run]'))` +
+    `.some(e => e.getAttribute('data-graph-run') === id); })()`;
+}
+
 async function portFree(port) {
   const net = await import('node:net');
   return new Promise(res => {
@@ -1712,14 +1805,30 @@ async function main() {
         shots.push({ surface: 'pane_workflows', state: `counted row ${deepest} rendered past the first 100`,
                      ...(await shoot(cdp, A.outDir, '04-coverage-deepest-row.png', rowPt.rect)) });
         await trustedClick(cdp, deepest);
+        // Bind the lookup to the STAGED plugin bytes — identity.plugin.staged,
+        // the copy preflight re-hashed against the candidate before boot and
+        // boot re-hashed after load: exactly the bytes the app mounts. A fresh
+        // read of the INPUT path here could have drifted after staging and
+        // would defeat the correct staged digest. The expected props come off
+        // the emission itself — never the retired hand-bumped `.3.css`, never
+        // a re-typed literal.
+        const expectedStyle = await emittedRecordStyle(
+          fs.readFileSync(identity.plugin.staged, 'utf8'));
+        // Before the shot the OPEN record must be the seeded row itself:
+        // sheet identity and the exact seeded run id (GraphView's
+        // data-graph-run stamp — the id the read model served for
+        // runQuery(id)) must hold in ONE evaluated DOM snapshot. A wrong run
+        // wearing the right stylesheet can never satisfy the join, so the
+        // shot claim stays truthful by construction.
+        const recordPage = recordPageProbe(expectedStyle, seeded.ids[0]);
         let recordUp = false;
         const recT0 = Date.now();
         while (!recordUp && Date.now() - recT0 < 20_000) {
-          recordUp = await cdp.evl(`!!document.querySelector('style[data-plugin="hermes-workflows"][href="hermes-workflows.3.css"]')`);
+          recordUp = await cdp.evl(recordPage);
           if (!recordUp) await sleep(400);
         }
-        if (!recordUp) die(EX.api, 'the deepest counted row never opened its record page (hoisted record style absent)');
-        shots.push({ surface: 'pane_workflows', state: `record page for ${deepest} opened by runQuery(id)`,
+        if (!recordUp) die(EX.api, `the deepest counted row never opened the seeded record page — no DOM carried the hoisted style ${JSON.stringify(expectedStyle)} AND [data-graph-run="${seeded.ids[0]}"] (shot refused)`);
+        shots.push({ surface: 'pane_workflows', state: `record page for ${deepest} opened by runQuery(id): seeded id ${seeded.ids[0]} proven on the emitted sheet ${expectedStyle.href}`,
                      ...(await shoot(cdp, A.outDir, '05-coverage-record-page.png')) });
 
         // 06 ERROR with cached data: fail every /runs poll — the fixture rows

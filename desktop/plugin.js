@@ -2142,19 +2142,71 @@ NODE_TONE.waiting = NODE_TONE.pending
 // entry as skipped (stop != failure, the #7 law; a resume re-drives it).
 NODE_TONE.cancelled = NODE_TONE.skipped
 
+// @scope motion-tokens begin (bd_2026-11-13-s20-motion-style)
+// The registered motion vocabulary (ui2 DESIGN Round 10, "Registered motion
+// tokens"): the fifteen dur/ease tokens below are the WHOLE timing vocabulary
+// the plugin ships — verbatim names, verbatim values, table order pinned by
+// tests/ship20-style-identity.mjs. The consolidated sheet in the
+// stylesheet-identity block emits this table exactly once; nothing else may
+// register a --dur-* or --ease-* custom property.
+export const MOTION_TOKENS=Object.freeze({
+  '--dur-pulse-fresh': '2000ms',
+  '--dur-pulse-quiet': '4000ms',
+  '--dur-flow': '1200ms',
+  '--dur-attention': '4000ms',
+  '--dur-failed': '320ms',
+  '--dur-done': '240ms',
+  '--dur-insert': '240ms',
+  '--dur-collapse': '240ms',
+  '--dur-expand': '0ms',
+  '--dur-progress': '0ms',
+  '--ease-breathe': 'cubic-bezier(.4,0,.6,1)',
+  '--ease-flow': 'linear',
+  '--ease-settle': 'cubic-bezier(.16,1,.3,1)',
+  '--ease-step': 'steps(1,end)',
+  '--ease-expand': 'linear'
+})
+// the motion-allocator region registers the SAME frozen object as data — one
+// source of truth serves the emission digest and admission timing alike.
+// @scope motion-tokens end
+
+// @scope stylesheet-identity begin (bd_2026-11-13-s20-motion-style)
 // Hoisted animation CSS (#48): ONE <style>, injected once by PolishStyles,
-// deduped by React 19 via the stable href — BUMP THE NUMBER per CSS edit.
-// Pulse keyframes sit behind prefers-reduced-motion: no-preference so the
-// animations simply never resolve for users who ask for calm.
-export const STYLE_HREF = 'hermes-workflows.3.css'
-const POLISH_CSS =
-  `@media (prefers-reduced-motion: no-preference) {\n${GATE_PULSE.keyframes}\n${BREATHE.keyframes}\n}`
+// deduped by React 19 via a stable href. The href no longer carries a
+// hand-bumped version counter ("BUMP THE NUMBER per CSS edit" retired) — it
+// is a CONTENT DIGEST (FNV-1a/64, decimal) over the FULL emitted bytes: the
+// identity of the emitted sheet is determined by every byte of the children
+// string the single injector mounts, never a lane fragment, so any edit to
+// any token or keyframe auto-versions the emission. The digest is plain JS
+// at module-eval — no build step, no fetch, no runtime shim — so single-file
+// SDK packaging is untouched. Pulse keyframes sit behind
+// prefers-reduced-motion: no-preference so the animations simply never
+// resolve for users who ask for calm.
+function fnv1a64 (text) {
+  let h = 0xcbf29ce484222325n
+  const PRIME = 0x100000001b3n
+  const MASK = 0xffffffffffffffffn
+  for (let i = 0; i < text.length; i++) {
+    h = (h ^ BigInt(text.charCodeAt(i))) * PRIME & MASK
+  }
+  return h.toString(10)
+}
+export function styleHrefFor (css) { return `hermes-workflows.${fnv1a64(css)}.css` }
+// The consolidated sheet: the fifteen registered tokens first, then the two
+// hoisted keyframes inside the reduced-motion guard. This is the ONE emitted
+// stylesheet — the golden bytes live in tests/ship20-style-identity.golden.css.
+const MOTION_TOKEN_CSS = `:root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n}`
+export const MOTION_CSS = `${MOTION_TOKEN_CSS}\n@media (prefers-reduced-motion: no-preference) {\n${GATE_PULSE.keyframes}\n${BREATHE.keyframes}\n}`
+export const STYLE_HREF = styleHrefFor(MOTION_CSS)
 
 // The single hoisted style injector (the ONLY style-element call in the file).
-// Styles only plugin-owned @keyframes — never global page chrome.
+// Styles only plugin-owned @keyframes and custom properties — never global
+// page chrome. Pure, so duplicate registrations emit the identical href and
+// React 19 href dedupe collapses them into the one sheet.
 export function PolishStyles() {
-  return jsx('style', { 'data-plugin': ID, href: STYLE_HREF, children: POLISH_CSS })
+  return jsx('style', { 'data-plugin': ID, href: STYLE_HREF, children: MOTION_CSS })
 }
+// @scope stylesheet-identity end
 
 /** Pure edge-flow decision (exported so node can pin the truth table):
  *  running upstream => march; items_from data edge => shimmer ONLY while the
@@ -3537,3 +3589,251 @@ export default {
     ctx.register({ id: 'session-strip', area: sessionStripArea(COMPOSER_AREAS), render: () => jsx(SessionStrip, {}) })
   }
 }
+
+// ==== region motion-allocator @scope begin (bd_2026-11-13-s20-motion-core) ====
+// One bounded motion admission engine for the graph AND its associated
+// collection surfaces — ui2/synthesis/DESIGN.md, "Phase, liveness and hard
+// budget". Pure over an injected clock: every temporal decision is a function
+// of the labelled schedule the caller replays via advance(now), so this region
+// needs no mounted surface, no DOM access and no wall-clock timers ("timers
+// cannot evade this limit"). Live shards call request()/insert() on state
+// transitions; nothing here renders, mounts, emits or identifies CSS
+// (s20-motion-style owns emission identity).
+
+export const MOTION_CAP = 12
+// Priority classes, highest first: transitions, attention, running glyphs,
+// edges. A lower index is higher priority.
+export const MOTION_CLASSES = ['transition', 'attention', 'glyph', 'edge']
+// The registered dur/ease vocabulary is the single frozen MOTION_TOKENS table
+// in the @scope motion-tokens region above — one source of truth for the
+// emitted sheet and for this allocator; nothing else may enter the vocabulary.
+
+const tokenMs = name => {
+  const raw = MOTION_TOKENS[name]
+  const n = typeof raw === 'string' ? Number.parseInt(raw, 10) : NaN
+  return Number.isFinite(n) && n >= 0 ? n : 0
+}
+
+// Total order for EVERY contention and sort: priority rank (lower wins), then
+// event anchor timestamp (earlier wins), then stable ID (lexicographically
+// smaller wins). All three fields are total and target IDs are unique, so no
+// outcome can rest on Map insertion order or arrival luck — collapse-to-one
+// (AGENTS 4c law 12).
+export function createMotionAllocator(options = {}) {
+  const clock = typeof options.clock === 'function' ? options.clock : () => 0
+  const cap = options.cap ?? MOTION_CAP
+  const gapCeil = options.insertionGapCeilMs ?? 30
+  const totalCeil = options.insertionTotalCeilMs ?? 90
+  const slots = new Map()   // target id -> held effect record (active or reserved)
+  const anchors = new Map() // target id -> activity-aligned phase anchor; survives release
+  const consumed = new Set()
+  const spill = []
+  let reducedOn = !!options.reduced
+
+  const rankOf = cls => MOTION_CLASSES.indexOf(cls)
+  const isKnown = (ts, now) => typeof ts === 'number' && Number.isFinite(ts) && ts >= 0 && ts <= now
+  // Future/invalid timestamps are UNKNOWN (valid event-time domain is
+  // [0, now] in epoch ms): the identity is still immediate but
+  // the phase anchors to arrival now. A known activity time is kept once seen
+  // (earliest wins), so redraw, remount and pane switching cannot restart it.
+  const anchorFor = (id, ts) => {
+    const now = clock()
+    const prev = anchors.get(id)
+    const a = isKnown(ts, now) ? (prev === undefined ? ts : Math.min(prev, ts)) : (prev ?? now)
+    anchors.set(id, a)
+    return a
+  }
+
+  const weakestHeld = () => {
+    let victim = null
+    for (const e of slots.values()) {
+      // weakest = lowest class, then latest anchor, then largest stable ID —
+      // the exact inverse of the total order, hence deterministic.
+      if (!victim || e.rank > victim.rank
+        || (e.rank === victim.rank && (e.anchor > victim.anchor
+          || (e.anchor === victim.anchor && e.id > victim.id)))) victim = e
+    }
+    return victim
+  }
+  const spillOut = (e, reason) => { slots.delete(e.id); spill.push({ id: e.id, reason }) }
+  const record = effect => ({
+    id: effect.id,
+    cls: effect.cls,
+    rank: rankOf(effect.cls),
+    anchor: anchorFor(effect.id, effect.ts),
+    dur: effect.durationMs ?? tokenMs(effect.token),
+    oneShot: !!effect.oneShot,
+    settleAt: Infinity,
+    scheduledAt: null,
+    state: 'active'
+  })
+  const arm = e => { e.settleAt = e.oneShot ? e.anchor + e.dur : Infinity }
+  const eat = effect => { if (effect.key !== undefined) consumed.add(effect.key) }
+
+  // Admit one effect. Verdicts: 'active' | 'duplicate' | 'static' (spilled —
+  // the truthful final state, shown immediately, never queued) | 'invalid'.
+  function request(effect) {
+    if (!effect || typeof effect.id !== 'string' || rankOf(effect.cls) < 0) {
+      return { verdict: 'invalid', id: effect && effect.id }
+    }
+    if (effect.key !== undefined && consumed.has(effect.key)) {
+      return { verdict: 'duplicate', id: effect.id } // consumed once per event identity
+    }
+    const held = slots.get(effect.id)
+    if (held) {
+      // One effect per target: a fresh event for a held target replaces it in
+      // place on the SAME slot (no double budget, no queued second animation).
+      held.cls = effect.cls
+      held.rank = rankOf(effect.cls)
+      held.anchor = anchorFor(effect.id, effect.ts)
+      held.dur = effect.durationMs ?? tokenMs(effect.token)
+      held.oneShot = !!effect.oneShot
+      arm(held)
+      eat(effect)
+      return { verdict: held.state, id: effect.id, superseded: true }
+    }
+    if (reducedOn) { eat(effect); return { verdict: 'static', id: effect.id } }
+    const rec = record(effect)
+    arm(rec)
+    if (slots.size < cap) {
+      slots.set(rec.id, rec)
+      eat(effect)
+      return { verdict: 'active', id: rec.id }
+    }
+    const victim = weakestHeld()
+    // Preemption law: a strictly higher class displaces the weakest holder;
+    // an EXACT (rank, anchor) tie goes to the smaller stable ID. Same class
+    // with a different timestamp never thrashes live motion — the challenger
+    // spills to its truthful static state instead of restarting a stale tween.
+    const tieWin = rec.rank === victim.rank && rec.anchor === victim.anchor && rec.id < victim.id
+    if (rec.rank < victim.rank || tieWin) {
+      spillOut(victim, 'preempted')
+      slots.set(rec.id, rec)
+      eat(effect)
+      return { verdict: 'active', id: rec.id, preempted: victim.id }
+    }
+    spill.push({ id: rec.id, reason: 'budget' })
+    eat(effect)
+    return { verdict: 'static', id: rec.id }
+  }
+
+  // Simultaneous new-run insertion is the ONLY allowed stagger. Per-arrival
+  // gaps clamp to <= 30ms; arrivals whose delayed turn would pass the 90ms
+  // total cap spill to static rather than extending the queue; every delayed
+  // effect reserves its slot INSIDE the N=12 budget the moment it is asked
+  // for, and reduced mode has no insertion delay at all.
+  function insert(arrivals, opts = {}) {
+    const gap = Math.max(0, Math.min(opts.gap ?? gapCeil, gapCeil))
+    const out = []
+    for (let i = 0; i < arrivals.length; i++) {
+      const effect = arrivals[i]
+      const delay = reducedOn ? 0 : i * gap
+      if (!effect || typeof effect.id !== 'string' || rankOf(effect.cls) < 0) {
+        out.push({ id: effect && effect.id, verdict: 'invalid', delayMs: delay })
+        continue
+      }
+      if (effect.key !== undefined && consumed.has(effect.key)) {
+        out.push({ id: effect.id, verdict: 'duplicate', delayMs: delay })
+        continue
+      }
+      if (delay > totalCeil) {
+        // Spill to static rather than extending the queue or hiding work.
+        spill.push({ id: effect.id, reason: 'delay-cap' })
+        eat(effect)
+        out.push({ id: effect.id, verdict: 'static', delayMs: delay })
+        continue
+      }
+      if (reducedOn) {
+        // Reduced mode: no insertion delay and no animation — immediate truth.
+        eat(effect)
+        out.push({ id: effect.id, verdict: 'static', delayMs: delay })
+        continue
+      }
+      // Insertions never preempt a live effect (that would hide in-flight
+      // work): a batch finding no free slot spills its excess to static.
+      if (slots.size >= cap) {
+        spill.push({ id: effect.id, reason: 'budget' })
+        eat(effect)
+        out.push({ id: effect.id, verdict: 'static', delayMs: delay })
+        continue
+      }
+      const rec = record(effect)
+      if (delay === 0) {
+        arm(rec)
+        slots.set(rec.id, rec)
+        eat(effect)
+        out.push({ id: rec.id, verdict: 'active', delayMs: delay })
+        continue
+      }
+      rec.state = 'reserved'
+      rec.scheduledAt = clock() + delay
+      slots.set(rec.id, rec)
+      eat(effect)
+      out.push({ id: rec.id, verdict: 'reserved', delayMs: delay })
+    }
+    return out
+  }
+
+  // Replay the clock: reservations fire on their scheduled arrival unless they
+  // arrived too late (never queue stale animations), and one-shots settle into
+  // stillness at anchor+duration exactly, releasing the slot. Returns moves.
+  function advance(now) {
+    const moves = []
+    const ordered = [...slots.values()].sort((a, b) =>
+      a.rank !== b.rank ? a.rank - b.rank
+        : a.anchor !== b.anchor ? a.anchor - b.anchor
+          : a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    for (const e of ordered) {
+      if (e.state === 'reserved') {
+        if (e.scheduledAt <= now && now - e.scheduledAt > totalCeil) {
+          spillOut(e, 'stale')
+          moves.push({ id: e.id, from: 'reserved', to: 'static', reason: 'stale' })
+        } else if (e.scheduledAt <= now) {
+          e.state = 'active'
+          arm(e)
+          moves.push({ id: e.id, from: 'reserved', to: 'active', reason: 'due' })
+        }
+      } else if (e.oneShot && e.settleAt <= now) {
+        slots.delete(e.id)
+        moves.push({ id: e.id, from: 'active', to: 'static', reason: 'settled' })
+      }
+    }
+    return moves
+  }
+
+  // Release a slot for a superseded or finished target. Stale cancels
+  // (unknown or already-settled IDs) change nothing and never go negative.
+  function cancel(id) { return slots.delete(id) }
+
+  // Activity-time-aligned phase for a held effect; recurrence re-admission
+  // keeps the ORIGINAL anchor, so the pulse continues instead of restarting.
+  function phaseOf(id, now) {
+    const e = slots.get(id)
+    if (!e) return null
+    if (!(e.dur > 0)) return 0
+    return ((now - e.anchor) % e.dur + e.dur) % e.dur
+  }
+
+  // The mid-effect reduced flip: EVERY active and reserved effect settles to
+  // stillness immediately at full opacity — zero animations, zero reservations.
+  function setReduced(flag) {
+    reducedOn = !!flag
+    const drained = []
+    if (reducedOn) for (const e of [...slots.values()]) { spillOut(e, 'reduced'); drained.push(e.id) }
+    return drained
+  }
+
+  function stats() {
+    let active = 0
+    let reserved = 0
+    for (const e of slots.values()) (e.state === 'active' ? active++ : reserved++)
+    return { active, reserved, total: active + reserved, cap, spilled: spill.length, reduced: reducedOn }
+  }
+
+  return {
+    request, insert, advance, cancel, settle: cancel, phaseOf, setReduced, stats,
+    spilledIds: () => spill.map(s => s.id),
+    drainSpilled: () => spill.splice(0).map(s => s.id)
+  }
+}
+// ==== region motion-allocator @scope end ====
