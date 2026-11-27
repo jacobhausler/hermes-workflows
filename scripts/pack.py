@@ -369,6 +369,15 @@ SOURCE_ONLY_TESTS = {
     # as test_proof_harness_repro. Source CI still discovers it (pytest globs
     # tests/, the zip is what must stay hermetic).
     "tests/test_census_pages_full_yjp.py": "loads source-only tests/proof-harness/coverage-fixture.mjs (W8 coverage-plugin staging)",
+    # bd_2026-11-13-jgjv (p2recover R17): the record-page caller spec reads AND
+    # dynamically imports the source-only driver through a path.join'd
+    # readFileSync + await import(pathToFileURL(...)) — invisible to the
+    # static-import sweep, so the glob shipped it and the packaged run died
+    # ENOENT .../tests/proof-harness/capture.mjs at an unpacked root
+    # (test_motion_record_binding.mjs:43). Same est-4vnq finding-4 shape as the
+    # driver-reading siblings above; mirrored in
+    # tests/test_package_source_only_756.py, the equality pin.
+    "tests/test_motion_record_binding.mjs": "reads + imports source-only tests/proof-harness/capture.mjs via path.join (R17 unpacked-root ENOENT)",
 }
 
 # Source-only SCRIPTS: repository/estate CI tooling that never travels in the
