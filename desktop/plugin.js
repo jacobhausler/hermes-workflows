@@ -3356,9 +3356,66 @@ export function WorkflowsPage() {
 // The pane is the index; the /workflows route is the record. One global live
 // count (the tab title); no statusbar chip, no second count anywhere.
 
-function PaneTabTitle() {
+// ==== @scope window-ownership (bd_2026-11-13-s20-fleet-window) ====
+// The hygiene census counts WINDOWS, separately from workflow run counts
+// (e7h fleet order; ui2 synthesis FINAL.md 'pane census' + 'tab count': the
+// window census is separately defined, never a duplicate run count).
+// Ownership is taken from the ACTUAL SDK surface, surveyed at the pinned
+// source hermes-agent@8b66a51036c1e20920a17cdd049fdf55c968d683
+// (apps/desktop/src/sdk/index.ts):
+// the exported host has state/settings/notify/navigate/sessions/request/
+// composer and NONE of them reports a window. host.state exposes only
+// session/gateway/profile/viewport readonly atoms (sdk/index.ts:670-717);
+// host.sessions is pin/reorder/reorderPinned/setColour only
+// (sdk/sessions.ts); the session-window door resolves to Promise<void>
+// (sdk/index.ts:957) — a handle-less open cannot seed an owned set; and the
+// app's window store (@/store/windows) is app-internal, not re-exported.
+// There is no window enumeration and no window close verb on the surface.
+// A plugin-side registry would therefore be bookkeeping, not ownership —
+// and a capability probed under a name the SDK has never carried is a
+// guess, not a survey. So the surveyed conclusion stands, pinned by
+// tests/ship20-fleet-window{,-render}.mjs rather than feature-detected:
+// window ownership is UNAVAILABLE, and the census says exactly that in
+// words. No number is fabricated.
+// UNPROVABLE CLOSING PREDICATE, named: with no close handle the plugin
+// cannot instruct a Desktop window to close, and with no enumeration it
+// cannot observe one closed — any Close here would restate bookkeeping, not
+// close anything. The close verb below therefore touches nothing at all:
+// zero door calls means conversation history and every window stay
+// byte-identically unreachable. When core ships a real ownership surface
+// (live check: bead bd_2026-11-13-s20-native-fleet), this region revises.
+export const WINDOW_CENSUS_LABELS = ['Live', 'Done', 'Unowned']
+export const WINDOW_CENSUS_STATE = 'unavailable'
+export const WINDOW_CLOSE_STATE = 'unavailable'
+export const WINDOW_CLOSE_PREDICATE = 'unprovable'
+
+/** Zero-arity by law: the census sentence takes no data argument, so it is
+ *  structurally incapable of re-reading the run rows or run counts it must
+ *  stay independent of (ui2 tab-count law). */
+export function windowCensusLine() {
+  return `${WINDOW_CENSUS_LABELS.join(' · ')} · ${WINDOW_CENSUS_STATE}`
+}
+
+/** The close verb under unavailable ownership: closes nothing, claims
+ *  nothing, calls no door, writes no state. */
+export function closeOwnedWindows() {
+  return { closed: 0, closeState: WINDOW_CLOSE_STATE, predicate: WINDOW_CLOSE_PREDICATE }
+}
+
+export function PaneTabTitle() {
   const { data } = useQuery(listQuery())
-  return jsx('span', { children: `WORKFLOWS · ${runningCount(data)}` })
+  // The ONE global run count stays the title; the window census rides beside
+  // it as an explicit unavailable reading — a mounted control with nothing
+  // injected behind it, and no Close affordance while closing is unprovable
+  // (e7h law: unavailable stays explicit, a census is never fabricated).
+  return jsxs('span', { children: [
+    `WORKFLOWS · ${runningCount(data)}`,
+    jsx('span', {
+      'aria-label': 'window census',
+      title: 'Desktop SDK exposes no window ownership or close handle — Close window is unavailable and no census is fabricated',
+      children: ` · ${windowCensusLine()}`
+    })
+  ] })
 }
 
 export function PaneRow({ run, thisChat }) {
