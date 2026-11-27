@@ -46,11 +46,24 @@ SOURCE_ONLY_TESTS = {
     # #729 (W8 packaged-test blocker): the bench-env isolation spec imports
     # the source-only driver — it must stay source-only like its siblings.
     "tests/test_proof_bench_env.mjs",
+    "tests/test_proof_harness_first_dial_order.mjs",
+    "tests/test_proof_harness_runs_ledger_join.mjs",
+    "tests/test_proof_harness_runs_paging.mjs",
+    "tests/test_proof_harness_startup_path.mjs",
     # bd_2026-11-13-4fy (wave-B review BLOCKER): the retention spec imports
     # the source-only driver (and its CLI leg executes it) — the equality
     # pin refuses a one-sided edit; the packaged run died
     # ERR_MODULE_NOT_FOUND on capture.mjs before this row.
     "tests/test_bench_retention_4fy.mjs",
+    # s20-native first-dial/paging port (mirrored pack.py rows; equality pin):
+    # each imports/executes the source-only proof driver and the source-only
+    # proof-harness fixtures.
+    "tests/test_proof_harness_first_dial_order.mjs",
+    "tests/test_proof_harness_runs_ledger_join.mjs",
+    "tests/test_proof_harness_runs_paging.mjs",
+    "tests/test_proof_harness_startup_path.mjs",
+    # s20-compose: W8 leg stages via the source-only coverage fixture (mirrored pack.py row)
+    "tests/test_census_pages_full_yjp.py",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.
 SCRIPT_REF = re.compile(r'(?:ROOT|BUILD)\s*/\s*"scripts"\s*/\s*"([^"]+)"|ROOT\s*/\s*"scripts/([^"]+)"')
