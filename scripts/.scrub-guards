@@ -267,3 +267,12 @@ regex:"fixture": "[^"]*ui2/synthesis/fixtures-real/
 # manifest.json.captures[]. Fixture identity, load-bearing verbatim.
 tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 
+# s20-native-composed (proof-harness cli-identity fixtures): verbatim public
+# `hermes --help` text, pinned byte-for-byte (sha256 rows in
+# tests/proof-harness/fixtures/cli-identity/manifest.json) and consumed by the
+# admission round-trip law. Re-editing the vendor/model vocabulary to please
+# the auditor would void the fixture identity the gate is verified against.
+# GUARD = fixture identity, per docs/PUBLISH-SCRUB.md.
+tests/proof-harness/fixtures/cli-identity/help.txt:49
+tests/proof-harness/fixtures/cli-identity/help.txt:130
+tests/proof-harness/fixtures/cli-identity/help.txt:214

@@ -66,6 +66,189 @@ provider later" button (pane poll + before the held frame). The green-era
 (0f602c5) option remains valid; `identity.app.commit` pins which app every
 proof ran against.
 
+
+## Offline boundary witness (bd_2026-11-13-l62)
+
+`node tests/proof-harness/capture.mjs --offline-boundary --out DIR
+--app-repo <checked-out pinned app>` witnesses the boot-time transport
+boundary without Electron, without a fork, and without the driver's own
+ensure ever answering the app's first request:
+
+- It slices the PINNED app's own shipped sources (local-gateway.ts,
+  preload.ts, api-expected-404.ts, src/api/client.ts, plugins.ts,
+  config.ts, src/contrib/plugin.ts, plus the product plugin's
+  pluginRest/registerRest legs), executes them in one realm against NAMED
+  doubles (ipcMain registration and the gateway transport only), and lets
+  the app's real `invokeHermesApi` drive a cold first request.
+- The FIRST terminal response is recorded BEFORE any recovery:
+  `identity.boundary.first_terminal` (outcome rejected|resolved|not_found,
+  method GET, path, log `line`) is the EARLIEST observer line for the actual
+  request — offline, the sliced throw's record; live, whichever of the
+  `[hermes:api ...]` failure line or the `[hermes:api-reply ...]` line for
+  GET /api/status was appended FIRST (both kinds are one event stream
+  ordered by log position; a later successful retry never replaces an
+  earlier rejection). `gateway_state.json` is discovery only — recorded
+  separately as `identity.boundary.discovery`, never a first reply and never
+  a readiness gate: a paint budget ending with no first terminal line STOPS
+  the run before recovery (exit 5, reason=no_first_terminal_reply). The
+  recovery ensure is a SEPARATE record (`identity.boundary.recovery` /
+  `identity.bench.recovery_ensure`)
+  — in live mode it runs only AFTER the electron launch, never pre-boot:
+  a pre-boot CLI ensure answered the app's first request warm and erased
+  the cold fact (boot-bootstrap cost is covered by the paint budget).
+- `/runs` is witnessed THROUGH THE REGISTERED HANDLER: the offline witness
+  captures the handler registration, mints a run id at response time, and
+  proves the app's own fetchers (listQuery → pluginRest → registered
+  handler) page carries exactly that minted id — no seeded REST, no CDP
+  direct-fetch substitute. Pane rows are the handler's render effect.
+- Controls: bridge removed (IPC throws, nothing served), reordered ensure
+  (a warm owner BEFORE the first request resolves and MASKS the cold
+  fact — the negative control that proves the order law matters),
+  conflicting request ids (two distinct in-flight ids on the cold
+  epoch — the one-claim coalescing is recorded, not assumed), absent
+  route (the app's real 404 unwrap). Every predicate in
+  `boundaries/witness.json` names its source slices by sha256.
+- Gap ledger, not fake receipts: G1 banks that `ipcMain.handle`
+  registration and the main.ts module graph are replayed pinned branch
+  shapes against named doubles; the UDS scope probe stays a separate
+  diagnostic (logs/scope-probe.json), never the witness.
+- The 90 s fork-gate wait carries a 15 s ensure-retry cadence: a crashed
+  first fork is retried twice before the deadline (the v1 witness's
+  single-shot wait could not recover a dead-owner boundary fact).
+- Focused test: `node --test tests/test_proof_harness_offline_boundary.mjs`
+  (skips loudly, never falsely green, when the app checkout is absent or
+  off-pin; runs under a fake HOME so any leaked absolute home fails it).
+
+**Reload/apply form (one sanctioned form, verified live against this
+deployment):** config apply is the CDP close/reconnect reload dance the
+driver performs (`Page.reload` + reattach) — proven in the committed
+bd-iqf/bd-yjp captures where tray keys are freshly read after the reload.
+`curl -X POST /-/reload` is NOT offered as a SIGHUP equivalent: it answers
+403 when `web.enable-lifecycle=false`, which would silently mislead the next
+operator.
+
+**App generation (2026-11-24, amended by field evidence):** the b9b36c9-era
+desktop app CAN bench, with two laws: (1) the bench-home corollary (outside
+the native root — the 403 `profile_scope_mismatch` the first b9b36c9 runs saw
+was that re-parenting, not the app), and (2) the backend pin
+`HERMES_DESKTOP_HERMES` (absolute preflight CLI) — without it the app resolves
+its backend at `$HERMES_HOME/hermes-agent`, finds nothing, and halts on the
+bootstrap first-run setup choice (de-pinned qri-proof18 re-proved the halt).
+With the pin, the full gate capture walked held→error→pending→saved on
+qri-proof12 against `identity.app.commit` b9b36c9. A provider-less bench boots
+into the onboarding wizard; the driver dismisses it via its own "choose a
+provider later" button (pane poll + before the held frame). The green-era
+(0f602c5) option remains valid; `identity.app.commit` pins which app every
+proof ran against.
+
+## Registered seam witness (bd_2026-11-13-s20-native-driver)
+
+`node tests/proof-harness/capture.mjs --offline-seam --out DIR --app-repo <pinned app>`
+executes the app's REAL `ipcMain.handle('hermes:api')` registration block, its
+handler chain, AND the eager-prewarm gate + createWindow kickoff (sliced whole,
+dependency-free by law) in one world against a stdlib AF_UNIX responder. Proof-
+route laws this mode enforces:
+
+- **No app-owned prewarm.** The kickoff slice evaluates at registration in the
+  marker-armed world; `seam_gate_defers_app_owned_prewarm` requires the starter
+  doubles (`startHermes`, `connectDesktopProfileRoute`) to sit at ZERO through
+  every registered call — every ledger ensure row must belong to a call_id.
+  The app cannot answer its own first request from a prewarm it started itself.
+- **Seeded Runs id join, not a text needle.** The driver mints the expected run
+  ids and writes them (`runs-seed.json`) BEFORE the responder spawns; the
+  responder serves them as the REAL ids of the registered `/runs` reply.
+  `seam_runs_seeded_ids_join` compares expected vs parsed-response vs
+  responder-stderr ids — three witnesses by id, no DOM text involved.
+- **Independent page plan, bound at the real admission (s20-native-paging,
+  re-derived by s20-native-page-windows).** The planned REQUEST windows come
+  from the controlled CENSUS — the run rows the case materialized, counted
+  before any response — under the registered consumer's own walk law
+  (`buildRunsConsumerPlan`: offset 0, `offset += min(RUNS_PAGE_SIZE,
+  remaining)`, stop on covered, clip at the pinned `RUNS_MAX_PAGES` — the
+  `desktop/plugin.js` `runsIndexFetcher` arithmetic, pinned by the focused
+  test). They NEVER come from the count of sampled witness ids: the observer
+  (`first-reply-observer.ts` `boundedResponseIds`) records at most the FIRST
+  8 ids of every response body, so witness-id counts say nothing about
+  windows. The seam fixture is a real 101-row census (needle at position 0,
+  needle at position `RUNS_PAGE_SIZE`), and the registered walk is the REAL
+  `runsIndexFetcher` slice executed inside the seam world — it issues two
+  requests at the unchanged page size because the FULL 100-row first window
+  forces the second, not because a driver loop asked for two pages; the
+  observer clip stays intact (the 100-row answer witnesses 8 ids). The
+  coverage case's joined expectations are fixture NEEDLES at controlled
+  positions 0 and `RUNS_PAGE_SIZE` of the grown census (id-DESC route order
+  via `deriveRunsNeedleWindows`, differential-tested against the real
+  `wfcommon.iter_run_dirs`); every needle must land inside its window's
+  first-8 clip or the case crashes as a design red. ONE plan drives the
+  registered walk and the join at the production admission
+  (`runsLedgerAdmission` refuses to run without it — no silent plan-less
+  fallback). `seam_runs_planned_pages_green` admits exactly the planned
+  windows (the real walk's request sequence must equal the plan); a legal
+  re-walk of a planned window FOLDS and is DISCLOSED
+  (`seam_runs_rewalk_folds`) — a contradictory second witness of one window
+  still refuses, cross-window id reuse is still `cross_page_pooling`, and
+  empty-window answers (the staged short-page/pending frames) are disclosed,
+  never evidence. `seam_runs_needle_page_bindings` proves each needle
+  witnessed on exactly its intended window.
+  `seam_runs_merged_pooled_page_refused` is red on one merged page carrying
+  both needle ids (exactly `missing_planned_page` on the second planned
+  window plus `needle_page_mismatch` on the needle that belongs to it). The
+  live boot caller joins the app's `ui2-first-reply.jsonl` under the same
+  law over a ledger slice marked from the file at join time (boot-era rows
+  stay banked frame evidence, disclosed via
+  `runs_witness.page_join.planned_census.slice_from_line`) and banks it in
+  `runs_witness.page_join.page_plan`. Focused test:
+  `tests/test_proof_harness_runs_paging.mjs`.
+- **Private source-home admission, fail closed.** The live capture route
+  admits `UI2_PROOF_HOME` BEFORE any read or copy of it: the law refuses
+  unset/empty (no implicit fallback), lstat's the named path and refuses a
+  symlink leaf or non-directory as named, then the canonicalized path
+  (symlinks resolved), must exist, must not be the default
+  `~/.hermes` nor under it, and must carry the driver's named ownership
+  marker contract `.ui2-proof-owned` (the same marker the out dir uses —
+  ownership is one law, as a CONTRACT: a regular, owned, 0600 file holding
+  exactly `proof-owned\n`). Every refusal is typed:
+  `reason=proof_home_unset|missing|symlink|type|default|nested|unowned|loose_mode|unsafe_parent|marker_type|marker_loose|marker_stale`
+  plus `proof_source_*` for the actual copy candidates
+  (spawn-ledger.json/auth.json/config.yaml must each be a regular, owned,
+  0600 file when present). The named path is lstat'd and checked AS NAMED
+  before any resolve or read — a symlink leaf is refused regardless of its
+  target; root must be 0700 and no ancestor may be group/world-writable
+  without the sticky bit or owned by a third uid; the law refuses a loose
+  root or marker.
+  Ownership is asserted by marker, never inferred from a path — a live
+  profile's home could satisfy the path rules by accident and holds the
+  operator's auth tokens — and negative controls exercise equivalent
+  DISPOSABLE paths, never a real profile's home. The electron boot env pins
+  `UI2_PROOF_HOME` to the bench home so the app gate can never see it
+  unset on the bench.
+- **Version-only acceptance is refused; the LEAF is the contract.** After
+  `--version`, the live route probes `hermes --help`, `hermes gateway
+  --help` AND `hermes gateway ensure --help` (`cliIdentityVerdict`): the
+  `--json` switch the proof drives lives on the ensure LEAF, not on the
+  group page, so the leaf is the surface that must advertise it (banked
+  real outputs at the app pin: `fixtures/cli-identity/`, manifest-pinned).
+  Acceptance is behavioral too — `cliAdmissionRoundTrip` runs a harmless
+  `config set/get/unset` round-trip of a `proof.identity_probe` key in a
+  disposable `HERMES_HOME` (fresh dir under the owned out dir; env fully
+  replaced, no live config/auth read): a help-echo stub that prints the
+  admitted text still dies here (`reason=cli_identity_incomplete`).
+  `identity.app.cli_identity` records the three probe hashes (incl.
+  `ensure_help_sha256`) and the round-trip record.
+- **Reload/apply note (one sanctioned form).** The seam responder re-reads the
+  seed at every request; the ONLY sanctioned apply form for it is the spawn
+  argv — a live gateway's config apply stays whatever its own deployment
+  documents; `curl -X POST /-/reload` is NOT an SIGHUP equivalent and answers
+  403 when `web.enable-lifecycle=false`.
+
+The app pin for this candidate is commit
+`3ed6e4e8f9371ce3f1c093f60c3b6ec2856e3471` / tree
+`dea18ce37c20074d1bed8dcabd4d5e1d74046efe` (parent: reviewed consumer
+`d15c2ae0…`); off-pin stays a typed refusal, never a skip. A later combined
+app (e.g. `3412e646…`/`e5d2e51a…`) is admitted by passing its anchors as the
+explicit proof inputs `--expect-app-commit` / `--expect-app-tree` — never by
+silently moving the default.
+
 ## Reproducibility law (slice A)
 
 Every run writes an IMMUTABLE capture set. `manifest.json.captures[]` pins

@@ -426,7 +426,20 @@ console.log('PASS active-supervisor: parked, corrupt, live-detached-sealed kept;
       fs.chmodSync(f, 0o755)
     }
     const hermes = path.join(cliRoot, 'hermes-stub')
-    fs.writeFileSync(hermes, '#!/bin/sh\ncase "$1" in --version) echo 0.0.0-retention-lane-test; exit 0;; *) exit 77;; esac\n')
+    // s20-native admission law: the proof route refuses a version-only CLI
+    // (cliIdentityVerdict needs hermes/gateway/ensure help shapes). The stub
+    // answers those three plus --version and still refuses everything else,
+    // so the premise holds: the run dies in provisioning AFTER the sweep,
+    // never in cli-identity admission.
+    fs.writeFileSync(hermes, [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  "--version") echo 0.0.0-retention-lane-test; exit 0;;',
+      '  "--help") printf "usage: hermes [-h] COMMAND ...\\nCommands:\\n  gateway   manage the gateway\\n"; exit 0;;',
+      '  "gateway --help") printf "usage: hermes gateway SUBCOMMAND\\n  ensure  ensure a gateway\\n"; exit 0;;',
+      '  "gateway ensure --help") printf "usage: hermes gateway ensure [--json]\\n"; exit 0;;',
+      'esac\nexit 77\n',
+    ].join('\n'))
     fs.chmodSync(hermes, 0o755)
     bench(cproof, 'set-crashed-attempt-cli', { payloadKiB: 4 })
     bench(cproof, 'run-incomplete-cli', { ageMs: 1000, extra: { 'manifest.json': 'not a terminal manifest' } })
@@ -505,7 +518,20 @@ console.log('PASS active-supervisor: parked, corrupt, live-detached-sealed kept;
       fs.chmodSync(f, 0o755)
     }
     const hermes = path.join(cliRoot, 'hermes-stub')
-    fs.writeFileSync(hermes, '#!/bin/sh\ncase "$1" in --version) echo 0.0.0-retention-lane-test; exit 0;; *) exit 77;; esac\n')
+    // s20-native admission law: the proof route refuses a version-only CLI
+    // (cliIdentityVerdict needs hermes/gateway/ensure help shapes). The stub
+    // answers those three plus --version and still refuses everything else,
+    // so the premise holds: the run dies in provisioning AFTER the sweep,
+    // never in cli-identity admission.
+    fs.writeFileSync(hermes, [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  "--version") echo 0.0.0-retention-lane-test; exit 0;;',
+      '  "--help") printf "usage: hermes [-h] COMMAND ...\\nCommands:\\n  gateway   manage the gateway\\n"; exit 0;;',
+      '  "gateway --help") printf "usage: hermes gateway SUBCOMMAND\\n  ensure  ensure a gateway\\n"; exit 0;;',
+      '  "gateway ensure --help") printf "usage: hermes gateway ensure [--json]\\n"; exit 0;;',
+      'esac\nexit 77\n',
+    ].join('\n'))
     fs.chmodSync(hermes, 0o755)
     const out = path.join(cproof, 'run-retry')
     bench(cproof, 'run-retry', { extra: { 'payload.txt': 'prior attempt diagnostic\n' } })

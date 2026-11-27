@@ -355,6 +355,20 @@ SOURCE_ONLY_TESTS = {
     # source-only proof driver — the exact est-4vnq finding-4 shape, so the spec
     # cannot ship in the release ZIP.
     "tests/test_proof_bench_env.mjs": "imports source-only tests/proof-harness/capture.mjs (#729 bench-env spec)",
+    # s20-native first-dial/paging port: each imports or executes the
+    # source-only driver (and reads the source-only proof-harness fixtures:
+    # cli-identity banked CLI outputs, reviewer-live-controls.jsonl ledger).
+    # Same est-4vnq finding-4 shape; the equality pin in
+    # tests/test_package_source_only_756.py refuses a one-sided edit.
+    "tests/test_proof_harness_first_dial_order.mjs": "executes source-only tests/proof-harness/capture.mjs (first-dial order legs + tests/proof-harness/fixtures/cli-identity)",
+    "tests/test_proof_harness_runs_ledger_join.mjs": "imports source-only tests/proof-harness/capture.mjs (joinRunsLedgerPages) and reads the banked reviewer ledger fixture",
+    "tests/test_proof_harness_runs_paging.mjs": "executes source-only tests/proof-harness/capture.mjs (planned page windows + needle bindings)",
+    "tests/test_proof_harness_startup_path.mjs": "imports source-only tests/proof-harness/capture.mjs (cliIdentityVerdict/admitProofSourceHome/cliAdmissionRoundTrip) + cli-identity fixtures",
+    # s20-compose: the census-pages bench pin stages the dashboard through the
+    # source-only proof-harness coverage fixture (W8 leg) — same est-4vnq shape
+    # as test_proof_harness_repro. Source CI still discovers it (pytest globs
+    # tests/, the zip is what must stay hermetic).
+    "tests/test_census_pages_full_yjp.py": "loads source-only tests/proof-harness/coverage-fixture.mjs (W8 coverage-plugin staging)",
 }
 
 # Source-only SCRIPTS: repository/estate CI tooling that never travels in the
