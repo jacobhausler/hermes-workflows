@@ -92,8 +92,6 @@ class CardBackend(unittest.TestCase):
             clear_session_vars(tokens)
 
     def test_register_wires_tool_skill_command_and_card_hook(self):
-        # #157: register() wires the tool, skill, command, and exactly the
-        # three card-ledger hooks — nothing else (the O1 law pins the surface).
         class Context:
             hooks = {}
             def register_hook(self, name, fn): self.hooks[name] = fn
@@ -106,11 +104,14 @@ class CardBackend(unittest.TestCase):
         wf.register(ctx)
         self.assertEqual(set(ctx.hooks), {"post_tool_call", "pre_llm_call",
                                           "transform_llm_output", "post_gateway_admission",
-                                          "pre_gateway_dispatch", "on_session_end",
+                                          "pre_gateway_dispatch", "pre_process_notification",
+                                          "on_session_end",
                                           "on_session_finalize", "agent_loop_stopped",
-                                          "on_session_delete"})   # card ledger 3 + PR-3 admission/witness + PR-4 orphan observers (now four: +on_session_delete, core v0.22.5)
+                                          "on_session_delete"})
         self.assertIs(ctx.hooks["transform_llm_output"],
                       wf._card_enforcement._card_hook)
+        self.assertIs(ctx.hooks["pre_process_notification"],
+                      wf._stopped_process_notification)
 
 
 if __name__ == "__main__":
