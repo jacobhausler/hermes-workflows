@@ -6739,11 +6739,16 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         for n in stored_graph["nodes"]:
             nid = n["id"]
             _h = str((recs.get(nid) or {}).get("profile_home") or hermes_home())
-            pref = f"wf:{r.name}:{nid}"
+            # bd_2026-11-13-0ukh: node attribution rides the shared reader —
+            # the node's rows can straddle both title forms (budget alias
+            # flip, pre-budget history), one hand-built prefix would drop a
+            # half of the node's spend and the budget panel would lie low.
+            _nb = skey_bases(r.name, nid)
+            _hits = {k for k in rows_by_home.get(_h, {})
+                     if k in _nb or any(k.startswith(b + ":") for b in _nb)}
             spent = sum(budget_tokens(m) for k, m in rows_by_home.get(_h, {}).items()
-                        if (k == pref or k.startswith(pref + ":")) and k not in seen_skeys)
-            seen_skeys |= {k for k in rows_by_home.get(_h, {})
-                           if k == pref or k.startswith(pref + ":")}
+                        if k in _hits and k not in seen_skeys)
+            seen_skeys |= _hits
             row = {"spent_tokens": spent}
             if _node_caps.get(nid):
                 row["cap_tokens"] = _node_caps[nid]
@@ -8204,6 +8209,74 @@ def strip_engine_disclosure(schema, stamp):
         if not s["properties"]:
             s.pop("properties", None)
     return s
+
+# ---------- skey session-title budget (bd_2026-11-13-0ukh) ----------
+# A child's machine title IS its persisted session reference: the spawn runs
+# `--continue <skey>#a<attempt> --create-if-missing`, so the whole title must
+# satisfy the core persistence title law (MAX_TITLE_LENGTH = 100 — a longer
+# title dies at create with "a new titled session could not be created", the
+# w2-gateway incident: a legal (run 40, node 43) identity minted 106 bytes).
+# The budget touches the TITLE ONLY: logical ids (run dir, node id, record,
+# log and fan-out-capture names) never shorten. An identity whose natural
+# node-level base cannot carry the worst supported `#a<attempt>` suffix gets
+# a NODE-SEGMENT ALIAS: the run segment stays verbatim (every run-scoped
+# reader — child_metrics' LIKE `wf:<run_id>:%`, the run-level folds — keeps
+# seeing every row), the node segment becomes `~` + the sha256 of the FULL
+# node id — a digest, never a truncation, so shared-prefix nodes and
+# shared-prefix runs cannot collide; `~` is outside the node-id grammar
+# (alnum start, [A-Za-z0-9_.-]), so an alias can never impersonate a literal
+# node nor steal a sibling's rows. The per-spawn tail `:<efp8>.<nonce6>` and
+# the fresh-nonce law are untouched; a node's rows can straddle both forms
+# (an upgrade flips an over-budget identity), so EVERY node-prefix fold
+# accepts both bases — skey_bases is the one enumeration. The alias form
+# titles within budget for any run segment <= 52 chars with an index of at
+# most 6 digits, or a run <= 51 chars at the clamped 7-digit width (the
+# worst alias title is 3 + run + 1 + 13 + 1 + digits + 16 + 8; the
+# SKEY_INDEX_HEADROOM below INCLUDES its leading colon); the door mints run
+# ids at 16+24 plus collision digits (max 42), so every door-legal identity
+# is inside the guarantee.
+SKEY_TITLE_BUDGET = 100        # core MAX_TITLE_LENGTH (persistence title law)
+SKEY_TAIL_LEN = 16             # ":" + efp8 + "." + nonce6 — fixed width minted by skey_for
+SKEY_SUFFIX_HEADROOM = 8       # "#a" + up to 6 spawn-number digits (ladders bound the count)
+SKEY_INDEX_HEADROOM = 7        # ":" + up to 6 fan-out/consolidate index digits (budget uses the real width)
+SKEY_NODE_DIGEST_HEX = 12      # alias width: 12 hex of the node id's sha256
+
+
+def skey_bases(run_id, node_id):
+    """Both candidate node-level bases for an identity: (natural, budget-alias).
+    A metrics fold over one node's rows MUST accept both — rows minted before
+    the budget rule (or before an efp/amend generation that flips the form) are
+    natural bytes and are never rewritten; the decision itself is the pure
+    function below, so a node's NEW spawns all agree on one form per
+    (run, node, index)."""
+    digest = hashlib.sha256(("wf-skey-node\0" + str(node_id)).encode("utf-8")).hexdigest()
+    return f"wf:{run_id}:{node_id}", f"wf:{run_id}:~{digest[:SKEY_NODE_DIGEST_HEX]}"
+
+
+def skey_base_for(run_id, node_id, index=None):
+    """THE node-level base for one (run, node, index): natural while the natural
+    full title fits the core budget for every supported attempt suffix, the
+    alias otherwise. Deterministic in the arguments — the same identity always
+    re-mints the same form, so retry/amend re-drives stay inside the same key
+    family and the persisted record skey remains the single source for title
+    replay."""
+    nat, ali = skey_bases(run_id, node_id)
+    idx_seg = (1 + len(str(index))) if index is not None else 0
+    if idx_seg > SKEY_INDEX_HEADROOM:
+        idx_seg = SKEY_INDEX_HEADROOM   # a beyond-doc index still decides on the documented width
+    return nat if len(nat) + idx_seg + SKEY_TAIL_LEN + SKEY_SUFFIX_HEADROOM <= SKEY_TITLE_BUDGET else ali
+
+
+def skey_node_prefixes(run_id, node_id):
+    """THE shared reader for one node's session rows: both node-level prefixes
+    (colon-terminated) a fold can hold for this (run, node). A reader that
+    attributes rows or spend to a node MUST match against this tuple —
+    str.startswith takes it directly — never against one hand-built prefix:
+    rows straddle both forms (index-width flips, pre-budget history, an
+    upgrade mid-life), and a single-form prefix silently drops the node's
+    other half (the fold lies low, never loud)."""
+    return tuple(base + ":" for base in skey_bases(run_id, node_id))
+
 
 # ---------- live child metrics (state.db join) ----------
 # Children run with `--continue wf:<run>:<node>[:<i>]:<efp8>#a<attempt>`, so each child's

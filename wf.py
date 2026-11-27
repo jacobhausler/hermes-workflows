@@ -215,7 +215,8 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
              like concurrency it does not ride amends).
     spent   = budget_tokens summed over every metered session row of this run
               under the scope — node scope keys on the lane prefix
-              `wf:{run}:{node}` (covers fan-out items and #attempt suffixes);
+              `wf:{run}:{node}` for BOTH title forms (covers fan-out items,
+              #attempt suffixes and the bd_2026-11-13-0ukh node-segment alias);
               run scope walks EVERY agent lane of the graph through its own
               profile home (cross-profile runs bill their own state.db).
     needed  = est_next: the measured per-attempt mean of this node's lanes;
@@ -253,7 +254,12 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
     # one pass: node lanes, and every lane of the run (deduped per home — a
     # row in another profile home is a DIFFERENT billing session, never a
     # shadow; within one home each skey counts exactly once).
-    pref = f"wf:{run.name}:{node['id']}"
+    # bd_2026-11-13-0ukh: node-scope attribution rides the shared reader —
+    # this node's lanes can carry BOTH title forms (budget-alias flip,
+    # pre-budget history); one hand-built prefix would bill an aliased node
+    # zero and refuse on wrong spend history. Run scope is run-prefixed and
+    # form-agnostic (the alias never touches the run segment).
+    _nb = wfcommon.skey_bases(run.name, node['id'])
     node_spent = node_attempts = 0
     run_spent = run_attempts = 0
     seen = set()
@@ -261,7 +267,7 @@ def _budget_refusal(meta, node, byid, index, spawn_no):
         for k, m in rows.items():
             tok = budget_tokens(m)
             att = int(m.get("attempts") or 0)
-            if k == pref or k.startswith(pref + ":"):
+            if k in _nb or any(k.startswith(b + ":") for b in _nb):
                 node_spent += tok
                 node_attempts += att
             if k.startswith(f"wf:{run.name}:") and (home, k) not in seen:
@@ -11272,12 +11278,21 @@ def _steer_bake(run, node, index, spawn_no):
     return str(path), str(cur), hwm
 
 def skey_for(run, byid, node, index=None):
-    """Child session key: wf:<run>:<node>[:<i>]:<efp8>.<nonce>. The key is a LABEL for the
-    state.db join, never a conversation to resume: the nonce makes every spawn (retry after
-    crash, runner respawn, amend re-run) a fresh session, so `--continue` can never load a
-    dead child's transcript into a new one. Readers fold by prefix `wf:<run>:<node>:`."""
+    """Child session key: wf:<run>:<node>[:<i>]:<efp8>.<nonce> — or, when that
+    natural base cannot carry the worst supported `#a<attempt>` suffix inside
+    the core persistence title law (MAX_TITLE_LENGTH = 100; bd_2026-11-13-0ukh,
+    the w2 gateway failure), wf:<run>:~<sha256(node)[:12]>[:<i>]:<efp8>.<nonce>:
+    a NODE-SEGMENT ALIAS, never a truncation, and the logical ids (records,
+    logs, capture paths) keep the full node id. THE ONE serializer: every
+    spawn key in the system is minted here, so one identity always re-mints
+    one deterministic form — the base rule is wfcommon.skey_base_for and
+    readers fold through wfcommon.skey_node_prefixes (rows can straddle both
+    bases). The key is a LABEL for the state.db join, never a conversation to
+    resume: the nonce makes every spawn (retry after crash, runner respawn,
+    amend re-run) a fresh session, so `--continue` can never load a dead
+    child's transcript into a new one."""
     import uuid
-    k = f"wf:{run.name}:{node['id']}" + (f":{index}" if index is not None else "")
+    k = wfcommon.skey_base_for(run.name, node['id'], index) + (f":{index}" if index is not None else "")
     return f"{k}:{efp(byid, node)[:8]}.{uuid.uuid4().hex[:6]}"
 
 
@@ -11391,7 +11406,12 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
         captured = set()
         entries_new = {}
         for index, base, item in plans:
-            if not str(base).startswith(f"wf:{run.name}:{node['id']}:{index}:"):
+            # bd_2026-11-13-0ukh: the scope is the canonical base THIS identity
+            # mints (natural or budget alias), never one hand-built natural
+            # prefix — an aliased node's own claim would read as foreign and
+            # its capture slot would silently vanish.
+            if not str(base).startswith(
+                    f"{wfcommon.skey_base_for(run.name, node['id'], index)}:{index}:"):
                 continue                                   # key scope, never a foreign claim
             value = _clip_record({"item": item}).get("item")   # persisted-item policy, verbatim
             try:

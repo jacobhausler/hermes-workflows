@@ -233,19 +233,25 @@ def _view(r, full=False, lock_state=None):
                 nodes[nid].update(facts)
             # metrics: node-level = the node's own child, or the fold of its items' children.
             # Keys are prefix-matched (any efp suffix) so an amended re-run's fresh rows count.
-            prefix = f"wf:{st['run_id']}:{nid}:"
-            mine = {k: m for k, m in cm.items() if k.startswith(prefix)}
+            # bd_2026-11-13-0ukh: attribution rides the shared reader — a node's
+            # rows can straddle the natural and the budget-alias title form, so
+            # every match below tests BOTH prefixes and the item index is read
+            # after whichever prefix matched (the post-node tail shape is the
+            # same in both forms).
+            prefixes = common.skey_node_prefixes(st["run_id"], nid)
+            mine = {k: m for k, m in cm.items() if k.startswith(prefixes)}
             active = v.get("active_spawns", [])
             if mine or active:
                 groups = {}
                 def item_index(key):
-                    parts = key[len(prefix):].split(":")  # "<i>:<efp8>.<nonce>" | "<efp8>.<nonce>"
+                    rest = next((key[len(p):] for p in prefixes if key.startswith(p)), "")
+                    parts = rest.split(":")  # "<i>:<efp8>.<nonce>" | "<efp8>.<nonce>"
                     return int(parts[0]) if len(parts) == 2 and parts[0].isdigit() else None
                 for k, m in mine.items():
                     groups.setdefault(item_index(k), {})[k] = m
                 for spawn in active:
                     key = spawn["skey"].split("#a", 1)[0]
-                    if key.startswith(prefix):
+                    if key.startswith(prefixes):
                         groups.setdefault(item_index(key), {})
                 heartbeat = common.current_attempt(mine, active)
                 nodes[nid]["metrics"] = _fold_metrics(mine.values()) or {}
@@ -256,7 +262,8 @@ def _view(r, full=False, lock_state=None):
                     if i is not None:
                         items[i] = _fold_metrics(ms.values()) or {}
                         items[i].update(common.current_attempt(ms, [s for s in active
-                            if s["skey"].split("#a", 1)[0].startswith(f"{prefix}{i}:")]))
+                            if s["skey"].split("#a", 1)[0].startswith(
+                                tuple(f"{p}{i}:" for p in prefixes))]))
                 if items:
                     common.resolve_item_chat(
                         r, nid, facts.get("output") if isinstance(facts, dict) else None,

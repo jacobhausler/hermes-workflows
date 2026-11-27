@@ -4286,7 +4286,12 @@ def act_status(args):
         tot = {"tokens_in": 0, "tokens_out": 0, "api_calls": 0, "tool_calls": 0, "cost": 0.0}
         api_calls_known = True
         for nid in out["nodes"]:
-            mine = {k: m for k, m in cm.items() if k.startswith(f"wf:{st['run_id']}:{nid}:")}
+            # bd_2026-11-13-0ukh: fold attribution uses the shared reader — a
+            # node's rows can straddle the natural and the budget-alias form
+            # (index-width flip, pre-budget history); a single-form prefix
+            # would show a vanity 0 while the node's children run.
+            mine = {k: m for k, m in cm.items() if k.startswith(
+                _common.skey_node_prefixes(st["run_id"], nid))}
             active = st["nodes"][nid].get("active_spawns", [])
             if not mine and not active:
                 continue

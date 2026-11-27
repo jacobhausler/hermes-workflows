@@ -18,9 +18,12 @@ home) and pins the budget fix:
     so an alias can never impersonate a literal node;
   * short titles are byte-preserved: an identity that fits mints exactly the
     pre-budget bytes (same formula, fresh 6-hex nonce per spawn);
-  * fresh-nonce policy survives: a retry respawn of one node/item mints a
-    fresh key under the same alias prefix (#a0..#aN), and the committed
-    record's stored skey replays the exact title bytes of that attempt;
+  * fresh-nonce policy survives: a bounded/transient retry respawn of one
+    node/item mints a fresh key under the same alias prefix and opens at
+    generation #a0 (the `#a<attempt>` advance is the schema-correction
+    ladder's own law — same skey, attempt+1 — never a cross-ladder rule),
+    and the committed record's stored skey replays the exact title bytes of
+    its own adopted attempt;
   * both formats are reader-safe: a node whose rows mix natural and alias
     forms (an upgrade flips a working pre-fix row) still folds through the
     child_metrics join, the dashboard view, the door status line and the
@@ -181,11 +184,16 @@ check("dynamic fan-out under an aliased id captures under the ALIAS key (artifac
 check("all three dynamic items aliased", len(dyn_items) == 3 and
       all(f":{DYN_NODE}:" not in e["skey"] for e in dyn_items), [e["skey"] for e in dyn_items])
 
-# ---- run 3: incident node under a progressed malformed_turn death — the
-# bounded (tool-progress) re-drive advances the attempt suffix under the
-# budget: a legal, accepted identity must still land every title <= 100
-# (run name 42 chars: the identity lands in the ALIAS form, and the stored
-# reference must replay for the same resumed attempt)
+# ---- run 3: incident node under a progressed malformed_turn death. The bounded
+# (tool-progress) ladder's re-drive is a FRESH SESSION — law #5/#102: "the fresh
+# skey keeps it a fresh session" — so it mints a FRESH NONCE under the same alias
+# base and opens at generation #a0, exactly as it did pre-budget (edge receipt E2:
+# the `#a<attempt>` advance belongs to the schema-correction ladder alone, the one
+# suffix-advancing path — guard `attempt < 1`, SAME skey; lease-busy/transient/
+# amend re-drives all stay #a0). Different ladders carry different suffix rules;
+# the budget law over ALL of them: every title <= 100, the fresh-nonce policy
+# survives (distinct full titles per spawn), and the committed record replays the
+# EXACT adopted reference — its stored skey plus that attempt's own suffix bytes.
 graph3 = {"name": "sb3", "nodes": [{"id": INCIDENT_NODE, "type": "agent", "goal": "TOOLCALL541"}]}
 run3 = mkrun("20990101-000001-ship20-poteto-runner-retry", graph3)
 p3, t3 = drive(run3, extra_env={"FAKE_MODE": "toolcall_text_541", "FAKE_RC": "1",
@@ -193,12 +201,37 @@ p3, t3 = drive(run3, extra_env={"FAKE_MODE": "toolcall_text_541", "FAKE_RC": "1"
 rec3 = jload(run3 / "nodes" / f"{INCIDENT_NODE}.json", {})
 check("progressed malformed death re-drove (2 spawns)", len(t3) == 2, t3)
 check("every respawned title <= 100", all(len(x) <= 100 for x in t3), [len(x) for x in t3])
-check("attempt suffixes ride #a0..#aN contiguously (file order)",
-      [x.rsplit("#a", 1)[1] for x in t3] == [str(i) for i in range(len(t3))], t3)
-check("record replays the stored title of its own attempt (resume bytes)",
-      f"{rec3.get('skey')}#a{max(len(t3) - 1, 0)}" in t3, rec3.get("skey"))
-check("the re-drive attempt suffix advanced under the budget (bounded ladder)",
-      t3[-1].endswith("#a1") and len(rec3.get("skey") or "") <= 90, (t3, rec3.get("skey")))
+_fam3 = {x.rsplit("#a", 1)[0].rsplit(".", 1)[0] for x in t3}
+check("bounded re-drive keeps the fresh-nonce law: distinct full titles, one key "
+      "family, every spawn opens at #a0",
+      len(set(t3)) == 2 and len(_fam3) == 1
+      and all(x.rsplit("#a", 1)[1] == "0" for x in t3)
+      and all(re.fullmatch(r"wf:[^:]+:~[0-9a-f]{12}:[0-9a-f]{8}\.[0-9a-f]{6}#a0", x) for x in t3), t3)
+check("record replays the exact adopted reference of its own attempt (resume bytes)",
+      bool(rec3.get("skey")) and t3[-1] == f"{rec3['skey']}#a0" and len(rec3["skey"]) <= 90
+      and rec3.get("attempts") == 2
+      and (rec3.get("attempts_log") or [{}])[0].get("error_class") == "malformed_turn",
+      (rec3.get("skey"), t3))
+# the OTHER ladder, same over-budget identity: a schema-correction re-drive (rc=0,
+# schema-invalid fence) is the path that ADVANCES the suffix — same skey, #a0 then
+# #a1 — and it too lands inside the budget. Requiring the bounded ladder to copy
+# this rule would confuse the ladders; pinning it here proves the advance survives
+# aliasing (retry/amend attempt law holds byte-for-byte, changelog pin).
+graph3c = {"name": "sb3c", "nodes": [{"id": INCIDENT_NODE, "type": "agent", "goal": "qh6-budget",
+                                      "schema": {"type": "object",
+                                                 "properties": {"result": {"type": "string"}},
+                                                 "required": ["result"]},
+                                      "resume_hint": True}]}
+run3c = mkrun("20990101-000003-ship20-poteto-runner-retry", graph3c)
+p3c, t3c = drive(run3c, extra_env={"FAKE_MODE": "seed_schema_qh6", "FAKE_API_CALLS": "0",
+                                   "FAKE_ATTEMPT_DIR": str(HOME / "att3c")})
+rec3c = jload(run3c / "nodes" / f"{INCIDENT_NODE}.json", {})
+check("schema-correction ladder advances #a0 -> #a1 under the SAME aliased key, every title <= 100",
+      len(t3c) == 2 and t3c[1] == t3c[0][:-1] + "1"
+      and all(len(x) <= 100 and f":{INCIDENT_NODE}:" not in x for x in t3c)
+      and rec3c.get("status") == "done", (t3c, rec3c.get("status")))
+check("correction record replays the advanced reference it adopted",
+      bool(rec3c.get("skey")) and t3c[1] == f"{rec3c['skey']}#a1", rec3c.get("skey"))
 # ---- run 4: zero-progress transport deaths — the transient ladder's FRESH
 # skey per respawn (fresh-nonce policy), all under one alias key family, all #a0
 run4 = mkrun("20990101-000002-ship20-poteto-runner-retr", graph3)
