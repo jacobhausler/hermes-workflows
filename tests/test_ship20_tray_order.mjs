@@ -202,6 +202,31 @@ const totality = (axis, apply) => {
 totality('started', runs => trayOrder(runs).map(r => r.id))
 totality('updated', runs => trayCleanFoldModel(runs.map(r => ({ ...r, status: 'done' }))).fold.rows.map(r => r.id))
 
+// -- 4c. REPLAY FIXED POINT: the held input order is stable under re-feed ------
+// The live tray re-renders every second and a re-fetch can hand the comparator
+// its own emitted order back; the sole comparator must be a FIXED POINT on its
+// own output — the §2 held input order must never thrash across fetches. This
+// is invisible to every single-pass pairwise assertion above: a tie law
+// anchored on the CURRENT position instead of the ledger's INPUT order passes
+// each §4 check on small arrays yet moves rows on re-application (measured
+// control: a position-parity tie on six unknowns permutes on the second pass;
+// the committed comparator does not). Also pins the fold model's live
+// partition to the sole comparator on every input order — the existing fold
+// assertions otherwise only ever saw a single held row on the live side.
+const replaySet = [
+  mk('hA', 'held', { started: iso(10) }), mk('hB', 'held', { started: iso(20) }),
+  mk('t1', 'running', { started: iso(10) }), mk('t2', 'running', { started: iso(10) }),
+  mk('u1', 'running', { started: '?' }), mk('u2', 'running', { started: 'nope' }),
+  mk('r1', 'running', { started: iso(1) })
+]
+for (const p of permOf(replaySet)) {
+  const once = trayOrder(p)
+  assert.deepEqual(trayOrder(once).map(r => r.id), once.map(r => r.id),
+    `replay fixed point: re-applying the sole comparator to its own output never moves a row (input ${p.map(r => r.id)})`)
+  assert.deepEqual(trayCleanFoldModel(p).live.map(r => r.id), once.map(r => r.id),
+    `fold live partition rides the sole comparator on every input order (${p.map(r => r.id)})`)
+}
+
 // -- 5. clean-six / seven threshold ----------------------------------------------------
 // Exactly six clean finished + attention/failure noise: NO fold, every clean row
 // exposed, no disclosure, failures/attention excluded from the finished count.
@@ -296,4 +321,4 @@ for (const junk of [undefined, null, [], [null, undefined]]) {
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS ship20-tray-order (held input order, started-desc live order, documented total order with bottom-bucket unparseable times on both axes incl. all-permutation totality, sole-comparator parity vs splitRuns, clean-six/seven threshold, seventeen all reachable, raw-status chips, pure empties)')
+console.log('ALL PASS ship20-tray-order (held input order, started-desc live order, documented total order with bottom-bucket unparseable times on both axes incl. all-permutation totality, replay fixed point with fold-live comparator parity on all 5040 input orders, sole-comparator parity vs splitRuns, clean-six/seven threshold, seventeen all reachable, raw-status chips, pure empties)')
