@@ -111,7 +111,7 @@ function grabBlock(text, anchorRe) {
 // (a) the gate module EXECUTED (whole-file slice, export keywords stripped —
 // the same treatment buildSeamScript gives sliced app code)
 // ---------------------------------------------------------------------------
-test('gate module executes the deferral law in both worlds', () => {
+test('gate module executes the deferral law in both worlds', { skip: !APP_REPO }, () => {
   const src = appFile('electron/proof-prewarm-gate.ts')
   assert.match(src, /^export const PROOF_PREWARM_MARKER = 'UI2_PROOF_HOME'$/m)
   assert.match(src, /^export function defersProofPrewarm\b/m)
@@ -146,7 +146,7 @@ test('gate module executes the deferral law in both worlds', () => {
 // (a2) the createWindow kickoff routes through the gate (source contract on
 // the exact shared registration/start sequencing hunk)
 // ---------------------------------------------------------------------------
-test('createWindow kickoff is routed through the gate; off-bench path unchanged', () => {
+test('createWindow kickoff is routed through the gate; off-bench path unchanged', { skip: !APP_REPO }, () => {
   const src = appFile('electron/main.ts')
   // s20-native-first-dial: the gate exports were folded into ONE import
   // statement when the registration path was extracted (main.ts:9) — pin the

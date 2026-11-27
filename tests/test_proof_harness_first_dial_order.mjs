@@ -109,7 +109,7 @@ function seamOnce() {
 // ---------------------------------------------------------------------------
 // (a) the gate module EXECUTED: first-dial pending/terminal law in both worlds
 // ---------------------------------------------------------------------------
-test('gate module executes the first-dial status-first law', async () => {
+test('gate module executes the first-dial status-first law', { skip: !APP_REPO }, async () => {
   const src = appFile('electron/proof-prewarm-gate.ts')
   assert.match(src, /^export function planFirstDialStatusFirst\b/m)
   assert.match(src, /^export function witnessProofFirstStatus\b/m)
@@ -328,7 +328,7 @@ test('hermes:api delegates to the extracted wrapper; connection dials are gated 
 // ---------------------------------------------------------------------------
 // (c) the bounded response-ids helper EXECUTED (ids only, hard caps)
 // ---------------------------------------------------------------------------
-test('boundedResponseIds caps to <=8 ids of <=64 chars and never leaks the body', () => {
+test('boundedResponseIds caps to <=8 ids of <=64 chars and never leaks the body', { skip: !APP_REPO }, () => {
   const src = appFile('electron/first-reply-observer.ts')
   assert.match(src, /^const RUNS_ROUTE = '\/api\/plugins\/hermes-workflows\/runs'$/m)
   const code = stripTypeScriptTypes(
