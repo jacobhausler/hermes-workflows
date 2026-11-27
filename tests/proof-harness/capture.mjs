@@ -4472,6 +4472,53 @@ async function main() {
         await waitText(cdp, `loaded 100 of ${COUNT + 1}`, 25_000);
         shots.push({ surface: 'pane_workflows', state: 'page-2 flake: loaded < total shown honestly',
                      ...(await shoot(cdp, A.outDir, '08-coverage-partial-fetch.png', null, await stableColumnText(paneRegion))) });
+
+        // 09 CAP TRUNCATION (carries the #726 ASTRA REVIEW-2 F1 frame onto the
+        // marker edge — its era's Fetch fulfill wiring cannot lay this edge:
+        // plugin REST rides the IPC bridge). The staged bench fixture answers
+        // EVERY /runs page with one full synthetic window and NO total, so the
+        // walk can never cover and the hard page cap (RUNS_MAX_PAGES=30)
+        // clips it — the fetcher records truncated:true. The disclosure must
+        // be VISIBLE even though no numeric total implies it (the reviewer's
+        // UNKNOWN_CAP probe). SYNTHETIC read-model rows, staged-fixture-built
+        // at the bench edge — not historical, not a live-engine verdict.
+        fs.writeFileSync(coverageMarker, 'cap-clip');
+        await waitText(cdp, 'more unknown (page cap)', 30_000);
+        if (await cdp.evl(`/loaded \\d+ of/.test(document.body.innerText)`))
+          die(EX.api, 'cap clip disclosed through a numeric shortfall — a total leaked into the UNKNOWN_CAP frame');
+        identity.coverage.cap_frame = {
+          synthetic: 'staged bench fixture: one full 100-row window repeated at every offset (dedup keeps 100 unique), no total — the walk clips at the 30-page cap',
+          disclosure: 'first 100 loaded — more unknown (page cap)' };
+        shots.push({ surface: 'pane_workflows', state: 'unknown-total cap clip disclosed (truncated, no total)',
+                     ...(await shoot(cdp, A.outDir, '09-coverage-cap-truncated.png', null, await stableColumnText(paneRegion))) });
+
+        // 10 PENDING (carries the #726 F4 frame): a POSITIVE counted census
+        // with ZERO loaded rows must never wear the 'No runs' costume — the
+        // honest frame is 'Runs pending…' + counted-vs-loaded facts + a
+        // re-walk button. total 237 is synthetic (the bench actually counts
+        // COUNT + 1 — the gap pins the costume is not a misread of the real
+        // census); the renderer, plugin and react-query loop are the real
+        // ones.
+        fs.writeFileSync(coverageMarker, 'pending');
+        await waitText(cdp, 'Runs pending', 30_000);
+        if (await cdp.evl(`document.body.innerText.includes('No runs')`))
+          die(EX.api, 'counted-positive loaded-zero still renders No runs — F4 costume leak');
+        identity.coverage.pending_frame = {
+          synthetic: 'staged bench fixture: counted total 237 vs zero loaded rows (bench actually counts ' + (COUNT + 1) + ')' };
+        shots.push({ surface: 'pane_workflows', state: 'counted-positive, loaded-zero: Runs pending, never No runs',
+                     ...(await shoot(cdp, A.outDir, '10-coverage-pending.png', null, await stableColumnText(paneRegion))) });
+
+        // 11 RE-WALK from pending: the button invalidates the runs key; with
+        // the marker cleared the REAL staged census answers again — recovery
+        // under the same law as frame 07, proving the pending frame is not a
+        // dead end.
+        fs.rmSync(coverageMarker, { force: true });
+        await trustedClick(cdp, 're-walk census — retry');
+        await waitText(cdp, `runs ${COUNT + 1} ·`, 25_000);
+        if (await cdp.evl(`(() => { const t = document.body.innerText; return t.includes('Runs pending') || /loaded \\d+ of/.test(t); })()`))
+          die(EX.api, 'pending re-walk did not fully recover to the real all-loaded census');
+        shots.push({ surface: 'pane_workflows', state: 'pending re-walk recovered the real census',
+                     ...(await shoot(cdp, A.outDir, '11-coverage-pending-recovered.png', null, await stableColumnText(paneRegion))) });
       } finally {
         fs.rmSync(coverageMarker, { force: true });
         await mock.off();

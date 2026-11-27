@@ -33,16 +33,27 @@ error frames) plus frames for loading (fork SIGSTOPped at the edge before the
 activation reload), answered-empty (roots named), full census all-loaded, the
 deepest counted row past the first-100 ceiling + its record page, refetch
 failure with the cached census kept (fork SIGKILLed; clickable stale chip),
-retry re-walk (census grew while the gateway was dead), and partial fetch
+retry re-walk (census grew while the gateway was dead), partial fetch
 (bench-only short page: `loaded 100 of 134` while the summary stays
-global). **The transport edge is the FORK, not the CDP Fetch domain:** the
+global), cap truncation (marker mode `cap-clip`: one full synthetic 100-row
+window with NO total at every offset — the walk clips at the 30-page cap and
+the pane must show `first 100 loaded — more unknown (page cap)` with no
+numeric shortfall claim, the reviewer's UNKNOWN_CAP probe), pending (marker
+mode `pending`: counted 237 / loaded 0 renders `Runs pending…` + counted-vs-
+loaded facts + the re-walk button, never the `No runs` costume — reviewed F4),
+and pending recovery (marker cleared; a trusted click on `re-walk census —
+retry` brings the real all-loaded census back — the pending frame is not a
+dead end). **The transport edge is the FORK, not the CDP Fetch domain:** the
 plugin's REST rides the app's IPC bridge (preload `hermes:api`,
 field-proven 2026-11-24), so `Fetch.requestPaused` never fires for plugin
 requests — the loading costume is a SIGSTOPped fork, the error costume a
-SIGKILLed one, and partial fetch is served by the staged bench `/runs` route.
-The driver puts a marker next to the bench API for the partial-fetch shot and
-removes it in `finally`. The marker has no effect on the production API. W7
-and W8 of `tests/test_census_pages_full_yjp.py` exercise both registered routes.
+SIGKILLed one, and the short-page, cap-clip and pending payloads are served by
+the staged bench `/runs` route. The driver drives that staged control through
+the CONTENT of a marker next to the bench API (empty = short-page;
+`cap-clip`; `pending`; absent or unknown content stages nothing) and removes
+it in `finally`. The marker has no effect on the production API. W7 and W8 of
+`tests/test_census_pages_full_yjp.py` exercise both registered routes across
+the marker modes.
 The mock stays mounted rule-less for
 future app generations that may move REST onto HTTP. A UDS scope probe
 against the fork is recorded to `logs/scope-probe.json` before the walk

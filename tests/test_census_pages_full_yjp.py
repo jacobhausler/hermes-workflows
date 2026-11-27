@@ -196,6 +196,38 @@ with TestClient(bench_app) as isolated, TestClient(app) as production:
         marker.unlink(missing_ok=True)
     check("(W8c) removing the bench control restores the real page", get(isolated, 100) == off)
 
+    # (W8d/e/f) The frames #726 carried (cap truncation, pending, pending
+    # recovery) ride the marker CONTENT on the staged bench API only. Each
+    # mode is pinned deterministically here — the LIVE witness stays the
+    # bench's job; this pins the bytes the bench will answer.
+    try:
+        marker.write_text("cap-clip")
+        clip_a, clip_b = get(isolated, 0), get(isolated, 100)
+        check("(W8d) cap-clip answers a full window with NO total at every offset (the walk can never cover)",
+              set(clip_a) == {"runs"} and len(clip_a["runs"]) == 100
+              and len({r["id"] for r in clip_a["runs"]}) == 100 and clip_b == clip_a,
+              json.dumps({"keys": sorted(clip_a), "n": len(clip_a.get("runs", []))}))
+        check("(W8d2) cap-clip rows carry the renderer contract (id/name/status/updated, non-terminal)",
+              all(set(r) == {"id", "name", "status", "updated"} and r["status"] == "interrupted"
+                  for r in clip_a["runs"]),
+              json.dumps(sorted(clip_a["runs"][0])))
+        check("(W8d3) production is untouched while cap-clip is on",
+              get(production, 0) == first and get(production, 100) == off)
+        marker.write_text("pending")
+        pend = get(isolated, 0)
+        check("(W8e) pending answers the F4 body: counted-positive loaded-zero",
+              pend == {"runs": [], "total": 237, "counts": {"running": 0}},
+              json.dumps(pend))
+        check("(W8e2) production is untouched while pending is on",
+              get(production, 0) == first and get(production, 100) == off)
+        marker.write_text("no-such-mode")
+        check("(W8f) an unknown marker mode stages nothing (fail-visible, never a third costume)",
+              get(isolated, 0) == first and get(isolated, 100) == off)
+    finally:
+        marker.unlink(missing_ok=True)
+    check("(W8g) marker cleared: the staged API serves the real census again (frame 11's recovery leg)",
+          get(isolated, 0) == first and get(isolated, 100) == off)
+
 # (W5) offset past the end: empty PAGE, not empty census.
 past = dash.list_runs(999, 100)
 check("(W5) offset past the end is an empty page with census-wide total, no roots",
