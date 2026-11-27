@@ -94,6 +94,14 @@ ALLOW_LIST = {
         "_filter_child_toolsets: except Exception -> toolset names pass through",
     ("wf.py", "hermes_cli.plugins.get_plugin_toolset_keys_nowait"):
         "_filter_child_toolsets: same guard, same fallback",
+    # --- hermes_cli.process_identity: the Darwin-side identity probe for the
+    # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
+    # psutil reports identically in every process, #140580). No public surface
+    # exposes it; core's OWN checkpoint reader (gateway.status) imports the
+    # same module. Soft-guarded at the call site.
+    ("wf.py", "hermes_cli.process_identity.process_birth"):
+        "_core_start_proof: except Exception -> None (unknown: the handoff row "
+        "stays UNKNOWN, never killed, never a fake 'clean')",
     # --- cron.jobs: tick-job lifecycle (landed by #534 after #456's table).
     ("cron_bridge.py", "cron.jobs"):
         "_jobs: except Exception -> None + callable surface check, never a "

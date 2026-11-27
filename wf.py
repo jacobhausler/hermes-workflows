@@ -6878,6 +6878,13 @@ def _kill_registered_children(meta, reason):
     with meta["_procs_lock"]:
         pids = [getattr(h, "pid", None) for h in meta["_procs"].values()]
     pids = [p for p in pids if isinstance(p, int)]
+    # bd_2026-11-13-kwb: the atexit/SIGTERM twin of the watcher handoff —
+    # before the first signal, translate the seats' core checkpoints into the
+    # durable verified ledger while the parent (and its file reads) live.
+    try:
+        _core_handoff_snapshot(meta, pids)
+    except Exception:
+        pass
     for p in pids:
         try: os.killpg(os.getpgid(p), signal.SIGTERM)
         except Exception: pass
@@ -7677,7 +7684,19 @@ def _sweep_orphans(meta, reason):
     killed = []
     first = _runner_orphans(meta)
     if first is None or not first:
-        return []
+        # No /proc (or nothing adopted): the snapshot sweep decides nothing —
+        # bd_2026-11-13-kwb: the checkpoint handoff still runs (the seats'
+        # processes.json exists while the parent lives), and the proven
+        # role="core" rows are decided PER PID in their own pinned currency,
+        # never laundered as dead by the empty snapshot.
+        try:
+            _core_handoff_snapshot(meta)
+        except Exception:
+            pass
+        try:
+            return _core_handoff_kill(meta, reason)
+        except Exception:
+            return []
     for p in sorted(first):
         try: os.kill(p, signal.SIGTERM)
         except OSError: pass
@@ -7706,6 +7725,15 @@ def _sweep_orphans(meta, reason):
     if killed:
         log(run, "runner.orphan_sweep", pids=sorted(killed), reason=reason,
             proof="dead" if not remaining else "stuck", stuck=sorted(remaining))
+    # bd_2026-11-13-kwb: the procfs sweep drains the subreaper pool; the
+    # handoff rows are decided alongside it (idempotent on Linux — a job the
+    # pool already killed is an inert row; a checkpoint that appeared since
+    # the last seam is handed off now, while the parent still lives).
+    try:
+        _core_handoff_snapshot(meta)
+        killed = killed + _core_handoff_kill(meta, reason)
+    except Exception:
+        pass
     return killed
 
 def _sidecar_path(run):
@@ -7733,10 +7761,12 @@ def _sidecar_read(run):
         try:
             rec = json.loads(line)
             pid, tok, bt = rec.get("pid"), rec.get("token"), rec.get("boottime")
+            role = rec.get("role")
+            role = role if isinstance(role, str) and role else ""   # '' = classic row
             if isinstance(pid, int) and pid > 0 and isinstance(tok, str) and tok:
                 if not (isinstance(bt, int) and not isinstance(bt, bool) and bt >= 0):
                     bt = None                        # legacy/garbage: no pinned identity
-                rows.append((pid, tok, bt))
+                rows.append((pid, tok, bt, role))
         except Exception:
             continue
     return rows
@@ -7756,9 +7786,17 @@ def _sidecar_trusted_pids(run, tokens=None):
     spawns). Returns (trusted_set, verdict); verdict 'unknown' = a surviving
     row could not be verified (unreadable table/occupant/sidecar) — callers
     fail closed; 'ok' = every surviving row was decided. On a machine with NO
-    procfs there is nothing to vouch and nothing to verify: rows decide
+    procfs there is nothing to vouch and nothing to verify: CLASSIC rows decide
     nothing (honest degradation — the registration helper is /proc-based
-    anyway, so no rows exist to trust)."""
+    anyway, so no rows exist to trust). Exception (bd_2026-11-13-kwb):
+    role="core" rows — durable ownership entries handed off from core's
+    checkpoint (see _core_handoff_snapshot) — pin the JOB's own start time in
+    core's checkpoint currency (/proc field 22 where procfs exists, else the
+    psutil kernel birth quantized to centiseconds: the identical platform law
+    as core's gateway.status._get_process_start_time, same-source equality
+    only), so they vouch through _core_start_proof per pid instead of the
+    /proc snapshot — a platform with no procfs still gets a kernel answer, and
+    a recycled pid still mismatches."""
     wanted = None if tokens is None else {t for t in tokens if isinstance(t, str) and t}
     try:
         rows = _sidecar_read(run)
@@ -7770,11 +7808,25 @@ def _sidecar_trusted_pids(run, tokens=None):
     if snap is None:
         return set(), "unknown"                      # #61b B2: unreadable = unsafe
     trusted, unknown = set(), False
-    for pid, tok, bt in rows:
+    for pid, tok, bt, role in rows:
         if wanted is not None and tok not in wanted:
             continue
         if bt is None:
             continue                                 # legacy shape: never a kill
+        if role == "core":
+            # bd_2026-11-13-kwb handoff row: verified in its own pinned
+            # currency, never through the /proc snapshot — this is the branch
+            # that makes a no-procfs Stop able to act on an owned detached
+            # job without any new scan (the row came from core's registry,
+            # the proof comes from the kernel, the kill rides _kill_pool).
+            live = _core_start_proof(pid)
+            if live is None:
+                if _proc_alive(pid):
+                    unknown = True                   # occupant we cannot vouch
+                continue                             # dead row: harmless
+            if live == bt:
+                trusted.add(pid)
+            continue                                 # mismatch: reused; stranger stays
         if pid not in snap:
             continue                                 # dead row: harmless
         bt_live = _proc_boottime(pid)
@@ -7873,6 +7925,293 @@ def _register_survivor(sidecar_path, token, pid):
         return True
     except OSError:
         return False
+
+
+# ---------- bd_2026-11-13-kwb: core-registry handoff for a no-procfs Stop ----------
+# The Darwin counterexample (Wave M receipt 20261125-172129,
+# evidence/teardown-recovery.log): a core-registered background job of a workflow
+# seat (its own session/PGID) survived a committed `run.stopped` and a runner
+# exit 0 — it reparented to PID 1 and EVERY runner channel that could still find
+# it reads /proc, which macOS does not have (subreaper is prctl; the snapshot,
+# the boottime pin and the env-token join are all procfs; the classic sidecar
+# row degrades to "decides nothing"). The fix adds NO process-table scan: core
+# already keeps the durable ownership record — every live job is checkpointed to
+# <seat home>/processes.json with (pid, host_start_time, owner_pid) pinned AT
+# SPAWN by core itself. At the committed-teardown seam the runner translates the
+# entries its own seat pids own into the existing sidecar ledger as role="core"
+# rows BEFORE the parent dies; every later pass (stop retry, the runner-exit
+# twin, the boot sweep of a replacement runner) attributes them through the ONE
+# trusted door and re-checks the occupant identity IMMEDIATELY before the bounded
+# signal. Stale/reused/foreign rows never authorize a kill; an unverifiable
+# occupant stays UNKNOWN — never a fake 'clean'. Linux legs are untouched in
+# effect: subreaper adoption + the /proc sweep still catch the same jobs first,
+# and this channel is idempotent there (a dead row is inert).
+
+CORE_CHECKPOINT_NAME = "processes.json"       # core's own file name (process_registry)
+
+def _core_checkpoint_rows(home):
+    """Live owned-job entries from core's checkpoint under `home`, or None when
+    the file exists but cannot be read or parsed (unknown — never 'no jobs').
+    Entries are filtered HERE, at the hand seam: no pinned identity
+    (host_start_time), no owner, a non-host pid_scope, or a job riding a
+    systemd unit / WSL chain (core's own lifecycle territory) refuses a
+    handoff and can therefore never authorize a signal downstream."""
+    try:
+        p = Path(str(home)) / CORE_CHECKPOINT_NAME
+        if not p.is_file():
+            return []
+        raw = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, list):
+        return None
+    out = []
+    for e in raw:
+        if not isinstance(e, dict):
+            continue
+        pid, hst, own = e.get("pid"), e.get("host_start_time"), e.get("owner_pid")
+        if not (isinstance(pid, int) and not isinstance(pid, bool) and pid > 0):
+            continue
+        if not (isinstance(hst, int) and not isinstance(hst, bool) and hst >= 0):
+            continue                                  # no pinned identity: refuse
+        if not (isinstance(own, int) and not isinstance(own, bool) and own > 0):
+            continue                                  # no owner binding: refuse
+        if str(e.get("pid_scope") or "host") != "host":
+            continue                                  # not a host pid: refuse
+        if e.get("systemd_unit") or e.get("wsl_chain"):
+            continue                                  # core's unit/chain lifecycle: refuse
+        out.append({"pid": pid, "host_start_time": hst, "owner_pid": own})
+    return out
+
+def _core_start_proof(pid):
+    """The occupant's start time in core's checkpoint currency — the product twin
+    of gateway.status._get_process_start_time's platform law: /proc field 22 when
+    procfs exists; the psutil kernel birth (process_birth: Darwin's
+    clock-step-stable monotonic read, #140580) quantized to centiseconds ONLY
+    when procfs is ABSENT. The two currencies are never mixed for one pid — a
+    procfs machine whose row cannot be read yields None (unknown), where core's
+    tolerant RECOVERY probe would rather fall back than refuse (#61b B2 law:
+    None is never a number and never a permission)."""
+    ticks = _proc_boottime(pid)
+    if ticks is not None:
+        return ticks
+    if _proc_state() == "ok":
+        return None                                   # procfs machine, unreadable row
+    try:
+        import psutil
+        from hermes_cli.process_identity import process_birth
+        return round(process_birth(psutil.Process(pid)) * 100)
+    except Exception:
+        return None                                   # no probe: unknown, never a kill
+
+def _core_handoff_snapshot(meta, seat_pids=None):
+    """Durable ownership handoff at a committed-teardown seam: read core's
+    checkpoint for every seat this runner registered that is still running, and
+    append the entries those seat pids OWN (owner_pid == the seat pid in the
+    node record) to the sidecar ledger as role="core" rows pinned with the
+    entry's spawn-time host_start_time. Called BEFORE the parent kill so the
+    ledger outlives the interpreter that wrote it; idempotent by
+    (pid, boottime). `seat_pids` lets a caller already holding _procs_lock pass
+    the seats in (the lock is not reentrant). Returns the count appended."""
+    run = meta.get("_run")
+    if run is None:
+        return 0
+    if seat_pids is None:
+        with meta["_procs_lock"]:
+            seat_pids = [getattr(h, "pid", None) for h in meta["_procs"].values()]
+    seats = {p for p in seat_pids if isinstance(p, int) and p > 0}
+    if not seats:
+        return 0
+    seen = meta.get("_core_handoff_seen")
+    if seen is None:
+        seen = meta["_core_handoff_seen"] = set()
+    try:
+        rows = _sidecar_read(run)
+    except OSError:
+        return 0
+    for pid, _tok, bt, role in rows:
+        if role == "core" and bt is not None:
+            seen.add((pid, bt))
+    appended = 0
+    try:
+        recs = sorted((Path(run) / "nodes").glob("*.json"))
+    except OSError:
+        return 0
+    for rp in recs:
+        rec = jload(rp, None)
+        if not isinstance(rec, dict) or rec.get("status") != "running":
+            continue
+        seat = rec.get("pid")
+        if not (isinstance(seat, int) and not isinstance(seat, bool)
+                and seat in seats):
+            continue
+        # Admission binds to the attempt's ACTUAL home: the checkpoint is
+        # core's own file in the profile that attempt resolved
+        # (`profile_home` from this record; unrouted seats resolve to this
+        # runner's env home). A scan of the SHARED hermes root is NOT
+        # authority — that processes.json belongs to a different registry
+        # (core writes the checkpoint under the active profile home), so an
+        # owner_pid match found there is discovery, not ownership: it never
+        # hands off a job and never even sets the unreadable flag here.
+        home = rec.get("profile_home") or hermes_home()
+        if not home:
+            continue
+        entries = _core_checkpoint_rows(Path(str(home)))
+        if entries is None:
+            meta["_core_handoff_unreadable"] = True
+            continue
+        # The row must ride a token this attempt ACTUALLY spawned with: the
+        # kill-side joins attribute by the spawn-seam token, so a synthetic
+        # key (a token no spawn ever carried) vouches for nothing. No bound
+        # token -> refuse the handoff; never fabricate the attribution key.
+        nid, _, idx_s = rp.stem.partition(".")
+        toks = _spawn_tokens(meta, {"id": nid},
+                             int(idx_s) if idx_s.isdigit() else None)
+        if not toks:
+            continue
+        token = toks[-1]
+        for e in entries:
+            if e["owner_pid"] != seat:
+                continue                              # another writer's job: not ours
+            if (e["pid"], e["host_start_time"]) in seen:
+                continue                              # already handed off
+            try:
+                with open(_sidecar_path(run), "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"pid": e["pid"], "token": token,
+                                        "boottime": e["host_start_time"],
+                                        "role": "core"}) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+                seen.add((e["pid"], e["host_start_time"]))
+                appended += 1
+            except OSError:
+                return appended
+    if appended:
+        log(run, "runner.core_handoff", appended=appended, seats=sorted(seats))
+    return appended
+
+def _core_handoff_kill(meta, reason):
+    """The no-procfs Stop net: kill and PROVE the role="core" handoff rows the
+    pinned-identity check still supports, on every committed-teardown sweep
+    (stop watcher, term cleanup, on_exit recovery). Idempotent: a row whose
+    occupant died is inert, a retry re-signals a straggler — and the identity
+    is revalidated BEFORE EVERY SIGNAL, the escalation included: the grace
+    window is exactly when a death lets the kernel hand the pid to a stranger,
+    so liveness alone never authorizes the SIGKILL. The sequence per signal is
+    group lookup, then the occupant probe, then the signal — the narrowest
+    window the platform allows (the classic door accepts the same shape; the
+    NEW thing here is only that escalation re-walks it). A proven leader was
+    its own session at spawn (core spawns detached jobs with
+    start_new_session), so the signal rides its GROUP exactly like a
+    registered child; a leader that moved out of its own group gets the
+    single-pid signal and nothing broader — no new scan, no arbitrary pid
+    touched. Returns the pids signalled. Every verdict rides the event:
+    refused counts strangers (pids RECYCLED over our occupant's corpse — the
+    occupant's death is kernel-decided by the recycle itself, so they are
+    never our corpse to prove), unknown counts live occupants we could not
+    vouch (a signal or a 'clean' claim over them would be a guess), and the
+    proof is 'unknown' while any unknown survives — never laundering an
+    unverifiable occupant into 'dead', and never 'stuck' (which claims we
+    know our own occupant is the one still alive)."""
+    run = meta.get("_run")
+    if run is None:
+        return []
+    try:
+        rows = _sidecar_read(run)
+    except OSError:
+        return []
+    if not any(role == "core" for (_p, _t, _b, role) in rows):
+        return []
+    pin = {pid: bt for pid, _tok, bt, role in rows
+           if role == "core" and bt is not None}
+
+    def _signal_once(p, sig):
+        # one signal, one identity gate: lineage, group lookup, THEN the
+        # exact-birth revalidation, then the signal — never a signal that a
+        # current probe did not authorize seconds-before-the-signal.
+        # Returns 'ours' | 'refused' | 'unknown' | 'gone'.
+        if p == os.getpid() or p == os.getppid():
+            return "refused"                          # never signal our own lineage
+        try:
+            pgid = os.getpgid(p)
+        except OSError:
+            return "gone"                             # ESRCH: decided dead by the kernel
+        live = _core_start_proof(p)
+        if live is None:
+            return "unknown" if _proc_alive(p) else "gone"
+        if live != pin[p]:
+            return "refused"                          # pid REUSED: stranger, never touch
+        try:
+            if pgid == p:
+                os.killpg(p, sig)
+            else:
+                os.kill(p, sig)
+        except OSError:
+            return "gone"
+        return "ours"
+
+    targets, refused, unknown = [], 0, 0
+    for p in sorted(pin):
+        verdict = _signal_once(p, signal.SIGTERM)
+        if verdict == "ours":
+            targets.append(p)
+        elif verdict == "refused":
+            refused += 1
+        elif verdict == "unknown":
+            unknown += 1
+    targets = sorted(set(targets))
+    still = []
+    if targets:
+        gdead = time.time() + PROCREE_TERM_GRACE_S
+        live_now = [p for p in targets if _proc_alive(p)]
+        while live_now and time.time() < gdead:
+            time.sleep(0.05)
+            live_now = [p for p in targets if _proc_alive(p)]
+        esc_live = set(live_now)
+        ours_or_gone = set()
+        for p in list(live_now):
+            # ESCALATION GATE: liveness is not identity. Re-walk the exact
+            # probe before the SIGKILL — a replacement occupant is refused,
+            # an unverifiable one is unknown, and neither is ever signaled.
+            verdict = _signal_once(p, signal.SIGKILL)
+            if verdict == "refused":
+                refused += 1
+            elif verdict == "unknown":
+                unknown += 1
+            else:
+                ours_or_gone.add(p)     # 'ours' (re-killed) or 'gone' (kernel-decided)
+        wait_set = [p for p in targets
+                    if p not in esc_live or p in ours_or_gone]
+        dead, still = _wait_pids_dead(wait_set, _proctree_kill_proof_s(meta))
+        if still:
+            # a pid RECYCLED during the proof wait proves our occupant's death
+            # (reuse cannot precede death): it is refused, not our stuck corpse.
+            real_stuck = []
+            for p in still:
+                cur = _core_start_proof(p)
+                if cur is None:
+                    if _proc_alive(p):
+                        unknown += 1
+                elif cur != pin.get(p):
+                    refused += 1
+                else:
+                    real_stuck.append(p)
+            still = real_stuck
+            dead = not still
+        for p in targets:
+            _reap_zombie(p)
+    else:
+        dead = True
+    if unknown > 0:
+        proof = "unknown"                # an unverifiable occupant is never 'clean'
+    elif not dead:
+        proof = "stuck"
+    else:
+        proof = "dead"
+    log(run, "runner.core_handoff_sweep", pids=targets, refused=refused,
+        unknown=unknown, unreadable=bool(meta.get("_core_handoff_unreadable")),
+        proof=proof, stuck=still, reason=reason)
+    return targets
 
 
 def _boot_sweep(meta):
@@ -13157,6 +13496,19 @@ def main(run_id):
                 # demonstrated by the sign-off probe, fixed by serialization.)
                 with meta["_procs_lock"]:
                     meta["_stop"].set()
+                    # bd_2026-11-13-kwb: durable ownership handoff BEFORE the
+                    # parent teardown — while every seat is still registered
+                    # and its checkpoint still on disk, translate the core jobs
+                    # those seat pids own into verified sidecar rows. The
+                    # killpg below cannot reach them (their own sessions), and
+                    # on a platform without procfs nothing else will find them
+                    # after this process dies. Lock held: pass the seats in.
+                    try:
+                        _core_handoff_snapshot(
+                            meta, [getattr(h, "pid", None)
+                                   for h in meta["_procs"].values()])
+                    except Exception:
+                        pass
                     for p in meta["_procs"].values():
                         try:
                             os.killpg(os.getpgid(p.pid), signal.SIGKILL)
