@@ -8738,6 +8738,27 @@ def _wall_truth_phrase(acct):
     bits.append(f"died at effective {effective}s")
     return ", ".join(bits)
 
+def _cli_display_title_capable(meta):
+    # s20-label-child: MEASURED CLI capability, never a version guess — the same
+    # law the gateway capability probe runs on. Probes `chat --help` on the
+    # configured child CLI: argparse prints the flag table and exits before any
+    # connection or gateway touch, so nothing launches. The check is an exact
+    # flag token in the help text. Any death (timeout, non-zero, unreadable
+    # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
+    # of guessing. One probe per runner, cached in meta like the clamp cache.
+    cap = meta.get("_dt_capable")
+    if cap is None:
+        try:
+            r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
+                               capture_output=True, text=True, timeout=30, input="")
+            toks = set((r.stdout or "").split())
+            cap = bool(r.returncode == 0 and "--display-title" in toks)
+        except Exception:
+            cap = None
+        meta["_dt_capable"] = cap
+    return cap
+
+
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="", reasoning_override=None,
               seat_cancel=None, seat_hold=None, seat_admit_lock=None, model_override=None, wall_s=None):
@@ -8842,6 +8863,16 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # last_activity_at) per node+item+attempt. Proven: extract_json still parses the fence.
     if skey:
         cmd += ["--continue", f"{skey}#a{attempt}", "--create-if-missing"]
+        # s20-label-child: a display-only label stamped beside the machine key on the
+        # child's FRESH session row. Carried ONLY on the create shape (the CLI refuses
+        # the flag anywhere it cannot create); the attempt re-spawn carries the SAME
+        # bytes and the gateway's fresh-only stamp keeps the first label — re-entry
+        # never mutates it. Verbatim author bytes: the gateway's sanitize law is the
+        # one label/time/fallback law, the runner adds no formatting of its own, and
+        # an older core that never advertised the field stores nothing and is unharmed.
+        # The machine title stays the join for state.db counters, KPIs and Stop.
+        if node.get("display_title"):
+            cmd += ["--display-title", str(node["display_title"])]
     # est-2ek.1.164: the fallback ladder re-spawns THIS node on a declared
     # alternate model — the ask reaches the CLI as -m, the node DEF is never
     # mutated (author-form provenance law: a ladder rung is a spawn choice,

@@ -941,6 +941,12 @@ AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "prov
               # #130: `resume_hint` (bool; absent = auto when the durable work dir holds a
               # prior attempt's artifacts) — prompt-side dead-attempt inventory on re-runs.
               "resume_hint",
+              # s20-label-child: display-only label stamped beside the immutable machine
+              # title on the child's FRESH session row. Only the create-if-missing spawn
+              # shape carries `--display-title` (the CLI refuses it on resume-only launches);
+              # the gateway sanitizes it and an older core never sees the field. Never a
+              # lookup key, never KPI/Stop attribution — the machine title stays the join.
+              "display_title",
               # est-ij0: `order_only` (list, subset of `after`) marks ORDERING-only
               # predecessors (a convoy chain): no data flows over them, and a dead one
               # (failed, or never-runnable behind a failed data edge) is SPLICED out —
@@ -2091,6 +2097,19 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "harvest_policy", "harvest_policy is meaningless on a fan-out node "
                                          "(the aggregate already merges harvested items as "
                                          "done credit); set it on solo agent nodes")
+        if "display_title" in n:
+            # s20-label-child: display-only child session label. The door refuses shapes
+            # the create seam would bounce (the gateway's sanitize_title law: a non-empty
+            # printable string, <= MAX_TITLE_LENGTH=100 chars AFTER cleaning — the raw cap
+            # here fails fast and never silently drops). The runner forwards the author's
+            # bytes VERBATIM on the fresh-create spawn only; cleaning is the gateway's one
+            # law, not a second one here.
+            dt = n["display_title"]
+            if not isinstance(dt, str) or not dt.strip():
+                E(nid, "display_title", "display_title must be a non-empty display string")
+            elif len(dt) > 100:
+                E(nid, "display_title", f"display_title is {len(dt)} chars; the gateway's "
+                                        "title law caps 100 (a longer label dies at create)")
         if "retry" in n:
             # hw-23c: node-level retry budget, defaults cascade already applied;
             # the same closed shape the defaults key gets (shared helper).
