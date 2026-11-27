@@ -41,8 +41,10 @@ Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
 archive stores executable modes, but Python extraction may discard them. In
 particular, `tests/fake` — the fake Hermes launcher the hermetic tests use in
 place of a real install — must stay executable. Keep the staging tree until
-verification completes. The in-package `SHA256SUMS` covers every shipped file,
-including `desktop/plugin.js`, so the app half's provenance rides the same
+verification completes. The in-package `SHA256SUMS` covers every shipped
+source file — by design the ledger itself and the pack-stamped
+`install.json` carry no self-referential row — including
+`desktop/plugin.js`, so the app half's provenance rides the same
 verification step.
 
 ## Backend host — fresh install

@@ -78,7 +78,10 @@ a held run costs zero tokens. Visible results:
   The `explain` line names the blockage and the `blocked_by` field on every
   downstream cell reads `approve: held at gate`.
 - The gate's clock block reads `phase: "held"` with a `hold` entry
-  (`elapsed_s`; a gate with no `hold_timeout_s` is ceiling `"unbounded"`).
+  (`elapsed_s`, `remaining_s`, and `ceiling` — the literal `"configured"`
+  when the gate sets `hold_timeout`, the literal `"unbounded"` when it does
+  not; `expired` flips once `remaining_s` hits zero and `expiry_action`
+  says whether the `default_option` fires or the gate keeps holding).
 - On disk: `gates/approve.held.json` (the efp-stamped hold marker) and the
   `gate.held` event row in `events.jsonl`.
 - The runner records its exit verdict for the hold — `runner_exit.json`
@@ -132,10 +135,13 @@ unfinished work with the explicit verb:
 
 `workflow {action:"wait", run_id:"<run>"}`
 
-respawns the runner when it is not live (only this explicit `wait` resumes
-pending or interrupted work) and then blocks, streaming the run to its next
-boundary. Visible results on both arms: `gate.released` in `events.jsonl`,
-and the now-committed gate record `nodes/approve.json` carrying the answer.
+respawns the runner when it is not live (the app path never auto-resumes:
+resume moves only through an explicit verb — this `wait`, §3's tool-path
+`release` (which bridges the resume into the answer itself), or `amend`)
+and then blocks, streaming the run to its next boundary. Visible results
+on both arms: `gate.released` in `events.jsonl`, and the now-committed
+gate record `nodes/approve.json`
+carrying the answer.
 The arms then part, at the same boundary:
 
 - Answered `ship` — the predicate is true, so publish spawns: `node.started`
@@ -224,10 +230,10 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded`, `gate.held`/`gate.released` … |
 | `nodes/<id>.json` | runner | committed node records (efp-guarded). A gate's commit carries the answer. Failed/partial records carry `node_facts` (`error_class`, `final`, `log_path`, `prompt_path`, attempts) and, on a wall death, the `wall_account` ([03-incidents.md](03-incidents.md)) |
 | `nodes/<id>.<i>.json` | runner | fan-out item records; finalized records carry `disposition` and, once quarantined, `quarantine: {rows_path, rows}` ([02-disposition.md](02-disposition.md), [03-incidents.md](03-incidents.md)) |
-| `nodes/<id>/amendment-applied.json` + `logs/boundary.log` | runner | amendment APPLICATION evidence — the per-node efp movement and one boundary row per amends revision ([04-amendments.md](04-amendments.md)); ships in #691 (open), layout final |
+| `nodes/<id>/amendment-applied.json` + `logs/boundary.log` | runner | amendment APPLICATION evidence — the per-node efp movement and one boundary row per amends revision ([04-amendments.md](04-amendments.md)); shipped in 1.4.12, layout final |
 | `inbox.jsonl` | owner (via `steer`) | steering / kill lines dropped by the owner — the ONE steer channel ([05-steering.md](05-steering.md)) |
 | `steer/<node>[.<i>].a<n>.jsonl` + `.cursor` | runner at spawn | the per-spawn bake of addressed steering lines + its read cursor |
-| `quarantine/<node>[.<i>].jsonl` | runner | durable #61 tree-quarantine rows, one per kill/reap/fail-closed instant; ships in #691 (open), layout final |
+| `quarantine/<node>[.<i>].jsonl` | runner | durable #61 tree-quarantine rows, one per kill/reap/fail-closed instant; shipped in 1.4.12, layout final |
 | `gates/<id>.held.json` | runner at the hold | the efp-stamped hold marker — the fact the gate is parked, before any answer |
 | `gates/<id>.json` | door on `release` (tool or UI answer) | human-gate answers (`<id>.json.unconsumed` when an admission death refused to swallow one) |
 | `wake.jsonl` | runner | every owner-wake attempt with its tri-state `delivered` field; no rows when the run carries no chat owner |
@@ -235,7 +241,7 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | `nodes/<id>[.<i>].corpus/` | runner | the banked corpse of a wall-killed lane (`work/`, `stdout_tail.txt`, `manifest.json`) — death-table row `timeout` |
 | `stop.request`, `restart.request`, `wf.pid`, `runner_exit.json` | door / runner | control markers, live pid, the recorded exit verdict — written at every boundary, including the hold (reason `held at <gate>`) |
 | `summary.md` | runner | written on the terminal path; the one-page account of the finished run |
-| `side_effects.jsonl` | runner | the committed side-effect journal; `wf.py recover <run_id>` reads it back as `{applied, torn, unprovable, safe_redrive}` (ships in #691) |
+| `side_effects.jsonl` | runner | the committed side-effect journal; `wf.py recover <run_id>` reads it back as `{applied, torn, unprovable, safe_redrive}` (shipped in 1.4.12) |
 
 One level up, the door's other roots: `library/` (shelved graphs),
 `inbox/` (study submissions quarantined by `workflow submit` — a different
