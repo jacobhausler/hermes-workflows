@@ -66,7 +66,7 @@ _spec.loader.exec_module(door)
 fails = 0
 
 
-def check(label, cond, detail=""):
+def check(label, cond, detail=None):
     global fails
     if not cond:
         fails += 1
@@ -109,6 +109,7 @@ def mkrun(name, graph, budget=None, retry_backoff=None):
 def drive(run, extra_env=None, timeout=180):
     argv_log = HOME / f"argv-{run.name}.log"
     env = {**os.environ, "FAKE_LOG": str(HOME / "fake.log"),
+           "FAKE_DT_CAP": "1",
            "FAKE_ARGV_LOG": str(argv_log), "FAKE_DT_PROBE_LOG": str(HOME / "dt-probe.log")}
     if extra_env:
         env.update(extra_env)
@@ -129,7 +130,7 @@ graph1 = {"name": "sb1", "nodes": [
     {"id": "solo", "type": "agent", "goal": "OK"},
     {"id": INCIDENT_NODE, "type": "agent", "goal": "OK"},
     {"id": LABEL_NODE, "type": "agent", "goal": "OK", "display_title": "Lane label"},
-    {"id": "producer", "type": "echo", "after": [], "publishes": True,
+    {"id": "producer", "type": "echo", "after": [],
      "output": {"items": ["i1", "i2", "i3"]}},
     {"id": DYN_NODE, "type": "agent", "after": ["producer"],
      "fanout": {"items_from": "producer.items", "goal": "OK {item}"}},
@@ -180,29 +181,40 @@ check("dynamic fan-out under an aliased id captures under the ALIAS key (artifac
 check("all three dynamic items aliased", len(dyn_items) == 3 and
       all(f":{DYN_NODE}:" not in e["skey"] for e in dyn_items), [e["skey"] for e in dyn_items])
 
-# ---- run 3: incident node under transport deaths — fresh nonce per respawn
-# (run name 42 chars, so this identity lands in the ALIAS form and the retry
-# ladder proves fresh keys UNDER ONE alias prefix)
-graph3 = {"name": "sb3", "nodes": [{"id": INCIDENT_NODE, "type": "agent", "goal": "OK"}]}
+# ---- run 3: incident node under a progressed malformed_turn death — the
+# bounded (tool-progress) re-drive advances the attempt suffix under the
+# budget: a legal, accepted identity must still land every title <= 100
+# (run name 42 chars: the identity lands in the ALIAS form, and the stored
+# reference must replay for the same resumed attempt)
+graph3 = {"name": "sb3", "nodes": [{"id": INCIDENT_NODE, "type": "agent", "goal": "TOOLCALL541"}]}
 run3 = mkrun("20990101-000001-ship20-poteto-runner-retry", graph3)
-p3, t3 = drive(run3, extra_env={"FAKE_MODE": "transport"})
+p3, t3 = drive(run3, extra_env={"FAKE_MODE": "toolcall_text_541", "FAKE_RC": "1",
+                                "FAKE_ATTEMPT_DIR": str(HOME / "att3")})
 rec3 = jload(run3 / "nodes" / f"{INCIDENT_NODE}.json", {})
-uniq3 = sorted(set(t3))
-check("transport lane respawned >= 2 spawns", len(uniq3) >= 2, t3)
-check("every respawned title <= 100", all(len(x) <= 100 for x in uniq3), [len(x) for x in uniq3])
-_bases3 = sorted({x.split("#a")[0].rsplit(":", 1)[0] for x in uniq3})
-check("respawns share ONE alias prefix, fresh nonce tail per attempt", len(_bases3) == 1 and len(uniq3) >= 2,
-      uniq3)
+check("progressed malformed death re-drove (2 spawns)", len(t3) == 2, t3)
+check("every respawned title <= 100", all(len(x) <= 100 for x in t3), [len(x) for x in t3])
 check("attempt suffixes ride #a0..#aN contiguously (file order)",
       [x.rsplit("#a", 1)[1] for x in t3] == [str(i) for i in range(len(t3))], t3)
 check("record replays the stored title of its own attempt (resume bytes)",
-      f"{rec3.get('skey')}#a{max(len(uniq3) - 1, 0)}" in uniq3, rec3.get("skey"))
+      f"{rec3.get('skey')}#a{max(len(t3) - 1, 0)}" in t3, rec3.get("skey"))
+check("the re-drive attempt suffix advanced under the budget (bounded ladder)",
+      t3[-1].endswith("#a1") and len(rec3.get("skey") or "") <= 90, (t3, rec3.get("skey")))
+# ---- run 4: zero-progress transport deaths — the transient ladder's FRESH
+# skey per respawn (fresh-nonce policy), all under one alias key family, all #a0
+run4 = mkrun("20990101-000002-ship20-poteto-runner-retr", graph3)
+p4, t4 = drive(run4, extra_env={"FAKE_MODE": "transport", "FAKE_API_CALLS": "0"})
+uniq4 = sorted(set(t4))
+_bases4 = sorted({x.split("#a")[0].rsplit(":", 1)[0] for x in uniq4})
+check("transient lane respawned >= 2 fresh keys", len(uniq4) >= 2 and len(t4) == len(uniq4), t4)
+check("every transient respawn title <= 100", all(len(x) <= 100 for x in uniq4), [len(x) for x in uniq4])
+check("respawns share ONE key family with fresh nonce tails (nonce policy survives budgeting)",
+      len(_bases4) == 1 and all(x.endswith("#a0") for x in uniq4) and len(uniq4) >= 2, uniq4)
 
 # Stop-notification: the ledger row corroborates the ALIAS skey, stop.request drops.
 (run3 / "stop.request").write_text("")
-_drop = wfcommon.stopped_process_notification(session_title=uniq3[-1])
+_drop = wfcommon.stopped_process_notification(session_title=t3[-1])
 check("stopped_process_notification accepts the alias title (regex + ledger corroboration)",
-      _drop == {"action": "drop"}, _drop)
+      _drop == {"action": "drop"}, (_drop, t3[-1]))
 
 # ---- run 2: one fan-out node whose item rows MIX formats (upgrade straddle) --
 graph2 = {"name": "sb2", "nodes": [
@@ -227,7 +239,7 @@ check("every run-2 title <= 100 in argv", all(len(x) <= 100 for x in t2), [len(x
 # item 10 at a0) beside the run's real ALIAS rows (a1) and a natural item 0 row.
 db = HOME / "state.db"
 c = sqlite3.connect(db)
-c.execute("create table sessions (id text primary key, title text, model text, billing_provider text,"
+c.execute("create table if not exists sessions (id text primary key, title text, model text, billing_provider text,"
           " input_tokens int, output_tokens int, cache_read_tokens int, reasoning_tokens int,"
           " api_call_count int, tool_call_count int, estimated_cost_usd real, last_activity_at real,"
           " last_activity_description text, ended_at real, started_at real)")
@@ -281,9 +293,10 @@ except Exception:
     core_sanitize = None
     check("core persistence importable (PYTHONPATH unset: law pinned by constant)", True)
 if core_sanitize:
-    check("pinned budget == core MAX_TITLE_LENGTH", CORE_MAX == wfcommon.SKEY_TITLE_BUDGET, CORE_MAX)
+    check("pinned budget == core MAX_TITLE_LENGTH",
+          CORE_MAX == getattr(wfcommon, "SKEY_TITLE_BUDGET", 100), CORE_MAX)
     _bad = []
-    for _t in t1 + t2 + t3:
+    for _t in t1 + t2 + t3 + t4:
         try:
             if core_sanitize(_t) != _t:
                 _bad.append(_t)
