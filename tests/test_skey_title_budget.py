@@ -58,7 +58,7 @@ if HOME.exists():
 HOME.mkdir()
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")  # est-2ek.1.762: HERMES_HOME alone is not a sandbox
-(HOME / "config.yaml").write_text("model:\n  default: qwen38-next\n")
+(HOME / "config.yaml").write_text("model:\n  default: test-model\n")
 sys.path.insert(0, str(BUILD))
 import wfcommon  # noqa: E402
 sys.modules.pop("hermes_cli.config", None)
@@ -281,7 +281,7 @@ now = time.time()
 
 def srow(sid, title, ti):
     c.execute("insert into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-              (sid, title, "qwen38-next", "provider-a", ti, 0, 0, 0, 1, 0, 0.0, now, "", now, now - 5))
+              (sid, title, "test-model", "provider-a", ti, 0, 0, 0, 1, 0, 0.0, now, "", now, now - 5))
 
 
 old_nat_10 = f"{nat_pfx}:10:{efp_mix}.0dead10"      # pre-fix bytes for item 10 (fits at a0: 97)
