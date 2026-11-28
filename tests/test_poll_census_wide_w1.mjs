@@ -33,6 +33,16 @@
 //  (7) Two-tier cadence only: every world returns exactly 4000 or 30000 —
 //      no new knobs, no third tier smuggled in. The predicate is pure and
 //      idempotent on repeated calls. listQuery keeps its ONE key and fetcher.
+//
+// w2N-09 re-key (this revision): the census now ALSO ships `counts.live` —
+// the runner-liveness FACT from the server's batched probe (one flock probe
+// per row, folded in run_state.runner_live, counted by run_summary). The
+// predicate keys the FACT first; the status histogram survives only as the
+// old-server fallback (no `live` key), and the loaded-window TERMINAL law
+// only as the no-counts fallback. Block (8) pins the four residuals the
+// histogram whitelist left: dead-husk hot-lock, the measured-zero short
+// circuit, the branch-law divergence, and external resume surfacing on the
+// liveness flip rather than on a status whitelist.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -81,7 +91,7 @@ const cadence = data => mod.listQuery().refetchInterval({ state: { data } })
 // Synthetic route mirror: windowed slice over one census; the summary
 // (total/counts) is CENSUS-WIDE on every page, exactly as run_summary and the
 // W2 pin of test_census_pages_full_yjp.py contract it.
-function makeServer(rows, { shrink = null, withTotal = true } = {}) {
+function makeServer(rows, { shrink = null, withTotal = true, withLive = false } = {}) {
   return {
     async request(path) {
       const url = new URL('http://x' + path)
@@ -90,13 +100,16 @@ function makeServer(rows, { shrink = null, withTotal = true } = {}) {
       if (shrink !== null && offset >= shrink) page = []
       const counts = { running: 0 }
       for (const r of rows) counts[r.status] = (counts[r.status] || 0) + 1
+      // w2N-09: the real route counts the batched probe's per-row liveness
+      // fact (run_summary's `live`); a legacy server omits the key entirely.
+      if (withLive) counts.live = rows.filter(r => r.runner_live === true).length
       const body = { runs: page, counts }
       if (withTotal) body.total = rows.length
       return body
     }
   }
 }
-const row = (i, status = 'done') => ({ id: `20990101-${String(i).padStart(6, '0')}-w1`, name: `run ${i}`, status, updated: '2099-01-01T00:00:00+00:00' })
+const row = (i, status = 'done', extra = {}) => ({ id: `20990101-${String(i).padStart(6, '0')}-w1`, name: `run ${i}`, status, updated: '2099-01-01T00:00:00+00:00', ...extra })
 
 // (1) the reproduced bug, end-to-end through the actual fetcher: the walk
 // shrinks mid-way, so the five RUNNING runs are counted by the census but
@@ -125,10 +138,16 @@ const row = (i, status = 'done') => ({ id: `20990101-${String(i).padStart(6, '0'
   assert.equal(cadence(data), 4000, 'PARTIAL control: a truncated walk still answers from the census-wide counts')
 }
 
-// (3) held and pending are live census states: each alone, outside the window.
+// (3) held and pending on a LEGACY payload (no `live` key): the census-wide
+//     histogram fallback keeps them hot (w1-01 law preserved for old servers
+//     — it is conservative, hot-only). The w2N-09 fact answers the same
+//     census when the probe proves every runner dead: dead husks go COLD —
+//     see block (8). The pane's own release mutation invalidates immediately
+//     (plugin.js release path), so hot-polling a held gate was never what
+//     surfaced an answer in THIS pane.
 {
   const loaded = [row(0, 'done'), row(1, 'stopped')]
-  for (const [status, why] of [['held', 'a gate awaiting release in THIS pane'], ['pending', 'a not-yet-started run can still boot']]) {
+  for (const [status, why] of [['held', 'a gate awaiting release'], ['pending', 'a not-yet-started run can still boot']]) {
     const data = { runs: loaded, total: 6, loaded: 2, counts: { running: 0, done: 2, stopped: 2, [status]: 2 } }
     assert.equal(cadence(data), 4000, `${status} outside the window is HOT-BY-CENSUS: ${why}`)
   }
@@ -176,4 +195,72 @@ assert.equal(cadence({ runs: [row(0, 'running')], total: 1, loaded: 1, counts: {
   assert.equal(typeof q.queryFn, 'function', 'queryFn is still the paged fetcher')
 }
 
-console.log('ALL PASS: list refetch cadence is census-wide (running/held/pending hot; truncated walk still hot; all-terminal and no-data cold; legacy no-counts falls back to the window; two-tier only, pure)')
+// (8) w2N-09 — THE LIVENESS FACT RULES WHEREVER THE SERVER KNOWS IT.
+// `counts.live` is the batched flock probe counted by run_summary; the
+// predicate keys it FIRST, on every page. The four residuals the histogram
+// whitelist left are pinned cold/hot exactly as the fact dictates.
+{
+  // (8a) GENUINELY DEAD HUSK: a never-booted pending row and a held gate
+  // whose runner process is gone. The histogram (block (3)) hot-polled this
+  // census forever; the probe proves zero live runners -> COLD.
+  const husk = { runs: [row(0, 'pending'), row(1, 'held')], total: 2, loaded: 2,
+    counts: { running: 0, pending: 1, held: 1, live: 0 } }
+  assert.equal(cadence(husk), 30000,
+    'DEAD-HUSK: held/pending with counts.live=0 is COLD — the probe outranks the histogram')
+  // (8b) MEASURED ZERO vs ABSENT/UNKNOWN (the est-7ps8 law, at the live key):
+  // counts.live=0 is a measured answer (cold); an EMPTY counts object or a
+  // counts object without the live key is NOT a zero census — it falls back
+  // to the next-best evidence, never to a fabricated cold.
+  assert.equal(cadence({ runs: [], total: 0, loaded: 0, counts: { running: 0, live: 0 } }), 30000,
+    'measured zero: live=0 idles at 30s')
+  assert.equal(cadence({ runs: [row(0, 'running', { runner_live: true })], counts: {} }), 4000,
+    'UNKNOWN NOT PAINTED ZERO: counts:{} with a live row in the window falls back to the window (4000)')
+  assert.equal(cadence({ runs: [row(0, 'done')], counts: { executed: 3 } }), 30000,
+    'counts without live/running falls to the window too — a terminal window is honestly cold')
+  // (8c) ONE LAW ON EVERY BRANCH — terminal partial: a RunBudget-capped
+  // census is TERMINAL (est-3acn) and idles at 30s under the live fact, the
+  // histogram, AND the window fallback (the w2N-08 vocabulary sync). The old
+  // no-counts branch hot-polled this world forever (opposite law).
+  assert.equal(cadence({ runs: [row(0, 'partial')], total: 1, loaded: 1,
+    counts: { running: 0, partial: 1, live: 0 } }), 30000, 'live fact: terminal partial is cold')
+  assert.equal(cadence({ runs: [row(0, 'partial')], total: 1, loaded: 1,
+    counts: { running: 0, partial: 1 } }), 30000, 'histogram fallback: terminal partial is cold')
+  assert.equal(cadence({ runs: [row(0, 'partial')], total: 1, loaded: 1 }), 30000,
+    'window fallback: terminal partial is cold (was 4000-forever at the pre-fix client set)')
+  // (8d) LIVE BEYOND THE FIRST PAGE: the running row sits past the shrink
+  // point, so the window is terminal-only; the census probed it LIVE.
+  {
+    const rows = [...Array.from({ length: 120 }, (_, i) => row(i, 'done')),
+      ...Array.from({ length: 5 }, (_, i) => row(120 + i, 'running', { runner_live: true }))]
+    const data = await mod.runsIndexFetcher(makeServer(rows, { shrink: 100, withLive: true }).request)()
+    assert.equal(data.counts.live, 5, 'fixture sanity: the census probed five live runners')
+    assert.ok(data.runs.every(r => r.status === 'done'), 'fixture sanity: the window is terminal-only')
+    assert.equal(cadence(data), 4000, 'FACT-BY-CENSUS: liveness outside the loaded window keeps 4s')
+  }
+  // (8e) EXTERNAL RESUME: an interrupted run is NOT terminal — its runner is
+  // measurably dead, so the CENSUS idles at 30s. A `wait`/release in another
+  // session boots a runner; the flock flips the row live and the SAME
+  // predicate goes hot on the next fetch (no status whitelist involved).
+  {
+    const cold = { runs: [row(0, 'interrupted')], total: 1, loaded: 1,
+      counts: { running: 0, interrupted: 1, live: 0 } }
+    assert.equal(cadence(cold), 30000, 'interrupted with a dead runner: cold, and for the RIGHT reason now')
+    const revived = { runs: [row(0, 'held')], total: 1, loaded: 1,
+      counts: { running: 0, held: 1, live: 1 } }
+    assert.equal(cadence(revived), 4000, 'after the external boot the liveness fact surfaces it hot')
+    // The stale-histogram world the fact CORRECTS: running>0 counted but the
+    // probe proves every runner dead (a mid-death snapshot) -> cold, because
+    // the FACT outranks the histogram.
+    assert.equal(cadence({ runs: [], total: 1, loaded: 1, counts: { running: 1, live: 0 } }), 30000,
+      'live=0 outranks running=1: the fact is the truth, the histogram is a proxy')
+  }
+  // (8f) two-tier + purity hold for every world in this block.
+  for (const d of [husk, { runs: [], counts: { live: 0 } }, { runs: [], counts: { live: 2 } },
+    { runs: [row(0, 'partial')], counts: { running: 0, partial: 1, live: 0 } }]) {
+    const v = cadence(d)
+    assert.ok(v === 4000 || v === 30000, `no third tier, got ${v}`)
+    assert.equal(cadence(d), v, 'pure on the live-fact worlds')
+  }
+}
+
+console.log('ALL PASS: list refetch cadence keys the runner-liveness fact (dead husks cold, measured zero distinct from absent, external resume hot on the flip, liveness beyond the page hot, terminal partial cold on EVERY branch); histogram and window survive as honest fallbacks; two-tier only, pure')

@@ -151,6 +151,24 @@ class LiveTruth(unittest.TestCase):
         for i in range(105):
             self.run_dir(f'z{i:03}')
         r = self.run_dir('000-active', [{'id': 'g', 'type': 'gate', 'wait': {'wait_s': 30}}])
+        # A dead parked gate looks held, not running. Prove the census sees
+        # a measured zero, then simulate an external resume by taking the
+        # real runner flock. It still looks held, but the count must flip.
+        import fcntl
+        dead = api._list_runs()
+        cap = self.run_dir('z-partial')
+        (cap / 'events.jsonl').write_text('{"event":"run.partial"}\n')
+        with (r / 'runner.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            resumed = api._list_runs()
+            older = api._list_runs(offset=100)
+        assert dead['counts'].get('live') == 0, dead['counts']
+        assert resumed['counts'].get('live') == older['counts'].get('live') == 1, resumed['counts']
+        assert all(row['id'] != r.name for row in resumed['runs'])
+        assert next(row for row in older['runs'] if row['id'] == r.name)['runner_live'] is True
+        assert api._list_runs()['counts']['live'] == 0
+        (cap / 'events.jsonl').unlink()
+        (cap / 'graph.json').unlink()
         p = self.launch('000-active')
         (r / 'wf.pid').write_text(str(p.pid))
         tool = door.act_list({})
