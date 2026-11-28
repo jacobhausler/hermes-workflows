@@ -89,17 +89,19 @@ has the plugin; it is the authoritative grammar. This section is the operating l
 ### 3a. The loop
 
 ```
-workflow { "action": "run",    "graph": {…} }             → { run_id, routes, … }
-workflow { "action": "wait",   "run_id": "<id>" }         → repeat until status ∈ {done, failed, stopped}
+workflow { "action": "run",    "graph": {…} }             → { run_id, routes, … } → END YOUR TURN
 workflow { "action": "status", "run_id": "<id>" }         → read-only; never spawns
 workflow { "action": "release","run_id": "<id>", "gate_id": "<gate>", "answer": "…" }
+workflow { "action": "wait",   "run_id": "<id>" }         → OPTIONAL revive/heal, not the loop
 workflow { "action": "stop",   "run_id": "<id>" }         → terminal, not rollback
 ```
 
-`wait` blocks while a verified runner is live and self-yields ~330 s with a
-"call wait again" note to stay under the harness tool deadline. **Stay in the loop.**
-Push delivery is best-effort, not guaranteed. `wait` can resume an interrupted run;
-`status` is read-only. A wake grants no new scope and revokes no existing authority — a failed run is assessed and, under the mandate already on the table, repaired, amended or relaunched; cards/curation stay optional.
+Wake-first: lifecycle wakes (`gate.held`/`run.done`/`run.failed`/`run.partial`) return
+you — after `run`, end your turn; do not poll. `wait` is optional, not the default
+loop: it revives an idle runner with work pending (the only verb that resumes an
+`interrupted` run; #44 lock-heal first), blocks to the next boundary, self-yielding
+~330 s with a "call wait again" note. Push is best-effort: no wake — read `status`.
+A wake grants no new scope and revokes no existing authority — a failed run is assessed and, under the mandate already on the table, repaired, amended or relaunched; cards/curation stay optional.
 
 ### 3b. Minimal graph
 
@@ -115,9 +117,9 @@ Push delivery is best-effort, not guaranteed. `wait` can resume an interrupted r
 
 Rules that bite:
 
-- **Pin `model` + `provider` on every node** unless you have verified the seat
-  default is the route you want. An unset model rides the seat default — including
-  fan-out children — and a usage-capped or wrong-provider default surfaces as
+- **Name `model` + `provider` per node only when routing matters.** An unset model
+  rides the seat default — including fan-out children — so verify the seat default
+  is the route you want; a usage-capped or wrong-provider default surfaces as
   `provider_400`/`429` on every child.
 - **`reasoning`** rides `hermes chat --reasoning`, validated PER RESOLVED ROUTE at the
   door: the level is checked against the (provider, model) route's supported set and a
@@ -254,8 +256,8 @@ publication guards, and crash recovery.
   own `... credentials are rate-limited for <model> ...` banner. Classified BEFORE
   transport/fatal_quota (the banner wins even when quota phrases co-occur: this death
   never stamps the quota cache — the seat is fine, the credential window is closed).
-  The node PARKS at jittered ~5-minute intervals (tunables `ratelimit_interval` /
-  `ratelimit_jitter`, run.json meta-only like `retry_backoff`). The wall is a real
+  The node PARKS at engine-fixed jittered ~5-minute intervals (300 s ± 20%; no
+  author knob). The wall is a real
   bound: a park fires only when the WORST-CASE jittered wait (interval × (1 + jitter))
   plus a real respawn window (≥ 15% of the wall, floor 0.25 s) still fit inside it —
   otherwise zero parks — the deadline is rechecked after the wait, and every spawn
@@ -351,7 +353,7 @@ subscription routes.
 
 | Path | Owns |
 |---|---|
-| `__init__.py` | The tool door: schema, action dispatch (all 17: `run/status/wait/release/release_lock/steer/inbox/amend/stop/kill/diff/list/save/library/submit/validate/doctor_version` — the tool schema is the closed list), model-tier resolution, preflight, compact/full payload shaping |
+| `__init__.py` | The tool door: schema, action dispatch (the `ACTIONS` dict in this file is the closed list), model-tier resolution, preflight, compact/full payload shaping |
 | `wf.py` | The background runner: scheduling, child spawn (`-Q` contract), retry gate, typed error classification, steer baking, tier stamping |
 | `wfcommon.py` | The read model: run state, fingerprints (`efp`), node records, metrics join, liveness. Read-only over a run directory. Also the ONE grammar: `params`/`where`/`by` and the shared run-contract enumeration live here |
 | `cron_bridge.py`, `runner_watchdog.py` | Watchdog tick: lifecycle + tick body; revives dead runners, drains |
