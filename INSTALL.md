@@ -66,6 +66,13 @@ code — one copy, no separate write step (the documented step is `test ! -e` +
 `cp -R`, not an atomic write); the door's `doctor_version` reads that origin
 back in one pass. A plugin directory installed before `source_repo` existed
 keeps working: the field reads `null`, never an invented origin.
+`source_commit` is DERIVED, not asserted (w2N-05): the pack refuses to write a
+ZIP unless the declared pack surface is clean against HEAD
+(`git status --porcelain` over the include paths and patterns returns empty),
+so the packed bytes are the stamped commit's tree. A lane that deliberately
+packs a dirtied surface sets `HERMES_WF_PACK_ALLOW_DIRTY=1` and the stamp is
+then asserted; byte-identity across repeated builds evidences determinism,
+never provenance.
 
 The bundled skill is registered by the plugin as `hermes-workflows:workflow`;
 that registration is the skill's single source of truth. For direct CLI

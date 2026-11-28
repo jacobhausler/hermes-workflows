@@ -40,6 +40,24 @@ PACKAGE_NAME = f"hermes-workflows-{VERSION}"
 # byte-identity test leg pins HERMES_WF_PACK_REPO and the claim stays honest.
 # Readers must tolerate sidecars written BEFORE this field: the door reads the
 # gap as null, never an invented origin (tests/test_version_truth_159.py D10).
+#
+# w2N-05 (gauntlet-2, attack-the-premise F1): byte-identical builds are
+# DETERMINISM evidence, never provenance — two identically dirtied clones
+# build byte-identical, identically mis-stamped zips. Provenance is therefore
+# DERIVED, not asserted: the build refuses unless `git status --porcelain`
+# over the PACK SURFACE (every declared include path/pattern, which covers
+# tracked edits, staged-not-committed rows, deletions, and untracked files the
+# ZIP would swallow via the globs) is empty — then the packed bytes ARE the
+# tree at the HEAD that `_source_commit()` stamps. Dirt elsewhere cannot
+# change a ZIP byte, so it does not gate. Where git cannot answer at all
+# (packing an export tree outside any repo), the stamp is either an explicit
+# operator pin (claim owned by the packer) or the honest "unknown" — nothing
+# is asserted about bytes the builder cannot see. The gate assumes the packing
+# root IS the repository root (release recipe: clone root; suite: this
+# checkout). A lane that must pack a dirtied surface sets
+# HERMES_WF_PACK_ALLOW_DIRTY=1: the build proceeds, the stamp is then
+# ASSERTED, and the refusal text says so. Pinned by
+# tests/test_pack_provenance_w2n05.py.
 _COMMIT_PIN = re.compile(r"^[0-9a-f]{40}$")
 _REPO_PIN = re.compile(r"^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$")
 
@@ -423,6 +441,49 @@ SOURCE_ONLY_SCRIPTS = {
 }
 
 
+def _dirty_pack_surface(root: Path) -> list[str] | None:
+    """w2N-05: porcelain lines for pack-surface paths that differ from HEAD.
+
+    An empty list PROVES the packable bytes equal the tree at HEAD (the stamp
+    is then derived, not asserted); None means git could not answer — not a
+    repository, git absent, locked index — and the question does not arise.
+    """
+    argv = (["git", "-C", str(root), "status", "--porcelain",
+             "--untracked-files=normal", "--"]
+            + list(INCLUDE_FILES) + list(INCLUDE_PATTERNS))
+    try:
+        probe = subprocess.run(argv, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if probe.returncode != 0:
+        return None
+    return [line[3:] for line in probe.stdout.splitlines() if line.strip()]
+
+
+def clean_gate_refusal(source_commit: str, root: Path = ROOT) -> str | None:
+    """w2N-05: the refusal reason when the clean-surface gate blocks a build.
+
+    A stamp may only claim a commit when the pack surface provably equals that
+    commit's tree. Returns None to proceed. HERMES_WF_PACK_ALLOW_DIRTY set to
+    any value other than "0" waives the gate (the claim then rides the
+    packer's word, per the header law).
+    """
+    if os.environ.get("HERMES_WF_PACK_ALLOW_DIRTY", "").strip() not in ("", "0"):
+        return None
+    dirty = _dirty_pack_surface(root)
+    if not dirty:  # None (git cannot answer) or [] (surface equals HEAD)
+        return None
+    return (
+        "refusing to pack: the tree is not clean on the pack surface (w2N-05). "
+        f"install.json would stamp source_commit={source_commit} while these "
+        "pack-surface paths differ from HEAD:\n  " + "\n  ".join(dirty)
+        + "\ncommit (or revert/remove) them first, or set "
+        "HERMES_WF_PACK_ALLOW_DIRTY=1 to build anyway — the stamp is then "
+        "asserted, not derived, and byte-identity is determinism evidence, "
+        "not provenance."
+    )
+
+
 def collect_sources() -> list[tuple[str, bytes]]:
     paths = {Path(name) for name in INCLUDE_FILES}
     for pattern in INCLUDE_PATTERNS:
@@ -462,6 +523,11 @@ def _zip_info(name: str, executable: bool = False) -> zipfile.ZipInfo:
 
 
 def build(output: Path) -> tuple[str, Path]:
+    # w2N-05: provenance before bytes — refuse before a single byte is
+    # written, so a refusal leaves no half-built archive to wonder about.
+    refusal = clean_gate_refusal(_source_commit())
+    if refusal:
+        raise RuntimeError(refusal)
     sources = collect_sources()
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
