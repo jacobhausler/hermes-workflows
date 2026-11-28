@@ -438,15 +438,16 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 ### 4d. Release
 
 ```sh
-# bump plugin.yaml / SKILL.md / references/grammar.md / CHANGELOG.md to the new version
-# re-pin wfcommon.CODE_VERSION to the same string in the SAME commit (#509 door-UX
-# law — the reload-boundary note compares them; the test gate refuses drift), and
-# add every NEW top-level graph key's row to wfcommon.GRAPH_KEY_MIN_VERSION
-# re-pin every file:line cite in docs/catalog/disclosure-check.md (AGENTS 4d law:
-# the audit is exact-at-commit — a drifted cite sends readers to unrelated code)
+# DECIDER: python3 scripts/changelog_assemble.py plan — parity, tag uniqueness
+# vs refs/tags+origin (peeled), floor from changelog.d/. Bump to ITS number;
+# never re-issue/force-move a published identity. Bump plugin.yaml /
+# SKILL.md / references/grammar.md; re-pin CODE_VERSION in the SAME commit
+# (#509; tests refuse drift); new graph keys: GRAPH_KEY_MIN_VERSION row +
+# bump: minor fragment; re-pin docs/catalog/disclosure-check.md cites.
+python3 scripts/changelog_assemble.py fold
 python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py /tmp/pub
 python3 scripts/pack.py                            # artifacts/hermes-workflows-<v>.zip + .sha256
-git tag v<version> && git push --tags
+git tag v<floor> && git push origin v<floor>
 ```
 
 Catalog entry SHA + the cross-estate joint-eng protocol pointer: [references/release-and-catalog.md](references/release-and-catalog.md).

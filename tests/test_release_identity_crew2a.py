@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""The machine-checkable release-identity law (crew2 wp-a; gauntlet-2 w2N-01/-02/-03).
+
+Why this pin exists: the v1.4.13 candidate re-issued a version whose tag was already
+published (annotated tag peeled to an ancestor commit), the parity gate compared the
+candidate's own strings against each other, nothing checked name uniqueness before the
+final optional `git push --tags`, and the panic recovery `git tag -f` relocated the
+published identity under the release. Meanwhile the number itself (1.4.13 vs 1.4.14 vs
+2.0.0) had no decider: fragments carried no bump class and the fold published no floor.
+The cure is one machine: `changelog_assemble.py` computes the floor from declared bump
+classes and refuses a cut whose tag (or whose declared version's tag, peeled) already
+exists — the release number becomes fold output; the owner gate stays on the release act.
+
+Pinned here: the bump-header grammar and its refusals; the floor arithmetic; the tag
+lookup against refs/tags AND origin with the annotated-tag PEEL on scratch git fixtures
+(never the network); fold's write-refusal on a floor collision (WARN-only when origin
+is unreachable); plan's separate parity / uniqueness / re-issue lines; and the shipped
+repo state: the pending fragments floor at 2.0.0, and the post-1.4.13 behavior fixes
+(door lint, census poll) carry fragments so the section's self-claim can become true
+again at the next fold.
+
+Run: python3 tests/test_release_identity_crew2a.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "changelog_assemble.py"
+
+import importlib.util
+
+spec = importlib.util.spec_from_file_location("clga_under_test", SCRIPT)
+assert spec is not None and spec.loader is not None
+clga = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(clga)
+
+fails = total = 0
+
+
+def check(label: str, cond: bool, detail: object = "") -> None:
+    global total, fails
+    total += 1
+    print(("PASS " if cond else "FAIL ") + label + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+def tmp() -> Path:
+    return Path(tempfile.mkdtemp(prefix="crew2a-"))
+
+
+CHANGELOG = ("# Changelog\n\n"
+             "## Unreleased\n\n"
+             "- old entry, hand-written, must survive verbatim\n\n"
+             "## 1.4.0\n\n- shipped entry\n")
+
+
+def git(repo: Path, *args: str, check_ok: bool = True) -> subprocess.CompletedProcess:
+    env = dict(os.environ)
+    env.update({"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
+                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_TERMINAL_PROMPT": "0"})
+    r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True,
+                       text=True, env=env, timeout=30)
+    if check_ok and r.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed: {r.stderr[:300]}")
+    return r
+
+
+def make_repo(with_origin: bool = False) -> Path:
+    d = tmp()
+    (d / "repo").mkdir()
+    git(d / "repo", "init", "-q", "-b", "main")
+    if with_origin:
+        git(d, "init", "-q", "--bare", "rem.git")
+        git(d / "repo", "remote", "add", "origin", str(d / "rem.git"))
+    return d / "repo"
+
+
+def commit(repo: Path, name: str) -> str:
+    (repo / name).write_text(name + "\n")
+    git(repo, "add", name)
+    git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", name)
+    return git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def tag(repo: Path, name: str, annotated: bool = True) -> None:
+    if annotated:
+        git(repo, "-c", "tag.gpgsign=false", "tag", "-a", name, "-m", name)
+    else:
+        git(repo, "tag", name)
+
+
+def cli(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(SCRIPT), *args],
+                          capture_output=True, text=True, timeout=60)
+
+
+def fdir(files: dict[str, str]) -> Path:
+    d = tmp() / "changelog.d"
+    d.mkdir(parents=True)
+    for n, b in files.items():
+        (d / n).write_text(b, encoding="utf-8")
+    return d
+
+
+# --- 1. the bump header grammar ---------------------------------------------------
+check("header is metadata: the entry renders byte-identical with and without it",
+      clga.entry("bump: minor\nfeat: x\n") == clga.entry("feat: x\n") == "- feat: x")
+check("split_bump reports the declared class", clga.split_bump("bump: major\nf\n")[0] == "major")
+check("absence means patch", clga.split_bump("f: plain\n")[0] is None
+      and clga.pending_bumps(fdir({"one.md": "f: plain\n"})) == {"one": "patch"})
+v = clga.violations(fdir({"weird.md": "bump: weird\nfeat: y\n"}))
+check("unknown bump class is a named refusal", any("unknown bump class 'weird'" in x for x in v), v)
+v = clga.violations(fdir({"hdr.md": "bump: patch\n"}))
+check("a header-only fragment refuses as empty (never a blank bullet)",
+      any("empty fragment" in x for x in v), v)
+check("only the FIRST line is a header — 'bump:' in body is prose",
+      clga.entry("feat: z\nbump: major\n") == "- feat: z\n  bump: major",
+      repr(clga.entry("feat: z\nbump: major\n")))
+check("worst class wins", clga.worst_bump(["patch", "major", "minor"]) == "major"
+      and clga.worst_bump(["patch", "minor"]) == "minor" and clga.worst_bump([]) == "patch")
+check("self-proof: the CLI check refuses the unknown class",
+      cli("check", "--dir", str(fdir({"weird.md": "bump: bogus\nfeat: y\n"}))).returncode != 0)
+
+# --- 2. the floor arithmetic --------------------------------------------------------
+check("patch floors one up", clga.next_version("1.4.13", "patch") == "1.4.14")
+check("minor floors the feature leg and zeroes the tail", clga.next_version("1.4.13", "minor") == "1.5.0")
+check("minor carries 1.9.9 -> 1.10.0", clga.next_version("1.9.9", "minor") == "1.10.0")
+check("major floors the major leg", clga.next_version("1.4.13", "major") == "2.0.0")
+check("a short version pads before bumping", clga.next_version("1.4", "major") == "2.0.0")
+check("unparseable version -> unknown, never invented",
+      clga.next_version("latest", "major") is None and clga.next_version("", "patch") is None)
+
+# --- 3. the tag lookup: refs, origin, peeled, free, unknown -------------------------
+rO = make_repo(with_origin=True)          # tags live on origin only
+c1 = commit(rO, "a.txt")
+tag(rO, "v2.0.0"); tag(rO, "v1.4.13")     # annotated, at c1
+git(rO, "push", "-q", "origin", "main", "--tags")
+git(rO, "tag", "-d", "v2.0.0", "v1.4.13")   # the w2N-01 store shape: tags live on origin,
+                                            # the producer store holds none locally
+c2 = commit(rO, "b.txt")                  # HEAD moves past the tags
+st = clga.tag_state("v2.0.0", rO)
+check("tag pushed to origin reads as origin", st["state"] == "origin", st)
+check("annotated tag peels to its target commit (not the tag object)",
+      st["peeled"] == c1, (st, c1))
+check("absent tag reads as free", clga.tag_state("v9.9.9", rO)["state"] == "free")
+st = clga.tag_state("v1.4.13", rO)
+check("declared-version tag reads as origin with its peeled target",
+      st["state"] == "origin" and st["peeled"] == c1, st)
+rF = make_repo(with_origin=True)          # origin exists but has nothing
+cF = commit(rF, "a.txt"); git(rF, "push", "-q", "origin", "main")
+check("clean remote reads a tag as free", clga.tag_state("v1.4.14", rF)["state"] == "free")
+rU = make_repo()                          # no origin configured at all
+cU = commit(rU, "a.txt")
+st = clga.tag_state("v1.4.14", rU)
+check("unreachable origin reads as unknown, never as free",
+      st["state"] == "unknown" and st["peeled"] is None, st)
+rL = make_repo()                          # local annotated tag, no origin
+cL = commit(rL, "a.txt"); tag(rL, "v2.0.0")
+st = clga.tag_state("v2.0.0", rL)
+check("local refs/tags reads as refs with the peeled commit",
+      st["state"] == "refs" and st["peeled"] == cL, st)
+
+# --- 4. fold refuses the collision before writing anything ---------------------------
+d = tmp()
+(d / "changelog.d").mkdir()
+(d / "changelog.d" / "coll.md").write_text("bump: major\nfeat: collides\n", encoding="utf-8")
+(d / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
+r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rO), "--current", "1.4.13")
+check("fold refuses when the floor's tag exists on origin (v2.0.0)",
+      r.returncode != 0 and "already exists" in (r.stdout + r.stderr), r.stdout + r.stderr)
+check("the refusal wrote no byte", (d / "CHANGELOG.md").read_text() == CHANGELOG)
+check("the refusal consumed no fragment", (d / "changelog.d" / "coll.md").is_file())
+r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rL), "--current", "1.4.13")
+check("the same refusal fires against a LOCAL ref (refs/tags, no network)",
+      r.returncode != 0 and "already exists" in (r.stdout + r.stderr), r.stdout + r.stderr)
+(d / "changelog.d" / "coll.md").write_text("feat: floor is free\n", encoding="utf-8")
+r = cli("fold", "--dir", str(d / "changelog.d"), "--changelog", str(d / "CHANGELOG.md"),
+        "--repo", str(rO), "--current", "1.4.13")
+check("a free floor folds clean and prints the floor",
+      r.returncode == 0 and "- feat: floor is free" in (d / "CHANGELOG.md").read_text()
+      and "floor v1.4.14" in (r.stdout + r.stderr), r.stdout + r.stderr)
+d2 = tmp()
+(d2 / "changelog.d").mkdir()
+(d2 / "changelog.d" / "warn.md").write_text("feat: no origin here\n", encoding="utf-8")
+(d2 / "CHANGELOG.md").write_text(CHANGELOG, encoding="utf-8")
+r = cli("fold", "--dir", str(d2 / "changelog.d"), "--changelog", str(d2 / "CHANGELOG.md"),
+        "--repo", str(rU), "--current", "1.4.13")
+check("an unverifiable origin WARNs and proceeds (plan is the strict gate)",
+      r.returncode == 0 and "unverified" in (r.stdout + r.stderr)
+      and "- feat: no origin here" in (d2 / "CHANGELOG.md").read_text(), r.stdout + r.stderr)
+(d2 / "changelog.d" / "lib.md").write_text("feat: library leg\n", encoding="utf-8")
+check("library fold with repo=None stays purely textual (scratch callers unchanged)",
+      clga.fold(d2 / "changelog.d", d2 / "CHANGELOG.md", keep=True) == ["lib"]
+      and "- feat: library leg" in (d2 / "CHANGELOG.md").read_text())
+
+# --- 5. plan: parity, uniqueness, re-issue on separate lines -------------------------
+empty = fdir({"README.md": "docs only\n"})
+r = cli("plan", "--dir", str(empty), "--repo", str(rO), "--current", "1.4.13", "--json")
+rep = json.loads(r.stdout)
+check("a same-version re-issue refuses (tag target != HEAD)",
+      r.returncode != 0 and rep["reissue"] is True
+      and any("re-issue" in x for x in rep["refusals"]), rep["refusals"])
+check("parity and uniqueness are separate lines",
+      rep["parity"] == "ok" and rep["declared_tag"]["state"] == "origin"
+      and rep["floor_tag"] is None, rep)
+r = cli("plan", "--dir", str(fdir({"pn.md": "bump: minor\nfeat: one\n"})),
+        "--repo", str(rF), "--current", "1.9.9", "--json")
+rep = json.loads(r.stdout)
+check("parity drift is its own refusal", any("parity drift" in x for x in rep["refusals"]), rep)
+check("a declared version with no tag anywhere is not a re-issue",
+      rep["reissue"] is False and rep["next"] == "1.10.0", rep)
+g = make_repo(with_origin=True)           # release state: HEAD IS the tagged commit
+cG = commit(g, "a.txt"); tag(g, "v1.4.13"); git(g, "push", "-q", "origin", "main", "--tags")
+r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfeat: next\n"})),
+        "--repo", str(g), "--current", "1.4.13", "--json")
+rep = json.loads(r.stdout)
+check("at the tagged commit the cut is ok and names the floor",
+      r.returncode == 0 and rep["ok"] and rep["next"] == "1.4.14"
+      and rep["declared_tag"]["peeled"] == cG, rep)
+r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfeat: next\n"})),
+        "--repo", str(rU), "--current", "1.4.13", "--json")
+rep = json.loads(r.stdout)
+check("fail-closed: an unverifiable uniqueness check refuses the plan",
+      r.returncode != 0 and any("unverified" in x for x in rep["refusals"]), rep)
+
+# --- 6. the shipped repo state -------------------------------------------------------
+real = ROOT / "changelog.d"
+check("check() ships clean", clga.violations(real) == [], clga.violations(real))
+b = clga.pending_bumps(real)
+check("the published-contract removal declares major",
+      b.get("omit-policy-flags-removed") == "major", b)
+check("both feature fragments declare minor (new key => feature floor)",
+      b.get("s20-label-child") == "minor" and b.get("bd-2026-11-13-cj2") == "minor", b)
+text = "\n".join(t for _k, t in clga.load(real))
+check("the door-lint fix carries a fragment (w2N-02)", "w1-10" in text)
+check("the census-poll fix carries a fragment (w2N-02)", "w1-01" in text)
+check("no bump header leaked into any entry",
+      all(not ln.strip().startswith("bump:") for ln in text.splitlines()))
+if clga.resolve_current(None) == "1.4.13":   # self-retires once the version is bumped
+    rep = clga.release_plan(real, ROOT)
+    check("the decider floors the pending set at 2.0.0 (major pending)",
+          rep["next"] == "2.0.0" and rep["bump"] == "major", rep)
+    check("the decider REFUSES the 1.4.13 re-issue at this tip (w2N-01)",
+          rep["ok"] is False and rep["refusals"], rep["refusals"])
+    why = " ".join(rep["refusals"])
+    check("the refusal names re-issue or fail-closed unverified (never silence)",
+          "re-issue" in why or "unverified" in why, why)
+    check("both post-tag behavior fixes are named before any fold (w2N-02)",
+          any(k in b for k in ("crew2a-door-lint",)) and any(k in b for k in ("crew2a-poll-census",)))
+docs = (ROOT / "AGENTS.md").read_text()
+readme = (real / "README.md").read_text()
+check("AGENTS 4d runs the decider before the bump and forbids force-move",
+      "changelog_assemble.py plan" in docs and "force-move" in docs)
+check("changelog.d/README teaches the bump classes and plan",
+      "bump: patch" in readme and "plan" in readme and "re-issue" in readme)
+
+for d in (rO, rF, rU, rL, g):
+    shutil.rmtree(d.parent, ignore_errors=True)
+shutil.rmtree(g.parent, ignore_errors=True)
+print(("ALL PASS" if fails == 0 else f"{fails} FAILED") + f": release identity law ({total} checks)")
+sys.exit(1 if fails else 0)

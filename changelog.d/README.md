@@ -6,7 +6,8 @@ running the assembler, not by hand.
 
 ```sh
 python3 scripts/changelog_assemble.py check          # what a lane runs before it pushes
-python3 scripts/changelog_assemble.py list           # preview the assembled block
+python3 scripts/changelog_assemble.py list           # preview the assembled block (+ bump floor on stderr)
+python3 scripts/changelog_assemble.py plan           # release commit: the version-law decider
 python3 scripts/changelog_assemble.py --json fold    # release commit: insert + consume
 ```
 
@@ -60,6 +61,34 @@ One entry per fragment. Prose only:
 `check` refuses the above, refuses an empty fragment, and refuses two fragments that
 render to the same entry.
 
+## Bump class (the machine-checkable version law)
+
+A fragment's **first line** may declare how its change floors the next release:
+
+```
+bump: patch      (default — omit the line)
+bump: minor
+bump: major
+```
+
+* `minor` — any new feature. A new top-level graph key **must** be `minor`: the
+  `GRAPH_KEY_MIN_VERSION` precedent floors every new key at the next FEATURE
+  release ("never earlier than proven" — a patch door genuinely refuses it).
+* `major` — removal or rename of a published contract (see
+  `references/operations.md`: consumers read the old names; renaming them is a
+  breaking change). Whether the removal ever shipped as a contract is the
+  owner's call; the arithmetic is the machine's.
+* `check` refuses an unknown class; the header never renders into the entry.
+
+`python3 scripts/changelog_assemble.py plan` is the release DECIDER: it prints
+parity (plugin.yaml vs `CODE_VERSION`), tag uniqueness for BOTH the declared
+version and the computed floor against `refs/tags` AND `origin` (annotated tags
+peeled to their target commit), and the minimum next version
+(highest pending class wins). Exit 1 = the cut may not happen as declared —
+typically a re-issue (the declared version's tag points at a different commit
+than HEAD) or a floor whose tag already exists. The number is fold output, not
+opinion; the owner gate ("never self-grant a major") stays on the release ACT.
+
 ## At release
 
 The release commit runs `fold`. It validates the directory first — the same refusals
@@ -69,6 +98,12 @@ the consumed fragments are deleted (that deletion is the idempotence guard — a
 `fold` over an empty directory changes nothing, and a fragment whose text is already in
 the changelog is refused rather than duplicated), and the section heading is then renamed
 to the version being cut, per the release recipe.
+
+Before writing, a non-empty `fold` also runs the uniqueness gate: the computed floor's
+tag (`plan`'s `next`) must not already exist in `refs/tags` or on `origin` — the cut
+refuses rather than re-issue a published identity. A tag lookup that cannot reach
+`origin` prints a WARN and proceeds (fold stays runnable at 03:00Z); `plan` is the
+fail-closed inventory gate, so run it first.
 
 `fold` touches the `## Unreleased` region and no other byte of the changelog. History
 above it, including every entry written by hand before this directory existed, is left

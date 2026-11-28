@@ -1,3 +1,4 @@
+bump: minor
 feat(runner): s20-label-child — a display-only `display_title` label for agent nodes, carried to the child's fresh session row.
 
 A node may now declare `display_title: "<human sentence>"`. The door admits
