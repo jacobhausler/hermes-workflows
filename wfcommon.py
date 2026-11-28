@@ -1901,6 +1901,10 @@ def _schema_check(schema, field, report):
 #   fanout_items_from_head  whole graph object (the law spans producer pair:
 #                           the ref's head must sit in this node's `after`)
 #   gate_cycle              whole graph object (after flows downstream only)
+#   unknown_after_ref       whole graph object (an `after` entry must name an
+#                           existing node id; the accepting shape is the
+#                           producer edge spelled exactly — near-miss typos
+#                           additionally ride the msg as difflib candidates)
 #   profile_route_incomplete one profile config.yaml OBJECT (the whole file's
 #                           shape; the one non-graph fragment — the rule guards
 #                           the target's route stanza; golden: fed to
@@ -1943,6 +1947,16 @@ RULE_EXAMPLES = {
              "question": "ship the plan?"},
             {"id": "build", "type": "agent", "after": ["approve"],
              "goal": "build the approved plan"},
+        ],
+    },
+    # w1-19: an `after` typo is the most common authoring mistake; the rule
+    # spans nodes (the ref must name an EXISTING id), so the accepting
+    # fragment is the whole producer edge, gate_cycle precedent.
+    "unknown_after_ref": {
+        "nodes": [
+            {"id": "plan", "type": "agent", "goal": "draft the change plan"},
+            {"id": "build", "type": "agent", "after": ["plan"],
+             "goal": "build the plan"},
         ],
     },
     # Papercut 2026-11-23: the fix shape for a profile-carried route is BOTH
@@ -2069,7 +2083,18 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                   example=_door_example("unknown_node_key"))
         for a in n.get("after", []):
             if a not in idset:
-                E(nid, "after", f"references unknown 'after': {a}")
+                # w1-19: the door's example-and-did-you-mean policy applies to
+                # node refs too — an `after` id is the most common authoring
+                # typo. A near-miss gets difflib candidates appended (same
+                # shape as the graph-key law in unknown_graph_key_msg); with no
+                # near-miss the legacy message stays byte-identical.
+                _near = ""
+                if isinstance(a, str):
+                    _close = _difflib.get_close_matches(a, sorted(idset), n=2, cutoff=0.6)
+                    if _close:
+                        _near = f"; nearest node id(s): {_close} — possible typo"
+                E(nid, "after", f"references unknown 'after': {a}{_near}",
+                  example=_door_example("unknown_after_ref"))
         if "fallback_models" in n:
             # est-2ek.1.164: closed shape — a list of non-empty strings, <=8
             # (billing guard: every rung is ONE extra spawn sharing the run's
@@ -5629,6 +5654,33 @@ def wait_spec_ok(w):
               f"({finding['status']}: {finding['detail']}); use a stable install root")
     return out
 
+# The CLOSED committed-answer field set per gate kind. Unlike agent output —
+# committed raw, only schema-lintable — a gate's record is written by the
+# RUNNER itself (human release, auto-release, timer, check), so the set is
+# statically known and a `when` ref outside it is PROVABLY dead: the ref
+# resolves to None, the branch never opens (grammar, Gates and branches).
+GATE_OUT_COMMON = frozenset({"answer", "_def", "fp_rule_version", "at",
+                             "_machine", "_ui"})
+GATE_OUT_TIMER = GATE_OUT_COMMON | frozenset({"waited_s"})
+GATE_OUT_CHECK = GATE_OUT_TIMER | frozenset({"attempt", "last_exit",
+                                             "stdout_tail", "stderr_tail"})
+
+
+def gate_committed_fields(node):
+    """Closed committed-answer field set for a gate node, by kind — the runtime
+    kind law mirrored exactly (wf.py park: kind is `check` iff wait.until_argv,
+    else `timer`; no `wait` key = human hold). A human may also pre-empt a
+    park, hence the shared meta keys across all kinds. Returns None when the
+    kind is NOT statically known (a malformed non-dict `wait` — the error
+    channel owns that defect; the advisory never guesses)."""
+    w = node.get("wait")
+    if w is None:
+        return GATE_OUT_COMMON
+    if not isinstance(w, dict):
+        return None
+    return GATE_OUT_CHECK if w.get("until_argv") else GATE_OUT_TIMER
+
+
 def validate_graph_warnings(nodes):
     """hw-udg: SEMANTIC lints for the validate action's warnings
     channel — advisory {node, field, msg} rows, NEVER fatal (host-dependent paths
@@ -5636,7 +5688,10 @@ def validate_graph_warnings(nodes):
     and misbehave at runtime: (1) a `when` operand `out.<head>.<field>` whose head
     declares an object schema that does not declare that field — the validator is
     forgiving and the runner commits agent output raw, so the branch is dead
-    UNLESS the child emits the undeclared key against its own schema; (2) a gate
+    UNLESS the child emits the undeclared key against its own schema; when the
+    head is a GATE there is no schema to consult, but the committed answer record
+    IS closed (the runner writes it), so the first segment is linted against the
+    kind's GATE_OUT_* set and the row says DEAD, not UNLESS — w1-10; (2) a gate
     wait probe whose argv[0] cannot be exec'd on this host — the park re-runs it
     every tick and FileNotFoundError-loops until timeout_s (masked-digit path
     copies are a classic source); (3) fanout.quorum below the literal item count —
@@ -5677,6 +5732,21 @@ def validate_graph_warnings(nodes):
                 head = by_id.get(parts[1])
                 # a fan-out's out is the results LIST — property-path lint n/a
                 if head is None or isinstance(head.get("fanout"), dict):
+                    continue
+                if head.get("type") == "gate":
+                    # w1-10: a gate has no schema (undeclared_seg would read the
+                    # absent properties as clean and the typo sails green) — lint
+                    # the runner's CLOSED committed record instead. Silent when
+                    # the kind is not statically known (malformed wait: the error
+                    # channel owns it) — free-form gates keep their semantics.
+                    fields = gate_committed_fields(head)
+                    if fields is not None and parts[2] not in fields:
+                        out.append({"node": nid, "field": "when",
+                                    "msg": f"when ref {tok!r}: {parts[1]!r} is a gate — the "
+                                           f"committed answer record carries no {parts[2]!r} "
+                                           f"field (the gate output field set is closed: "
+                                           f"{sorted(fields)}) — the ref resolves to None and "
+                                           "this branch is dead"})
                     continue
                 miss = undeclared_seg(head.get("schema"), parts[2:])
                 if miss is not None:
