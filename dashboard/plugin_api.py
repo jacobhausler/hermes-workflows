@@ -122,6 +122,7 @@ def _view(r, full=False, lock_state=None):
         return None
     view = {"id": st["run_id"], "name": st["name"], "status": st["status"],
             "terminal": common.run_is_terminal(st["status"]),
+            "runner_live": st["runner_live"],
             "started": st.get("started"), "owner": st.get("owner"),
             "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
             "updated": (r / "events.jsonl").stat().st_mtime if (r / "events.jsonl").exists() else 0}
@@ -356,7 +357,8 @@ def _scan_runs():
             if common.run_executed(r):
                 executed += 1
             runs.append(v)
-    summary = common.run_summary(runs, executed=executed)
+    summary = common.run_summary(runs, executed=executed,
+                                 live=sum(v["runner_live"] for v in runs))
     # _roots is the scan record's private key: _list_runs renders it as the
     # public `roots` ONLY on an empty census, exactly as before the split.
     return {"_roots": [str(x) for x in roots], "runs": runs, **summary}

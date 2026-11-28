@@ -5404,7 +5404,7 @@ def act_list(_args):
                    "terminal": _common.run_is_terminal(st["status"]),
                    "gate": (st["held_gate"] or {}).get("id"),
                    "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
-                   "runner_live": st.get("runner_live", False)}  # A2 one-read law
+                   "runner_live": st["runner_live"]}  # A2 one-read law
             meta = jload(r / "run.json", {}) or {}
             # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
             # on the run.json this loop ALREADY loads (zero extra scans). Absent key or
@@ -5415,7 +5415,8 @@ def act_list(_args):
                 if key in meta:
                     row[key] = meta[key]
             runs.append(row)
-    out = {"runs": runs[:50], **_common.run_summary(runs)}
+    out = {"runs": runs[:50], **_common.run_summary(
+        runs, live=sum(1 for row in runs if row["runner_live"]))}
     # est-2ek.1.280: an EMPTY scan is the silent case the multi-profile papercut
     # burned 10h on (profile-scoped tool writes profiles/<p>/workflows while the
     # API globs the canonical root — both answer []). Emit the scanned roots,

@@ -100,7 +100,10 @@ def invariants(payload, expect_total, page_capped=False):
     every part <= total, and the page is a subset of the counted scope."""
     counts = payload["counts"]
     page = payload["runs"]
-    parts = {k: v for k, v in counts.items() if k != "executed"}
+    # 'executed' (est-7ps8) and 'live' (w2N-09) are CROSS-CUTTING measures,
+    # not status parts: they count a property of rows already counted by
+    # their status bucket, so the sum-to-total law excludes both.
+    parts = {k: v for k, v in counts.items() if k not in ("executed", "live")}
     check("total answers TOP-LEVEL and matches the full census",
           payload.get("total") == expect_total, json.dumps({k: payload.get(k) for k in ("total",)}))
     check("total == sum(status parts) — one enumeration, no double count",
@@ -144,8 +147,12 @@ p = fresh_dashboard()._list_runs()
 check("(B1) payload key set is the golden {runs, total, counts}",
       sorted(p.keys()) == ["counts", "runs", "total"], json.dumps(sorted(p.keys())))
 invariants(p, expect_total=4)
+# w2N-09 re-pin: the scan now also supplies the probed liveness count — every
+# seeded fixture has a proven-dead runner, so the measured zero rides (the
+# same est-7ps8 supplied-versus-unmeasured law as executed).
 check("(B2) counts match the seeded census key-for-key",
-      p["counts"] == {"running": 0, "done": 2, "failed": 1, "pending": 1, "executed": 3},
+      p["counts"] == {"running": 0, "done": 2, "failed": 1, "pending": 1,
+                      "executed": 3, "live": 0},
       json.dumps(p["counts"]))
 
 # ------------------------------------------------- (C) page-capped full census

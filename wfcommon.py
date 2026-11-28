@@ -7852,17 +7852,21 @@ def run_executed(r):
         return False
 
 
-def run_summary(runs, executed=None):
+def run_summary(runs, executed=None, live=None):
     """Counts cover the complete census, even when a caller returns a recent page.
     `executed` (est-2ek.1.762): when a listing tool supplies the logs-present
     count, it rides inside `counts` as `executed` — total-minus-executed is the
-    fixture/stub population. Absent stays absent (v1.0.15 key set untouched)."""
+    fixture/stub population. Absent stays absent (v1.0.15 key set untouched).
+    `live` counts the census-wide runner_alive results already observed by
+    run_state. Do not substitute a status count or infer zero from absence."""
     counts = {"running": 0}
     for run in runs:
         status = run["status"]
         counts[status] = counts.get(status, 0) + 1
     if executed is not None:
         counts["executed"] = executed
+    if live is not None:
+        counts["live"] = live
     return {"total": len(runs), "counts": counts}
 
 # ---------- amend preview (the replay-skip law the runner applies, computed ahead) ----------

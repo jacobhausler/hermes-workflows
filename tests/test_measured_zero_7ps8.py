@@ -16,6 +16,8 @@ WF_RUNS_ROOT per process, no shared root):
       supplied-versus-unmeasured distinction itself:
         run_summary(rows, executed=0)  -> counts["executed"] == 0 (present)
         run_summary(rows)              -> "executed" NOT in counts
+  (w2N-09 extends the same law to the live count: run_summary(rows, live=0)
+   keeps live:0 present; without the argument the key is absent.)
 
 Red discipline: (A) and (B) are rc=1 at base b413983 (the `or None` dropped
 the key) and rc=0 at the repair head. (C) is the contract control — green at
@@ -101,20 +103,25 @@ check("(A) zero valid runs: the all-zero census keeps its measured zero (execute
 seed_run(RESOLVED, "20990101-000000-unexec")   # valid, never executed
 lst = fresh_dashboard()._list_runs()
 counts = lst.get("counts", {})
-check("(B) one valid never-executed run: counts == {running:0, pending:1, executed:0}",
-      counts == {"running": 0, "pending": 1, "executed": 0},
+# w2N-09 re-pin: the dashboard scan ALSO supplies the probed liveness count
+# (counts["live"]) — a never-executed row has a measured DEAD runner, so the
+# exact census shape gains live:0. The supplied-versus-unmeasured law is the
+# same one executed is pinned under; (C) controls it for both keys.
+check("(B) one valid never-executed run: counts == {running:0, pending:1, executed:0, live:0}",
+      counts == {"running": 0, "pending": 1, "executed": 0, "live": 0},
       json.dumps({**counts, "total": lst.get("total")}))
 
 # ------------------------------------------------- (C) helper contract controls
 # Same row shape passed straight to the shared census helper: the declared
 # supplied-count-versus-unmeasured distinction (wfcommon.py:3507-3518).
 rows = [{"status": "pending"}]
-supplied = wfcommon.run_summary(rows, executed=0)["counts"]
-check("(C1) run_summary(executed=0): supplied zero rides as key-present 0",
-      "executed" in supplied and supplied["executed"] == 0, json.dumps(supplied))
+supplied = wfcommon.run_summary(rows, executed=0, live=0)["counts"]
+check("(C1) run_summary(executed=0, live=0): supplied zeros ride as key-present 0",
+      "executed" in supplied and supplied["executed"] == 0
+      and "live" in supplied and supplied["live"] == 0, json.dumps(supplied))
 omitted = wfcommon.run_summary(rows)["counts"]
-check("(C2) run_summary() arg omitted: unmeasured stays key-absent (v1.0.15 key set)",
-      "executed" not in omitted, json.dumps(omitted))
+check("(C2) run_summary() args omitted: unmeasured stays key-absent (v1.0.15 key set)",
+      "executed" not in omitted and "live" not in omitted, json.dumps(omitted))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
