@@ -9042,17 +9042,18 @@ def seats_view(seats_dir, now_s=None):
         view["cap"] = n if n > 0 else None
     except (OSError, ValueError):
         pass
-    try:
-        parts = (seats / ".cap.src").read_text(encoding="utf-8").split()
-        if parts:
-            try:
-                pid = int(parts[1])
-            except (IndexError, ValueError):
-                pid = None
-            view["cap_source"] = {"source": parts[0], "pid": pid,
-                                  "ts": parts[2] if len(parts) > 2 else None}
-    except (OSError, IndexError):
-        pass                                           # unattributed: unknown, not absent-wrong
+    if view["cap"] is not None and SEAT_CAP_FLOOR <= view["cap"] <= SEAT_CAP_CEILING:
+        try:
+            parts = (seats / ".cap.src").read_text(encoding="utf-8").split()
+            if parts:
+                try:
+                    pid = int(parts[1])
+                except (IndexError, ValueError):
+                    pid = None
+                view["cap_source"] = {"source": parts[0], "pid": pid,
+                                      "ts": parts[2] if len(parts) > 2 else None}
+        except (OSError, ValueError):
+            pass                                       # missing or unreadable: unattributed
     try:
         tickets = sorted(seats.glob("*.json"))
     except OSError:

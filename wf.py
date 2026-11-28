@@ -6160,12 +6160,15 @@ def _seat_pool_cap(seats, seed=None, ceiling=None, source=None):
         cap_v = None                       # absent/corrupt: re-seedable, not fatal
     if cap_v is None and isinstance(seed, int) and 0 < seed:
         try:
+            src = f.with_name(".cap.src")
+            # Retire the old writer before publishing a new cap. If this fails,
+            # don't mint a cap that could inherit stale provenance.
+            src.unlink(missing_ok=True)
             tmp = f.with_name(f".cap.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
             tmp.write_text(str(seed), encoding="utf-8")
             os.replace(str(tmp), str(f))   # atomic: readers never see a partial cap
             cap_v = seed
             try:  # w2N-14: provenance rides WITH the mint — knob, writer pid, instant
-                src = f.with_name(".cap.src")
                 tmp2 = src.with_name(f".cap.src.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
                 tmp2.write_text(
                     f"{source or 'unknown'} {os.getpid()} "

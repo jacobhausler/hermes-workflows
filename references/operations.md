@@ -428,10 +428,12 @@ and an `env` source names the serving process's own exported value — until tha
 process is restarted (or the knob moves to `.env`/config) the delete re-seeds
 the same poison (owner incident 2026-11-27: a serve-proc env of 16 beat the
 fresh `.env` 48, and the documented delete repair re-minted it). A corrupt
-`.cap` is re-seeded, never trusted, never fatal; an unwritable pool degrades to
-each caller arbitrating its own seed — loudly: a seed that cannot be recorded
-prints one `WORKFLOW_SEAT_POOL_WARN` line rather than silently forking the
-in-process truth from the pool's.
+`.cap` is re-seeded, never trusted, never fatal. Re-seeding clears old provenance
+before publishing the new cap; if the new provenance write fails, status shows
+`cap_source: null` rather than reporting the previous writer. An unwritable
+pool degrades to each caller arbitrating its own seed — loudly: a seed that
+cannot be recorded prints one `WORKFLOW_SEAT_POOL_WARN` line rather than
+silently forking the in-process truth from the pool's.
 
 A seat wait is a FIFO queue, not a flock lottery. A waiter that finds the
 pool full writes a queue marker under `<seats>/queue/`; admission requires

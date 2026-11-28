@@ -6,7 +6,7 @@ VALID-but-wrong seed lives forever (owner incident 2026-11-27: a serve-proc
 env of 16 beat the .env 48; the documented delete-and-reseed repair re-minted
 the poison silently while the poisoning env lived). Every mint now records
 "<knob> <pid> <iso-ts>" — the knob that spoke (env/.env/config/default, or
-unknown for a bare seed) — beside the cap, atomically at the same instant;
+unknown for a bare seed) — beside the cap via atomic replacement;
 seats_view reads it back as cap_source, and operations.md teaches the repair
 that follows from it: read the provenance before re-seeding, and an `env`
 source means the seeding serving process must be restarted or the knob moved,
@@ -14,7 +14,9 @@ or the delete re-seeds the same value. The seed write's OSError branch (a
 transient FS failure that left the in-process cap forked from the pool's, to
 be re-minted differently by the next writer) is no longer silent: it warns
 once and still degrades honestly. Provenance is recorded at mint; a pool
-seeded before this change reads cap_source null — unknown, never fabricated.
+seeded before this change reads cap_source null. Re-seeding retires the
+previous writer before publishing the new cap, so a failed sidecar write also
+reads null rather than attributing the new cap to the previous writer.
 Pinned by tests/test_seat_cap_provenance_w2n14.py (knob-attribution through
 the real admission seam, first-writer-wins provenance stability, band-invalid
 re-seed refreshing attribution, the loud unrecordable branch, unknown and

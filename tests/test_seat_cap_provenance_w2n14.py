@@ -10,8 +10,8 @@ proposal: make the mint auditable and make a failed record visible —
 
   * seed resolution reports WHICH KNOB SPOKE (wfcommon.seat_max_seats
     with_source=True -> (cap, 'meta'|'env'|'.env'|'config'|'default'));
-  * every .cap mint atomically records '<knob> <pid> <iso-ts>' in
-    <seats>/.cap.src at the same instant;
+  * each mint publishes '<knob> <pid> <iso-ts>' via atomic replacement of
+    <seats>/.cap.src; a failed write cannot leave stale attribution;
   * an OSError writing .cap prints one WORKFLOW_SEAT_POOL_WARN line instead of
     silently forking the in-process cap from the pool's (the WARN-silent
     branch this row names);
@@ -23,6 +23,7 @@ stdlib-only serial script; prints PASS/FAIL lines; exit 0 = green.
 import contextlib, importlib.util, io, os, re, shutil, sys, tempfile, types
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -136,6 +137,27 @@ check("R4a and it is NEVER silent: one WORKFLOW_SEAT_POOL_WARN names the failure
       f"stderr={err.getvalue()!r}")
 check("R4a no half-truth left on disk", not (BUILD / "gone").exists()
       or not list((missing).glob(".cap*")), "")
+
+# A cap removed during idle repair may leave its sidecar behind. If the next
+# mint cannot write provenance, the old writer must not be shown for the new cap.
+S4 = BUILD / "seats4"; S4.mkdir()
+(S4 / ".cap.src").write_text(src_raw + "\n", encoding="utf-8")
+check("R4b an orphaned sidecar is not provenance for an absent cap",
+      wfcommon.seats_view(S4)["cap_source"] is None)
+replace = os.replace
+
+def fail_sidecar(source, dest):
+    if Path(dest).name == ".cap.src":
+        raise OSError("injected provenance replace failure")
+    return replace(source, dest)
+
+err = io.StringIO()
+with patch.object(os, "replace", fail_sidecar), contextlib.redirect_stderr(err):
+    got = wf._seat_pool_cap(S4, seed=24, source=".env")
+v = wfcommon.seats_view(S4)
+check("R4b a failed provenance write leaves the new cap unattributed, not stale",
+      got == v["cap"] == 24 and v["cap_source"] is None
+      and "WORKFLOW_SEAT_POOL_WARN" in err.getvalue(), f"view={v!r} stderr={err.getvalue()!r}")
 
 # ============ R5: a legacy int seed records provenance 'unknown' =============
 S5 = BUILD / "seats5"; S5.mkdir()
