@@ -5718,13 +5718,19 @@ def wait_spec_ok(w):
               f"({finding['status']}: {finding['detail']}); use a stable install root")
     return out
 
-# The CLOSED committed-answer field set per gate kind. Unlike agent output —
-# committed raw, only schema-lintable — a gate's record is written by the
-# RUNNER itself (human release, auto-release, timer, check), so the set is
-# statically known and a `when` ref outside it is PROVABLY dead: the ref
-# resolves to None, the branch never opens (grammar, Gates and branches).
+# Lint the publishing shapes, not the separate gate mirror: a pass-skip
+# commits done and publishes the skip record, while prune publishes nothing.
 GATE_OUT_COMMON = frozenset({"answer", "_def", "fp_rule_version", "at",
                              "_machine", "_ui"})
+
+
+def gate_skip_output(when, fingerprint):
+    """The gate's committed false-when record; only pass skips publish it."""
+    return {"gate": "skipped", "when": when, "_def": fingerprint,
+            "fp_rule_version": FP_RULE_VERSION}
+
+
+GATE_OUT_SKIP_PASS = frozenset(gate_skip_output(None, None))
 GATE_OUT_TIMER = GATE_OUT_COMMON | frozenset({"waited_s"})
 GATE_OUT_CHECK = GATE_OUT_TIMER | frozenset({"attempt", "last_exit",
                                              "stdout_tail", "stderr_tail"})
@@ -5736,13 +5742,24 @@ def gate_committed_fields(node):
     else `timer`; no `wait` key = human hold). A human may also pre-empt a
     park, hence the shared meta keys across all kinds. Returns None when the
     kind is NOT statically known (a malformed non-dict `wait` — the error
-    channel owns that defect; the advisory never guesses)."""
+    channel owns that defect; the advisory never guesses).
+
+    The skip axis (w2N-10): a node with a `when` AND on_skip:"pass" can also
+    publish the _gate_skip_commit record, so GATE_OUT_SKIP_PASS joins the set.
+    A whenless gate never skips; a when+prune gate skips as SKIPPED, which
+    never publishes into out.<gate> — both keep the plain release face."""
     w = node.get("wait")
     if w is None:
-        return GATE_OUT_COMMON
-    if not isinstance(w, dict):
+        fields = GATE_OUT_COMMON
+    elif not isinstance(w, dict):
         return None
-    return GATE_OUT_CHECK if w.get("until_argv") else GATE_OUT_TIMER
+    else:
+        fields = GATE_OUT_CHECK if w.get("until_argv") else GATE_OUT_TIMER
+    return fields | GATE_OUT_SKIP_PASS if gate_can_pass_skip(node) else fields
+
+
+def gate_can_pass_skip(node):
+    return bool(node.get("when")) and node.get("on_skip") == "pass"
 
 
 def validate_graph_warnings(nodes):
@@ -5798,19 +5815,19 @@ def validate_graph_warnings(nodes):
                 if head is None or isinstance(head.get("fanout"), dict):
                     continue
                 if head.get("type") == "gate":
-                    # w1-10: a gate has no schema (undeclared_seg would read the
-                    # absent properties as clean and the typo sails green) — lint
-                    # the runner's CLOSED committed record instead. Silent when
-                    # the kind is not statically known (malformed wait: the error
-                    # channel owns it) — free-form gates keep their semantics.
+                    # Malformed wait has no known output shape; validation owns it.
                     fields = gate_committed_fields(head)
                     if fields is not None and parts[2] not in fields:
                         out.append({"node": nid, "field": "when",
-                                    "msg": f"when ref {tok!r}: {parts[1]!r} is a gate — the "
-                                           f"committed answer record carries no {parts[2]!r} "
-                                           f"field (the gate output field set is closed: "
+                                    "msg": f"when ref {tok!r}: {parts[1]!r} is a gate — no "
+                                           f"committed gate record (release or when-skip) carries a "
+                                           f"{parts[2]!r} field (the gate output field set is closed: "
                                            f"{sorted(fields)}) — the ref resolves to None and "
-                                           "this branch is dead"})
+                                           "this branch is dead if it requires that field"})
+                    elif fields is not None and parts[2] == "answer" and gate_can_pass_skip(head):
+                        out.append({"node": nid, "field": "when",
+                                    "msg": f"when ref {tok!r}: answer is unavailable when {parts[1]!r} "
+                                           "skips with on_skip=pass; it is only present on release"})
                     continue
                 miss = undeclared_seg(head.get("schema"), parts[2:])
                 if miss is not None:

@@ -12916,7 +12916,7 @@ def _gate_release_commit(run, gate, byid, ans):
 def _gate_skip_commit(run, gate, byid):
     """hw-p2g: the when-false skip commit (the exact pre-existing shape), shared
     by the wait-gate path, the plain-gate path and the wave-boundary drain."""
-    rec = {"gate": "skipped", "when": gate.get("when"), "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
+    rec = wfcommon.gate_skip_output(gate.get("when"), efp(byid, gate))
     (run / "gates").mkdir(exist_ok=True)   # 5c37b19: a deleted gates/ degrades
     (run / "gates" / f"{gate['id']}.json").write_text(json.dumps(rec))   # to a recreate, not a runner kill
     save_node(run, gate, byid, {"status": "skipped" if gate.get("on_skip", "prune") == "prune" else "done", "output": rec})
