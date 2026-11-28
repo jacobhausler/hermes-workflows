@@ -98,6 +98,10 @@ class MetricsUnknownFold114(unittest.TestCase):
             run_child_metrics=lambda r, graph=None, **_: dict(cm),
             current_attempt=WFC.current_attempt,        # the REAL heartbeat fn
             skey_node_prefixes=WFC.skey_node_prefixes,  # the REAL shared prefix reader
+            # w2N-08 (d5a4f71): _view stamps the row's 'terminal' through the
+            # ONE shared verdict — the stub rides the REAL predicate, never a
+            # re-declared word set (dashboard/plugin_api.py:124).
+            run_is_terminal=WFC.run_is_terminal,        # the REAL terminal law
             # bd_2026-11-13-cj2 late-boundary repair: _view also hands the
             # published graph to the facts join — the forged read accepts
             # (and ignores) it, same est-lf0j pattern as above.

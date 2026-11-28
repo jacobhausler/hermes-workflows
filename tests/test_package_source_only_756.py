@@ -74,6 +74,7 @@ SOURCE_ONLY_TESTS = {
     "tests/test_motion_record_binding.mjs",
     "tests/test_session_tray.mjs",
     "tests/test_ship20_tray_order.mjs",
+    "tests/test_terminal_partial_w2n08.mjs",
     "tests/test_refusal_render_zmpx8.mjs",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.

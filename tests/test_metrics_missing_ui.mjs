@@ -113,9 +113,15 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   // build the real one with the same NODE_TONE shim pattern as test_canvas_wrap.
   const EDGE_TONE_H = { done: 'D', failed: 'F', running: 'R', held: 'H', skipped: 'S', pending: 'P' }
   const NODE_TONE_H = Object.fromEntries(Object.entries(EDGE_TONE_H).map(([k, v]) => [k, { color: v, borderColor: v, shadow: null, shadowHover: null, pulseMs: null, calm: true, ui: 'muted', gate: null, breathe: null }]))
-  const runHeaderModel = new Function('NODE_TONE', 'TERMINAL', 'parseTime', 'fmtDur',
-    `${grab('runHeaderModel')}; return runHeaderModel`)(
-    NODE_TONE_H, new Set(['done', 'failed', 'stopped']),
+  // w2N-08: runHeaderModel decides 'calm' through the REAL terminal law —
+  // extract both module lines from plugin.js (the 4-word TERMINAL fallback
+  // plus stamped-first runIsTerminal) instead of injecting a hand-written
+  // set that silently rots when the law grows a word.
+  const terminalLaw = src.match(/^const TERMINAL = new Set\([^\n]*\)\nconst runIsTerminal = [^\n]+/m)
+  assert.ok(terminalLaw, 'plugin.js ships the terminal law (TERMINAL set + runIsTerminal)')
+  const runHeaderModel = new Function('NODE_TONE', 'parseTime', 'fmtDur',
+    `${terminalLaw[0]}\n${grab('runHeaderModel')}; return runHeaderModel`)(
+    NODE_TONE_H,
     v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null), ms => `${Math.round(ms / 1000)}s`)
   // agent-first (2026-10-03): the header names the launching agent; originLabel
   // rides the injected deps (grab the exported function verbatim).

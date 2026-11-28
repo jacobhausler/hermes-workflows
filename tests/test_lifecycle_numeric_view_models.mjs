@@ -31,8 +31,14 @@ const vm = src.match(/\/\/ BEGIN shared-view-model\n([\s\S]*?)\/\/ END shared-vi
 assert.ok(vm, 'plugin.js ships one marked shared-view-model block')
 const statusLine = src.match(/const statusLabel = [^\n]+/)
 assert.ok(statusLine, 'statusLabel law present')
+// w2N-08: the terminal verdict is the REAL module law — extract both lines
+// from plugin.js (TERMINAL absent-field fallback set + stamped-boolean-first
+// runIsTerminal) and ride them in the sandbox prelude, never a hand-written
+// set that silently rots when the law grows a word.
+const terminalLaw = src.match(/^const TERMINAL = new Set\([^\n]*\)\nconst runIsTerminal = [^\n]+/m)
+assert.ok(terminalLaw, 'plugin.js ships the terminal law (TERMINAL set + runIsTerminal)')
 const EDGE_TONE = { done: 'D', failed: 'F', running: 'R', held: 'H', skipped: 'S', pending: 'P' }
-const PRELUDE = `${statusLine[0]}\n${vm[1]}`
+const PRELUDE = `${statusLine[0]}\n${terminalLaw[0]}\n${vm[1]}`
 const nodesLine = src.match(/const nodesCount = [^\n]+/)[0]
 const evm = expr => new Function(`${PRELUDE}\n; return (${expr})`)()
 
@@ -147,8 +153,8 @@ const resolver = [
 ].join('\n')
 {
   const headerGrab = src.match(/const inlineHeader = \(data, elapsed\) => \{[\s\S]*?\n\}/)[0]
-  const inlineHeader = new Function('fmtDur', 'TERMINAL', `const EDGE_TONE = ${JSON.stringify(EDGE_TONE)}\n${PRELUDE}\n${nodesLine}\n${resolver}\n${headerGrab};\nreturn inlineHeader`)(
-    ms => `${Math.round(ms / 1000)}s`, new Set(['done', 'failed', 'stopped']))
+  const inlineHeader = new Function('fmtDur', `const EDGE_TONE = ${JSON.stringify(EDGE_TONE)}\n${PRELUDE}\n${nodesLine}\n${resolver}\n${headerGrab};\nreturn inlineHeader`)(
+    ms => `${Math.round(ms / 1000)}s`)
   const now = Date.now() / 1000
   const fresh = inlineHeader({ name: 'w', status: 'running', nodes_done: 1, nodes_total: 4,
     metrics: { last_activity: now - 1, live: 1 } }, 30000)
@@ -176,8 +182,8 @@ const resolver = [
 // -- 6. real pillModel + DirectiveBody: public words, stale, clock ------------------
 {
   const pillGrab = grab('pillModel')
-  const pillModel = new Function('TERMINAL', 'NODE_TONE', 'fmtDur', `const EDGE_TONE = ${JSON.stringify(EDGE_TONE)}\n${PRELUDE}\n${nodesLine}\n${grab('parseTime')}\n${resolver}\n${pillGrab};\nreturn pillModel`)(
-    new Set(['done', 'failed', 'stopped']), { pending: {} }, ms => `${Math.round(ms / 1000)}s`)
+  const pillModel = new Function('NODE_TONE', 'fmtDur', `const EDGE_TONE = ${JSON.stringify(EDGE_TONE)}\n${PRELUDE}\n${nodesLine}\n${grab('parseTime')}\n${resolver}\n${pillGrab};\nreturn pillModel`)(
+    { pending: {} }, ms => `${Math.round(ms / 1000)}s`)
   const line = pillModel({ id: 'w', status: 'done', nodes_done: 4, nodes_total: 4,
     started: '2026-01-01T00:00:00Z', updated: '2026-01-01T00:02:00Z' }).collapsedLine
   assert.ok(line.includes('Finished'), `successful done reads the table word: ${line}`)
