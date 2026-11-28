@@ -32,7 +32,10 @@ import { Fragment, jsx, jsxs } from 'react/jsx-runtime'
 const ID = 'hermes-workflows'
 const Q = ['hermes-workflows']
 const ID_OK = /^[\w.-]+$/
-const TERMINAL = new Set(['done', 'failed', 'stopped'])
+// Compatibility for servers without the stamp; behavior tests pin this to
+// wfcommon.RUN_TERMINAL. A stamped boolean wins, including false.
+const TERMINAL = new Set(['done', 'failed', 'stopped', 'partial'])
+const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL.has(r?.status)
 
 async function api(path, opts) {
   const res = await ctxRest(path, opts)
@@ -661,7 +664,7 @@ export function listQuery() {
     refetchInterval: q => {
       const d = q.state.data
       const c = d?.counts
-      if (!c) return (d?.runs || []).some(r => !TERMINAL.has(r.status)) ? 4000 : 30000
+      if (!c) return (d?.runs || []).some(r => !runIsTerminal(r)) ? 4000 : 30000
       return (c.running || c.held || c.pending) > 0 ? 4000 : 30000
     }
   }
@@ -672,7 +675,7 @@ function runQuery(id, enabled = true) {
     queryKey: [...Q, 'run', id],
     queryFn: () => api(`/runs/${id}`),
     enabled: enabled && !!id && ID_OK.test(String(id)),
-    refetchInterval: q => (q.state.data && !TERMINAL.has(q.state.data.status) ? 4000 : false)
+    refetchInterval: q => (q.state.data && !runIsTerminal(q.state.data) ? 4000 : false)
   }
 }
 
@@ -835,7 +838,8 @@ const inlineHeader = (data, elapsed) => {
 // data reads Disconnected · last known <status> and never infers liveness.
 export function pillModel(run, stale = false) {
   const start = parseTime(run?.started)
-  const end = TERMINAL.has(run?.status) ? parseTime(run?.updated) : Date.now()
+  // w2N-08: runIsTerminal — a terminal partial freezes the run clock too.
+  const end = runIsTerminal(run) ? parseTime(run?.updated) : Date.now()
   const bits = [displayTitle(run), runStatusLabel(run, stale), nodesCount(run)]
   const elapsed = start && end > start ? end - start : null
   // WF-06: the pill's elapsed is the RUN clock — the word rides the value so
@@ -902,7 +906,7 @@ function DirectiveBody({ id }) {
     })
   }
   const start = parseTime(data.started)
-  const end = TERMINAL.has(data.status) ? parseTime(data.updated) : Date.now()
+  const end = runIsTerminal(data) ? parseTime(data.updated) : Date.now()
   const nodes = data.graph?.nodes || []
   // RC ch4 (same-run identities): one selector law for the fan open/pick
   // guards — a fanOpen/fanItem from ANOTHER run can never drive this card.
@@ -1186,8 +1190,8 @@ export function sessionStripArea(composerAreas) {
  *  into at most 5 lines (most recently updated first). */
 export function splitRuns(runs) {
   const list = runs || []
-  const live = list.filter(r => !TERMINAL.has(r.status))
-  const terminal = list.filter(r => TERMINAL.has(r.status))
+  const live = list.filter(r => !runIsTerminal(r))
+  const terminal = list.filter(r => runIsTerminal(r))
   const held = live.filter(r => r.status === 'held')
   const rest = live.filter(r => r.status !== 'held')
     .sort((a, b) => parseTime(b.started) - parseTime(a.started))
@@ -1267,7 +1271,7 @@ const pillProgress = r =>
  *  splitRuns, which stays for the pane and the terminal fold). Pure, so node
  *  can test it without a DOM. */
 export function railModel(ownedRunsList) {
-  const live = (ownedRunsList || []).filter(r => !TERMINAL.has(r.status))
+  const live = (ownedRunsList || []).filter(r => !runIsTerminal(r))
   const held = live.filter(r => r.status === 'held')
   const rest = live.filter(r => r.status !== 'held')
     .sort((a, b) => parseTime(b.started) - parseTime(a.started))
@@ -1438,14 +1442,16 @@ const runStatusOf = r => (r && r.status) || 'pending'
 
 /** ---- #230 RUNNING-ONLY LEDGER -------------------------------------------------
  *  The tray's ledger is the live set ONLY: rows = runs whose status ∉
- *  TERMINAL={done,failed,stopped}. A terminal run LEAVES the tray outright —
+ *  TERMINAL={done,failed,stopped,partial} (w2N-08: the est-3acn capped close
+ *  is terminal — a capped run leaves like any other closed verdict). A
+ *  terminal run LEAVES the tray outright —
  *  no ack-away ledger, no 60 s recap (both superseded, deleted with their
  *  exports). Ordering is THE SAME comparator as splitRuns: held first, then
  *  the rest by started desc — asserted as trayRunModel order == splitRuns
  *  active order on one shared ledger (splitRuns caps `active` at 3; the tray
  *  lists every live run, uncapped, same comparator). Pure, node-testable. */
 export function trayRunModel(runs) {
-  const live = (runs || []).filter(r => r && !TERMINAL.has(runStatusOf(r)))
+  const live = (runs || []).filter(r => r && !runIsTerminal(r))
   const held = live.filter(r => runStatusOf(r) === 'held')
   const rest = live.filter(r => runStatusOf(r) !== 'held')
     .sort((a, b) => parseTime(b.started) - parseTime(a.started))
@@ -1664,7 +1670,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
   // (SessionStrip): trust the given live set (running-only still applies).
   const scoped = sid
     ? trayScoping(runs, sid)
-    : (runs || []).filter(r => r && !TERMINAL.has(runStatusOf(r)))
+    : (runs || []).filter(r => r && !runIsTerminal(r))
   const model = trayRunModel(scoped)
   // est-z717: the settings gate rides as a PROP from the mount owner (the
   // $trayGate atom value resolved by SessionStrip via useValue — F2 law,
@@ -1730,7 +1736,7 @@ export function SessionStrip() {
   // preserved: a blank ledger, an all-terminal ledger, or blank-owner
   // (cron) runs still derive nothing and the strip stays hidden.
   const degradedSid = runtimeSid || storedSid ? ''
-    : ((data?.runs || []).find(r => r && !TERMINAL.has(runStatusOf(r)) && r?.owner?.session_id)
+    : ((data?.runs || []).find(r => r && !runIsTerminal(r) && r?.owner?.session_id)
         ?.owner?.session_id || '')
   const owned = (owned0.length || !degradedSid)
     ? owned0
@@ -2156,6 +2162,12 @@ NODE_TONE.waiting = NODE_TONE.pending
 // WF-02 (QA 2026-10-27): cancelled is never a failure — the SAME neutral, calm
 // entry as skipped (stop != failure, the #7 law; a resume re-drives it).
 NODE_TONE.cancelled = NODE_TONE.skipped
+// w2N-08: the budget-capped close (est-3acn) is a CLOSED verdict — the SAME
+// calm, muted entry as stopped (a cap is neither a failure nor a pulse: the
+// run holds its outputs and waits for a deliberate re-run). Without this row
+// the tone table falls back to pending, i.e. a capped card breathes forever
+// while every liveness law says the run is closed (model-the-domain#r3).
+NODE_TONE.partial = NODE_TONE.stopped
 
 // @scope motion-tokens begin (bd_2026-11-13-s20-motion-style)
 // The registered motion vocabulary (ui2 DESIGN Round 10, "Registered motion
@@ -2253,9 +2265,9 @@ export function edgeFlowPolicy(upState, downState, dataFlow = false, canRun = tr
 export function runHeaderModel(run) {
   const status = (run && run.status) || 'pending'
   const t = NODE_TONE[status] || NODE_TONE.pending
-  const calm = TERMINAL.has(status)
+  const calm = runIsTerminal(run)
   const start = parseTime(run?.started)
-  const end = calm ? (parseTime(run?.updated) || Date.now()) : Date.now()
+  const end = calm ? parseTime(run?.updated) : Date.now()
   const elapsed = start && end > start ? end - start : 0
   const accent = t.color
   return {

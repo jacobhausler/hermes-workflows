@@ -9,7 +9,9 @@
  * launches whose owner.session_id matches the focused chat.
  *
  *   - RUNNING-ONLY LEDGER: rows = runs whose status ∉ TERMINAL =
- *     {done, failed, stopped}. A terminal run LEAVES the tray outright — the
+ *     {done, failed, stopped, partial} (w2N-08: the est-3acn capped close is a
+ *     CLOSED verdict — a capped run LEAVES like any other terminal run).
+ *     A terminal run LEAVES the tray outright — the
  *     #22 ack-away ledger (× per finished row, cap 10) and the 60 s recap
  *     (`last run done · n/n nodes`) are superseded and were deleted with
  *     their exports. Zero rows -> the tray row renders nothing
@@ -45,7 +47,16 @@
  */
 import { jsxs, jsx } from 'react/jsx-runtime'
 
-const TERMINAL = new Set(['done', 'failed', 'stopped'])
+const TERMINAL = new Set(['done', 'failed', 'stopped', 'partial'])
+// The one lifecycle predicate (MIRROR of desktop/plugin.js runIsTerminal):
+// the server-stamped `terminal` boolean wins; the set answers only rows from
+// a pre-stamp server. Vocabulary owner: wfcommon.RUN_TERMINAL (pinned by
+// tests/test_run_terminal_owner_w2n08.py + test_terminal_partial_w2n08.mjs).
+const runIsTerminal = r => {
+  const t = r && r.terminal
+  if (t === true || t === false) return t
+  return TERMINAL.has((r && r.status) || 'pending')
+}
 
 const parseTime = v => {
   if (!v) return NaN
@@ -128,7 +139,7 @@ export function trayScoping(runs, sid) {
  *  carry timeDesc verbatim, since splitRuns' subtraction at plugin.js:1099
  *  still has the pairwise-tie defect). Pure. */
 export function trayOrder(runs) {
-  const live = (runs || []).filter(r => r && !TERMINAL.has(runStatusOf(r)))
+  const live = (runs || []).filter(r => r && !runIsTerminal(r))
   const held = live.filter(r => runStatusOf(r) === 'held')
   const rest = live.filter(r => runStatusOf(r) !== 'held')
     .sort(timeDesc('started'))
@@ -169,7 +180,8 @@ export const FOLD_MIN_CLEAN = 6
  *   - live:      the SOLE-comparator live rows (trayOrder — held input order,
  *                then started desc; held IS the attention partition, visible
  *                outside the fold, never counted as finished);
- *   - outside:   terminal-but-not-clean rows (raw failed / raw stopped) —
+ *   - outside:   terminal-but-not-clean rows (raw failed / raw stopped / raw
+ *                partial, w2N-08) —
  *                explicit outside the fold, never renamed, never counted;
  *   - fold:      the clean-finished group — membership is the RAW status
  *                'done' only (the row chip reads 'Finished', every other raw
@@ -190,7 +202,7 @@ export function trayCleanFoldModel(runs, foldOpen = false) {
   const row = r => ({ id: r.id, status: runStatusOf(r), run: r })
   const clean = list.filter(r => runStatusOf(r) === 'done')
     .sort(timeDesc('updated'))
-  const outside = list.filter(r => TERMINAL.has(runStatusOf(r)) && runStatusOf(r) !== 'done')
+  const outside = list.filter(r => runIsTerminal(r) && runStatusOf(r) !== 'done')
   const folds = clean.length > FOLD_MIN_CLEAN
   const open = folds ? !!foldOpen : true
   return {
@@ -227,7 +239,7 @@ export function trayAggregateLabel(runs) {
  *  window_ms of the most recent `updated`, and nothing after that window.
  *  The tray never calls it; this pure model stays for pane-side parity. */
 export function trayRecap(runs, now, windowMs = 60000) {
-  const terminal = (runs || []).filter(r => r && TERMINAL.has(runStatusOf(r)))
+  const terminal = (runs || []).filter(r => r && runIsTerminal(r))
     .sort((a, b) => parseTime(b.updated) - parseTime(a.updated))
   if (!terminal.length) return null
   const latest = terminal[0]
@@ -243,7 +255,7 @@ export function trayRecap(runs, now, windowMs = 60000) {
  *  dismiss — terminal runs LEAVE): the finished rows NOT yet acked, capped
  *  at 10 most-recently-updated. Pure; the tray never calls it. */
 export function ackFinished(runs, acked = []) {
-  const finished = (runs || []).filter(r => r && TERMINAL.has(runStatusOf(r)) && !acked.includes(r.id))
+  const finished = (runs || []).filter(r => r && runIsTerminal(r) && !acked.includes(r.id))
     .sort((a, b) => parseTime(b.updated) - parseTime(a.updated))
   return finished.slice(0, 10).map(r => r.id)
 }
@@ -403,7 +415,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
   // given live set — same contract as plugin.js RunTray.
   const scoped = sid
     ? trayScoping(runs, sid)
-    : (runs || []).filter(r => r && !TERMINAL.has(runStatusOf(r)))
+    : (runs || []).filter(r => r && !runIsTerminal(r))
   const model = trayRunModel(scoped)
   // est-z717: settings gate rides as a prop (mirror parity with plugin.js);
   // default OFF — only literal true renders the tray.

@@ -6487,6 +6487,15 @@ def execution_clocks(n, view, waits, now_s, ledger=(), ledger_available=True):
 
 BUDGET_TOKEN_COUNTERS = ("tokens_in", "tokens_out", "cache_read", "reasoning")
 
+# Run-level partial is a capped, closed run; interrupted can still resume.
+# API rows derive their terminal stamp from this vocabulary.
+RUN_TERMINAL = frozenset({"done", "failed", "stopped", "partial"})
+
+def run_is_terminal(status):
+    """The one predicate: is this RUN status terminal (closed)?"""
+    return status in RUN_TERMINAL
+
+
 def budget_tokens(m):
     """est-3acn: the RunBudget counter — every provider-metered token column
     state.db exposes (in/out/cache_read/reasoning), summed. One definition for
@@ -8609,7 +8618,7 @@ def run_explain(out):
     stripped_note = ("stripped " + ", ".join(
         f"{nid} ({', '.join(str(p[0]) for p in pairs)})" for nid, pairs in stripped)
         if stripped else None)
-    if status in ("done", "failed", "stopped"):
+    if run_is_terminal(status):
         return stripped_note
     running, stalled, pending, parked, blocked_names = 0, [], 0, 0, []
     for nid, v in nodes.items():

@@ -2873,7 +2873,7 @@ _cl_spec = importlib.util.spec_from_file_location("_hermes_workflows_card_ledger
 _card_ledger = importlib.util.module_from_spec(_cl_spec)
 _cl_spec.loader.exec_module(_card_ledger)
 _card_ledger.bind(_common.runs_root)
-_card_enforcement.bind(_card_ledger, _card)
+_card_enforcement.bind(_card_ledger, _card, _common.run_is_terminal)
 
 
 def _lifecycle_notice(rid):
@@ -4098,6 +4098,7 @@ def act_status(args):
     # that run_state derived from — a fresh probe here can flip across a dying
     # runner's flock and make status vs runner_live disagree.
     out = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
+           "terminal": _common.run_is_terminal(st["status"]),
            "failed_nodes": st["failed_nodes"],   # sys-5lnm17: which nodes died, on every status/wait
            "runner_live": alive, "nodes": {k: {kk: v[kk] for kk in ("type", "status", "fanout",
                                                                      # #128: the artifact-mtime heartbeat rides
@@ -4326,7 +4327,7 @@ def act_status(args):
     # output IS the run verdict; terminal status/wait report it (derive-only: the
     # node entry built above). Graphs without the key never gain the field.
     _rid = (jload(r / "graph.json", {}) or {}).get("result")
-    if isinstance(_rid, str) and _rid in out["nodes"] and st["status"] in ("done", "partial", "failed", "stopped"):
+    if isinstance(_rid, str) and _rid in out["nodes"] and _common.run_is_terminal(st["status"]):
         # est-3acn: `partial` (RunBudget terminal) reports the declared result
         # too — the capped run's outputs are committed facts, and the owner
         # reading `result` is exactly who wants the harvest named.
@@ -4710,7 +4711,7 @@ def act_steer(args):
         return {"ok": False, "error": "gate nodes do not accept steering; use release for a held gate"}
     live_failure = (run_status == "failed" and st.get("runner_live")
                     and not (r / "stop.request").exists() and not _common.run_abort_flag(r))
-    if run_status in ("done", "partial", "failed", "stopped") and not live_failure:
+    if _common.run_is_terminal(run_status) and not live_failure:
         # est-3acn: `partial` joins the terminal refusals — a capped run has no
         # runner that will ever spawn that node either; the ledger + harvest are
         # the report, and amend/re-run is the correct verb.
@@ -5120,7 +5121,7 @@ def act_stop(args):
     if not (r / "graph.json").exists():
         return {"error": "unknown run_id"}
     st = run_state(r)
-    if st and st["status"] in ("done", "partial", "failed", "stopped"):
+    if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     _gi_note_close(r, None)   # PR-3: every open gate of a stopped run closes
@@ -5163,7 +5164,7 @@ def act_kill(args):
     if nid not in {n.get("id") for n in graph.get("nodes") or []}:
         return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
-    if st and st["status"] in ("done", "partial", "failed", "stopped"):
+    if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
@@ -5400,6 +5401,7 @@ def act_list(_args):
         if st and st["run_id"] not in seen:
             seen.add(st["run_id"])
             row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
+                   "terminal": _common.run_is_terminal(st["status"]),
                    "gate": (st["held_gate"] or {}).get("id"),
                    "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
                    "runner_live": st.get("runner_live", False)}  # A2 one-read law

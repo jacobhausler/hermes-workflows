@@ -170,7 +170,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         }
       ],
       "total": 1
@@ -290,6 +291,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 2
     },
     "verdict": {
@@ -343,6 +345,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 2
     }
   },
@@ -461,7 +464,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -470,7 +474,8 @@
           "nodes_skipped": 0,
           "nodes_total": 1,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -479,7 +484,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -488,7 +494,8 @@
           "nodes_skipped": 2,
           "nodes_total": 3,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         }
       ],
       "total": 4
@@ -563,6 +570,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 1
     },
     "verdict": {
@@ -601,6 +609,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 1
     }
   },
@@ -1075,7 +1084,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1084,7 +1094,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         }
       ],
       "total": 2
@@ -1372,6 +1383,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 2
     },
     "verdict": {
@@ -1533,6 +1545,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 2
     }
   },
@@ -1663,7 +1676,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1672,7 +1686,8 @@
           "nodes_skipped": 0,
           "nodes_total": 1,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1681,7 +1696,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1690,7 +1706,8 @@
           "nodes_skipped": 0,
           "nodes_total": 1,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1699,7 +1716,8 @@
           "nodes_skipped": 0,
           "nodes_total": 1,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1708,7 +1726,8 @@
           "nodes_skipped": 2,
           "nodes_total": 3,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         }
       ],
       "total": 6
@@ -1785,6 +1804,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 1
     },
     "verdict": {
@@ -1824,6 +1844,7 @@
       "runner_live": false,
       "skipped": 0,
       "status": "done",
+      "terminal": true,
       "total": 1
     }
   },
@@ -1950,7 +1971,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1959,7 +1981,8 @@
           "nodes_skipped": 0,
           "nodes_total": 1,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1968,7 +1991,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1977,7 +2001,8 @@
           "nodes_skipped": 0,
           "nodes_total": 1,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -1986,7 +2011,8 @@
           "nodes_skipped": 2,
           "nodes_total": 3,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         }
       ],
       "total": 5
@@ -2081,6 +2107,7 @@
         "tier_via_node": "a",
         "turn_tier": "untyped"
       },
+      "terminal": true,
       "total": 1,
       "turn_report": "untyped"
     },
@@ -2139,6 +2166,7 @@
         "tier_via_node": "a",
         "turn_tier": "untyped"
       },
+      "terminal": true,
       "total": 1,
       "turn_report": "untyped"
     }
@@ -2306,7 +2334,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -2315,7 +2344,8 @@
           "nodes_skipped": 0,
           "nodes_total": 2,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         },
         {
           "gate": null,
@@ -2324,7 +2354,8 @@
           "nodes_skipped": 2,
           "nodes_total": 3,
           "runner_live": false,
-          "status": "done"
+          "status": "done",
+          "terminal": true
         }
       ],
       "total": 3
@@ -2409,6 +2440,7 @@
       "runner_live": false,
       "skipped": 2,
       "status": "done",
+      "terminal": true,
       "total": 3
     },
     "verdict": {
@@ -2457,6 +2489,7 @@
       "runner_live": false,
       "skipped": 2,
       "status": "done",
+      "terminal": true,
       "total": 3
     }
   }

@@ -23,7 +23,6 @@ from pathlib import Path
 INDEX_NAME = "orphan-held.jsonl"
 TAIL_LINES = 64
 _COMMON = None
-_TERMINAL_STATUS = {"done", "failed", "stopped"}
 _RELEASE_EVENTS = {"gate.released", "gate.auto_released", "gate.skipped"}
 
 

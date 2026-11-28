@@ -84,6 +84,7 @@ _INLINE_CODE = re.compile(r"`[^`\n]*`")
 
 _LEDGER: Any = None   # the door's bound card_ledger module (bind())
 _CARD: Optional[Callable[[str], str]] = None   # the door's _card helper (bind()) — one card grammar, no fork
+_run_is_terminal: Callable[[Any], bool] = lambda _: False
 # In-memory proposal table (#168 P1): (session_id, run_id) ->
 # {"turn_id": str, "ref": weakref to the proposed text}.
 # Nothing leaves the ledger until a proposal is CONFIRMED selected; a
@@ -100,10 +101,10 @@ _PROPOSED = {}
 _witness: Optional[Callable[..., bool]] = None   # durable-row probe (test seam)
 
 
-def bind(ledger, card_fn):
-    """Wire the door's card ledger and card grammar into this module."""
-    global _LEDGER, _CARD
-    _LEDGER, _CARD = ledger, card_fn
+def bind(ledger, card_fn, run_is_terminal):
+    """Wire the door's ledger, card grammar and terminal-status owner."""
+    global _LEDGER, _CARD, _run_is_terminal
+    _LEDGER, _CARD, _run_is_terminal = ledger, card_fn, run_is_terminal
 
 
 def _strip_code(text):
@@ -161,9 +162,6 @@ def _owed(session_id):
     return out
 
 
-_TERMINAL = ("done", "failed", "stopped")
-
-
 def _as_dict(v):
     if isinstance(v, dict):
         return v
@@ -195,7 +193,10 @@ def _post_tool_call(tool_name="", args=None, result=None, session_id="", **_):
         a = _as_dict(args) or {}
         action = a.get("action")
         status = res.get("status")
-        if action == "stop" or status in _TERMINAL:
+        terminal = res.get("terminal")
+        if not isinstance(terminal, bool):
+            terminal = _run_is_terminal(status)
+        if action == "stop" or terminal:
             _LEDGER.drop(sid, rid)
         elif status == "held" or res.get("held_gate"):
             _LEDGER.set_state(sid, rid, "held")
