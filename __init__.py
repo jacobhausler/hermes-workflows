@@ -1817,10 +1817,11 @@ def library_root():
     return runs_root() / "library"
 
 def _library_roots():
-    """Resolved library root first; legacy launch-root library second (F1 #14).
-    Graphs saved before the profile-home fix live under the launch root on a
-    profile-scoped host and stay readable/replayable; new saves go to the
-    resolved root only."""
+    """Resolved library root first; the launch-root library second (F1 #14).
+    On a shared host the launch root IS the estate's shared shelf — every
+    default-seat save lands there and pre-profile-fix saves live there; both
+    stay readable/replayable from a scoped seat. Saves from a profile-scoped
+    seat go to its resolved root."""
     roots = [library_root()]
     legacy = _common.launch_runs_root() / "library"
     if legacy != roots[0]:
@@ -5394,7 +5395,8 @@ def act_list(_args):
     roots = [runs_root()]
     legacy = _common.launch_runs_root()
     if legacy != roots[0]:
-        roots.append(legacy)   # pre-fix runs under the launch root stay listed
+        roots.append(legacy)   # launch-root runs stay listed: the shared shelf's
+                               # default-seat runs and the pre-profile-fix ids
     runs, seen = [], set()
     dispatched_by_set = 0
     # est-2ek.1.762 census hygiene: enumerate through wfcommon.iter_run_dirs —

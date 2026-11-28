@@ -576,9 +576,15 @@ def settings_profile():
 def launch_runs_root():
     """Runs root of the RAW process environment (never the context-resolved home).
 
-    ONLY for legacy-location lookup: runs created before the profile-home fix live
-    under the launch root on a profile-scoped host and stay resolvable by run_id.
-    New runs never land here. `WF_RUNS_ROOT` still wins (shared team root).
+    NOT dead-compat — on a shared host this IS the primary estate root: the
+    default seat's runs land here (its resolved home is the launch home), and
+    the shared library shelf, the lane registry and every pre-profile-fix run
+    live here. A named-profile seat resolves its own root and reaches this one
+    through the dual-read paths — library (F1 #14), lane dedupe, `list`,
+    `find_run`, the dashboard census, the watchdog sweeps — all of which scan
+    `runs_root()` first and this root second. Deleting it as "legacy" would
+    strand the whole shared shelf for every profile-scoped seat (pinned by
+    tests/test_launch_root_primary_w2n13.py). `WF_RUNS_ROOT` still wins (shared team root).
     """
     override = os.environ.get("WF_RUNS_ROOT", "")
     if override:
@@ -648,8 +654,10 @@ def stopped_process_notification(*, session_title):
 
 
 def find_run(rid):
-    """Locate a run dir by id: resolved runs_root() first; legacy launch root only
-    for an EXISTING run (pre-fix ids stay resumable, new ids never land there).
+    """Locate a run dir by id: resolved runs_root() first; the launch root
+    second (on a shared host it carries the default seat's CURRENT runs and the
+    pre-fix ids — both stay resumable; a scoped seat's new ids land in its own
+    resolved root).
     Selection mirrors the listing: among the same-id dirs across the roots, the
     first that YIELDS A VIEW wins (resolved first, so an intact resolved dir is
     untouched — the legacy probe is that same rule in the legacy-only shape).
