@@ -138,11 +138,11 @@ except wf.SeatCapError as e:
 check("P2: _seat_pool_seed raises SeatCapError for a sub-floor operator cap (no honest-degradation inline resolve)",
       seed_err is not None and "WORKFLOW_MAX_SEATS" in str(seed_err), f"{seed_err!r}")
 os.environ["WORKFLOW_MAX_SEATS"] = "6"
-check("P2: a valid operator cap seeds through the same validator (env 6 -> 6)",
-      wf._seat_pool_seed() == 6)
+check("P2: a valid operator cap seeds through the same validator (env 6 -> (6, 'env') — w2N-14 provenance)",
+      wf._seat_pool_seed() == (6, "env"))
 os.environ["WORKFLOW_MAX_SEATS"] = "0"
 check("P2: the explicit 0 sentinel stays a local disable (seed 0 records nothing)",
-      wf._seat_pool_seed() == 0)
+      wf._seat_pool_seed() == (0, "env"))
 os.environ.pop("WORKFLOW_MAX_SEATS", None)
 
 def make_meta(tag, **extra):

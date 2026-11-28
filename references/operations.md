@@ -417,10 +417,21 @@ value, never its own environment. Env/.env files (read fresh, est-gxjh6) seed
 the first acquirer only. A run.json `max_seats` acts as a per-run CEILING under
 the pool cap: the run may hold fewer seats than the pool allows, never more.
 `WORKFLOW_MAX_SEATS=0` stays a LOCAL disable of the semaphore and never touches
-pool state. Operators change a live pool's cap by removing `<seats>/.cap` while
-the pool is idle (the next first acquirer re-seeds it). A corrupt `.cap` is
-re-seeded, never trusted, never fatal; an unwritable pool degrades to each
-caller arbitrating its own seed.
+pool state. Every mint records its provenance beside the cap: `<seats>/.cap.src`
+holds `<knob> <pid> <iso-ts>` (knob ∈ `env`/`.env`/`config`/`default` — the knob
+that named the seed, the writer's pid, the instant) and the opt-in `seats`
+status block surfaces it as `cap_source` (w2N-14). Operators change a live
+pool's cap by removing `<seats>/.cap` AND `<seats>/.cap.src` while the pool is
+idle (the next first acquirer re-seeds both). Read `cap_source` first: a
+recorded VALID-but-wrong seed re-mints identically while its knob still lives,
+and an `env` source names the serving process's own exported value — until that
+process is restarted (or the knob moves to `.env`/config) the delete re-seeds
+the same poison (owner incident 2026-11-27: a serve-proc env of 16 beat the
+fresh `.env` 48, and the documented delete repair re-minted it). A corrupt
+`.cap` is re-seeded, never trusted, never fatal; an unwritable pool degrades to
+each caller arbitrating its own seed — loudly: a seed that cannot be recorded
+prints one `WORKFLOW_SEAT_POOL_WARN` line rather than silently forking the
+in-process truth from the pool's.
 
 A seat wait is a FIFO queue, not a flock lottery. A waiter that finds the
 pool full writes a queue marker under `<seats>/queue/`; admission requires

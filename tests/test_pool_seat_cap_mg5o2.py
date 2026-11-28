@@ -67,8 +67,9 @@ if gate:
     while not g.exists(): time.sleep(0.01)
 
 def acquire():
+    seed, src = wf._seat_pool_seed()   # w2N-14: the seed rides with its provenance
     return wf._seat_acquire(seats, name, wf._max_seats({}), bounded,
-                            pool_seed=wf._seat_pool_seed(),
+                            pool_seed=seed, pool_src=src,
                             pool_ceiling=wf._seat_pool_ceiling({}))
 
 if mode == "holdN":

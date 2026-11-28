@@ -6105,7 +6105,7 @@ def _max_seats(meta):
                           and not isinstance(meta.get("max_seats"), bool) else None,
                           dotenv_reader=_seat_cap_from_env_files)
 
-def _seat_pool_cap(seats, seed=None, ceiling=None):
+def _seat_pool_cap(seats, seed=None, ceiling=None, source=None):
     """est-mg5o2: the POOL-RECORDED global seat cap — one truth per seats dir.
 
     The per-process resolution (_max_seats: run.json / env / .env / config /
@@ -6123,17 +6123,29 @@ def _seat_pool_cap(seats, seed=None, ceiling=None):
     are serialized by the <seats>/.lock flock _seat_acquire holds when it
     calls this, and the file is replaced atomically. A corrupt/unparsable
     file is re-seeded, never trusted, never fatal; an unwritable pool falls
-    back to arbitrating the caller's own seed (honest degradation). A recorded
+    back to arbitrating the caller's own seed (honest degradation) — LOUDLY
+    (w2N-14): a seed that cannot be recorded prints one WORKFLOW_SEAT_POOL_WARN
+    line, because a silent local record forks the in-process truth from the
+    pool's and the next writer can mint a different estate-wide cap.
+    A recorded
     value OUTSIDE [SEAT_CAP_FLOOR, SEAT_CAP_CEILING] is treated exactly as
     corrupt — one loud stderr line naming the value and the band, then the
     same re-seed — so the read path enforces the same band the admission door
     validates, instead of a corrupt or hand-edited file silently raising the
     estate-wide cap far past what the platform was sized for.
+    Every mint ALSO records its provenance in <seats>/.cap.src
+    ("<source> <pid> <iso-ts>", source = the knob that named the seed:
+    env/.env/config/default/unknown — w2N-14): a valid-but-wrong cap that
+    survives first-writer-wins is at least auditable, and seats_view surfaces
+    it as cap_source. A mint whose provenance write alone fails warns too —
+    unattributed, never guessed.
     ceiling (run.json meta max_seats — a per-RUN declaration, not env) acts as
     a CEILING under the pool cap: the run may hold fewer seats than the pool
     allows, never more. WORKFLOW_MAX_SEATS=0 disables the semaphore LOCALLY
     and never touches pool state (_seat_acquire returns before this runs).
-    Operators change a live pool's cap by removing <seats>/.cap while idle."""
+    Operators change a live pool's cap by removing <seats>/.cap (and its
+    .cap.src — read it first: an `env` source re-mints until the seeding
+    serving process is restarted, owner incident 2026-11-27) while idle."""
     f = Path(seats) / ".cap"
     cap_v = None
     try:
@@ -6152,8 +6164,23 @@ def _seat_pool_cap(seats, seed=None, ceiling=None):
             tmp.write_text(str(seed), encoding="utf-8")
             os.replace(str(tmp), str(f))   # atomic: readers never see a partial cap
             cap_v = seed
-        except OSError:
-            cap_v = seed                   # unrecordable pool: arbitrate locally
+            try:  # w2N-14: provenance rides WITH the mint — knob, writer pid, instant
+                src = f.with_name(".cap.src")
+                tmp2 = src.with_name(f".cap.src.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+                tmp2.write_text(
+                    f"{source or 'unknown'} {os.getpid()} "
+                    f"{datetime.now(timezone.utc).isoformat(timespec='seconds')}\n",
+                    encoding="utf-8")
+                os.replace(str(tmp2), str(src))
+            except OSError as e2:
+                print(f"WORKFLOW_SEAT_POOL_WARN .cap recorded but its provenance "
+                      f"(.cap.src) was not: {e2}; the mint is unattributed until "
+                      f"the next re-seed", file=sys.stderr, flush=True)
+        except OSError as e:
+            print(f"WORKFLOW_SEAT_POOL_WARN .cap could not be recorded (seed={seed}): "
+                  f"{e}; this admission arbitrates its own seed — the pool records "
+                  f"no truth until a writer lands", file=sys.stderr, flush=True)
+            cap_v = seed                   # unrecordable pool: arbitrate locally, loudly
     if (cap_v is not None and isinstance(ceiling, int) and not isinstance(ceiling, bool)
             and 0 < ceiling < cap_v):
         return ceiling                     # per-run ceiling rides UNDER the pool truth
@@ -6172,8 +6199,15 @@ def _seat_pool_seed():
     SeatCapError here (floor/ceiling, never a silent SEATS_DEFAULT): a typo'd cap
     is never recorded as the pool's global truth — the spawn path fails the node
     closed as error_class=seat_cap before any ticket is written. 0 (the explicit
-    semaphore-off sentinel) stays a LOCAL disable and never records a pool cap."""
-    return seat_max_seats(None, dotenv_reader=_seat_cap_from_env_files)
+    semaphore-off sentinel) stays a LOCAL disable and never records a pool cap.
+
+    w2N-14: returns (cap, source) — source names the knob that decided ('env' |
+    '.env' | 'config' | 'default'), the provenance _seat_pool_cap records beside
+    a minted .cap in <seats>/.cap.src. Whichever admission hits the door first
+    mints the estate-wide truth, so the mint must say which knob spoke (owner
+    incident 2026-11-27: a serve-proc env of 16 beat the fresh .env 48)."""
+    return seat_max_seats(None, dotenv_reader=_seat_cap_from_env_files,
+                          with_source=True)
 
 def _seat_pool_ceiling(meta):
     """run.json meta max_seats as a pool CEILING: positive int or None."""
@@ -6420,7 +6454,8 @@ def _seat_queue_prune(seats, cands):
             pass
 
 def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
-                  admit_lock=None, pool_seed=None, pool_ceiling=None):
+                  admit_lock=None, pool_seed=None, pool_ceiling=None,
+                  pool_src=None):
     """Wait until a seat is free (<= bounded_s), returning the ticket Path; None
     on bounded-wait expiry / abort(); _SEAT_UNSUPPORTED when full and our
     ancestry is unknowable. cap <= 0 disables the semaphore.
@@ -6432,6 +6467,8 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
     the .lock flock, so first-writer-wins and count-then-admit are one
     cross-process atomic step — a nested child runner whose inherited env
     carries a stale/missing cap joins the pool's arithmetic, not its own.
+    w2N-14: pool_src names the knob that minted pool_seed ('env' | '.env' |
+    'config' | 'default'); a minting seed records it in <seats>/.cap.src.
     est-g255 P255-2: the wait is bounded and cancellable THROUGH lock
     contention — the registry lock is taken by a non-blocking poll that checks
     deadline/abort between tries, and both are rechecked after the lock is
@@ -6522,7 +6559,8 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
                         # never capacity; a corrupt .cap re-seeds, never fatal.
                         if pool_seed is not None:
                             _pc = _seat_pool_cap(seats, seed=pool_seed,
-                                                 ceiling=pool_ceiling)
+                                                 ceiling=pool_ceiling,
+                                                 source=pool_src)
                             if _pc is not None:
                                 cap = _pc
                         live = _seat_live_tickets(seats, anc)
@@ -9426,8 +9464,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # est-mg5o2 x est-2ek.1.856: the pool SEED rides the same validator. It is
         # resolved HERE (before any ticket/marker) so an invalid operator knob can
         # never be recorded as the pool's global cap; cap<=0 is the local disable
-        # and carries no seed (nothing is ever recorded for it).
-        _pool_seed = _seat_pool_seed() if _seat_cap > 0 else None
+        # and carries no seed (nothing is ever recorded for it). w2N-14: the
+        # resolution carries its provenance (knob that spoke) so a minted .cap
+        # records who seeded the estate-wide truth in <seats>/.cap.src.
+        _pool_seed, _pool_src = (_seat_pool_seed() if _seat_cap > 0
+                                 else (None, None))
     except SeatCapError as e:
         # est-2ek.1.856 (B3) runner half: the door refuses this launch before any
         # write/spawn; a runner that launched while the knob was valid and finds
@@ -9451,7 +9492,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                             # inside the callback: it must never raise SeatCapError).
                             cap=_seat_pool_cap(_seats_dir()) or _seat_cap),
         abort=_cancelled, admit_lock=seat_admit_lock,
-        pool_seed=_pool_seed, pool_ceiling=_seat_pool_ceiling(meta))
+        pool_seed=_pool_seed, pool_ceiling=_seat_pool_ceiling(meta),
+        pool_src=_pool_src)
     if seat is _SEAT_UNSUPPORTED:
         return {"status": "failed",
                 "error": "seat_unsupported: the global agent-seat semaphore is full and this "

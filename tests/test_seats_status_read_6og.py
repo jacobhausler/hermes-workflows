@@ -67,7 +67,12 @@ check("A the read is read-only (nothing pruned)", len(list(S.glob("*.json"))) ==
       and len(list((S / wfcommon.SEAT_QUEUE_DIR).glob("*.json"))) == 3)
 v2 = wfcommon.seats_view(tmp / "nowhere")
 check("A an absent pool reads empty, cap unknown", v2 == {"dir": str(tmp / "nowhere"), "cap": None,
-      "live": 0, "holders": [], "queued": []})
+      "cap_source": None, "live": 0, "holders": [], "queued": []})
+(S / ".cap.src").write_text("env 4242 2026-11-27T00:00:00+00:00\n")
+v_src = wfcommon.seats_view(S, now_s=now)
+check("A cap_source surfaces the recorded mint provenance (w2N-14)",
+      v_src["cap_source"] == {"source": "env", "pid": 4242, "ts": "2026-11-27T00:00:00+00:00"},
+      f"cap_source={v_src.get('cap_source')}")
 (S / ".cap").write_text("0")
 check("A a disabled semaphore reports no numeric cap", wfcommon.seats_view(S)["cap"] is None)
 
@@ -110,6 +115,11 @@ while time.time() < deadline:
         break
     time.sleep(0.5)
 check("B the pool records the cap the first admission seeded", view.get("cap") == 4, f"view={view}")
+check("B the mint recorded its provenance — env knob, integer pid (w2N-14)",
+      isinstance(view.get("cap_source"), dict)
+      and view["cap_source"].get("source") == "env"
+      and isinstance(view["cap_source"].get("pid"), int),
+      f"cap_source={view.get('cap_source')}")
 check("B exactly the four admitted holders are live", view.get("live") == 4, f"live={view.get('live')}")
 check("B free is cap minus live", view.get("free") == 0)
 holder_pids = set()

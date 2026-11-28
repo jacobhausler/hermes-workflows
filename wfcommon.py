@@ -8023,7 +8023,7 @@ def _seat_cap_valid(v, label):
     return n
 
 
-def seat_max_seats(meta_cap=None, dotenv_reader=None):
+def seat_max_seats(meta_cap=None, dotenv_reader=None, with_source=False):
     """The global agent-seat cap, resolved at every use (config is re-read, never baked).
 
     Precedence (est-2ek.1.856): explicit per-run run.json meta max_seats (the door's
@@ -8036,12 +8036,20 @@ def seat_max_seats(meta_cap=None, dotenv_reader=None):
     Config is read core-first (load_config_readonly — the seat's profile-aware
     config, including the `workflows` section core defaults away), then a lite
     top-level scan of <home>/config.yaml for bare hosts without hermes_cli
-    (same shape as seat_forbidden_models)."""
+    (same shape as seat_forbidden_models).
+
+    w2N-14: with_source=True returns (cap, source) instead of cap, where source
+    names the knob that decided — 'meta' | 'env' | '.env' | 'config' | 'default'.
+    The seat pool records it beside a minted .cap (<seats>/.cap.src) so the
+    estate-wide truth is auditable after the fact: which admission minted it,
+    from which knob, is exactly what a valid-but-wrong cap could not say."""
+    def _ret(n, source):
+        return (n, source) if with_source else n
     if isinstance(meta_cap, int) and not isinstance(meta_cap, bool):
-        return meta_cap
+        return _ret(meta_cap, "meta")
     env = (os.environ.get("WORKFLOW_MAX_SEATS") or "").strip()
     if env:
-        return _seat_cap_valid(env, "WORKFLOW_MAX_SEATS")
+        return _ret(_seat_cap_valid(env, "WORKFLOW_MAX_SEATS"), "env")
     # est-gxjh6 (union with est-2ek.1.856): a long-lived runner inherits its
     # launcher's environment, so the .env files are re-read FRESH at every cap
     # decision via this hook (profile .env then root .env). The reader itself
@@ -8051,7 +8059,7 @@ def seat_max_seats(meta_cap=None, dotenv_reader=None):
     if dotenv_reader is not None:
         d = dotenv_reader()
         if d is not None:
-            return _seat_cap_valid(d, "WORKFLOW_MAX_SEATS (.env)")
+            return _ret(_seat_cap_valid(d, "WORKFLOW_MAX_SEATS (.env)"), ".env")
     raw = None
     try:
         from hermes_cli.config import load_config_readonly
@@ -8088,8 +8096,8 @@ def seat_max_seats(meta_cap=None, dotenv_reader=None):
                     raw = scalar.strip().strip("'\"")
                     break
     if raw is None:
-        return SEATS_DEFAULT
-    return _seat_cap_valid(raw, "config workflows.max_seats")
+        return _ret(SEATS_DEFAULT, "default")
+    return _ret(_seat_cap_valid(raw, "config workflows.max_seats"), "config")
 
 
 def seat_forbidden_models():
@@ -8951,6 +8959,12 @@ def seats_view(seats_dir, now_s=None):
       cap      the pool-recorded cap (<seats>/.cap, first-writer-wins); None
                while the pool has recorded no truth (0/negative means the
                semaphore is disabled upstream — also reported as None);
+      cap_source the mint provenance of that cap as recorded beside it
+               (<seats>/.cap.src: "<knob> <pid> <iso-ts>"), surfaced as
+               {"source": knob, "pid": int|None, "ts": str|None}; None when the
+               pool carries no provenance (seeded before w2N-14, or the
+               provenance write itself failed) — absent provenance is unknown,
+               never a fabricated default;
       live     held tickets whose holder (runner OR bound child) the occupant
                probe still verifies, PLUS unparseable tickets (uncertain
                capacity is counted, never undercounted);
@@ -8964,13 +8978,25 @@ def seats_view(seats_dir, now_s=None):
     along and a cross-root read is visible, not silent."""
     seats = Path(seats_dir)
     now_s = time.time() if now_s is None else now_s
-    view = {"dir": str(seats), "cap": None, "live": 0, "holders": [], "queued": []}
+    view = {"dir": str(seats), "cap": None, "cap_source": None,
+            "live": 0, "holders": [], "queued": []}
     try:
         raw = (seats / ".cap").read_text(encoding="utf-8").strip()
         n = int(raw)
         view["cap"] = n if n > 0 else None
     except (OSError, ValueError):
         pass
+    try:
+        parts = (seats / ".cap.src").read_text(encoding="utf-8").split()
+        if parts:
+            try:
+                pid = int(parts[1])
+            except (IndexError, ValueError):
+                pid = None
+            view["cap_source"] = {"source": parts[0], "pid": pid,
+                                  "ts": parts[2] if len(parts) > 2 else None}
+    except (OSError, IndexError):
+        pass                                           # unattributed: unknown, not absent-wrong
     try:
         tickets = sorted(seats.glob("*.json"))
     except OSError:
