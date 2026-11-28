@@ -70,6 +70,9 @@ SOURCE_ONLY_TESTS = {
     # the dead dependency from the ACTUAL archive, so a symmetric removal of
     # this row (here AND pack.py) turns RED instead of re-shipping the ENOENT.
     "tests/test_motion_record_binding.mjs",
+    "tests/test_session_tray.mjs",
+    "tests/test_ship20_tray_order.mjs",
+    "tests/test_refusal_render_zmpx8.mjs",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.
 SCRIPT_REF = re.compile(r'(?:ROOT|BUILD)\s*/\s*"scripts"\s*/\s*"([^"]+)"|ROOT\s*/\s*"scripts/([^"]+)"')
@@ -77,16 +80,11 @@ SCRIPT_REF = re.compile(r'(?:ROOT|BUILD)\s*/\s*"scripts"\s*/\s*"([^"]+)"|ROOT\s*
 # import a relative module that is not a ZIP member.
 MJS_REL_IMPORT = re.compile(r"""^\s*import\s+(?:[^'"]*from\s+)?['"](\.[^'"]+)['"]""", re.M)
 # bd_2026-11-13-jgjv (p2recover R17): the static-import regex is blind to a
-# path.join'd readFileSync / await import(pathToFileURL(...)) of a source-only
-# file — exactly how the shipped record-binding spec died ENOENT on
-# tests/proof-harness/capture.mjs. Pin the established source-only subtree:
-# every string-literal `join(here, ...)` chain (any receiver) in a shipped
-# .mjs test resolves against the test's own directory; a resolution landing
-# under tests/proof-harness/ that is not a ZIP member is a dead read.
-# Joins containing a variable segment do not match (conservative, like
-# SCRIPT_REF); other trees' dynamic deps (desktop/src mirrors, python-spawned
-# fixtures) stay outside this pin.
+# path.join'd readFileSync, dynamic imports and spawned fixtures. Inspect
+# literal paths from the test directory into the source fixture trees; do
+# not treat paths with computed segments as known dependencies.
 MJS_HERE_JOIN = re.compile(r"""join\(\s*here\s*((?:,\s*'[^']*'\s*)*)\)""")
+MJS_FIXTURE_ROOTS = ("tests/proof-harness/", "desktop/src/", "tests/fixtures/")
 
 
 def main():
@@ -132,12 +130,11 @@ def main():
         print("PASS no shipped .mjs test imports an unshipped module")
         # bd_2026-11-13-jgjv (p2recover R17): the dynamic half of the same law.
         # Resolve every string-literal `join(here, ...)` chain in a shipped
-        # .mjs test against its own directory; a resolution under the
-        # source-only tests/proof-harness/ tree that is not a ZIP member is a
-        # dead read (the record-binding ENOENT shape). A symmetric removal of
+        # .mjs test against its own directory; a fixture path that is not a
+        # ZIP member is a dead dependency. A symmetric removal of
         # the SOURCE_ONLY row — from this ledger AND pack.py together, which
         # the equality pin cannot see — turns this sweep RED.
-        broken_harness = []
+        broken_fixtures = []
         for path in sorted(m for m in members if m.startswith("tests/") and m.endswith(".mjs")):
             text = (ROOT / path).read_text(encoding="utf-8")
             for m in MJS_HERE_JOIN.finditer(text):
@@ -147,11 +144,11 @@ def main():
                         continue
                     base = base.parent if seg == ".." else base / seg
                 dep = str(base)
-                if dep.startswith("tests/proof-harness/") and dep not in members:
-                    broken_harness.append(f"{path} -> {dep}")
-        assert not broken_harness, \
-            "shipped .mjs tests read source-only proof-harness paths:\n  " + "\n  ".join(broken_harness)
-        print("PASS no shipped .mjs test reads an unshipped tests/proof-harness/ path")
+                if dep.startswith(MJS_FIXTURE_ROOTS) and dep not in members:
+                    broken_fixtures.append(f"{path} -> {dep}")
+        assert not broken_fixtures, \
+            "shipped .mjs tests need unshipped fixtures:\n  " + "\n  ".join(broken_fixtures)
+        print("PASS no shipped .mjs test needs an unshipped fixture")
         reasons = getattr(pack, "SOURCE_ONLY_TESTS", {})
         assert set(reasons) == SOURCE_ONLY_TESTS, "each exclusion needs an explicit include decision"
         assert all(isinstance(reason, str) and reason.strip() for reason in reasons.values())

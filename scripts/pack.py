@@ -378,6 +378,9 @@ SOURCE_ONLY_TESTS = {
     # driver-reading siblings above; mirrored in
     # tests/test_package_source_only_756.py, the equality pin.
     "tests/test_motion_record_binding.mjs": "reads + imports source-only tests/proof-harness/capture.mjs via path.join (R17 unpacked-root ENOENT)",
+    "tests/test_session_tray.mjs": "compares the runtime with the source-only desktop/src/components/runtray.mjs mirror",
+    "tests/test_ship20_tray_order.mjs": "compares ordering with the source-only desktop/src/components/runtray.mjs mirror",
+    "tests/test_refusal_render_zmpx8.mjs": "executes the source-only tests/fixtures/refusal_capture.py read-model fixture",
 }
 
 # Source-only SCRIPTS: repository/estate CI tooling that never travels in the
