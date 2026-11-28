@@ -156,7 +156,12 @@ check("A3 the child executed exactly once across the crash",
 # death lands at the exec as ENOENT, exactly as the field shape demands.
 (HOME / "emptybin").mkdir()
 run_b = seed_run("w95h7-nobin", HOME / "no-such-hermes-bin")
-p3 = spawn_wf("w95h7-nobin", {"PATH": str(HOME / "emptybin")})
+p3 = spawn_wf("w95h7-nobin", {"PATH": str(HOME / "emptybin"),
+                              # w2N-15: boot re-resolves now ride the ONE launcher
+                              # law (install-location candidates are host facts);
+                              # this leg pins the bare-name fallback so the
+                              # missing-binary death is typed on every host.
+                              "HERMES_WF_HERMES_BIN": "hermes"})
 check("B the missing-binary death commits a settled typed record",
       wait_for(lambda: (jload(run_b / "nodes" / "seed.json") or {}).get("status") == "failed")
       and (jload(run_b / "nodes" / "seed.json") or {}).get("error_class") == "spawn"

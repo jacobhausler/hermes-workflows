@@ -162,7 +162,13 @@ r = mk("q1-spawn", [{"id": "a", "type": "agent", "goal": "sp"}])
                                         "retry_backoff": [0.05, 0.05]}))
 # Boot may recover an absent pin through PATH. This leg tests the no-launcher
 # spawn error, not recovery, and must never fall through to a real seat CLI.
-out = wf("q1-spawn", {"PATH": ""})
+out = wf("q1-spawn", {"PATH": "",
+                      # w2N-15: the boot re-resolve rides the ONE launcher law,
+                      # whose install-location candidates are host facts. The
+                      # no-launcher leg pins the law's final fallback (bare
+                      # name, unfindable on the empty PATH) so the leg dies the
+                      # same typed death on every host.
+                      "HERMES_WF_HERMES_BIN": "hermes"})
 rec = rec_of(r, "a")
 check("class spawn: Popen OSError", out.startswith("WORKFLOW_FAILED") and rec["error_class"] == "spawn"
       and rec.get("attempts_log") is None, json.dumps(rec)[:160])

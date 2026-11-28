@@ -420,27 +420,15 @@ def _owner_settings_error():
 def _hermes_bin():
     """Operator-controlled launcher; tool arguments never choose a child executable.
 
-    get_config is already plugin-scoped — it resolves
-    plugins.entries.<id>.settings.<key> with a legacy ``config`` fallback — so one
-    relative read covers every legal place the launcher lives. Asking for a
-    reserved root (``plugins``, ``model``, ``security``, ``settings``) raises
-    ValueError out of core (plugins_state._plugin_relative_segments), which used to
-    kill every workflow launch at the door; reads stay guarded regardless.
+    w2N-15: the law itself lives in wfcommon.hermes_bin — ONE law for this door,
+    the runner's boot re-resolve, and every door respawn the tick/watchdog
+    drives (the runner previously re-resolved a missing pin under a second,
+    weaker law). The candidates there include /opt/homebrew/bin, the stock
+    Apple-Silicon install location, and INSTALL.md Requirements states the
+    serving-process PATH/HOME precondition. This seam stays: door call sites
+    and tests patch _hermes_bin.
     """
-    configured = _common.owner_setting("hermes_bin")
-    if isinstance(configured, str) and configured.strip():
-        return configured.strip()
-    env_bin = os.environ.get("HERMES_WF_HERMES_BIN", "").strip()
-    if env_bin:
-        return env_bin
-    w = shutil.which("hermes")
-    if w:
-        return w
-    for c in (Path.home() / ".local/bin/hermes", runs_root().parent / ".local/bin/hermes",
-              Path("/usr/local/bin/hermes"), Path("/opt/hermes/bin/hermes")):
-        if c.exists():
-            return str(c)
-    return "hermes"
+    return _common.hermes_bin()
 
 runner_alive = _common.runner_alive
 

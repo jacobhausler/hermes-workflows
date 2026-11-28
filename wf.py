@@ -9275,7 +9275,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                            "instead of guessing the child CLI's argv shape")
                 return {"status": "failed",
                         "error": f"spawn failed ({spawn_no}x): display-title "
-                                 "capability probe undecidable; refused the spawn",
+                                 f"capability probe undecidable on launcher "
+                                 f"{meta.get('hermes_bin')!r}; refused the spawn",
                         "error_class": "spawn", "ms": 0, "spawn": spawn_no,
                         "attempts": 1}
             log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
@@ -9739,7 +9740,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             if proc is None:              # the launcher itself failed: typed
                 try: logf.close()
                 except Exception: pass
-                return {"status": "failed", "error": f"launcher spawn failed: {e}",
+                # w2N-15: name the launcher this process tried and the two
+                # operator knobs — on a supervised boot (launchd/systemd units
+                # and Desktop-app launches carry their own PATH/HOME) "which
+                # hermes failed" is unactionable prose without them.
+                return {"status": "failed",
+                        "error": f"launcher spawn failed: {e} "
+                                 f"(launcher={meta.get('hermes_bin')!r}; pin "
+                                 "plugins.entries.hermes-workflows.settings.hermes_bin "
+                                 "or HERMES_WF_HERMES_BIN, or fix the serving "
+                                 "process's PATH/HOME — units and app launches "
+                                 "never inherit your shell's)",
                         "error_class": "spawn", "ms": 0, "spawn": spawn_no,
                         "attempts": 1, **route}
             # est-g255 r2 R3: an OSError at/after the successful Popen (the
@@ -13394,9 +13405,12 @@ def main(run_id):
             notify(run, "run.failed", key="pre-start: version handshake")
             write_runner_exit(run, "blocked: plugin version handshake", _vh)
             return
-    # Re-resolve an install path collected since dispatch using the runner's
-    # owner-controlled PATH. Present pins (even non-executable ones) and bare
-    # command names retain their original spawn semantics; no run.json rewrite.
+    # Re-resolve an install path collected since dispatch under the ONE launcher
+    # law (w2N-15: wfcommon.hermes_bin — the same resolution the door ran at
+    # dispatch; this used to be a second, weaker law of which+bare only, so a
+    # boot could not reach the operator knobs or the install-location
+    # candidates). Present pins (even non-executable ones) and bare command
+    # names retain their original spawn semantics; no run.json rewrite.
     _pin = meta.get("hermes_bin")
     _missing_pin = False
     if _pin and os.path.dirname(_pin):
@@ -13407,7 +13421,7 @@ def main(run_id):
         except OSError:
             pass  # inaccessible/invalid pins keep failing at spawn, never bypassed
     if not _pin or _missing_pin:
-        meta["hermes_bin"] = shutil.which("hermes") or "hermes"
+        meta["hermes_bin"] = wfcommon.hermes_bin()
     (run / "nodes").mkdir(exist_ok=True)
     (run / "gates").mkdir(exist_ok=True)
     acquire_lock(run)

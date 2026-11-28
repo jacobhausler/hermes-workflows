@@ -22,6 +22,17 @@ copy state or workflow runs into the package, and do not copy one machine's
 - Hermes Agent v2026.9.21 or newer (package version >=0.21.4) is required for
   the measured stock quiet one-shot and turn-report contract. Older core
   versions may skip plugin admission.
+- The process that SERVES the plugin API must be able to resolve the `hermes`
+  CLI on its own. Supervised units (launchd plists, systemd units) and
+  Desktop-app launches carry their own `PATH` and `HOME` and never inherit your
+  terminal's, so the plugin resolves the child launcher in this order:
+  `settings.hermes_bin` → `HERMES_WF_HERMES_BIN` → the serving process's
+  `PATH` → known install locations (`~/.local/bin`, the runs root's sibling
+  `.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `/opt/hermes/bin`) →
+  the bare `hermes`. When nothing resolves, every node dies typed `spawn`
+  naming the launcher it tried — the reliable fix is `settings.hermes_bin`
+  with the absolute CLI path (note a root-owned unit resolves `~` to the
+  unit's `HOME`, not the user's).
 - `python3` (or an explicit Python 3 interpreter path) and `unzip`; on macOS
   `shasum -a 256` substitutes for `sha256sum`.
 - Node.js is needed only to run the desktop-half syntax gate and the suite.

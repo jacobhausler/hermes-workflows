@@ -34,7 +34,7 @@ class LauncherRecovery(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def drive(self, pin, path=None):
+    def drive(self, pin, path=None, hermes_bin_env=None):
         graph = {'name': 'recovery', 'nodes': [
             {'id': 'probe', 'type': 'agent', 'goal': 'return the launcher marker'}]}
         meta = {'name': 'recovery', 'hermes_bin': pin, 'concurrency': 1,
@@ -49,6 +49,8 @@ class LauncherRecovery(unittest.TestCase):
                    WF_SEATS_DIR=str(self.home / 'seats'), WORKFLOW_MAX_SEATS='0',
                    PATH=str(self.bin) if path is None else path,
                    LAUNCH_LOG=str(self.log), PYTHONPATH=str(ROOT))
+        if hermes_bin_env is not None:
+            env['HERMES_WF_HERMES_BIN'] = hermes_bin_env
         p = subprocess.run([sys.executable, str(ROOT / 'wf.py'), 'run', 'recovery'],
                            cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, timeout=30)
@@ -83,8 +85,15 @@ class LauncherRecovery(unittest.TestCase):
         self.done(rec, stdout, 'valid-pin')
 
     def test_absent_pin_without_replacement_fails_closed(self):
-        rec, stdout = self.drive(str(self.home / 'collected-hermes'), path='')
+        # w2N-15: boot re-resolves now ride the ONE launcher law, whose
+        # install-location candidates are host facts (/opt/hermes/bin/hermes
+        # etc.). The bare env name pins the law's final fallback explicitly so
+        # this stays hermetic on every host: the pinned behavior is
+        # 'unresolvable launcher -> typed spawn death, no replacement runs'.
+        rec, stdout = self.drive(str(self.home / 'collected-hermes'), path='',
+                                 hermes_bin_env='hermes')
         self.failed(rec, stdout)
+        self.assertIn("launcher='hermes'", rec.get('error', ''), rec)
 
     def test_existing_nonexecutable_pin_is_not_replaced(self):
         blocked = self.launcher('blocked-hermes', 'must-not-run')

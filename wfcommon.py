@@ -496,6 +496,62 @@ def owner_setting(key):
         v = _nested(legacy, key)
     return None if v is _UNSET else v
 
+# w2N-15: the ONE child-launcher law. The door (__init__._hermes_bin) and the
+# runner's boot re-resolve (wf.py) resolve through hermes_bin() below — the
+# runner used to re-resolve a missing pin under a second, WEAKER law (PATH
+# which + bare fallback only), so a launch whose launcher moved since dispatch
+# died identically to the door's own miss instead of recovering under the
+# operator's knobs. The candidate set is a module constant so a test can pin
+# candidate discovery without depending on the host's /usr/local or /opt, and
+# it now carries /opt/homebrew/bin — the stock Apple-Silicon install location:
+# a launchd/Finder-launched macOS backend never inherits the terminal's PATH,
+# and the default /etc/paths does not carry the brew bin dir, so the former
+# candidate set missed the CLI of the default fresh macOS install.
+HERMES_BIN_CANDIDATES = (Path("/usr/local/bin/hermes"),
+                         Path("/opt/homebrew/bin/hermes"),
+                         Path("/opt/hermes/bin/hermes"))
+
+
+def hermes_bin():
+    """Operator-controlled launcher; tool arguments never choose a child executable.
+
+    Resolution, in order (w2N-15 — the same law for the door, the runner's
+    boot re-resolve, and every door respawn the tick/watchdog drives): owner
+    setting ``settings.hermes_bin`` > env ``HERMES_WF_HERMES_BIN`` >
+    ``shutil.which`` on the SERVING process's PATH > install-location
+    candidates (this home's ``.local/bin``, the resolved runs root's sibling
+    ``.local/bin``, then ``HERMES_BIN_CANDIDATES``) > the bare ``hermes``.
+    Precondition the docs teach (INSTALL.md Requirements): a supervised unit
+    or Desktop-app launch carries its OWN PATH and HOME — Path.home() consults
+    the unit's HOME (a systemd system unit: /root), so a user install behind a
+    root-owned unit is the same silent miss a brew CLI is on macOS. Spawn
+    deaths name the launcher they tried.
+
+    get_config is already plugin-scoped — it resolves
+    plugins.entries.<id>.settings.<key> with a legacy ``config`` fallback — so one
+    relative read covers every legal place the launcher lives. Asking for a
+    reserved root (``plugins``, ``model``, ``security``, ``settings``) raises
+    ValueError out of core (plugins_state._plugin_relative_segments), which used to
+    kill every workflow launch at the door; reads stay guarded regardless.
+    """
+    import shutil
+    configured = owner_setting("hermes_bin")
+    if isinstance(configured, str) and configured.strip():
+        return configured.strip()
+    env_bin = (os.environ.get("HERMES_WF_HERMES_BIN") or "").strip()
+    if env_bin:
+        return env_bin
+    w = shutil.which("hermes")
+    if w:
+        return w
+    for c in (Path.home() / ".local/bin/hermes",
+              runs_root().parent / ".local/bin/hermes",
+              *HERMES_BIN_CANDIDATES):
+        if c.exists():
+            return str(c)
+    return "hermes"
+
+
 def settings_runs_root(home=None):
     """`settings.runs_root` as a validated absolute Path, or None when unset/empty.
     FAIL-CLOSED: a malformed value raises ValueError (the door surfaces it as the
