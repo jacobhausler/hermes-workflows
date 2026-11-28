@@ -648,7 +648,22 @@ export function listQuery() {
   return {
     queryKey: [...Q, 'runs'],
     queryFn: runsIndexFetcher(api),
-    refetchInterval: q => ((q.state.data?.runs || []).some(r => !TERMINAL.has(r.status)) ? 4000 : 30000)
+    // w1-01 census-wide law: liveness reads the WHOLE-CENSUS histogram the
+    // route ships on every page (wfcommon.run_summary: 'counts cover the
+    // complete census, even when a caller returns a recent page'), never the
+    // loaded window — a visible page of terminal rows with active runs
+    // outside it must not cold-poll a hot census. A truncated (partial) walk
+    // still answers from the histogram; the clip stays a separately disclosed
+    // fact. Explicit unknown: a payload with no counts key keeps the pre-fix
+    // loaded-window predicate as the honest fallback (the runningCount idiom,
+    // plugin.js:101) — absence is never fabricated into a census answer, and
+    // no data at all is cold, never hot.
+    refetchInterval: q => {
+      const d = q.state.data
+      const c = d?.counts
+      if (!c) return (d?.runs || []).some(r => !TERMINAL.has(r.status)) ? 4000 : 30000
+      return (c.running || c.held || c.pending) > 0 ? 4000 : 30000
+    }
   }
 }
 
