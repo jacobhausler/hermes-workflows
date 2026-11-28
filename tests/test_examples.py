@@ -8,12 +8,14 @@ Data shapes under test (the deliverables, named before the logic):
   - examples/build/crew-shape.workflow.json — orders echo -> crew fan-out ->
     re-run verify -> closeout; same dict shape.
   - examples/README.md — first screen is exactly the three TTFW steps
-    (write goal -> workflows start -> workflows status <run_id>).
+    (write goal -> workflow{action:"start", goal} -> workflow{action:"status",
+    run_id}); every step verb resolves against the door's ACTIONS table (w2N-11:
+    the pin tests the real verb surface, not literal brand prose).
 
 Behavior, not internals: the door is invoked through its own CLI and its own
 API (the same pipeline the `workflow` tool walks), the shipped bytes pass the
 publish scrub audit, and the README's opening screen carries exactly three
-numbered steps naming the two commands. Run directly (suite.py law) or under
+numbered steps naming two door actions that exist in the shipped ACTIONS table. Run directly (suite.py law) or under
 pytest; exit 0 = green either way.
 """
 import importlib.util as _ilu
@@ -88,15 +90,37 @@ def test_no_seat_pins_a_model():
             assert "model" not in n, f"{path.name}: node {n.get('id')} pins a model"
 
 
+def _door_actions():
+    """The door's own closed ACTIONS table — the real verb surface the README
+    must teach (w2N-11: step verbs resolve against code, never brand prose)."""
+    spec = _ilu.spec_from_file_location("door_examples", ROOT / "__init__.py")
+    assert spec and spec.loader, "__init__.py (the door) must exist"
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    actions = getattr(mod, "ACTIONS", None)
+    assert isinstance(actions, dict) and actions, "the door must publish its ACTIONS table"
+    return set(actions)
+
+
 def test_readme_first_screen_is_exactly_three_steps():
+    actions = _door_actions()
     head = _readme_first_screen()
     steps = re.findall(r"(?m)^[123]\. ", head)
     numbered_any = re.findall(r"(?m)^\d+\. ", head)
     assert len(numbered_any) == 3 and steps == ["1. ", "2. ", "3. "], \
         f"first screen carries {len(numbered_any)} numbered steps, expected exactly 3"
     assert re.search(r"write the goal", head, re.I), "step 1 must be: write the goal"
-    assert "workflows start" in head, "step 2 must name: workflows start"
-    assert "workflows status <run_id>" in head, "step 3 must name: workflows status <run_id>"
+    blocks = re.split(r"(?m)^(?=[123]\. )", head)
+    step = {int(b[0]): b for b in blocks if re.match(r"[123]\. ", b)}
+    for no, verb, arg in ((2, "start", "goal"), (3, "status", "run_id")):
+        toks = re.findall(r'workflow\{action:"([a-z_]+)"', step[no])
+        assert toks, f"step {no} must name a workflow tool action, not prose"
+        dead = sorted(set(toks) - actions)
+        assert not dead, f"step {no} teaches {dead} — verbs with no door behind them"
+        assert toks[0] == verb, f"step {no} must lead with {verb!r}, got {toks[0]!r}"
+        assert f"{arg}:" in step[no], f"step {no} must show the {arg} parameter"
+    broken = re.findall(r"(?m)\bworkflows (start|status|run|stop|release|save|list)\b", head)
+    assert not broken, f"first screen still brands a 'workflows {broken[0]}' CLI that ships nowhere"
 
 
 def test_shapes_are_on_the_map():

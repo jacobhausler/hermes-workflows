@@ -4,10 +4,12 @@
 
 1. **Write the goal.** One plain sentence naming the outcome you want — that
    text is the whole input; you never author a graph to get started.
-2. **`workflows start "<goal>"`.** The door validates, synthesizes the smallest
-   graph that satisfies the goal, and dispatches it; the answer is a `run_id`.
-3. **`workflows status <run_id>`.** Watch the run; a held gate surfaces here
-   with the command that releases it.
+2. **`workflow{action:"start", goal:"<goal>"}`.** The door validates, synthesizes
+   the smallest graph that satisfies the goal, and dispatches it; the answer is a
+   `run_id`. The launch verb is the `workflow` tool's `start` action — the pack
+   ships no `workflows` CLI.
+3. **`workflow{action:"status", run_id:"<run_id>"}`.** Watch the run; a held gate
+   surfaces here with the `release` call that answers it.
 
 Batteries-included [`wf/1`](../references/grammar.md) graphs you can run with the
 seeds declared in their descriptions (`workflow run graph_path=...`), fork as a starting point, or shelve into your
