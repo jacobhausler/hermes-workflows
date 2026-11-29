@@ -1,0 +1,15 @@
+{
+  "note": "Immutable media inputs for the 2.0 launch cuts (bd_2026-11-13-s20-launch-remotion). Files live under launch/remotion-source/public/ and are consumed via staticFile(); re-hashing anything here is a media change and invalidates renders until the cut is rebuilt. Until the final native capture (launch-capture) lands, every shot additionally draws the PLACEHOLDER watermark; these plates are plate grounds, not UI footage.",
+  "files": [
+    {
+      "path": "public/plate-endcard.png",
+      "role": "endcard plate ground (S10 beats, both cuts)",
+      "sha256": "9660ef5469309df2db88bf69a2ac084fa7a93a10a3e631aae1ea03aec7fc79e5"
+    },
+    {
+      "path": "public/plate-terminal.png",
+      "role": "terminal beat ground (offline beats)",
+      "sha256": "2d0b2d74656696ac2d757f7391fec2af004d3cf3bf2ff6fc47c434786ca8c06d"
+    }
+  ]
+}

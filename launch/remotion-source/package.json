@@ -1,0 +1,20 @@
+{
+  "name": "hermes-workflows-20-launch",
+  "private": true,
+  "description": "2.0 launch video cuts (bd_2026-11-13-s20-launch-remotion). Fixture/mock placeholders until final capture.",
+  "scripts": {
+    "comps:overview": "remotion compositions overview/index.jsx",
+    "comps:walkthrough": "remotion compositions walkthrough/index.jsx",
+    "still:ov01": "remotion still overview/index.jsx OverviewCut out/ov-01.png --frame=120",
+    "still:ov05": "remotion still overview/index.jsx OverviewCut out/ov-05.png --frame=1200",
+    "still:wt03": "remotion still walkthrough/index.jsx WalkthroughCut out/wt-03.png --frame=800",
+    "still:wt10": "remotion still walkthrough/index.jsx WalkthroughCut out/wt-10.png --frame=3800",
+    "clip:overview-tail": "remotion render overview/index.jsx OverviewCut out/overview-tail.mp4 --frames=1020-1139"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.538",
+    "@remotion/cli": "4.0.538"
+  }
+}
