@@ -12868,132 +12868,193 @@ def _gate_skip_commit(run, gate, byid):
     return rec
 
 
-def park_gate(run, run_id, gate, byid, consume_markers):
-    """Park on gate.wait in-process: timer (wait_s) and/or a fixed argv check re-run
-    every every_s until exit 0. Zero tokens. Returns 'released' | 'failed' | 'stopped'
-    | 'reloaded'. The answer lands in gates/<id>.json exactly like a human answer (so
-    a human `release` can pre-empt the park), efp-stamped so amend invalidates it.
-    Progress is mirrored to gates/<id>.parked.json for the read model (self-explaining
-    blockage: kind, attempt, last_exit, stderr tail, deadline)."""
-    w = gate["wait"]
-    kind = "check" if w.get("until_argv") else "timer"
+def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
+    """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
+    until_argv check, and the human hold (kind="hold" — sprint101 #14):
+    hold_timeout expiry, default_option auto-release, gate.expired ONCE, the
+    keep-holding wait under the park-watchdog floor. Zero tokens. Returns
+    'released' | 'failed' | 'stopped' | 'reloaded' | 'held' (an exiting hold
+    — no hold_timeout — after the PR#97 pre-exit marker/answer checks). The
+    answer lands in gates/<id>.json exactly like a human answer (a human
+    `release` pre-empts any park), efp-stamped so amend invalidates it. The
+    wait mirror is gates/<id>.parked.json; the hold's mirror IS its read face,
+    gates/<id>.held.json (gate.held / WORKFLOW_HELD logged at the caller)."""
+    hold = kind == "hold"
+    w = gate.get("wait") or {}
+    kind = kind or ("check" if w.get("until_argv") else "timer")
     every = float(w.get("every_s", 60))
     t0 = time.time()
-    deadline = t0 + float(w.get("timeout_s", 3600))
+    deadline = None if hold else t0 + float(w.get("timeout_s", 3600))
     wait_until = t0 + float(w.get("wait_s", 0))
-    attempt, last = 0, {}
-    pk_path = run / "gates" / f"{gate['id']}.parked.json"
+    attempt, last, _wv = 0, {}, None
+    pk_path = run / "gates" / (f"{gate['id']}.held.json" if hold else f"{gate['id']}.parked.json")
     (run / "gates").mkdir(exist_ok=True)
-    pw_cfg = _park_watch_cfg() if kind == "check" else None
-    watch = {}
-    if pw_cfg is not None:
-        # The persisted clock: a re-park inherits the elapsed window (a runner
-        # restart must not buy a fresh park), and an efp-invalid mirror is a
-        # different park and starts clean.
-        _prev = jload(pk_path, {}) or {}
-        if record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict):
-            watch = {k: v for k, v in _prev["watch"].items()
-                     if k in ("blocked_since", "strikes")}
-        if not isinstance(watch.get("blocked_since"), (int, float)):
-            watch = {"blocked_since": t0, "strikes": 0}
+    pw_cfg = _park_watch_cfg() if kind in ("check", "hold") else None
+    ht = gate.get("hold_timeout") if hold else None
+    hm, hdef = {}, efp(byid, gate)
     def mirror(**extra):
+        if hold:
+            # The held marker IS the mirror; atomic: the keep-holding poll
+            # rewrites it every 0.5 s and the dwell reader must never see a
+            # torn file.
+            tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(hm)); os.replace(tmp, pk_path)
+            return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
                "deadline": deadline, "next_at": None, **last, **extra}
         if watch:
             rec["watch"] = dict(watch)
         tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
+    if hold:
+        # The held marker IS the hold's identity: a respawn re-derives the same
+        # hold; an efp-invalid (amended) or since-less marker is a fresh hold.
+        # With hold_timeout the seed is written BEFORE the wake (dwell reader);
+        # an exiting hold with no watchdog never touches the file (pre-fold law).
+        _mk = jload(pk_path, {}) or {}
+        if record_efp_valid(_mk, byid, gate, "_def") and isinstance(_mk.get("since"), (int, float)):
+            hm = _mk
+        elif ht is not None or pw_cfg is not None:
+            # fresh hold: the stamp rides the IN-MEMORY marker — the expired/
+            # watchdog mirrors rewrite hm wholesale and must not drop the efp.
+            hm = {"since": t0, "_def": hdef, "fp_rule_version": FP_RULE_VERSION}
+            if ht is not None:
+                mirror()
+        # The owner wake — AFTER the marker write (dwell reader). Its verdict is
+        # the entry strike clock: an undelivered/skipped wake is one strike.
+        _wv = notify(run, "gate.held", key=f"{gate['id']}:{hdef}", node=gate["id"])
     def answer(rec):
-        rec = {**rec, "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "_machine": True,
-               "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+        # Caller fields win (the hold expiry arm marks _machine "auto_release").
+        rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               **rec, "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
         p = run / "gates" / f"{gate['id']}.json"
-        tmp = p.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, p)
-    log(run, "gate.parked", node=gate["id"], kind=kind, wait_s=w.get("wait_s"),
-        every_s=every if kind == "check" else None, timeout_s=deadline - t0)
-    mirror()
-    def settle_watchdog(reason):
-        out = {"answer": None, "wait": "watchdog", "reason": reason, "kind": kind,
-               "attempt": attempt, **last}
-        err = (f"park-watchdog: gate {gate['id']} parked ({kind}) for "
-               f"{int(time.time() - watch['blocked_since'])}s"
-               + (f" with {watch.get('strikes')} consecutive dispatcher failures"
-                  if reason == "strikes" else "")
-               + "; settling the gate failed instead of polling forever")
-        save_node(run, gate, byid, {"status": "failed", "error": err, "output": out})
-        log(run, "gate.watchdog_settled", node=gate["id"], reason=reason, kind=kind,
-            attempt=attempt, strikes=int(watch.get("strikes", 0) or 0),
-            blocked_s=int(time.time() - watch["blocked_since"]))
-        return "failed"
-    next_check = wait_until
+        # pid-unique tmp: the door's release and the expiry arm can race here.
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
+    # The persisted watchdog clock: a re-park inherits the elapsed window (a
+    # restart must not buy a fresh park/hold); an efp-invalid mirror starts
+    # clean — for a hold the clock rides INSIDE the held marker.
+    watch = {}
     if pw_cfg is not None:
-        _r = _park_watch_mod().tick(watch, time.time(), timeout_s=pw_cfg[0],
-                                    strikes_max=pw_cfg[1])
+        _prev = hm if hold else (jload(pk_path, {}) or {})
+        if record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict):
+            watch = {k: v for k, v in _prev["watch"].items() if k in ("blocked_since", "strikes")}
+        if not isinstance(watch.get("blocked_since"), (int, float)):
+            watch["blocked_since"] = hm.get("since", t0) if hold else t0
+            watch["strikes"] = 0
+        if hold:
+            hm["watch"] = watch; hm["_def"], hm["fp_rule_version"] = hdef, FP_RULE_VERSION
+    if not hold:
+        log(run, "gate.parked", node=gate["id"], kind=kind, wait_s=w.get("wait_s"),
+            every_s=every if kind == "check" else None, timeout_s=deadline - t0)
         mirror()
-        if _r:
-            return settle_watchdog(_r)      # aged clock: fail before re-probing
+    def settle_watchdog(reason):
+        if hold:
+            _settle_park_hold(run, gate, byid, hm, reason)   # B3 identity, one loud row
+        else:
+            out = {"answer": None, "wait": "watchdog", "reason": reason, "kind": kind,
+                   "attempt": attempt, **last}
+            err = (f"park-watchdog: gate {gate['id']} parked ({kind}) for "
+                   f"{int(time.time() - watch['blocked_since'])}s"
+                   + (f" with {watch.get('strikes')} consecutive dispatcher failures"
+                      if reason == "strikes" else "")
+                   + "; settling the gate failed instead of polling forever")
+            save_node(run, gate, byid, {"status": "failed", "error": err, "output": out})
+            log(run, "gate.watchdog_settled", node=gate["id"], reason=reason, kind=kind,
+                attempt=attempt, strikes=int(watch.get("strikes", 0) or 0),
+                blocked_s=int(time.time() - watch["blocked_since"]))
+        return "failed"
+    def pw_tick(now_ts, dispatch_failed=False, persist=True):
+        if pw_cfg is None:
+            return None
+        _r = _park_watch_mod().tick(watch, now_ts, dispatch_failed=dispatch_failed,
+                                    timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
+        # Holds persist only at entry and at settle (base law): the entry
+        # strike stays on disk, revival re-strikes — in-loop ticks are transient.
+        if persist or _r:
+            mirror()
+        return settle_watchdog(_r) if _r else None
+    next_check = wait_until
+    # #561 law: a suppressed wake (hold) or undispatchable probe (check, exit
+    # None) is one dispatcher strike; probe exit != 0 is a legitimate park.
+    if (x := pw_tick(time.time(), dispatch_failed=(hold and _wv in ("undelivered", "skipped")))):
+        return x                        # aged clock: fail before re-probing
     while True:
         m = consume_markers()
         if m in ("stopped", "reloaded"):
             return m
         if gate_answer_valid(run, gate, byid) is not None:   # a human pre-empted the park
             return "released"
+        if hold and ht is None:
+            # PR#97 lost-handoff fix: the owner turn runs synchronously inside
+            # notify(), so a release/stop/amend can land while this runner still
+            # owns runner.lock — the checks above consume it before exiting.
+            return "held"
         now = time.time()
-        if now >= deadline:
+        if deadline is not None and now >= deadline:
             out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt, **last}
             save_node(run, gate, byid, {"status": "failed", "error": f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})", "output": out})
             log(run, "gate.wait_timeout", node=gate["id"], attempt=attempt, **{k: v for k, v in last.items() if k != "stderr_tail"})
             mirror(state="timeout")
             return "failed"
         if now >= next_check:
-            if kind == "timer":
+            if kind == "hold":
+                # sprint101 #14: at expiry default_option releases like a human
+                # answer (gate.auto_released); else gate.expired logs ONCE and
+                # the wait rides the persisted floor (tour-demo: 9.3 h).
+                _hs = int(now - hm["since"])
+                if _hs >= ht:
+                    dopt = gate.get("default_option")
+                    if dopt:
+                        answer({"answer": dopt, "_machine": "auto_release"})
+                        log(run, "gate.auto_released", node=gate["id"], option=dopt, held_s=_hs)
+                        return "released"
+                    if not hm.get("expired"):
+                        hm["expired"] = True; mirror()
+                        log(run, "gate.expired", node=gate["id"], held_s=_hs)
+                if (x := pw_tick(now, persist=False)):
+                    return x
+                next_check = now + 0.5
+            elif kind == "timer":
                 answer({"answer": "timer", "waited_s": int(now - t0)})
                 log(run, "gate.released", node=gate["id"], by="timer")
                 mirror(state="released")
                 return "released"
-            findings = wfcommon.argv_residency(w["until_argv"])
-            if findings:
-                error = "wait: nonresident persisted argv: " + "; ".join(
-                    f"{f['entrypoint']} ({f['status']}: {f['detail']})" for f in findings)
-                save_node(run, gate, byid, {"status": "failed", "error_class": "precondition",
-                                           "error": error, "output": {"residency": findings}})
-                log(run, "gate.wait_refused", node=gate["id"], error_class="precondition", error=error)
-                mirror(state="failed", error=error)
-                return "failed"
-            attempt += 1
-            try:
-                # PR #243 (zap 6017431934): the probe is bound to the run that
-                # OWNS the gate. A nested runner inherits its caller agent's
-                # HERMES_WF_RUN_DIR (__init__.py passes os.environ through), so
-                # a probe that prefers the env var would read the ANCESTOR's
-                # handoff. Apply the agent-spawn law (bake the absolute run dir)
-                # to the gate's own spawn: re-pin BOTH run-identity pins to this
-                # run — never delete (a probe preferring the env still gets the
-                # RIGHT dir), never inherit.
-                cp = _aux_run(w["until_argv"], timeout=min(every, 300), cwd=str(run),
-                              env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
-                                   "HERMES_WF_RUN_ID": run.name})
-                last = {"last_exit": cp.returncode, "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
-            except subprocess.TimeoutExpired:
-                last = {"last_exit": None, "stdout_tail": "", "stderr_tail": f"check timed out after {min(every, 300)}s"}
-            except Exception as e:
-                last = {"last_exit": None, "stdout_tail": "", "stderr_tail": f"{type(e).__name__}: {e}"}
-            if last.get("last_exit") == 0:
-                watch.clear()               # clean wake: the clock dies with the park
-                answer({"answer": "check", "attempt": attempt, "waited_s": int(now - t0), **last})
-                log(run, "gate.released", node=gate["id"], by="check", attempt=attempt)
-                mirror(state="released")
-                return "released"
-            next_check = now + every
-            if pw_cfg is not None:
-                # A probe that could not be dispatched AT ALL (exit is None: the
-                # launch failed or the probe hung) strikes; a probe that ran and
-                # honestly reported "not ready" (exit != 0) is a legitimate park.
-                _r = _park_watch_mod().tick(watch, time.time(),
-                                            dispatch_failed=(last.get("last_exit") is None),
-                                            timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
-                mirror(next_at=next_check)
-                if _r:
-                    return settle_watchdog(_r)
-            else:
+            else:  # check
+                findings = wfcommon.argv_residency(w["until_argv"])
+                if findings:
+                    error = "wait: nonresident persisted argv: " + "; ".join(
+                        f"{f['entrypoint']} ({f['status']}: {f['detail']})" for f in findings)
+                    save_node(run, gate, byid, {"status": "failed", "error_class": "precondition",
+                                               "error": error, "output": {"residency": findings}})
+                    log(run, "gate.wait_refused", node=gate["id"], error_class="precondition", error=error)
+                    mirror(state="failed", error=error)
+                    return "failed"
+                attempt += 1
+                try:
+                    # PR #243 (zap 6017431934): the probe is bound to the run that
+                    # OWNS the gate. A nested runner inherits its caller agent's
+                    # HERMES_WF_RUN_DIR (__init__.py passes os.environ through), so
+                    # a probe that prefers the env var would read the ANCESTOR's
+                    # handoff. Apply the agent-spawn law (bake the absolute run dir)
+                    # to the gate's own spawn: re-pin BOTH run-identity pins to this
+                    # run — never delete (a probe preferring the env still gets the
+                    # RIGHT dir), never inherit.
+                    cp = _aux_run(w["until_argv"], timeout=min(every, 300), cwd=str(run),
+                                  env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
+                                       "HERMES_WF_RUN_ID": run.name})
+                    last = {"last_exit": cp.returncode, "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
+                except subprocess.TimeoutExpired:
+                    last = {"last_exit": None, "stdout_tail": "", "stderr_tail": f"check timed out after {min(every, 300)}s"}
+                except Exception as e:
+                    last = {"last_exit": None, "stdout_tail": "", "stderr_tail": f"{type(e).__name__}: {e}"}
+                if last.get("last_exit") == 0:
+                    watch.clear()               # clean wake: the clock dies with the park
+                    answer({"answer": "check", "attempt": attempt, "waited_s": int(now - t0), **last})
+                    log(run, "gate.released", node=gate["id"], by="check", attempt=attempt)
+                    mirror(state="released")
+                    return "released"
+                next_check = now + every
+                if (x := pw_tick(time.time(), dispatch_failed=(last.get("last_exit") is None))):
+                    return x
                 mirror(next_at=next_check)
         time.sleep(min(2.0, max(0.2, next_check - time.time())))
 
@@ -14085,96 +14146,12 @@ def main(run_id):
             # then the rendered question) — attributed, quoted data that can
             # never speak outside its field. A graph
             # author therefore cannot speak as the owner's master.
-            # The hold marker (gates/<id>.held.json, efp-stamped) is written BEFORE
-            # the wake when the gate parks (hold_timeout): a respawn of the same
-            # hold re-derives the identical identity from it. For an exiting hold
-            # (no ht) the identity comes from the CURRENT graph definition + the
-            # durable amendment generation — both survive the process.
-            ht = gate.get("hold_timeout")
-            hdef = efp(rs.byid, gate)
-            hf = run / "gates" / f"{gate['id']}.held.json"
-            hm = jload(hf, {}) or {}
-            if ht is not None and (not record_efp_valid(hm, rs.byid, gate, "_def")
-                                   or not isinstance(hm.get("since"), (int, float))):
-                hm = {"since": time.time(), "_def": hdef, "fp_rule_version": FP_RULE_VERSION}
-                hf.write_text(json.dumps(hm))
-            _wv = notify(run, "gate.held", key=f"{gate['id']}:{hdef}", node=gate["id"])
-            pw_cfg = _park_watch_cfg()
-            if pw_cfg is not None:
-                # Park watchdog: an un-woken, un-answered hold must not hang the
-                # run forever (the 9.3 h tour-demo burn shape). The clock lives
-                # in this gate's own held record, so a runner restart replays
-                # the elapsed window; an undelivered owner wake is one strike.
-                if not record_efp_valid(hm, rs.byid, gate, "_def"):
-                    hm = {}                      # stale/amended def: a fresh hold
-                watch = hm.get("watch")
-                if not isinstance(watch, dict):
-                    watch = hm["watch"] = {}
-                if not isinstance(watch.get("blocked_since"), (int, float)):
-                    _seed = hm.get("since") if isinstance(hm.get("since"), (int, float)) else time.time()
-                    watch["blocked_since"] = hm.setdefault("since", _seed)
-                    watch["strikes"] = 0
-                hm["_def"] = hdef
-                hm["fp_rule_version"] = FP_RULE_VERSION
-                _r = _park_watch_mod().tick(watch, time.time(),
-                                            dispatch_failed=(_wv in ("undelivered", "skipped")),  # #561 law: a suppressed wake is one dispatcher strike; owner-null None stays strike-free by design
-                                            timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
-                hf.write_text(json.dumps(hm))
-                if _r:
-                    _settle_park_hold(run, gate, rs.byid, hm, _r)
-                    continue     # top of loop: the failed gate routes the run out loudly
-
-
-            if ht is None:
-                # PR#97 lost-handoff fix: the owner turn runs synchronously inside
-                # notify(). A release/stop/amend can therefore land while this runner
-                # still owns runner.lock. Consume that durable action before parking;
-                # the door also covers the tiny post-check/process-exit window.
-                m = consume_markers()
-                if m == "stopped": return "stopped"
-                if m == "reloaded": continue
-                if gate_answer_valid(run, gate, rs.byid) is not None:
-                    continue
-                return f"held at {gate['id']}"
-            # sprint101 #14: a human gate with hold_timeout PARKS in-process (zero
-            # tokens, like a wait-gate) instead of exiting: the hold start survives
-            # runner restarts via gates/<id>.held.json (efp-stamped). At expiry, with
-            # default_option the gate releases itself exactly like a human answer;
-            # without one it logs gate.expired ONCE (loud, never silent) and keeps
-            # holding — tour-demo burned 9.3 h on "either button is fine". The
-            # keep-holding wait rides the park watchdog above: its persisted
-            # time-box (default 6 h) settles the hold failed, loudly.
-            while True:
-                m = consume_markers()
-                if m == "stopped": return "stopped"
-                if m == "reloaded": break
-                if gate_answer_valid(run, gate, rs.byid) is not None:
-                    break                                   # human release lands first
-                held_s = int(time.time() - hm["since"])
-                if held_s >= ht:
-                    dopt = gate.get("default_option")
-                    if dopt:
-                        gp = run / "gates" / f"{gate['id']}.json"
-                        tmpg = gp.with_name(f"{gate['id']}.json.{os.getpid()}.tmp")
-                        tmpg.write_text(json.dumps({"answer": dopt, "_def": hdef, "_machine": "auto_release",
-                                                    "at": now(), "fp_rule_version": FP_RULE_VERSION}, ensure_ascii=False))
-                        os.replace(tmpg, gp)
-                        log(run, "gate.auto_released", node=gate["id"], option=dopt, held_s=held_s)
-                        break
-                    if not hm.get("expired"):
-                        hm["expired"] = True
-                        hf.write_text(json.dumps(hm))
-                        log(run, "gate.expired", node=gate["id"], held_s=held_s)
-                if pw_cfg is not None:
-                    # The keep-holding wait carries the same persisted time-box:
-                    # an expired hold without a default_option still has a floor.
-                    _r = _park_watch_mod().tick(hm["watch"], time.time(),
-                                                timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
-                    if _r:
-                        hf.write_text(json.dumps(hm))
-                        _settle_park_hold(run, gate, rs.byid, hm, _r)
-                        break
-                time.sleep(0.5)
+            # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
+            # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
+            # the read face; expiry auto-releases or logs gate.expired once.
+            res = park_gate(run, run_id, gate, rs.byid, consume_markers, kind="hold")
+            if res == "stopped": return "stopped"
+            if res == "held": return f"held at {gate['id']}"
             continue   # top of loop: the answer reads exactly like a human release
         _ab = _abort_flag(run)
         if _ab:
