@@ -2004,6 +2004,13 @@ def stamp_error_examples(errs):
     return errs
 
 
+# #59 (fb-fix ledger 97e90c2205f17fb0) string-when-present law as ONE table
+# (WP-20/A6): a PRESENT string-typed key listed here must be a str (explicit
+# null counts as present non-str, ra-59 finding 2). The goal keys keep a
+# bespoke arm: they add an emptiness law on top of the type law.
+_STR_WHEN_PRESENT = {"gate": ("question", "context"), "agent": ("context",)}
+
+
 def validate_graph_errors(nodes, *, admission=False, defaults=None):
     """Return a LIST of {node, field, msg[, example]} — EVERY defect, not the first. Strict ids:
     node ids double as filenames.
@@ -2368,6 +2375,9 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             if lv not in reasoning_levels():
                 E(nid, "reasoning", f"reasoning {lv!r} invalid; allowed: "
                                     f"{list(reasoning_levels())}")
+        for fld in _STR_WHEN_PRESENT.get(t, ()):
+            if fld in n and not isinstance(n[fld], str):
+                E(nid, fld, f"{fld} {n[fld]!r} must be a string")
         if t == "gate" and n.get("options") is not None:
             opts = n["options"]
             if not isinstance(opts, list) or not opts \
@@ -2383,54 +2393,27 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "default_option", "default_option must be a non-empty string")
                 elif not isinstance(opts, list) or dopt not in opts:
                     E(nid, "default_option", f"default_option {dopt!r} must be one of the gate's options")
-                if n.get("wait") is not None:
-                    E(nid, "default_option", "default_option applies to human gates, not machine wait-gates")
-            if n.get("question") is not None and n.get("wait") is not None:
-                E(nid, "question", "question applies to human gates, not machine wait-gates")
+            # WP-20: the human/wait interlock is one law over two keys (the
+            # messages differ only in the field name).
+            for fld in ("default_option", "question"):
+                if n.get(fld) is not None and n.get("wait") is not None:
+                    E(nid, fld, f"{fld} applies to human gates, not machine wait-gates")
             hto = n.get("hold_timeout")
             if hto is not None and (not isinstance(hto, (int, float)) or isinstance(hto, bool) or hto <= 0):
                 E(nid, "hold_timeout", "hold_timeout must be a positive number of seconds")
-            # #59 (fb-fix ledger 97e90c2205f17fb0): string-typed gate keys are
-            # TYPE-checked at submit, never discovered at the wall — a dict/list
-            # question reached the held-card and desktop as a React child crash, and
-            # a non-str context reached the event line and downstream concat. The
-            # optional keys stay OPTIONAL (absent or '' legal) but a key that is
-            # PRESENT must be a str — explicit null is a present non-str, rejected
-            # like the rest (ra-59 review finding 2: string-when-present contract).
-            if "question" in n and not isinstance(n["question"], str):
-                E(nid, "question", f"question {n['question']!r} must be a string")
-            if "context" in n and not isinstance(n["context"], str):
-                E(nid, "context", f"context {n['context']!r} must be a string")
         if t == "agent":
-            # #59 (fb-fix ledger 97e90c2205f17fb0): the string-typed agent keys
-            # are TYPE-checked at submit — a list/dict `context` or non-str `goal`
-            # passed the truthy-only check and died at FIRST spawn in run_child's
-            # prompt concat ('TypeError: can only concatenate str', error_class
-            # 'crashed', burned gate release). Mirror the fanout item-goal law
-            # (:592): named-node errors, no coercion at resolve (closed-grammar law,
-            # :274). PRESENT non-str (incl. [], {}, 0, False, None) is rejected
-            # independently of truthiness — the ra-59 review found the first cut
-            # still let falsy goals through to a created run dir. ABSENT goal keeps
-            # the exact legacy 'agent node has no goal' message below; a present
-            # str that is empty/whitespace keeps that legacy message too (absent-
-            # equivalent), preserving test_validate_0923's pin.
+            # #59: non-str PRESENT goal rejected independently of truthiness
+            # (ra-59: first cut let falsy goals through); ABSENT/'' goal keeps
+            # the legacy message (test_validate_0923's pin). Context rode the
+            # table pass above with the gate's question.
             if "goal" in n:
                 g = n["goal"]
-                if not isinstance(g, str):
-                    E(nid, "goal", f"goal {g!r} must be a non-empty string")
-                elif n.get("fanout") is None and not g.strip():
-                    # empty/whitespace-only str on a PLAIN agent is an absent goal:
-                    # '' keeps the exact legacy message (test_validate_0923 pin);
-                    # whitespace-only is the same non-empty law. A fan-out node's
-                    # own goal may legally stay empty when fo.goal or every item
-                    # carries the real text (spawn: `fo.get("goal") or n.goal`).
-                    E(nid, "goal", "agent node has no goal" if not g
+                if not isinstance(g, str) or (n.get("fanout") is None and not g.strip()):
+                    # '' on a PLAIN agent is an absent goal (legacy message);
+                    # whitespace-only the same law. A fan-out node's own goal
+                    # may stay empty when fo.goal or every item carries it.
+                    E(nid, "goal", "agent node has no goal" if g == ""
                                    else f"goal {g!r} must be a non-empty string")
-            ctx = n.get("context")
-            if "context" in n and not isinstance(ctx, str):
-                # explicit null is a present non-str: the string-when-present
-                # contract admits only absent or str (review finding 2)
-                E(nid, "context", f"context {ctx!r} must be a string")
             shp = n.get("shape")
             if shp is not None and shp not in SHAPE_PRESETS:
                 E(nid, "shape", f"shape {shp!r} invalid; allowed: {sorted(SHAPE_PRESETS)}")
