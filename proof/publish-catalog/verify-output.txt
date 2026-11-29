@@ -1,0 +1,14 @@
+== upstream main entry ==
+pin_sha=9d84714f00b7afd7fb69fdecc96139b956a6f37f
+entry_version=1.4.13
+pin_is_40hex=1
+== upstream validator on live main entry ==
+OK: 1 file(s) valid
+validator_rc=0
+== screenshot raw URLs: current merged pin vs candidate ref ==
+ref=9d84714 dag-review.png http=200 remote_sha256=535e38c2e2876ee4f9508b2cc675435d2e0077a58dba25ca58d4ee3d8f52c470 vs-candidate-tree=MATCH
+ref=9d84714 branch-gate.png http=200 remote_sha256=910baddff1686cf7b4fb9de0a347b56fb1e9cf27ead3a0f515b873e2a1189571 vs-candidate-tree=MATCH
+ref=9d84714 fanout.png http=200 remote_sha256=30280f5bdedec15a7010621d73f705e6af4913cbe72f7f65df844f0b26512609 vs-candidate-tree=MATCH
+ref=93701e6 dag-review.png http=200 remote_sha256=535e38c2e2876ee4f9508b2cc675435d2e0077a58dba25ca58d4ee3d8f52c470 vs-candidate-tree=MATCH
+ref=93701e6 branch-gate.png http=200 remote_sha256=910baddff1686cf7b4fb9de0a347b56fb1e9cf27ead3a0f515b873e2a1189571 vs-candidate-tree=MATCH
+ref=93701e6 fanout.png http=200 remote_sha256=30280f5bdedec15a7010621d73f705e6af4913cbe72f7f65df844f0b26512609 vs-candidate-tree=MATCH
