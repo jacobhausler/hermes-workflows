@@ -28,7 +28,6 @@ import errno
 import fcntl
 import hashlib
 import math
-from contextlib import nullcontext as _nullcontext
 import importlib.util
 import urllib.error
 import urllib.request
@@ -5887,41 +5886,6 @@ def _metered_remaining(r):
     ms = r.get("ms") if isinstance(r.get("ms"), (int, float)) else 0
     return max(0.0, wall - ms / 1000.0)
 
-def _receipt_concurrency(meta):
-    """#100: at runner start, emit ONE concurrency.applied receipt diffing the
-    author's REQUEST against what THIS runner will actually APPLY, with the
-    author-vs-default provenance the door baked. A request the effective meta
-    cannot honor (stale meta from a hot-reloaded runner, hand-edited run.json)
-    is LOUD: mismatch set, so watchers diff requested-vs-applied without guess.
-    KNOB-GATED (#100 golden-solo): a run.json with NO knob keys, no provenance,
-    and no _requested emits NOTHING — the events stream of a legacy run stays
-    byte-identical to the frozen capture; there is no request to receipt."""
-    run = meta["_run"]
-    if not any(k in meta for k in ("concurrency", "item_concurrency", "retry",
-                                   "knobs_provenance", "_requested")):
-        return
-    prov = meta.get("knobs_provenance") if isinstance(meta.get("knobs_provenance"), dict) else None
-    if prov is None:
-        # pre-door / hand-surgery meta: a knob key PRESENT in run.json was set by
-        # someone (that's how every wide run launched until #24) — report it as
-        # the request, author-side. No keys at all (legacy default run) => {}.
-        prov = {k: "author" for k in ("concurrency", "item_concurrency", "retry") if k in meta}
-    knobs = {k: v for k, v in sorted(prov.items()) if v == "author"
-             and k in ("concurrency", "item_concurrency", "retry")}
-    req = meta.get("_requested") if isinstance(meta.get("_requested"), dict) else None
-    if req is None:
-        req = {k: meta[k] for k in knobs}
-    else:
-        req = {k: v for k, v in req.items() if k != "knobs"}
-    applied = {"concurrency": meta.get("concurrency", DEFAULT_CONCURRENCY),
-               "item_concurrency": meta.get("item_concurrency", DEFAULT_ITEM_CONCURRENCY)}
-    mismatch = {k: {"requested": req[k], "applied": applied[k]}
-                for k in ("concurrency", "item_concurrency")
-                if isinstance(req.get(k), int) and isinstance(applied.get(k), int)
-                and req[k] != applied[k]}
-    log(run, "concurrency.applied", requested=req, applied=applied, knobs=knobs,
-        **({"mismatch": mismatch} if mismatch else {}))
-
 _LOG_ACTIVITY_WINDOW_S = 120
 
 def _log_recent(lp, created):
@@ -6482,7 +6446,7 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
             # json). Poll admit_lock.acquire(timeout=...) and check _out() between
             # tries; a bounded wait that expires or aborts while the mutex is
             # contended returns None exactly like the flock path. When no mutex
-            # is supplied the spawn path keeps its nullcontext (unchanged).
+            # is supplied the spawn path keeps its no-op pass (unchanged).
             if admit_lock is None:
                 al_acquired = False
             else:
@@ -11095,54 +11059,6 @@ def _dead_letter_metered(run, ev, ev_kw, r1, r2, cfg):
         **ev_kw)
 
 
-def _width_tracker(meta):
-    """#24: count concurrently-running children (solo nodes + fan-out items) and
-    log the peak per observation key as node.running_width. One dict in main();
-    cheap on the wave threads; observation only — never gates a spawn."""
-    state = {"live_by_node": {}, "peak_by_node": {}, "lock": threading.Lock()}
-    # KNOB-GATED (#100 golden-solo): a knob-free run's event stream stays byte-
-    # identical to the frozen capture — width receipts only mean something once
-    # an author asked for a width. Counting still happens (cheap, inert).
-    receipted = any(k in meta for k in ("concurrency", "item_concurrency", "retry",
-                                        "knobs_provenance", "_requested"))
-    def track(nid):
-        class _T:
-            def __enter__(self_inner):
-                with state["lock"]:
-                    n = state["live_by_node"].get(nid, 0) + 1
-                    state["live_by_node"][nid] = n
-                    if n > state["peak_by_node"].get(nid, 0):
-                        state["peak_by_node"][nid] = n
-                return self_inner
-            def __exit__(self_inner, *exc):
-                with state["lock"]:
-                    state["live_by_node"][nid] -= 1
-                return False
-        return _T()
-    meta["_width"] = track
-    def flush(run):
-        with state["lock"]:
-            peaks, state["peak_by_node"] = dict(state["peak_by_node"]), {}
-        if not receipted:
-            return
-        for nid, w in peaks.items():
-            log(run, "node.running_width", node=nid, running=w)
-    meta["_width_flush"] = flush
-
-# #24 consumers are FAIL-OPEN, never fail-crash: main() always installs the
-# tracker keys, but library/in-process drivers (tests, embedders) hand bare
-# meta dicts to run_agent_node / fan-out legs all the time. Width receipts are
-# observation only (docstring above: "never gates a spawn"), so a meta that
-# never went through the runner's install simply gets the no-op — the old
-# (base 9bc5bcc) behavior for that caller is preserved byte-identically.
-def _width_track(meta):
-    return meta.get("_width", lambda nid: _nullcontext())
-
-def _width_flush(meta, run):
-    fn = meta.get("_width_flush")
-    if fn is not None:
-        fn(run)
-
 def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap_node=None):
     """hw-23c: the bounded ladder under the node's author cap (default 1 = the
     established single re-drive, byte-identical behavior). Every pass re-enters
@@ -12147,12 +12063,11 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             _capture_input(i, sk, item)
                     log(run, "item.started", node=nid, index=i, skey=sk)   # are fresh sessions)
                     _book_launch()   # census launch stamp at the ACTUAL spawn instant
-                    with _width_track(meta)(nid):   # #24 width receipt (knob-gated flush)
-                        return run_child(meta, node, byid, goal, node.get("context", ""),
-                                         fo.get("schema") or node.get("schema"), steering=steering,
-                                         skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
-                                         seat_cancel=fo_cancel, seat_hold=held,
-                                         seat_admit_lock=lock, model_override=model_override, **kw)
+                    return run_child(meta, node, byid, goal, node.get("context", ""),
+                                     fo.get("schema") or node.get("schema"), steering=steering,
+                                     skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
+                                     seat_cancel=fo_cancel, seat_hold=held,
+                                     seat_admit_lock=lock, model_override=model_override, **kw)
                 def spawn(resume_preamble="", model_override=None, **kw):
                     # est-g255 P255-1: only a DONE answer can trip quorum, so only
                     # its seat stays deferred until one()'s quorum block below; any
@@ -12281,7 +12196,6 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     _settle_fanout_inputs(run, inputs_lock, node)
                 except Exception:
                     pass                             # retention lost, never a wave death
-            _width_flush(meta, run)   # #24: observed item width of THIS fan-out wave
             # est-fanout-cell: the wave ends -> the open batch ALWAYS flushes with
             # its tail NAMED (never silently dropped), then the pool drains so the
             # finals exist before the partner's boundary tally reads them.
@@ -12464,10 +12378,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # the cap — NEVER spawn; commit the exhausted verdict with
                     # the seeded count and the persisted ledger.
                     return _window_spent_record(meta, node, nid, None, spent)
-                with _width_track(meta)(nid):   # #24 width receipt (knob-gated flush)
-                    return run_child(meta, node, byid, node.get("goal", ""), node.get("context", ""),
-                                     node.get("schema"), steering=steering, skey=sk, inputs=inputs_txt,
-                                     resume_preamble=resume_preamble, model_override=model_override, **kw)
+                return run_child(meta, node, byid, node.get("goal", ""), node.get("context", ""),
+                                 node.get("schema"), steering=steering, skey=sk, inputs=inputs_txt,
+                                 resume_preamble=resume_preamble, model_override=model_override, **kw)
             r = _ratelimit_park(meta, spawn(), spawn, "node", {"node": nid}, node=node)  # est-t0vz
             r = _transient_retry(meta, r, spawn, "node", {"node": nid}, node=node)
             r = _fallback_ladder(meta, r, lambda m, rp="": spawn(rp, model_override=m),
@@ -13483,7 +13396,6 @@ def main(run_id):
     meta["_reasoning_server_clamp"] = {}   # est-vsgj B1-crossed: (node,index,lane,asked)
                                            # -> server-declared value; runner-private,
                                            # never persisted; survives outer-ladder respawns
-    _width_tracker(meta)                    # #24: observed fan-out width per node
     exit_graph = [jload(run / "graph.json")]
     if prior_status and (prior_status == "crashed" or
                          (jload(run / "on_exit.json", {}) or {}).get("phase") != "finished"):
@@ -13569,10 +13481,6 @@ def main(run_id):
     _respawn_attempt_record(run, meta,
                             {n["id"]: n for n in (exit_graph[0] or {}).get("nodes", [])})
     log(run, "run.started" if first else "run.resumed")
-    # #100: the requested-vs-applied receipt rides AFTER the started/resumed
-    # line — emitting it earlier would create events.jsonl and make the FIRST
-    # runner misread itself as a resume (the reaper test pins the trace order).
-    _receipt_concurrency(meta)                # once per runner process
     # E18: an amendment admitted while this runner was down applied AT BOOT
     # (this boot read the amended graph.json) — ship the promised evidence for
     # every amends revision not yet named in logs/boundary.log.
@@ -14029,7 +13937,6 @@ def main(run_id):
                 with ThreadPoolExecutor(max_workers=meta.get("concurrency", DEFAULT_CONCURRENCY)) as ex:
                     list(ex.map(lambda n: run_agent_node(run, meta, rs.byid, n, outputs,
                                                          steering.pop(n["id"], None) or []), spawnable))
-                _width_flush(meta, run)   # #24: peak children of THIS wave, per node
             continue  # top of loop: consume markers, recompute states
 
         m = consume_markers()
