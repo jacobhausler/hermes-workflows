@@ -736,6 +736,21 @@ def _ensure_metrics_block(rec):
     return rec
 
 
+def _fanout_replay_ledger(run, nid):
+    """bd_2026-11-13-0w8m review narrowing: evidence that this node's lane is
+    being RE-DRIVEN by one of the redrive hands, not driven fresh. The ledger
+    is either the redrive-history archive — written by exactly the #692 verb
+    and the route-guard remediation, each retiring the node's verdict around
+    preserved receipts — or a standing node record whose attempts_log the
+    redrive fold already stamped. A plain first drive after an amend or a
+    crash boot carries neither: there every child runs for real, exactly as
+    before this law."""
+    if (Path(run) / "nodes" / f"{nid}.redrive-history.jsonl").exists():
+        return True
+    rec = jload(Path(run) / "nodes" / f"{nid}.json")
+    return isinstance(rec, dict) and bool(rec.get("attempts_log"))
+
+
 def _fold_redrive_history(rec, run, stem):
     """ui2-round4: a redriven lane keeps its dead generations in the receipt.
     The door's redrive verb (#692) archives every discarded committed record as
@@ -12053,7 +12068,26 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 _pres = jload(run / "nodes" / f"{_node_file(node, i)}.json")
                 if (isinstance(_pres, dict)
                         and _pres.get("status") in ("done", "partial", "skipped")
-                        and record_efp_valid(_pres, byid, node)):
+                        and record_efp_valid(_pres, byid, node)
+                        # bd_2026-11-13-0w8m review narrowing (fanout_input_
+                        # generation cj2 counterexample): the replay is a RE-DRIVE
+                        # fact about a STATIC roster, not a universal one.
+                        # A generated roster (items_from) owns the
+                        # input-generation capture law: EVERY fresh drive —
+                        # amend, redrive, crash resume — re-spawns so the
+                        # fanout-inputs sidecar keys a fresh capture slot
+                        # (cj2 leg R pins redrive itself re-spawns the
+                        # preserved-leg items). Only a static roster lets a
+                        # receipt be the whole truth; and even there the replay
+                        # needs a re-drive LEDGER: the node's redrive-history
+                        # archive (the residue of the #692 verb or the
+                        # route-guard remediation, retired verdict around
+                        # preserved receipts) or a standing node record whose
+                        # attempts_log the redrive fold stamped. A plain first
+                        # drive after amend or crash carries no ledger: children
+                        # run exactly as before this law.
+                        and not (node.get("fanout") or {}).get("items_from")
+                        and _fanout_replay_ledger(run, nid)):
                     r = {k: _pres[k] for k in ("status", "output", "error",
                                                "error_class", "reason", "ms",
                                                "skey", "log_path", "metrics",

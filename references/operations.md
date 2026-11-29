@@ -130,7 +130,13 @@ non-blocking commit pre-wave, park/hold post; a deferred gate journals
      (bd_2026-11-13-0w8m): a re-driven node re-spawns only its failed legs — an item
      whose committed record is a done/partial/skipped fact under the current efp
      replays as that fact (`item.finished` with `replayed:true`, zero spawns), so
-     `preserved` names what actually stays put; and a committed `route_inexpressible`
+     `preserved` names what actually stays put; the replay reads the re-drive shape
+     (STATIC roster only — a generated `items_from` fan-out re-spawns every drive so
+     the input-generation capture law keys a fresh slot — and only under a re-drive
+     ledger: the node's redrive-history archive standing, or a node record whose
+     attempts_log the redrive fold stamped; amend-first drives and crash boots carry
+     no ledger and re-spawn as before); and a committed
+     `route_inexpressible`
      refusal spent by a route-policy amend (policy keys are efp-invisible by design)
      is retired at boot/hot-reload by re-running the guard against the live def
      (`node.route_guard_remediated`) — the named amendment remedy now remediates

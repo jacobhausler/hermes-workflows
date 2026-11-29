@@ -239,5 +239,37 @@ check("A5 the replayed receipts kept their committed bytes",
       rec(RE, "fan.0").get("status") == "done" and rec(RE, "fan.2").get("status") == "done",
       (rec(RE, "fan.0").get("status"), rec(RE, "fan.2").get("status")))
 
+# ---- A6: roster round trip B->A' under a STATIC roster ------------------------
+# The review-narrowing leg: after A5's redrive leaves fan.redrive-history
+# standing, the B drive OVERWRITES receipts .0/.1 (era-B bytes) while .2/.3
+# (era-A, untouched) stand efp-valid. Amending back to A: the drifted legs
+# re-spawn (their receipts no longer match the current fingerprint), the
+# intact legs replay — and the cj2 counterexample itself (a GENERATED roster
+# whose identity moves under efp-stable receipts) stays re-spawn-everything,
+# pinned by the untouched test_fanout_input_generation_cj2.
+am6b = call(action="amend", run_id="w08me",
+            patch={"nodes": {"fan": {"fanout": {"items": ["b0", "b1"],
+                                                "goal": "A6GOAL-B work {item}"}}}})
+check("A6 roster-B amend accepted", am6b.get("ok") is True, am6b)
+st6b = wait_for("w08me", "done", timeout=90)
+check("A6 roster B completes", st6b.get("status") == "done", st6b)
+am6a = call(action="amend", run_id="w08me",
+            patch={"nodes": {"fan": {"fanout": {
+                "items": ["a0", "FAILME-a1", "a2", "FAILME-a3"],
+                "goal": "A5GOAL work {item}"}}}})
+check("A6 roster restored (A') amend accepted", am6a.get("ok") is True, am6a)
+st6a = wait_for("w08me", "done", timeout=90)
+check("A6 the restored lane completes", st6a.get("status") == "done", st6a)
+launched6 = ledger("A5GOAL")
+check("A6 the drifted legs (.0/.1, B-era receipts under A' efp) re-spawn",
+      launched6.count("A5GOAL work a0") == 2
+      and launched6.count("A5GOAL work FAILME-a1") == 4, launched6)
+check("A6 the intact legs (.2/.3, era-A receipts untouched by B) replay",
+      launched6.count("A5GOAL work a2") == 1
+      and launched6.count("A5GOAL work FAILME-a3") == 3, launched6)
+check("A6 the A' wave replays exactly the two intact legs",
+      sum(1 for e in events(RE, "item.finished") if e.get("replayed")) == 4,
+      len([e for e in events(RE, "item.finished") if e.get("replayed")]))
+
 print("EXIT", 0 if ok else 1)
 sys.exit(0 if ok else 1)
