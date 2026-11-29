@@ -6,11 +6,10 @@ _resume_after_action, __init__.py "return \"consumed\"" for terminal runs): the
 run closed terminal — a RunBudget partial keeps held gates uncommitted — so the
 handoff answers "consumed" though NOTHING was consumed, and the response promised
 "the live runner commits/consumes it at its boundary". The row's second clause is
-honored here: the re-drive-on-interrupted advice is UNSATISFIABLE for a terminal
-false-consume (a terminal run never reads interrupted; act_wait respawns only
-running/pending/interrupted), so the terminal copy names inertness instead — and
-the re-drive is offered ONLY where it is satisfiable (mode "live": the dying
-runner lands interrupted and a re-submit is admitted then).
+honored here: no copy makes a bare re-drive-on-interrupted promise; SLIM-30
+WP-07 collapsed the four release arms to two (always-park, WP-R01), so the down
+arm states the re-drive CONDITIONALLY — satisfiable where the run can still read
+interrupted, named inert where the run is terminal.
 
 Ten legs, two verbs:
   R1 release, held gate + dead runner   -> respawn bridge (regression pin; green at base)
@@ -165,7 +164,7 @@ out = door.act_release({"run_id": "r2-partial-held", "gate_id": "g", "answer": "
 dump = json.dumps(out).lower()
 check("R2 terminal copy states the inertness (RED at base)", "terminal" in dump and "nothing will" in dump, dump[:400])
 check("R2 no live-runner commit promise (RED at base)", "live runner" not in dump, dump[:400])
-check("R2 no unsatisfiable re-drive-on-interrupted advice", "once the run reads interrupted" not in dump, dump[:400])
+check("R2 no unsatisfiable re-drive-on-interrupted advice", "the run stalls" not in dump and "verify at the next status read" not in dump, dump[:400])
 check("R2 answer still durable (ok:true with real side effect)", out.get("ok") and (r / "gates" / "g.json").exists())
 check("R2 no respawn for a terminal run", RESPAWN == [] and "auto_resumed" not in out, out)
 
