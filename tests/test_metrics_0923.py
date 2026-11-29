@@ -33,8 +33,8 @@ nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "openai-codex/gpt-6-
          {"id": "b", "type": "agent", "goal": "x", "model": "sol"},
          {"id": "c", "type": "agent", "goal": "x", "model": "anthropic/claude-opus-5-5"},
          {"id": "g", "type": "gate", "question": "q", "options": ["y"]}]
-err, table = door.resolve_models(nodes)
-check(err is None, "resolve_models accepts alias targets + unknown literal")
+err, table, _ = door._resolve_models(nodes)
+check(err is None, "_resolve_models accepts alias targets + unknown literal")
 # est-2ek.1.46: a literal whose prefix is a provider the seat routes through bakes that provider
 # (a bare `-m openai-codex/...` died HTTP 400 on the seat default route); the table row keeps the full route.
 check((nodes[0].get("provider"), nodes[0]["model"]) == ("openai-codex", "gpt-6-sol"), "literal alias-target bakes its provider")

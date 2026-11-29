@@ -874,7 +874,6 @@ WORKFLOW_PARAMS = {
         "description": {"type": "string", "description": "save: one-line purpose shown by library/list."},
         "params": {"type": "object", "additionalProperties": {"type": "object"}, "description": "save: optional meta.params descriptions/default suggestions for run_context keys. Required keys derive from graph refs, never this metadata. Omission retains prior params; {} deliberately clears them. Missing/dead declarations warn, never prevent saving."},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "save (optional): 1-10 discovery tags — legacy flat tokens (lowercase alnum [-_.] <=32) or faceted `facet:value` (facets: use_case, repo, domain, risk, note; values [a-z0-9._-] <=48; e.g. use_case:code-review). For explicit curation, library exposes tag_vocab for optional reuse. Resaving without tags keeps the entry's existing tags; stored in the meta envelope. library (optional): filter to entries carrying ALL listed tags (same 1-10 law as save — an empty array errors on BOTH verbs; omit tags for no filter); an empty result's tag_match_counts says which term starved."},
-        "check": {"type": "boolean", "description": "library (optional): audit the shelf while listing — every row echoes digest_match (stored provenance.source_digest vs a recompute over the shelved bytes; a hand-edited entry reads false), and author_source: match|drift when provenance.source names a readable JSON graph file whose nodes digest differently; top-level unstamped names every row with no stored stamp (pre-#126 or hand-stripped). Without check the library response bytes are unchanged (golden-bytes law)."},
         "why_not_library": {"type": "string", "description": "submit (REQUIRED, >=80 chars): why no library graph covered this task — name the entries you checked and the shape you needed. Only explicit study submissions require this field; ordinary run does not."},
         "check": {"type": "boolean", "description": "library (optional, default false): true = echo a `check` block — the shelf-vs-author drift verb (est-dv8q4). For every echoed row recompute wfcommon.source_digest over the entry's own canonical nodes and compare against the stored provenance.source_digest; when provenance.source resolves to a readable local graph file, recompute from that file's nodes too. Echo: {checked, ok, drifted:[{id, stored, recomputed, source_digest_match}], unstamped, unresolvable_source}; source_digest_match is null when no source-side measurement was possible (no source, or an unresolvable one). Read-only — never mutates the shelf; the response is byte-identical when the flag is absent. A drifted row is a shelf that no longer matches the bytes its author source carries."},
         "lane": {"type": "string", "description": "submit (optional, <=128 chars): lane label carried beside the submission for the quartermaster's triage; no scheduling effect."},
@@ -1240,11 +1239,6 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         return pf_err, None, None
     return None, table, routes
 
-def resolve_models(nodes):
-    """Compatibility wrapper: resolve models and return the historical (error, table) pair."""
-    err, table, _routes = _resolve_models(nodes)
-    return err, table
-
 # ---------- FEEDBACK #152be7f7: preflight LIVENESS ping (warn-and-surface) ----------
 # model_preflight proves RESOLUTION, not liveness; a live-but-quota-dead seat used to
 # first fail hours later at the first child spawn (transport_exhausted after the retry
@@ -1288,10 +1282,23 @@ def _ping_retry_after(exc):
         return None
 
 def _ping_note(exc, status):
-    """Short, credential-scrubbed note for the annotation: type + status + head of str."""
-    head = " ".join(str(exc or "").split())[:_PING_NOTE_MAX]
+    """Short, credential-scrubbed note for the annotation: type + status + head of str.
+    Never raises (the fail-open contract of the whole ping): a hostile __str__ is
+    still just an unknown, never a crash at submit."""
+    try:
+        head = " ".join(str(exc or "").split())[:_PING_NOTE_MAX]
+    except Exception:
+        return f"{type(exc).__name__}: (unprintable error)"
     head = _PING_KEYISH.sub("[redacted]", head)
     return (f"HTTP {status}: {head}" if status else f"{type(exc).__name__}: {head}").strip()
+
+def _route_label(v):
+    """The ONE recorded-route label parser: core's 'main-agent(openai)' /
+    'fallback_chain[0](x)' shape reduces to the bare id; anything else passes
+    through lowercased."""
+    v = str(v or "").strip().lower()
+    m = re.search(r"\(([^()]+)\)\s*$", v)
+    return m.group(1) if m else v
 
 def _same_ping_route(ri, provider, model):
     """True when the route core RECORDED for the ping is the pinned route itself.
@@ -1300,11 +1307,7 @@ def _same_ping_route(ri, provider, model):
     nothing about the pinned one — the caller degrades to 'unknown', never 'alive'/'dead'.
     The MODEL half also admits the ONE route-identity contract (wfcommon.route_ids_equal,
     est-2ek.1.699); a provider mismatch is never same-route."""
-    def _lbl(v):
-        v = str(v or "").strip().lower()
-        m = re.search(r"\(([^()]+)\)\s*$", v)  # 'main-agent(openai)' / 'fallback_chain[0](x)'
-        return m.group(1) if m else v
-    rp, rm = _lbl((ri or {}).get("provider")), _lbl((ri or {}).get("model"))
+    rp, rm = _route_label((ri or {}).get("provider")), _route_label((ri or {}).get("model"))
     lp, lm = str(provider).strip().lower(), str(model).strip().lower()
     return bool(rp) and rp == lp and (rm == lm or rm == lm.rsplit("/", 1)[-1]
                                       or _common.route_ids_equal((ri or {}).get("model"), lm, lp))
@@ -1408,11 +1411,11 @@ def _ping_route_once(provider, model):
             st = None
         if st in _PING_DEAD_STATUSES and _same_ping_route(ri, provider, model):
             return {"liveness": "dead", "retry_after_s": _ping_retry_after(exc),
-                    "note": _safe_ping_note(exc, st)}
+                    "note": _ping_note(exc, st)}
         if st in _PING_DEAD_STATUSES:
             return {"liveness": "unknown",
                     "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
-        return {"liveness": "unknown", "note": _safe_ping_note(exc, st)}
+        return {"liveness": "unknown", "note": _ping_note(exc, st)}
     if not _same_ping_route(ri, provider, model):
         return {"liveness": "unknown", "wrong_route": True,
                 "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
@@ -1440,19 +1443,10 @@ def _ping_reachable(model):
                  max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri)
     except Exception:
         return False
-    rm = str(ri.get("model") or "").strip().lower()
-    m = re.search(r"\(([^()]+)\)\s*$", rm)      # 'main-agent(openai)' label shape
-    if m:
-        rm = m.group(1)
+    rm = _route_label(ri.get("model"))
     lm = str(model).strip().lower()
     return bool(rm) and (rm == lm or rm == lm.rsplit("/", 1)[-1]
                          or _common.route_ids_equal(ri.get("model"), lm, lm.partition("/")[0] if "/" in lm else None))
-
-def _safe_ping_note(exc, status):
-    try:
-        return _ping_note(exc, status)
-    except Exception:
-        return f"{type(exc).__name__}: (unprintable error)"
 
 def _route_liveness_ping(routes):
     """FEEDBACK #152be7f7: warn-and-surface liveness, called ONCE at the _resolve_models
@@ -4617,10 +4611,6 @@ def act_release(args):
     r = run_dir(args.get("run_id"))
     if not (r / "graph.json").exists():
         return {"error": "unknown run_id"}
-    if (r / "stop.request").exists() or run_state(r)["status"] == "stopped":
-        # serialize stop→release: an answer must not land on a run that is being
-        # (or already was) stopped — amend or re-run instead.
-        return {"error": "run is stopped/stop pending — answer refused; amend or re-run to continue"}
     gate_id = args.get("gate_id")
     # #19 (est-19k9w): optional CAS — a gate answer is a write against the
     # CURRENT graph (its efp is computed from the live defs); answering under a
@@ -4713,8 +4703,6 @@ def act_steer(args):
     if not node:
         return {"error": "no such node"}
     st = run_state(r)
-    if not st:
-        return {"error": "unknown run_id"}
     run_status = st["status"]
     node_status = (st.get("nodes", {}).get(node["id"]) or {}).get("status")
     if kind(node).spawns is not True:
@@ -5238,17 +5226,13 @@ def act_redrive(args):
     the new generation boots, and the retry-grant ledger is zeroed at this
     runner-generation boundary exactly as the tick zeroes it (P40).
 
-    Mode law (defaults audit 2026-11-23, amending #692's no-default clause):
-    an OMITTED mode lands on same-fingerprint-resume — the safe side of the
-    fork. Production evidence: 10 of 10 redrives over the 2026-11-21/23 run
-    shelf chose same-fingerprint-resume; the failure #692 guarded against (a
-    silent re-run of drifted completed receipts) is exactly the case the
-    default REFUSES with redrive_fingerprint_drift, writing nothing — a wrong
-    guess costs one typed round-trip, never a wrong write. The token-spending
-    mode (new-fingerprint-rerun, which re-drives drifted receipts) therefore
-    stays explicit-only. An UNKNOWN mode keeps the closed-set refusal. The
-    response echoes the applied mode and stamps mode_defaulted when the key
-    was absent."""
+    Production evidence (defaults audit 2026-11-23, amending #692's no-default
+    clause): 10 of 10 redrives over the 2026-11-21/23 run shelf chose
+    same-fingerprint-resume; the failure #692 guarded against (a silent
+    re-run of drifted completed receipts) is the case the default REFUSES
+    with redrive_fingerprint_drift, writing nothing. An UNKNOWN mode keeps
+    the closed-set refusal; the response echoes the applied mode and stamps
+    mode_defaulted when the key was absent."""
     mode = args.get("mode")
     mode_defaulted = mode is None
     if mode_defaulted:
@@ -5482,8 +5466,6 @@ ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act
 
 def handle(args, **kwargs):
     try:
-        if "hermes_bin" in args:
-            return json.dumps({"error": "hermes_bin is not a workflow tool argument; configure plugins.entries.hermes-workflows.settings.hermes_bin or HERMES_WF_HERMES_BIN"})
         fn = ACTIONS.get(args.get("action"))
         if not fn:
             return json.dumps({"error": f"unknown action {args.get('action')!r}", "actions": sorted(ACTIONS)})

@@ -954,7 +954,7 @@ def requires_errors(nodes, parents=None):
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 # Closed grammar (Q2): an unknown key is a REJECTED key, never a silently ignored one.
-# `tier` is in the agent set because resolve_models stamps it at run/amend (test_tiers
+# `tier` is in the agent set because _resolve_models stamps it at run/amend (test_tiers
 # locks it) and the runner re-validates saved graphs — the door must never reject a
 # graph it baked itself. `reasoning` is validated per node (Q5).
 AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "provider", "toolsets",

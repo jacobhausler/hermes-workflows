@@ -50,15 +50,15 @@ check("pure fn: tier + known alias + unset pass", door.model_preflight(
 check("pure fn: blank-target alias rejected", door.model_preflight(
       [("z", "blank", None)], {}, door._seat_model_cfg()) is not None)
 
-# 2. known alias accepted (no spawn: resolve_models directly)
+# 2. known alias accepted (no spawn: _resolve_models directly)
 nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "sol"}]
-err, table = door.resolve_models(nodes)
+err, table, _ = door._resolve_models(nodes)
 check("known alias accepted", err is None and nodes[0]["model"] == "sol"
       and table["a"] == "sol", err)
 
 # 3. literal id passes through untouched, no liveness claim
 nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "totally-made-up/literal"}]
-err, table = door.resolve_models(nodes)
+err, table, _ = door._resolve_models(nodes)
 check("literal id passes through", err is None and nodes[0]["model"] == "totally-made-up/literal", err)
 
 # 4. dead alias rejected AT RUN (act_run), fail-closed: no run dir litter
