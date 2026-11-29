@@ -86,10 +86,11 @@ _outcome = importlib.util.module_from_spec(_outcome_spec)
 _outcome_spec.loader.exec_module(_outcome)
 # SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
 # every pack (scripts/pack.py) — the old lazy guarded import only degraded a
-# half-install the estate never produces. Same purity law as wfcommon/outcome:
-# spec-loaded PRIVATELY under a prefixed name, bound by path from __file__.
+# half-install the estate never produces. Same purity law as wfcommon/outcome;
+# the dir resolved above is the plugin-dir proof, so a runner copy executed
+# beside no sibling (door copies, fake-home stagings) binds park_watch from it.
 _pw_spec = importlib.util.spec_from_file_location(
-    "_hermes_workflows_park_watch", Path(__file__).resolve().parent / "park_watch.py")
+    "_hermes_workflows_park_watch", _OUTCOME_PATH.parent / "park_watch.py")
 assert _pw_spec is not None and _pw_spec.loader is not None
 park_watch = importlib.util.module_from_spec(_pw_spec)
 _pw_spec.loader.exec_module(park_watch)
