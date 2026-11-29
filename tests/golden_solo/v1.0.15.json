@@ -761,8 +761,7 @@
           "done": 3,
           "event": "node.finished",
           "failed": 0,
-          "node": "b",
-          "skipped": null
+          "node": "b"
         },
         {
           "event": "run.done"
@@ -1044,8 +1043,7 @@
               "goal": "item c",
               "result": "ok"
             }
-          ],
-          "skipped_items": null
+          ]
         },
         "status": "done"
       },
@@ -1358,8 +1356,7 @@
                 "goal": "item c",
                 "result": "ok"
               }
-            ],
-            "skipped_items": null
+            ]
           },
           "status": "done",
           "type": "agent"
@@ -1519,8 +1516,7 @@
                 "goal": "item c",
                 "result": "ok"
               }
-            ],
-            "skipped_items": null
+            ]
           },
           "status": "done",
           "type": "agent"
