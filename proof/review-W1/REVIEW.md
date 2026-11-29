@@ -21,6 +21,29 @@ carrying the closecrew5-wide sweep (~60 sibling worktrees, 28+ live bd processes
 load-induced timeouts under convoy; a full-suite green cannot be certified at the candidate
 during the sweep window and is NOT part of this review's evidence.
 
+## Ledger tail + re-check at 2026-11-29 23:30Z (same branch, later lap of crew.19)
+
+Suite ledger grew to 215 recorded entries (of 484 test files) before the run died with the
+sweep window — `ci-out/exits.json`, no `done.json`. Reds: 8 total, all convoy-load classes
+(rc=124 timeouts: `test_11_integration_crash_resume`, `test_11_integration_lane_supervisor`,
+`test_budget_cue_bbfy`; rc=1 spawn-path failures: `test_11_integration_team`,
+`test_amended_roster_race_cj2`, `test_config_input_paths_jam8`, `test_config_input_tmuu`,
+`test_model_law_dad50be0`). Same conclusion, firmer numbers: suite-green not certifiable
+at the candidate during the sweep.
+
+Fresh board/repo re-check at 23:30Z (verdict UNCHANGED):
+- `git fetch origin feat/ui2-proof-driver; git rev-list --count 93701e6..FETCH_HEAD` = 22;
+  `git diff --stat 93701e6...FETCH_HEAD` = 37 files +2800/−1414; tip still `1019a368`
+  (ls-remote). New remote refs `feat/ui2-proof-driver-slice-b` @ `dcfd7cd6` and
+  `...slice-b-waveb` @ `cf6d7030` — slice-B work not yet merged into the candidate either.
+- l62 `IN_PROGRESS` (assignee hermes, lease expired, heartbeat 21 h stale); its sub-slices
+  4fy/4gf/iqf in_progress (4gf read-back confirms `in_progress hermes`), xow open —
+  l62's A/B/C + retention + boot-witness gate unmet.
+- Gap comment on bd_2026-11-13-shu posted 2026-11-29 21:06Z read back via
+  `bd comments bd_2026-11-13-shu` — 4 comments, tail = the hermes GAP stamp.
+
+shu stays OPEN: no force-close while l62 blocks; no fake close without the driver receipts.
+
 ## Verdict
 
 NOT READY to close. W1 review pends on exactly one thing: the l62 real-app proof-driver
