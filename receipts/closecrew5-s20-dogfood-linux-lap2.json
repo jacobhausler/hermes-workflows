@@ -1,5 +1,5 @@
 {
- "lane": "closecrew5 / bd_2026-11-13-s20-dogfood-linux — lap2 (runtime legs)",
+ "lane": "closecrew5 / bd_2026-11-13-s20-dogfood-linux \u2014 lap2 (runtime legs)",
  "candidate": "93701e631ca00b84c73d89bec4f900504c2d320b",
  "branch": "ship20/closecrew5/s20-dogfood-linux",
  "date_utc": "2026-11-29",
@@ -22,18 +22,20 @@
  "gateway": {
   "command": "HOME=<iso> HERMES_HOME=<iso> hermes serve --port 9525 --skip-build",
   "proof_line": "2026-11-29 23:40:30,599 INFO hermes_cli.web_server: Mounted plugin API routes: /api/plugins/hermes-workflows/",
-  "note": "GET /api/plugins/hermes-workflows/runs -> 401 Unauthorized without a dashboard token (auth layer, non-distinguishing per AGENTS 2a); the mount log line is the documented proof. A prior attempt on 9521/9523 mounted no workflows routes because the plugin was not enabled in the ISOLATED config — caught by exactly this evidence rule, fixed, re-run."
+  "note": "GET /api/plugins/hermes-workflows/runs -> 401 Unauthorized without a dashboard token (auth layer, non-distinguishing per AGENTS 2a); the mount log line is the documented proof. A prior attempt on 9521/9523 mounted no workflows routes because the plugin was not enabled in the ISOLATED config \u2014 caught by exactly this evidence rule, fixed, re-run."
  },
  "cli_tools_runtime": {
   "cli_validate": "python3 <install>/wf.py validate graph.json -> VALID, rc=0 (one shape warning, expected for max_turns 3)",
   "door_actions": "run/status/wait/release/stop/doctor_version driven from the installed address (importlib on <install>/__init__.py, HERMES_HOME+WF_RUNS_ROOT isolated, HERMES_WF_HERMES_BIN=<park-fake>)",
   "gate": "run 20261129-232942-df-gate: gate held (status!=done, next=[release g]) -> act_release ship -> wait -> done; nodes a1,g,a2 all committed",
-  "stop": "run (legs2, parking fake, captured run) 20261129-234202-df-stop2: act_stop ok -> events node.failed(error=cancelled by stop, error_class=cancelled, ms=1757) then run.stopped -> final status stopped, child dead after stop. (First attempt 20261129-232951-df-stop read 'done' because the ZIP's fake_hermes.py has no WAIT marker — the child answered in 435 ms; re-run with a parking fake, events log quoted in runtime2_out)",
+  "stop": "run (legs2, parking fake, captured run) 20261129-234202-df-stop2: act_stop ok -> events node.failed(error=cancelled by stop, error_class=cancelled, ms=1757) then run.stopped -> final status stopped, child dead after stop. (First attempt 20261129-232951-df-stop read 'done' because the ZIP's fake_hermes.py has no WAIT marker \u2014 the child answered in 435 ms; re-run with a parking fake, events log quoted in runtime2_out)",
   "recovery": "run 20261129-233109-df-recover: runner SIGKILLed while child parked (pid 950977, /proc gone) -> status interrupted -> act_wait re-drive -> done; c1 spawn count 1 (replay-skip proven via FAKE_LOG), 3 total spawn lines",
   "interrupted_replacement": "run 20261129-234210-df-repl2: interrupted (runner killed while child parked) -> install directory moved aside and replaced wholesale from the pristine unpack WHILE interrupted -> door reloaded from the fresh install -> act_wait -> done; doctor_version: live_version 1.4.13, source_commit 93701e631ca00b84c73d89bec4f900504c2d320b, drift false",
   "rollback_readback": "install address swapped to the v1.4.12 package: doctor_version source_commit b0cadbf52b95d0b48d3c9748656c76a01fab0f9a; old door reads the new door's run dir status done; rolled forward again -> source_commit 93701e6.."
  },
- "suite": "no code shipped this lap (receipt JSON only; receipts/ is not pack surface — pack#1 from THIS branch worktree is byte-identical to the candidate pack, proving it). Candidate suite: lap1 receipt above (514 cases, 8-shard, reds attributed; stable-path serial re-runs green).",
- "footprint": "iso processes NONE at teardown; estate plugin.yaml sha unchanged (0d6b90..3731 before==after); no estate serve/dashboard restart or config write (estate config.yaml untouched; enablement landed only in the isolated config); ISO + stage + aside dirs removed, worktrees df5-cand-wt/df5-old-wt removed", "caveats": "stop leg child-alive /proc sample raced the stop and read false; the stop verdict stands on the events (cancelled-by-stop + run.stopped) not the sample. Gateway HTTP proof is the documented log-mount line; bearer-token 200 body not exercised (token plumbing outside this bead).",
- "raw_evidence_files": "crew.0/dogfood/: runtime_evidence.json (legs1), runtime2_out.txt (legs2 incl. full evidence + events tails), gateway_leg4.txt, pack1.txt/pack2.txt/pack3.txt, inner_sums.txt, estate_plugin_{before,after}.txt, fake_park.py, dogfood_runtime.py, legs2.py"
+ "suite": "no code shipped this lap (receipt JSON only; receipts/ is not pack surface \u2014 pack#1 from THIS branch worktree is byte-identical to the candidate pack, proving it). Candidate suite: lap1 receipt above (514 cases, 8-shard, reds attributed; stable-path serial re-runs green).",
+ "footprint": "iso processes NONE at teardown; estate plugin.yaml sha unchanged (0d6b90..3731 before==after); no estate serve/dashboard restart or config write (estate config.yaml untouched; enablement landed only in the isolated config); ISO + stage + aside dirs removed, worktrees df5-cand-wt/df5-old-wt removed",
+ "caveats": "stop leg child-alive /proc sample raced the stop and read false; the stop verdict stands on the events (cancelled-by-stop + run.stopped) not the sample. Gateway HTTP proof is the documented log-mount line; bearer-token 200 body not exercised (token plumbing outside this bead).",
+ "raw_evidence_files": "crew.0/dogfood/: runtime_evidence.json (legs1), runtime2_out.txt (legs2 incl. full evidence + events tails), gateway_leg4.txt, pack1.txt/pack2.txt/pack3.txt, inner_sums.txt, estate_plugin_{before,after}.txt, fake_park.py, dogfood_runtime.py, legs2.py",
+ "ci": "GitHub Actions run 46310325032 at e9fd8e6cf53c871c1ffc9d46ca2b41b10bef85c0 (this branch, receipt-tree == candidate tree + receipts/): status completed, conclusion success \u2014 the authoritative 8-shard admission (gh run view --json status,conclusion)"
 }
