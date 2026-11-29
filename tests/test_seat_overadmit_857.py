@@ -30,8 +30,10 @@ Two base-code gaps this contract closes:
       at every sample while agents hold seats, the set of live tickets equals
       the set of live fake agent children (each ticket names a live bound
       child, every live child is named by exactly one ticket); killing one
-      holder's child and letting the blocked third runner in preserves the
-      invariant. This test is green-by-construction at head; it exists so a
+      holder's child and letting the blocked fifth runner in preserves the
+      invariant. The pool runs at the validator's floor (cap 4 — the per-run
+      meta ceiling is deleted, SLIM-30 WP-23): four holder runners fill it,
+      the waiter queues. This test is green-by-construction at head; it exists so a
       future ticket-drop path fails loudly instead of shipping.
 
 Run: cd tests && python3 test_seat_overadmit_857.py
@@ -140,7 +142,7 @@ def mk(run_id, hang_s):
         {"name": run_id, "nodes": [{"id": "w", "type": "agent", "goal": "work"}]}))
     (r / "run.json").write_text(json.dumps(
         {"hermes_bin": str(HERE / "fake"), "concurrency": 1,
-         "node_timeout": 60, "max_seats": 2}))
+         "node_timeout": 60}))
     return r
 
 def _scrubbed_env(extra=None):
@@ -185,7 +187,7 @@ def invariant_once():
     bound = {int(r["child"]) for r in tr.values()
              if isinstance(r, dict) and r.get("child") is not None}
     alive_bound = {p for p in bound if p in fc}
-    return (fc == alive_bound and len(alive_bound) == len(tr) and len(tr) <= 2,
+    return (fc == alive_bound and len(alive_bound) == len(tr) and len(tr) <= 4,
             f"fake_children={sorted(fc)} tickets={len(tr)} bound_alive={sorted(alive_bound)}")
 
 
@@ -207,18 +209,22 @@ def invariant_settle(timeout=10.0):
 
 r1 = mk("r857-holder-a", 30)
 r2 = mk("r857-holder-b", 30)
+r4 = mk("r857-holder-d", 30)
+r5 = mk("r857-holder-e", 30)
 launch(r1, 30)
 launch(r2, 30)
+launch(r4, 30)
+launch(r5, 30)
 
 t_end = time.time() + 40
-while time.time() < t_end and len(ticket_rows()) < 2:
+while time.time() < t_end and len(ticket_rows()) < 4:
     time.sleep(0.15)
 # Baseline gate: hold the window start until the invariant has been observed
 # green at least once. A ticket lands before its child appears in `ps`
 # (admit-then-spawn is the engine's order); sampling from launch would count
-# that millisecond build-up as a violation. Once both children are alive and
-# bound, the strict all-samples window begins — the waiter never spawns while
-# two tickets are held, so any violation inside it is the 857 shape.
+# that millisecond build-up as a violation. Once all four children are alive
+# and bound, the strict all-samples window begins — the waiter never spawns
+# while four tickets are held, so any violation inside it is the 857 shape.
 t_base = time.time() + 40
 while time.time() < t_base and not invariant_once()[0]:
     time.sleep(0.15)
@@ -231,14 +237,14 @@ bad = []
 t_end = time.time() + 18
 while time.time() < t_end:
     g, d = invariant_once()
-    if g and len(fake_children()) == 2:
+    if g and len(fake_children()) == 4:
         settled += 1
     else:
         bad.append(d)
     time.sleep(0.6)
-check("B3: invariant holds across ~25 samples while two runners hold the cap "
+check("B3: invariant holds across ~25 samples while four runners hold the cap "
       "(tickets == live children, cap never exceeded, 1:1 child binding)",
-      settled >= 15 and len(fake_children()) == 2 and not bad,
+      settled >= 15 and len(fake_children()) == 4 and not bad,
       f"settled={settled} violations={bad[:3]}")
 
 r3_events = (r3 / "events.jsonl")
@@ -249,8 +255,8 @@ if r3_events.exists():
             ev3.append(json.loads(line))
         except Exception:
             pass
-check("B3: the third runner is the one queued (seat.wait logged; its child never spawned)",
-      any(e.get("event") == "seat.wait" for e in ev3) and len(fake_children()) == 2,
+check("B3: the fifth runner is the one queued (seat.wait logged; its child never spawned)",
+      any(e.get("event") == "seat.wait" for e in ev3) and len(fake_children()) == 4,
       f"events={[e.get('event') for e in ev3]}")
 
 # kill holder b's child: its runner must release the seat for the waiter
@@ -298,7 +304,7 @@ if led3.exists():
             row = json.loads(line)
         except Exception:
             continue
-        # any ledger row naming a still-live holder (a runner pid of r1..r3) is
+        # any ledger row naming a still-live holder (a runner pid in play) is
         # a live-ticket drop — the 857 field shape — fail.
         inner = row.get("row") if isinstance(row.get("row"), dict) else row
         pid = inner.get("pid")

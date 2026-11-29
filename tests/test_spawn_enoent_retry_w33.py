@@ -72,7 +72,7 @@ def fresh_run(rid):
     (run / "graph.json").write_text(json.dumps({"name": rid, "nodes": [node]}))
     meta = {"_run": run, "hermes_bin": str(BIN), "_spawn_n": {},
             "_procs_lock": threading.Lock(), "_procs": {}, "_stop": threading.Event(),
-            "node_timeout": 30, "max_seats": 4}
+            "node_timeout": 30}
     return run, node, {"triage": node}, meta
 
 # ---- leg A (H1 witness shape): delete <run>/work/<node> DURING the seat wait.

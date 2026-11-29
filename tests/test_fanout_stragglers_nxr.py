@@ -66,6 +66,7 @@ BASE_ENV = {k: v for k, v in os.environ.items()
 BASE_ENV["HERMES_HOME"] = str(_scratch / "home")
 BASE_ENV["WF_RUNS_ROOT"] = str(_scratch / "runs")
 BASE_ENV["FAKE_LOG"] = str(_scratch / "fake.log")
+BASE_ENV["WORKFLOW_MAX_SEATS"] = "0"   # WP-23: the seat opt-out is the env knob
 Path(BASE_ENV["HERMES_HOME"]).mkdir(parents=True, exist_ok=True)
 
 SCHEMA = {"type": "object", "required": ["result"], "properties": {"result": {"type": "string"}}}
@@ -128,10 +129,9 @@ def mk(run_id, goals, grace_s=2, poll_s=0.5, item_concurrency=None):
         # load the semaphore splits the wave into launch waves; each queued->
         # launched stamp flip re-arms the AUDIT latch (and, before az9, used to
         # mint a second honest wake and break the EXACTLY-ONE count — the
-        # passport's run1 flake). The per-run meta opt-out is the door's
-        # sanctioned disable — these fixtures test the census, not seat
-        # admission.
-        "max_seats": 0,
+        # passport's run1 flake). The documented WORKFLOW_MAX_SEATS=0 env
+        # opt-out is the sanctioned disable (BASE_ENV pins it) — these
+        # fixtures test the census, not seat admission.
         "owner": {"session_id": "nxr-test-session"},
         "straggler_grace_s": grace_s, "straggler_poll_s": poll_s}))
     return r

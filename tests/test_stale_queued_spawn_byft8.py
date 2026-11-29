@@ -100,7 +100,7 @@ def mk(rid, nodes, **meta):
     shutil.rmtree(r, ignore_errors=True)
     (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
     (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": nodes}))
-    m = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 30, "max_seats": 1}
+    m = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 30}
     m.update(meta)
     (r / "run.json").write_text(json.dumps(m))
     return r
@@ -109,6 +109,7 @@ def runx(rid, tag, timeout=120):
     """Launch the runner as a subprocess; FAKE_LOG per run so spawn counts are clean."""
     env = dict(os.environ, HERMES_HOME=str(HOME), WF_SEATS_DIR=str(SEATS),
                WF_RUNS_ROOT=str(RUNS),   # est-2ek.1.762 pin: HERMES_HOME alone is not a sandbox
+               WORKFLOW_MAX_SEATS="4",   # WP-23: the cap is the env knob (floor 4)
                FAKE_LOG=str(HOME / f"fake-{tag}.log"),
                FAKE_PROMPT_LOG=str(HOME / f"prompts-{tag}.log"))
     for f in (env["FAKE_LOG"], env["FAKE_PROMPT_LOG"]):
@@ -143,13 +144,15 @@ def amend_graph(r, nodes):
     (r / "restart.request").write_text("1")
 
 # ---------------- E1: the incident — amend lands while the spawn queues on a seat ----------------
-# The blocker run (separate run dir, SAME global seats dir, cap=1) holds the only
-# seat with a live child; the main run's node then queues deterministically.
+# The blocker run (separate run dir, SAME global seats dir) holds ALL FOUR pool
+# seats (env cap 4 — the validator's floor; the per-run meta ceiling is deleted,
+# SLIM-30 WP-23) with live children; the main run's node then queues
+# deterministically.
 BLOCKER_GOAL = "GO byft8-blocker SLEEP 5"
 OLD = "GO byft8-victim-OLD"
 NEW = "GO byft8-victim-NEW"
-rB = mk("byft8-blocker", [{"id": "h", "type": "agent", "goal": BLOCKER_GOAL}], timeout=None,
-        node_timeout=60)
+rB = mk("byft8-blocker", [{"id": f"h{i}" if i else "h", "type": "agent", "goal": BLOCKER_GOAL}
+         for i in range(4)], timeout=None, node_timeout=60)
 rM = mk("byft8-victim", [{"id": "b", "type": "agent", "goal": OLD, "timeout": 30}])
 
 out_box = {}
@@ -215,8 +218,8 @@ check("E1: released tickets do not leak (global seats dir empty at the end)",
       seats_left() == [], str(seats_left()))
 
 # ---------------- E2: control — no amend, the queued spawn proceeds unchanged ----------------
-rB2 = mk("byft8-ctl-blocker", [{"id": "h", "type": "agent", "goal": "GO byft8-ctl-block SLEEP 3"}],
-         node_timeout=60)
+rB2 = mk("byft8-ctl-blocker", [{"id": f"h{i}" if i else "h", "type": "agent", "goal": "GO byft8-ctl-block SLEEP 3"}
+         for i in range(4)], node_timeout=60)
 rC = mk("byft8-ctl", [{"id": "c", "type": "agent", "goal": "GO byft8-ctl", "timeout": 30}])
 tc = threading.Thread(target=lambda: runx("byft8-ctl-blocker", "ctlb", timeout=90), daemon=True)
 tc.start()
@@ -239,8 +242,8 @@ check("E2: control — queued spawn launched once, done, NO stale_graph death",
 check("E2: control tickets do not leak", seats_left() == [], str(seats_left()))
 
 # ---------------- E3: DELETE mid-queue — refused, never launched, run ends over the new graph ----------------
-rB3 = mk("byft8-del-blocker", [{"id": "h", "type": "agent", "goal": "GO byft8-del-block SLEEP 4"}],
-         node_timeout=60)
+rB3 = mk("byft8-del-blocker", [{"id": f"h{i}" if i else "h", "type": "agent", "goal": "GO byft8-del-block SLEEP 4"}
+         for i in range(4)], node_timeout=60)
 rD = mk("byft8-del", [{"id": "d", "type": "agent", "goal": "GO byft8-del-OLD", "timeout": 30}])
 td1 = threading.Thread(target=lambda: runx("byft8-del-blocker", "delb", timeout=90), daemon=True)
 td1.start()

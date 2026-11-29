@@ -2989,11 +2989,6 @@ STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_poli
                          # key: token-only per the repo cost-trust law
                          # (issue #124 scope decision 2026-10-14).
                          "budget",
-                         # est-2ek.1.856 deep review D2: the advertised per-run
-                         # seat-cap opt-out ("graph max_seats: 0") is a REAL key —
-                         # accepted here, validated by value below, baked into
-                         # run.json by the door; the runner's _max_seats honours it.
-                         "max_seats",
                          # est-2ek.1.166: the version handshake — an author may
                          # declare the minimum plugin version the graph needs;
                          # a stale runner refuses LOUDLY at arm time, naming both.
@@ -3041,7 +3036,7 @@ GRAPH_KEY_MIN_VERSION = {
     "requires_plugin": "1.3.1",
     "result": "1.3.2",
     "on_exit": "1.3.7",
-    "budget": "1.3.9", "max_seats": "1.3.9",
+    "budget": "1.3.9",
     "params": "1.4.0", "run_context": "1.4.0",
     # WF-GRAFT-1: wake-noise tiers. Floor is the next feature release (never earlier
     # than proven — a 1.3.x door genuinely refuses this key, so the hint a stale door
@@ -3604,17 +3599,6 @@ def structural_graph_errors(graph, extra_keys=()):
     if graph.get("budget") is not None:
         for m_ in budget_shape_errors(graph["budget"], "graph root"):
             E("budget", m_)
-    # est-2ek.1.856 deep review D2: the advertised per-run seat-cap opt-out is
-    # measured by the SAME law as the operator knobs — one integer inside
-    # [SEAT_CAP_FLOOR, SEAT_CAP_CEILING] or the explicit 0 off-sentinel; bool is
-    # the typo shape. A bad value refuses at submit naming the key, never
-    # 'unknown graph key' and never a silent default (SeatCapError is a
-    # ValueError, so the refuse message carries the knob name and range).
-    if "max_seats" in graph:
-        try:
-            _seat_cap_valid(graph["max_seats"], "graph max_seats")
-        except SeatCapError as e_:
-            E("max_seats", str(e_))
     # est-2ek.1.166: shape-only here (dot-integer string); the staleness
     # refusal itself belongs at the arm/launch seams so it names the runner's
     # own version — same message the door and the boot guard both use.
@@ -8015,22 +7999,22 @@ def _seat_cap_valid(v, label):
     return n
 
 
-def seat_max_seats(meta_cap=None, dotenv_reader=None):
+def seat_max_seats(dotenv_reader=None):
     """The global agent-seat cap, resolved at every use (config is re-read, never baked).
 
-    Precedence (est-2ek.1.856): explicit per-run run.json meta max_seats (the door's
-    existing knob, 0 disables) > WORKFLOW_MAX_SEATS env > config workflows.max_seats
-    > SEATS_DEFAULT. An operator-named cap (env or config) MUST be an integer inside
-    [SEAT_CAP_FLOOR, SEAT_CAP_CEILING] or this raises SeatCapError — an invalid value
-    is a clear door error (refuse before any write or spawn), never a silent default.
-    0/false via env/config is NOT the opt-out (0 would silently disable the
-    semaphore); the opt-out stays the explicit per-run meta max_seats.
+    Precedence (est-2ek.1.856): WORKFLOW_MAX_SEATS env > .env files read fresh
+    (est-gxjh6) > config workflows.max_seats > SEATS_DEFAULT. An operator-named
+    cap (env or config) MUST be an integer inside [SEAT_CAP_FLOOR,
+    SEAT_CAP_CEILING] or this raises SeatCapError — an invalid value is a clear
+    door error (refuse before any write or spawn), never a silent default. The
+    documented opt-out is the explicit WORKFLOW_MAX_SEATS=0 off-sentinel
+    (est-g255 guidance); `false` and other garbage are the typo shape and raise.
+    A per-run graph key deliberately does NOT exist: capacity is the operator's
+    job, and the pool's recorded .cap (first writer wins) is its single truth.
     Config is read core-first (load_config_readonly — the seat's profile-aware
     config, including the `workflows` section core defaults away), then a lite
     top-level scan of <home>/config.yaml for bare hosts without hermes_cli
     (same shape as seat_forbidden_models)."""
-    if isinstance(meta_cap, int) and not isinstance(meta_cap, bool):
-        return meta_cap
     env = (os.environ.get("WORKFLOW_MAX_SEATS") or "").strip()
     if env:
         return _seat_cap_valid(env, "WORKFLOW_MAX_SEATS")

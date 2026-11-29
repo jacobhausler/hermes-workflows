@@ -225,7 +225,7 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | Path | What writes it | When |
 |---|---|---|
 | `graph.json` | door at submit; runner on amend consumption | frozen plan — the committed definitions whose efp decides staleness |
-| `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder, `max_seats`) |
+| `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder) |
 | `amends.jsonl` | door | one row per admitted amendment; the physical line ordinal IS the amendment revision |
 | `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded`, `gate.held`/`gate.released` … |
 | `nodes/<id>.json` | runner | committed node records (efp-guarded). A gate's commit carries the answer. Failed/partial records carry `node_facts` (`error_class`, `final`, `log_path`, `prompt_path`, attempts) and, on a wall death, the `wall_account` ([03-incidents.md](03-incidents.md)) |

@@ -41,8 +41,9 @@ Where the pool lives: `WF_SEATS_DIR` if set, else `<runs_root>/.seats`; the
 Cap law (unchanged, restated where operators read occupancy): the pool truth
 comes from `WORKFLOW_MAX_SEATS` (env or `.env`) or config
 `workflows.max_seats` — an integer in [4, 64], or `0` to disable the
-semaphore. The graph key `max_seats` is a per-run CEILING that lowers within
-range and never raises the pool truth; a malformed knob refuses the launch
+semaphore. There is no per-run graph cap key: capacity is the operator's
+knobs, one pool truth, first-writer-wins per seats dir; a malformed knob
+refuses the launch
 (`seat_cap`). Seat deaths type as `seat_wait` (queue starved past the node
 wall — zero tokens spent, `exhaustion_reason: queue_timeout`) and
 `seat_unsupported` (no /proc and no `ps` to prove ancestor identity); both

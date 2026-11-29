@@ -215,10 +215,11 @@ items = [{"goal": "reply ok"}] * 4 + [{"goal": "QSLEEP 6 FAILME reply ok"}] * 2
     # re-enters exactly that branch).
     {"id": "join", "type": "agent", "after": ["fan"], "goal": "FAILME join"}]}))
 (storm / "run.json").write_text(json.dumps({
-    "hermes_bin": FAKE, "item_concurrency": 6, "max_seats": 0,
+    "hermes_bin": FAKE, "item_concurrency": 6,
     "owner": {"session_id": "az9-storm-session"},
     "straggler_grace_s": 2, "straggler_poll_s": 0.5}))
-env = dict(os.environ, WF_SEATS_DIR=str(HOME / "seats"), FAKE_LOG=str(HOME / "fake.log"))
+env = dict(os.environ, WF_SEATS_DIR=str(HOME / "seats"), FAKE_LOG=str(HOME / "fake.log"),
+           WORKFLOW_MAX_SEATS="0")
 cp = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", storm.name],
                     env=env, capture_output=True, text=True, timeout=300)
 storm_events = [json.loads(l) for l in

@@ -3699,7 +3699,7 @@ def act_run(args):
         return {"error": f"invalid seat cap: {e} "
                         "(WORKFLOW_MAX_SEATS env or config workflows.max_seats; an integer "
                         f"in [{_common.SEAT_CAP_FLOOR}, {_common.SEAT_CAP_CEILING}], or unset "
-                        "for the default; the per-run opt-out stays graph max_seats: 0)"}
+                        "for the default; the documented opt-out is WORKFLOW_MAX_SEATS=0)"}
     # 1.1 (RATIFY F2): profile validation runs on the RENDERED graph ({run.KEY} resolved).
     bad = _profile_error(graph)
     if bad:
@@ -3944,13 +3944,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     _pv = _common.plugin_version()
     if _pv:
         meta["plugin_version"] = _pv
-    # est-2ek.1.856 deep review D2: the advertised per-run seat-cap opt-out is
-    # baked where the runner reads it — run.json meta max_seats (the structural
-    # pass has already validated the value: integer in [4,64] or the explicit 0
-    # off-sentinel; _max_seats honours meta over env/config). Absent = key never
-    # written: a plain run keeps the exact golden key set.
-    if "max_seats" in graph:
-        meta["max_seats"] = graph["max_seats"]
     if binding is not None:
         # est-bwv0h: THE RUN RECORD IS THE ARCHIVE. The triple (row/graph bytes,
         # effective binding — tune defaults included, engine version) is the whole
@@ -5071,29 +5064,17 @@ def act_amend(args):
     _name_changed = meta.get("name") != new["name"]
     if _name_changed or _includes or _include_notes:
         meta["name"] = new["name"]
-    # est-2ek.1.856 deep review D2: run.json's meta max_seats is the CURRENT
-    # graph's truth — SET-OR-REMOVE like the include notes: an amend that
-    # declares max_seats bakes it, an amend whose graph drops the key must drop
-    # it from run.json too (a stale opt-out surviving a graph swap would leave
-    # the runner honouring a cap its own graph no longer declares).
-    _MS_MISSING = object()                            # one sentinel, compared by identity
-    _ms_before = meta.get("max_seats", _MS_MISSING)   # pre-amend truth, before mutation
-    _ms_now = new.get("max_seats", _MS_MISSING)
-    if _ms_now is not _MS_MISSING:
-        meta["max_seats"] = new["max_seats"]
-    else:
-        meta.pop("max_seats", None)
+    _MISSING = object()                               # sentinel for the stamp check below
     # est-yka3m: the arg-channel stamp (run.json `knob_arg_keys`) describes the
     # LAUNCHED bytes. An amend replaces graph.json with author truth and the
     # widths stay frozen anyway (#580 B1), so the stamp dies with the bytes it
-    # described — set-or-drop, the same law as the include notes and max_seats
-    # above. A save(run_id) after an amend re-shelves re-shelves the amended
+    # described — set-or-drop, the same law as the include notes above.
+    # A save(run_id) after an amend re-shelve re-shelves the amended
     # author bytes unstripped.
-    _kab_before = meta.get("knob_arg_keys", _MS_MISSING)
+    _kab_before = meta.get("knob_arg_keys", _MISSING)
     meta.pop("knob_arg_keys", None)
     if (_name_changed or _includes or _include_notes
-            or _ms_before != _ms_now
-            or _kab_before is not _MS_MISSING):
+            or _kab_before is not _MISSING):
         mtmp = r / f"run.json.{os.getpid()}.tmp"
         mtmp.write_text(json.dumps(meta, ensure_ascii=False))
         os.replace(mtmp, r / "run.json")

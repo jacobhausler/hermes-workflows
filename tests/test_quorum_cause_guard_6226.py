@@ -56,7 +56,8 @@ class QuorumCauseGuard(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith(("HERMES_WF_", "HERMES_SESSION_", "HERMES_UI_SESSION_"))}
         env.update(HERMES_HOME=str(self.home), WF_RUNS_ROOT=str(self.home / "runs"),
-                   HERMES_WF_HERMES_BIN=str(self.bin), PYTHONDONTWRITEBYTECODE="1")
+                   HERMES_WF_HERMES_BIN=str(self.bin), PYTHONDONTWRITEBYTECODE="1",
+                   WORKFLOW_MAX_SEATS="0")
         self.env = patch.dict(os.environ, env, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -72,7 +73,7 @@ class QuorumCauseGuard(unittest.TestCase):
         r = self.make_run("child")
         n = {"id": "work", "type": "agent", "goal": goal, "timeout": 10}
         meta = {"_run": r, "_procs": {}, "_spawn_n": {}, "_procs_lock": threading.RLock(),
-                "_stop": threading.Event(), "hermes_bin": str(self.bin), "max_seats": 0}
+                "_stop": threading.Event(), "hermes_bin": str(self.bin)}
         event = threading.Event()
         release = wf._seat_release
         def release_then_event(seat):
@@ -137,7 +138,7 @@ class QuorumCauseGuard(unittest.TestCase):
                            "items": ["winner", "banner", "fenced"]}}
         (r / "graph.json").write_text(json.dumps({"name": r.name, "nodes": [node]}))
         (r / "run.json").write_text(json.dumps({"hermes_bin": str(self.bin),
-             "concurrency": 1, "item_concurrency": 3, "max_seats": 0, "node_timeout": 10}))
+             "concurrency": 1, "item_concurrency": 3, "node_timeout": 10}))
         p = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", str(r)],
                            capture_output=True, text=True, timeout=25)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)

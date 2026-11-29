@@ -30,7 +30,7 @@ def run_wave(home, policy, expected_goals):
     (run / "graph.json").write_text(json.dumps(graph))
     (run / "run.json").write_text(json.dumps({
         "hermes_bin": str(HERE / "fake"), "concurrency": 1,
-        "item_concurrency": 1, "node_timeout": 10, "max_seats": 0,
+        "item_concurrency": 1, "node_timeout": 10,
     }))
     # Serial admission makes the third item queued at majority, not a sleep race.
     log = home / "fake.log"
