@@ -1,0 +1,34 @@
+{
+  "lane": "closecrew5 / bd_2026-11-13-s20-dogfood-linux",
+  "candidate": "93701e631ca00b84c73d89bec4f900504c2d320b",
+  "branch": "ship20/closecrew5/s20-dogfood-linux",
+  "date_utc": "2026-11-29",
+  "archive": {
+    "command": "python3 scripts/pack.py",
+    "file": "hermes-workflows-1.4.13.zip",
+    "sha256": "d09b85992fa5ec7eba3b1ebc9a5f28db6a6e521845f9b8d681fe8ae4b13e221e",
+    "entries": 577,
+    "sidecar_source_commit": "93701e631ca00b84c73d89bec4f900504c2d320b"
+  },
+  "isolated_install": {
+    "shape": "fresh venv (python 3.14.9) + pinned core caafe538 (v0.23.3, the CI HERMES_PIN) + node v22.22.1; archive unpacked into a dedicated HERMES_HOME plugins dir; the estate gateway untouched",
+    "commands": ["uv venv", "uv pip install -e <core> --override <pillow-pin>", "python -m zipfile -e <archive> plugins/", "hermes plugins validate <plugin-dir>", "node --check desktop/plugin.js", "python3 scripts/make_public.py <out>"],
+    "validate": "Validation passed (private-import lines are the standing catalog-rule notices, rc=0)",
+    "esm_parse": "OK",
+    "scrub": "0 scrub hits (943 files published)"
+  },
+  "suite_at_candidate": {
+    "shape": "scripts/suite.py 8-shard parallel + merge (the CI contract)",
+    "parallel_pass": {"total": 514, "red": 17, "red_detail": "4 exit-124 wall timeouts; 13 timing/env-sensitive"},
+    "serial_rerun_stable_path": {
+      "green": ["test_11_integration_crash_resume.py", "test_11_integration_lane_supervisor.py", "test_killer_attribution_32b.py"],
+      "attributed_artifacts": {
+        "session_env_leak": "test_11_integration_team.py — crew-session HERMES_WF_* inherited into child env; the test asserts their absence",
+        "unrooted_interpreter": "test_run_binding.py — residency door refuses a venv argv0 under a run-dir/work home; CI setup-python roots admit",
+        "fleet_load_timing": "budget_cue, concurrency_retry_knobs, wall_truth, wall_extend, turn_accounting, incident_response, config_input pair, jam8, model_law, resume_fresh_session_102, amended_roster_race — spawn-delay-sensitive with dozens of workflow seats hot on this host"
+      }
+    },
+    "authoritative_gate": "this branch push triggers the repo CI (8-shard merge admission) at the candidate; the candidate had no prior CI run (statuses: pending, check-runs: 0)"
+  },
+  "tracker_note": "bd_2026-11-13-s20-dogfood-linux is NOT FOUND in the study store (show: deleted/purged record; full-store export lists zero dogfood rows); successor row filed by sibling lane"
+}
