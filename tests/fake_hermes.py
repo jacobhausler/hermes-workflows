@@ -247,60 +247,6 @@ if _FAKE_MODE == "effect_once":
     except ValueError: pass
     print("```json\n" + json.dumps({"result": "ok", "goal": q.splitlines()[0]}) + "\n```", flush=True)
     sys.exit(0)
-# est-flah (field report, 2026-10-02): the narrow-vocabulary relay enum-gate shape — a child
-# whose --reasoning value the RELAY itself rejects (the door's route table missed it)
-# must die with the server's "Supported types are ..." 400 so the runner's escape
-# hatch can clamp-to-nearest and re-drive. FAKE_SUPPORTED_EFFORTS (csv, default
-# 'xhigh,medium,low') = the relay's vocabulary; FAKE_REJECT_EFFORT = the single value
-# rejected ('*' = reject whatever is asked whenever it is outside the supported set).
-if _FAKE_MODE == "reasoning_gate400":
-    _sup = [s.strip() for s in os.environ.get("FAKE_SUPPORTED_EFFORTS", "xhigh,medium,low").split(",") if s.strip()]
-    _rej = os.environ.get("FAKE_REJECT_EFFORT", "").strip()
-    _got = args[args.index("--reasoning") + 1] if "--reasoning" in args else ""
-    if not _got and os.environ.get("FAKE_NOARGV_GATE"):
-        # #709: the funnel strips --reasoning off every spawn argv — the relay
-        # never SEES the asked value. With FAKE_NOARGV_GATE the gate keys on the
-        # spawn's attempt instead (attempt 1 rejects with the vocabulary 400;
-        # attempt 2 accepts, carrying the transport twin when
-        # FAKE_GATE_THEN_TRANSPORT; attempts 3+ accept). What the runner ASKED
-        # is journaled durably in the run's dispatch.warn stripped pairs — the
-        # permanent observation channel that replaces argv transit.
-        _c = 0
-        if os.environ.get("FAKE_ATTEMPT_DIR"):
-            os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
-            _p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "attempts")
-            _c = int(open(_p).read()) if os.path.exists(_p) else 0
-            open(_p, "w").write(str(_c + 1))
-        _c += 1
-        if _c == 1:
-            print("hermes -z: agent failed: Error code: 400 - {{'error': {{'message': "
-                  "\"Unsupported type: {g}. Supported types are {s}\", 'type': 'invalid_request_error'}}}}"
-                  .format(g=_rej or "high", s=", ".join(_sup)))
-            sys.exit(1)
-        if _c == 2 and os.environ.get("FAKE_GATE_THEN_TRANSPORT"):
-            print("Warning: Unknown toolsets: bogus")
-            print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
-            sys.exit(2)
-    elif _got:
-        _hit = bool(_got) and _got.lower() not in [s.lower() for s in _sup] if _rej == "" or _rej == "*" \
-            else _got == _rej
-        if _hit:
-            print("hermes -z: agent failed: Error code: 400 - {{'error': {{'message': "
-                  "\"Unsupported type: {g}. Supported types are {s}\", 'type': 'invalid_request_error'}}}}"
-                  .format(g=_got, s=", ".join(_sup)))
-            sys.exit(1)
-        if os.environ.get("FAKE_GATE_THEN_TRANSPORT"):
-            # est-vsgj B1 probe: the value the SERVER declared survives the gate,
-            # then the spawn dies the transient shape (transport marker, zero api
-            # calls) so the OUTER ladder respawns it. The respawn must re-ask the
-            # server's value — never re-clamp the author's against the stale
-            # local table. High reappearing after the first accepted medium is
-            # the B1-crossed signature (argv high-medium-high-medium).
-            print("Warning: Unknown toolsets: bogus")
-            print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
-            sys.exit(2)
-if _FAKE_MODE == "toolset_warn_ok":   # est-flah: the CLI warns 'Unknown toolset', still answers (exit 0)
-    print("⚠️  Unknown toolset: bogus")
 if _FAKE_MODE == "transport":      # stable marker oneline the runner can pin (oneshot escalation shape)
     print("Warning: Unknown toolsets: bogus")
     print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
@@ -726,33 +672,6 @@ if _FAKE_MODE == "seed_schema_qh6":   # hw-qh6: schema-retry re-drive must carry
         if "## Dead-attempt artifact inventory (machine preamble)" in q and "qh6seed.md" in q:
             print("```json\n" + json.dumps({"result": "resumed-schema-qh6"}) + "\n```")
             sys.exit(0)
-    print("```json\n" + json.dumps({"wrong": 1}) + "\n```")
-    sys.exit(0)
-if _FAKE_MODE == "seed_gate400_qh6":   # hw-qh6: the gate400 clamp re-drive must carry the #130 inventory.
-    # First spawn (unclamped reasoning) banks a work file and dies the declared-400 shape; the
-    # clamped re-drive answers valid only when its prompt carried the machine inventory naming the
-    # banked artifact (the clamped effort is FAKE_OK_EFFORT).
-    _c = 0
-    if os.environ.get("FAKE_ATTEMPT_DIR"):
-        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
-        _p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "attempts")
-        _c = int(open(_p).read()) if os.path.exists(_p) else 0
-        open(_p, "w").write(str(_c + 1))
-    _got = args[args.index("--reasoning") + 1] if "--reasoning" in args else ""
-    if _got and _got != os.environ.get("FAKE_OK_EFFORT", "medium"):
-        if _c == 0:
-            try:
-                with open("qh6seed.md", "w") as f:
-                    f.write("QH6SEED banked before the gate400 death\n")
-            except OSError:
-                pass
-        print("hermes -z: agent failed: Error code: 400 - {'error': {'message': "
-              "\"Unsupported type: %s. Supported types are %s\", 'type': 'invalid_request_error'}}"
-              % (_got, os.environ.get("FAKE_SUPPORTED_EFFORTS", "xhigh,medium,low")))
-        sys.exit(1)
-    if "## Dead-attempt artifact inventory (machine preamble)" in q and "qh6seed.md" in q:
-        print("```json\n" + json.dumps({"result": "resumed-gate400-qh6"}) + "\n```")
-        sys.exit(0)
     print("```json\n" + json.dumps({"wrong": 1}) + "\n```")
     sys.exit(0)
 if "DEADSEAT" in q:

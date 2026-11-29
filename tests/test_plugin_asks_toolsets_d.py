@@ -3,18 +3,16 @@
 passes the validator but a hostile shape crashes the runner at spawn with a
 TypeError (the reported death: toolsets:["terminal"] -> PathLike TypeError).
 
-Root cause (reproduced minimally, direct-call below): _filter_child_toolsets
-calls .strip() on every element of whatever the author wrote. A dict element
-dies AttributeError, an int element dies AttributeError, a BARE DICT or a bare
-number reaches `"/".join` upstream paths as TypeError — the field is accepted by
-the closed-set validator (toolsets in AGENT_KEYS) yet has no SHAPE check, so
-anything non-List[str] survives validation and detonates at spawn.
+Root cause: the field was accepted by the closed-set validator (toolsets in
+AGENT_KEYS) with no SHAPE check, so anything non-List[str] survived validation
+and detonated at spawn.
 
-Disposition: HONOR (trivially). The runner keeps honoring List[str] and
-comma-strings exactly as before (est-flah clamp law intact); the door and the
-runner's load-time net now reject a non-list-of-strings toolsets at VALIDATE
-with a message naming the node, the key, and the offending value — never a
-spawn-time TypeError, never a silent broadening.
+Disposition: HONOR (trivially). The door and the runner's load-time net reject
+a non-list-of-strings toolsets at VALIDATE with a message naming the node, the
+key, and the offending value — never a spawn-time TypeError. SLIM-30 WP-10
+retired the runner's -t argv face (the pair died at the frozen-route strip
+before Popen), so spawn is plain chat plumbing for any declared selection and
+the door net is the whole enforcement.
 """
 import importlib.util
 import json
@@ -37,24 +35,7 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  [{detail}]" if detail and not cond else ""))
     fails += 0 if cond else 1
 
-# ---- (1) RED repro (direct call, exact reported shapes): hostile toolsets
-# ---- values must NOT raise out of the runner's filter — they are rejected
-# ---- upstream at validation, and the filter itself fails CLOSED to None. ----
-spec = importlib.util.spec_from_file_location("asksD_wf", ROOT / "wf.py")
-wf = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(wf)
-
-for shape in ([{"a": 1}], [123], {"web": "x"}, 5, [["terminal"]]):
-    node = {"id": "a", "type": "agent", "goal": "g", "toolsets": shape}
-    try:
-        out = wf._filter_child_toolsets(None, {"_clamp_warned": set()}, node)
-        crashed = None
-    except Exception as e:
-        out, crashed = None, e
-    check(f"(1) filter survives hostile shape {shape!r} (no exception escapes to spawn)",
-          crashed is None, f"raised {type(crashed).__name__}: {crashed}")
-
-# ---- (2) GREEN: the door REFUSES those shapes at validation, naming the key ----
+# ---- (1) GREEN: the door REFUSES those shapes at validation, naming the key ----
 dhome = BUILD / "home_166d"
 shutil.rmtree(dhome, ignore_errors=True)
 dhome.mkdir(parents=True)
@@ -74,13 +55,13 @@ def run_err(graph):
 for shape in ([{"a": 1}], [123], {"web": "x"}, 5, [["terminal"]]):
     err, blob = run_err({"nodes": [{"id": "a", "type": "agent", "goal": "g",
                                     "toolsets": shape}]})
-    check(f"(2) door rejects toolsets={shape!r} naming node+key",
+    check(f"(1) door rejects toolsets={shape!r} naming node+key",
           "error" in blob and "toolsets" in blob and "a" in blob, err[:160])
 
 for good in (["terminal"], "terminal", ["web", "files"]):
     err, blob = run_err({"nodes": [{"id": "a", "type": "agent", "goal": "g",
                                     "toolsets": good}]})
-    check(f"(2) door ACCEPTS toolsets={good!r} (shape honored)", "error" not in blob,
+    check(f"(1) door ACCEPTS toolsets={good!r} (shape honored)", "error" not in blob,
           err[:160])
 
 # issue #427: `[]` was BLESSED as honored here pre-#427; an empty selection
@@ -89,11 +70,12 @@ for good in (["terminal"], "terminal", ["web", "files"]):
 # tests/test_toolsets_empty_427.py for the full contract.
 err, blob = run_err({"nodes": [{"id": "a", "type": "agent", "goal": "g",
                                 "toolsets": []}]})
-check("(2b) door REFUSES toolsets=[] (issue #427: empty selection broadens)",
+check("(2) door REFUSES toolsets=[] (issue #427: empty selection broadens)",
       "error" in blob and "EMPTY" in blob and '"a"' in blob, err[:200])
 
-# ---- (3) honored end-to-end: toolsets:["terminal"] spawns with -t terminal,
-# ---- NOT a crash, exactly as an author expects (the est-flah law intact) ----
+# ---- (3) honored end-to-end: toolsets:["terminal"] spawns as plain chat ----
+# ---- plumbing — the -t pair is never BUILT (WP-10 retired the argv face), ----
+# ---- the spawn does not crash, the node commits done. ----
 HOME = BUILD / "home_ts166"
 shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
@@ -120,18 +102,12 @@ p = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", "asksD-honor"],
                    capture_output=True, text=True, timeout=120)
 rec = json.loads((r / "nodes" / "a.json").read_text())
 line = argv_log.read_text().splitlines()[0] if argv_log.exists() else ""
-# #709 truth: the honored list is filtered and appended by the BUILDER (unit-
-# covered in test_enum_clamp_5med_flah / test_spawn_expressibility_483 E2b); on
-# a strip host the -t pair never reaches the CHILD — the spawn is plain chat
-# plumbing and the drop is journaled LOUD (dispatch.warn names the exact pair).
-check("(3) honored: child spawns (chat plumbing, no crash) — the -t pair is stripped at the funnel (#709)",
+# WP-10 truth: the runner no longer builds a -t pair at all (it died at the
+# frozen-route strip before Popen), so the honored selection is inert argv-wise
+# and no strip event is owed for it.
+check("(3) honored: child spawns (chat plumbing, no crash) — no -t pair on argv",
       "-t" not in line.split() and "terminal" not in line and "chat --query-file" in line,
       line[:200])
-_ts_evts = [json.loads(l) for l in (r / "events.jsonl").read_text().splitlines()]
-check("(3) the -t terminal drop is journaled: dispatch.warn names the exact pair",
-      any(e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip"
-          and e.get("node") == "a" and e.get("stripped") == [["-t", "terminal"]]
-          for e in _ts_evts), json.dumps(_ts_evts)[-200:])
 check("(3) node commits done (no PathLike/TypeError death)",
       rec.get("status") == "done",
       json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")})[:300])

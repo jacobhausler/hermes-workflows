@@ -2113,7 +2113,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
         if "toolsets" in n:
             # spool key c258f0730346b426 (from est-2ek.1.142): the field passed
             # the closed-set validator with NO shape check, so a dict/int/nested
-            # element survived to spawn and detonated inside _filter_child_toolsets
+            # element survived to spawn and detonated inside the runner's spawn-time filter
             # (the reported PathLike/TypeError death). Refuse every non-List[str]
             # / comma-string shape at the door, naming node+key+value; the
             # honored shapes stay exactly the runner's (list of strings,

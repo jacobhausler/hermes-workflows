@@ -4871,264 +4871,6 @@ def _quota_note(model, marker, provider=None):
     except Exception:
         pass
 
-# ---------- est-flah: resolve-time clamps (reasoning effort + toolsets) ----------
-# Two verified child-death shapes (field report, 2026-10-02):
-#   (1) a lane whose relay enum-gates reasoning_effort hard-400s a canonical
-#       value the door's route table missed ("Unsupported type: high. Supported
-#       types are xhigh, medium, low") — provider_400 is permfail, so the node
-#       died with zero recourse;
-#   (2) an unknown toolset name makes `hermes chat -t` warn, and on the -z path
-#       ALL-invalid toolsets exit 2 BEFORE the child runs.
-# The law here: never spawn a child the runner can already see will die, and
-# when the SERVER's own enum message proves the lane narrower than declared,
-# clamp-to-nearest and re-drive once instead of a permfail. "Nearest" is the
-# core law (agent/reasoning_effort.clamp_effort): weaker-first, never escalate
-# cost, never land on 'none' for an enabled ask, bespoke (non-ladder) names
-# pass through — custom providers may use them.
-EFFORT_ORDER = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
-
-def _nearest_supported(requested, supported):
-    """Clamp `requested` onto `supported` (the lane's/relay's vocabulary), or None
-    when there is nothing honest to clamp to. Mirrors core clamp_effort's law:
-    supported passthrough -> None (no clamp happened); bespoke (non-ladder)
-    requested -> None at resolve (pass through); otherwise nearest by ladder
-    index, ties weaker (never escalates), 'none' excluded (it switches thinking
-    OFF — never a degradation target for an enabled ask); when nothing weaker
-    exists, the supported floor is the closest honest match."""
-    sup = [s for s in (str(x).strip().lower() for x in (supported or ())) if s]
-    req = str(requested or "").strip().lower()
-    if not sup or not req or req in sup:
-        return None
-    if req == "none":
-        return None                                     # explicit no-thinking ask: passes through untouched
-    ladder = [s for s in sup if s in EFFORT_ORDER and s != "none"]
-    if not ladder:
-        return None
-    if req not in EFFORT_ORDER:
-        return None                                     # bespoke name: pass through
-    ri = EFFORT_ORDER.index(req)
-    # Core clamp_effort's law (agent/reasoning_effort.py): strongest WEAKER
-    # supported level; when nothing weaker exists the supported FLOOR is the
-    # closest honest match. NEVER escalates — a weaker-first clamp can only
-    # reduce cost, never silently raise it.
-    below = [s for s in ladder if EFFORT_ORDER.index(s) < ri]
-    return max(below, key=lambda s: EFFORT_ORDER.index(s)) if below \
-        else min(ladder, key=lambda s: EFFORT_ORDER.index(s))
-
-def _bespoke_middle(supported):
-    """A bespoke (non-ladder) requested value against a server-declared supported
-    set: the middle of that set by ladder order — deterministic, neither the
-    cheapest nor the most expensive assumption. None when nothing is orderable."""
-    ladder = [s for s in (str(x).strip().lower() for x in (supported or ())) if s]
-    ladder = [s for s in ladder if s != "none"] or ladder
-    if not ladder:
-        return None
-    ladder.sort(key=lambda s: EFFORT_ORDER.index(s) if s in EFFORT_ORDER else -1)
-    return ladder[len(ladder) // 2]
-
-# The relay enum-gate shape, exactly as the fake relays it (field report): the
-# server NAMES its vocabulary — that message is the only trustworthy source for
-# a lane narrower than any table the runner could carry.
-_GATE400_RE = re.compile(r"unsupported type:\s*([\w.+-]+).*?supported types are\s+([\w.,\s+-]+)",
-                         re.I | re.S)
-
-def _gate400_parse(text):
-    """(requested, [supported...]) from an enum-gate 400 marker, or None."""
-    m = _GATE400_RE.search(text or "")
-    if not m:
-        return None
-    sup = [s.strip().strip(".,;:").lower() for s in m.group(2).split(",") if s.strip()]
-    return (m.group(1).strip().strip(".,;:").lower(), sup) if sup else None
-
-def _lane_label(node):
-    m = node.get("model") or "seat-default"
-    p = node.get("provider")
-    return f"model={m}" + (f" provider={p}" if p else "")
-
-def _clamp_warn(run, meta, node, kind, requested, clamped, lane, supported):
-    """ONE warning per (node, kind, requested, clamped, lane, supported) — the
-    escape-hatch respawn re-enters run_child and must not spam events."""
-    seen = meta.setdefault("_clamp_warned", set())
-    key = (node.get("id"), kind, str(requested), str(clamped), lane, tuple(supported or ()))
-    if key in seen:
-        return
-    seen.add(key)
-    log(run, "node.clamped", node=node.get("id"), kind=kind, requested=requested,
-        clamped=clamped, lane=lane, supported=list(supported or ()))
-    emit(f"wf: CLAMP {node.get('id')} {kind} requested={requested} -> {clamped} "
-         f"(lane: {lane}; supported: {', '.join(supported) if supported else 'unknown'})")
-
-def _resolve_child_reasoning(run, meta, node, override=None, override_source=None,
-                             index=None, cache=None):
-    """The value to actually pass --reasoning at spawn: author's value clamped to
-    the lane's supported set (weaker-first), logged once. Unknown lane tables
-    never invent a verdict — the value passes through and the gate-400 escape
-    hatch (server-declared set) is the recourse. run.json `reasoning_lanes`
-    {provider: [values]} overrides the core-derived table (test seam, same
-    shape as hermes_bin).
-
-    est-vsgj B1-crossed: a gate-400 clamp is a fact about this (node, index,
-    lane, requested) for the RUN, not just for the inner re-drive. Without
-    memory, the OUTER ladders (transient/bounded) respawn through spawn() with
-    no override, re-clamp the author's value against the stale table, and the
-    server rejects it again — argv high-medium-high-medium, one needless
-    gate-400 per respawn. `cache` (runner-private meta, never persisted)
-    remembers server-declared values; only override_source="server" may WRITE
-    it — a test-seam override can never poison it."""
-    val = override if override is not None else node.get("reasoning")
-    if not val:
-        return None
-    req = str(val).strip().lower()
-    if req == "none":
-        return "none"                                   # wfcommon's extension, always valid
-    authored = node.get("reasoning")
-    areq = str(authored).strip().lower() if authored else None
-    key = (node.get("id"), index, (node.get("provider") or "").strip().lower(),
-           node.get("model"), areq)
-    if override is not None:
-        # est-flah gate-400 escape hatch: the override came FROM the server's
-        # own declared supported set (deep review #163 B1) — re-clamping it
-        # against the STALE local lane table re-creates the very provider_400
-        # the re-drive exists to escape (relay:[high] vs server medium/low
-        # re-spawned --reasoning high, twice, and the gate400 record falsely
-        # claimed clamped=medium). The server's word outranks the local table;
-        # the override is passed through verbatim (one sealed loop: run_child
-        # only re-enters this leg from the gate-400 re-drive).
-        if override_source == "server" and isinstance(cache, dict) and areq:
-            cache[key] = req                # keyed by the AUTHOR's ask: the outer
-                                            # ladder re-asks authored, never medium
-                                            # (survives to the outer ladders)
-        return req
-    if isinstance(cache, dict) and key in cache:
-        return cache[key]                   # outer-ladder respawn: ask the server's
-                                            # value again, never re-learn the 400
-    lanes = meta.get("reasoning_lanes")
-    provider = (node.get("provider") or "").strip().lower()
-    supported = None
-    if isinstance(lanes, dict):
-        for k, v in lanes.items():
-            if str(k).strip().lower() == provider:
-                supported = list(v)
-                break
-    elif provider == "openai-codex":
-        try:
-            from agent.reasoning_effort import route_supported_efforts
-            supported = list(route_supported_efforts(node.get("provider"), node.get("model")))
-        except Exception:
-            supported = None
-    if supported is None:
-        try:
-            supported = list(wfcommon.reasoning_levels())
-        except Exception:
-            return str(val)
-    hit = _nearest_supported(req, supported)
-    if hit is not None and hit != req:
-        _clamp_warn(run, meta, node, "reasoning", req, hit, _lane_label(node), supported)
-        return hit
-    return str(val)
-
-def _filter_child_toolsets(run, meta, node):
-    """The list to pass -t at spawn, or None ONLY when the author declared
-    nothing at all. Deep review #163 B2 rewrote the validation leg: bare
-    `toolsets.validate_toolset` is NOT the child's complete namespace — the
-    chat child itself (cli_init_mixin._init_toolsets) keeps every name that
-    validates OR is a configured mcp_servers key OR a plugin-declared toolset
-    key, and only WARNS on the rest. The runner's weaker check silently
-    dropped valid plugin/MCP/legacy names, and an all-unknown collapse to an
-    OMITTED -t was never the promised no-op: omission selects the seat's
-    full default toolsets — a silent broadening (boundary probe: the same
-    persisted 4-tool graph spawned 41 defaults with unchanged bytes).
-    Contract now: mirror the child's own acceptance exactly — keep everything
-    the child would keep, drop only the unknown residue; when NOTHING is
-    known, pass the flag through VERBATIM (the child's warn-and-continue is
-    its documented semantics; its honest typed death beats our silent
-    broadening). Core not importable => pass through, never hard-fail here.
-    est-2ek.1.166 toolsets slice (spool c258f0730346b426): a hostile shape
-    (dict/int/nested element) is refused at the DOOR and at graph load, but
-    this seam still fails CLOSED to None on any non-List[str]/comma-string —
-    a spawn-time AttributeError/TypeError is never the author's experience.
-    issue #427 amends the contract's tail: a DECLARED-EMPTY selection (`[]` /
-    empty comma-string) is REFUSED at graph load by validate_graph_errors —
-    -t cannot express zero toolsets and omission BROADENS, so silently
-    returning None there contradicted the opening sentence. None here still
-    means no selection to pass: undeclared, hostile shape, or an empty
-    selection persisted before the #427 gate (warned via node.clamped, never
-    silent)."""
-    ts = node.get("toolsets")
-    if ts is None:
-        return None
-    if not (isinstance(ts, str)
-            or (isinstance(ts, list)
-                and all(isinstance(x, str) for x in ts))):
-        return None                                  # hostile shape: fail closed
-    names = [s.strip() for s in (ts if isinstance(ts, list) else str(ts).split(",")) if str(s).strip()]
-    if not names:
-        # issue #427: DECLARED-but-empty (`[]` / empty/whitespace/comma-only
-        # string) is a real minimisation that -t cannot express: an empty flag
-        # value collapses in the core to "use config defaults" and an OMITTED
-        # flag broadens — both spellings fail the author's ask OPEN. The door
-        # (wfcommon.validate_graph_errors) now refuses this shape at graph
-        # load, so it reaches here only via a graph persisted before the gate
-        # (old-run resume): record one node.clamped warning — the broadening
-        # becomes visible in the event log instead of silent — then fail
-        # closed to None like every other un-honorable shape.
-        if run and ts is not None:
-            _clamp_warn(run, meta, node, "toolsets", repr(ts),
-                        "(omitted — empty selection; refused at graph load "
-                        "since #427, this graph predates the gate; the child "
-                        "BROADENS to the seat's default toolsets)",
-                        _lane_label(node), [])
-        return None
-    if any(n.lower() in ("all", "*") for n in names):
-        return names                                   # the child's own all-semantics
-    if all(n.lower() == "none" for n in names):
-        # est-flah's pinned sentinel (NOT an unknown name): toolsets:"none" is
-        # the author explicitly declaring "no selection request" — the flag is
-        # omitted and ONE warning records it. Distinct from an all-UNKNOWN
-        # list, which must ride verbatim below: an author's typo is not a
-        # silent broadening, but the sentinel is the author's own ask.
-        _clamp_warn(run, meta, node, "toolsets", ",".join(names),
-                    "(omitted — the author's explicit 'no selection')",
-                    _lane_label(node), names)
-        return None
-    try:
-        from toolsets import validate_toolset
-    except Exception:
-        return names                                   # cannot judge on this host: pass through
-    try:
-        from hermes_cli.plugins import get_plugin_toolset_keys_nowait
-        plugin_keys = set(get_plugin_toolset_keys_nowait() or ())
-    except Exception:
-        plugin_keys = set()
-    try:
-        from hermes_cli.config import read_raw_config
-        _cfg = read_raw_config() or {}
-        _mcp = _cfg.get("mcp_servers") if isinstance(_cfg.get("mcp_servers"), dict) else {}
-        mcp_keys = {str(k) for k in _mcp}
-    except Exception:
-        mcp_keys = set()
-    keep, dropped = [], []
-    for n in names:
-        try:
-            ok = bool(validate_toolset(n)) or n in plugin_keys or n in mcp_keys
-        except Exception:
-            ok = True                                   # validator itself failed: pass through
-        (keep if ok else dropped).append(n)
-    if keep and dropped:
-        _clamp_warn(run, meta, node, "toolsets", ",".join(names),
-                    ",".join(keep), _lane_label(node), list(keep))
-        return keep
-    if not keep:
-        # All-unknown: the flag rides VERBATIM (child warns, the graph author
-        # sees their typo surface as a typed child death) — NEVER omitted,
-        # because omission silently hands the child every default toolset.
-        _clamp_warn(run, meta, node, "toolsets", ",".join(names),
-                    "(passed verbatim — no name is known to this seat; the "
-                    "child warns and continues; -t omitted here would BROADEN "
-                    "selection, which is never the author's ask)",
-                    _lane_label(node), names)
-        return names
-    return keep or None
 
 def _classify_rc_output(out):
     """(error_class, last-marker line) from the child's MERGED stdout/stderr
@@ -7103,8 +6845,8 @@ def _left_live_record(pid, stuck, note, r=None):
            "raw": (r.get("raw") or "")[-2000:], "ms": r.get("ms", 0),
            "tree_descendants": stuck, "tree_proof": "stuck",
            "attempts": r.get("attempts", 1)}
-    # deep review #163c B3: the quarantine FAIL path of the gate-400 re-drive
-    # (and both retry ladders) stamps the dead attempt into attempts_log BEFORE
+    # deep review #163c B3: the quarantine FAIL paths of both retry ladders
+    # stamp the dead attempt into attempts_log BEFORE
     # calling us; dropping it here erased the only evidence of WHICH attempt
     # died unquarantinable. Carry it forward like the log paths.
     if r.get("attempts_log") is not None:
@@ -9115,7 +8857,7 @@ def _cli_display_title_capable(meta):
 
 
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
-              inputs="", index=None, resume_preamble="", reasoning_override=None,
+              inputs="", index=None, resume_preamble="",
               seat_cancel=None, seat_hold=None, seat_admit_lock=None, model_override=None, wall_s=None):
     # est-g255 P255-1: seat_cancel is the fan-out's quorum cancel Event — it
     # aborts a seat wait and blocks the atomic spawn exactly like meta['_stop'].
@@ -9257,23 +8999,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         cmd += ["-m", str(model_override)]
     elif node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
-    # est-flah + deep review #163 B2: nothing reaches the CLI verbatim that the
-    # runner can already see will die — unknown effort clamps to
-    # nearest-supported; the -t list is validated against the CHILD's own
-    # namespace (validate OR configured mcp_servers OR plugin toolset keys),
-    # unknown residue dropped with one warning, an all-unknown list rides
-    # VERBATIM (omission would silently broaden to the seat's full defaults —
-    # never the author's ask). Warnings land in
-    # events.jsonl as node.clamped, once per (node, kind, requested, clamped).
-    _eff = _resolve_child_reasoning(run, meta, node, override=reasoning_override,
-                                    override_source="server" if reasoning_override is not None else None,
-                                    index=index,
-                                    cache=meta.get("_reasoning_server_clamp"))
-    if _eff: cmd += ["--reasoning", _eff]
-    _ts = _filter_child_toolsets(run, meta, node)
-    if _ts is not None: cmd += ["-t", ",".join(_ts)]
-    if node.get("max_turns"): cmd += ["--max-turns", str(node["max_turns"])]
-    if node.get("run_budget"): cmd += ["--run-budget", str(node["run_budget"])]
     # est-yq2xq: on seats whose gateway freezes the route at session create, the
     # creation-override pairs above make every child die rc=2 (see
     # #483: the same seam, one question later — can the launch argv carry this
@@ -10237,68 +9962,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                              f"typed malformed turn; not harvestable). Verdict: {verdict}",
                     "error_class": "malformed_turn", "raw": (out or "")[-2000:], "ms": ms,
                     "final": final_reply, **sk, **evd}
-        if eclass == "provider_400" and reasoning_override is None:
-            # est-flah escape hatch: the SERVER itself named the vocabulary the
-            # lane accepts ("Unsupported type: high. Supported types are xhigh,
-            # medium, low") — a fact no resolve-time table could have carried.
-            # One re-drive with the clamped value instead of a permfail; the
-            # re-drive's own reasoning_override seals the hatch (no loop).
-            g = _gate400_parse(out)
-            if g:
-                req_g, sup_g = g
-                target = _nearest_supported(req_g, sup_g)
-                if target is None and req_g and req_g not in EFFORT_ORDER:
-                    target = _bespoke_middle(sup_g)     # bespoke name: middle of the declared set
-                if target is not None and target != req_g:
-                    _clamp_warn(run, meta, node, "reasoning_gate400", req_g, target,
-                                _lane_label(node), sup_g)
-                    # #61 quarantine law binds the gate-400 re-drive exactly like
-                    # both retry ladders (deep review #163 B3): the dead attempt's
-                    # descendants may still hold the worktree — isolate (killpg +
-                    # /proc-prove dead via the survivor registry) BEFORE the next
-                    # Popen, or fail closed typed. An unproven tree is exactly the
-                    # contamination the law exists to forbid.
-                    iso = _isolate_prior(meta, {"pid": proc.pid, "spawn": spawn_no,
-                                                "tree_pids": _tree_live,
-                                                "attempts_log": [
-                                                    {"attempt": 0, "error_class": "provider_400",
-                                                     "at": now(), "gate400_dead": True}]},
-                                         "node", {"node": node["id"], "index": index})
-                    if iso is not None:
-                        # deep review #163c B3: `r` is NEVER bound on this rc!=0
-                        # path (it belongs to the transient ladder below) — the
-                        # dead attempt's evidence rides in via the r dict we
-                        # handed _isolate_prior, which now carries attempts_log
-                        # forward into the typed record. Reading local `r` here
-                        # was an UnboundLocalError: no typed record, no stamp.
-                        al = list(iso.get("attempts_log") or [])
-                        al.append({"attempt": len(al), "error_class": "provider_400", "at": now(),
-                                   "gate400_clamp": target, "quarantine": "failed"})
-                        iso["attempts_log"] = al
-                        return iso
-                    r2 = run_child(meta, node, byid, goal, context, schema,
-                                   attempt_note=attempt_note, steering=steering, attempt=attempt,
-                                   skey=skey, inputs=inputs, index=index,
-                                   # hw-qh6: the clamp re-drive is a fresh session too — seed it
-                                   # with the #130 inventory like every other re-drive path.
-                                   resume_preamble="\n\n".join(
-                                       p for p in (resume_preamble,
-                                                   _resume_hint_block(run, node, index)) if p),
-                                   reasoning_override=target,
-                                   seat_cancel=seat_cancel, seat_hold=seat_hold,
-                                   seat_admit_lock=seat_admit_lock,  # est-g255 r2 R1: the admit lock must survive every re-drive
-                                   model_override=model_override)
-                    r2["ms"] = r2.get("ms", 0) + ms
-                    r2["reasoning_gate400"] = {"requested": req_g, "clamped": target,
-                                               "supported": sup_g}
-                    al = list(r2.get("attempts_log") or [])
-                    al.append({"attempt": len(al), "error_class": "provider_400", "at": now(),
-                               "gate400_clamp": target})
-                    r2["attempts_log"] = al
-                    return r2
         # WF-GRAFT-2 (est-imp1z): the generic-death settle gate. Every typed
         # deterministic class above (config_input, quota_exhausted, lease_busy,
-        # malformed_turn, cap, signals, provider_400…) already returned with its
+        # malformed_turn, cap, signals…) already returned with its
         # own fact — this classifier reclassifies NOTHING of that. For a death
         # that would otherwise land `unknown`, the classifier is the single gate:
         # a line-scoped transient sentinel types it `transport` (the same
@@ -10451,8 +10117,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                       resume_preamble="\n\n".join(p for p in (resume_preamble, hint) if p),
                       seat_cancel=seat_cancel, seat_hold=seat_hold,
                       seat_admit_lock=seat_admit_lock,  # est-g255 r2 R1: admit atomicity survives the correction re-drive
-                      model_override=model_override,
-                      reasoning_override=reasoning_override)
+                      model_override=model_override)
         r["ms"] = r.get("ms", 0) + ms   # wall time of BOTH attempts
         return r
     eclass = "schema"   # sprint101 #3: was 'no_json' when unparseable, 'schema' when invalid
@@ -13480,9 +13145,6 @@ def main(run_id):
     meta["_run"] = run                      # Q1: spawn records + per-spawn logs
     meta["_spawn_n"] = {}                   # per (node,item) spawn counter for log names
     meta["_retries_left"] = _retry_conf_params(meta)[1]   # Q4 per-run retry budget
-    meta["_reasoning_server_clamp"] = {}   # est-vsgj B1-crossed: (node,index,lane,asked)
-                                           # -> server-declared value; runner-private,
-                                           # never persisted; survives outer-ladder respawns
     _width_tracker(meta)                    # #24: observed fan-out width per node
     exit_graph = [jload(run / "graph.json")]
     if prior_status and (prior_status == "crashed" or
