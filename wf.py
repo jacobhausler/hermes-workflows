@@ -6009,19 +6009,15 @@ def _proof_of_life(lp, proc, hb, tree_pids):
         return False
     return _proc_alive(pid) and _proc_boottime(pid) == bt
 
-# est-g2xx (B): GLOBAL cross-process agent-seat semaphore. Under ~13 concurrent
-# seats the pinned model server answered some calls and hung others for 30+ min;
-# every runner sharing a seats dir now holds at most `cap` live agent children.
-# One ticket file per held seat; the count + create is serialized by an flock on
-# <seats>/.lock. A ticket whose pids are all verifiably dead is pruned at acquire.
+# est-g2xx (B): GLOBAL cross-process agent-seat semaphore — every runner
+# sharing a seats dir holds at most `cap` live agent children. One ticket file
+# per held seat; the count + create is serialized by an flock on <seats>/.lock.
+# A ticket whose pids are all verifiably dead is pruned at acquire.
 SEATS_DEFAULT = 4
 # est-2ek.1.856 (FIFO): a waiter that finds the semaphore full registers a
 # queue marker under <seats>/queue/ (NOT a ticket — the ticket glob above never
 # sees the subdir). Admission requires `live < cap` AND no strictly-older live
-# marker (order key (enqueued, uuid)); the blind flock poll made first-poller
-# win, so a long-waiting node starved behind a churn of short runs (field
-# report 2026-10-08 12:19Z: accept_probe sat seat.wait 17 min while short-run
-# cron re-launches re-took every freed seat). Markers gate FAIRNESS only — never
+# marker (order key (enqueued, uuid)); markers gate FAIRNESS only — never
 # capacity; the bounded wait + typed seat_wait stay the outer bound.
 SEAT_QUEUE_DIR = wfcommon.SEAT_QUEUE_DIR          # "queue" — canonical in wfcommon
 SEAT_QUEUE_HB_S = 0.5      # own-marker heartbeat refresh cadence
@@ -6050,13 +6046,10 @@ def _seat_prune_ledger(seats, kind, name, row, reason):
         pass
 
 def _seat_cap_from_env_files():
-    """Operator-set WORKFLOW_MAX_SEATS from the Hermes .env files (est-gxjh6).
-
-    A long-lived runner inherits the ENVIRONMENT OF THE PROCESS THAT LAUNCHED it
-    — a cap set in ~/.hermes/.env (or a profile .env) after the serve process
-    booted is INVISIBLE to os.environ.get for the runner's whole life. Read the
-    files fresh at every cap decision so the fleet knob lands without a restart.
-    The parse is a deliberate subset: plain KEY=VALUE lines, one optional
+    """Operator-set WORKFLOW_MAX_SEATS from the Hermes .env files, read fresh at
+    every cap decision (est-gxjh6: a long-lived runner's os.environ is frozen at
+    its launch instant, so the files are the live face of the fleet knob). The
+    parse is a deliberate subset: plain KEY=VALUE lines, one optional
     `export ` prefix, `#` comments, blank lines; one-layer quotes. Anything odd
     falls through — an unreadable/absent .env is absent, never fatal."""
     try:
@@ -6107,33 +6100,25 @@ def _max_seats(meta):
 
 def _seat_pool_cap(seats, seed=None, ceiling=None):
     """est-mg5o2: the POOL-RECORDED global seat cap — one truth per seats dir.
-
-    The per-process resolution (_max_seats: run.json / env / .env / config /
-    default; _seat_pool_seed: the same minus run.json) only SEEDS the pool: the first admission records its cap in <seats>/.cap
-    and every admission after it — including nested child runners whose
-    inherited env carries a stale, missing or default cap — arbitrates against
-    the RECORDED value, not the inheriting process's environment. Measured
-    defect (est-mg5o2, 2026-10-11): eight live runners under a fleet cap of 12
-    held the estate pool at 6/12 and the fleet near ONE concurrent request
-    because each spawn re-resolved the cap against its own inherited env.
+    Per-process resolution (_max_seats: run.json / env / .env / config /
+    default; _seat_pool_seed: the same minus run.json) only SEEDS the pool: the
+    first admission records its cap in <seats>/.cap and every admission after
+    it — including nested child runners whose inherited env carries a stale,
+    missing or default cap — arbitrates against the RECORDED value, not the
+    inheriting process's environment.
 
     seed=None => READ-ONLY: the recorded cap, or None when the pool has none
     yet (never writes — the seat.wait event / seat_wait error use this).
-    A positive seed records once — first writer wins, cross-process: writers
-    are serialized by the <seats>/.lock flock _seat_acquire holds when it
-    calls this, and the file is replaced atomically. A corrupt/unparsable
-    file is re-seeded, never trusted, never fatal; an unwritable pool falls
-    back to arbitrating the caller's own seed (honest degradation). A recorded
-    value OUTSIDE [SEAT_CAP_FLOOR, SEAT_CAP_CEILING] is treated exactly as
-    corrupt — one loud stderr line naming the value and the band, then the
-    same re-seed — so the read path enforces the same band the admission door
-    validates, instead of a corrupt or hand-edited file silently raising the
-    estate-wide cap far past what the platform was sized for.
-    ceiling (run.json meta max_seats — a per-RUN declaration, not env) acts as
-    a CEILING under the pool cap: the run may hold fewer seats than the pool
-    allows, never more. WORKFLOW_MAX_SEATS=0 disables the semaphore LOCALLY
-    and never touches pool state (_seat_acquire returns before this runs).
-    Operators change a live pool's cap by removing <seats>/.cap while idle."""
+    A positive seed records once — first writer wins, cross-process (writers
+    serialized by the <seats>/.lock flock _seat_acquire holds; atomic
+    replace). Corrupt or out-of-band values are re-seeded with one loud stderr
+    line naming the band, never trusted, never fatal; an unwritable pool
+    arbitrates the caller's own seed (honest degradation). ceiling (run.json
+    meta max_seats — a per-RUN declaration, not env) caps THIS run under the
+    pool truth, never raises it. WORKFLOW_MAX_SEATS=0 disables the semaphore
+    LOCALLY and never touches pool state (_seat_acquire returns before this
+    runs). Operators change a live pool's cap by removing <seats>/.cap while
+    idle."""
     f = Path(seats) / ".cap"
     cap_v = None
     try:
@@ -6226,20 +6211,15 @@ def _seat_holder_live(pid, bt):
 def _seat_live_tickets(seats, anc=()):
     """Held tickets, pruning verifiably dead ones. A ticket held by an ANCESTOR
     of this process (a nested runner launched from inside a seat) is lent, not
-    counted: the parent seat is waiting on us — counting it would deadlock the
-    nest. est-g255 P255-3: a ticket that cannot be read/parsed is UNCERTAIN
-    capacity — counted live and never pruned (never a silent undercount).
-    est-g255 r2 R2: the LENDING exemption requires the child occupant's
-    IDENTITY, not bare PID ancestry membership — the pinned child must pass the
-    same _seat_holder_live test (alive + boottime equal, #80). A contradicted
-    (recycled) child boottime is a stranger wearing the ancestor's pid: no
-    lend, the ticket counts. A live runner holder keeps the ticket occupied, so
-    a stale child pin must never buy a capacity exemption.
-    est-2ek.1.857 (over-admit): a SINGLE death verdict is never load-bearing.
-    Candidates for pruning are re-confirmed after a short settle (the same
-    liveness law, re-run); any holder that reconfirms alive keeps its ticket
-    AND counts as live (an unconfirmed verdict is unknown, and unknown is
-    never undercounted). Every external unlink is logged to .pruned.jsonl."""
+    counted: counting the parent's seat would deadlock the nest, and the
+    lending exemption requires the child occupant's IDENTITY — the pinned child
+    must pass the same _seat_holder_live test, alive + boottime equal (#80) —
+    not bare PID ancestry membership (est-g255 P255-3, r2 R2: a recycled
+    boottime is a stranger wearing the ancestor's pid). An unreadable ticket is
+    UNCERTAIN capacity: counted live, never pruned. A SINGLE death verdict is
+    never load-bearing — prune candidates are re-confirmed after a settle and
+    only a holder dead on BOTH passes is dropped, loudly to .pruned.jsonl
+    (est-2ek.1.857)."""
     live = 0
     doomed = []            # (ticket_path, row|None, holders) — first-pass dead
     for t in seats.glob("*.json"):
@@ -6265,11 +6245,10 @@ def _seat_live_tickets(seats, anc=()):
             continue   # lent: the SAME proven-live child sits in our ancestry
         live += 1
     if doomed:
-        # One settle, then re-run the identical law over every candidate. A
-        # holder that flips back to alive at reconfirmation was a transient
-        # mis-sample (the 857 shape: LIVE tickets unlinked wholesale, cap void):
-        # keep the ticket and count it. Only a candidate dead on BOTH passes is
-        # pruned — loudly.
+        # One settle, then re-run the identical liveness law over every
+        # candidate (est-2ek.1.857): a holder alive at reconfirmation was a
+        # transient mis-sample — keep the ticket and count it. Only a
+        # candidate dead on BOTH passes is pruned — loudly.
         time.sleep(0.05)
         for t, row, holders in doomed:
             if any(_seat_holder_live(p, b) for p, b in holders):
@@ -6424,32 +6403,19 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
     """Wait until a seat is free (<= bounded_s), returning the ticket Path; None
     on bounded-wait expiry / abort(); _SEAT_UNSUPPORTED when full and our
     ancestry is unknowable. cap <= 0 disables the semaphore.
-    est-mg5o2: when pool_seed is supplied, admission arbitrates against the
-    POOL-RECORDED cap (<seats>/.cap, first writer wins) instead of the caller's
-    per-process cap — the caller's cap is only the fallback when the pool holds
-    no truth; pool_seed seeds an unrecorded pool; pool_ceiling (run.json
-    max_seats) caps THIS run under the pool truth. The arbitration runs under
-    the .lock flock, so first-writer-wins and count-then-admit are one
-    cross-process atomic step — a nested child runner whose inherited env
-    carries a stale/missing cap joins the pool's arithmetic, not its own.
-    est-g255 P255-2: the wait is bounded and cancellable THROUGH lock
-    contention — the registry lock is taken by a non-blocking poll that checks
-    deadline/abort between tries, and both are rechecked after the lock is
-    held, immediately before a ticket is written. When admit_lock is supplied
-    it is taken with a TIMEOUTED acquisition (ordering: admit_lock -> .lock
-    flock) so contention on the mutex itself stays bounded and cancellable:
-    deadline/abort are rechecked between timed tries, and abort() is RECHECKED
-    under both locks, atomically with ticket creation — a cancel that lands at
-    any earlier moment is decided against at the ticket-creation instant. A
-    wait that expires or aborts while the mutex is contended returns None
-    (no ticket), the same contract as the flock path.
-    est-g255 r3 (zap probes: parent-admit-lock-probes.json): a bare
-    `with admit_lock:` blocked on Lock.acquire() past bounded_s and past an
-    abort; the acquisition is now a poll of admit_lock.acquire(timeout=...)
-    that checks _out() between tries, mirroring the non-blocking flock poll.
-    est-2ek.1.856 (FIFO): first-poller-wins starved long waiters behind
-    short-run churn. A waiter that finds the door shut registers a queue
-    marker; admission then requires live < cap AND no strictly-older live
+    Pool truth (est-mg5o2): with pool_seed supplied, admission arbitrates
+    against the POOL-RECORDED cap under the .lock flock — one cross-process
+    atomic step (see _seat_pool_cap).
+    Bounded and cancellable THROUGH lock contention (est-g255 P255-2, r3): the
+    .lock flock is taken by a non-blocking poll that checks deadline/abort
+    between tries; admit_lock (ordering: admit_lock -> .lock flock) by a
+    TIMEOUTED acquire() poll mirroring it — never a bare blocking
+    Lock.acquire(), which ignores both bounds. abort() is RECHECKED under both
+    locks, atomically with ticket creation: a cancel that lands at any earlier
+    moment is decided against at the ticket-creation instant. A wait that
+    expires or aborts while contended returns None (no ticket) on both paths.
+    FIFO fairness (est-2ek.1.856): a waiter that finds the door shut registers
+    a queue marker; admission requires live < cap AND no strictly-older live
     marker (order key (enqueued, uuid)). Markers gate fairness only — never
     capacity; the own marker is removed at every exit (admit, expiry, abort,
     unsupported) under the same under-lock recheck contract as tickets."""
@@ -6472,17 +6438,9 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
         while True:
             # est-g255 r2 R1: the cancel-setter synchronizes on admit_lock BEFORE
             # setting its Event (see the fan-out's _cancel_stragglers), so holding
-            # it here — then rechecking abort() under it AND the .lock flock —
-            # makes ticket creation atomic against a cancel landing at any earlier
-            # moment: either the setter won (abort True under our recheck -> no
-            # ticket) or the ticket exists and the setter's scan sees this holder.
-            # est-g255 r3: the acquisition itself must honor the same bounded
-            # contract — a bare `with admit_lock:` blocked on Lock.acquire() past
-            # bounded_s and past an abort (zap probes parent-admit-lock-probes-
-            # json). Poll admit_lock.acquire(timeout=...) and check _out() between
-            # tries; a bounded wait that expires or aborts while the mutex is
-            # contended returns None exactly like the flock path. When no mutex
-            # is supplied the spawn path keeps its nullcontext (unchanged).
+            # it here and rechecking abort() under it AND the .lock flock makes
+            # ticket creation atomic against a cancel landing at any earlier
+            # moment. No mutex supplied => the spawn path keeps its nullcontext.
             if admit_lock is None:
                 al_acquired = False
             else:
@@ -6513,13 +6471,10 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
                         if _out():
                             return None
                         # est-mg5o2 x est-2ek.1.856: the pool-recorded cap is grafted
-                        # INSIDE the FIFO admission path. We already hold admit_lock AND
-                        # the .lock flock, so first-writer-wins (<seats>/.cap) is a
-                        # cross-process fact and the cap read here is the same one the
-                        # queue-marker decision below uses: admission is `live < cap`
-                        # (pool truth, not this process's inherited env) AND no strictly-
-                        # older live marker (FIFO). Markers still gate fairness only,
-                        # never capacity; a corrupt .cap re-seeds, never fatal.
+                        # INSIDE the FIFO admission path — under admit_lock AND the
+                        # flock, so admission is `live < cap` (pool truth, not this
+                        # process's inherited env) AND no strictly-older live marker;
+                        # markers gate fairness only, never capacity.
                         if pool_seed is not None:
                             _pc = _seat_pool_cap(seats, seed=pool_seed,
                                                  ceiling=pool_ceiling)
