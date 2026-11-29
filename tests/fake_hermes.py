@@ -367,12 +367,6 @@ if _FAKE_MODE == "quota":          # #24: subscription-quota 429 with a reset ho
     print('Provider said: HTTP 429: {"error": {"message": "ChatGPT or Codex '
           'Subscription usage limit reached, resets in ~109 hours"}}')
     sys.exit(1)
-if _FAKE_MODE == "resume_policy":  # est-25t/E19: the update-wall shape — banner head,
-    # fallback-switch noise, the REAL cause on the last Error: line, argparse-class rc=2.
-    print("Warning: A previous `hermes update` pulled new code; restart the gateway to load it.")
-    print("Switching to the seat default model for this session.")
-    print("Error: Resume retains gateway session policy; creation overrides are unsupported on resume.")
-    sys.exit(2)
 if _FAKE_MODE == "quota_horizonless":   # est-25t/E21: account-state 429 WITHOUT a reset
     # horizon — today's `_TRANSPORT_STATUS` pin burns the whole ladder on a deterministic
     # account fact; the phrase carries none of the #24-era quota tokens.
