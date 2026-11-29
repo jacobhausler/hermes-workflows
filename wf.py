@@ -501,6 +501,93 @@ def _stale_route_receipt_clear(meta, node, spawn_no):
         reason="re-drive after a route-family death (stale receipt, w56)")
     return True
 
+def _route_guard_remediation(run, graph, meta):
+    """bd_2026-11-13-0w8m: self-remediating route_inexpressible records.
+
+    The #483 guard's OWN remedy is an amend (require_route:false / drop the pin
+    / add a profile), but require_route is a _POLICY_KEY — deliberately excluded
+    from def_hash/efp so a route-policy flip never un-freezes committed DONE
+    work. The exclusion has a twin consequence: the amended lane's committed
+    refusal stays efp-valid, so a respawned runner re-derives the same
+    WORKFLOW_FAILED forever and never consults the amended spec (field:
+    20261128-093253-potwide3 — amends rev1-3 on disk, refusal re-emitted, stop
+    no-op'd 'already: failed', recovery cost stop+kill-generation+redrive).
+
+    The law now: at BOTH points where a runner (re)derives its frontier from
+    committed records — boot and wave-boundary hot-reload — every lane whose
+    committed failure carries error_class=route_inexpressible (the node record,
+    or for a fan-out, any item record) gets the guard re-run against the LIVE
+    definition. Expressible now ⇒ the refusal was spent: retire the node record
+    and the lane's FAILED item legs (done/partial/skipped receipts stand and
+    ride the per-item replay-skip in the fan-out worker), each archived as ONE
+    line in nodes/<stem>.redrive-history.jsonl exactly as the redrive verb
+    (#692) does, so the re-driven commit folds the dead generation into
+    attempts_log. Loud by law: node.route_guard_remediated names the lane.
+    Fail-closed: a lane the live guard still refuses keeps its record
+    byte-identical — this hook never swallows a live refusal, it only retires
+    one the current spec no longer supports. Returns the remediated node ids."""
+    byid = {n["id"]: n for n in (graph.get("nodes") or [])
+            if isinstance(n, dict) and n.get("id")}
+    remediated = []
+
+    def _spent(rec):
+        return (isinstance(rec, dict) and rec.get("status") == "failed"
+                and rec.get("error_class") == "route_inexpressible")
+
+    for nid, node in byid.items():
+        if node.get("type") not in (None, "agent"):
+            continue
+        nrec_p = run / "nodes" / f"{nid}.json"
+        nrec = jload(nrec_p)
+        item_paths = sorted((run / "nodes").glob(f"{nid}.[0-9]*.json"))
+        carry = _spent(nrec) or any(_spent(jload(p)) for p in item_paths)
+        if not carry:
+            continue
+        # Re-run the guard against the LIVE def with the argv face the spawn site
+        # would produce (the refusal function applies the #709 strip itself, so
+        # the judgment is byte-the-same as at spawn; a creation override is a
+        # ladder-time choice, never an author face, so none is passed here).
+        cmd = ["hermes", "chat", "--oneshot"]
+        if node.get("profile"):
+            cmd += ["-p", str(node["profile"])]
+        if node.get("model"):
+            cmd += ["-m", str(node["model"])]
+        if node.get("provider"):
+            cmd += ["--provider", str(node["provider"])]
+        if _spawn_expressibility_refusal({**meta, "_run": run}, node, cmd, 1) is not None:
+            continue                       # still inexpressible: the stand is the truth
+        archived = 0
+        for p in [nrec_p] + item_paths:
+            rec = jload(p)
+            if not (isinstance(rec, dict) and rec):
+                continue
+            if p != nrec_p and rec.get("status") != "failed":
+                continue                   # preserved receipts untouched
+            try:                           # the redrive fold: archive-then-unlink
+                hst = {"attempt": rec.get("attempts"),
+                       "error_class": rec.get("error_class"),
+                       "status": rec.get("status"),
+                       "at": (rec.get("committed_at") or rec.get("started") or now()),
+                       "archived_efp": rec.get("efp"),
+                       "redriven": True,
+                       "remedy": "route_guard_remediation"}
+                if isinstance(rec.get("metrics"), dict):
+                    hst["metrics"] = rec["metrics"]
+                with open(run / "nodes" / f"{p.stem}.redrive-history.jsonl", "a") as hf:
+                    hf.write(json.dumps(hst, ensure_ascii=False, default=str) + "\n")
+            except OSError:
+                pass                       # a lost archive line never blocks a re-drive
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
+            archived += 1
+        log(run, "node.route_guard_remediated", node=nid, records_retired=archived,
+            detail="amended spec re-passes the #483 guard; the committed refusal is "
+                   "spent and the lane re-drives under the current definition")
+        remediated.append(nid)
+    return remediated
+
 def _profile_evidence(node):
     name = node.get("profile")
     return {"profile": name, "profile_home": str(profile_home(name))} if name else {}
@@ -11948,6 +12035,50 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                 except Exception:
                                     pass
             def one(i, item):
+                # bd_2026-11-13-0w8m: per-item replay-skip. The redrive verb
+                # (#692) preserves done/partial/skipped fan-out receipts —
+                # "only the failed leg re-runs; done legs stay" — but until this
+                # hook the re-driven executor re-spawned EVERY item, so the
+                # response's preserved[] was cosmetic for in-node items and a
+                # node-scoped redrive re-burned completed work (field: auditkit
+                # 211406 — items .0/.2/.5 listed preserved and still re-ran).
+                # The law now: an item whose canonical record is a committed
+                # done/partial/skipped fact under the CURRENT effective
+                # fingerprint replays as that fact — zero spawn, zero tokens,
+                # item.finished replayed:true, and the aggregate certifies
+                # against the same receipt bytes (item_records_certified re-reads
+                # the disk records anyway, so the claim is byte-identical by
+                # construction). A stop/re-drive of a fan-out thus behaves per
+                # item exactly as the node-level replay-skip law behaves per node.
+                _pres = jload(run / "nodes" / f"{_node_file(node, i)}.json")
+                if (isinstance(_pres, dict)
+                        and _pres.get("status") in ("done", "partial", "skipped")
+                        and record_efp_valid(_pres, byid, node)):
+                    r = {k: _pres[k] for k in ("status", "output", "error",
+                                               "error_class", "reason", "ms",
+                                               "skey", "log_path", "metrics",
+                                               "served_model", "harvested")
+                         if k in _pres}
+                    r.setdefault("ms", 0)
+                    r["attempts"] = _pres.get("attempts") or 1
+                    r["attempts_log"] = _pres.get("attempts_log") or []
+                    r["replayed"] = True
+                    with lock:
+                        results[i] = {**r, "item": item}
+                        if r["status"] == "done":
+                            done_count[0] += 1
+                    log(run, "item.finished", node=nid, index=i, status=r["status"],
+                        error=(r.get("error") or "")[:300] or None,
+                        error_class=r.get("error_class"), attempts=r["attempts"],
+                        attempts_log=r["attempts_log"], tail=None,
+                        log_path=str(run / "runner.log"),
+                        child_log_path=r.get("log_path"), skey=r.get("skey"),
+                        ms=r.get("ms"), replayed=True)
+                    try:
+                        _straggler_tick(r)
+                    except Exception:
+                        pass
+                    return
                 # an item's own `goal` wins over the fan-out template (papercut 2026-09-22:
                 # items[].goal was silently ignored, children got the placeholder template)
                 own = (item.get("goal") if isinstance(item, dict) and isinstance(item.get("goal"), str) and item["goal"].strip()
@@ -13579,6 +13710,11 @@ def main(run_id):
     _evidence_amendments(run, "boot")
     rs = Run(run)
     exit_graph[0] = rs.graph
+    # bd_2026-11-13-0w8m: an amendment admitted while this runner was down can
+    # spend a committed route_inexpressible refusal without moving any efp
+    # (route-policy keys are efp-invisible by design) — retire spent refusals
+    # BEFORE the frontier is derived so the lane re-drives under the live spec.
+    _route_guard_remediation(run, rs.graph, meta)
     consumed, steering = set(), {}
     splice_logged = set()   # est-ij0: one node.spliced per released node per runner
 
@@ -13601,6 +13737,11 @@ def main(run_id):
             except OSError: pass
             if ok:
                 rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded")
+                # bd_2026-11-13-0w8m: the same spent-refusal retirement at the
+                # hot edge — an amend consumed at this boundary can make a lane
+                # that already died route_inexpressible expressible without
+                # moving its efp; the reload re-checks the guard and re-drives.
+                _route_guard_remediation(run, rs.graph, meta)
                 # E18: the amendment just consumed at this wave boundary ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision).

@@ -126,7 +126,16 @@ non-blocking commit pre-wave, park/hold post; a deferred gate journals
      CLI `wf.py redrive <run_id>`. An omitted mode rides `same-fingerprint-resume`;
      a `redrive_fingerprint_drift` refusal writes NOTHING, names the drifted nodes,
      and points at `--mode=new-fingerprint-rerun` — the token-spending rerun, which
-     stays explicit-only.
+     stays explicit-only. The preserved fan-out receipts are honored EXECUTOR-side
+     (bd_2026-11-13-0w8m): a re-driven node re-spawns only its failed legs — an item
+     whose committed record is a done/partial/skipped fact under the current efp
+     replays as that fact (`item.finished` with `replayed:true`, zero spawns), so
+     `preserved` names what actually stays put; and a committed `route_inexpressible`
+     refusal spent by a route-policy amend (policy keys are efp-invisible by design)
+     is retired at boot/hot-reload by re-running the guard against the live def
+     (`node.route_guard_remediated`) — the named amendment remedy now remediates
+     without stop/kill-generation/redrive surgery, and a still-inexpressible lane
+     keeps its record verbatim.
    - `stop` is terminal, not rollback; external effects need reconciliation before
      any rerun.
 5. A run reading `interrupted` is unfinished work with no live runner: inspect saved
