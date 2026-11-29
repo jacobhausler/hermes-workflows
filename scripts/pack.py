@@ -150,10 +150,10 @@ INCLUDE_FILES = (
     # `approval` token is allowed — absent from the ZIP the armed P5 bridge is a
     # permanent silent no-op (est-4vnq finding-4, the sibling shape verbatim).
     "approval_bridge.py",
-    # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
-    # guarded import, degrades to None by design when absent) — absent from the
-    # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
-    # packaged install (the est-4vnq finding-4 pack law). Stdlib-only.
+    # #566 debt (est-hf4wq): wf.py spec-loads this eagerly at module top
+    # (SLIM-30 WP-06) — absent from the ZIP, the parked-hold watchdog #566
+    # just shipped is a hard ImportError at runner start (est-4vnq finding-4
+    # pack law). Stdlib-only.
     "park_watch.py",
     # #571 (est-ip975 PR-2/3): the shipped tests/test_tick_bridge.py imports this
     # at top level (flat root layout) — absent from the ZIP the watchdog-tick

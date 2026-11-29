@@ -155,8 +155,10 @@ def main():
         # est-imp1z (WF-GRAFT-2): the runner spec-loads outcome.py as a REQUIRED
         # sibling (same import-purity law as wfcommon.py), so a staged install dir
         # must carry it — absent, the runner refuses to start rather than run
-        # without the exit-0-is-not-success classifier.
-        for f in ("wf.py", "wfcommon.py", "outcome.py"):
+        # without the exit-0-is-not-success classifier. SLIM-30 WP-06: the park
+        # watchdog joined that required-sibling list (eager spec-load, pack.py
+        # ships it) — park_watch.py rides here for the same reason.
+        for f in ("wf.py", "wfcommon.py", "outcome.py", "park_watch.py"):
             (install / f).write_text((ROOT / f).read_text())
         fake_bin = install / "fake-hermes"          # child lives IN the install dir
         fake_bin.write_text(FAKE)
