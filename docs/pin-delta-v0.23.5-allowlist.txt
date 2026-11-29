@@ -1,0 +1,97 @@
+# pin_delta_check allow-list evidence: HERMES_PIN v0.23.3 (caafe5389ae) -> v0.23.5 (a428f5344f)
+# Generated from scripts/pin_delta_check.py over the tag-pair delta and adjudicated
+# per class, 2026-11-29 (re-pin lane, nightly pass, bead est-425y5).
+# Class notes (why each finding is excusable for OUR hosts):
+#   out_of_band_write — flagged lines are path CONSTANTS, f-string message text,
+#     and scanner regexes read as evidence strings (doctor_platform shell-rc table,
+#     boot_bootstrap/profiles_run_elsewhere/update_backend_notice/backend_migration/
+#     messaging prose + read-only view builders, url_safety /etc docstring,
+#     /etc + /tmp literals in core's own tests). None performs a write at plugin
+#     import on a plugin host.
+#   syspath_import_time — core CLI/web bootstrap (main.py, web_server.py), the
+#     cron scheduler's own checkout-root APPEND (core-process-local, same process
+#     the scheduler already owns), and dev/release tooling (scripts/*, evals/*,
+#     ui-tui/scripts/gateway_bootstrap.py). Plugin imports never pull these modules.
+#   systemd_unit / launchctl_submit / launchd_plist_persistence — the delta's new
+#     GATEWAY BACKEND MIGRATION mechanism (hermes_cli/gateway_migrate_backends_*,
+#     gateway.py, gateway_migrate.py): explicit operator verbs with paired
+#     lifecycle legs IN the same delta (gateway_remove_legacy_units teardown,
+#     migrate-backends kill), and the unit/plist strings are emitted manual-step
+#     HINTS (f-strings) or tests' fake-systemctl assertions. The two
+#     launchd_plist hits outside gateway code (gateway/run_bootstrap.py,
+#     plugins/model-providers/google/api_key.py) are HTTP keepalive — prose and
+#     function names matching the KeepAlive keyword, not launchd usage.
+#   detach_or_daemonize — tools/shell_heredoc.py:31 is the detector's OWN pattern
+#     list (nohup literal); the gateway_migrate_backends_host start_new_session
+#     spawns are the migration verb's new-backend hand-off with the kill/stop
+#     legs above; the rest are core test harnesses. The 133387 class (hand-off
+#     with no teardown leg) does not recur.
+cron/scheduler.py:syspath_import_time
+evals/postmortem/review_probes/deadline_probe.py:syspath_import_time
+evals/vault_fill_live_e2e.py:syspath_import_time
+gateway/run_bootstrap.py:launchd_plist_persistence
+hermes_cli/boot_bootstrap.py:out_of_band_write
+hermes_cli/doctor_platform.py:out_of_band_write
+hermes_cli/gateway.py:systemd_unit
+hermes_cli/gateway_migrate.py:systemd_unit
+hermes_cli/gateway_migrate_backends_apply.py:launchctl_submit
+hermes_cli/gateway_migrate_backends_apply.py:systemd_unit
+hermes_cli/gateway_migrate_backends_host.py:detach_or_daemonize
+hermes_cli/gateway_migrate_backends_host.py:systemd_unit
+hermes_cli/gateway_migrate_backends_plan.py:launchctl_submit
+hermes_cli/gateway_migrate_backends_plan.py:systemd_unit
+hermes_cli/main.py:syspath_import_time
+hermes_cli/profiles_run_elsewhere.py:out_of_band_write
+hermes_cli/update_backend_notice.py:out_of_band_write
+hermes_cli/update_backend_notice.py:systemd_unit
+hermes_cli/web_routers/backend_migration.py:out_of_band_write
+hermes_cli/web_routers/messaging.py:out_of_band_write
+hermes_cli/web_server.py:syspath_import_time
+plugins/model-providers/google/api_key.py:launchd_plist_persistence
+scripts/bundles/desktop.py:syspath_import_time
+scripts/bundles/desktop_prepare.py:syspath_import_time
+scripts/bundles/payload.py:syspath_import_time
+scripts/ci/catalog_core_imports.py:syspath_import_time
+scripts/ci/classify_changes.py:syspath_import_time
+scripts/release.py:syspath_import_time
+scripts/render-builds-table.py:syspath_import_time
+scripts/termux/stage_apt_repo.py:syspath_import_time
+scripts/write_install_stamp.py:syspath_import_time
+tests/ci/test_catalog_core_imports.py:syspath_import_time
+tests/ci/test_catalog_default_plugin_rebuild_lint.py:syspath_import_time
+tests/ci/test_stable_release_graph.py:out_of_band_write
+tests/gateway/test_multiplex_secondary_connect_parallel.py:out_of_band_write
+tests/hermes_cli/backend_migration_race_host.py:detach_or_daemonize
+tests/hermes_cli/gateway_migrate_backends_apply/test_engine.py:systemd_unit
+tests/hermes_cli/test_archive_safe_symlinks.py:out_of_band_write
+tests/hermes_cli/test_backend_migration_marker.py:systemd_unit
+tests/hermes_cli/test_dashboard_auth_prompt.py:detach_or_daemonize
+tests/hermes_cli/test_dashboard_password_command.py:detach_or_daemonize
+tests/hermes_cli/test_dashboard_status_beside_gateway.py:detach_or_daemonize
+tests/hermes_cli/test_doctor_command_install.py:out_of_band_write
+tests/hermes_cli/test_gateway_migrate_backends_apply.py:out_of_band_write
+tests/hermes_cli/test_gateway_migrate_backends_apply.py:systemd_unit
+tests/hermes_cli/test_gateway_migrate_backends_host_writes.py:launchd_plist_persistence
+tests/hermes_cli/test_gateway_migrate_backends_host_writes.py:systemd_unit
+tests/hermes_cli/test_gateway_migrate_backends_kill.py:out_of_band_write
+tests/hermes_cli/test_gateway_migrate_backends_launchd.py:launchctl_submit
+tests/hermes_cli/test_gateway_migrate_backends_launchd.py:launchd_plist_persistence
+tests/hermes_cli/test_gateway_migrate_backends_launchd.py:out_of_band_write
+tests/hermes_cli/test_gateway_migrate_backends_steps_wording.py:out_of_band_write
+tests/hermes_cli/test_gateway_remove_legacy_units.py:systemd_unit
+tests/hermes_cli/test_marked_home_env_values.py:out_of_band_write
+tests/hermes_cli/test_process_identity_canonical_matchers.py:out_of_band_write
+tests/hermes_cli/test_profiles_run_elsewhere.py:out_of_band_write
+tests/hermes_cli/test_profiles_run_elsewhere_marker.py:out_of_band_write
+tests/hermes_cli/test_update_verify_without_old_backend.py:detach_or_daemonize
+tests/hermes_cli/test_web_backend_migration_routes.py:out_of_band_write
+tests/hermes_cli/test_web_backend_migration_routes.py:systemd_unit
+tests/plugins/model_providers/google/test_gemini_native_adapter.py:out_of_band_write
+tests/scripts/test_stage_apt_repo.py:syspath_import_time
+tests/tools/test_browser_vault.py:syspath_import_time
+tests/tools/test_managed_scope_tool_policy.py:out_of_band_write
+tests/tools/test_session_search.py:out_of_band_write
+tests/tools/test_url_safety_managed.py:out_of_band_write
+tools/shell_heredoc.py:detach_or_daemonize
+tools/url_safety.py:out_of_band_write
+ui-tui/scripts/gateway_bootstrap.py:syspath_import_time
