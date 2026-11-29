@@ -4,8 +4,8 @@
 Upstream review (NousResearch/hermes-agent#141665 point 2) rewired presentation:
 the bridge never reads core private internals and never falls back to another
 session. It presents through the PUBLIC route ctx.inject_message into the run
-owner's own session, and the answer comes back on the door's own
-post_gateway_admission wf-release lane. The approval-observer pair stays
+owner's own session, and the answer comes back on the door's own release
+paths (tool action / desktop card). The approval-observer pair stays
 registered as a guarded compat path, gated on tokens this process minted.
 
 Matrix (stdlib-only, PASS/FAIL lines, exit 0 green):
@@ -23,9 +23,9 @@ Matrix (stdlib-only, PASS/FAIL lines, exit 0 green):
   (4) session law: a refused presentation (host says False) degrades to
       'failed' with NO retry and no other session key ever attempted; an
       owner-less run is skipped with no attempt at all.
-  (5) answer lane: a bare typed option on the owner session releases through
-      door._admission_handler -> act_release (zero turns; answer file lands;
-      the run moves off the gate); the next tail sweep RECONCILES the
+  (5) answer lane: the door's own release path (act_release — the tool action)
+      lands the answer file and moves
+      the run off the gate; the next tail sweep RECONCILES the
       instance — terminal bookkeeping, no re-present, no second release; an
       appended re-hold row for the answered gate skips.
   (6) compat observers: pre_approval_request marks a minted token seen; deny
@@ -48,8 +48,9 @@ ROOT = BUILD.parent
 HOME = ROOT / "home-p5ab"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
-# the run's owner session IS this process' session: the admission lane matches
-# on HERMES_SESSION_KEY and _gi_note_open validates it against owner.session_id.
+# the run's owner session IS this process' session: the bridge presents on
+# owner.session_id (run.json), and the door's advisory orphan-revoke reads
+# HERMES_SESSION_ID at call time.
 os.environ["HERMES_SESSION_ID"] = "p5-gw-session"
 os.environ["HERMES_SESSION_KEY"] = "p5-gw-session"
 sys.path.insert(0, str(ROOT))
@@ -216,7 +217,7 @@ try:
 
     # ---- (3) armed: ONE public injection on the owner's session, runner words
     install_trap()
-    ctx = FakeCtx({"hooks_bridge_allow": ["approval_bridge"], "admission_gates": True})
+    ctx = FakeCtx({"hooks_bridge_allow": ["approval_bridge"]})
     door._CTX = ctx
     DOOR["act_release"] = lambda a: (release_calls.append(dict(a)), door.act_release(a))[1]
     armed = bridge.maybe_enable(ctx, DOOR, door._common)
@@ -267,16 +268,11 @@ try:
           bridge._instances.get(t5[0]) if t5 else None)
     bridge._ctx = ctx
 
-    # ---- (5) answer lane: the admission handler releases; reconcile closes --
-    st = door.act_status({"run_id": "p5-run"})   # the owner's turn surfaces the hold: index it
-    rows = door._session_open_gates(door.runs_root(), "p5-gw-session")
-    check("(5) the held gate is indexed for the owner session",
-          any(r["run_id"] == "p5-run" and r["gate_id"] == "g1" for r in rows), rows)
-    out = door._admission_handler(session_key="p5-gw-session", platform="discord",
-                                  source={}, message_id="m1", text="ship-it")
-    check("(5) the bare option releases zero-turn through the admission handler",
-          isinstance(out, dict) and out.get("action") == "handled" and "ship-it" in out.get("reply", ""),
-          json.dumps(out)[:300])
+    # ---- (5) answer lane: the door's release path answers; reconcile closes --
+    res = door.act_release({"run_id": "p5-run", "gate_id": "g1", "answer": "ship-it"})
+    check("(5) the tool-action release answers the held gate",
+          isinstance(res, dict) and res.get("ok") is not False,
+          json.dumps(res)[:300])
     ans = json.loads((RUN / "gates" / "g1.json").read_text())
     check("(5) the answer file rides the door path", ans.get("answer") == "ship-it", ans)
     st = door.act_status({"run_id": "p5-run"})

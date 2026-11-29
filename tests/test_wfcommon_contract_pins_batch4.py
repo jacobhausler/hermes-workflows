@@ -1,8 +1,8 @@
-"""est-vgxp2: batch-4 direct contract pins for the five sweep-c zero-direct-reference callables still un-pinned at shipped tip 1fd7d72 — node_telemetry.node_key, orphan_watch.session_matches, gate_index.index_path, wfcommon.quota_cache_path, wfcommon.stable_argv_roots; every expectation MEASURED against that tip; pointer here (AGENTS.md hint cap full); house shape per merged #620/#624/#635. Stdlib, serial."""
+"""est-vgxp2: batch-4 direct contract pins for the four sweep-c zero-direct-reference callables still un-pinned at shipped tip 1fd7d72 — node_telemetry.node_key, orphan_watch.session_matches, wfcommon.quota_cache_path, wfcommon.stable_argv_roots; every expectation MEASURED against that tip; pointer here (AGENTS.md hint cap full); house shape per merged #620/#624/#635. Stdlib, serial."""
 import os, sys
 from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)) + "/..")
-import gate_index as GI, node_telemetry as NT, orphan_watch as OW, wfcommon as W
+import node_telemetry as NT, orphan_watch as OW, wfcommon as W
 fails = 0
 def check(label, cond):
     global fails; print(("PASS " if cond else "FAIL ") + label); fails += 0 if cond else 1
@@ -24,9 +24,6 @@ check("session_matches: equality for any id; suffix ONLY for >=8-char owners beh
       and OW.session_matches("abcdef1234", "gw:team/abcdef1234") and OW.session_matches(12345678, "gw:12345678")
       and not OW.session_matches("abc", "gw:abc") and not OW.session_matches("abcdef1234", "xabcdef1234")
       and not OW.session_matches("", "x") and not OW.session_matches("x", "") and not OW.session_matches(None, None))
-check("index_path: root joined to the ONE index file name gate-index.jsonl; str and Path roots agree",
-      GI.index_path("/var/runs/r1") == Path("/var/runs/r1/gate-index.jsonl")
-      and GI.index_path(Path("/tmp")) == Path("/tmp/gate-index.jsonl"))
 check("quota_cache_path: the ONE precedence arg > WF_QUOTA_CACHE > HERMES_HOME cache > ~/.hermes default; an empty-string env counts as unset",
       QP({"WF_QUOTA_CACHE": "/env"}, "/arg") == Path("/arg") and QP({"WF_QUOTA_CACHE": "/env"}) == Path("/env")
       and QP({"WF_QUOTA_CACHE": "", "HERMES_HOME": "/hh"}) == QP({"HERMES_HOME": "/hh"}) == Path("/hh/cache/workflow-quota-cache.json")

@@ -28,13 +28,6 @@
     "after": []
   },
   {
-    "case": "test_admission_gates.py",
-    "tier": 1,
-    "burn": "20c9da14eb",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_admission_ledger_85.py",
     "tier": 1,
     "burn": "85",

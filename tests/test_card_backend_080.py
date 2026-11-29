@@ -103,8 +103,8 @@ class CardBackend(unittest.TestCase):
         ctx = Context()
         wf.register(ctx)
         self.assertEqual(set(ctx.hooks), {"post_tool_call", "pre_llm_call",
-                                          "transform_llm_output", "post_gateway_admission",
-                                          "pre_gateway_dispatch", "pre_process_notification",
+                                          "transform_llm_output",
+                                          "pre_process_notification",
                                           "on_session_end",
                                           "on_session_finalize", "agent_loop_stopped",
                                           "on_session_delete"})
