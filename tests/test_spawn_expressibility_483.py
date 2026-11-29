@@ -3,34 +3,30 @@
 expressed in the spawn argv must refuse BEFORE the child starts, never spawn bare,
 silently serve the seat default, and die post-work at the _route_hold billing gate.
 
-The door's liveness ping probes raw credentials; the child routes through the
-spawn argv — two different routing surfaces. The two inexpressible faces this
-gate must cover (row comment 2026-10-20, both re-measured live at the pinned
-baselines):
-  A the profile-less bare spawn: pin declared, no profile evidence (no -p);
-  B the marker-stripped pin: the est-yq2xq omit override (env or marker file)
-    consumes -m/--provider before Popen.
-Since #709 the strip is UNCONDITIONAL (the marker is dead): no spawn argv can
-carry -m/--provider on any host, so the only expressible pin faces are the
-PROFILE face (-p survives — the supported route mechanism) and the
-require_route: false opt-out (est-yq2xq's whole point). An unpinned node is
-auto-route by contract; every drop is journaled (dispatch.warn, E2b2/funnel).
+Since #709 the funnel strip of the creation overrides (-m/--provider) is
+UNCONDITIONAL (the est-yq2xq marker/env arms are dead — inertness pinned by
+test_route_gate_dialog_25t), so the launch argv has exactly ONE expressible
+route face: the PROFILE face (-p survives the strip — that is the supported
+route mechanism). The guard is judged on the FINAL (already-stripped) argv at
+the call site and never re-inspects it: an argv scan could only re-make the
+strip's own judgment. An unpinned node is auto-route by contract; every drop
+is journaled (dispatch.warn, E2b2/funnel).
 
 Law pinned:
-  E1  marker armed + provider/model pin, no profile: typed refusal, ZERO
-      attempts, ZERO billing, event dispatch.refused, and the error names the
-      node, the pin (provider AND model), and the gap. RED at base: bare
-      spawn, seat default billed, no refusal.
-  E2  the SAME node on an un-armed host: runs, and the seat stub bills the
-      pinned route verbatim (expressible path preserved).
-  E3  marker armed + require_route: false ON THE NODE: runs (author accepted
-      fallback — est-yq2xq behavior intact), seat default billed.
-  E4  marker armed + graph `defaults.require_route: false`: runs (precedence
-      matches the door's #25 law).
-  E5  marker armed + provider-only pin with explicit require_route: true:
-      refusal naming the provider (the issue's acceptance face: "names
-      provider + gap").
-  E6  marker armed + NO pin at all: runs (nothing pinned, nothing held).
+  E1  provider/model pin, no profile: typed refusal, ZERO attempts, ZERO
+      billing, event dispatch.refused, and the error names the node, the pin
+      (provider AND model), and the gap. RED at base: bare spawn, seat
+      default billed, no refusal.
+  E2b the pair-drop is exact (every frozen flag loses its value token;
+      everything else rides byte-intact) — the strip law the single-face
+      judgment above rides on.
+  E3  require_route: false ON THE NODE: runs (author accepted fallback —
+      est-yq2xq behavior intact), seat default billed.
+  E4  graph `defaults.require_route: false`: runs (precedence matches the
+      door's #25 law).
+  E5  provider-only pin with explicit require_route: true: refusal naming
+      the provider (the issue's acceptance face: "names provider + gap").
+  E6  NO pin at all: runs (nothing pinned, nothing held).
   E7  the typed class is a member of the closed ERROR_CLASSES set.
   E8  PROFILE-carried pin (the estate shape, #709 truth): the profile face IS
       the expressible route — the child spawns on `-p`, the pin pair strips
@@ -39,9 +35,7 @@ Law pinned:
       and the substrate suite contradict it — truth wins.)
 
 Harness: the repo's own in-process run_child harness with a recording seat
-stub (test_alias_receipt_respawn_318 shape), stdlib only, no network. The
-strip is simulated with a MARKER under the test's own HERMES_HOME — never by
-touching a real one.
+stub (test_alias_receipt_respawn_318 shape), stdlib only, no network.
 """
 import json, os, sys, tempfile, threading
 from pathlib import Path
@@ -75,12 +69,7 @@ LEDGER = HOME / "attempts.ledger"
 os.environ["HERMES_WF_483_LEDGER"] = str(LEDGER)
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
-os.environ.pop("WF_OMIT_POLICY_FLAGS", None)   # the marker is the only actor here
-
-MARKER = HOME / "workflows" / "omit-policy-flags.on"
-MARKER.parent.mkdir(parents=True, exist_ok=True)
-def armed(on):
-    (MARKER.write_text("on") if on else MARKER.unlink(missing_ok=True))
+os.environ.pop("WF_OMIT_POLICY_FLAGS", None)   # #709: the strip is unconditional
 
 def mkrun(name, graph_defaults=None):
     run = RUNS / name
@@ -111,13 +100,12 @@ def ledger_lines():
 
 PROV, MODEL = "example-provider", "example-model-7"
 
-# ---- E1: armed strip + pinned lane with no profile -> refuse BEFORE child start
+# ---- E1: pinned lane with no profile -> refuse BEFORE child start
 LEDGER.write_text("")
-armed(True)
 n1 = node("pinned", provider=PROV, model=MODEL)
 r1 = wf.run_child(META(RUN_A), n1, {"pinned": n1}, "do the work", "", None,
                   skey="wf:ex483a:pinned")
-check("E1 pinned lane under the armed strip: refused, typed",
+check("E1 pinned lane under the unconditional strip: refused, typed",
       r1.get("status") == "failed" and r1.get("error_class") == "route_inexpressible", r1)
 check("E1 ZERO attempts against the seat (refusal is pre-Popen, pre-seat)",
       ledger_lines() == [] and r1.get("ms") == 0, ledger_lines())
@@ -130,21 +118,6 @@ ev1 = [e for e in events(RUN_A) if e.get("event") == "dispatch.refused"]
 check("E1 one dispatch.refused event carrying the typed class",
       len(ev1) == 1 and ev1[0].get("error_class") == "route_inexpressible"
       and ev1[0].get("node") == "pinned", ev1)
-
-# ---- E2: the marker is DEAD (#709, owner order): a leftover marker file
-# changes NOTHING - the same pinned lane refuses identically (strip is
-# unconditional; the old "un-armed host runs expressible" world is gone).
-LEDGER.write_text("")
-armed(True)
-r2 = wf.run_child(META(RUN_A), n1, {"pinned": n1}, "do the work", "", None,
-                  skey="wf:ex483a:pinned#2")
-check("E2 leftover marker inert: same pinned lane refuses identically",
-      r2.get("status") == "failed" and r2.get("error_class") == "route_inexpressible", r2)
-check("E2 the seat stub billed NOTHING (refusal stays pre-Popen)",
-      ledger_lines() == [], ledger_lines())
-check("E2 exactly one MORE refusal event, no new class",
-      len([e for e in events(RUN_A) if e.get("event") == "dispatch.refused"
-           and e.get("error_class") == "route_inexpressible"]) == 2, events(RUN_A)[-2:])
 
 # ---- E2b: the pair-drop is exact (every frozen flag loses its value token;
 # everything else rides byte-intact) - the behavior law for #709.
@@ -174,16 +147,15 @@ check("E2b2 collector names exactly the dropped pairs, flag+value, argv order",
 check("E2b2 collector form byte-identical to the silent form",
       _stripped2 == stripped, _stripped2)
 
-# ---- E3: armed + require_route:false on the node -> est-yq2xq legacy path ---
+# ---- E3: require_route:false on the node -> est-yq2xq legacy path -----------
 LEDGER.write_text("")
-armed(True)
 n3 = node("optout", provider=PROV, model=MODEL, require_route=False)
 r3 = wf.run_child(META(RUN_A), n3, {"optout": n3}, "do the work", "", None,
                   skey="wf:ex483a:optout")
 check("E3 opt-out rides the seat default (strip is unconditional)",
       r3.get("status") == "done" and ledger_lines() == ["/seat-default"], (r3, ledger_lines()))
 
-# ---- E4: armed + graph defaults require_route:false -> precedence honored ---
+# ---- E4: graph defaults require_route:false -> precedence honored -----------
 LEDGER.write_text("")
 n4 = node("graphopt", provider=PROV, model=MODEL)
 r4 = wf.run_child(META(RUN_B), n4, {"graphopt": n4}, "do the work", "", None,
@@ -196,36 +168,34 @@ LEDGER.write_text("")
 n5 = node("provonly", provider=PROV, require_route=True)
 r5 = wf.run_child(META(RUN_A), n5, {"provonly": n5}, "do the work", "", None,
                   skey="wf:ex483a:provonly")
-check("E5 provider-only pin under the armed strip: refused, zero attempts",
+check("E5 provider-only pin under the unconditional strip: refused, zero attempts",
       r5.get("status") == "failed" and r5.get("error_class") == "route_inexpressible"
       and ledger_lines() == [], (r5, ledger_lines()))
 check("E5 the error names the provider and the --provider gap",
       PROV in r5.get("error", "") and "--provider" in r5.get("error", ""), r5)
 
-# ---- E6: armed, nothing pinned -> auto-route untouched -----------------------
+# ---- E6: nothing pinned -> auto-route untouched ------------------------------
 LEDGER.write_text("")
 n6 = node("bare")
 r6 = wf.run_child(META(RUN_A), n6, {"bare": n6}, "do the work", "", None,
                   skey="wf:ex483a:bare")
-check("E6 armed + no pin at all: runs unchanged (auto-route is the ask)",
+check("E6 no pin at all: runs unchanged (auto-route is the ask)",
       r6.get("status") == "done", r6)
 
 # ---- E7: the closed set carries the new class --------------------------------
 check("E7 route_inexpressible is in ERROR_CLASSES",
       "route_inexpressible" in wf.ERROR_CLASSES)
 
-# ---- E8 (#709 TRUTH, rewrote the E8 law the 72c2543 pass left in): a
-# PROFILE-carried pin IS expressible. `-p zap` rides the argv and survives the
-# strip — the strip block's own law: "Profiles (-p) are not creation overrides
-# and survive — that is the supported route mechanism." The pin pair still dies
-# at the funnel, LOUD (dispatch.warn names it); the served-route truth stays
-# policed downstream by the route billing hold, the est-yq2xq legacy posture.
-# What may NEVER happen again is E1: a bare, profile-less pin silently serving
-# the seat default.
+# ---- E8 (#709 TRUTH): a PROFILE-carried pin IS expressible. `-p zap` rides
+# the argv and survives the strip — the strip block's own law: "Profiles (-p)
+# are not creation overrides and survive — that is the supported route
+# mechanism." The pin pair still dies at the funnel, LOUD (dispatch.warn names
+# it); the served-route truth stays policed downstream by the route billing
+# hold, the est-yq2xq legacy posture. What may NEVER happen again is E1: a
+# bare, profile-less pin silently serving the seat default.
 LEDGER.write_text("")
 (HOME / "profiles" / "zap").mkdir(parents=True, exist_ok=True)
 (HOME / "profiles" / "zap" / "config.yaml").write_text("model:\n  default: zap-default\n")
-armed(True)
 n8 = node("zapleg", profile="zap", provider=PROV, model=MODEL)
 r8 = wf.run_child(META(RUN_A), n8, {"zapleg": n8}, "do the work", "", None,
                   skey="wf:ex483a:zapleg")
