@@ -86,7 +86,7 @@ def dumps(obj, *a, **kw):
     caller = sys._getframe(1)
     carrier = (isinstance(obj, dict) and {"version", "items"} <= obj.keys()
                and caller.f_code.co_filename == str(repo / "wf.py"))
-    slot = (caller.f_code.co_name in ("capture_fanout_input", "_publish_fanout_inputs")
+    slot = (caller.f_code.co_name == "_publish_fanout_inputs"
             and isinstance(obj, dict) and set(obj) == {"skey", "item"})
     op = "serialize-image" if carrier else "serialize-slot" if slot else None
     text = _orig_dump(obj, *a, **kw)
@@ -119,9 +119,7 @@ def replace(src, dst, *a, **kw):
 
 
 def fsync(fd):
-    if sys._getframe(1).f_code.co_name in ("capture_fanout_input",
-                                           "_publish_fanout_inputs",
-                                           "_settle_fanout_inputs"):
+    if sys._getframe(1).f_code.co_name == "_publish_fanout_inputs":
         record("fsync")
     return _orig_fsync(fd)
 

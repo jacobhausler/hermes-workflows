@@ -6,7 +6,7 @@ Every substrate fact here is IMPORTED, not reimplemented: the committed
 battery (ship20-cj2-faults-probes.py, historical bytes) is loaded as a
 library, which pins — for this checkout or for nothing — that the runner
 (wf.main over a patched wf.run_child, make_run, prep_output,
-capture_fanout_input, skey_for, _release_terminal_lock), the shared
+skey_for, _release_terminal_lock, _publish_fanout_inputs), the shared
 substrate (wfcommon.fanout_inputs_read / fanout_input_value), the carrier
 layout (fanout-inputs/<nid>.json, {"version":N,"items":{i:{k:{skey,item}}}}),
 the dashboard (plugin_api._view item_metrics extraction, session_id_for era
@@ -390,8 +390,9 @@ def leg_control_static_roster():
 
 def leg_control_writer_probes():
     """POSITIVE control at every root — the capture seam through the
-    product's own writer (wf.capture_fanout_input, the committed probe's
-    own call shape): round-trip, and wrong-attempt silence at the decoder."""
+    product's own writer (wf._publish_fanout_inputs with a one-row plans,
+    the committed probe's own call shape): round-trip, and wrong-attempt
+    silence at the decoder."""
     run = RUNS / "compat-writer"
     (run / "nodes").mkdir(parents=True)
     node = {"id": "review", "type": "agent", "goal": "review {item}",
@@ -399,7 +400,7 @@ def leg_control_writer_probes():
     byid = {"review": node}
     guard = CB.threading.Lock()
     key = wf.skey_for(run, byid, node, 0)
-    wf.capture_fanout_input(run, guard, node, 0, key, ROSTER[0], 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, key, ROSTER[0])], 2)
     img = wc.fanout_inputs_read(run, "review")
     check(img is not None and bool(img), "writer: capture did not read back")
     ok, val = wc.fanout_input_value(img, 0, key)
