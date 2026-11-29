@@ -14,7 +14,9 @@ Since #709 the strip is UNCONDITIONAL (the marker is dead): no spawn argv can
 carry -m/--provider on any host, so the only expressible pin faces are the
 PROFILE face (-p survives — the supported route mechanism) and the
 require_route: false opt-out (est-yq2xq's whole point). An unpinned node is
-auto-route by contract; every drop is journaled (dispatch.warn, E2b2/funnel).
+auto-route by contract; the funnel drop is silent (SLIM-30 WP-13: E2b pins the
+pair-drop directly; the per-attempt dispatch.warn journal retired with the
+read-model collector that consumed it).
 
 Law pinned:
   E1  marker armed + provider/model pin, no profile: typed refusal, ZERO
@@ -33,8 +35,9 @@ Law pinned:
   E6  marker armed + NO pin at all: runs (nothing pinned, nothing held).
   E7  the typed class is a member of the closed ERROR_CLASSES set.
   E8  PROFILE-carried pin (the estate shape, #709 truth): the profile face IS
-      the expressible route — the child spawns on `-p`, the pin pair strips
-      LOUD (dispatch.warn names it), and the billing hold stays the downstream
+      the expressible route — the child spawns on `-p`, the pin pair dies at
+      the funnel (silent since SLIM-30 WP-13; E2b is the unit witness), and the
+      billing hold stays the downstream
       gate. (The 72c2543 pass briefly pinned the opposite law; core_alias D2
       and the substrate suite contradict it — truth wins.)
 
@@ -160,19 +163,6 @@ check("E2b every frozen pair dropped with its value token",
 check("E2b everything else byte-intact in order",
       stripped == ["hermes", "-p", "zap", "chat", "--query-file", "/tmp/-m",
                    "--oneshot", "extra"], stripped)
-# ---- E2b2 (#709 review): the drop is LOUD — the collector form names exactly
-# the pairs removed, in argv order, and its output is byte-identical to the
-# silent form. This is the unit contract behind every dispatch.warn row: the
-# funnel (run_child) passes a collector and journals it per spawn (e2e witnesses:
-# test_failures_0923 Q1, test_turn_accounting_contract_lw1eh, test_routing_routes).
-_dropped = []
-_stripped2 = wf._strip_frozen_route_flags(sample, _dropped)
-check("E2b2 collector names exactly the dropped pairs, flag+value, argv order",
-      _dropped == [["--max-turns", "9"], ["--run-budget", "5"],
-                   ["--reasoning", "high"], ["-t", "web"],
-                   ["-m", "some-model"], ["--provider", "some-prov"]], _dropped)
-check("E2b2 collector form byte-identical to the silent form",
-      _stripped2 == stripped, _stripped2)
 
 # ---- E3: armed + require_route:false on the node -> est-yq2xq legacy path ---
 LEDGER.write_text("")
@@ -218,7 +208,8 @@ check("E7 route_inexpressible is in ERROR_CLASSES",
 # PROFILE-carried pin IS expressible. `-p zap` rides the argv and survives the
 # strip — the strip block's own law: "Profiles (-p) are not creation overrides
 # and survive — that is the supported route mechanism." The pin pair still dies
-# at the funnel, LOUD (dispatch.warn names it); the served-route truth stays
+# at the funnel (silent since SLIM-30 WP-13; E2b is the unit witness); the
+# served-route truth stays
 # policed downstream by the route billing hold, the est-yq2xq legacy posture.
 # What may NEVER happen again is E1: a bare, profile-less pin silently serving
 # the seat default.
@@ -231,11 +222,6 @@ r8 = wf.run_child(META(RUN_A), n8, {"zapleg": n8}, "do the work", "", None,
                   skey="wf:ex483a:zapleg")
 check("E8 profile-carried pin spawns on the profile face: done, seat stub billed",
       r8.get("status") == "done" and ledger_lines() == ["/seat-default"], (r8, ledger_lines()))
-_ev8w = [e for e in events(RUN_A) if e.get("event") == "dispatch.warn"
-         and e.get("kind") == "frozen_route_strip" and e.get("node") == "zapleg"]
-check("E8 the pin pair drop is journaled LOUD, naming exactly -m and --provider",
-      len(_ev8w) == 1 and _ev8w[0].get("stripped") == [["-m", MODEL], ["--provider", PROV]],
-      _ev8w)
 check("E8 the profile-carried leg is NOT refused (no dispatch.refused for this node)",
       not [e for e in events(RUN_A) if e.get("event") == "dispatch.refused"
            and e.get("node") == "zapleg"], events(RUN_A)[-3:])

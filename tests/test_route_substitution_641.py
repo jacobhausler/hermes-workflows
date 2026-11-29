@@ -91,16 +91,12 @@ r1 = wf.run_child(meta, node, {"work": node}, "do the work", "", None,
 check("B1 pinned spawn under the receipt: runs normally",
       r1.get("status") == "done", r1)
 # #709: on a strip host the pin never rides the child argv — the stub bills the
-# seat default; the PIN itself is journaled as a dispatch.warn and policed by
-# the receipt guard on the DEF (B2/B3/B6 below). Exactly one spawn happened.
+# seat default; the PIN rides no argv at all (#709, silent since SLIM-30 WP-13)
+# and is policed by the receipt guard on the DEF (B2/B3/B6 below). Exactly one
+# spawn happened.
 check("B1 the seat stub billed exactly one spawn (pin stripped, journaled — #709)",
       attempts_for("/seat-default") == 1 and attempts_for(f"{SUB_P}/{SUB_M}") == 0,
       LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
-check("B1 the pin drop is journaled: dispatch.warn names -m and --provider",
-      any(e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip"
-          and e.get("stripped") == [["-m", PIN_M], ["--provider", PIN_P]]
-          for e in (json.loads(l) for l in (RUN / "events.jsonl").read_text().splitlines())),
-      (RUN / "events.jsonl").read_text()[-300:] if (RUN / "events.jsonl").exists() else "no events")
 check("B1 the proved-alive receipt is durable in the run dir (route_receipts.json)",
       (RUN / "route_receipts.json").is_file()
       and json.loads((RUN / "route_receipts.json").read_text()).get("work")

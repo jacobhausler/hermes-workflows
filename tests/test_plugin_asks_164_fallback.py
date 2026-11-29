@@ -26,8 +26,10 @@ Engine-driven with the fake hermes (FAKE_MODE=fallback_ladder): since #709 the
 funnel strips the rung's -m before Popen, so the gate keys on the spawn's
 ATTEMPT (FAKE_ANSWER_AT=N: the N-th spawn answers with a fenced json block,
 earlier ones die the transport marker + 0 api calls — the Q4 replay-safe
-shape). The rung order each spawn rode is asserted from the run's durable
-dispatch.warn journal (events.jsonl), not from argv.
+shape). The rung order each spawn rode is asserted from the node.fallback
+event sequence plus the spawn count (SLIM-30 WP-13 retired the per-attempt
+dispatch.warn journal; the funnel strips the pair before Popen, so argv alone
+cannot show which model a spawn was asked to ride).
 """
 import importlib.util
 import json
@@ -94,16 +96,6 @@ def argv_models(argv_log):
     return [l for l in argv_log.read_text().splitlines() if l.strip()]
 
 
-def rung_sequence(r):
-    """#709 truth: the -m value EACH spawn rode, read from the run's durable
-    dispatch.warn journal — the funnel strips the pair before Popen, so the
-    journal (not argv) is the permanent record of rung order."""
-    out = []
-    for e in events(r):
-        if e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip":
-            out.append(next((v for f, v in e.get("stripped") or [] if f == "-m"), None))
-    return out
-
 def events(r):
     p = r / "events.jsonl"
     if not p.exists():
@@ -132,12 +124,12 @@ argv_log.unlink(missing_ok=True)
 out = wf("asks164-fallback", {"FAKE_MODE": "fallback_ladder", "FAKE_API_CALLS": "0",
                               "FAKE_ANSWER_AT": "5", "FAKE_ATTEMPT_DIR": str(HOME / "att-1"),
                               "FAKE_ARGV_LOG": str(argv_log)})
-models = rung_sequence(r)
 rec = json.loads((r / "nodes" / "a.json").read_text())
 check("(1) run lands done (fallback rung answered)", "WORKFLOW_DONE" in out, out)
-check("(1) fallback_models tried IN ORDER after the same-model ladder (journaled rung order, #709)",
-      models == ["m0", "m0", "m0", "m1", "m2"] and len(argv_models(argv_log)) == 5,
-      f"journaled rung sequence: {models} spawns={len(argv_models(argv_log))}")
+check("(1) fallback_models tried IN ORDER after the same-model ladder "
+      "(5 spawns: three same-model rungs then the two declared rungs — the "
+      "node.fallback order below names them, #709 silent funnel)",
+      len(argv_models(argv_log)) == 5, f"spawns={len(argv_models(argv_log))}")
 check("(1) committed record is done on the answering rung",
       rec.get("status") == "done" and rec.get("fallback_model_used") == "m2",
       json.dumps({k: rec.get(k) for k in ("status", "error_class", "fallback_model_used")}))
@@ -155,10 +147,10 @@ argv_log2.unlink(missing_ok=True)
 out2 = wf("asks164-first", {"FAKE_MODE": "fallback_ladder", "FAKE_API_CALLS": "0",
                             "FAKE_ANSWER_AT": "4", "FAKE_ATTEMPT_DIR": str(HOME / "att-2"),
                             "FAKE_ARGV_LOG": str(argv_log2)})
-models2 = rung_sequence(r2)
-check("(2) first answering rung stops the ladder",
-      models2 == ["m0", "m0", "m0", "m1"] and len(argv_models(argv_log2)) == 4
-      and "WORKFLOW_DONE" in out2, f"sequence: {models2}")
+check("(2) first answering rung stops the ladder (m2 NEVER spawns)",
+      len(argv_models(argv_log2)) == 4 and "WORKFLOW_DONE" in out2
+      and [e.get("to_model") for e in events(r2) if e.get("event") == "node.fallback"] == ["m1"],
+      f"spawns={len(argv_models(argv_log2))}")
 
 # ---- (3) other error classes NEVER fall back: a quota-class 429 (reset
 # ---- horizon) is terminal at ONE attempt, zero fallback spawns ----
@@ -169,12 +161,11 @@ r3 = mk("asks164-quota", [{
 argv_log3 = BUILD / "argv_164_quota.log"
 argv_log3.unlink(missing_ok=True)
 out3 = wf("asks164-quota", {"FAKE_MODE": "quota", "FAKE_ARGV_LOG": str(argv_log3)})
-models3 = rung_sequence(r3)
 rec3 = json.loads((r3 / "nodes" / "a.json").read_text())
 check("(3) quota 429 stays one-attempt quota_exhausted — no fallback spawn",
-      models3 == ["m0"] and len(argv_models(argv_log3)) == 1
-      and rec3.get("error_class") == "quota_exhausted",
-      f"spawned {models3}, class {rec3.get('error_class')}")
+      len(argv_models(argv_log3)) == 1 and rec3.get("error_class") == "quota_exhausted"
+      and not [e for e in events(r3) if e.get("event") == "node.fallback"],
+      f"spawns={len(argv_models(argv_log3))}, class {rec3.get('error_class')}")
 
 # ---- (4) no fallback_models key: byte-identical old ladder — same model
 # ---- thrice, transport_exhausted, run blocked, ZERO extra spawns ----
@@ -183,13 +174,14 @@ r4 = mk("asks164-plain", [{"id": "a", "type": "agent", "goal": "GO asks164-plain
 argv_log4 = BUILD / "argv_164_plain.log"
 argv_log4.unlink(missing_ok=True)
 out4 = wf("asks164-plain", {"FAKE_MODE": "fallback_ladder", "FAKE_API_CALLS": "0",
-                           "FAKE_ANSWER_AT": "99", "FAKE_ATTEMPT_DIR": str(HOME / "att-4"),
-                           "FAKE_ARGV_LOG": str(argv_log4)})
-models4 = rung_sequence(r4)
+                            "FAKE_ANSWER_AT": "99", "FAKE_ATTEMPT_DIR": str(HOME / "att-4"),
+                            "FAKE_ARGV_LOG": str(argv_log4)})
 rec4 = json.loads((r4 / "nodes" / "a.json").read_text())
-check("(4) absent key = old behavior: 3 spawns all m0, transport_exhausted",
-      models4 == ["m0", "m0", "m0"] and rec4.get("error_class") == "transport_exhausted"
-      and "WORKFLOW_FAILED" in out4, f"spawned {models4}, out {out4[:80]}")
+check("(4) absent key = old behavior: 3 spawns all m0 (zero fallback events), "
+      "transport_exhausted",
+      len(argv_models(argv_log4)) == 3 and rec4.get("error_class") == "transport_exhausted"
+      and not [e for e in events(r4) if e.get("event") == "node.fallback"]
+      and "WORKFLOW_FAILED" in out4, f"spawns={len(argv_models(argv_log4))}, out {out4[:80]}")
 
 # ---- (5) validation: fallback_models must be a list of non-empty strings,
 # ---- <=8 entries (billing guard); bad shapes rejected at the door ----
@@ -246,10 +238,9 @@ argv_log7 = BUILD / "argv_164_spent.log"
 argv_log7.unlink(missing_ok=True)
 out7 = wf("asks164-spent", {"FAKE_MODE": "fallback_ladder", "FAKE_API_CALLS": "0",
                             "FAKE_OK_MODEL": "zzz", "FAKE_ARGV_LOG": str(argv_log7)})
-models7 = rung_sequence(r7)
 rec7 = json.loads((r7 / "nodes" / "a.json").read_text())
 check("(7) spent-cap boot spawns NOTHING — the refusal bypasses the ladder",
-      models7 == [], f"spawned {models7}")
+      not argv_models(argv_log7), f"spawn lines: {argv_models(argv_log7)}")
 check("(7) no node.fallback event on a refusal boot",
       not [e for e in events(r7) if e.get("event") == "node.fallback"],
       json.dumps([e.get("event") for e in events(r7)]))

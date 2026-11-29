@@ -115,16 +115,6 @@ def events(run):
 def record(run, nid):
     return json.loads((run / "nodes" / f"{nid}.json").read_text())
 
-def stripped_pairs(run, flag=None):
-    """#709: the durable journal of what the builder ASKED and the funnel
-    DROPPED — per spawn, in event order. This is the observation channel that
-    replaced argv transit (the pair never rides the child argv)."""
-    out = []
-    for e in events(run):
-        if e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip":
-            out.extend(e.get("stripped") or [])
-    return [p for p in out if flag is None or p[0] == flag]
-
 # ---------- (b) e2e resolve-time clamp: lane table (reasoning_lanes) narrower than declared ----------
 if HOME.exists(): shutil.rmtree(HOME)
 HOME.mkdir(parents=True); RUNS.mkdir(parents=True)
@@ -142,12 +132,11 @@ check("e2e resolve: node DONE (never a permfail death)", rec.get("status") == "d
 check("e2e resolve: ONE spawn — clamp happened before the first Popen, no gate-400 round-trip",
       len(argv_lines) == 1, f"{len(argv_lines)} spawns: {argv_lines}")
 # #709 truth: the clamped pair NEVER rides the child argv — the funnel strips
-# it. The clamp (high -> medium) is pinned by the node.clamped events below and
-# by the JOURNALED drop: the builder appended exactly --reasoning medium and the
-# dispatch.warn names it (argv transit itself is unit-covered, E2b).
-check("e2e resolve: the clamped medium is journaled; --reasoning rides NO child argv",
-      argv_lines and "--reasoning" not in argv_lines[0] and "medium" not in argv_lines[0]
-      and stripped_pairs(r, "--reasoning") == [["--reasoning", "medium"]], str(argv_lines))
+# it (silent since SLIM-30 WP-13; the pair-drop itself is unit-covered, E2b).
+# The clamp (high -> medium) is pinned by the node.clamped events below.
+check("e2e resolve: --reasoning rides NO child argv (funnel strip)",
+      argv_lines and "--reasoning" not in argv_lines[0] and "medium" not in argv_lines[0],
+      str(argv_lines))
 cl = [e for e in events(r) if e.get("event") == "node.clamped"]
 check("e2e resolve: exactly ONE warning event", len(cl) == 1, str(cl))
 if cl:
@@ -172,9 +161,9 @@ lines2 = argv_log2.read_text().splitlines() if argv_log2.exists() else []
 check("e2e gate400: node DONE — the enum-gate 400 was survived, not a permfail",
       rec2.get("status") == "done", f"{rec2.get('status')}/{rec2.get('error')} {rec2.get('error_class')}")
 check("e2e gate400: attempt 1 asked high (honest first try), attempt 2 asked medium — "
-      "on the JOURNAL, never the argv (#709)",
-      len(lines2) == 2 and all("--reasoning" not in l for l in lines2)
-      and stripped_pairs(r2, "--reasoning") == [["--reasoning", "high"], ["--reasoning", "medium"]],
+      "two spawns, --reasoning on NEITHER (funnel strip; the requested->clamped "
+      "lesson rides the node.clamped event below, #709)",
+      len(lines2) == 2 and all("--reasoning" not in l for l in lines2),
       str(lines2))
 check("e2e gate400: exactly ONE re-drive (no loop)", len(lines2) == 2, str(lines2))
 cl2 = [e for e in events(r2) if e.get("event") == "node.clamped"]
@@ -219,9 +208,9 @@ check("B1 e2e: server override survives the stale table — node DONE, not provi
       rec7.get("status") == "done",
       f"{rec7.get('status')}/{rec7.get('error_class')} argv={lines7}")
 check("B1 e2e: spawn 2 asked the SERVER'S medium, never the table's high again "
-      "(journal ask-order, stripped argv, #709)",
-      len(lines7) == 2 and all("--reasoning" not in l for l in lines7)
-      and stripped_pairs(r7, "--reasoning") == [["--reasoning", "high"], ["--reasoning", "medium"]],
+      "(exactly two spawns — a high re-ask would gate-400 a second time; stripped "
+      "argv, #709)",
+      len(lines7) == 2 and all("--reasoning" not in l for l in lines7),
       str(lines7))
 check("B1 e2e: the gate400 record tells the truth (requested high -> clamped medium)",
       (rec7.get("reasoning_gate400") or {}).get("clamped") == "medium"
@@ -374,16 +363,14 @@ p10 = drive(r10, {"FAKE_ARGV_LOG": str(argv_log10), "FAKE_MODE": "reasoning_gate
                   "FAKE_NOARGV_GATE": "1", "FAKE_ATTEMPT_DIR": str(HOME / "att-outer")})
 rec10 = record(r10, "a")
 lines10 = argv_log10.read_text().splitlines() if argv_log10.exists() else []
-_asks10 = [v for f, v in stripped_pairs(r10, "--reasoning")]   # #709: the journal, not argv
-check("B1-crossed e2e: the honest first ask was high, the server answered medium, and the "
-      "OUTER ladder respawns kept asking medium (high NEVER re-asks)",
-      len(lines10) >= 3 and _asks10[0] == "high"
-      and all(a == "medium" for a in _asks10[1:]),
-      f"asks={_asks10} status={rec10.get('status')}/{rec10.get('error_class')}")
 _cl10 = [e for e in events(r10) if e.get("event") == "node.clamped"
          and e.get("kind") == "reasoning_gate400"]
-check("B1-crossed e2e: the gate-400 lesson was learned ONCE — exactly one clamp event total",
-      len(_cl10) == 1, f"{len(_cl10)} clamp events: {_cl10}")
+check("B1-crossed e2e: the honest first ask was high, the server answered medium, and the "
+      "OUTER ladder respawns kept asking medium (high NEVER re-asks — a re-ask would "
+      "log a second clamp; journal retired, SLIM-30 WP-13)",
+      len(lines10) >= 3 and len(_cl10) == 1
+      and _cl10[0].get("requested") == "high" and _cl10[0].get("clamped") == "medium",
+      f"spawns={len(lines10)} clamps={_cl10} status={rec10.get('status')}/{rec10.get('error_class')}")
 # unit: the cache is the resolve classifier's own law
 _cache = {}
 _u_meta = {"reasoning_lanes": {"relay": ["high"]}}
@@ -425,11 +412,11 @@ def toolsets_run(run_id, toolsets_value, argv_log_path):
 if CORE:
     r4, p4, rec4, lines4 = toolsets_run("flah-ts-none", ["none"], HOME / "argv-ts-none.log")
     # #709: the 'none' sentinel means the builder NEVER appends -t — there is
-    # nothing for the funnel to strip, so the run carries NO dispatch.warn.
-    # Clean no-op = flag absent from argv AND no journaled drop.
-    check("e2e toolsets: -t none is a CLEAN no-op (never appended, nothing stripped), child DONE",
+    # nothing for the funnel to strip. Clean no-op = flag absent from argv
+    # (the pair never appears, silent or otherwise).
+    check("e2e toolsets: -t none is a CLEAN no-op (never appended), child DONE",
           rec4.get("status") == "done" and lines4 and " -t " not in (" " + lines4[0] + " ")
-          and not lines4[0].endswith("-t") and stripped_pairs(r4) == [],
+          and not lines4[0].endswith("-t"),
           f"{rec4.get('status')} argv={lines4}")
     cl4 = [e for e in events(r4) if e.get("event") == "node.clamped"]
     check("e2e toolsets: ONE warning naming requested 'none'",
@@ -438,9 +425,9 @@ if CORE:
 
     r5, _, rec5, lines5 = toolsets_run("flah-ts-mixed", ["web", "bogus"], HOME / "argv-ts-mixed.log")
     check("e2e toolsets: mixed list keeps the valid name, drops the bogus one — the "
-          "KEPT pair rides the journal as [[-t,web]], bogus appears nowhere (#709)",
+          "KEPT pair is stripped at the funnel, bogus appears nowhere on argv (#709)",
           rec5.get("status") == "done" and lines5 and "-t" not in lines5[0].split()
-          and "bogus" not in lines5[0] and stripped_pairs(r5) == [["-t", "web"]],
+          and "bogus" not in lines5[0],
           f"{rec5.get('status')} argv={lines5}")
     cl5 = [e for e in events(r5) if e.get("event") == "node.clamped"]
     check("e2e toolsets: ONE warning names requested 'web,bogus' -> kept 'web'",
@@ -451,10 +438,10 @@ if CORE:
     # gate400 hatch (no table invented): fake rejects what core's widest table
     # DOES contain but a narrow relay would not (FAKE_REJECT_EFFORT drives it).
     r6, _, rec6, lines6 = toolsets_run("flah-ts-none-ok", ["web"], HOME / "argv-ts-ok.log")
-    check("e2e toolsets: all-valid list is appended VERBATIM by the builder — journaled "
-          "byte-identical as [[-t,web]], stripped off the child argv (#709)",
-          rec6.get("status") == "done" and lines6 and "-t" not in lines6[0].split()
-          and stripped_pairs(r6) == [["-t", "web"]], str(lines6))
+    check("e2e toolsets: all-valid list is appended VERBATIM by the builder — stripped "
+          "off the child argv at the funnel, no clamp warning (below) (#709)",
+          rec6.get("status") == "done" and lines6 and "-t" not in lines6[0].split(),
+          str(lines6))
     check("e2e toolsets: all-valid list logs NO clamp",
           not [e for e in events(r6) if e.get("event") == "node.clamped"], "")
 
@@ -497,12 +484,12 @@ else:
     r4, _, rec4, lines4 = toolsets_run("flah-ts-none", ["none"], HOME / "argv-ts-none.log")
     # #709 truth (measured on Linux, no-core seated): the 'none' sentinel is
     # consumed at the BUILDER — a node.clamped kind=toolsets event names the
-    # author's explicit 'no selection' — so -t never reaches the funnel, and a
-    # dispatch.warn here would be a lie (nothing was stripped).
+    # author's explicit 'no selection' — so -t never reaches the funnel and
+    # never the child argv (the funnel drop, when it fires, is silent —
+    # SLIM-30 WP-13).
     check("no-core: unknown toolset passes through the builder and the child still runs "
-          "(sentinel clamped at the builder, no -t on argv, no dispatch.warn — #709)",
+          "(sentinel clamped at the builder, no -t on argv — #709)",
           rec4.get("status") == "done" and lines4 and "-t" not in lines4[0].split()
-          and not stripped_pairs(r4)
           and any(e.get("event") == "node.clamped" and e.get("kind") == "toolsets"
                   for e in events(r4)),
           f"{rec4.get('status')} argv={lines4}")

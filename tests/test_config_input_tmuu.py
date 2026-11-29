@@ -114,11 +114,8 @@ check("failed event carries the typed class",
       any(e.get("event") == "node.failed" and e.get("error_class") == "config_input"
           for e in events(r)), "no typed node.failed")
 # #709: the pin pairs never rode the child argv (require_route:false — the author
-# accepted the seat route); the funnel dropped them LOUD — the strip names both.
-check("the pin drop is journaled: dispatch.warn names -m and --provider",
-      any(e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip"
-          and e.get("stripped") == [["-m", "turbo-a"], ["--provider", "nope"]]
-          for e in events(r)), json.dumps(events(r))[-400:])
+# accepted the seat route). SLIM-30 WP-13: the funnel drop is silent; the typed
+# config_input class above is the observable truth.
 check("fast wall actually inside the window (fake dies ~0.1s)",
       isinstance(rec.get("ms"), int) and rec["ms"] < wf._CONFIG_INPUT_WINDOW_MS, str(rec.get("ms")))
 

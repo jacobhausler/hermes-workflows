@@ -262,9 +262,9 @@ if _FAKE_MODE == "reasoning_gate400":
         # never SEES the asked value. With FAKE_NOARGV_GATE the gate keys on the
         # spawn's attempt instead (attempt 1 rejects with the vocabulary 400;
         # attempt 2 accepts, carrying the transport twin when
-        # FAKE_GATE_THEN_TRANSPORT; attempts 3+ accept). What the runner ASKED
-        # is journaled durably in the run's dispatch.warn stripped pairs — the
-        # permanent observation channel that replaces argv transit.
+        # FAKE_GATE_THEN_TRANSPORT; attempts 3+ accept). SLIM-30 WP-13 retired
+        # the dispatch.warn strip journal: the node.clamped events plus this
+        # attempt-gated behavior ARE the observation channel.
         _c = 0
         if os.environ.get("FAKE_ATTEMPT_DIR"):
             os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
@@ -315,8 +315,9 @@ if _FAKE_MODE == "fallback_ladder":      # est-2ek.1.164: transport death on any
         # #709: the funnel strips the rung's -m before Popen — the child never
         # sees which model it was asked to ride. The gate keys on the SPAWN'S
         # ATTEMPT instead: the FAKE_ANSWER_AT-th spawn answers, earlier ones die
-        # the transport shape (0 api calls). The rung each spawn rode is the
-        # durable record's dispatch.warn stripped pair (events.jsonl), not argv.
+        # the transport shape (0 api calls). SLIM-30 WP-13 retires the
+        # dispatch.warn journal: the node.fallback events name each rung, in
+        # order, beside the spawn count.
         _c = 0
         if os.environ.get("FAKE_ATTEMPT_DIR"):
             os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)

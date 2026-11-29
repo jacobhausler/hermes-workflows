@@ -106,14 +106,10 @@ check("A1 the durable receipt names the TARGET the door proved (#318 bake shape)
       (RUN / "route_receipts.json").read_text() if (RUN / "route_receipts.json").exists() else "missing")
 # #709: the alias rides NO child argv on a strip host — the stub bills the seat
 # default it served and the def-side alias/receipt machinery is what this file
-# actually guards (A2/B/C/D). The drop is journaled LOUD.
+# actually guards (A2/B/C/D). SLIM-30 WP-13: the funnel drop is silent — the
+# ledger below is the truth that the alias never reached the child.
 check("A1 the seat stub billed exactly one spawn (alias stripped off argv — #709)",
       attempts_for("/seat-default") == 1, LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
-check("A1 the alias drop is journaled: dispatch.warn names the exact pair",
-      any(e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip"
-          and e.get("stripped") == [["-m", ALIAS]]
-          for e in (json.loads(l) for l in (RUN / "events.jsonl").read_text().splitlines())),
-      (RUN / "events.jsonl").read_text()[-300:] if (RUN / "events.jsonl").exists() else "no events")
 
 # ---- A2: the SAME-alias respawn (ladder retry / resume) is NOT refused ----------
 # RED at cc088db: ask='bigseat' is held against receipt 'example-provider/example-model-1'
