@@ -120,15 +120,14 @@ def setup(probe_log=True):
     return run, cap, meta, pl
 
 
-def drive(node, cap, meta, attempt=0, model_override=None):
+def drive(node, cap, meta, attempt=0):
     env_reset_on = os.environ.get("LC_DT_PROBE_LOG")
     os.environ["LC_ARGV_LOG"] = str(cap)
     old_home = os.environ.get("HERMES_HOME")
     os.environ["HERMES_HOME"] = str(meta["_run"].parents[1])
     try:
         r = wf.run_child(meta, node, {node["id"]: node}, "goal", "", None,
-                         attempt=attempt, skey="wf:r1:" + node["id"],
-                         model_override=model_override)
+                         attempt=attempt, skey="wf:r1:" + node["id"])
     finally:
         os.environ.pop("LC_ARGV_LOG", None)
         if old_home is not None:
@@ -213,7 +212,7 @@ env_reset()
 # C — not route state: the frozen-route funnel consumes only route pairs
 run, cap, meta, pl = setup()
 advertise()
-r = drive(LABELED, cap, meta, model_override="some-model")
+r = drive(dict(LABELED, model="some-model", require_route=False), cap, meta)
 lines = argv_lines(cap)
 check(len(lines) == 1 and norm(lines[0]) == base() + ["--display-title", LABEL],
       "C: display pair survives the frozen-route funnel (route pair consumed)",

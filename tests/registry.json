@@ -1080,13 +1080,6 @@
     "after": []
   },
   {
-    "case": "test_plugin_asks_164_fallback.py",
-    "tier": 1,
-    "burn": "est-2ek.1.164",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_plugin_asks_165_remaining.py",
     "tier": 1,
     "burn": "est-2ek.1.165",

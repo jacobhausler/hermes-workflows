@@ -309,30 +309,6 @@ if _FAKE_MODE == "provider400":    # 400 with inherited CLI advice lines that mu
     print("Try re-running with a different model via /new or /model")
     print("hermes -z: agent failed: Error code: 400 - {'error': 'bad request'}")
     sys.exit(2)
-if _FAKE_MODE == "fallback_ladder":      # est-2ek.1.164: transport death on any -m that is not $FAKE_OK_MODEL
-    _m = args[args.index("-m") + 1] if "-m" in args else None
-    if _m is None and os.environ.get("FAKE_ANSWER_AT"):
-        # #709: the funnel strips the rung's -m before Popen — the child never
-        # sees which model it was asked to ride. The gate keys on the SPAWN'S
-        # ATTEMPT instead: the FAKE_ANSWER_AT-th spawn answers, earlier ones die
-        # the transport shape (0 api calls). The rung each spawn rode is the
-        # durable record's dispatch.warn stripped pair (events.jsonl), not argv.
-        _c = 0
-        if os.environ.get("FAKE_ATTEMPT_DIR"):
-            os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
-            _p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "attempts")
-            _c = int(open(_p).read()) if os.path.exists(_p) else 0
-            open(_p, "w").write(str(_c + 1))
-        if _c + 1 == int(os.environ["FAKE_ANSWER_AT"]):
-            print("```json\n" + json.dumps({"result": "answered on the answering attempt"}) + "\n```")
-            sys.exit(0)
-        print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
-        sys.exit(2)
-    if _m == os.environ.get("FAKE_OK_MODEL"):
-        print("```json\n" + json.dumps({"result": "answered on " + str(_m)}) + "\n```")
-        sys.exit(0)
-    print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
-    sys.exit(2)
 if _FAKE_MODE == "partial_remaining":    # est-2ek.1.165: harvest death WITH a declared Remaining block
     print("did the head of the tail, then the cap took me")
     print("## Remaining")

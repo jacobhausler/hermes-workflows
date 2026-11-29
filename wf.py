@@ -373,8 +373,7 @@ def _route_substitution_refusal(meta, node, spawn_no):
             "error_class": "route_substitution_denied", "raw": "", "ms": 0,
             "attempts": 1, "spawn": spawn_no}
 
-def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None,
-                                  model_override=None):
+def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None):
     """#483: BEFORE submit — the spawn-time expression gate for a pinned seat.
     The door's liveness ping probes RAW credentials; the child routes through
     the spawn argv. When neither argv face can carry the node's pin — no
@@ -400,7 +399,6 @@ def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None,
     pin_m = str(node.get("model") or "")
     if not (pin_p or pin_m):
         return None                             # nothing pinned: auto-route is the ask
-    eff_m = str(model_override) if model_override is not None else pin_m
     rq = node.get("require_route")
     if rq is None:
         try:
@@ -425,8 +423,8 @@ def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None,
         i = cmd.index(flag)
         return i + 1 < len(cmd) and str(cmd[i + 1]) == want
     gaps = []
-    if eff_m and not carried("-m", eff_m):
-        gaps.append(f"model {eff_m!r} (-m)")
+    if pin_m and not carried("-m", pin_m):
+        gaps.append(f"model {pin_m!r} (-m)")
     if pin_p and not carried("--provider", pin_p):
         gaps.append(f"provider {pin_p!r} (--provider)")
     if not gaps:
@@ -9116,7 +9114,7 @@ def _cli_display_title_capable(meta):
 
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="", reasoning_override=None,
-              seat_cancel=None, seat_hold=None, seat_admit_lock=None, model_override=None, wall_s=None):
+              seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None):
     # est-g255 P255-1: seat_cancel is the fan-out's quorum cancel Event — it
     # aborts a seat wait and blocks the atomic spawn exactly like meta['_stop'].
     # seat_hold (fan-out items only) is a list the caller owns: a cleanly ended
@@ -9249,13 +9247,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     kind="display_title_unsupported",
                     detail="child CLI does not advertise --display-title; pair "
                            "omitted (argv identical to pre-label shape)")
-    # est-2ek.1.164: the fallback ladder re-spawns THIS node on a declared
-    # alternate model — the ask reaches the CLI as -m, the node DEF is never
-    # mutated (author-form provenance law: a ladder rung is a spawn choice,
-    # not an amend).
-    if model_override:
-        cmd += ["-m", str(model_override)]
-    elif node.get("model"): cmd += ["-m", node["model"]]
+    if node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
     # est-flah + deep review #163 B2: nothing reaches the CLI verbatim that the
     # runner can already see will die — unknown effort clamps to
@@ -9290,8 +9282,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # dispatch.warn per spawn that dropped anything, naming every pair.
         log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
             kind="frozen_route_strip", stripped=_stripped_pairs)
-    _rx = _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=index,
-                                        model_override=model_override)
+    _rx = _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=index)
     if _rx is not None:
         return _rx
     # s20-label-child fail-closed twin: whatever happened between plan and here,
@@ -10286,8 +10277,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                                                    _resume_hint_block(run, node, index)) if p),
                                    reasoning_override=target,
                                    seat_cancel=seat_cancel, seat_hold=seat_hold,
-                                   seat_admit_lock=seat_admit_lock,  # est-g255 r2 R1: the admit lock must survive every re-drive
-                                   model_override=model_override)
+                                   seat_admit_lock=seat_admit_lock)  # est-g255 r2 R1: the admit lock must survive every re-drive
                     r2["ms"] = r2.get("ms", 0) + ms
                     r2["reasoning_gate400"] = {"requested": req_g, "clamped": target,
                                                "supported": sup_g}
@@ -10451,7 +10441,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                       resume_preamble="\n\n".join(p for p in (resume_preamble, hint) if p),
                       seat_cancel=seat_cancel, seat_hold=seat_hold,
                       seat_admit_lock=seat_admit_lock,  # est-g255 r2 R1: admit atomicity survives the correction re-drive
-                      model_override=model_override,
                       reasoning_override=reasoning_override)
         r["ms"] = r.get("ms", 0) + ms   # wall time of BOTH attempts
         return r
@@ -10734,74 +10723,6 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
         if ladder_attempts >= 1 and r.get("error_class") in _RETRYABLE_CLASSES:
             r["error_class"] = "transport_exhausted"
     _retry_window_keep(meta, wkey, r)   # est-9ceqc: survive only the transient verdict
-    return r
-
-def _fallback_ladder(meta, r, respawn_fallback, ev, ev_kw, node=None, cancel=None):
-    """est-2ek.1.164 (spool key 217839b445203623): a transport_exhausted death —
-    the Q4 ladder spent its respawns on the SAME dead model — re-spawns the node
-    ONCE per declared `fallback_models` entry, IN ORDER, before the run blocks.
-    Gates, all tested in tests/test_plugin_asks_164_fallback.py:
-      * ONLY the transport_exhausted verdict enters (the caller invokes this
-        right after _transient_retry; every other class never reaches a rung —
-        the quota-class 429 dies at ONE attempt, #24 law intact);
-      * est-ja41/est-mqp1f: a REFUSAL-stamped transport_exhausted (the
-        est-9qhpf lifetime-cap refusal, `refusal` key set) NEVER enters —
-        that verdict is the cap speaking BEFORE this boot spawned anything;
-        walking rungs over it bills past a bound that exists to stop billing.
-      * no key / empty key => byte-identical old behavior (zero extra spawns);
-      * every rung is ONE spawn, never ladder recursion: a dead rung does NOT
-        re-run Q4 on the new model;
-      * each rung consumes the run's shared retry budget (the same
-        meta['_retries_left'] Q4 draws from) — an exhausted budget stops the
-        walk with the transport_exhausted record intact, so billing is bounded;
-      * #61 quarantine law holds here too: _isolate_prior must PROVE the prior
-        tree dead before a rung spawns, else fail closed typed;
-      * stop / cancel kills the walk instantly (a stopped run keeps its
-        cancelled-demoted record, not a half-walked ladder);
-      * the first answering rung commits, stamped `fallback_model_used`, one
-        node.fallback event per rung tried (named), attempts_log extended.
-    Absent key stays UNTOUCHED — the golden-solo byte-identity gate is the
-    referee. respawn_fallback(model) is the caller-owned one-spawn closure on
-    that model (fresh skey, fresh session, like every retry respawn)."""
-    fb = (node or {}).get("fallback_models")
-    if not (isinstance(fb, list) and fb) or r.get("status") != "failed" \
-            or r.get("error_class") != "transport_exhausted" \
-            or r.get("refusal"):   # est-mqp1f: spent-cap refusal is final — bypass
-        return r
-    run = meta["_run"]
-    attempts_log = list(r.get("attempts_log") or [])
-    for rung_model in fb:
-        if meta["_stop"].is_set() or (cancel is not None and cancel.is_set()):
-            break
-        with meta["_procs_lock"]:
-            if meta["_retries_left"] <= 0:
-                break                       # shared budget spent: bounded, keep the death
-            meta["_retries_left"] -= 1
-        log(run, ev + ".fallback", to_model=rung_model, **ev_kw)
-        iso = _isolate_prior(meta, r, ev, ev_kw)   # #61: never spawn over a live prior tree
-        if iso is not None:
-            iso["attempts_log"] = attempts_log
-            return iso
-        entry = {"attempt": len(attempts_log), "error_class": "transport_exhausted",
-                 "at": now(), "fallback_model": str(rung_model), **_attempt_counts(run, r)}
-        attempts_log.append(entry)
-        r = respawn_fallback(rung_model)
-        if r.get("status") == "done":
-            r["fallback_model_used"] = str(rung_model)
-            break
-    if attempts_log:
-        r["attempts_log"] = attempts_log
-        last_spawn = r.get("spawn")
-        cand = last_spawn + 1 if isinstance(last_spawn, int) \
-            else len(attempts_log) + r.get("attempts", 0)
-        # est-ja41/est-mqp1f: a rung death stamps `spawn` in a boot-local
-        # (log-floored) domain, while attempts_log here is the MERGED lifetime
-        # ledger. The spawn+1 arithmetic may only RAISE the count — never
-        # re-break record-vs-ledger agreement below the ledger this record
-        # now carries or its own prior count.
-        prior = r.get("attempts")
-        prior = prior if type(prior) is int else 0
-        r["attempts"] = max(cand, len(attempts_log), prior)
     return r
 
 # ---------- #25: pinned-route hold at commit (field-report fallback-billing ask) ----------
@@ -12089,7 +12010,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # second home). Wall-clock; the wake identity is revision-keyed.
                 def _book_launch():
                     launch_ts[i] = time.time()
-                def _spawn(resume_preamble="", model_override=None, **kw):
+                def _spawn(resume_preamble="", **kw):
                     spent = _honor_retry_window(meta, nid, i, cancel=fo_cancel,
                                                 node=node)   # est-9ceqc: resume honors the persisted window; est-9qhpf: the bound gates EVERY first spawn
                 # rebase-union @wake-147: #582 metered **kw + est-9qhpf spent-gate both preserved
@@ -12152,13 +12073,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                          fo.get("schema") or node.get("schema"), steering=steering,
                                          skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
                                          seat_cancel=fo_cancel, seat_hold=held,
-                                         seat_admit_lock=lock, model_override=model_override, **kw)
-                def spawn(resume_preamble="", model_override=None, **kw):
+                                         seat_admit_lock=lock, **kw)
+                def spawn(resume_preamble="", **kw):
                     # est-g255 P255-1: only a DONE answer can trip quorum, so only
                     # its seat stays deferred until one()'s quorum block below; any
                     # other verdict frees the seat now (a retry backoff or a
                     # rate-limit park never sits on a global seat).
-                    r = _spawn(resume_preamble, model_override=model_override, **kw)
+                    r = _spawn(resume_preamble, **kw)
                     if r.get("status") != "done":
                         while held:
                             _seat_release(held.pop())
@@ -12169,10 +12090,6 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                         cancel=fo_cancel)                  # wf159c finding 3
                     r = _transient_retry(meta, r, spawn, "item", {"node": nid, "index": i},
                                          node=node, cancel=fo_cancel)
-                    r = _fallback_ladder(meta, r,
-                                         lambda m, rp="": spawn(rp, model_override=m),
-                                         "item", {"node": nid, "index": i},
-                                         node=node, cancel=fo_cancel)      # est-2ek.1.164
                     r = _bounded_retry_tuned(meta, r, spawn, "item", {"node": nid, "index": i},
                                              node=node, index=i)
                     r = _final_quiesce(meta, r, "item", {"node": nid, "index": i})   # #61
@@ -12449,7 +12366,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         error_class=merged_rec.get("error_class", "incomplete_work"), attempts=1)
         else:
             first = {"done": False}
-            def spawn(resume_preamble="", model_override=None, **kw):
+            def spawn(resume_preamble="", **kw):
                 spent = None
                 if not first["done"]:
                     spent = _honor_retry_window(meta, nid, None, cancel=meta["_stop"],
@@ -12467,11 +12384,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 with _width_track(meta)(nid):   # #24 width receipt (knob-gated flush)
                     return run_child(meta, node, byid, node.get("goal", ""), node.get("context", ""),
                                      node.get("schema"), steering=steering, skey=sk, inputs=inputs_txt,
-                                     resume_preamble=resume_preamble, model_override=model_override, **kw)
+                                     resume_preamble=resume_preamble, **kw)
             r = _ratelimit_park(meta, spawn(), spawn, "node", {"node": nid}, node=node)  # est-t0vz
             r = _transient_retry(meta, r, spawn, "node", {"node": nid}, node=node)
-            r = _fallback_ladder(meta, r, lambda m, rp="": spawn(rp, model_override=m),
-                                 "node", {"node": nid}, node=node)   # est-2ek.1.164
             r = _bounded_retry_tuned(meta, r, spawn, "node", {"node": nid}, node=node)
             r = _final_quiesce(meta, r, "node", {"node": nid})   # #61: never commit over a live tree
             r = _stamp_served(meta, r, node)   # dad50be0: seat truth at the commit, never the alias
