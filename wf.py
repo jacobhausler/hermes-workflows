@@ -13968,64 +13968,6 @@ def main(run_id):
                         continue
                 spawnable.append(n)
             if spawnable:
-                # hw-p2g (partial-gate-wedge): the ZERO-SPAWN gate decisions
-                # evaluate HERE, at the wave boundary, BEFORE the wave spawns —
-                # a released or when-false-skipped gate must not queue behind a
-                # sibling lane's wall-clock build (the incident's 50 silent
-                # minutes). Everything that PARKS or HOLDS stays after the wave:
-                # parking before a ready wave would strand sibling agents that
-                # could have started. Loop to fixpoint — a released/skipped gate
-                # cascades new ready gates and new prune-skips. BREAK after each
-                # commit so the next pass re-runs the prune cascade FIRST: the
-                # standing top-of-loop order is prune, then decide, and a gate
-                # must never take its own decision one pass before the cascade
-                # claims it (a staged answer would run a subtree the base
-                # prunes). The pick law (est-1n7gx declaration order) is
-                # untouched: this drains decisions, never the one-gate-per-pass
-                # pick below it.
-                _drain_pass = True
-                while _drain_pass:
-                    _drain_pass = False
-                    if _prune_cascade_commit(run, rs.byid, rs.nodes, states):
-                        _drain_pass = True
-                    for g in rs.nodes:
-                        if (kind(g).spawns is not False or states[g["id"]] != "pending"
-                                or not deps_ok(g)
-                                or (g.get("requires") and not deps_res(g))):
-                            continue
-                        _missing = _unmet_requires(g, outputs, prov) if g.get("requires") else []
-                        if _missing:
-                            _fail_precondition(run, g, rs.byid, _missing)
-                            states[g["id"]] = "failed"   # the drain's own view sees the verdict
-                            _drain_pass = True
-                            break
-                        _ans = gate_answer_valid(run, g, rs.byid)
-                        if _ans is not None:
-                            _gate_release_commit(run, g, rs.byid, _ans)
-                            states[g["id"]] = "done"
-                            outputs[g["id"]] = _ans
-                            _drain_pass = True
-                            break
-                        try:
-                            _cond = when_true(g, outputs)
-                        except Exception as _e:
-                            _cond = True   # a broken `when` fails safe: held, decided after the wave
-                            log(run, "gate.when_error", node=g["id"], error=str(_e))
-                        if not _cond:
-                            _rec = _gate_skip_commit(run, g, rs.byid)
-                            if g.get("on_skip", "prune") != "prune":
-                                outputs[g["id"]] = _rec   # only DONE outputs publish (reload law)
-                            states[g["id"]] = "skipped" if g.get("on_skip", "prune") == "prune" else "done"
-                            _drain_pass = True
-                            break
-                # A ready gate that still defers this wave is no longer silent:
-                # journal WHY (the gate stays parked/held only after the wave).
-                _wave = [n["id"] for n in spawnable]
-                for g in rs.nodes:
-                    if (kind(g).spawns is False and states[g["id"]] == "pending"
-                            and deps_ok(g)
-                            and (not g.get("requires") or deps_res(g))):
-                        log(run, "gate.deferred", node=g["id"], by=_wave)
                 with ThreadPoolExecutor(max_workers=meta.get("concurrency", DEFAULT_CONCURRENCY)) as ex:
                     list(ex.map(lambda n: run_agent_node(run, meta, rs.byid, n, outputs,
                                                          steering.pop(n["id"], None) or []), spawnable))
