@@ -11,6 +11,13 @@
 // The volatile classes this tolerates (and ONLY these) are the driver's
 // exported VOLATILE_MASKS; the mask itself is pinned with samples below so
 // the tolerance can never silently widen to "hash nothing".
+//
+// Section 4 (slice B, bd_2026-11-13-xow): custody + plan lockstep of the
+// banked qri GATE/TOAST set — the gate proof case #717 deleted and REVIEW-2
+// demanded restored on the test side. Same immutability laws, single-set
+// form: the double-run pairing is the live recapture's deliverable (Darwin
+// bench); this section proves the candidate's banked witness cannot silently
+// rot and that `--only gate,toast` parses at this head. No app, no gateway.
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -134,4 +141,69 @@ console.log(`PASS committed pair: repro hash-equal (${a.repro.combined_sha256.sl
   console.log('PASS plan/pair lockstep: 2 directive + 2 pane captures per set')
 }
 
-console.log('ALL PASS: proof-harness slice A reproducibility (mask law, committed double-run, plan lockstep)')
+// 4. slice B (bd_2026-11-13-xow): the banked qri gate/toast set — custody.
+//    Every raster's sha256 must match the bytes in-repo (immutable law), the
+//    repro section recomputes from the content layer, the toast frame and
+//    every gate frame are present, the identity pins custody, and what the
+//    driver PLANS at this head agrees with the set — including the slice B
+//    --only gate,toast tokens.
+{
+  const dir = join(root, 'tests', 'proof-harness', 'captured', 'bd_2026-11-13-qri')
+  const m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))
+  assert.equal(m.schema, 'proof-harness/1', 'qri: manifest schema')
+  assert.equal(m.case, 'gate', 'qri: captured case')
+  assert.equal(m.only, null, 'qri: full gate walk (no --only filter)')
+  assert.deepEqual([...m.surfaces].sort(), ['gate_modal', 'pane_workflows'],
+    'qri: exactly the two gate-walk surfaces')
+  const bySurface = {}
+  for (const c of m.captures) (bySurface[c.surface] ||= []).push(c.file)
+  for (const req of ['captures/07-gate-held.png', 'captures/08-gate-pending.png',
+                     'captures/08b-gate-error.png', 'captures/09-gate-saved.png',
+                     'captures/10-gate-toast.png', 'captures/11-gate-after-view.png'])
+    assert.ok(bySurface.gate_modal?.includes(req),
+      `qri: gate frame missing from the manifest: ${req}`)
+  const toastRow = m.captures.find(c => c.file === 'captures/10-gate-toast.png')
+  assert.match(toastRow.state, /success toast/, 'qri: frame 10 is the success toast state')
+  for (const c of m.captures) {
+    const bytes = readFileSync(join(dir, c.file))
+    assert.ok(bytes.length > 4096 && bytes[0] === 0x89 && bytes[1] === 0x50
+      && bytes[2] === 0x4e && bytes[3] === 0x47, `qri/${c.file}: PNG magic+size`)
+    assert.equal(sha256(bytes), c.sha256, `${c.file}: committed bytes diverged from the manifest hash (immutable law)`)
+    assert.equal(bytes.length, c.bytes, `qri/${c.file}: byte count`)
+    if (c.content_file) {
+      const content = readFileSync(join(dir, c.content_file))
+      assert.equal(sha256(content), c.content_sha256, `qri/${c.content_file}: content layer diverged`)
+      assert.equal(maskVolatile(content.toString('utf8')), content.toString('utf8'),
+        `qri/${c.content_file}: masking is idempotent on committed content`)
+    }
+  }
+  const contentByFile = Object.fromEntries(
+    m.captures.filter(c => c.content_file).map(c => [c.file, c.content_sha256]))
+  assert.deepEqual(m.repro.content_sha256_by_file, contentByFile,
+    'qri: repro map is exactly the content layers of the committed captures')
+  assert.equal(m.repro.combined_sha256, sha256(Buffer.from(canonicalJson(contentByFile))),
+    'qri: repro.combined_sha256 recomputes from the per-capture content hashes')
+  assert.match(m.candidate.plugin_sha256, /^[0-9a-f]{64}$/, 'qri: candidate pinned by digest')
+  assert.match(m.candidate.repo_head, /^[0-9a-f]{40}$/, 'qri: capture head pinned')
+  const ident = JSON.parse(readFileSync(join(dir, 'identity.json'), 'utf8'))
+  assert.match(ident.app.commit, /^[0-9a-f]{40}$/, 'qri: app commit pinned by the witness')
+  assert.equal(ident.plugin.staged_sha256_after_load, m.candidate.plugin_sha256,
+    'qri: custody — the plugin staged into the bench byte-equals the candidate after app load')
+  const review = readFileSync(join(dir, 'review.md'), 'utf8')
+  for (const c of m.captures)
+    assert.ok(review.includes(c.file), `qri: review.md must carry a verdict for every frame: ${c.file}`)
+  // Driver/committed lockstep for the gate case at this head — the plan says
+  // exactly the surfaces the banked set carries, and the slice B tokens
+  // (--only gate,toast) parse and intersect to the gate_modal surface.
+  const g = JSON.parse(execFileSync('node', [driver, '--case', 'gate', '--plan'],
+    { encoding: 'utf8', timeout: 60_000 }))
+  assert.deepEqual([...g.plan.surfaces].sort(), [...m.surfaces].sort(),
+    'qri: gate plan surfaces drifted from the committed set')
+  const t = JSON.parse(execFileSync('node', [driver, '--case', 'gate', '--only', 'gate,toast', '--plan'],
+    { encoding: 'utf8', timeout: 60_000 }))
+  assert.deepEqual(t.plan.surfaces, ['gate_modal'],
+    'slice B token law: --only gate,toast intersects the gate case to gate_modal (deduped, exit 0 — never a green no-op)')
+  console.log(`PASS slice B custody: qri gate set — ${m.captures.length} captures immutable, repro recomputes, review covers every frame, plan lockstep + gate/toast tokens wired`)
+}
+
+console.log('ALL PASS: proof-harness reproducibility (slice A mask law, committed double-run, plan lockstep; slice B gate/toast custody + tokens)')

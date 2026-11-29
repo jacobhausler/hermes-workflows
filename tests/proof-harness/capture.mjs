@@ -543,9 +543,16 @@ cases: see tests/proof-harness/cases.json (setup: tests/proof-harness/SETUP.md)`
 
 // short token -> surface id (slice A: directive + pane; tray pre-wired on
 // this branch, slices B extend the surfaces themselves, not this map law).
+// Slice B (bd_2026-11-13-xow): gate + toast complete the token set the USAGE
+// already advertises. The success toast is captured INSIDE the gate walk and
+// stamped on the gate_modal surface (qri banked set, 10-gate-toast.png), so
+// both tokens resolve to gate_modal — one surface, two spellings; parseOnly
+// dedupes --only gate,toast. A future slice registering a distinct toast
+// surface repoints the token; that is a surface extension, not this map law.
 const ONLY_TOKENS = {
   directive: 'directive_card', pane: 'pane_workflows', tray: 'tray_row',
   directive_card: 'directive_card', pane_workflows: 'pane_workflows', tray_row: 'tray_row',
+  gate: 'gate_modal', gate_modal: 'gate_modal', toast: 'gate_modal',
 };
 
 function parseOnly(raw) {
