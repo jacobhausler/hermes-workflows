@@ -120,11 +120,6 @@
     "timeout_s": 14
   },
   {
-    "case": "test_bead_close_fanout_485.py",
-    "wall_s": 6.9,
-    "timeout_s": 21
-  },
-  {
     "case": "test_blocked_legibility_100.py",
     "wall_s": 2.6,
     "timeout_s": 8
@@ -1403,11 +1398,6 @@
     "case": "test_silent_death_reaper_8.py",
     "wall_s": 32.8,
     "timeout_s": 99
-  },
-  {
-    "case": "test_single_source_bc_item_token_libks.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
   },
   {
     "case": "test_skill_docs.py",
