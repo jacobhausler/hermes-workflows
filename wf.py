@@ -6014,7 +6014,7 @@ def _proof_of_life(lp, proc, hb, tree_pids):
 # every runner sharing a seats dir now holds at most `cap` live agent children.
 # One ticket file per held seat; the count + create is serialized by an flock on
 # <seats>/.lock. A ticket whose pids are all verifiably dead is pruned at acquire.
-SEATS_DEFAULT = 4
+SEATS_DEFAULT = wfcommon.SEATS_DEFAULT   # the semaphore's shipped default — canonical in wfcommon
 # est-2ek.1.856 (FIFO): a waiter that finds the semaphore full registers a
 # queue marker under <seats>/queue/ (NOT a ticket — the ticket glob above never
 # sees the subdir). Admission requires `live < cap` AND no strictly-older live
@@ -6123,12 +6123,11 @@ def _seat_pool_cap(seats, seed=None, ceiling=None):
     are serialized by the <seats>/.lock flock _seat_acquire holds when it
     calls this, and the file is replaced atomically. A corrupt/unparsable
     file is re-seeded, never trusted, never fatal; an unwritable pool falls
-    back to arbitrating the caller's own seed (honest degradation). A recorded
-    value OUTSIDE [SEAT_CAP_FLOOR, SEAT_CAP_CEILING] is treated exactly as
+    back to arbitrating the caller's own seed (honest degradation). The file
+    is read through the ONE band law the admission door validates
+    (wfcommon._seat_cap_valid): an out-of-band value is treated exactly as
     corrupt — one loud stderr line naming the value and the band, then the
-    same re-seed — so the read path enforces the same band the admission door
-    validates, instead of a corrupt or hand-edited file silently raising the
-    estate-wide cap far past what the platform was sized for.
+    same re-seed — never a silently raised estate-wide cap.
     ceiling (run.json meta max_seats — a per-RUN declaration, not env) acts as
     a CEILING under the pool cap: the run may hold fewer seats than the pool
     allows, never more. WORKFLOW_MAX_SEATS=0 disables the semaphore LOCALLY
@@ -6137,15 +6136,14 @@ def _seat_pool_cap(seats, seed=None, ceiling=None):
     f = Path(seats) / ".cap"
     cap_v = None
     try:
-        v = int(f.read_text(encoding="utf-8").strip())
-        if v > 0 and not wfcommon.SEAT_CAP_FLOOR <= v <= wfcommon.SEAT_CAP_CEILING:
-            print(f"WORKFLOW_SEAT_POOL_WARN .cap={v} is outside the admitted band "
-                  f"[{wfcommon.SEAT_CAP_FLOOR}, {wfcommon.SEAT_CAP_CEILING}]; treated as corrupt",
-                  file=sys.stderr, flush=True)
-        elif v > 0:
-            cap_v = v
-    except (OSError, ValueError):
-        cap_v = None                       # absent/corrupt: re-seedable, not fatal
+        v = wfcommon._seat_cap_valid(f.read_text(encoding="utf-8").strip(), ".cap")
+        cap_v = v if v > 0 else None     # .cap=0 is no pool state: re-seedable
+    except OSError:
+        cap_v = None                     # absent: re-seedable, not fatal
+    except ValueError as e:              # corrupt/out-of-band: the ONE band law
+        print(f"WORKFLOW_SEAT_POOL_WARN {e}; treated as corrupt",
+              file=sys.stderr, flush=True)
+        cap_v = None                     # loud, then the same re-seed
     if cap_v is None and isinstance(seed, int) and 0 < seed:
         try:
             tmp = f.with_name(f".cap.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
@@ -9429,16 +9427,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # and carries no seed (nothing is ever recorded for it).
         _pool_seed = _seat_pool_seed() if _seat_cap > 0 else None
     except SeatCapError as e:
-        # est-2ek.1.856 (B3) runner half: the door refuses this launch before any
-        # write/spawn; a runner that launched while the knob was valid and finds
-        # it invalid at the acquire instant (operator edited config mid-run)
-        # fails the NODE closed with the typed class — never a silent default,
-        # never a blind spawn.
+        # est-2ek.1.856 (B3) runner half: an operator who edited the knob mid-run
+        # finds it invalid at the acquire instant — the NODE fails closed with the
+        # typed class, never a blind spawn (the law is seat_cap_error's docstring).
         return {"status": "failed",
-                "error": f"seat_cap: invalid seat cap — {e} "
-                        "(WORKFLOW_MAX_SEATS env or config workflows.max_seats; an integer "
-                        f"in [{wfcommon.SEAT_CAP_FLOOR}, {wfcommon.SEAT_CAP_CEILING}] "
-                        "or unset; the per-run opt-out is run.json max_seats: 0)",
+                "error": "seat_cap: " + wfcommon.seat_cap_error(e),
                 "error_class": "seat_cap", "ms": int((time.time() - _seat_w0) * 1000),
                 "spawn": spawn_no, "attempts": 1, **route}
     seat = _seat_acquire(
@@ -9476,10 +9469,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             _seat_cap_now = _max_seats(meta)
         except SeatCapError as e:
             return {"status": "failed",
-                    "error": f"seat_cap: invalid seat cap — {e} "
-                            "(WORKFLOW_MAX_SEATS env or config workflows.max_seats; an integer "
-                            f"in [{wfcommon.SEAT_CAP_FLOOR}, {wfcommon.SEAT_CAP_CEILING}] "
-                            "or unset; the per-run opt-out is run.json max_seats: 0)",
+                    "error": "seat_cap: " + wfcommon.seat_cap_error(e),
                     "error_class": "seat_cap", "ms": int((time.time() - _seat_w0) * 1000),
                     "spawn": spawn_no, "attempts": 1, **route}
         _capv = _seat_pool_cap(_seats_dir())   # est-mg5o2: report the pool truth
