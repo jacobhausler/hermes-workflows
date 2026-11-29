@@ -231,6 +231,20 @@ def route_provider(node, verified=None):
         return ""
     return vp or prov
 
+def require_route_effective(node, graph=None):
+    """#25 route-precedence — the ONE grammar home (door submit gate, spawn-time
+    expressibility guard, commit-time billing hold): node key > graph `defaults` >
+    default True on nodes that pin an explicit model; a node that pins nothing has
+    nothing to hold (core auto-routes by design). Runner callers pass NO graph: the
+    door bakes `defaults.require_route` into every agent def BEFORE graph.json
+    (apply_graph_defaults), so an absent key = neither author nor defaults asked."""
+    v = (node or {}).get("require_route")
+    if v is None and graph:
+        v = (graph.get("defaults") or {}).get("require_route")
+    if v is None:
+        return bool(node.get("model"))
+    return bool(v)
+
 def alias_provider_pair(requested, seat_raw, tiers, known_names=()):
     """(provider, model) the alias/tier TARGET names — 'provider/model'-prefixed seat
     aliases/tier targets and the core model_aliases (DIRECT_ALIASES) table; provider None

@@ -384,8 +384,8 @@ def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None,
     and died post-work at the `_route_hold` billing gate after 10-25 tool
     calls on the wrong model. Refuse typed here instead: same posture as that
     hold, moved to before the child starts. Effective require_route follows
-    the #25 precedence verbatim (node key > graph `defaults` > True only on
-    an authored model pin) — an author who accepted fallback (require_route:
+    wfcommon.require_route_effective verbatim (node key > graph `defaults` >
+    True only on an authored model pin) — fallback accepted (require_route:
     false) rides the seat default UNREFUSED, exactly the est-yq2xq design
     intent; a node that pins nothing is auto-route by contract. The truth is
     read off the FINAL argv as built, so every
@@ -401,16 +401,7 @@ def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None,
     if not (pin_p or pin_m):
         return None                             # nothing pinned: auto-route is the ask
     eff_m = str(model_override) if model_override is not None else pin_m
-    rq = node.get("require_route")
-    if rq is None:
-        try:
-            rq = (json.loads((run / "graph.json").read_text(encoding="utf-8"))
-                  .get("defaults") or {}).get("require_route")
-        except Exception:
-            rq = None
-    if rq is None:
-        rq = bool(pin_m)                        # #25: default-true on an authored model pin
-    if not rq:
+    if not wfcommon.require_route_effective(node):
         return None                             # the author accepted fallback: legacy path
     if node.get("profile") and "-p" in cmd:
         # #709: the profile face is the ONLY surviving expressible route under
@@ -10855,8 +10846,8 @@ def _route_hold(meta, result, node=None, final_served=None):
     Unknown served (no state.db row) is NOT a mismatch — the runner never invents
     'known' from absence (R2 law).
     route-hold escalation (w56): the opt-out this hold's OWN error text advertises
-    (`require_route: false`) is HONORED here — node key > graph `defaults` (same
-    precedence as the door's _require_route_effective). A node whose author
+    (`require_route: false`) is HONORED here — node key > graph `defaults` (the
+    ONE precedence, wfcommon.require_route_effective). A node whose author
     accepts fallback commits its completed output instead of losing it to
     route_unavailable, and the contradicted proof is dropped from the def so no
     later probe re-fires against it. Without the key: #25 behavior byte-identical."""
@@ -10864,16 +10855,7 @@ def _route_hold(meta, result, node=None, final_served=None):
     verified = node.get("route_verified")
     if not verified or result.get("status") not in ("done", "partial"):
         return result       # never mask a genuine death with the hold
-    rq = node.get("require_route")
-    if rq is None:
-        try:
-            rq = (json.loads((meta.get("_run") / "graph.json").read_text())
-                  .get("defaults") or {}).get("require_route")
-        except Exception:
-            rq = None
-    if rq is None or rq is True:
-        pass
-    elif not rq:
+    if not wfcommon.require_route_effective(node):
         node.pop("route_verified", None)      # the opted-out proof is void going forward
         return result
     served = result.get("served_model")

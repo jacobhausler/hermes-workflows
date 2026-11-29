@@ -184,8 +184,10 @@ check("E3 opt-out rides the seat default (strip is unconditional)",
       r3.get("status") == "done" and ledger_lines() == ["/seat-default"], (r3, ledger_lines()))
 
 # ---- E4: armed + graph defaults require_route:false -> precedence honored ---
+# (door write path: apply_graph_defaults bakes the fill into the def — ONE home)
 LEDGER.write_text("")
-n4 = node("graphopt", provider=PROV, model=MODEL)
+n4 = wf.wfcommon.apply_graph_defaults({"defaults": {"require_route": False},
+    "nodes": [node("graphopt", provider=PROV, model=MODEL)]})["nodes"][0]
 r4 = wf.run_child(META(RUN_B), n4, {"graphopt": n4}, "do the work", "", None,
                   skey="wf:ex483b:graphopt")
 check("E4 graph-defaults opt-out runs (door #25 precedence verbatim)",

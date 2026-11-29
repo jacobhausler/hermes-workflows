@@ -1499,16 +1499,7 @@ def _liveness_hint_suffix(notes):
               "blocked this launch; repoint the dead routes before their nodes spawn.")
 
 # ---------- #24/#25: fail-closed route gates at submit (field-report asks) ----------
-
-def _require_route_effective(node, graph):
-    """#25: node key > graph defaults > default True on nodes that pin an explicit
-    model. A node that pins nothing has nothing to hold (core auto-routes by design)."""
-    v = node.get("require_route")
-    if v is None:
-        v = (graph.get("defaults") or {}).get("require_route")
-    if v is None:
-        return bool(node.get("model"))
-    return bool(v)
+# Effective `require_route` precedence: wfcommon.require_route_effective.
 
 def _confidence_substitute(n, ent, reason_note):
     """#116: declared-fallback branch of the #25 gate (R6: same path, not a parallel
@@ -1570,7 +1561,7 @@ def _route_enforcement(graph, routes, skip=(), models=None):
         nid = n.get("id")
         if n.get("type") != "agent" or nid in skip or not n.get("model"):
             continue
-        if not _require_route_effective(n, graph):
+        if not _common.require_route_effective(n, graph):
             continue
         ent = (routes or {}).get(nid) or {}
         res = ent.get("resolved") or {}

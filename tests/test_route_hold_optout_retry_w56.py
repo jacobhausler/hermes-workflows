@@ -18,7 +18,7 @@ Pinned law (wf.py):
       served: the result PASSES (done commits — completed output is not thrown
       away), and the contradicted proof is dropped from the node def.
   H2  the opt-out also resolves through graph `defaults.require_route:false`
-      (same law as the door's _require_route_effective precedence).
+      (same law as the door — wfcommon.require_route_effective precedence).
   H3  NO opt-out: the #25 hold behavior is byte-identical (mismatch fails
       typed route_unavailable; matching / unknown served still passes).
   R1  first spawn is NEVER released from the receipt hold (substitution still
@@ -80,11 +80,13 @@ RUN_D = mkrun("rh-defs", BASE_NODE)
 meta_d = dict(meta, _run=RUN_D)
 r2 = wf._route_hold(meta_d, {"status": "done", "served_model": "model-elsewhere"},
                     dict(BASE_NODE))
-# graph defaults WITHOUT a node-level key
-(RUN_D / "graph.json").write_text(json.dumps(
-    {"name": "rh-defs", "defaults": {"require_route": False}, "nodes": [BASE_NODE]}))
+# door write path: apply_graph_defaults bakes the fill BEFORE graph.json lands —
+# the ONE precedence resolves on the def, no per-spawn graph re-read.
+_gd = wf.wfcommon.apply_graph_defaults({"name": "rh-defs",
+    "defaults": {"require_route": False}, "nodes": [dict(BASE_NODE)]})
+(RUN_D / "graph.json").write_text(json.dumps(_gd))
 r2b = wf._route_hold(meta_d, {"status": "done", "served_model": "model-elsewhere"},
-                     dict(BASE_NODE))
+                     dict(_gd["nodes"][0]))
 check("H2 graph defaults.require_route:false also skips the hold",
       r2b.get("status") == "done", r2b)
 
