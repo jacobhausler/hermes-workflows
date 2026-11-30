@@ -290,5 +290,8 @@ tests/proof-harness/fixtures/cli-identity/help.txt:214
 # stray hit in a future sibling file still fires until guarded. GUARD per
 # AGENTS.md rule 4.
 proof/publish-catalog/catalog-entry-candidate-pin.yaml
+proof/publish-catalog/catalog-entry-v2.0.0.yaml
 proof/publish-catalog/RECEIPT-20261129.md
 proof/publish-catalog/RECEIPT-20261130.md
+proof/publish-catalog/RECEIPT-20261201.md
+proof/publish-catalog/verify-output-v200.txt

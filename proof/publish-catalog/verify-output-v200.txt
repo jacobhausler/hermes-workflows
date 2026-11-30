@@ -1,0 +1,7 @@
+== lap-6 verify output (measured 2026-11-30T17:10-17:30Z) ==
+v2.0.0 peeled commit: 5bc96d8dbae391e7be69dd5337253c4b0ff74092 (git rev-parse v2.0.0^{commit}; ls-remote refs/tags/v2* -> 2 lines)
+candidate 93701e6 ancestor of v2.0.0: yes (merge-base --is-ancestor rc=0; 93701e6..v2.0.0 = 1 commit)
+payload: proof/publish-catalog/catalog-entry-v2.0.0.yaml sha256 bbbbe5949282cd6a3683cbed8ca49b0ccb88e12620b1709e73430f6c9a7d60d5
+validator: scripts/validate_plugin_catalog.py @ main -> OK: 1 file(s) valid (rc=0)
+screenshots at pin 5bc96d8: dag-review http=200 sha256=535e38c2e2876ee4 MATCH / branch-gate http=200 sha256=910baddff1686cf7 MATCH / fanout http=200 sha256=30280f5bdedec15a MATCH (vs tag tree; blobs identical to candidate)
+submission: fork branch catalog/hermes-workflows-2.0.0 @ 2b52576db5f7f34babd9e8e0cd0d8529c6337c0a; PR https://github.com/NousResearch/hermes-agent/pull/161979 OPEN, author jacobhausler, base main, 1 file, diff = sha+version+4 URL repins only (7 + lines)
