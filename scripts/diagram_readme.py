@@ -21,19 +21,24 @@ def sha(path):
 QA_FIELDS = ("clipped", "legible", "chrome_free", "browser")
 
 
-def qa_gates(dia, stem, cand):
+def qa_gates(dia, stem, cand, png_ok):
     """Derive the gates column from the QA receipt body — never string memory.
 
     Twin of the census law: a row may claim `browser-check done` only if
     qa/<stem>.qa.json exists AND its expected_nodes equals the candidate's
     node count AND its verdicts are all true. Missing receipt -> honest
-    `not-run`; lying receipt -> named red.
+    `not-run`; lying receipt -> named red. A row whose png was never
+    rendered says so — `rendered` is earned by the file, not the intent.
     """
     expected = len(cand["nodes"])
     qp = os.path.join(dia, "qa", stem + ".qa.json")
-    base = "derived + rendered via vendored archify"
+    base = ("derived + rendered via vendored archify" if png_ok
+            else "derived (candidate; png not rendered)")
     if not os.path.exists(qp):
-        return base + "; browser-check not-run — visual QA lap per diagram before edits land"
+        return (base + "; "
+                + ("browser-check not-run — visual QA lap per diagram before edits land"
+                   if png_ok else
+                   "render + browser-check not-run — visual QA lap per diagram before edits land"))
     qa = json.load(open(qp))
     missing = [f for f in QA_FIELDS if f not in qa]
     if missing or qa.get("expected_nodes") != expected:
@@ -47,7 +52,7 @@ def qa_gates(dia, stem, cand):
     ok = (not qa["clipped"]) and qa["legible"] and qa["chrome_free"]
     tag = "browser-check done" if ok else "browser-check FAILED"
     return (f"{base}; {tag} ({qa['browser']}, {', '.join(verdicts)});"
-            " receipts in qa/ (generator + renderer version-stamped)")
+            " receipts in qa/ (renderer version-stamped, png sha pinned)")
 
 
 def main():
@@ -65,11 +70,13 @@ def main():
             continue
         c = json.load(open(cand))
         q = c["meta"].get("quality_profile", "standard")
-        gates = qa_gates(dia, stem, c)
+        png_ok = os.path.exists(stem_png)
+        gates = qa_gates(dia, stem, c, png_ok)
         rel = os.path.relpath(g, here)
         rows.append((f"examples/{os.path.relpath(g, ex)}",
-                     f"[{stem}.png]({stem}.png)",
-                     f"`{sha(cand)}`", f"`{sha(stem_png) if os.path.exists(stem_png) else '—'}`",
+                     (f"[{stem}.png]({stem}.png)" if png_ok
+                      else f"`{stem}.png` (render pending)"),
+                     f"`{sha(cand)}`", f"`{sha(stem_png) if png_ok else '—'}`",
                      q, gates, rel))
     out = ["# examples/diagrams/ — derived diagram table",
            "",
@@ -109,7 +116,7 @@ def main():
     out.append("Scope: every graph under `examples/` carries a conforming diagram.")
     out.append("Test fixtures (`tests/fixtures/`) are engine inputs consumed by test")
     out.append("code, not docs — no diagram (rung zero). Census command for the scope:")
-    out.append(r"`git ls-tree -r --name-only HEAD | grep '\.json$' | grep -v '^graphify-out/'")
+    out.append(r"`git ls-tree -r --name-only HEAD | grep '\.json$' | grep '^examples/'")
     out.append(r" | grep -v '^examples/diagrams/' | grep -v '\.cards\.json$'` —")
     out.append("every file whose parsed JSON has a non-empty `nodes` array must have a")
     out.append(f"table row or queue row in this table (receipt at build: examples/ {len(rows)+len(pending_rows)}")
