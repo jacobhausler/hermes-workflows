@@ -3579,14 +3579,39 @@ def last_balanced_object(text):
 # this module per the outbound review ask #2; re-bound at the import block
 # above so `wf.validate` and the rename-hint path keep resolving identically.)
 
+def _synth_item_record(i, r, keys=()):
+    """ONE synthetic fan-item fail row for failed_detail (WP-20/A6): the
+    forbidden_model, budget-cap and quorum-death arms inlined the same
+    index/item/clip-300 shape. `keys` names extra keys a branch's law pins
+    (forbidden: error_class + served-route pair; cap: its typed class)."""
+    rec = {"index": i, "item": r.get("item"), "error": (r.get("error") or "")[:300]}
+    for k in keys:
+        rec[k] = r.get(k)
+    return rec
+
+
 def fmt_goal(text, item, idx):
+    """Render one fan-item template in a SINGLE pass (WP-20/A6): bare {FIELD}
+    and dotted {item.FIELD} both resolve off the item dict; {item}/{index}
+    ship the handles; {item.item}/{item.index} and tokens no field answers ship
+    verbatim — _dangling_placeholders names those loudly (fb12da4)."""
     class D(dict):
         def __missing__(self, k): return "{" + k + "}"
     fields = D(item) if isinstance(item, dict) else D()
     if "item" not in fields:
         fields["item"] = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
     fields["index"] = idx
-    return re.sub(r"\{([^{}]+)\}", lambda m: str(fields.get(m.group(1), m.group(0))), text) if text else ""
+    def sub(m):
+        k = m.group(1)
+        if k.startswith("item."):
+            f = k[5:]
+            if (_RE_FIELD_NAME.fullmatch(f) and f not in ("item", "index")
+                    and isinstance(item, dict) and f in item):
+                v = item[f]
+                return "" if v is None else str(v)
+            return m.group(0)
+        return str(fields.get(k, m.group(0)))
+    return re.sub(r"\{([^{}]+)\}", sub, text) if text else ""
 
 _RE_ITEM_FIELD = re.compile(r"\{(?:item\.)?([A-Za-z0-9_]+)\}")
 _RE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -3594,28 +3619,26 @@ _RE_FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
 
 def _dangling_placeholders(text, item):
     """Ordered unique '{NAME}' tokens that survived rendering and resolve to
-    NOTHING at the child. Mirrors fmt_goal's lookup exactly: a bare '{FIELD}'
-    resolves iff FIELD is 'item', 'index', or a key of the item dict; a dotted
-    '{item.FIELD}' NEVER resolves (fmt_goal only interpolates bare {FIELD}),
-    and neither does '{item.index}' — every one of those ships verbatim.
-    Prose braces that can't name a field at all ({ok, findings}, {a: 1}) are
-    skipped so JSON-ish goal text never noise-warns. fb12da4: the 00:47:53
-    amend rewrote the wave-1 bare-{lane} template to dotted {item.lane} and
-    all 14 children shipped the literal — a loud one-line warning at spawn
-    makes that authoring hazard self-diagnosing. Warn only — never fail."""
+    NOTHING at the child. Mirrors fmt_goal's single pass: bare and dotted
+    forms resolve iff FIELD names a key of the item dict, so a verbatim token
+    names a field the item lacks; '{item.index}' is engine-reserved and ships
+    verbatim. Prose braces that can't name a field ({ok, findings}) are
+    skipped so JSON-ish goal text never noise-warns. fb12da4: the wave-2
+    dotted {item.lane} rewrite on items without a lane field shipped the
+    literal to all 14 children — a loud one-line warning at spawn makes that
+    authoring hazard self-diagnosing. Warn only — never fail."""
     seen = []
     for m in _RE_PLACEHOLDER.finditer(text or ""):
         tok, name = m.group(0), m.group(1)
         if name in ("item", "index"):
             continue                                    # fmt_goal always resolves these
-        if name.startswith("item."):
-            if not _RE_FIELD_NAME.fullmatch(name[5:]):
-                continue                                # prose, not a field token
-        else:
-            if not _RE_FIELD_NAME.fullmatch(name):
-                continue                                # prose, not a field token
-            if isinstance(item, dict) and name in item:
-                continue                                # fmt_goal resolves bare {FIELD}
+        dotted = name.startswith("item.")
+        f = name[5:] if dotted else name
+        if not _RE_FIELD_NAME.fullmatch(f):
+            continue                                    # prose, not a field token
+        if (isinstance(item, dict) and f in item
+                and not (dotted and f in ("item", "index"))):
+            continue                                    # fmt_goal resolves this spelling
         if tok not in seen:
             seen.append(tok)
     return seen
@@ -3623,10 +3646,10 @@ def _dangling_placeholders(text, item):
 def _tmpl_item_fields(text):
     """Ordered unique item-field names a fan-out template interpolates: the
     supported bare '{FIELD}' form plus the dotted '{item.FIELD}' spelling of
-    the same (fmt_goal leaves dotted placeholders verbatim, so they name the
-    same intent). '{item}', '{index}' and '{item.index}' are engine-reserved,
-    not item fields. fb12da4: the own-goal drift guard is scoped to THESE —
-    never to arbitrary substrings of item.goal."""
+    the same (fmt_goal resolves both forms off the item dict, so they name
+    the same intent). '{item}', '{index}' and '{item.index}' are
+    engine-reserved, not item fields. fb12da4: the own-goal drift guard is
+    scoped to THESE — never to arbitrary substrings of item.goal."""
     seen = []
     for m in _RE_ITEM_FIELD.finditer(text or ""):
         f = m.group(1)
@@ -4586,12 +4609,17 @@ def _budget_cue_prior_claim(run, node, index, spawn_no):
         return True                                  # unstamped claim: some prior generation saw it
     return seen < spawn_no
 
-def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_file="", spawn_no=0):
+def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_file="", spawn_no=0,
+                       cue_sink=None):
     """Returns True when THIS spawn may stop checking the counter: either the
     cue was injected now, or the run-level claim already exists (an earlier
     generation of this (node,index) earned it — respawn idempotence).
     The claim stamps the EARNING spawn so _steer_bake can tell 'cue belongs to
-    THIS generation' from 'stale cue — drain on respawn' (E14)."""
+    THIS generation' from 'stale cue — drain on respawn' (E14). `cue_sink`
+    (fan-out straggler census, WP-20) is a caller-owned set: every (node,index)
+    whose cue EXISTS after this call — injected now or claimed by a prior
+    generation — is booked there, so the straggler audit row answers
+    'which open items were already cued?' from memory, not events.jsonl."""
     if not (isinstance(max_turns, int) and not isinstance(max_turns, bool)
             and max_turns > 0) or not skey:
         return True                                  # uncapped/unobservable: nothing to do
@@ -4610,6 +4638,8 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
         d.mkdir(parents=True, exist_ok=True)
         fd = os.open(d / _node_file(node, index), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     except FileExistsError:
+        if cue_sink is not None:
+            cue_sink.add(index)                      # prior generation's cue: not silent
         return True                                  # claimed by a prior generation
     except OSError:
         return False                                 # a cue failure never disturbs the run
@@ -4638,6 +4668,8 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
             pass
     log(run, "budget_cue.injected", node=node["id"], index=index, consumed=consumed,
         turns_left=left, max_turns=max_turns)
+    if cue_sink is not None:
+        cue_sink.add(index)
     return True
 
 def _quota_cache_path():
@@ -8662,7 +8694,8 @@ def _cli_display_title_capable(meta):
 
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="",
-              seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None):
+              seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None,
+              cue_sink=None):
     # est-g255 P255-1: seat_cancel is the fan-out's quorum cancel Event — it
     # aborts a seat wait and blocks the atomic spawn exactly like meta['_stop'].
     # seat_hold (fan-out items only) is a list the caller owns: a cleanly ended
@@ -8675,6 +8708,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # into _seat_acquire as admit_lock so ticket creation is atomic against the
     # cancel (abort rechecked under it, at the ticket-creation instant).
     run = meta["_run"]
+    # WP-20: cue_sink (fan-out items only) is the wave's straggler census
+    # `injected` set, owned by the caller like seat_hold: an existing claim
+    # from a prior generation is booked, so an already-cued item never reads
+    # as silent on the wave that inherited the claim.
+    if cue_sink is not None and index is not None and _budget_cue_claimed(run, node, index):
+        cue_sink.add(index)
     # #116: harvest validates against the same engine-stripped view as the happy
     # path — a death's fenced answer is not killed for omitting the disclosure.
     harvest_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
@@ -9399,7 +9438,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 cue_next = now_s + BUDGET_CUE_POLL_S
                 if _budget_cue_inject(run, node, index, skey, cue_home,
                                       node.get("max_turns"), cue_margin, steer_file,
-                                      spawn_no=spawn_no):
+                                      spawn_no=spawn_no, cue_sink=cue_sink):
                     cue_alive = False
             if silence_deadline is not None and now_s >= silence_deadline:
                 # #18 + est-g2xx (A): the silence law trusts bytes OR a live
@@ -11026,17 +11065,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # amend re-drive builds a fresh wave with a fresh ledger.
             launch_ts = {}
             census = {"finish": [], "dur": [], "fired": None,
-                      # az9: the NOTICE identity is the cohort's disposition
-                      # shape (open indices + done count), kept apart from the
-                      # audit identity (the full disc) — the 4,343-row storm
-                      # class: a straggler completing (open set shrinking) or
-                      # a retry overwriting its launch stamp moves the disc
-                      # but says the owner nothing new, so it refreshes the
-                      # latch and the audit row silently; only a GROWN or
-                      # RE-SHAPED open set (a re-drive re-launching work) or
-                      # a done count that rolled BACK (a re-drive un-committed
-                      # an item) is a transition that re-notices.
-                      "noticed_open": None, "noticed_done": None}
+                      # SLIM-30 WP-20 (A6): the wake fires ONCE per driven wave — the
+                      # latch is wave-local (a respawn or re-drive builds a fresh wave and
+                      # re-arms it; "retry is the straggler's second home" rides the wave,
+                      # not a per-poll disposition-shape identity), and cross-source burst
+                      # de-dupe rides _WAKE_COALESCE. `injected` books the item indices
+                      # whose pre-cap budget cue landed (fed by _budget_cue_inject),
+                      # replacing the per-poll re-read of events.jsonl.
+                      "notified": False, "injected": set()}
             strag_lock = threading.RLock()   # re-entrant: a tick books under it and
             #                                  re-evaluates through the same frame
             strag_stop = threading.Event()
@@ -11085,21 +11121,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     if census["fired"] == disc:
                         return      # same cohort state: one audit row per state;
                         #             a retry overwrites its launch stamp -> fresh
-                        #             disc -> fresh AUDIT row. az9 law: the retry
-                        #             re-stamp no longer re-notices — the wake
-                        #             identity is the disposition shape below.
+                        #             disc -> fresh AUDIT row only: the wake rides
+                        #             the once-per-wave latch below.
                     census["fired"] = disc
-                    nopen = set(v["open"])
-                    notice_new = (census["noticed_open"] is None
-                                  or bool(nopen - set(census["noticed_open"]))
-                                  or (type(census["noticed_done"]) is int
-                                      and v["done"] < census["noticed_done"]))
-                    census["noticed_open"] = nopen
-                    census["noticed_done"] = v["done"]
-                    silent = [j for j in v["open"]
-                              if not any(e.get("event") == "budget_cue.injected"
-                                         and e.get("node") == nid and e.get("index") == j
-                                         for e in _events_iter(run))]
+                    notice_new = not census["notified"]   # once per driven wave;
+                    census["notified"] = True             # the coalescer eats bursts
+                    silent = [j for j in v["open"] if j not in census["injected"]]
                     log(run, "fanout.stragglers", node=nid, open=v["open"],
                         silent=silent, done=v["done"], items=v["items"],
                         oldest_open_age_s=v["oldest_open_age_s"], floor_s=v["floor_s"],
@@ -11125,21 +11152,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # never poll — the difference is who watches (the harness, once).
                 while not strag_stop.wait(poll_s):
                     try:
-                        with strag_lock:
-                            pass
                         _straggler_eval()
                     except Exception as e:
                         log(run, "item.commit.error", node=nid,
                             error=f"straggler-watchdog: {type(e).__name__}: {e}")
-            def _events_iter(run):
-                try:
-                    for line in (run / "events.jsonl").read_text(encoding="utf-8").splitlines():
-                        try:
-                            yield json.loads(line)
-                        except Exception:
-                            pass
-                except OSError:
-                    return
             # ---------- est-fanout-cell (sys-96dcod): the [fan + consolidate] cell ----------
             # Wave-consolidation: when this fan has a declared partner, its FINISHED
             # members flow into batch children AS THEY LAND instead of waiting for
@@ -11346,14 +11362,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     def _fv(it, f):
                         v = it.get(f)
                         return "" if v is None else str(v)
-                    # render the template for THIS item: dotted {item.FIELD} first
-                    # (fmt_goal only interpolates bare {FIELD}), then fmt_goal.
-                    dotted = re.sub(
-                        r"\{item\.([A-Za-z0-9_]+)\}",
-                        lambda m: _fv(item, m.group(1)) if _fv(item, m.group(1)) or m.group(1) in item
-                                  else m.group(0),
-                        fo["goal"])
-                    tgoal = fmt_goal(dotted, item, i)
+                    # render the template for THIS item (single pass: fmt_goal
+                    # resolves both bare {FIELD} and dotted {item.FIELD}).
+                    tgoal = fmt_goal(fo["goal"], item, i)
                     drift = None
                     for f in guarded:
                         mine = _fv(item, f)
@@ -11373,11 +11384,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             warning=f"item.goal bakes another item's value for template field "
                                     f"'{drift}' — preferring the template render")
                         goal = tgoal
-                # authoring hazard, self-diagnosing: a placeholder the template names
-                # that no item field answers (fmt_goal's documented contract leaves
-                # it verbatim — the 00:47:53 amend's dotted {item.lane} rewrite landed
-                # on every wave-2 child as literal text). Loud one-line warning; warn,
-                # never fail.
+                # authoring hazard, self-diagnosing: a placeholder no item field
+                # answers ships verbatim (the 00:47:53 amend's dotted {item.lane}
+                # rewrite landed on every wave-2 child as literal text while no
+                # item carried 'lane'). Loud one-line warning; warn, never fail.
                 for ph in _dangling_placeholders(goal, item):
                     log(run, "item.goal_dangling", node=nid, index=i, placeholder=ph,
                         warning=f"template placeholder {ph} names no item field")
@@ -11483,7 +11493,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                          fo.get("schema") or node.get("schema"), steering=steering,
                                          skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
                                          seat_cancel=fo_cancel, seat_hold=held,
-                                         seat_admit_lock=lock, **kw)
+                                         seat_admit_lock=lock,
+                                         cue_sink=census["injected"], **kw)
                 def spawn(resume_preamble="", **kw):
                     # est-g255 P255-1: only a DONE answer can trip quorum, so only
                     # its seat stays deferred until one()'s quorum block below; any
@@ -11630,11 +11641,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             elif any(r.get("error_class") == "forbidden_model" for r in results):
                 # A known policy violation overrides either quorum outcome. Keep
                 # each child's route evidence; there is no single parent route.
-                fails = [{"index": i, "item": r.get("item"),
-                          "error": (r.get("error") or "")[:300],
-                          "error_class": r.get("error_class"),
-                          "served_model": r.get("served_model"),
-                          "served_billing_provider": r.get("served_billing_provider")}
+                fails = [_synth_item_record(i, r, ("error_class", "served_model",
+                                                   "served_billing_provider"))
                          for i, r in enumerate(results)
                          if r["status"] not in ("done", "partial")
                          and r.get("error_class") != "cancelled"]
@@ -11698,10 +11706,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             harvested=True, budget_cause="budget_exhausted",
                             harvested_items=len(merged), attempts=1)
                 else:
-                    fails = [{"index": i, "item": results[i].get("item"),
-                              "error": (results[i].get("error") or "")[:300],
-                              "error_class": "budget_exhausted"}
-                             for i in dies]
+                    fails = [_synth_item_record(i, results[i], ("error_class",))
+                             for i in dies]     # r's class IS budget_exhausted (dies filter)
                     save_node(run, node, byid, {"status": "failed",
                                                 "error_class": "budget_exhausted",
                                                 "error": f"budget_exhausted: all {len(dies)} items refused "
@@ -11714,8 +11720,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # partial credit: surviving children's outputs are committed; name each
                 # failure (index + reason) right here so the parent never digs through
                 # events to find why the node darkened (papercut 2026-09-22).
-                fails = [{"index": i, "item": results[i]["item"],
-                          "error": (results[i].get("error") or "")[:300]}
+                fails = [_synth_item_record(i, results[i])
                          for i in range(len(items))
                          if results[i]["status"] != "done"
                          and results[i].get("error_class") != "cancelled"]

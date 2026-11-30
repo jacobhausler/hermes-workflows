@@ -17,11 +17,11 @@ spawns with its verbatim own text. Graphs whose items own the payload verbatim
 {item.FIELD}) never enter the path.
 
 Second guard, same event vocabulary: a rendered goal still carrying a
-placeholder that resolves to nothing — dotted '{item.X}' (fmt_goal only
-interpolates bare {FIELD}) or a bare {X} naming no item key — gets a loud
-one-line 'template placeholder {item.X} names no item field' warning
-(`item.goal_dangling`). The 00:47:53 amend's dotted {item.lane} rewrite landed
-on every wave-2 child as literal text; this makes that authoring hazard
+placeholder no item field answers — dotted '{item.X}' or bare {X} (fmt_goal
+resolves BOTH spellings off the item dict; the 00:47:53 amend's dotted
+{item.lane} rewrite on items with no lane field landed on every wave-2 child
+as literal text) — gets a loud one-line 'template placeholder {item.X} names
+no item field' warning (`item.goal_dangling`), making that authoring hazard
 self-diagnosing. Warn, never fail.
 
 Runnable two ways (repo convention): `python3 tests/test_fanout_item_goal.py`
@@ -233,13 +233,13 @@ def test_orphan_baked_own_goal_spawns_warn_only():
     _assert_no_fail_closed(r, "orphan")
 
 def test_dangling_placeholder_warns_at_spawn():
-    """The section-census wave-2 shape: the template declares dotted
-    {item.lane} which fmt_goal NEVER interpolates — every child used to receive
-    the literal silently. Now: the literal still reaches the child (documented
-    fmt_goal contract, no engine substitution change) BUT every spawn emits a
+    """The section-census wave-2 shape: template declares dotted {item.lane}
+    while no item carries 'lane'. fmt_goal resolves both spellings off the
+    item dict (one pass, WP-20), so a surviving placeholder names a field the
+    item LACKS: it ships verbatim (no silent swallowing), every spawn emits a
     loud one-line 'template placeholder {item.X} names no item field' warning,
-    and the run still finishes warn-only."""
-    items = [{"lane": lane(i), "cards": cards(i)} for i in range(4)]
+    and the run finishes warn-only."""
+    items = [{"cards": cards(i)} for i in range(4)]   # NO lane field
     tmpl = "Act on {item.lane} [{index}] reply. Report done as {\"result\": \"ok\"}."
     r = mk("fb12-goal-dangling", fan_graph(items, tmpl=tmpl))
     out = wf("fb12-goal-dangling")
@@ -263,23 +263,27 @@ def test_dangling_placeholder_warns_at_spawn():
     _assert_no_fail_closed(r, "dangling")
 
 def test_dangling_helper_scoping():
-    """Unit-lock of _dangling_placeholders (mirrors fmt_goal's lookup):
-    resolved tokens and prose braces are silent; field-like tokens warn."""
+    """Unit-lock of _dangling_placeholders (mirrors fmt_goal's single pass):
+    resolved tokens (bare AND dotted) and prose braces are silent; field-like
+    tokens no item key answers warn."""
     item = {"lane": "L", "cards": "C"}
     assert _wf._dangling_placeholders("plain goal, no braces", item) == []
     assert _wf._dangling_placeholders("", item) == []
     # fmt_goal resolves bare {FIELD}, {item}, {index}
     assert _wf._dangling_placeholders("go {lane} {cards} {index} {item}", item) == []
-    # fmt_goal NEVER resolves dotted spellings -> every one is dangling
-    assert _wf._dangling_placeholders("go {item.lane} and {item.cards}", item) == \
-        ["{item.lane}", "{item.cards}"]
+    # fmt_goal resolves dotted {item.FIELD} off the item dict too (WP-20)
+    assert _wf._dangling_placeholders("go {item.lane} and {item.cards}", item) == []
+    # a dotted token naming a field the item lacks still dangles
+    assert _wf._dangling_placeholders("go {item.lane} and {item.nope}", item) == \
+        ["{item.nope}"]
+    # {item.index} is engine-reserved (ships verbatim), never an item answer
     assert _wf._dangling_placeholders("{item.index}", item) == ["{item.index}"]
     # bare token naming no item key
     assert _wf._dangling_placeholders("go {lanex} {lane}", item) == ["{lanex}"]
     # prose braces that cannot name a field: never warned
     assert _wf._dangling_placeholders("Return {ok, findings} then {a: 1}", item) == []
     # de-duplicated, order-preserving
-    assert _wf._dangling_placeholders("{item.lane} {item.lane}", item) == ["{item.lane}"]
+    assert _wf._dangling_placeholders("{item.nope} {item.nope}", item) == ["{item.nope}"]
 
 if __name__ == "__main__":
     ok = True
