@@ -44,6 +44,32 @@ Fresh board/repo re-check at 23:30Z (verdict UNCHANGED):
 
 shu stays OPEN: no force-close while l62 blocks; no fake close without the driver receipts.
 
+## Re-check at 2026-11-30 08:31Z (crew.19 re-drive lap; verdict UNCHANGED)
+
+Session died on gateway session-boot failures (crew.19.a9/a10 logs: "No session found
+matching 'wf:...crew:19:...' and a new titled session could not be created") after
+committing `6283e7f` but BEFORE pushing the branch. This lap re-measured every gate and
+published the branch.
+
+Fresh measurements (2026-11-30 08:31Z, estate):
+- `git ls-remote origin feat/ui2-proof-driver` → tip still `1019a368`;
+  `git fetch origin feat/ui2-proof-driver; git rev-list --count 93701e6..FETCH_HEAD` = 22;
+  `git diff --stat 93701e6...FETCH_HEAD` = 37 files +2800/−1414 (identical to 23:30Z lap).
+- slice-b refs unchanged: `feat/ui2-proof-driver-slice-b` @ `dcfd7cd6`,
+  `...slice-b-waveb` @ `cf6d7030` (ls-remote).
+- Driver not merged anywhere on origin: `git fetch origin main` then
+  `git merge-base --is-ancestor 1019a368 origin/main` = false.
+- `bd dep list bd_2026-11-13-shu`: 5mc/8gx/ah9 closed; sole open blocker = l62
+  `IN_PROGRESS` (assignee hermes). Sub-slices re-read: 4fy/4gf/iqf `IN_PROGRESS`,
+  xow `OPEN` — A/B/C + retention + boot-witness gate still unmet.
+- This branch published: `git push -u origin ship20/closecrew5/shu` (tip = this
+  commit); read back via `git ls-remote origin ship20/closecrew5/shu`.
+
+No code changes on this branch — review artifact only (REVIEW.md under
+proof/review-W1, the bead's declared write scope), so no suite obligation; prior laps'
+measured suite-ledger numbers (215/484 entries, 8 convoy-class reds, no done.json)
+stand as recorded above.
+
 ## Verdict
 
 NOT READY to close. W1 review pends on exactly one thing: the l62 real-app proof-driver
