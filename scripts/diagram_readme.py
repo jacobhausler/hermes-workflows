@@ -111,7 +111,7 @@ def main():
     out.append("Scope: every graph under `examples/` carries a conforming diagram.")
     out.append("Test fixtures (`tests/fixtures/`) are engine inputs consumed by test")
     out.append("code, not docs — no diagram (rung zero). Census command for the scope:")
-    out.append(r"`git ls-tree -r --name-only HEAD | grep '\.json$' | grep -v '^graphify-out/'")
+    out.append(r"`git ls-tree -r --name-only HEAD | grep '\.json$' | grep '^examples/'")
     out.append(r" | grep -v '^examples/diagrams/' | grep -v '\.cards\.json$'` —")
     out.append("every file whose parsed JSON has a non-empty `nodes` array must have a")
     out.append(f"table row or queue row in this table (receipt at build: examples/ {len(rows)+len(pending_rows)}")

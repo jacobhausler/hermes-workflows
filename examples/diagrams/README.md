@@ -58,7 +58,7 @@ number in a card must be recomputable from the graph bytes it describes.
 Scope: every graph under `examples/` carries a conforming diagram.
 Test fixtures (`tests/fixtures/`) are engine inputs consumed by test
 code, not docs — no diagram (rung zero). Census command for the scope:
-`git ls-tree -r --name-only HEAD | grep '\.json$' | grep -v '^graphify-out/'
+`git ls-tree -r --name-only HEAD | grep '\.json$' | grep '^examples/'
  | grep -v '^examples/diagrams/' | grep -v '\.cards\.json$'` —
 every file whose parsed JSON has a non-empty `nodes` array must have a
 table row or queue row in this table (receipt at build: examples/ 24
