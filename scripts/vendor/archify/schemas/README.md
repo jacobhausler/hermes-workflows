@@ -126,7 +126,8 @@ compatibility contract; version 2 opts into the readable workflow compiler and
 can be produced explicitly with `archify migrate workflow ... --to-schema 2`.
 Lifecycle also supports versions 1 and 2 with the same fields. Version 1 keeps
 the fixed three-band layout; version 2 renders one row per lane on a shared
-column grid (see the [lifecycle renderer](../renderers/lifecycle/README.md)).
+column grid (see the lifecycle renderer README in upstream archify; this
+vendored subset ships the workflow renderer only).
 Lifecycle has no migration command: to adopt v2, set `schema_version: 2`,
 re-place lower-lane `col` values on the shared grid (v1 column `N` sat under
 main column `N + 2`), and drop coordinates authored for the v1 canvas
@@ -173,8 +174,9 @@ The five diagram schemas reference `common.schema.json#/$defs/...`:
 - `translations` — canonical message key → translated string, for a `locale`
   with no built-in catalog
 - `portableOutputPath` — the portable POSIX-relative `.html` path used by
-  `meta.output`; see the two output-path boundaries in the
-  [delivery contract](../references/delivery-contract.md#output-path-contracts)
+  `meta.output`; see the two output-path boundaries in the delivery
+  contract doc in upstream archify (`references/delivery-contract.md`; this
+  vendored subset does not ship `references/`)
 - `brandMark` — one optional built-in brand ID or explicit HTTP(S) site URL
 - `variant` — `default`, `emphasis`, `security`, `dashed` (sequence messages
   extend this list locally with `return`)
