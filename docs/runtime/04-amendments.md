@@ -55,7 +55,7 @@ ask, the run does not move (`references/operations.md`).
 
 - `wf.py` — section "E18 (bd_2026-11-13-4hc): amendment application evidence"
   (`_amend_revision_rows`, `_evidenced_amend_revs`, `_evidence_amendments`);
-  ships in #691.
+  merged #691.
 - `__init__.py` — `act_amend` (amends.jsonl append, `_graph_revision` seq,
   `graph_revision_stale` refusal shape, `knobs_frozen`), `act_diff`.
 - `references/operations.md` — the efp field law in prose (fp_rule_version 2)

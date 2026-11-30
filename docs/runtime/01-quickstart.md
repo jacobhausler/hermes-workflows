@@ -198,10 +198,10 @@ Three surfaces, distinct effects:
   settings read — and it stays optional while the native tray area lands
   upstream. The rail is untouched by that gate.
 
-The records page folds the fleet into the same sections the list uses —
-Held, Interrupted, Running, Finished (held first; All is the union,
-uncapped). Every row is a read-model row; nothing on that page resumes a
-run.
+The records page folds the fleet into two tables — RUNNING on top, THE
+REST below: every other status (held and finished rows included, sorted by
+last action, interleaved as history, uncapped). Every row is a read-model
+row; nothing on that page resumes a run.
 
 For a council or census that must hear from every lane, the waiting policy is
 the default: leave numeric `quorum` unset on that fan-out:
@@ -253,8 +253,11 @@ quarantine, see [03-incidents.md](03-incidents.md) §"three quarantines"), and
 `status` returns the derived read model: run `status`, per-node `status` +
 `disposition` (never guess from the raw state —
 [02-disposition.md](02-disposition.md)), `next`, `failed_nodes`
-(`[{id, error, error_class}]`), `run.blocked` with `residue` and `dead_letter`,
-and — opt-in — the `seats` block ([06-seats.md](06-seats.md)). Every typed
+(`[{id, error, error_class}]`). A blocked finish lands the `run.blocked`
+event in `events.jsonl` carrying the `residue` cause-classes and the
+`dead_letter` ledger ([03-incidents.md](03-incidents.md)). The seat pool
+rides no status block — its query view was cut; read the ledger files
+directly ([06-seats.md](06-seats.md)). Every typed
 death and its one sanctioned repair is in `references/death-table.md`.
 
 ## Citations

@@ -50,7 +50,9 @@ quarantine instant.
   per quarantine event on that (node, item):
   `{ts, node, index, stage, pids, proof}` with
   `stage ∈ {<ev>.tree_kill, <ev>.respawn_reap, <ev>.unprovable,
-  <ev>.left_live}` and `proof ∈ {dead, unknown, stuck, unreadable}`.
+  <ev>.left_live}` and `proof ∈ {dead, unknown, stuck, unreadable,
+  alive-after-reap}` (the last only on a `.left_live` row whose post-reap
+  /proc re-check still listed live prior-generation pids).
   A ledger-write failure suppresses the ledger line, never the verdict
   (observer law).
 - Every finalized fan item record stamps `quarantine: {rows_path, rows}` —
@@ -96,7 +98,10 @@ re-drive is idempotent", computed from `side_effects.jsonl` + node records +
 Companion facts for the same incident: silent death is loud — a respawn over a
 runner that died without a verdict writes `runner.reaped` + per-live-child
 `node.interrupted` rows to `events.jsonl` BEFORE the replacement spawns; the
-recovery ledger's reset-per-generation law is in `docs/orphan-held.md`.
+retry-grant ledger's reset-per-generation law is
+`runner_watchdog.py` (`_reset_grant_ledger`, P40 — every tick-respawn zeroes
+the persisted grants before booting the new generation; the pacer deadline
+and attempt log survive).
 Amendment application at the boundary writes
 `nodes/<name>/amendment-applied.json` + `logs/boundary.log` — see
 [04-amendments.md](04-amendments.md).
@@ -112,8 +117,8 @@ Amendment application at the boundary writes
 - `wf.py` — `_isolate_prior` (quarantine inside the ladders) and
   `_final_quiesce` (quarantine at the commit edge); the E17 block
   "the fan item-level ledger" (`_quarantine_file`, `_quarantine_row`,
-  `commit_item_record`), ships in #691.
+  `commit_item_record`), merged #691.
 - `__init__.py` — `_library_rows` (typed `quarantined` rows), `act_submit`
   (`_submit_dir`, `O_EXCL` create, dedupe-before-write), `act_inbox`.
 - `wf.py` — `recovery_state` and the `wf.py recover <run_id>` CLI leg (E16),
-  plus the module-head layout line for `side_effects.jsonl`, ships in #691.
+  plus the module-head layout line for `side_effects.jsonl`, merged #691.
