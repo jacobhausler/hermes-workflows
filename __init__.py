@@ -3387,14 +3387,9 @@ def _arm_from_launch(out):
     if not isinstance(out, dict) or not out.get("run_id"):
         return
     try:
-        spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_runner_watchdog",
-            Path(__file__).resolve().parent / "runner_watchdog.py")
-        if spec is None or spec.loader is None:
-            return
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        mod.ensure_tick()
+        wd = _watchdog_module()   # the ONE door-side watchdog loader (redrive's)
+        if wd is not None:
+            wd.ensure_tick()
     except Exception:
         pass
 
@@ -5079,10 +5074,11 @@ def act_kill(args):
 _REDRIVE_MODES = ("same-fingerprint-resume", "new-fingerprint-rerun")
 
 def _watchdog_module():
-    """Lazily spec-load the sibling runner_watchdog bound to THIS door's common
-    (the act_run arm-tail's pattern, same by-path law). Honest None on a partial-
-    tree copy. redrive CONSUMES this module's `redrive.request` continuation and
-    its P40 grant ledger — one authority for both file shapes, no second
+    """The ONE door-side loader of the sibling runner_watchdog, bound to THIS
+    door's common: the act_run arm-tail (_arm_from_launch) and redrive both
+    route through it - one dance, no second copy. Honest None on a partial-
+    tree copy. redrive CONSUMES this module's `redrive.request` continuation
+    and its P40 grant ledger — one authority for both file shapes, no second
     scheduler and no second copy of the constant next to the tick's."""
     try:
         spec = importlib.util.spec_from_file_location(

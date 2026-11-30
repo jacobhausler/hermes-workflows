@@ -48,8 +48,9 @@ Named data shapes this tick owns (shapes first, logic below):
                     per-generation reset keeps the death-loop paced.)
 
 Laws: stdlib-only; core cron stays behind cron_bridge's guarded seam - a
-core-less host, or a partial-tree door copy that ships without either module,
-degrades to `{"armed": false, "reason": ...}` and never a failed launch. The
+core-less host degrades to `{"armed": false, "reason": ...}` and never a
+failed launch; siblings load eagerly at import (pack.py ships the full
+tree: an absent sibling is a broken install, not a degrade mode). The
 census and revival are scoped to the door's resolved runs root only (the #58
 write-verb law: a run found solely under a foreign root is read-only from
 here, exactly as `wait` refuses to respawn it). Revival mirrors act_wait's
@@ -75,10 +76,20 @@ REDRIVE_TTL_S = 3600.0
 NOTICE = "This notice grants no new scope and revokes no existing authority."
 
 _COMMON = None
-_BRIDGE = None
-_BRIDGE_LOADED = False
-_WAKE = None
-_WAKE_LOADED = False
+
+# Siblings bound by path, eager at import - the module-top by-path law every
+# sibling binding here follows. pack.py + SHA256SUMS ship the full tree: an
+# absent sibling is a broken install, not a degrade mode. The core-less host
+# still degrades honestly through cron_bridge's guarded `_jobs()` seam
+# (armed:false in ensure_tick).
+_CB_SPEC = importlib.util.spec_from_file_location(
+    "_hw_cron_bridge", Path(__file__).resolve().parent / "cron_bridge.py")
+_BRIDGE = importlib.util.module_from_spec(_CB_SPEC)
+_CB_SPEC.loader.exec_module(_BRIDGE)
+_WN_SPEC = importlib.util.spec_from_file_location(
+    "_hw_watchdog_wake_native", Path(__file__).resolve().parent / "wake_native.py")
+_WAKE = importlib.util.module_from_spec(_WN_SPEC)
+_WN_SPEC.loader.exec_module(_WAKE)
 
 
 def bind(common):
@@ -86,44 +97,19 @@ def bind(common):
     _COMMON = common
 
 
-def _bridge():
-    """The sibling `cron_bridge` module (PR-1), spec-loaded by path like the
-    door loads its parts; honest None where the file is absent (partial-tree
-    copies). Memoized: the module is pure-stdlib, exec is safe once."""
-    global _BRIDGE, _BRIDGE_LOADED
-    if not _BRIDGE_LOADED:
-        _BRIDGE_LOADED = True
-        spec = importlib.util.spec_from_file_location(
-            "_hw_cron_bridge", Path(__file__).resolve().parent / "cron_bridge.py")
-        if spec is not None and spec.loader is not None:
-            try:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                _BRIDGE = mod
-            except Exception:
-                _BRIDGE = None
-    return _BRIDGE
-
-
 def ensure_tick(core_config=None):
     """Arm the singleton through cron_bridge (find-by-name first, create only
     when absent). Adapter shape only - the lifecycle laws live once, in
-    cron_bridge. Degrades honestly to armed:false on a core-less host or a
-    copy shipped without the bridge."""
-    cb = _bridge()
-    if cb is None:
-        return {"armed": False, "reason": "cron_bridge not present"}
-    jid = cb.ensure_tick(core_config)
+    cron_bridge. Degrades honestly to armed:false on a core-less host."""
+    jid = _BRIDGE.ensure_tick(core_config)
     if jid is None:
         return {"armed": False, "reason": "core cron not importable"}
     return {"armed": True, "id": jid}
 
 
 def teardown_tick():
-    """Delete the tick job (never disable); False when absent or bridged to
-    nothing."""
-    cb = _bridge()
-    return bool(cb is not None and cb.teardown_tick())
+    """Delete the tick job (never disable); False when absent."""
+    return bool(_BRIDGE.teardown_tick())
 
 
 def _load_door():
@@ -176,26 +162,6 @@ def _lost_lanes(r):
     return out
 
 
-def _wake_native():
-    """The sibling `wake_native` adapter, spec-loaded by path (the door's own
-    pattern); honest None where the file is absent. The ONLY wake channel the
-    tick needs: no core-less host can receive a session turn anyway."""
-    global _WAKE, _WAKE_LOADED
-    if not _WAKE_LOADED:
-        _WAKE_LOADED = True
-        spec = importlib.util.spec_from_file_location(
-            "_hw_watchdog_wake_native",
-            Path(__file__).resolve().parent / "wake_native.py")
-        if spec is not None and spec.loader is not None:
-            try:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                _WAKE = mod
-            except Exception:
-                _WAKE = None
-    return _WAKE
-
-
 def _wake_ids(r):
     ids = set()
     try:
@@ -229,14 +195,11 @@ def _notify_reap(r, pid, lanes, plan):
                 f"Re-drive plan: {plan} {NOTICE}")
         rec = {"ts": _now_iso(), "event": "runner.reaped", "run_id": Path(r).name,
                "owner": owner, "id": tid, "text": text, "delivered": False}
-        nw = _wake_native()
-        if nw is None:
-            rec["error"] = "wake_native not present"
-        elif not sid:
+        if not sid:
             rec["error"] = "no owner session"
         else:
             try:
-                out = nw.deliver(sid, text, tid, _COMMON.hermes_home())
+                out = _WAKE.deliver(sid, text, tid, _COMMON.hermes_home())
                 rec["delivered"] = isinstance(out, dict) and out.get("outcome") == "delivered"
                 if not rec["delivered"]:
                     rec["error"] = (f"native {out.get('outcome')}: {out.get('reason', '')}"
@@ -417,12 +380,11 @@ def _reset_grant_ledger(r):
     return prev
 
 
-def tick(door=None, cj=None):
+def tick(door=None):
     """One watchdog tick: census the resolved root, revive dead-runner runs
     (loudly: the owner of a death scene wakes naming pid, lanes, plan), prune
     holders-dead corpses, then keep the job iff the active set is non-empty
-    (self-delete at drain). `cj` is accepted for call-shape compatibility; the
-    seam cron_bridge honors is its own injected `_jobs()`."""
+    (self-delete at drain)."""
     if door is None:
         door = _load_door()
     if _COMMON is None:
