@@ -293,16 +293,14 @@ def _view(r, full=False, lock_state=None):
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
                 nodes[nid].update(facts)
-            # metrics: node-level = the node's own child, or the fold of its items' children.
-            # Keys are prefix-matched (any efp suffix) so an amended re-run's fresh rows count.
-            # bd_2026-11-13-0ukh: attribution rides the shared reader — a node's
-            # rows can straddle the natural and the budget-alias title form, so
-            # every match below tests BOTH prefixes and the item index is read
-            # after whichever prefix matched (the post-node tail shape is the
-            # same in both forms).
-            prefixes = common.skey_node_prefixes(st["run_id"], nid)
-            mine = {k: m for k, m in cm.items() if k.startswith(prefixes)}
+            # metrics: node-level = the fold of its prefix-attributed child
+            # rows through the ONE grouping (node_metrics_group: 0ukh both-
+            # prefix attribution + fold + heartbeat); the item index below is
+            # read after whichever prefix matched (the post-node tail shape is
+            # the same in both forms).
             active = v.get("active_spawns", [])
+            grp = common.node_metrics_group(cm, st["run_id"], nid, active)
+            prefixes, mine = grp["prefixes"], grp["mine"]
             if mine or active:
                 groups = {}
                 def item_index(key):
@@ -315,14 +313,13 @@ def _view(r, full=False, lock_state=None):
                     key = spawn["skey"].split("#a", 1)[0]
                     if key.startswith(prefixes):
                         groups.setdefault(item_index(key), {})
-                heartbeat = common.current_attempt(mine, active)
-                nodes[nid]["metrics"] = _fold_metrics(mine.values()) or {}
-                nodes[nid]["metrics"].update(heartbeat)
+                nodes[nid]["metrics"] = grp["folded"] or {}
+                nodes[nid]["metrics"].update(grp["heartbeat"])
                 nodes[nid]["metrics"]["scope"] = "cumulative"
                 items = {}
                 for i, ms in groups.items():
                     if i is not None:
-                        items[i] = _fold_metrics(ms.values()) or {}
+                        items[i] = common.fold_child_metrics(ms.values()) or {}
                         items[i].update(common.current_attempt(ms, [s for s in active
                             if s["skey"].split("#a", 1)[0].startswith(
                                 tuple(f"{p}{i}:" for p in prefixes))]))
@@ -334,13 +331,14 @@ def _view(r, full=False, lock_state=None):
                 if items:
                     nodes[nid]["item_metrics"] = items
         active = [s for v in st["nodes"].values() for s in v.get("active_spawns", [])]
-        rollup = _fold_metrics(cm.values()) if cm else ({} if active else None)
+        # #114: every level (node line, fanout item, rollup) folds through
+        # wfcommon.fold_child_metrics — the ONE numeric/unknown policy; no
+        # local adapter, no local unknown-rule (the per-copy pop was the
+        # divergence half this removes).
+        rollup = common.fold_child_metrics(cm.values()) if cm else ({} if active else None)
         if rollup is not None:
             rollup.update(common.current_attempt(cm, active))
             rollup["scope"] = "cumulative"
-            # #114: no local unknown-rule here — fold_child_metrics already
-            # omitted api_calls for any unknown row (was: a per-copy pop, the
-            # half of the divergence this fix removes).
         view.update({"graph": st["graph"], "nodes": nodes, "events": events,
                      "gate": dict(st["held_gate"] or {}), "metrics": rollup})
         # bd_2026-11-13-qri: the durable answer receipt for the gate cell. Every
@@ -363,13 +361,6 @@ def _view(r, full=False, lock_state=None):
         if gate_records:
             view["gates"] = gate_records
     return view
-
-def _fold_metrics(ms):
-    # #114 (WF-04): thin adapter — the ONE fold + known/unknown policy is
-    # wfcommon.fold_child_metrics (AGENTS.md: the metrics join belongs to
-    # wfcommon). Every level (node line, fanout item, rollup) omits api_calls
-    # on ANY unknown child — the door and this surface cannot diverge.
-    return _workflow_common().fold_child_metrics(ms)
 
 def _scan_runs():
     """The full census: every de-duplicated run VIEW (uncapped), plus the

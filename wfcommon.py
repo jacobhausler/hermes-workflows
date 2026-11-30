@@ -8077,8 +8077,8 @@ def current_attempt(cm, spawns):
 # R8 (graphify @ 2d97807): the complete fold call set is __init__.py act_status
 # (node lines + run total; act_status itself reached only from act_wait and
 # _wait_foreign — no fold there, they delegate here) and dashboard/plugin_api.py
-# _view's three _fold_metrics sites (node line, fanout item, rollup) — no third
-# fold; scripts/ grep for api_calls|child_metrics|_fold is empty.
+# _view's fold sites (node line, fanout item, rollup) — no third fold; scripts/
+# grep for api_calls|child_metrics|_fold is empty.
 def fold_child_metrics(rows):
     """#114 (WF-04): THE ONE numeric fold + known/unknown policy for child metric
     rows (the dicts child_metrics/run_child_metrics return). Counters sum exactly
@@ -8171,6 +8171,21 @@ def fold_child_metrics(rows):
     if not known:
         f.pop("api_calls")
     return f
+
+def node_metrics_group(cm, run_id, node_id, active=()):
+    """ONE per-node metrics grouping (the rest of #114): attribution, fold,
+    heartbeat. A node's rows are selected by prefix through
+    skey_node_prefixes — they can straddle the natural and the budget-alias
+    title forms (bd_2026-11-13-0ukh), so the match tests BOTH prefixes — and
+    come back with their fold (fold_child_metrics, the ONE numeric/unknown
+    policy) and current-attempt heartbeat (current_attempt). The dashboard
+    _view and the door act_status merge through this and keep only their own
+    presentation. Returns {"prefixes", "mine", "folded", "heartbeat"}."""
+    prefixes = skey_node_prefixes(run_id, node_id)
+    mine = {k: m for k, m in cm.items() if k.startswith(prefixes)}
+    return {"prefixes": prefixes, "mine": mine,
+            "folded": fold_child_metrics(mine.values()),
+            "heartbeat": current_attempt(mine, list(active))}
 
 
 # ---------- est-2ek.1.641 route receipts (moved out of wf.py, outbound review
