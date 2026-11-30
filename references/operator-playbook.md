@@ -230,7 +230,7 @@ Read the class, not the prose.
 | `provider_400` | The provider refused the request itself (400) | Fix the payload/model params; never retryable |
 | `quorum` | A fan-out node died so N is unreachable; survivors still commit | Read `failed_detail`; re-drive only the dead items |
 | `ratelimit` | The `credentials are rate-limited for <model>` banner; parks at jittered ~5-min intervals | Wait the window out or switch model — the error text is verbatim for the switch |
-| `route_inexpressible` | A `require_route` lane on a host stripping creation overrides (`WF_OMIT_POLICY_FLAGS` / marker file) | Drop the strip workaround, or opt the lane into the fallback (`require_route:false`) |
+| `route_inexpressible` | A `require_route` lane whose pin cannot survive the spawn funnel's UNCONDITIONAL creation-override strip (always on since #709 — there is no host switch to lift anymore) | Route the pin through a profile the host resolves, repin an expressible seat, or opt the lane into the fallback (`require_route:false`) |
 | `route_substitution_denied` | A post-admission substitution would bill a route other than the proved-alive receipt | Amend the node to the route you accept (or delete the receipts and re-admit through the door ping) |
 | `route_unavailable` | The door's submit ping proved a pinned route dead, or `served_model` contradicts the receipt | Fix the pin/fallback ladder — never a silent re-billing |
 | `schema` | Answer missed the schema after its one correction retry (enum misses included) | Fix the schema or the goal prose; a misspelled verdict never commits |
