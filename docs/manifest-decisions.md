@@ -6,6 +6,11 @@ plus ONE network fetch (pinned-folders.yaml from raw.githubusercontent.com) as a
 capabilities example. Version bump and requires_hermes floor are owned by other lanes —
 not touched here.
 
+The `file:line` anchors below are pass-time (the 2026-09-24 install): they drift with
+every later upstream edit — the est-867 lesson recorded in `docs/PUBLISH-SCRUB.md`
+(`_missing_env_specs` has since moved from `plugins_cmd.py:328` to `:432`, one example).
+The verdicts and the guard law are the durable contract; trust those, not the line numbers.
+
 ## (a) requires_env semantics — VERDICT: user-provided env, prompted at install
 
 - `/opt/hermes/hermes_cli/plugins_cmd.py:328-338` — `_missing_env_specs()` treats every

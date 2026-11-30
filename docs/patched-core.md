@@ -12,8 +12,12 @@ patch is an operator choice; the plugin never patches your core by itself.
 
 ## What the patch adds
 
-Workflow children are spawned as `hermes chat --query-file -Q --max-turns N` and
-report through the quiet turn report (`HERMES_QUIET_TURN_REPORT_FILE`). Stock hermes
+Workflow children are spawned on the stock quiet one-shot CLI (`hermes chat
+--query-file … --oneshot -Q --source workflow`) and report through the quiet
+turn report (`HERMES_QUIET_TURN_REPORT_FILE`). The author's `max_turns` never
+rides that argv: the creation-override pairs (`--max-turns`, `-m`, `--provider`,
+`--reasoning`, `-t`, `--run-budget`) are stripped before Popen (#709), so the
+quiet report is the only machine-readable turn-outcome channel. Stock hermes
 writes `{pid, exit_code, error, reply}` there — enough to know a child died, not
 *how*. The CLI's machine-readable turn outcome (`turn_exit_reason`) is exported only
 by the `-z` usage-file path, which this spawn contract does not use.
