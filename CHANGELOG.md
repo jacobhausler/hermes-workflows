@@ -4,10 +4,17 @@
 
 ## 1.4.13 — 2026-11-25
 
-Patch release: 27 merged commits over v1.4.12 (oldest 927f67c2,
-2026-11-22T16:16Z), assembled mechanically from `changelog.d/` fragments
-— 26 fragments folded and consumed, so the entries below name exactly
-what this tag delivers. The driver to ship now: the v1.4.12 zip omitted
+Patch release: 28 merged commits over v1.4.12 (oldest 927f67c2,
+2026-11-22T16:16Z; the range `v1.4.12..v1.4.13` counts 29 with the release
+commit #736 itself), assembled mechanically from `changelog.d/` fragments
+— 26 fragments folded and consumed. Two shipped changes escaped that fold:
+#709 (omit-policy-flags strip REMOVED — its fragment carried the non-`.md`
+name `kill-omit-policy-flags.removed`, invisible to the assembler's
+`*.md` discovery) and #735 (root `p01-home-*/` ignore rule — merged five
+minutes before the release commit, after the fold's ledger was cut). Both
+fragments survive in `changelog.d/` and publish at the next fold, so the
+entries below name every folded fragment — not every commit in the range.
+The driver to ship now: the v1.4.12 zip omitted
 the telemetry and watchdog modules (#732/#731), so the fixes are on
 `main` but absent from the published artifact — only the zip attached to
 this tag carries them.
