@@ -13273,11 +13273,24 @@ class Run:
         self.nodes = wfcommon.workflow_nodes(self.graph)
         self.byid = {n["id"]: n for n in self.graph["nodes"]}
 
+def _load_watchdog():
+    """The ONE loader of the sibling runner_watchdog (by-path sibling law;
+    pack.py ships the full tree - an absent sibling is a broken install).
+    None only where the file is absent: the tick verb's honest refusal."""
+    spec = importlib.util.spec_from_file_location(
+        "_hw_watchdog", Path(__file__).resolve().parent / "runner_watchdog.py")
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def arm_tick(async_boot=False):
     """est-ip975 PR-2: arm the watchdog tick (the door's post-flock launch tail
     is the live seam - see _arm_from_launch in __init__.py). Kept as the sync
-    loader for the `arm` verb and tests: loads the sibling runner_watchdog by
-    path and delegates; every failure mode degrades to a no-op.
+    arm for the `arm` verb and tests: delegates through the ONE watchdog
+    loader; every failure mode degrades to a no-op.
 
     async_boot=True was the runner-boot fork shape - POISONED at both ends:
     cold-cron latency inside the door's lane flock broke claim dedupe, and a
@@ -13286,18 +13299,12 @@ def arm_tick(async_boot=False):
     death to the claimed node (gateway_sigterm_detach_6226 C, CI red on the
     pinned core). The fork is refused: async_boot now arms inline, never
     forks."""
-    def _do():
-        try:
-            spec = importlib.util.spec_from_file_location(
-                "_hw_boot_watchdog", Path(__file__).resolve().parent / "runner_watchdog.py")
-            if spec is None or spec.loader is None:
-                return
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-            mod.ensure_tick()
-        except Exception:
-            pass
-    return _do()
+    try:
+        wd = _load_watchdog()
+        if wd is not None:
+            wd.ensure_tick()
+    except Exception:
+        pass
 
 
 def main(run_id):
@@ -14497,14 +14504,11 @@ if __name__ == "__main__":
         arm_tick()
         sys.exit(0)
     if len(sys.argv) == 2 and sys.argv[1] == "tick":
-        _wd_spec = importlib.util.spec_from_file_location(
-            "_hw_tick_watchdog", Path(__file__).resolve().parent / "runner_watchdog.py")
-        if _wd_spec is None or _wd_spec.loader is None:
+        _wd = _load_watchdog()
+        if _wd is None:
             print("TICK REFUSED runner_watchdog.py not present")
             sys.exit(1)
-        _wd_mod = importlib.util.module_from_spec(_wd_spec)
-        _wd_spec.loader.exec_module(_wd_mod)
-        sys.exit(_wd_mod.main())
+        sys.exit(_wd.main())
     # #44 (issue ask 2): the owner escape hatch rides the SAME entry point —
     # `wf.py release-lock <run_id>` heals a PROVEN-wedged runner.lock (zero live
     # holders on the kernel ledger + dead lease) so wait-resume recovers without
