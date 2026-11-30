@@ -17,8 +17,11 @@ spec.loader.exec_module(wf)
 import wf_test_isolation as _iso71; _iso71.install(wf)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
 
 graph = {'name': 'probe', 'nodes': [{'id': 'a', 'type': 'echo', 'output': 'ok'}]}
+os.environ['HERMES_WF_HERMES_BIN'] = '/env/hermes'  # the operator pin (env face; ctx is None here)
 result = json.loads(wf.handle({'action': 'run', 'graph': graph, 'hermes_bin': '/bin/false'}))
-assert 'hermes_bin' in result.get('error', '') and 'not' in result['error'].lower(), result
+assert result.get('run_id') and 'error' not in result, result  # the dead arg is inert, never a refusal
+frozen = json.loads((wf.run_dir(result['run_id']) / 'run.json').read_text())
+assert frozen['hermes_bin'] == '/env/hermes', frozen  # the arg never moved the pin off the operator's value
 assert 'hermes_bin' not in wf.WORKFLOW_PARAMS['properties']
 
 class Context:
