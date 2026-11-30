@@ -54,7 +54,13 @@ def run_wave(home, policy, expected_goals):
 with tempfile.TemporaryDirectory(prefix="wf-eh1-") as tmp:
     home = Path(tmp)
     run_wave(home / "authored", {"quorum_mode": "all"}, ["first", "second", "dissent"])
-    run_wave(home / "default", {}, ["first", "second", "dissent"])
+    run_wave(home / "default", {}, ["first", "second"])
+    # eh1 flip: the {} wave RACES at majority (2/3) — serial admission leaves
+    # the third lane QUEUED at the quorum moment, and the zero-loss default
+    # cancels un-started lanes, so `dissent` never spawns and the default arm
+    # now matches the numeric arm's committed set. A RUNNING lane would be
+    # left to land (test_quorum_default_flip_eh1.py A2); opting out restores
+    # the old three-lane commit (authored arm above).
     run_wave(home / "numeric", {"quorum": 2}, ["first", "second"])
 
 

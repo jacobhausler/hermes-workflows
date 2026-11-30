@@ -5,8 +5,10 @@ With an explicit `quorum`, today's runner SIGKILLs every straggler the MOMENT
 quorum is met. That throws away useful in-flight work: a straggler one tool-call
 from a real answer dies for nothing. This pin locks the opt-in fix:
 
-  fanout.quorum_drain_s (number >= 0, default 0) — legal ONLY alongside
-  `quorum`. At the quorum moment the runner arms ONE drain window of drain_s
+  fanout.quorum_drain_s (number >= 0, default 0) — an authored drain window
+  on any racing wave (bd_2026-11-13-eh1 widened it from quorum-only: on the
+  flipped default it REPLACES the cohort-median window). At the quorum moment
+  the runner arms ONE drain window of drain_s
   seconds; a straggler that lands its answer inside the window COMMITS (the
   drain cancels nothing that arrives before the deadline), and at the deadline
   the SAME _cancel_stragglers runs (error_class 'cancelled', the a2d7f664

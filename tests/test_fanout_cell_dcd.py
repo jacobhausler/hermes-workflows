@@ -115,8 +115,12 @@ def mk(run_id, item_goals, batch=2):
     (r / "gates").mkdir()
     graph = {"name": run_id, "nodes": [
         {"id": "fan", "type": "agent", "timeout": 120,
+         # eh1 flip: the cell's contract is EVERY item delivered — pin the
+         # wait-all opt-out so a default-race queue cancel (slow-CI spawn
+         # lag) never re-shapes the cohort under test.
          "fanout": {"items": [{"goal": g} for g in item_goals],
-                    "goal": "ITEM {index} {item}", "schema": SCHEMA}},
+                    "goal": "ITEM {index} {item}", "schema": SCHEMA,
+                    "quorum_mode": "all"}},
         {"id": "merge", "type": "agent", "after": ["fan"], "timeout": 120,
          "consolidate": {"from": "fan", "batch": batch},
          "goal": "CONSOLIDATE the batch below into one answer"}]}

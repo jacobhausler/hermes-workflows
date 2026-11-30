@@ -26,6 +26,7 @@
       "after": ["orders"],
       "shape": "build",
       "fanout": {
+        "quorum_mode": "all",
         "items_from": "orders.orders",
         "goal": "You are one lane of a work crew executing exactly one order. Order [{id}]: {ask}. Run the command EXACTLY as written, with your terminal tool: {cmd}. Then answer honestly against the contract. Reply with ONLY fenced json {\"order\": \"{id}\", \"evidence\": \"<first line of stdout, verbatim>\", \"ok\": <true|false>} and nothing else. ok means the command ran AND its output answers the order; if the command found nothing to observe, set evidence to what it actually printed (or the empty marker) and ok:false - an honest failed lane is worth more than a fabricated line, and a verify seat will re-run your command from the record and compare.",
         "schema": {

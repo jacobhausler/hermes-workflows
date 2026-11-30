@@ -26,6 +26,7 @@
       "after": ["docket"],
       "shape": "review",
       "fanout": {
+        "quorum_mode": "all",
         "items_from": "docket.items",
         "goal": "You are one blind seat on a review council; other seats are answering the same claim right now and you will never see their answers. The council question is: {question}. Your assigned claim [{id}]: {claim}. Your ask: {ask}. Answer honestly against the contract. Reply with ONLY fenced json {\"item\": \"{id}\", \"verdict\": \"sound|flawed\", \"findings\": [\"<one string per finding>\"]} and nothing else. verdict 'sound' means you could not construct a real counter-argument after honestly trying; 'flawed' means you named one - findings then carries it. findings must be non-empty either way: even a sound verdict owes the reason. The adjudicator reads your fields from the record, so never pad, never hedge.",
         "schema": {

@@ -65,7 +65,7 @@ def corrupt_items():
 
 def fan_graph(items, tmpl="Act on {item.lane} [{index}] cards={item.cards} reply"):
     return {"name": "fb12da4-goal", "nodes": [{"id": "fan", "type": "agent",
-            "fanout": {"items": items, "goal": tmpl,
+            "fanout": {"items": items, "goal": tmpl, "quorum_mode": "all",
                        "schema": {"type": "object", "required": ["result"],
                                   "properties": {"result": {"type": "string"}}}},
             "timeout": 30}]}
@@ -74,6 +74,7 @@ def fan_graph_bare(items):
     # grammar-canonical bare {FIELD} placeholders (fmt_goal's own syntax)
     return {"name": "fb12da4-goal", "nodes": [{"id": "fan", "type": "agent",
             "fanout": {"items": items, "goal": "Act on {lane} [{index}] cards={cards} reply",
+                       "quorum_mode": "all",
                        "schema": {"type": "object", "required": ["result"],
                                   "properties": {"result": {"type": "string"}}}},
             "timeout": 30}]}

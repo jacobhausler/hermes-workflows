@@ -8,16 +8,23 @@ observe with `status` / `wait` and the lifecycle wakes (`wake.jsonl` is the
 wake ledger). Verbs and payload semantics: `references/operations.md`. This
 page is the on-disk map — what exists, and when it appears.
 
-For a council or census that must hear from every lane, pin the waiting policy
-on that fan-out:
+For a council, census, or crew sweep that must hear from every lane, pin the
+opt-out on that fan-out — from n>=3 items the unkeyed wave now DEFAULTS to a
+race at the implicit majority: at the quorum moment UN-STARTED lanes are
+cancelled (zero tokens spent) while a lane already RUNNING always gets to land
+its answer — the default drops zero completed answers, and `quorum_drain_s`
+authors the bounded kill on top (waves of 1–2 items still wait for all):
 
 ```json
 {"id":"review","type":"agent","fanout":{"items":["a","b","c"],"goal":"Review {item}","quorum_mode":"all"}}
 ```
 
 This waits for each item to settle; it does not require each item to succeed.
-Waiting for all is still the default. Numeric `quorum` is a separate, explicit
-race; do not combine it or `quorum_drain_s` with `quorum_mode:"all"`. Check
+`quorum_mode:"all"` is the authored restoration of the pre-2.0 wait-all
+default. Numeric `quorum` is a separate, explicit race, with `quorum_drain_s`
+setting the drain window (0 = immediate full cancel at the quorum moment; on
+the default race, unset = never auto-cancel a running lane). Do not combine
+`quorum` or `quorum_drain_s` with `quorum_mode:"all"`. Check
 the per-item records below for missing or failed lanes rather than inferring
 full coverage from the parent verdict. See the [fan-out grammar](../../references/grammar.md#fan-out).
 

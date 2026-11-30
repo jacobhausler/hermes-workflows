@@ -963,7 +963,7 @@ _WAKE_TEMPLATES = {
                          "line in events.jsonl names indices and cohort timing; a celled "
                          "fan-out has already consolidated the finished members). Take "
                          "ONE action now: steer the open items, accept the partial (an "
-                         "explicit quorum commits at majority on its own), or stop the "
+                         "a racing fan-out (explicit quorum, or the default majority race at n>=3) commits at majority on its own), or stop the "
                          "run — then stop. Do not poll: completion and failure still "
                          "wake this session.",
     "run.done": "The workflow execution is DONE. Status contains node outputs; summary.md "
@@ -11163,46 +11163,88 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # publication is best-effort: a lost capture costs a label,
                     # never a spawn, and never reassigns existing evidence.
                     pass
-            # wf1.1 A5: the WAIT-SET and the COMMIT THRESHOLD are split. Waiting is
-            # ALL items unless the author wrote numeric `quorum`. The shared graph
-            # validator makes authored `quorum_mode: "all"` mutually exclusive
-            # with that race, so it takes the ordinary no-cancel path even at
-            # majority. The commit threshold is unchanged:
-            # explicit `quorum`, else the majority rule (sprint101 #12) so a 1-of-6
-            # death still commits with partial credit.
+            # wf1.1 A5 split the WAIT-SET from the COMMIT THRESHOLD: waiting was
+            # ALL items unless the author wrote numeric `quorum`, and
+            # quorum_mode:"all" took the ordinary no-cancel path even at
+            # majority. bd_2026-11-13-eh1 FLIPS the default per the 8gx replay
+            # and the owner ruling on 3ia ("FLIP AS RECOMMENDED"), under the
+            # owner's ZERO-LOSS gate recorded on this bead (2026-11-25: the
+            # replay's clamped median drain drops 6/81 COMPLETED answers —
+            # "Keep eh1 open for the zero-loss default flip"): with no authored
+            # policy a wave of n>=3 RACES at the implicit majority
+            # (len(items)//2+1 — the SAME commit bar as before, sprint101 #12)
+            # and cancels the UN-STARTED lanes at the quorum moment; a lane
+            # already RUNNING is never auto-cancelled — it always gets to land
+            # its answer, so zero completed answers are lost on the pinned
+            # history and the wave ends when the running lanes settle and the
+            # queued ones are cancelled. n<=2 waits for every item: majority
+            # and wait-all coincide at 1-of-1, and a 2-item wave must not
+            # strand half its work for one early winner. The pre-flip wait-all
+            # default is the AUTHORED OPT-OUT, one key away: quorum_mode:"all"
+            # (8gx caveat — the flip strands no dissenting author). An author
+            # who WANTS the bounded kill writes quorum_drain_s on the racing
+            # wave (the form 8gx measured: majority + one bounded drain); `0`
+            # is the bare-majority full-immediate cancel. An explicit numeric
+            # `quorum` keeps its exact pre-flip behavior, and the commit
+            # threshold is unchanged everywhere: a 1-of-6 death still commits
+            # with partial credit.
             explicit_quorum = fo.get("quorum")
-            quorum = explicit_quorum or (len(items) // 2 + 1)
-            # est-06xk (#123): drain-with-deadline. `quorum_drain_s` (door-validated
-            # number >= 0, legal only with an explicit quorum) defers the quorum
-            # SIGKILL by drain_s seconds: stragglers already running at the quorum
-            # moment get a window to LAND their answer (a landing commits like any
-            # other item — the drain cancels nothing that arrives before the
-            # deadline), and at the deadline the very same _cancel_stragglers runs.
-            # 0/unset = today's behavior: SIGKILL the moment quorum is met.
+            n_wave = len(items)
+            wait_all = fo.get("quorum_mode") == "all"
+            auto_race = (explicit_quorum is None and not wait_all
+                         and n_wave >= wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS)
+            race = explicit_quorum is not None or auto_race
+            quorum = explicit_quorum or (n_wave // 2 + 1)
+            # est-06xk (#123) drain-with-deadline, widened by the flip:
+            # `quorum_drain_s` (door-validated number >= 0) bounds the in-flight
+            # SIGKILL by drain_s seconds on ANY racing wave — stragglers already
+            # running at the quorum moment get a window to LAND their answer (a
+            # landing commits like any other item), and at the deadline the very
+            # same _cancel_stragglers runs. On an explicit `quorum` unset/0
+            # remains the verbatim pre-flip behavior: SIGKILL the moment quorum
+            # is met. On the flipped default UNSET is the ZERO-LOSS shape:
+            # un-started lanes are cancelled at the quorum moment and running
+            # lanes are never killed; an author who wants the bounded kill
+            # authors the window, `0` restores the full immediate cancel.
             # Defensively parsed at the runner too: the door validates, but the
             # runner loads graph.json straight (same belt as the A5 quorum parse).
+            ds_raw = fo.get("quorum_drain_s")
             try:
-                drain_s = float(fo.get("quorum_drain_s") or 0) if explicit_quorum else 0.0
+                ds = float(ds_raw) if ds_raw is not None else None
             except (TypeError, ValueError):
-                drain_s = 0.0
-            if not drain_s >= 0:          # NaN and negatives land on today's behavior
-                drain_s = 0.0
+                ds = None
+            if ds is not None and not ds >= 0:      # NaN and negatives land on the default
+                ds = None
+            drain_s = 0.0
+            if race:
+                drain_s = ds if explicit_quorum is None else (ds or 0.0)
+                # None on the auto path = never kill a running lane (the
+                # zero-loss default); an explicit wave defaults to 0.0.
+            elif ds_raw is not None:
+                # Authored on a wave that cannot race: honest, never silent.
+                log(run, "fanout.drain_inert", node=nid, reason=(
+                    'quorum_drain_s is inert: quorum_mode "all" waits for every item' if wait_all else
+                    f'quorum_drain_s is inert: wave of {n_wave} items waits for every item '
+                    f"(n<{wfcommon.FANOUT_DEFAULT_RACE_MIN_ITEMS})"))
+            drain_window = {"s": drain_s}
             drain_timer = {}
             def _arm_drain_once():
                 # ONE daemon timer armed at the QUORUM moment (never earlier),
-                # firing the established cancel; the callback takes the fan-out
-                # results lock exactly like every inline caller (est-g255 r2 R1:
-                # the setter holds the results lock before fo_cancel becomes
-                # visible, so the cancel can never land mid-spawn-section), and
-                # no-ops once every item has resolved — a committed node is
-                # never killed behind its own finish line.
-                if drain_s > 0 and "t" not in drain_timer:
+                # firing the established FULL cancel (the author set a bounded
+                # window — at the deadline running lanes die with it); the
+                # callback takes the fan-out results lock exactly like every
+                # inline caller (est-g255 r2 R1: the setter holds the results
+                # lock before fo_cancel becomes visible, so the cancel can
+                # never land mid-spawn-section), and no-ops once every item has
+                # resolved — a committed node is never killed behind its own
+                # finish line.
+                if drain_window["s"] and drain_window["s"] > 0 and "t" not in drain_timer:
                     def _fire():
                         with lock:
                             if all(x is not None for x in results):
                                 return
-                            _cancel_stragglers()
-                    t = threading.Timer(drain_s, _fire)
+                            _cancel_stragglers(kill_inflight=True)
+                    t = threading.Timer(drain_window["s"], _fire)
                     t.daemon = True
                     drain_timer["t"] = t
                     t.start()
@@ -11472,9 +11514,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 except Exception as e:
                     log(run, "consolidate.error", node=nid, index=i,
                         error=f"{type(e).__name__}: {e}")
-            def _cancel_stragglers():
+            def _cancel_stragglers(kill_inflight=True):
                 # queued items check fo_cancel before launch; in-flight children of
                 # THIS node (registry key "<node_id>:<id(proc)>") get SIGKILLed.
+                # eh1 zero-loss default: kill_inflight=False sets the cancel flag
+                # (every UN-STARTED lane lands as 'cancelled: quorum already met'
+                # at its spawn-section check) and skips the SIGKILL scan — a
+                # RUNNING lane's answer is never dropped by the default race; it
+                # commits on landing or dies on its own item timeout.
                 # a2d7f664: the kill itself stays unconditional (A5 opt-in intact —
                 # every live child flushes a banner, so a size-gate would gut it),
                 # but it is no longer BLIND: SIGKILL freezes the child's capture at
@@ -11494,26 +11541,27 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # consistent — nothing takes _procs_lock then the results lock).
                 with meta["_procs_lock"]:
                     fo_cancel.set()
-                    for k, p in list(meta["_procs"].items()):
-                        if k.startswith(f"{nid}:"):
-                            # Only a live recipient of our successful kill request
-                            # gets quorum intent. Already-dead siblings keep their
-                            # actual exit cause, even if the event is now set.
-                            if isinstance(p, _AdoptedHandle):
-                                alive = _proc_alive(p.pid)
-                            else:
-                                alive = p.poll() is None
-                            if not alive:
-                                continue
-                            try:
-                                os.killpg(os.getpgid(p.pid), signal.SIGKILL)
-                                setattr(p, "_wf_quorum_cancel", True)
-                            except Exception:
+                    if kill_inflight:
+                        for k, p in list(meta["_procs"].items()):
+                            if k.startswith(f"{nid}:"):
+                                # Only a live recipient of our successful kill request
+                                # gets quorum intent. Already-dead siblings keep their
+                                # actual exit cause, even if the event is now set.
+                                if isinstance(p, _AdoptedHandle):
+                                    alive = _proc_alive(p.pid)
+                                else:
+                                    alive = p.poll() is None
+                                if not alive:
+                                    continue
                                 try:
-                                    p.kill()
+                                    os.killpg(os.getpgid(p.pid), signal.SIGKILL)
                                     setattr(p, "_wf_quorum_cancel", True)
                                 except Exception:
-                                    pass
+                                    try:
+                                        p.kill()
+                                        setattr(p, "_wf_quorum_cancel", True)
+                                    except Exception:
+                                        pass
             def one(i, item):
                 # an item's own `goal` wins over the fan-out template (papercut 2026-09-22:
                 # items[].goal was silently ignored, children got the placeholder template)
@@ -11775,18 +11823,31 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     results[i] = row
                     if r["status"] == "done":
                         done_count[0] += 1
-                        # A5: straggler cancellation ONLY on an explicit `quorum` —
-                        # without one the node waits for every item (papercut #3).
-                        if (explicit_quorum and done_count[0] >= quorum
+                        # A5→eh1: cancellation fires on ANY RACING wave — an
+                        # explicit numeric `quorum` (verbatim pre-flip), or the
+                        # flipped default at n>=3; a wait-all wave (authored
+                        # mode, or n<=2) still waits for every item (papercut
+                        # #3). On an explicit wave (or one whose author wrote
+                        # quorum_drain_s) the est-06xk arm-or-immediate branch
+                        # runs verbatim: a drain window DEFERS the kill to its
+                        # deadline — a straggler that lands inside it commits
+                        # and the timer's full-commit guard no-ops. On the
+                        # flipped default with NO authored window the
+                        # zero-loss shape runs: _cancel_stragglers(kill_inflight
+                        # =False) sets fo_cancel — every UN-STARTED lane lands
+                        # as a cancelled record at the spawn-section check —
+                        # and running lanes are left in flight: the default
+                        # race drops zero completed answers.
+                        if (race and done_count[0] >= quorum
                                 and any(x is None for x in results)):
-                            # est-06xk (#123): a drain window DEFERS the kill to its
-                            # deadline — a straggler that lands inside it commits and
-                            # the timer's full-commit guard no-ops. drain_s == 0 (the
-                            # default) keeps today's immediate cancel, verbatim.
-                            if drain_s > 0:
+                            _full = (explicit_quorum is not None
+                                     or drain_window["s"] is not None)
+                            if _full and drain_window["s"] > 0:
                                 _arm_drain_once()
-                            else:
+                            elif _full:
                                 _cancel_stragglers()
+                            else:
+                                _cancel_stragglers(kill_inflight=False)
                     # est-g255 P255-1: the seat goes back only NOW — after the
                     # quorum cancel (fo_cancel) is set — so a straggler parked in
                     # _seat_acquire can never take it and spawn past quorum.

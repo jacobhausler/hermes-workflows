@@ -12,7 +12,7 @@
     {
       "dot": "rose",
       "items": [
-        "4 nodes, 1 echo, 1 fan-out: docket -> blind review barrier (no quorum) -> adjudicate -> report",
+        "4 nodes, 1 echo, 1 fan-out: docket -> blind review barrier (wait-all pinned) -> adjudicate -> report",
         "No seeds needed: the claims under review ride inside the docket, so the shape runs as-is on a fresh install",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ],

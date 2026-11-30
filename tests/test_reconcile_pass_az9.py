@@ -207,7 +207,7 @@ storm = RUNS / "az9-s34-storm"
 items = [{"goal": "reply ok"}] * 4 + [{"goal": "QSLEEP 6 FAILME reply ok"}] * 2
 (storm / "graph.json").write_text(json.dumps({"name": storm.name, "nodes": [
     {"id": "fan", "type": "agent", "timeout": 120,
-     "fanout": {"items": items,
+     "fanout": {"items": items, "quorum_mode": "all",
                 "schema": {"type": "object", "properties": {"result": {"type": "string"}},
                            "required": ["result"]}}},
     # the storm run's tail: a join that dies, so the fixture lands the run in

@@ -1,0 +1,80 @@
+{
+  "_comment": [
+    "bd_2026-11-13-8gx pinned replay, transcribed into the repo for the eh1 flip's",
+    "regression fixture. Rows are the AGGREGATE the replay emitted (W3, independently",
+    "re-emitted by ASTRA REVIEW 2, exit-0 double replay byte-identical). The per-wave",
+    "raw rows live in the research artifact results.json (SHA-256 below) under",
+    "phase-s2/quorum-replay/ on the research host; re-pin by pulling that file and",
+    "diffing waves[] against this aggregate. This fixture pins the LAW the flip ships",
+    "and the measurement class counts, so a future default change must pass through",
+    "these numbers honestly or amend them with a new named measurement.",
+    "Definitions are kept SEPARATE and labeled, never blended: the executor's",
+    "cancel-after-landing counts receipts cancelled AFTER landing (0 over all 673",
+    "enumerated ledger items); the review reissue's 6/81 counts late_done items",
+    "(answers that would land after the drain deadline) over the 81 replayed items.",
+    "Both are recorded verbatim; the test asserts internal consistency, not one",
+    "headline rate."
+  ],
+  "provenance": {
+    "bead": "bd_2026-11-13-8gx",
+    "closed": "2026-11-24",
+    "results_sha256": "411499930d74da96c23fed69a4418ba4a43391ef1a26d8dcbdd1f0fbd5310f03",
+    "replay_script_sha256": "6ed2802bac233b1e47528945c4ea1f677eda62da97acc83e7f0ab5170674b671",
+    "manifest_sha256": "c90706e2ab9b7380bd7fe4d82b28b986b21d2fc7af581890758bd63449bcad45",
+    "inputs_matched": "82/82 pins, 41 directories, 0 mismatches",
+    "research_paths": {
+      "replay_root": "phase-s2/quorum-replay (research host, not vendored here)",
+      "drift_guard": "20261122-121032-wave6-council events.jsonl/graph.json re-pin W2->W3; old pin exits 2"
+    },
+    "owner_ruling": "bd_2026-11-13-3ia (2026-11-24): FLIP AS RECOMMENDED"
+  },
+  "law": {
+    "min_race_items": 3,
+    "majority_formula": "n//2+1",
+    "default_race_shape": "cancel UN-STARTED lanes at the quorum moment; never auto-cancel a running lane (owner zero-loss gate); the bounded kill is authored via quorum_drain_s, never defaulted",
+    "wait_all": "n<=2 waves; authored quorum_mode:\"all\"",
+    "measured_drain_shape": "the replay itself ran majority + cohort-median drain clamped 180..600 s; its 6 late_done items are exactly the COMPLETED answers that clamped shape would drop \u2014 the shipped default keeps the race, drops the in-flight deadline, and loses zero completed answers"
+  },
+  "measurement": {
+    "waves_replayed": 16,
+    "items_replayed": 81,
+    "waves_denominator_note": "W3 re-pin admitted a newly finalized four-item wave: 15/77 (W2) -> 16/81 (W3)",
+    "censored_or_explicit_waves_excluded": 2,
+    "wait_all_n_le_2_waves": 17,
+    "would_cancel_items_total": 8,
+    "would_cancel_late_done": 6,
+    "would_cancel_other": 2,
+    "would_cancel_waves": 6,
+    "never_settled_waves": 0,
+    "cancel_after_landing_executor": {
+      "count": 0,
+      "denominator_items": 673,
+      "rate": 0.0
+    },
+    "cancel_after_landing_reissue": {
+      "late_done_count": 6,
+      "denominator_items": 81,
+      "rate": 0.074074,
+      "sensitivity_rate_range": [
+        0.049383,
+        0.098765
+      ]
+    },
+    "time_saved_seconds": 6914.068,
+    "waves_faster": 6,
+    "median_faster_seconds": 1166.034,
+    "max_faster_seconds": 2642.0,
+    "named_waves": {
+      "wave6-council-critics": "row equals the preserved W2 row; no would-cancel items",
+      "20261122-201136 crew": "loses its late PARTIAL item, not a late_done answer"
+    },
+    "zero_loss_gate": {
+      "completed_answers_dropped_by_shipped_default": 0,
+      "would_drop_under_measured_clamped_drain": 6,
+      "owner_comments": [
+        "01a210ec-a456-7877-a881-9a4e2a3cd807 (2026-11-25: zero-loss gate exited 1; keep eh1 open for the zero-loss default flip)",
+        "01a21110-3168-7dbf-862b-77ccb750bc1c (2026-11-25: the frozen replay dropped 6/81 completed answers; keep the default-change bead open)"
+      ]
+    }
+  }
+}
