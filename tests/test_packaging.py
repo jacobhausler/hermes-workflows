@@ -164,11 +164,6 @@ def main() -> None:
                 # SOURCE_ONLY_TESTS; est-0izi7 cert finding 1 asks for the same
                 # for scripts).
                 test_side_source_only = {"make_public.py", "lane_recover.py",
-  # est-xwvu9 (upstream #133387 accepted ask): the post-exit
-  # hook is stripped from the shipped build; kept here for
-  # our own distribution path, executed by the source-only
-  # tests/test_post_exit_hook.py.
-  "post_exit_hook.py",
   # est-a5obt (PR #414): estate horde generator — speaks bd-store takeover law
   # at an estate-private store; source-only like make_public.py, declared in
   # pack.py SOURCE_ONLY_SCRIPTS.
@@ -226,26 +221,11 @@ def main() -> None:
                           "examples/release/release-lifecycle.workflow.json", "examples/release/issue-to-pr.workflow.json",
                           "examples/release/submit-pr.workflow.json",
                           "examples/basics/exchange-run.workflow.json"})
-            # P1 (PR #432): wf.py loads hooks_outbound.py by FILE PATH, so the import-closure
-            # probe below cannot see it — pin the ZIP membership directly.
-            check("hooks_outbound.py ships in the ZIP (wf.py spec-loads it; the shipped bridge test needs it)",
-                  root + "hooks_outbound.py" in members)
-            # P3 (#430, est-w86l0 lane): __init__.py spec-loads subagent_accounting.py by
-            # FILE PATH when the token is allowed — same est-4vnq finding-4 shape.
-            check("subagent_accounting.py ships in the ZIP (__init__.py spec-loads it)",
-                  root + "subagent_accounting.py" in members)
-            # P5 (#431, est-431 lane): approval_bridge.py + its switch-board doc — the
-            # same finding-4 shape; an absent bridge armed per docs/native-hooks.md is a
-            # silent no-op on every ZIP install.
-            check("approval_bridge.py ships in the ZIP (__init__.py spec-loads it)",
-                  root + "approval_bridge.py" in members)
             # #566 debt (est-hf4wq): wf.py imports park_watch.py at runtime
             # (_park_watch_mod) — absent from the ZIP the parked-hold watchdog is a
             # silent no-op on every packaged install (est-4vnq finding-4 pack law).
             check("park_watch.py ships in the ZIP (wf.py imports it at runtime)",
                   root + "park_watch.py" in members)
-            check("docs/native-hooks.md ships in the ZIP (the p3/p5 discoverability doc)",
-                  root + "docs/native-hooks.md" in members)
             # est-4vnq finding-4, mechanical form (35f): every check above is a
             # hand-added line encoding one PAST incident, so the next omitted
             # spec-load ships silently until a shipped test dies on it — the

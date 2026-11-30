@@ -11,7 +11,7 @@ Laws: advisory only (never kills, restarts, resumes or edits a graph); fail-open
 everywhere (every public function swallows its own exceptions); stdlib-only; the
 hook bodies do one run.json read per run dir and a 64-line events tail only
 for matched holds, no subprocess/network.
-Bound to the door's wfcommon via bind(), like card_enforcement.
+Bound to the door's wfcommon via bind() (the door-owned-module hygiene).
 """
 import fcntl
 import json

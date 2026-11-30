@@ -75,12 +75,7 @@ def normalize_fanout_starts(rows):
             if row.get('node') != first.get('node') or not (
                 row.get('event') == 'item.started' or
                 (row.get('event') == 'steer.baked' and row.get('spawn_no') == 0
-                 and row.get('n_lines') == 0) or
-                # #709: the frozen-strip dispatch.warn is a spawn-time fact with
-                # no steering payload — it may sit anywhere inside the commutable
-                # window; it is re-emitted canonically below (deterministic sort).
-                (row.get('event') == 'dispatch.warn'
-                 and row.get('kind') == 'frozen_route_strip')):
+                 and row.get('n_lines') == 0)):
                 break
             j += 1
         batch = rows[i:j]
@@ -99,9 +94,8 @@ def normalize_fanout_starts(rows):
         result.extend(sorted((r for r in batch if r['event'] == 'item.started'),
                              key=lambda r: r.get('index', -1)))
         result.extend(r for r in batch if r['event'] == 'steer.baked')
-        result.extend(sorted((r for r in batch if r.get('event') == 'dispatch.warn'),
-                             key=lambda r: (r.get('spawn', -1),
-                                            json.dumps(r.get('stripped'), sort_keys=True))))
+        result.extend(sorted((r for r in batch if r['event'] == 'dispatch.warn'),
+                             key=lambda r: r.get('spawn', -1)))
         i = j
     return result
 

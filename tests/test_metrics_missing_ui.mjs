@@ -120,7 +120,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   const terminalLaw = src.match(/^const TERMINAL = new Set\([^\n]*\)\nconst runIsTerminal = [^\n]+/m)
   assert.ok(terminalLaw, 'plugin.js ships the terminal law (TERMINAL set + runIsTerminal)')
   const runHeaderModel = new Function('NODE_TONE', 'parseTime', 'fmtDur',
-    `${terminalLaw[0]}\n${grab('runHeaderModel')}; return runHeaderModel`)(
+    `${terminalLaw[0]}\n${grab('runClock')}\n${grab('runHeaderModel')}; return runHeaderModel`)(
     NODE_TONE_H,
     v => (typeof v === 'number' ? v : v ? Date.parse(v) || null : null), ms => `${Math.round(ms / 1000)}s`)
   // agent-first (2026-10-03): the header names the launching agent; originLabel

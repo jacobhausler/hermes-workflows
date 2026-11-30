@@ -203,16 +203,16 @@ Held, Interrupted, Running, Finished (held first; All is the union,
 uncapped). Every row is a read-model row; nothing on that page resumes a
 run.
 
-For a council or census that must hear from every lane, pin the waiting policy
-on that fan-out:
+For a council or census that must hear from every lane, the waiting policy is
+the default: leave numeric `quorum` unset on that fan-out:
 
 ```json
-{"id":"review","type":"agent","fanout":{"items":["a","b","c"],"goal":"Review {item}","quorum_mode":"all"}}
+{"id":"review","type":"agent","fanout":{"items":["a","b","c"],"goal":"Review {item}"}}
 ```
 
 This waits for each item to settle; it does not require each item to succeed.
-Waiting for all is still the default. Numeric `quorum` is a separate, explicit
-race; do not combine it or `quorum_drain_s` with `quorum_mode:"all"`. Check
+Waiting for all is the default. Numeric `quorum` is a separate,
+explicit race, and `quorum_drain_s` only tunes that race. Check
 the per-item records below for missing or failed lanes rather than inferring
 full coverage from the parent verdict. See the [fan-out grammar](../../references/grammar.md#fan-out).
 
@@ -225,7 +225,7 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | Path | What writes it | When |
 |---|---|---|
 | `graph.json` | door at submit; runner on amend consumption | frozen plan — the committed definitions whose efp decides staleness |
-| `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder, `max_seats`) |
+| `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder) |
 | `amends.jsonl` | door | one row per admitted amendment; the physical line ordinal IS the amendment revision |
 | `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded`, `gate.held`/`gate.released` … |
 | `nodes/<id>.json` | runner | committed node records (efp-guarded). A gate's commit carries the answer. Failed/partial records carry `node_facts` (`error_class`, `final`, `log_path`, `prompt_path`, attempts) and, on a wall death, the `wall_account` ([03-incidents.md](03-incidents.md)) |
@@ -235,7 +235,7 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | `steer/<node>[.<i>].a<n>.jsonl` + `.cursor` | runner at spawn | the per-spawn bake of addressed steering lines + its read cursor |
 | `quarantine/<node>[.<i>].jsonl` | runner | durable #61 tree-quarantine rows, one per kill/reap/fail-closed instant; shipped in 1.4.12, layout final |
 | `gates/<id>.held.json` | runner at the hold | the efp-stamped hold marker — the fact the gate is parked, before any answer |
-| `gates/<id>.json` | door on `release` (tool or UI answer) | human-gate answers (`<id>.json.unconsumed` when an admission death refused to swallow one) |
+| `gates/<id>.json` | door on `release` (tool or UI answer) | human-gate answers |
 | `wake.jsonl` | runner | every owner-wake attempt with its tri-state `delivered` field; no rows when the run carries no chat owner |
 | `logs/<id>.a<n>.log` | runner | per-attempt child stdout (the `log_path` the records name); attempt numbering starts at 0 |
 | `nodes/<id>[.<i>].corpus/` | runner | the banked corpse of a wall-killed lane (`work/`, `stdout_tail.txt`, `manifest.json`) — death-table row `timeout` |

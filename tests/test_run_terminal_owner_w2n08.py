@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""The real read surfaces and card ledger agree on a capped run's terminality."""
+"""The real read surfaces agree on a capped run's terminality.
+
+(The card-ledger rung — card_enforcement.py — was cut at SLIM-30 WP-R16;
+the surfaces below are the whole agreement the row names.)"""
 import importlib.util
 import json
 import os
@@ -24,9 +27,6 @@ def main(root):
     door = load('terminal_door', '__init__.py')
     dash = load('terminal_dash', 'dashboard/plugin_api.py')
     dash._workflow_common().set_owner_setting_reader(lambda _: None)
-    sid = 'test-session'
-    card = door._card_enforcement
-    ledger = door._card_ledger
     views = {}
     for status in ('partial', 'interrupted'):
         rid = f'20990101-000001-{status}'
@@ -39,15 +39,6 @@ def main(root):
         view = door.act_status({'run_id': rid})
         assert view['status'] == status and view['runner_live'] is False, view
         views[status] = (run, view)
-        # Exercise the real ledger with a legacy result and then the current one.
-        legacy = {k: v for k, v in view.items() if k != 'terminal'}
-        for result in (legacy, view):
-            ledger.add(sid, rid, status)
-            card._post_tool_call(tool_name='workflow', args={'action': 'status'},
-                                 result=result, session_id=sid)
-            remains = any(row_id == rid for row_id, _ in ledger.entries(sid))
-            assert remains == (status == 'interrupted'), (status, result, remains)
-        print(f'PASS card ledger: {status}, legacy and current payloads')
     rows = {r['id']: r for r in dash._list_runs()['runs']}
     tool_rows = {r['run_id']: r for r in door.act_list({})['runs']}
     for status, (run, view) in views.items():

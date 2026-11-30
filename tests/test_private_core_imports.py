@@ -74,8 +74,6 @@ ALLOW_LIST = {
         "_route_efforts: same guard, same fallback",
     ("__init__.py", "agent.reasoning_effort.EFFORT_LADDER"):
         "_nearest_effort: except Exception -> None (caller skips the ladder step)",
-    ("wf.py", "agent.reasoning_effort.route_supported_efforts"):
-        "_resolve_child_reasoning: except Exception -> wfcommon.reasoning_levels() table",
     # --- hermes_cli.model_switch: alias resolution mirrors the picker's.
     ("wfcommon.py", "hermes_cli.model_switch.DIRECT_ALIASES"):
         "alias_provider_pair: except Exception -> (None, None) (alias treated as raw)",
@@ -88,12 +86,6 @@ ALLOW_LIST = {
     ("__init__.py", "agent.auxiliary_client.call_llm"):
         "_import_call_llm raises by design; callers _ping_route_once/_ping_reachable "
         "degrade to liveness: unknown / False",
-    # --- toolsets / hermes_cli.plugins: child toolset name validation is an
-    # optional garnish; pass-through is the guarded path.
-    ("wf.py", "toolsets.validate_toolset"):
-        "_filter_child_toolsets: except Exception -> toolset names pass through",
-    ("wf.py", "hermes_cli.plugins.get_plugin_toolset_keys_nowait"):
-        "_filter_child_toolsets: same guard, same fallback",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface

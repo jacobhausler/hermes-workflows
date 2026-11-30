@@ -13,22 +13,15 @@ requires_hermes: ">=0.21.4"  # v2026.9.21: measured stock -Q CLI and quiet turn-
 provides_tools:
   - workflow
 provides_hooks:
-  # Registered by register(); the four marked gated below land only behind owner
-  # config flags (subagent_accounting / hooks_bridge_allow) or the runner's spawn
+  # Registered by register(); post_api_request below is spawn-env-gated
+  # (runner-spawned workflow children only); nothing is config-gated any more.
   # env (HERMES_WF_TELEMETRY) — declared per upstream review
   # NousResearch/hermes-agent#141665 point 3: hooks registered behind a flag
   # still have to be declared, the validator only sees them when on.
-  - post_tool_call
-  - pre_llm_call
-  - transform_llm_output
-  - post_gateway_admission
-  - pre_gateway_dispatch
+  - post_tool_call         # gated: HERMES_WF_TELEMETRY spawn env (node_telemetry.py, same lane as post_api_request)
   - pre_process_notification # optional on core versions that expose the producer admission hook
   - on_session_end
   - on_session_finalize
   - agent_loop_stopped
   - on_session_delete
-  - subagent_stop            # gated: settings.hooks_allow lists subagent_accounting
-  - pre_approval_request     # gated: settings.hooks_bridge_allow lists approval_bridge
-  - post_approval_response   # gated: settings.hooks_bridge_allow lists approval_bridge
   - post_api_request         # gated: HERMES_WF_TELEMETRY spawn env (runner pins it for workflow children; node_telemetry.py)

@@ -1,63 +1,50 @@
-# Reading seats (hw-6og; ships in #689, open, layout final)
+# Reading seats (hw-6og lineage; the query view was cut at SLIM-30 WP-21)
 
-Seat-pool occupancy as a QUERY — the read that retires pgrep and
-log-staleness heuristics. Ask the door:
-
-```
-workflow {action: "status", run_id: "...", seats: true}
-```
-
-`seats: true` attaches an engine-wide `seats` block to the status payload
-(opt-in: without the flag every payload is byte-identical to previous builds):
-
-```
-{ "dir":     the seats pool THIS door resolves,
-  "cap":     pool-recorded cap, or null while none is recorded (a disabled
-             semaphore reports null too),
-  "free":    cap - live — rides only when the cap is known; a NEGATIVE free
-             is honest over-admission, never clamped,
-  "live":    held tickets whose holder the occupant probe verifies, PLUS
-             unparseable rows (unknown is never undercounted on an occupancy
-             report),
-  "holders": [{pid, name?, held_for_s, child_pid?}] longest-held first,
-  "queued":  [{pid, name?, waited_s}] longest-waiting first — live waiters
-             only (owner pid verified AND marker heartbeat younger than the
-             queue's live window) }
-```
-
-Everything derives from the ledger files admission itself writes, and the
-read takes no locks and changes nothing — it never prunes a ticket and never
-seeds the cap:
+Seat-pool occupancy was a door QUERY (`status` + `seats:true`). SLIM-30 WP-21
+deleted the zero-consumer read view (its holder-liveness law duplicated the
+runner's occupant probe); the ledger files it derived from remain the truth
+and are read directly — the same files admission itself writes:
 
 | Ledger file | Meaning |
 |---|---|
 | `<seats>/<pid>.json` | one held-seat ticket per spawn (holder pid, optional bound child pid) |
 | `<seats>/.cap` | the pool's recorded cap — first-writer-wins |
+| `<seats>/.cap.src` | the cap's provenance: `'<knob> <pid> <iso-ts>'` — which operator knob seeded the mint (w2N-14) |
 | `<seats>/queue/<pid>.json` | FIFO wait markers with owner heartbeat |
 
-Where the pool lives: `WF_SEATS_DIR` if set, else `<runs_root>/.seats`; the
-`dir` field rides in the payload, so a cross-root read is visible, not silent.
+Where the pool lives: `WF_SEATS_DIR` if set, else `<runs_root>/.seats`.
 
-Cap law (unchanged, restated where operators read occupancy): the pool truth
-comes from `WORKFLOW_MAX_SEATS` (env or `.env`) or config
-`workflows.max_seats` — an integer in [4, 64], or `0` to disable the
-semaphore. The graph key `max_seats` is a per-run CEILING that lowers within
-range and never raises the pool truth; a malformed knob refuses the launch
-(`seat_cap`). Seat deaths type as `seat_wait` (queue starved past the node
-wall — zero tokens spent, `exhaustion_reason: queue_timeout`) and
-`seat_unsupported` (no /proc and no `ps` to prove ancestor identity); both
-rows are in `references/death-table.md`, and the fan-out wait math is in
+Cap law: the pool truth comes from `WORKFLOW_MAX_SEATS` (env or `.env`, read
+fresh at every use — never cached) or config `workflows.max_seats` — an
+integer in [4, 64], or `0` to disable the semaphore. There is no per-run graph
+cap key: capacity is the operator's knobs, one pool truth, first-writer-wins
+per seats dir; a malformed knob refuses the launch (`seat_cap`). A
+VALID-but-wrong cap lives forever behind first-writer-wins, so every mint
+records its provenance beside the cap: read `.cap.src` BEFORE
+delete-and-reseed — an `env` source means the seeding serving process must be
+restarted or the knob moved, or the delete re-mints the same poison (owner
+incident 2026-11-27: a serve-proc env of 16 beat the .env 48). Seat deaths
+type as `seat_wait` (queue starved past the node wall — zero tokens spent,
+`exhaustion_reason: queue_timeout`) and `seat_unsupported` (no /proc and no
+`ps` to prove ancestor identity); both rows are in
+`references/death-table.md`, and the fan-out wait math is in
 `references/grammar.md` §concurrency.
 
 ## Citations
 
-- `wfcommon.py` — `seats_view(seats_dir, now_s=None)` (the docstring names the
-  occupant law: read-only by law, no prune, no cap seeding, fail-open counts);
-  ships in #689.
-- `__init__.py` — `_seats_root()` (WF_SEATS_DIR else runs-root `.seats`), the
-  `seats` arg schema in the tool surface, and the `status` leg
-  `out["seats"] = _common.seats_view(_seats_root())`; ships in #689.
-- `references/operations.md` — "Seat-pool occupancy (`status` + `seats:true`,
-  hw-6og read surface)"; ships in #689.
-- `references/grammar.md` / `references/death-table.md` — cap knob, ceiling
-  law, `seat_cap` / `seat_unsupported` / `seat_wait` rows (merged trunk).
+- `wf.py` — `_seat_pool_cap(seats, seed=None, source=None)` (the mint law:
+  first-writer-wins under `.lock`, band-checked via the ONE validator, corrupt
+  values re-seeded loudly, provenance written with the mint and retired BEFORE
+  the cap is re-published) and `_seat_pool_seed()` (returns `(cap, source)` —
+  the knob that spoke rides to the record, w2N-14).
+- `wfcommon.py` — `seat_max_seats(dotenv_reader=None, with_source=False)` (the
+  ONE knob precedence: env > fresh `.env` > config > default; `with_source=True`
+  names the decider), `seat_cap_error`, `config_lite_lookup`.
+- `references/operations.md` — "Seat-pool truth and provenance".
+- `references/grammar.md` / `references/death-table.md` — cap knob law,
+  `seat_cap` / `seat_unsupported` / `seat_wait` rows (merged trunk).
+- Pinned by `tests/test_seat_cap_provenance_w2n14.py` (knob attribution through
+  the real admission seam, first-writer-wins provenance stability, band-invalid
+  re-seed refreshing attribution, the loud unrecordable branch) and
+  `tests/test_pool_seat_cap_mg5o2.py` / `tests/test_pool_seat_cap_fifo_mg5o2.py`
+  (cross-process FIFO + the single validated resolution).

@@ -107,6 +107,68 @@ def _node_log_tail(r, nid, index, attempt, kind, tail):
     return {"id": r.name, "node": name, "kind": kind, "size": size,
             "bytes": len(data), "content": data.decode("utf-8", errors="replace")}
 
+# ---------- originating-bot attribution (agent-first pane, 2026-10-03) ----------
+# run.json owner.session_id names the LAUNCHING session but not WHO it was. Core
+# stores every session in the profile that owns it: the estate root's own state.db
+# (root/default profile) and profiles/<name>/state.db (sessions: id, profile_name).
+# A read-only sweep of those tables resolves session -> bot name for the desktop
+# pane and the drawer; it NEVER writes and never fails a listing (a locked/absent
+# db just contributes no rows). TTL cache so a pane poll doesn't reopen every
+# profile's db; the cache is keyed by the NORMALIZED estate root (est-wk7l): a
+# named-profile home resolves through hermes_root() to the estate root, so sibling
+# profiles and the root's own default db participate, and one root's cached map can
+# never be served for a different root (a stale map is a wrong label, not a cache win).
+_PROFILE_BY_SESSION_TTL = 60.0
+_profile_by_session_cache = {}   # normalized root str -> {"at": ts, "map": {...}}
+
+
+def profiles_by_session(home=None):
+    """{session_id: profile_name} across the estate root's default db and every
+    profile's state.db (read-only). Absent/locked db or missing table contributes
+    nothing; a session absent from every table resolves to nothing — callers fall
+    back honestly, never invent."""
+    common = _workflow_common()
+    root = common.hermes_root(home)   # named profile home -> estate root (normalizer)
+    key = str(root)
+    now = time.time()
+    c = _profile_by_session_cache.get(key)
+    if c is not None and now - c["at"] < _PROFILE_BY_SESSION_TTL:
+        return c["map"]
+    out = {}
+    try:
+        db_files = [root / "state.db", *sorted(common.profiles_root(home).glob("*/state.db"))]
+    except Exception:
+        db_files = []
+    for db in db_files:
+        try:
+            import sqlite3
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.5)
+            try:
+                for sid, prof in con.execute(
+                        "SELECT id, profile_name FROM sessions WHERE profile_name IS NOT NULL"):
+                    out[str(sid)] = str(prof)
+            finally:
+                con.close()
+        except Exception:
+            continue  # locked/foreign-schema/absent db: no rows, never an error
+    # every sweep commits its OWN answer for its OWN root (empty included): a
+    # different root never inherits the previous root's labels.
+    _profile_by_session_cache[key] = {"at": now, "map": out}
+    return out
+
+
+def run_executed(r):
+    """Was this run dir actually EXECUTED? A run that ever spawned work has
+    logs under <run>/logs; a zero-log dir is a fixture, not an executed run
+    (the 774-dir production leak was entirely zero-log fixtures — est-2ek.1.762
+    census). Read-only, never raises."""
+    try:
+        logs = r / "logs"
+        return logs.is_dir() and any(logs.iterdir())
+    except OSError:
+        return False
+
+
 def _view(r, full=False, lock_state=None):
     common = _workflow_common()
     # bd_2026-11-25-cj2: ONE fingerprint-memo pair for the whole response —
@@ -143,10 +205,10 @@ def _view(r, full=False, lock_state=None):
             view["runner_lock_detail"] = st["runner_lock_detail"]
     # Agent-first pane (2026-10-03): stamp WHO launched this run. The read model
     # resolves owner.session_id -> profile name via the profiles' own session
-    # tables (wfcommon.profiles_by_session, read-only). Absent stays absent —
+    # tables (profiles_by_session below, read-only). Absent stays absent —
     # the UI falls back to the raw session id, never invents a bot.
     try:
-        p = _workflow_common().profiles_by_session().get((st.get("owner") or {}).get("session_id"))
+        p = profiles_by_session().get((st.get("owner") or {}).get("session_id"))
         if p:
             view["owner_profile"] = p
     except Exception:
@@ -233,16 +295,14 @@ def _view(r, full=False, lock_state=None):
             if facts is not None:
                 facts = {k: x for k, x in facts.items() if k != "status"}
                 nodes[nid].update(facts)
-            # metrics: node-level = the node's own child, or the fold of its items' children.
-            # Keys are prefix-matched (any efp suffix) so an amended re-run's fresh rows count.
-            # bd_2026-11-13-0ukh: attribution rides the shared reader — a node's
-            # rows can straddle the natural and the budget-alias title form, so
-            # every match below tests BOTH prefixes and the item index is read
-            # after whichever prefix matched (the post-node tail shape is the
-            # same in both forms).
-            prefixes = common.skey_node_prefixes(st["run_id"], nid)
-            mine = {k: m for k, m in cm.items() if k.startswith(prefixes)}
+            # metrics: node-level = the fold of its prefix-attributed child
+            # rows through the ONE grouping (node_metrics_group: 0ukh both-
+            # prefix attribution + fold + heartbeat); the item index below is
+            # read after whichever prefix matched (the post-node tail shape is
+            # the same in both forms).
             active = v.get("active_spawns", [])
+            grp = common.node_metrics_group(cm, st["run_id"], nid, active)
+            prefixes, mine = grp["prefixes"], grp["mine"]
             if mine or active:
                 groups = {}
                 def item_index(key):
@@ -255,14 +315,13 @@ def _view(r, full=False, lock_state=None):
                     key = spawn["skey"].split("#a", 1)[0]
                     if key.startswith(prefixes):
                         groups.setdefault(item_index(key), {})
-                heartbeat = common.current_attempt(mine, active)
-                nodes[nid]["metrics"] = _fold_metrics(mine.values()) or {}
-                nodes[nid]["metrics"].update(heartbeat)
+                nodes[nid]["metrics"] = grp["folded"] or {}
+                nodes[nid]["metrics"].update(grp["heartbeat"])
                 nodes[nid]["metrics"]["scope"] = "cumulative"
                 items = {}
                 for i, ms in groups.items():
                     if i is not None:
-                        items[i] = _fold_metrics(ms.values()) or {}
+                        items[i] = common.fold_child_metrics(ms.values()) or {}
                         items[i].update(common.current_attempt(ms, [s for s in active
                             if s["skey"].split("#a", 1)[0].startswith(
                                 tuple(f"{p}{i}:" for p in prefixes))]))
@@ -274,13 +333,14 @@ def _view(r, full=False, lock_state=None):
                 if items:
                     nodes[nid]["item_metrics"] = items
         active = [s for v in st["nodes"].values() for s in v.get("active_spawns", [])]
-        rollup = _fold_metrics(cm.values()) if cm else ({} if active else None)
+        # #114: every level (node line, fanout item, rollup) folds through
+        # wfcommon.fold_child_metrics — the ONE numeric/unknown policy; no
+        # local adapter, no local unknown-rule (the per-copy pop was the
+        # divergence half this removes).
+        rollup = common.fold_child_metrics(cm.values()) if cm else ({} if active else None)
         if rollup is not None:
             rollup.update(common.current_attempt(cm, active))
             rollup["scope"] = "cumulative"
-            # #114: no local unknown-rule here — fold_child_metrics already
-            # omitted api_calls for any unknown row (was: a per-copy pop, the
-            # half of the divergence this fix removes).
         view.update({"graph": st["graph"], "nodes": nodes, "events": events,
                      "gate": dict(st["held_gate"] or {}), "metrics": rollup})
         # bd_2026-11-13-qri: the durable answer receipt for the gate cell. Every
@@ -303,13 +363,6 @@ def _view(r, full=False, lock_state=None):
         if gate_records:
             view["gates"] = gate_records
     return view
-
-def _fold_metrics(ms):
-    # #114 (WF-04): thin adapter — the ONE fold + known/unknown policy is
-    # wfcommon.fold_child_metrics (AGENTS.md: the metrics join belongs to
-    # wfcommon). Every level (node line, fanout item, rollup) omits api_calls
-    # on ANY unknown child — the door and this surface cannot diverge.
-    return _workflow_common().fold_child_metrics(ms)
 
 def _scan_runs():
     """The full census: every de-duplicated run VIEW (uncapped), plus the
@@ -354,7 +407,7 @@ def _scan_runs():
             # est-7ps8 (note 2): count EXECUTED only for rows that land in
             # `runs` — a torn dir that never reaches the list must not
             # inflate the counter (executed > total was the probe).
-            if common.run_executed(r):
+            if run_executed(r):
                 executed += 1
             runs.append(v)
     summary = common.run_summary(runs, executed=executed,

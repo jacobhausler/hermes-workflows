@@ -68,9 +68,9 @@ with tempfile.TemporaryDirectory(prefix=".routing-test-", dir=HERE) as tmp:
     # aliases remain accepted as aliases.
     literal = [{"id": "literal", "type": "agent", "goal": "x", "model": "openai-codex/gpt-6-luna"}]
     alias = [{"id": "alias", "type": "agent", "goal": "x", "model": "luna"}]
-    assert door.resolve_models(literal)[0] is None
+    assert door._resolve_models(literal)[0] is None
     assert (literal[0]["provider"], literal[0]["model"]) == ("openai-codex", "gpt-6-luna")
-    assert door.resolve_models(alias)[0] is None and alias[0]["model"] == "luna"
+    assert door._resolve_models(alias)[0] is None and alias[0]["model"] == "luna"
 
     # Exercise the actual child command builder without launching Hermes or contacting a provider.
     run = Path(tmp) / "run"
@@ -129,14 +129,11 @@ with tempfile.TemporaryDirectory(prefix=".routing-test-", dir=HERE) as tmp:
     _kids = [c for c in captured if hasattr(c[1].get("stdout"), "write")]
     assert _kids, captured
     argv = _kids[0][0]
-    # #709 truth: the pairs never ride the child argv (funnel strip, pre-Popen);
-    # what the builder appended — SPLIT into -m and --provider, never the joined
-    # "provider/model" token — is durable in the run's dispatch.warn journal.
+    # #709 truth: the pairs never ride the child argv (funnel strip, pre-Popen) —
+    # the silent argv IS the whole law (SLIM-30 WP-13 retires the dispatch.warn
+    # journal). The builder still SPLITs route pins into -m and --provider, never
+    # the joined "provider/model" token: pin-identity witnesses are the unit
+    # probes above and the door-side refusals in the routing suite.
     assert "-m" not in argv and "--provider" not in argv and "gpt-6-luna" not in argv, argv
-    _ev = [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
-    _stripped = [p for e in _ev if e.get("event") == "dispatch.warn"
-                 and e.get("kind") == "frozen_route_strip" for p in e.get("stripped") or []]
-    assert _stripped == [["-m", "gpt-6-luna"], ["--provider", "openai-codex"]], _stripped
-    assert "openai-codex/gpt-6-luna" not in [v for _, v in _stripped], _stripped
 
 print("ALL PASS")

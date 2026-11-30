@@ -121,14 +121,6 @@ Rules that bite:
   rides the seat default — including fan-out children — so verify the seat default
   is the route you want; a usage-capped or wrong-provider default surfaces as
   `provider_400`/`429` on every child.
-- **`reasoning`** rides `hermes chat --reasoning`, validated PER RESOLVED ROUTE at the
-  door: the level is checked against the (provider, model) route's supported set and a
-  level the route doesn't support is REFUSED at submit with the supported list named
-  (and the nearest level suggested) — never silently clamped or downgraded. Some relays enum-gate a
-  narrower subset at runtime; on the server's own 400 list the runner clamps
-  `--reasoning` to the nearest supported level (never escalates) and re-drives
-  once, logged — `provider_400` stands only when nothing clamps; then read the
-  server's message and pick from that list.
 - **`after` orders AND injects.** Every direct parent's committed output lands under
   `## Inputs` automatically (8 KB per parent; an assembled-section budget applies — see references/grammar.md). Use `inputs:["a.key"]` only to pick a
   dotted path or a non-parent ancestor, or `fanout.items_from:"a.items"`. A missing
@@ -165,8 +157,7 @@ A human gate holds until `release`; `next` names the first ready gate and its
 options. An answer is durable and one-shot; an answer never lands on a stopped
 run. `hold_timeout` + `default_option` auto-releases (`gate.auto_released`);
 `hold_timeout` alone logs `gate.expired` once, keeps holding, and rides the
-park-watchdog floor (`gate.watchdog_settled`). Wave boundaries:
-gate.deferred/blocked_by. Moves:
+park-watchdog floor (`gate.watchdog_settled`). Moves:
 [operator runbook](references/operations.md#operator-runbook-gates-failure-recovery).
 <!-- @end gate-operations -->
 
@@ -186,7 +177,7 @@ See [grammar](references/grammar.md#terminal-postmortem-optional) for validation
 publication guards, and crash recovery.
 
 - `node.failed` events carry `error_class` from the closed set defined in code
-  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|resume_policy|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
+  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
@@ -366,7 +357,7 @@ subscription routes.
 | `scripts/pack.py` | Release zip + `SHA256SUMS` + sidecar |
 | `scripts/wofify.py` | WOFification authoring seam (est-h0huv): `inventory`/`scaffold`/`validate`/`shelf` for way-of-working-repo→pack conversion; not a door action — the deterministic half of the shelf factory (`references/wofification.md`) |
 | `scripts/make_public.py` | Publish-tree exporter with a private-string audit gate (`scripts/.scrub-guards` allow-list) |
-| `docs/` | Patched-core guide, manifest decisions, catalog entry + PR body, scrub audit, [native-hooks.md](docs/native-hooks.md) (the default-off p1/p3/p5 switch board) |
+| `docs/` | Patched-core guide, manifest decisions, catalog entry + PR body, scrub audit |
 
 ### 4b. Run the checks
 

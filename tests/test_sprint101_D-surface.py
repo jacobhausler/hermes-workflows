@@ -14,8 +14,10 @@ with it. What remains:
  5. STRUCTURAL LAW (P1): ALL hook registrations flow through the plugin's
     register(), gated by the config allow-list (settings.enabled_hooks); the
     expected count comes FROM CONFIG (door._hook_allowlist()), never a hardcoded
-    1 — the shipped default surface (unset config) is #157's card-enforcement
-    hook, and narrowing/failing the allow-list moves the registered count.
+    1 — the shipped default surface (unset config) is the admission/dispatch/
+    notification trio plus the orphan-watch quartet (WP-R16 retired #157's
+    card-enforcement hooks), and narrowing/failing the allow-list moves the
+    registered count.
 
 Run: /opt/hermes/.venv/bin/python3 tests/test_sprint101_D-surface.py
 """
@@ -105,27 +107,29 @@ try:
         check(f"symbol {sym} no longer exists on the door", not hasattr(door, sym))
     # ---- 5: STRUCTURAL LAW (P1): hook registrations flow through register()
     # gated by the config allow-list; the count comes FROM CONFIG, never a
-    # hardcoded number. The card ledger's three hooks (post_tool_call records
-    # launches, pre_llm_call reminds, transform_llm_output ships) are the literal
-    # sites; PR-3's flag-gated admission/witness pair and PR-4's default-on orphan-held
-    # observers (orphan_watch.HOOKS) ride the ONE variable-named loop over the surface.
+    # hardcoded number. WP-R16 retired the card ledger's three literal sites
+    # with the shipper: the WHOLE surface (PR-4's default-on orphan-held observers,
+    # orphan_watch.HOOKS, and the stopped-process notification) rides the ONE
+    # variable-named loop; the only quoted ctx.register_hook names left in this
+    # body are sanctioned config-gated additions (P3).
     import re as _re
     _reg_src = src[src.index("def register(ctx):"):]
     _sites = _re.findall(r'ctx\.register_hook\(\s*["\']([A-Za-z0-9_]+)["\']', _reg_src)
     _surface = dict(door._hook_surface())
-    _GATED_ADDITIONS = {"subagent_stop"}  # P3 config-gated lane: a literal site of its own, gated by its own allow-list, pinned by tests/test_subagent_accounting_p3.py
-    check("every ctx.register_hook site lives in register() and names a surface or gated-addition hook",
-          len(_sites) >= 1 and all(n in _surface or n in _GATED_ADDITIONS for n in _sites), str(_sites))
-    check("the literal sites are the card ledger's three hooks (plus sanctioned config-gated additions)",
-          sorted(n for n in _sites if n not in _GATED_ADDITIONS)
-          == sorted(door._CARD_HOOKS) == sorted(["post_tool_call", "pre_llm_call", "transform_llm_output"]),
+    _GATED_ADDITIONS = set()  # P3 subagent accounting retired (SLIM-30 WP-35): no config-gated literal register_hook site remains
+    check("every ctx.register_hook site lives in register() and names a surface or gated-addition hook "
+          "(zero literal sites remain post-campaign: vacuity is guarded by the loop-count check below)",
+          all(n in _surface or n in _GATED_ADDITIONS for n in _sites), str(_sites))
+    check("no literal surface sites remain (WP-R16): the whole surface rides the loop",
+          sorted(n for n in _sites if n not in _GATED_ADDITIONS) == []
+          and not hasattr(door, "_CARD_HOOKS"),
           str(_sites))
     check("the gate is one allow-list read and every site is membership-gated",
           "_hooks = _hook_allowlist()" in _reg_src
           and all(_re.search(rf'if "{n}" in _hooks:\s*\n\s*ctx\.register_hook\("{n}"', _reg_src)
                   for n in _sites if n not in _GATED_ADDITIONS))
     _loops = _re.findall(r'if _hook in _hooks:\s*\n\s*try:\s*\n\s*ctx\.register_hook\(_hook, _fn\)', _reg_src)
-    check("the PR-3 + PR-4 variable-named loop site is membership-gated too, and no other site exists",
+    check("the PR-4 variable-named loop site is membership-gated too, and no other site exists",
           len(_loops) == 1
           and _reg_src.count("ctx.register_hook(") == len(_sites) + _reg_src.count("ctx.register_hook(_hook, _fn)"),
           f"literal={_sites} loop={len(_loops)}")
@@ -164,25 +168,18 @@ try:
         check("allow-list of a non-surface name registers zero hooks (intersect, no widening)",
               _c3.hooks == [] and door._hook_allowlist() == [])
         door._common.set_owner_setting_reader(
-            lambda k: ["post_tool_call", "pre_gateway_dispatch", "on_session_end", "no_such_hook"]
+            lambda k: ["post_tool_call", "pre_process_notification", "on_session_end", "no_such_hook"]
             if k == "enabled_hooks" else _prev_reader(k))
         _c4 = _StubCtx(); door.register(_c4)
-        check("allow-list subset registers exactly the intersection (literal site + loop sites, PR-3 and PR-4 names)",
-              sorted(_c4.hooks) == ["on_session_end", "post_tool_call", "pre_gateway_dispatch"])
+        check("allow-list subset registers exactly the intersection (surface names only: "
+              "post_tool_call left the surface with WP-R16, the PR-3 pair with WP-01)",
+              sorted(_c4.hooks) == ["on_session_end", "pre_process_notification"])
         door._common.set_owner_setting_reader(
             lambda k: "not-a-list" if k == "enabled_hooks" else _prev_reader(k))
         check("malformed allow-list fails CLOSED (zero hooks)", door._hook_allowlist() == [])
     finally:
         door._common.set_owner_setting_reader(_prev_reader)
         door._CTX = _prev_ctx
-
-    # P5 structural law: the only registrations added beyond the door are the config-gated
-    # approval pair in approval_bridge.py (default OFF).
-    _ab_src = (ROOT / "approval_bridge.py").read_text(encoding="utf-8")
-    check("the only added registrations are the config-gated approval pair in approval_bridge.py",
-          _ab_src.count("register_hook") == 2
-          and 'ctx.register_hook("pre_approval_request"' in _ab_src
-          and 'ctx.register_hook("post_approval_response"' in _ab_src)
 finally:
     door._spawn_runner = _orig_spawn
     shutil.rmtree(HOME, ignore_errors=True)

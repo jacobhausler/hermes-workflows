@@ -1,6 +1,8 @@
-"""est-82bzb sweep-c: batch-7 direct contract pins for the remaining zero-direct-reference `wfcommon` surface at shipped tip aa2f443 — workflow_nodes, suite_proof_token_path, plus the four #642 twin-disposal residual edges (a foreign fp_rule_version still refusing on a suite_proof producer record; the efp-EFFECTIVE amend re-freezing the proof while a timeout/concurrency-only amend does not; the wait.until_argv existence-only pass; and every apply_node_patch refusal matched by message FRAGMENT, not a bare ValueError); every expectation MEASURED against that tip; pointer here because AGENTS.md is capped (test_docs_hint_cap_73c.py makes any AGENTS.md addition born-red); house shape per merged #620/#624/#635/#639/#640/#641. Stdlib, serial, auto-discovered by scripts/suite.py; zero production lines touched."""
-import json, os, sys, tempfile; from pathlib import Path
+"""est-82bzb sweep-c: batch-7 direct contract pins for the remaining zero-direct-reference `wfcommon` surface at shipped tip aa2f443 — workflow_nodes, suite_proof_token_path, plus the four #642 twin-disposal residual edges (a foreign fp_rule_version still refusing on a suite_proof producer record; the efp-EFFECTIVE amend re-freezing the proof while a timeout/concurrency-only amend does not; the wait.until_argv existence-only pass; and every apply_node_patch refusal matched by message FRAGMENT, not a bare ValueError; apply_node_patch is door-resident since SLIM-30 WP-31, pinned via the loaded door); every expectation MEASURED against that tip; pointer here because AGENTS.md is capped (test_docs_hint_cap_73c.py makes any AGENTS.md addition born-red); house shape per merged #620/#624/#635/#639/#640/#641. Stdlib, serial, auto-discovered by scripts/suite.py; zero production lines touched."""
+import importlib.util, json, os, sys, tempfile; from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "..")); import wfcommon as W; fails = 0
+_d_spec = importlib.util.spec_from_file_location("b7_door", str(Path(__file__).resolve().parent / ".." / "__init__.py")); _door = importlib.util.module_from_spec(_d_spec); _d_spec.loader.exec_module(_door)
+ANP = _door.apply_node_patch  # SLIM-30 WP-31: the amend patcher lives in the door, its only caller
 def check(label, cond):
     global fails; print(("PASS " if cond else "FAIL ") + label); fails += 0 if cond else 1
 def msg(fn):
@@ -46,7 +48,7 @@ check("wait.until_argv probes are linted on EXISTENCE ALONE for '/'-paths: an ex
       and "is not executable" in ROWS["gg"]["msg"] and str(Path(PD7) / "ghost") in ROWS["gg"]["msg"]
       and "b7-bare-name-missing" in ROWS["gc"]["msg"])
 OG7 = {"name": "old", "nodes": [{"id": "a", "timeout": 10}, {"id": "b"}]}; OJB = json.dumps(OG7)
-R6 = lambda p, g=OG7: (lambda: W.apply_node_patch(g, p))
+R6 = lambda p, g=OG7: (lambda: ANP(g, p))
 REF = [(R6(["nodes"]), "patch must be an object"),
        (R6({"nodes": {"a": {"timeout": 1}}, "extra": 1}), "patch keys ['extra'] not allowed (only 'nodes' and 'name')"),
        (R6({}), "patch is empty: needs nodes and/or name"),
@@ -63,6 +65,6 @@ REF = [(R6(["nodes"]), "patch must be an object"),
        (R6({"name": 5}), "patch.name must be a non-empty string")]
 check("apply_node_patch: EVERY refusal site is matched by its message fragment, not the bare ValueError type — patch-not-object, the closed {nodes,name} key set with the offending keys named, the empty patch, the non-empty-object law on patch.nodes AND on each per-node patch (both failure shapes each), the no-nodes graph to patch (missing key and non-dict graph), the no-re-keying law naming the node, the unknown-ids refusal naming them and the full-graph cure, the non-empty-string name law (empty str and int); a legal {'name': str} still renames and the input json stays byte-identical",
       all(frag in msg(fn) for fn, frag in REF) and len(REF) == 14
-      and W.apply_node_patch(OG7, {"name": "new"})["name"] == "new" and json.dumps(OG7) == OJB)
+      and ANP(OG7, {"name": "new"})["name"] == "new" and json.dumps(OG7) == OJB)
 print(f"{'FAILED' if fails else 'OK'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)

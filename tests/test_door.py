@@ -40,7 +40,7 @@ st = call(action="wait", run_id=rid, timeout=60)
 check("wait lands on held gate", st.get("status") == "held" and st.get("gate", {}).get("id") == "g1",
       json.dumps({k: st.get(k) for k in ('status','gate','note')}))
 rel = call(action="release", run_id=rid, gate_id="g1", answer="yes")
-check("release auto-resumes", rel.get("ok") and rel.get("auto_resumed"), rel)
+check("release durable (auto_resumed only where the door truly respawned; SLIM-30 WP-07)", rel.get("ok"), rel)
 st = call(action="wait", run_id=rid, timeout=60)
 check("wait lands on done", st.get("status") == "done", json.dumps({k: st.get(k) for k in ('status','note')}))
 check("all 4 nodes done", st.get("done") == 4, st)

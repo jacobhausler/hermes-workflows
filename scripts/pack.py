@@ -148,26 +148,9 @@ INCLUDE_FILES = (
     "README.md",
     "SKILL.md",
     "__init__.py",
-    "card_ledger.py",  # imported by __init__.py at bind time (hook-led card ledger)
-    "gate_index.py",  # PR-3: imported by __init__.py at bind time
-    "docs/admission-gates.md",
     "orphan_watch.py",  # PR-4: imported by __init__.py at bind time — a packaged plugin without it dies at import
     "wfstart.py",  # bd_2026-11-13-9i1 (start verb): imported by __init__.py at bind time — same law, same fate if omitted
-    "card_enforcement.py",  # #157: imported by __init__.py at bind time — a packaged plugin without it dies at import
-    # P1 (PR #432): wf.py spec-loads this by file path (_outbound_bridge) — absent from the ZIP, a
-    # packaged install silently loses the outbound bridge (bridge resolves None) and the shipped
-    # tests/test_hooks_outbound_bridge.py (tests glob) crashes at the unpacked root: the exact
-    # est-4vnq finding-4 shape. Stdlib-only, so the ZIP side stays honest.
-    "hooks_outbound.py",
     "wake_native.py",
-    # P3 (est-w86l0 lane, #430): __init__.py spec-loads this by file path when the
-    # `subagent_accounting` token is allowed — absent from the ZIP the module simply
-    # fails to load and the lane dies silently (est-4vnq finding-4 pack law).
-    "subagent_accounting.py",
-    # P5 (est-431 lane, #431): __init__.py spec-loads this by file path when the
-    # `approval` token is allowed — absent from the ZIP the armed P5 bridge is a
-    # permanent silent no-op (est-4vnq finding-4, the sibling shape verbatim).
-    "approval_bridge.py",
     # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
     # guarded import, degrades to None by design when absent) — absent from the
     # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
@@ -194,7 +177,6 @@ INCLUDE_FILES = (
     # and every ZIP-installed watchdog tick died. Stdlib-only, both.
     "node_telemetry.py",
     "runner_watchdog.py",
-    "docs/native-hooks.md",  # the p3/p5 switch board: an unshipped doc is invisible to ZIP installs
     # P41 (hw-g6v): the tick launcher law and the one-line "Gateway draining"
     # operator rule-out — the tick-ops doc of an installed plugin must travel
     # with it (the unshipped-doc-is-invisible law above, verbatim shape).
@@ -335,19 +317,9 @@ SOURCE_ONLY_TESTS = {
     # source-only scripts/changelog_assemble.py (same shape as the izi7 row)
     "tests/test_release_identity_crew2a.py": "loads source-only scripts/changelog_assemble.py",
     "tests/test_example_exchange_run.py": "reads source-only scripts/scrub-list.txt",
-    "tests/test_lane_recover_legacy_amend_237r4.py": "loads source-only scripts/lane_recover.py",
-    "tests/test_respawn_hardening_723.py": "loads source-only scripts/lane_recover.py",
-    "tests/test_crash_no_exit_respawn_718.py": "loads source-only scripts/lane_recover.py",
-    "tests/test_lane_recover_cli_237r3.py": "executes source-only scripts/lane_recover.py",
-    "tests/test_plugin_resolution_live_not_old.py": "loads source-only scripts/lane_recover.py",
     "tests/test_scrub_yml_166b.py": "executes source-only scripts/make_public.py",
-    "tests/test_stuck_node_finalize_733.py": "executes source-only scripts/lane_recover.py (main's #235)",
     # #248 r3 (rebase onto main's #298): executes source-only make_public.py + reads scripts/scrub-list.txt
     "tests/test_personal_path_scrub_867.py": "executes source-only scripts/make_public.py, reads scripts/scrub-list.txt",
-    # est-xwvu9 (upstream #133387 accepted ask): the post-exit hook is NOT shipped;
-    # this test executes the source-only scripts/post_exit_hook.py kept for our own
-    # distribution path only.
-    "tests/test_post_exit_hook.py": "executes source-only scripts/post_exit_hook.py (stripped from the shipped build, est-xwvu9)",
     # #477 (est-xl5n5): the gate-lint refusal seam — the test executes source-only
     # scripts/make_public.py (the #298 rule, same shape as test_scrub_yml_166b).
     "tests/test_gate_lint_477.py": "executes source-only scripts/make_public.py + gate_lint.py (#477 refuse seam)",
@@ -412,7 +384,6 @@ SOURCE_ONLY_TESTS = {
 SOURCE_ONLY_SCRIPTS = {
     "scripts/make_public.py": "the publish auditor itself (names the forbidden vocabulary by role)",
     "scripts/lane_recover.py": "estate lane recovery tooling (source-only tests execute it)",
-    "scripts/post_exit_hook.py": "stripped from the shipped build (est-xwvu9); own distribution path only",
     # est-a5obt (PR #414): estate wave-generator speaking bd-store vocabulary
     # and takeover law at an estate-private store — same class as make_public.py.
     "scripts/horde_gen.py": "estate horde generator (bd-store takeover tooling; not release surface)",

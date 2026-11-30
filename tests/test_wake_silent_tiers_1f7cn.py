@@ -25,15 +25,12 @@ Law pinned here (in-process notify over crafted run dirs; the sink counts POSTs)
     records a gate's own hold; per-node overrides the default in BOTH directions;
   * the run boundary is never tiered: `wake_tier:"silent"` cannot swallow run.done;
   * a malformed tier (door-refused shape) reads as `full` — over-wake, never swallow;
-  * the operator mirror still fires for a suppressed instance (it is the operator's
-    endpoint, not an owner turn);
   * MUTATION PROOF: with the suppression hook neutered the matrix goes red — the
     pins above bite, they are not theater.
 
 RED on ddc30ec (base): notify() takes no `node` kwarg and has no suppression seam,
 so every `suppressed` row assertion and the zero-POST assertions below fail.
 """
-import hashlib
 import json
 import os
 import shutil
@@ -91,26 +88,6 @@ for _k in ("WF_RUNS_ROOT", "API_SERVER_KEY", "API_SERVER_HOST", "API_SERVER_PORT
            "WF_WAKE_SINK_PORT"):
     os.environ.pop(_k, None)
 os.environ["WF_WAKE_SINK_PORT"] = str(SINK_PORT)
-
-
-# ---------- the operator mirror: a fake bridge recording every mirrored transition
-class _FakeOb:
-    def __init__(self):
-        self.mirrored = []
-
-    def bind(self, *a):
-        pass
-
-    def instance_id(self, run_name, event, disc):
-        return hashlib.sha256(f"{run_name}\0{event}\0{disc}".encode()).hexdigest()[:32]
-
-    def mirror(self, run, event, key, graph):
-        self.mirrored.append((run.name, event))
-
-
-_ob = _FakeOb()
-wf._OUTBOUND = _ob            # pre-set + TRIED: notify() mirrors through the fake
-wf._OUTBOUND_TRIED = True
 
 
 def mk_run(run_id, graph, records):
@@ -174,8 +151,6 @@ check("S1 row is delivered:false (never a delivery claim)",
 check("S1 row carries the runner-authored text (legible, not a hole)",
       rows and "runner-authored/v1" in rows[0].get("text", ""),
       str(rows))
-check("S1 the mirror still fired", ("graft1-silent", "run.done") in _ob.mirrored,
-      str(_ob.mirrored))
 
 # ---------- 2. recorded once, never retried (re-drive + respawn of one decision) --
 rows2, n2 = wake(r1, "run.done")

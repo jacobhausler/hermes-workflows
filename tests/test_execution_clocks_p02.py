@@ -207,7 +207,7 @@ class Clocks(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("p02_dashboard", ROOT / "dashboard" / "plugin_api.py")
         dashboard = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(dashboard)
-        with patch.object(dashboard, "_workflow_common", return_value=c), patch.object(c, "runner_alive", return_value=False), patch.object(c, "profiles_by_session", return_value={}), patch.object(c, "_clock_ledger", wraps=c._clock_ledger) as ledger:
+        with patch.object(dashboard, "_workflow_common", return_value=c), patch.object(c, "runner_alive", return_value=False), patch.object(dashboard, "profiles_by_session", return_value={}), patch.object(c, "_clock_ledger", wraps=c._clock_ledger) as ledger:
             self.assertEqual(dashboard._view(self.r)["status"], "pending")
         ledger.assert_not_called()
 

@@ -12,9 +12,9 @@ Fix contract (wf.py): the first admission records its resolved cap in
 <seats>/.cap (first writer wins, serialized by the pool's .lock flock); every
 admission after it — from any process, nested children included — arbitrates
 against the RECORDED value, never the inheriting process's env. Env/.env stay
-the SEED for the first acquirer only; run.json max_seats is a per-run CEILING
-under the pool cap; WORKFLOW_MAX_SEATS=0 stays a local disable that never
-touches pool state.
+the SEED for the first acquirer only; there is no per-run graph cap key
+(SLIM-30 WP-23 — the recorded .cap is the single truth);
+WORKFLOW_MAX_SEATS=0 stays a local disable that never touches pool state.
 
 Acceptance per row: the arbiter honors the pool-recorded cap AND a two-runner
 test — two independent runner processes against ONE .seats dir, combined live
@@ -48,8 +48,8 @@ def check(label, cond, detail=""):
 
 # ---------- the child runner fixture (written at run time): drives the SAME
 # argument shape the production spawn seam passes _seat_acquire (caller cap
-# from _max_seats, seed from _seat_pool_seed, ceiling from _seat_pool_ceiling
-# against an empty run meta) as an INDEPENDENT process.
+# and seed both from _seat_pool_seed, the operator-knob resolution) as an
+# INDEPENDENT process.
 CHILD = BUILD / "child_runner.py"
 CHILD.write_text(r'''
 import importlib.util, json, os, sys, threading, time
@@ -68,9 +68,8 @@ if gate:
 
 def acquire():
     seed, src = wf._seat_pool_seed()   # w2N-14: the seed rides with its provenance
-    return wf._seat_acquire(seats, name, wf._max_seats({}), bounded,
-                            pool_seed=seed, pool_src=src,
-                            pool_ceiling=wf._seat_pool_ceiling({}))
+    return wf._seat_acquire(seats, name, seed, bounded,
+                            pool_seed=seed, pool_src=src)
 
 if mode == "holdN":
     held = []
@@ -148,8 +147,8 @@ def seed_cap(seats, v):
     Path(seats).mkdir(parents=True, exist_ok=True)
     Path(seats, ".cap").write_text(str(v))
 
-# ============ (1) unit: the recorder = first writer wins, ceiling under, =
-#                corrupt re-seeds, read-only never writes.
+# ============ (1) unit: the recorder = first writer wins, corrupt =
+#                re-seeds, read-only never writes.
 d = BUILD / "unit-cap"; d.mkdir()
 check("read-only on an unrecorded pool returns None and writes nothing",
       wf._seat_pool_cap(d) is None and not (d / ".cap").exists())
@@ -157,8 +156,6 @@ check("first seed records (12)", wf._seat_pool_cap(d, seed=12) == 12
       and (d / ".cap").read_text() == "12")
 check("a later divergent seed does NOT overwrite (first writer wins)",
       wf._seat_pool_cap(d, seed=3) == 12 and (d / ".cap").read_text() == "12")
-check("per-run ceiling rides UNDER the pool cap (2 < 12)", wf._seat_pool_cap(d, ceiling=2) == 2)
-check("ceiling above the pool cap never raises it", wf._seat_pool_cap(d, ceiling=99) == 12)
 (d / ".cap").write_text("banana")
 check("corrupt .cap is re-seeded, never trusted, never fatal",
       wf._seat_pool_cap(d, seed=7) == 7 and (d / ".cap").read_text() == "7")
@@ -198,12 +195,11 @@ check("first admission into an empty pool records its seed", g5 is not None
       and (d5 / ".cap").exists() and (d5 / ".cap").read_text() == "3")
 wf._seat_release(g5)
 
-# ============ (3) unit: admission honors the POOL cap, not the caller cap;
-#                run.json ceiling caps the run under the pool truth.
+# ============ (3) unit: admission honors the POOL cap, not the caller cap.
 d3 = BUILD / "unit-admit"; seed_cap(d3, 4)
 held = []
 for i in range(5):
-    t = wf._seat_acquire(d3, f"X{i}", 1, 0.3, pool_seed=99, pool_ceiling=None)  # caller cap 1!
+    t = wf._seat_acquire(d3, f"X{i}", 1, 0.3, pool_seed=99)  # caller cap 1!
     if t is None: break
     held.append(t)
 check("stale caller cap=1 does NOT cap admission — pool .cap=4 admits 4, refuses the 5th",
@@ -211,15 +207,6 @@ check("stale caller cap=1 does NOT cap admission — pool .cap=4 admits 4, refus
 check("pool cap survived the divergent seed (99 ignored once recorded)",
       (d3 / ".cap").read_text() == "4")
 for t in held: wf._seat_release(t)
-d4 = BUILD / "unit-ceiling"; seed_cap(d4, 4)
-held4 = []
-for i in range(3):
-    t = wf._seat_acquire(d4, f"C{i}", 9, 0.3, pool_seed=99, pool_ceiling=2)     # run wants 9
-    if t is None: break
-    held4.append(t)
-check("per-run max_seats=2 admits 2 of the 4-seat pool and no more", len(held4) == 2,
-      f"held={len(held4)}")
-for t in held4: wf._seat_release(t)
 
 # ============ (4) TWO-RUNNER acceptance: two independent processes, ONE
 #                .seats dir, pool-recorded cap 9; each runner's inherited env

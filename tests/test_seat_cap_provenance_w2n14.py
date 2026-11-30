@@ -15,8 +15,9 @@ proposal: make the mint auditable and make a failed record visible —
   * an OSError writing .cap prints one WORKFLOW_SEAT_POOL_WARN line instead of
     silently forking the in-process cap from the pool's (the WARN-silent
     branch this row names);
-  * seats_view surfaces the record as cap_source; absent provenance reads
-    None — unknown, never fabricated.
+  * the .cap.src record IS the audit surface: the `status`+`seats:true`
+    occupancy read view was cut at SLIM-30 A6 (zero consumers); an absent
+    record is absent provenance, never a fabricated default.
 
 stdlib-only serial script; prints PASS/FAIL lines; exit 0 = green.
 """
@@ -103,11 +104,9 @@ check("R2b first-writer-wins keeps the ORIGINAL provenance (second mint does not
       and (S2 / ".cap.src").read_text(encoding="utf-8").strip() == src_raw,
       f"now={(S2 / '.cap.src').read_text()!r}")
 wf._seat_release(t1); wf._seat_release(t2)
-v = wfcommon.seats_view(S2)
-check("R2c seats_view surfaces cap_source (knob, writer pid)",
-      v["cap"] == 16 and isinstance(v["cap_source"], dict)
-      and v["cap_source"]["source"] == "env" and v["cap_source"]["pid"] == os.getpid(),
-      f"view={{'cap': {v['cap']}, 'cap_source': {v['cap_source']}}}")
+check("R2c the mint stays auditable from the record (knob + writer pid)",
+      (S2 / ".cap").read_text() == "16" and src_raw.startswith("env ")
+      and src_raw.split()[1] == str(os.getpid()), f"raw={src_raw!r}")
 os.environ.pop("WORKFLOW_MAX_SEATS")
 
 # ============ R3: a band-invalid record re-seeds AND refreshes provenance ====
@@ -122,8 +121,8 @@ check("R3a band-invalid recorded cap re-seeds to the new seed", got == 24 and (S
 check("R3a re-seeding refreshes the provenance (stale .cap.src is not carried)",
       (S3 / ".cap.src").read_text(encoding="utf-8").split()[0] == ".env",
       f"raw={(S3 / '.cap.src').read_text()!r}")
-check("R3a the band refusal stays loud", "outside the admitted band" in err.getvalue(),
-      f"stderr={err.getvalue()!r}")
+check("R3a the band refusal stays loud", "treated as corrupt" in err.getvalue()
+      and "is outside [4, 64]" in err.getvalue(), f"stderr={err.getvalue()!r}")
 
 # ============ R4: an unrecordable seed WARNS — the row's WARN-silent branch ==
 missing = BUILD / "gone" / "seats"                       # parent absent: write dies ENOENT
@@ -142,8 +141,6 @@ check("R4a no half-truth left on disk", not (BUILD / "gone").exists()
 # mint cannot write provenance, the old writer must not be shown for the new cap.
 S4 = BUILD / "seats4"; S4.mkdir()
 (S4 / ".cap.src").write_text(src_raw + "\n", encoding="utf-8")
-check("R4b an orphaned sidecar is not provenance for an absent cap",
-      wfcommon.seats_view(S4)["cap_source"] is None)
 replace = os.replace
 
 def fail_sidecar(source, dest):
@@ -154,10 +151,10 @@ def fail_sidecar(source, dest):
 err = io.StringIO()
 with patch.object(os, "replace", fail_sidecar), contextlib.redirect_stderr(err):
     got = wf._seat_pool_cap(S4, seed=24, source=".env")
-v = wfcommon.seats_view(S4)
 check("R4b a failed provenance write leaves the new cap unattributed, not stale",
-      got == v["cap"] == 24 and v["cap_source"] is None
-      and "WORKFLOW_SEAT_POOL_WARN" in err.getvalue(), f"view={v!r} stderr={err.getvalue()!r}")
+      got == 24 and (S4 / ".cap").read_text() == "24"
+      and not (S4 / ".cap.src").exists()
+      and "WORKFLOW_SEAT_POOL_WARN" in err.getvalue(), f"stderr={err.getvalue()!r}")
 
 # ============ R5: a legacy int seed records provenance 'unknown' =============
 S5 = BUILD / "seats5"; S5.mkdir()
@@ -165,8 +162,8 @@ got = wf._seat_pool_cap(S5, seed=6)                      # no source kwarg: old 
 check("R5 an unattributed mint says 'unknown' — absent provenance, never a guess",
       got == 6 and (S5 / ".cap.src").read_text(encoding="utf-8").split()[0] == "unknown",
       f"raw={(S5 / '.cap.src').read_text()!r}")
-check("R5 an absent provenance file reads cap_source None",
-      wfcommon.seats_view(BUILD / "seats-none")["cap_source"] is None)
+check("R5 an absent provenance is absent — never a fabricated default",
+      not (BUILD / "seats-none" / ".cap.src").exists())
 
 shutil.rmtree(BUILD, ignore_errors=True)
 print("seat_cap_provenance_w2n14: " + ("OK" if ok else "FAILURE(S)"))

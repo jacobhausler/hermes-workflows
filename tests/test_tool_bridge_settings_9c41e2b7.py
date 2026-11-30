@@ -71,8 +71,6 @@ def _try(name, fn):
         out[name] = {"error": str(e)}
 _try("runs_root", door.runs_root)
 _try("common_runs_root", common.runs_root)
-_try("effective", lambda: common.effective_runs_root({k: v for k, v in os.environ.items()
-                                                       if k in ("HERMES_HOME", "WF_RUNS_ROOT")}))
 _try("launcher", common.launcher_profile)
 _try("hermes_bin", door._hermes_bin)
 out["list"] = json.loads(door.handle({"action": "list"}))
@@ -181,7 +179,6 @@ try:
         got = probe(home_b, {"runs_root": str(shared)}, mode=mode)
         check(f"(b/{mode}) runs_root() == settings.runs_root", got["runs_root"] == str(shared), got["runs_root"])
         check(f"(b/{mode}) wfcommon.runs_root agrees with door.runs_root", got["common_runs_root"] == got["runs_root"])
-        check(f"(b/{mode}) effective_runs_root(env) agrees (single root)", got["effective"] == got["runs_root"], got["effective"])
         listed = [r["run_id"] for r in got["list"].get("runs", [])]
         check(f"(b/{mode}) handle('list') lists the run under settings.runs_root (resolver root first)",
               listed and listed[0] == rid, listed)
@@ -217,7 +214,6 @@ print("@@" + json.dumps({"before": before, "after": after}))
         home_c = TMP / f"c-home-{mode}"; home_c.mkdir()
         got = probe(home_c, {"runs_root": str(shared)}, mode=mode, env={"WF_RUNS_ROOT": str(envroot)})
         check(f"(c/{mode}) settings.runs_root beats WF_RUNS_ROOT", got["runs_root"] == str(shared), got["runs_root"])
-        check(f"(c/{mode}) effective_runs_root also prefers settings", got["effective"] == str(shared), got["effective"])
     # and WF_RUNS_ROOT still wins over the home default when no setting (precedence tail intact)
     home_c2 = TMP / "c-home-tail"; home_c2.mkdir()
     got = probe(home_c2, {}, mode="ctx", env={"WF_RUNS_ROOT": str(envroot)})
@@ -311,15 +307,15 @@ print("@@" + json.dumps({"before": before, "after": after}))
 finally:
     shutil.rmtree(TMP, ignore_errors=True)
 
-# ================= round 2: READER-PARITY matrix (F2f / F2h / R1 / R2) =====
-# The door reads owner settings through core's loader (env-expanded, PER-KEY legacy
-# `config` fallback — hermes_cli/plugins.py get_config); the runner (wf.py) and the
-# dashboard (plugin_api._root) have no plugin ctx and read config.yaml raw. Any value
-# core transforms — `${VAR}` / `${env:VAR}`, a key living under legacy `config` next
-# to a `settings` mapping — made the door write runs the runner could not find
-# (adversary hunts 2f/2h). The raw reader must now mirror core's semantics so ALL
-# THREE readers answer the identical value (or the identical error) for every shape,
-# with core importable AND without.
+# ================= round 2: READER-PARITY matrix (F2f / R1 / R2) =============
+# The door reads owner settings through core's loader (env-expanded); the runner
+# (wf.py) and the dashboard (plugin_api._root) have no plugin ctx and read
+# config.yaml raw. Any value core transforms — `${VAR}` / `${env:VAR}` — made the
+# door write runs the runner could not find (adversary hunts 2f/2h). The raw
+# reader must now mirror core's semantics so ALL THREE readers answer the
+# identical value (or the identical error) for every shape, with core importable
+# AND without. (Hunt 2h's per-key legacy `config` fallback mirror was cut at
+# SLIM-30 WP-30 — zero population; its F2h cases died with it.)
 PARITY_PROBE = r'''
 import importlib.util, json, os, sys, types
 from pathlib import Path
@@ -385,7 +381,7 @@ def _blocker_home():
     return BLOCK_HOME
 
 def parity_probe(home, cfg_text, mode, env=None):
-    """Fresh interpreter; cfg_text is the RAW config.yaml (settings + legacy config)."""
+    """Fresh interpreter; cfg_text is the RAW config.yaml (settings subtree)."""
     home = Path(home); home.mkdir(parents=True, exist_ok=True)
     (home / "config.yaml").write_text(cfg_text)
     base = {k: v for k, v in os.environ.items()
@@ -411,12 +407,10 @@ def yaml_block(key, mapping, indent):
         lines.append(" " * (indent + 2) + f"{k}: {json.dumps(v)}")
     return lines
 
-def parity_cfg(settings=None, legacy=None):
+def parity_cfg(settings=None):
     lines = ["plugins:", "  entries:", "    hermes-workflows:"]
     if settings is not None:
         lines += yaml_block("settings", settings, 6)
-    if legacy is not None:
-        lines += yaml_block("config", legacy, 6)
     return "\n".join(lines) + "\n"
 
 def parity_case(name, home, cfg_text, env, expect):
@@ -493,45 +487,11 @@ try:
                  "runner_launcher": {"value": "stamped"},
                  "dash_launcher": {"value": "stamped"}})
 
-    # ---- F2h: per-key legacy `config` fallback — settings key wins, else config ----
-    legacy_root = TMP2 / "legacy-root"; legacy_root.mkdir()
-    # R1 (#46) applies to the legacy subtree too: legacyprof must be a real seat
-    (TMP2 / "h-home" / "profiles" / "legacyprof").mkdir(parents=True)
-    (TMP2 / "h-home" / "profiles" / "legacyprof" / "config.yaml").write_text("{}\n")
-    # env-blind launcher (HERMES_HOME is NOT <root>/profiles/<name>)
-    parity_case("F2h mixed settings+config (hunt5h shape)", TMP2 / "h-home",
-                parity_cfg({"hermes_bin": "/bin/true"},
-                           {"runs_root": str(legacy_root), "profile": "legacyprof"}),
-                {"HOME": str(fake_home), "HERMES_HOME": str(TMP2 / "h-home")},
-                {"door": {"value": str(legacy_root)},
-                 "runner": {"value": str(legacy_root)},
-                 "dashboard": {"value": str(legacy_root)},
-                 "door_launcher": {"value": "legacyprof"},
-                 "runner_launcher": {"value": "legacyprof"},
-                 "dash_launcher": {"value": "legacyprof"}})
-    # settings key PRESENT wins over legacy config for THAT key; missing key falls back
-    est = TMP2 / "estate2"
-    # env-blind seat home (HERMES_HOME=estate2/seat, NOT under profiles/) -> estate root
-    # = the seat home itself, so the R1-checked seat lives at estate2/seat/profiles/realprof
-    (est / "seat" / "profiles" / "realprof").mkdir(parents=True)
-    (est / "seat" / "profiles" / "realprof" / "config.yaml").write_text("{}\n")
-    parity_case("F2h per-key: settings.profile wins, config.runs_root fills", est / "seat",
-                parity_cfg({"profile": "realprof"},
-                           {"profile": "ghostlegacy", "runs_root": str(legacy_root)}),
-                {"HOME": str(fake_home)},
-                {"door": {"value": str(legacy_root)},
-                 "runner": {"value": str(legacy_root)},
-                 "dashboard": {"value": str(legacy_root)},
-                 "door_launcher": {"value": "realprof"},
-                 "runner_launcher": {"value": "realprof"},
-                 "dash_launcher": {"value": "realprof"}})
-    parity_case("F2h settings.runs_root wins over config.runs_root", est / "seat2",
-                parity_cfg({"runs_root": str(advx)},
-                           {"runs_root": str(legacy_root)}),
-                {"HOME": str(fake_home)},
-                {"door": {"value": str(advx)},
-                 "runner": {"value": str(advx)},
-                 "dashboard": {"value": str(advx)}})
+    # ---- F2h CUT (SLIM-30 WP-30): the per-key legacy `config` fallback arm is
+    # gone — estate configs carry `settings:` only (zero population). The three
+    # hunt5h parity cases (mixed settings+config, per-key fill, settings-wins)
+    # pinned the removed arm and died with it (A11); core's ctx reader still
+    # knows the subtree — a re-populated deployment re-adds the mirror from git.
 
     # ---- R1: ghost settings.profile fails closed on every reader ----
     parity_case("R1 ghost settings.profile refuses on ALL readers", TMP2 / "g-home",

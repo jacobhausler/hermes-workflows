@@ -7,7 +7,7 @@ Design both offices ratified (threads 1558442494/1558443003, owner directive
 >=2 items must still be open (a majority already committed needs no smoke — the
 quorum law); one wake per driven wave, RE-ARMED by a launch-stamp change (retry
 is the straggler's second home). The grace constant is an ENGINE value
-(wfcommon.STRAGGLER_GRACE_S=180, census-earned by two independent offices:
+(wf.STRAGGLER_GRACE_S=180, census-earned by two independent offices:
 36-cohort tail median 153s / p90 5,693s; 34-cohort p90 max/median 4.0).
 `run.json straggler_grace_s`/`straggler_poll_s` are LAUNCHER seams for this
 test only — FANOUT_KEYS deliberately omits them, so a graph that tries to tune
@@ -66,6 +66,7 @@ BASE_ENV = {k: v for k, v in os.environ.items()
 BASE_ENV["HERMES_HOME"] = str(_scratch / "home")
 BASE_ENV["WF_RUNS_ROOT"] = str(_scratch / "runs")
 BASE_ENV["FAKE_LOG"] = str(_scratch / "fake.log")
+BASE_ENV["WORKFLOW_MAX_SEATS"] = "0"   # WP-23: the seat opt-out is the env knob
 Path(BASE_ENV["HERMES_HOME"]).mkdir(parents=True, exist_ok=True)
 
 SCHEMA = {"type": "object", "required": ["result"], "properties": {"result": {"type": "string"}}}
@@ -74,8 +75,8 @@ SCHEMA = {"type": "object", "required": ["result"], "properties": {"result": {"t
 # shapes the census named, plus the boundary and fairness laws) ----
 # getattr-gated so a pre-fix base prints legible FAIL lines instead of an
 # AttributeError crash (the RED pair must show WHICH law is missing).
-import wfcommon
-_sv = getattr(wfcommon, "straggler_verdict", None)
+import wf, wfcommon
+_sv = getattr(wf, "straggler_verdict", None)
 def _v(fires, *a, **k):
     # fires=True  -> expect a verdict; False -> expect silence AND the function
     #                to exist at all (silence from a missing module is not a law).
@@ -128,10 +129,9 @@ def mk(run_id, goals, grace_s=2, poll_s=0.5, item_concurrency=None):
         # load the semaphore splits the wave into launch waves; each queued->
         # launched stamp flip re-arms the AUDIT latch (and, before az9, used to
         # mint a second honest wake and break the EXACTLY-ONE count — the
-        # passport's run1 flake). The per-run meta opt-out is the door's
-        # sanctioned disable — these fixtures test the census, not seat
-        # admission.
-        "max_seats": 0,
+        # passport's run1 flake). The documented WORKFLOW_MAX_SEATS=0 env
+        # opt-out is the sanctioned disable (BASE_ENV pins it) — these
+        # fixtures test the census, not seat admission.
         "owner": {"session_id": "nxr-test-session"},
         "straggler_grace_s": grace_s, "straggler_poll_s": poll_s}))
     return r

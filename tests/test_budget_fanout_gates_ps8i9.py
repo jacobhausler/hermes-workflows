@@ -10,7 +10,7 @@ aggregate (:8212-8213), the echo boundary, and (since #523/est-ikeon) the
 `on_skip:"pass"` and `on_exit` edges. The est-3acn budget-exhausted fan-out
 branch (:8141-8153) commits `partial` WITH harvest DIRECTLY — `save_node`
 inside its own elif, `merged_rec` assigned only in the else — so a fan-out
-node declaring `{effects}` or `{bead_close id:{item}}` that is RunBudget-capped
+node declaring `{effects}` or `{bead_close}` that is RunBudget-capped
 mid-run banks harvested item outputs with ZERO store read-back and ZERO
 receipt proof: the lying-done class at the third commit edge, PRE-EXISTING on
 main, not introduced by #525.
@@ -33,11 +33,11 @@ paths must not move):
      and the node.failed EVENT names the budget cause (A5, est-6ig3s).
   B  effects declared, file honestly written -> stays partial, effect_receipts
      proves it, node.finished(harvested, budget_exhausted) stands.
-  C  bead_close {item} template, store says open -> demoted failed
-     error_class=bead_close; the measured row rides the ITEM record inside
-     all_results and the aggregate carries the sparse plural enumeration; the
-     demote event names the budget cause (C6).
-  D  bead_close, store says closed -> stays partial with the plural key.
+  C  bead_close declared, store says open -> demoted failed
+     error_class=bead_close; the measured row rides the NODE record
+     (node-scoped single-probe shape; the #485 per-item branch died in
+     SLIM-30 WP-17); the demote event names the budget cause (C6).
+  D  bead_close, store says closed -> stays partial with the receipt key.
   E  NO gate declaration -> byte-identical to the pre-fix record: same status,
      same error string, no gate keys minted, the fake bd is never invoked, and
      the harvested node.finished key set is PINNED (E4) — the cause kv belongs
@@ -237,30 +237,30 @@ check("B3 harvested node.finished stands (byte-shape of the honest path unchange
           and e.get("error_class") == "budget_exhausted" for e in events(rB)))
 os.environ.pop("WF4_WRITE", None)
 
-# ---- LEG C: bead_close {item} template, store says OPEN -> DEMOTE ----------
+# ---- LEG C: bead_close declared, store says OPEN -> DEMOTE -------------------
 set_store(**{"est-ps8i9-0": "in_progress"})
 BDLOG.write_text("")
 rC, recC = capped_fanout("bps8i9-c", bead_close={"store": str(TMP / "estate"),
-                                                 "id": "est-ps8i9-{n}"})
+                                                 "id": "est-ps8i9-0"})
 check("C1 budget-partial claiming an unclosed bead demotes, typed bead_close",
       recC.get("status") == "failed" and recC.get("error_class") == "bead_close",
       f"status={recC.get('status')} class={recC.get('error_class')}")
-check("C2 the error is the unproven-close sentence, naming the rendered id",
+check("C2 the error is the unproven-close sentence, naming the declared id",
       (recC.get("error") or "").startswith("bead_close_unproven:")
       and "est-ps8i9-0" in (recC.get("error") or ""), (recC.get("error") or "")[:200])
-check("C3 the probe actually ran at the RENDERED id (argv log, not prose)",
+check("C3 the probe actually ran at the DECLARED id (argv log, not prose)",
       any("est-ps8i9-0" in l and "show" in l for l in bd_argv()), bd_argv())
-rows0 = [r for r in (recC.get("output") or {}).get("all_results", [])
-         if isinstance(r, dict) and r.get("index") == 0 or (r.get("item") == {"n": 0})]
-check("C4 the measured row rides the committing ITEM record (per-item law)",
-      bool((recC.get("output") or {}).get("all_results", [{}])[0].get("bead_close_receipt")),
-      (recC.get("output") or {}).get("all_results", [{}])[0].get("bead_close_receipt"))
-check("C4 the aggregate carries the sparse self-indexed plural enumeration",
-      isinstance(recC.get("bead_close_receipts"), list)
-      and recC["bead_close_receipts"][0].get("index") == 0, recC.get("bead_close_receipts"))
-check("C5 non-committing (refused) items stay pristine — no receipt minted on them",
-      "bead_close_receipt" not in (recC.get("output") or {}).get("all_results", [{}, {}])[1],
-      (recC.get("output") or {}).get("all_results", [{}, {}])[1])
+check("C4 the measured row rides the NODE record (single-probe shape)",
+      bool(recC.get("bead_close_receipt"))
+      and recC["bead_close_receipt"].get("ok") is False
+      and recC["bead_close_receipt"].get("id") == "est-ps8i9-0",
+      recC.get("bead_close_receipt"))
+check("C4 no plural enumeration is minted — the #485 per-item branch is dead",
+      "bead_close_receipts" not in recC, recC.get("bead_close_receipts"))
+check("C5 item rows stay pristine — the row rides the node, never the items",
+      not any(isinstance(r, dict) and "bead_close_receipt" in r
+              for r in (recC.get("output") or {}).get("all_results", [])),
+      (recC.get("output") or {}).get("all_results"))
 demC = [e for e in events(rC) if e.get("event") == "node.failed"]
 check("C6 the bead_close demote event names the budget cause too (same contract on every gate's demote line)",
       len(demC) == 1 and demC[0].get("error_class") == "bead_close"
@@ -272,13 +272,13 @@ check("C6 the bead_close demote event names the budget cause too (same contract 
 set_store(**{"est-ps8i9-0": "closed"})
 BDLOG.write_text("")
 rD, recD = capped_fanout("bps8i9-d", bead_close={"store": str(TMP / "estate"),
-                                                 "id": "est-ps8i9-{n}"})
+                                                 "id": "est-ps8i9-0"})
 check("D1 a proven close leaves the budget partial partial",
       recD.get("status") == "partial" and recD.get("error_class") == "budget_exhausted",
       f"status={recD.get('status')} class={recD.get('error_class')}")
-check("D2 the plural receipts key carries the closed row",
-      isinstance(recD.get("bead_close_receipts"), list)
-      and recD["bead_close_receipts"][0].get("ok") is True, recD.get("bead_close_receipts"))
+check("D2 the node receipt key carries the closed row",
+      isinstance(recD.get("bead_close_receipt"), dict)
+      and recD["bead_close_receipt"].get("ok") is True, recD.get("bead_close_receipt"))
 
 # ---- LEG E: golden honest degradation — nothing declared, nothing moves -----
 BDLOG.write_text("")
@@ -302,12 +302,12 @@ check("E4 the golden event key set is pinned — the honest path mints no cause 
       len(finE) == 1 and set(finE[0]) == {"ts", "event", "node", "harvested", "error_class"},
       json.dumps(finE))
 
-# ---- LEG F: per-item honest non-claim -> no probe, stays partial ------------
+# ---- LEG F: honest non-claim (whole-blob escape) -> no probe, stays partial --
 BDLOG.write_text("")
 os.environ["WF4_PENDING"] = "1"
 set_store(**{"est-ps8i9-0": "in_progress"})   # closed-or-not must never be consulted
 rF, recF = capped_fanout("bps8i9-f", bead_close={"store": str(TMP / "estate"),
-                                                 "id": "est-ps8i9-{n}"})
+                                                 "id": "est-ps8i9-0"})
 check("F1 close-pending is a NON-claim: no read, no probe argv",
       bd_argv() == [], bd_argv())
 check("F2 the record stays partial, pristine, key-free (est-fxh6v shape)",

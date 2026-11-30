@@ -101,19 +101,18 @@ wf("lw1eh-cap", BUILD / "argv_lw1eh_cap.log", BUILD / "fake_lw1eh_cap.log",
 argv_lines = [l for l in (BUILD / "argv_lw1eh_cap.log").read_text().splitlines() if l.strip()]
 check("(1) the capped lane really ran twice (one bounded re-drive, no more)",
       len(argv_lines) == 2, f"{len(argv_lines)} spawn lines")
-# #709 truth-rewrite: the author cap NEVER rides the child argv — the spawn
-# funnel strips --max-turns unconditionally (gateway frozen-route resume policy).
-# The drop is LOUD: one dispatch.warn per spawn names the exact pair, and the
-# cap TRANSIT itself is covered at the unit level (builder + pair-drop in
-# tests/test_spawn_expressibility_483.py E2b). What stays asserted here is the
-# BEHAVIOR the cap exists for: (2)-(4) below.
-check("(1) the cap pair is NOT on any spawn argv (funnel strip, #709)",
+# #709 truth-rewrite, WP-10 completion: the author cap NEVER rides the child
+# argv — the runner no longer even BUILDS the --max-turns pair (the dead
+# append was stripped unconditionally by the spawn funnel, gateway frozen-route
+# resume policy). The strip itself stays as the funnel invariant, unit-covered
+# in tests/test_spawn_expressibility_483.py E2b; what stays asserted here is
+# the BEHAVIOR the cap exists for: (2)-(4) below.
+check("(1) the cap pair is NOT on any spawn argv (never built; #709 + WP-10)",
       all("--max-turns" not in l for l in argv_lines), json.dumps(argv_lines)[:300])
 _warns = [e for e in events(r) if e.get("event") == "dispatch.warn"
           and e.get("kind") == "frozen_route_strip"]
-check("(1) every drop is journaled: one dispatch.warn per spawn naming the exact pair",
-      len(_warns) == 2 and all(w.get("node") == "a" and w.get("stripped") == [["--max-turns", str(CAP)]]
-                              for w in _warns), json.dumps(_warns))
+check("(1) nothing to journal: no dispatch.warn, the pair was never built",
+      len(_warns) == 0, json.dumps(_warns))
 check("(1) the spawn line is the plain chat plumbing",
       all("chat --query-file" in l and "--create-if-missing" in l for l in argv_lines),
       json.dumps(argv_lines)[:300])

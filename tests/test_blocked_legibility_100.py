@@ -20,6 +20,7 @@ door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)
 import wf_test_isolation
 wf_test_isolation.install(door)
+import wf
 
 
 class BlockedLegibility100(unittest.TestCase):
@@ -88,10 +89,10 @@ class BlockedLegibility100(unittest.TestCase):
         states = {"partial": "partial", "good": "done", "fail1": "failed",
                   "fail2": "failed", "branch": "pending", "join": "pending",
                   "unrelated": "done"}
-        self.assertEqual(door._common.blocked_legibility(nodes, states, ["branch", "join"]),
+        self.assertEqual(wf.blocked_legibility(nodes, states, ["branch", "join"]),
                          (["partial", "good"], {"branch": ["fail1"],
                                                 "join": ["fail1", "fail2"]}))
-        self.assertEqual(door._common.blocked_legibility(nodes, states, []), ([], {}))
+        self.assertEqual(wf.blocked_legibility(nodes, states, []), ([], {}))
 
 
 if __name__ == "__main__":

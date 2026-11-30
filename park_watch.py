@@ -21,14 +21,12 @@ verdict (the loud notice itself is the run's existing run.failed wake, deduped
 by the B3 instance identity).
 
 Pure stdlib, no I/O in this module, no host imports: config resolution reads
-the owner setting `park_watch` (bool | seconds | {timeout_s, strikes}) through
-the caller's wfcommon handle, with test/sidecar-only env hooks
-WF_PARK_WATCHDOG / WF_PARK_WATCHDOG_TIMEOUT_S / WF_PARK_WATCHDOG_STRIKES
-(the WF_WAKE_SINK_PORT law: env is a test/sidecar override, production rides
+the owner setting `park_watch` (bool | seconds) through the caller's wfcommon
+handle, with WF_PARK_WATCHDOG as the sole test/sidecar override (the
+WF_WAKE_SINK_PORT law: env is a test/sidecar override, production rides
 the setting). Disabled returns None and every call site degrades to exactly
 yesterday's behavior.
 """
-import json
 import os
 
 DEFAULT_TIMEOUT_S = 6 * 3600
@@ -37,52 +35,23 @@ DEFAULT_STRIKES = 3
 
 def config(wfcommon=None):
     """Resolve the watchdog as (timeout_s, strikes_max), or None when disabled.
-    Precedence: env hook, then owner setting, then defaults. Junk in any layer
+    Precedence: WF_PARK_WATCHDOG off-switch, then the owner setting (bool |
+    positive seconds; anything else rides the defaults), then defaults. Junk
     falls back instead of crashing a park (honest degradation)."""
     env = os.environ.get("WF_PARK_WATCHDOG", "").strip().lower()
     if env in ("0", "false", "no", "off"):
         return None
-    timeout, strikes = DEFAULT_TIMEOUT_S, DEFAULT_STRIKES
     v = None
     if wfcommon is not None:
         try:
             v = wfcommon.owner_setting("park_watch")
         except Exception:
             v = None
-    if isinstance(v, str):
-        try:
-            v = json.loads(v)
-        except ValueError:
-            try:
-                v = float(v)
-            except ValueError:
-                v = None
     if isinstance(v, bool) and not v:
         return None
+    timeout, strikes = DEFAULT_TIMEOUT_S, DEFAULT_STRIKES
     if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
         timeout = float(v)
-    elif isinstance(v, dict):
-        t, s = v.get("timeout_s"), v.get("strikes")
-        if isinstance(t, (int, float)) and not isinstance(t, bool) and t > 0:
-            timeout = float(t)
-        if isinstance(s, (int, float)) and not isinstance(s, bool) and s > 0:
-            strikes = int(s)
-    e = os.environ.get("WF_PARK_WATCHDOG_TIMEOUT_S", "").strip()
-    if e:
-        try:
-            t = float(e)
-            if t > 0:
-                timeout = t
-        except ValueError:
-            pass
-    e = os.environ.get("WF_PARK_WATCHDOG_STRIKES", "").strip()
-    if e:
-        try:
-            s = int(e)
-            if s > 0:
-                strikes = s
-        except ValueError:
-            pass
     return timeout, strikes
 
 

@@ -102,6 +102,7 @@ class MetricsUnknownFold114(unittest.TestCase):
             # ONE shared verdict — the stub rides the REAL predicate, never a
             # re-declared word set (dashboard/plugin_api.py:124).
             run_is_terminal=WFC.run_is_terminal,        # the REAL terminal law
+            node_metrics_group=WFC.node_metrics_group,  # the REAL grouping (WP-45)
             # bd_2026-11-13-cj2 late-boundary repair: _view also hands the
             # published graph to the facts join — the forged read accepts
             # (and ignores) it, same est-lf0j pattern as above.
@@ -111,11 +112,11 @@ class MetricsUnknownFold114(unittest.TestCase):
             # the forged seam agrees, and asserts the call is not this test.
             bind_current_item_claims=lambda *a, **k: 0,
             resolve_item_chat=lambda *a, **k: 0,
-            fold_child_metrics=lambda rows: WFC.fold_child_metrics(rows),
-            profiles_by_session=lambda: {})
+            fold_child_metrics=lambda rows: WFC.fold_child_metrics(rows))
         with patch.object(door, "_resolve_read_run", lambda rid: (tmp, dict(st), None)), \
              patch.object(door._common, "run_child_metrics", lambda r: dict(cm)), \
-             patch.object(api, "_workflow_common", lambda: fake_common):
+             patch.object(api, "_workflow_common", lambda: fake_common), \
+             patch.object(api, "profiles_by_session", lambda: {}):
             return door.act_status({"run_id": RUN, "detail": "full"}), api._view(tmp, full=True)
 
     # ---- the issue fixture: unknown is unknown on every level, both surfaces ----

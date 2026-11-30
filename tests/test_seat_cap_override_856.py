@@ -3,7 +3,7 @@
 
 Failure (field report 2026-10-08, w54 spool): the cap was resolved at
 import time into a baked default and the operator knobs were half-read —
-`_max_seats` swallowed an unparseable WORKFLOW_MAX_SEATS into SEATS_DEFAULT
+the resolver swallowed an unparseable WORKFLOW_MAX_SEATS into SEATS_DEFAULT
 (`int(os.environ.get(...))` wrapped in `except ValueError: return 4`), config
 `workflows.max_seats` was never read at all, and an 8/8-lane incident shipped
 with the cap silently wrong. A typo'd cap is an operator INPUT error: it must
@@ -11,13 +11,15 @@ name itself and REFUSE, never ride a silent default (same law as
 seat_forbidden_models / config_input).
 
 Fix contract:
-  wfcommon.seat_max_seats(meta_cap): precedence run.json meta max_seats >
-    WORKFLOW_MAX_SEATS env > config workflows.max_seats (core-first
+  wfcommon.seat_max_seats: precedence WORKFLOW_MAX_SEATS env > .env (fresh)
+    > config workflows.max_seats (core-first
     load_config_readonly, stdlib lite-scan on bare hosts) > SEATS_DEFAULT.
     An operator-named cap must be an integer in [SEAT_CAP_FLOOR=4,
     SEAT_CAP_CEILING=64] or the explicit 0 off-sentinel (the documented
     est-g255 WORKFLOW_MAX_SEATS=0 guidance); anything else raises
     SeatCapError naming the knob. bool is a typo shape, not a cap.
+    There is no per-run graph cap key: the pool's recorded .cap
+    (first-writer-wins) is the single truth (SLIM-30 WP-23).
   __init__.py act_run: the DOOR resolves the cap and refuses the whole launch
     (error, typed guidance) BEFORE any run-dir write or spawn.
   wf.py run_child: a runner that launched while the knob was valid and finds
@@ -58,7 +60,7 @@ _spec.loader.exec_module(wf)
 ME = os.getpid()
 
 # ---------- C1: pure resolution — floor/ceiling/precedence/off-sentinel --------
-def env_cap(val, meta=None, home=None):
+def env_cap(val, home=None):
     """Resolve through seat_max_seats with ONLY WORKFLOW_MAX_SEATS set (config
     unreachable: empty home, both core channels blocked)."""
     env = {} if val is None else {"WORKFLOW_MAX_SEATS": str(val)}
@@ -68,7 +70,7 @@ def env_cap(val, meta=None, home=None):
         if val is None:
             os.environ.pop("WORKFLOW_MAX_SEATS", None)
         try:
-            return wfc.seat_max_seats(meta), None
+            return wfc.seat_max_seats(), None
         except wfc.SeatCapError as e:
             return None, str(e)
 
@@ -97,14 +99,6 @@ check("C1f: unparseable cap raises with 'not an integer'",
 got, err = env_cap(True, home=_tmp)
 check("C1g: bool True is a typo shape, not a cap of 1 — raises", got is None and bool(err),
       f"got={got} err={err}")
-got, err = env_cap(8, meta=2, home=_tmp)
-check("C1h: the per-run meta max_seats outranks the env knob (door's existing knob untouched)",
-      got == 2, f"got={got} err={err}")
-got, err = env_cap(8, meta=0, home=_tmp)
-check("C1i: per-run meta 0 still opts out of the semaphore entirely", got == 0, f"got={got}")
-got, err = env_cap(999, meta=2, home=_tmp)
-check("C1j: an invalid env value never reaches resolution when meta wins (meta is the escape hatch)",
-      got == 2, f"got={got} err={err}")
 
 # config workflows.max_seats (stdlib lite-scan half: core channels blocked)
 _cfg_home = _tmp / "cfghome"
@@ -290,9 +284,9 @@ shutil.rmtree(_tmp, ignore_errors=True)
 
 # ---------- C6 (deep review D1): the seat_wait error string must never        --
 # re-raise SeatCapError out of run_child. The seat_wait branch re-resolves
-# _max_seats(meta) inline to print the cap. Shape: the knob is VALID when the
-# node resolves it at the acquire instant (4658) and the operator breaks it
-# WHILE the node sits on the seat wait; the inline call at 4694 then raises
+# the cap inline to print it. Shape: the knob is VALID when the
+# node resolves it at the acquire instant and the operator breaks it
+# WHILE the node sits on the seat wait; the inline re-resolve then raises
 # SeatCapError out of run_child and the caller's harvest swallows it as
 # `crashed` — the typed seat_cap law (C4) leaks as an untyped death.
 # Contract: the seat_wait branch must fail the node TYPED seat_cap (same
@@ -351,116 +345,6 @@ check("C6c: zero spawns and no ticket/queue marker left behind by the broken-kno
       f"left: {[p.name for p in seats_w.rglob('*.json') if p not in holder_w] if seats_w.exists() else '-'}")
 shutil.rmtree(HOME_W, ignore_errors=True)
 
-# ---------- C7 (deep review D2): the advertised per-run opt-out is the truth. --
-# Three error strings advertise "the per-run opt-out is graph/run.json max_seats
-# : 0" (door submit refusal, runner seat_cap, runner seat_wait). An advertised
-# contract must be TRUE: the graph key is accepted by the structural validator
-# (integer in [4,64] or 0), act_run bakes it into run.json, and the runner's
-# _max_seats honours it (C1 already proves meta wins and 0 disables). A plain
-# run NEVER grows the key (solo golden key-set law).
-with tempfile.TemporaryDirectory(prefix="cap856-d2-") as td:
-    home = Path(td)
-    (home / "config.yaml").write_text("model:\n  default: safe\n")
-    base_env = {"HERMES_HOME": td, "WF_RUNS_ROOT": str(home / "workflows")}
-
-    def _door_run(g, extra_env=None):
-        env = dict(base_env)
-        env.pop("WORKFLOW_MAX_SEATS", None)
-        if extra_env:
-            env.update(extra_env)
-        with patch.dict(os.environ, env, clear=False), \
-             patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": None}), \
-             patch.object(door, "_spawn_runner"):
-            os.environ.pop("WORKFLOW_MAX_SEATS", None)
-            return door.act_run({"graph": g, "hermes_bin": FAKE})
-
-    def _run_json(res):
-        # the run.json of THIS launch only — matched by its run_id, never rglob
-        rid = res.get("run_id") if isinstance(res, dict) else None
-        if not rid:
-            return None
-        for p in (home / "workflows").rglob("run.json"):
-            if rid in str(p.parent):
-                return json.loads(p.read_text())
-        return None
-
-    off = _door_run(dict(mini_graph(), max_seats=0))
-    rj = _run_json(off)
-    check("C7a: the door ACCEPTS the advertised graph max_seats: 0 (not 'unknown graph key') "
-          "and run.json records it — the advertised opt-out is a real contract",
-          bool(off.get("run_id")) and isinstance(rj, dict) and rj.get("max_seats") == 0,
-          json.dumps(off)[:200] + f" run.json={str(rj)[:200]}")
-    cap8 = _door_run(dict(mini_graph(), max_seats=8))
-    rj8 = _run_json(cap8)
-    check("C7b: a valid graph cap (8) launches and lands in run.json for the runner",
-          bool(cap8.get("run_id")) and isinstance(rj8, dict) and rj8.get("max_seats") == 8,
-          json.dumps(cap8)[:200] + f" run.json={str(rj8)[:200]}")
-    bad_ms = _door_run(dict(mini_graph(), max_seats="banana"))
-    check("C7c: an invalid graph max_seats refuses at submit naming the key and the "
-          "shape (value error, not 'unknown graph key'), before any write",
-          isinstance(bad_ms, dict) and "max_seats" in str(bad_ms.get("error", ""))
-          and "unknown graph key" not in str(bad_ms.get("error", ""))
-          and "integer" in str(bad_ms.get("error", "")),
-          json.dumps(bad_ms)[:300])
-    bad_lo = _door_run(dict(mini_graph(), max_seats=3))
-    check("C7d: graph max_seats below the floor (3) refuses with the range",
-          isinstance(bad_lo, dict) and "max_seats" in str(bad_lo.get("error", ""))
-          and str(wfc.SEAT_CAP_FLOOR) in str(bad_lo.get("error", "")),
-          json.dumps(bad_lo)[:300])
-    bad_bool = _door_run(dict(mini_graph(), max_seats=True))
-    check("C7e: bool graph max_seats is the typo shape, refused (same law as env/config)",
-          isinstance(bad_bool, dict) and "max_seats" in str(bad_bool.get("error", "")),
-          json.dumps(bad_bool)[:300])
-    plain = _door_run(mini_graph())
-    rjp = _run_json(plain)
-    check("C7f: a plain run (no max_seats declared) never grows the key — the solo "
-          "golden key-set law is untouched",
-          bool(plain.get("run_id")) and "max_seats" not in (rjp or {}),
-          json.dumps(plain)[:150] + f" keys={sorted((rjp or {}).keys())}")
-
-# ---------- C8 (deep review D2, amend half): run.json's max_seats is the        --
-# CURRENT graph's truth. An amend that declares the key bakes it; an amend whose
-# replacement graph DROPS the key must drop it too — a stale opt-out surviving a
-# graph swap would leave the runner honouring a cap its own graph no longer
-# declares (the same set-or-remove law the include notes follow).
-with tempfile.TemporaryDirectory(prefix="cap856-d2-amend-") as td:
-    home = Path(td)
-    (home / "config.yaml").write_text("model:\n  default: safe\n")
-
-    def _amend_env(fn, *a, **k):
-        with patch.dict(os.environ, {"HERMES_HOME": td,
-                                     "WF_RUNS_ROOT": str(home / "workflows")}, clear=False), \
-             patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": None}), \
-             patch.object(door, "_spawn_runner"), \
-             patch.object(door, "_ping_route_once",
-                          lambda p, m: {"liveness": "unknown"}), \
-             patch.object(door, "_resume_after_action", lambda *x, **y: "no-runner"):
-            os.environ.pop("WORKFLOW_MAX_SEATS", None)
-            return fn(*a, **k)
-
-    made = _amend_env(door.act_run, {"graph": mini_graph(), "hermes_bin": FAKE})
-    rid = made.get("run_id")
-    rdir = home / "workflows" / rid if rid else None
-    rjam = json.loads((rdir / "run.json").read_text()) if rdir else {}
-    check("C8 setup: plain run armed, run.json carries no max_seats",
-          bool(rid) and "max_seats" not in rjam, json.dumps(made)[:200])
-    am1 = _amend_env(door.act_amend, {"run_id": rid, "graph": dict(mini_graph(), max_seats=0)})
-    rjam1 = json.loads((rdir / "run.json").read_text()) if rdir else {}
-    check("C8a: an amend declaring graph max_seats bakes it into run.json "
-          "(the advertised per-run contract survives a graph swap)",
-          not (isinstance(am1, dict) and am1.get("error")) and rjam1.get("max_seats") == 0,
-          json.dumps(am1, default=str)[:200] + f" run.json={str(rjam1)[:200]}")
-    am2 = _amend_env(door.act_amend, {"run_id": rid, "graph": mini_graph()})
-    rjam2 = json.loads((rdir / "run.json").read_text()) if rdir else {}
-    check("C8b: an amend whose graph DROPS max_seats removes it from run.json — "
-          "no stale opt-out may outlive the graph that declared it",
-          not (isinstance(am2, dict) and am2.get("error")) and "max_seats" not in rjam2,
-          json.dumps(am2, default=str)[:200] + f" run.json={str(rjam2)[:200]}")
-    am3 = _amend_env(door.act_amend, {"run_id": rid, "graph": dict(mini_graph(), max_seats=True)})
-    check("C8c: amend measures the key with the SAME law as run (bool refused, "
-          "before graph.json is swapped)",
-          isinstance(am3, dict) and "max_seats" in str(am3.get("error", "")),
-          json.dumps(am3, default=str)[:300])
 
 print(("" if ok else "FAILURES PRESENT ") + "DONE")
 sys.exit(0 if ok else 1)

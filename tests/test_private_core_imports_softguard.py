@@ -20,8 +20,6 @@ row (both modes):
 |   caller _ping_reachable       |   "                        | False                               |
 | door _ping_retry_after         | agent.retry_utils          | None                                |
 | door _session_env              | gateway.session_context    | os.environ value ("" when unset)    |
-| runner _resolve_child_reasoning| agent.reasoning_effort     | clamped on the wfcommon table       |
-| runner _filter_child_toolsets  | toolsets + hermes_cli.plugins | names pass through verbatim      |
 | wfcommon _yaml_load            | hermes_yaml                | ruamel, else PyYAML (chain verbatim)|
 | string site _PING_SUBPROCESS   | agent.auxiliary_client     | guarded INSIDE the string: prints   |
 |   (not visible to the lint)    |                            | {"unavailable": true}, exit 0       |
@@ -89,8 +87,6 @@ MODS = {
     "ping_reachable":       ("agent.auxiliary_client",),
     "retry_after":          ("agent.retry_utils",),
     "session_env":          ("gateway.session_context",),
-    "resolve_reasoning":    ("agent.reasoning_effort",),
-    "filter_toolsets":      ("toolsets", "hermes_cli.plugins"),
     "yaml_load":            ("hermes_yaml",),
     "ping_string":          ("agent.auxiliary_client",),
     "import_all":           PRIVATE8,
@@ -147,19 +143,6 @@ def leg(door):
         os.environ["WF_SOFTGUARD_SE"] = "softguard-42"
         assert door._session_env("WF_SOFTGUARD_SE") == "softguard-42"
         assert door._session_env("WF_SOFTGUARD_UNSET_ZZ") == ""
-    elif SITE == "resolve_reasoning":
-        import wf as runner
-        import wfcommon
-        node = {"id": "n", "provider": "openai-codex", "model": "model-x", "reasoning": "high"}
-        got = runner._resolve_child_reasoning(None, {}, node)
-        sup = list(wfcommon.reasoning_levels())
-        hit = runner._nearest_supported("high", sup)
-        exp = hit if (hit is not None and hit != "high") else "high"
-        assert isinstance(got, str) and got == exp, (got, exp)
-    elif SITE == "filter_toolsets":
-        import wf as runner
-        names = ["read_file", "terminal"]
-        assert runner._filter_child_toolsets(None, {}, {"id": "n", "toolsets": names}) == names
     elif SITE == "yaml_load":
         import wfcommon
         text = "a: 1\nb: two\n"
@@ -198,7 +181,7 @@ def leg(door):
     elif SITE == "import_all":
         import wf as runner
         import wfcommon
-        assert callable(runner._resolve_child_reasoning) and callable(wfcommon._yaml_load)
+        assert callable(runner.run_child) and callable(wfcommon._yaml_load)
     else:
         raise AssertionError("unknown site " + SITE)
 
@@ -222,7 +205,7 @@ except ImportError as e:
 MODES = ("absent", "renamed")
 SITES = ("route_efforts", "route_efforts_codex", "nearest_effort", "alias_pair",
          "call_llm_raises", "ping_route_once", "ping_reachable", "retry_after",
-         "session_env", "resolve_reasoning", "filter_toolsets", "yaml_load",
+         "session_env", "yaml_load",
          "ping_string", "import_all")
 
 # ---------------------------------------------------------------------------
@@ -238,9 +221,6 @@ SRC_ROWS = (
     ("__init__.py", "_import_call_llm", "from agent.auxiliary_client import call_llm"),
     ("__init__.py", "_ping_retry_after", "from agent.retry_utils import parse_retry_after_seconds"),
     ("__init__.py", "_session_env", "from gateway.session_context import get_session_env"),
-    ("wf.py", "_resolve_child_reasoning", "from agent.reasoning_effort import route_supported_efforts"),
-    ("wf.py", "_filter_child_toolsets", "from toolsets import validate_toolset"),
-    ("wf.py", "_filter_child_toolsets", "from hermes_cli.plugins import get_plugin_toolset_keys_nowait"),
     ("wfcommon.py", "_yaml_load", "from hermes_yaml import safe_load"),
 )
 

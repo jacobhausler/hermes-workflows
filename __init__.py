@@ -26,19 +26,6 @@ amend_preview = _common.amend_preview
 quote_json_parse_error = _common.quote_json_parse_error
 kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE_TYPES) via this
 
-# #157: card enforcement + ledger — bind our OWN modules (never a sys.path sibling).
-_ce_spec = importlib.util.spec_from_file_location("_hermes_workflows_card_enforcement",
-                                                  Path(__file__).resolve().parent / "card_enforcement.py")
-assert _ce_spec is not None and _ce_spec.loader is not None
-_card_enforcement = importlib.util.module_from_spec(_ce_spec)
-_ce_spec.loader.exec_module(_card_enforcement)
-
-# PR-3: admission-gate index + dispatch witness — bound by path like its siblings.
-_gi_spec = importlib.util.spec_from_file_location("_hermes_workflows_gate_index",
-                                                  Path(__file__).resolve().parent / "gate_index.py")
-assert _gi_spec is not None and _gi_spec.loader is not None
-_gate_index = importlib.util.module_from_spec(_gi_spec)
-_gi_spec.loader.exec_module(_gate_index)
 
 # bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
 # siblings, and handed this door's own wfcommon so one YAML policy serves both.
@@ -88,7 +75,7 @@ def _inline_graph_size_error(graph):
     if len(payload.encode("utf-8")) > GRAPH_MAX_BYTES:
         return {"error": f"graph exceeds {GRAPH_MAX_BYTES} bytes"}
     return None
-KNOB_META_KEYS = ("concurrency", "item_concurrency", "retry", "knobs_provenance", "_requested")
+KNOB_META_KEYS = ("concurrency", "item_concurrency", "retry")
 
 def _knob_errors(graph):
     """#100: reject malformed knob values with the repo's {node, field, msg}
@@ -131,38 +118,30 @@ def _knob_errors(graph):
     return errs
 
 def _knob_bake(graph):
-    """#24: (effective values, author-vs-default provenance, requested, cap-error)
-    from a graph that _knob_errors accepted. Door-written. A graph carrying NO
-    knob bakes NOTHING (returns empty dicts): the run.json key set stays frozen
-    for pre-existing readers, and the runner keeps its own DEFAULT_* fallbacks.
+    """#24: (effective values, cap-error) from a graph that _knob_errors
+    accepted. Door-written. A graph carrying NO knob bakes NOTHING (returns
+    empty dicts): the run.json key set stays frozen for pre-existing readers,
+    and the runner keeps its own DEFAULT_* fallbacks.
     LAUNCH-ONLY (#580 B1): this bake runs at submit alone — an amend never
     re-bakes (grammar.md line 7; the response carries knobs_frozen instead),
     so the launch bake is the whole truth for a run's life.
-    A malformed owner cap is NOT baked over: it rides back as the 4th element
+    A malformed owner cap is NOT baked over: it rides back as the 2nd element
     (the #42 fail-closed error) so every door refuses, never DEFAULTs silently."""
     has_cap = any(_common.owner_setting(s) is not None
                   for s in ("max_concurrency", "max_item_concurrency"))
     if not has_cap and not any(k in graph for k in ("concurrency", "item_concurrency", "retry")):
-        return {}, {}, {}, None
-    effective, provenance = {}, {}
+        return {}, None
+    effective = {}
     # #100 item 4: widths ride _concurrency_bake, the ONE clamp truth (owner cap,
     # else the author value clamped to the default). The later _knob_bake merge in
     # act_run would otherwise overwrite the clamp-channel merge with raw author widths.
     baked, _cap_err = _concurrency_bake(graph)
     for key, dflt in (("concurrency", _common.DEFAULT_CONCURRENCY),
                       ("item_concurrency", _common.DEFAULT_ITEM_CONCURRENCY)):
-        author = isinstance(graph.get(key), int) and not isinstance(graph.get(key), bool)
         effective[key] = (baked or {}).get(key, dflt)
-        provenance[key] = "author" if author else "default"
-    author_retry = isinstance(graph.get("retry"), dict)
-    if author_retry:
+    if isinstance(graph.get("retry"), dict):
         effective["retry"] = dict(graph["retry"])
-    provenance["retry"] = "author" if author_retry else "default"
-    requested = {k: graph[k] for k in ("concurrency", "item_concurrency")
-                 if provenance[k] == "author"}
-    if author_retry:
-        requested["retry"] = effective["retry"]
-    return effective, provenance, requested, _cap_err
+    return effective, _cap_err
 
 # (est-7m6wv horde) the door's once-duplicate GRAPH_KEYS table is GONE: the live
 # unknown-graph-key law is wfcommon.STRUCTURAL_GRAPH_KEYS, enforced once in
@@ -208,7 +187,9 @@ def _model_policy_error(graph):
 
 
 def _input_graph(args, *, run_id=False, library=False):
-    """Choose one explicitly supplied source; never discover files on the caller's behalf."""
+    """Choose one explicitly supplied source; never discover files on the caller's
+    behalf. `library` arms the ONE from= door: a shelf entry (bare graph or
+    {meta, graph} envelope) is unwrapped here, so no caller hand-rolls the load."""
     supplied = [key for key in ("graph", "graph_path") if args.get(key) is not None]
     supplied += [key for key, enabled in (("run_id", run_id), ("from", library))
                  if enabled and args.get(key)]
@@ -245,6 +226,28 @@ def _input_graph(args, *, run_id=False, library=False):
         bad = _inline_graph_size_error(graph)
         if bad:
             return None, bad
+        return graph, None
+    if library and args.get("from"):
+        # #50: a library file is the 1.1 BARE graph (verbatim, R10) or the
+        # {meta, graph} ENVELOPE (the normalizer unwraps). Missing, unreadable,
+        # shapeless or UNKNOWN-shape (F-2 #62) files all land in the
+        # library_not_found nudge — the walk never raises, a typo never reads
+        # as a silently broken entry.
+        try:
+            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy roots stay replayable
+        except ValueError as e:
+            return None, {"error": str(e)}
+        entry = _common.library_entry(raw)
+        graph = entry.get("graph")
+        if graph is None:
+            return None, _from_unknown_error(args["from"])
+        # l8i (instance-label-first law): an envelope's meta.description is
+        # instance datum — inject it when the graph root has no non-empty one.
+        _gd = graph.get("description")
+        if not (isinstance(_gd, str) and _gd.strip()):
+            _ed = entry.get("description")
+            if isinstance(_ed, str) and _ed.strip():
+                graph["description"] = _ed.strip()
         return graph, None
     return None, None
 
@@ -337,24 +340,25 @@ def _validation_error(graph, run_dir=None):
     # on the reload boundary (plugin file newer/older than this process) the
     # banner says so — the audit's three round-trips were spent rediscovering
     # exactly this split. Machine field `door_version` rides beside the text.
-    _banner_ver = f" [door {_common.code_version()}]"
+    _banner_ver = f" [door {_common.CODE_VERSION}]"
     _reload_note = _common.door_reload_note()
     if _reload_note:
         _banner_ver += f" ({_reload_note})"
     return {"error": f"graph invalid: {head}{_banner_ver}",
             "error_class": "graph_invalid",
-            "door_version": _common.code_version(),
+            "door_version": _common.CODE_VERSION,
             "errors": errs}
 
 HERE = Path(__file__).resolve().parent
 
 def _owner_setting_read(key):
     """THE owner-settings read (#41/#42 share it with hermes_bin): plugin-scoped
-    ``_CTX.get_config`` -> ``plugins.entries.hermes-workflows.settings.<key>`` (legacy
-    ``config`` fallback inside core). None without a ctx or on any core rejection.
+    ``_CTX.get_config`` -> ``plugins.entries.hermes-workflows.settings.<key>``. None
+    without a ctx or on any core rejection.
     Installed into wfcommon so runs_root()/launcher_profile() read the SAME source at
     CALL time — no restart; a process without a door ctx (runner, dashboard, tests)
-    falls back there to the resolved home's config.yaml, read raw."""
+    falls back there to the resolved home's config.yaml, read raw (the pre-rename
+    ``config`` subtree is not read — cut at SLIM-30 WP-30, zero population)."""
     if not _CTX:
         return _common.NO_READER
     try:
@@ -427,6 +431,7 @@ def _hermes_bin():
     Apple-Silicon install location, and INSTALL.md Requirements states the
     serving-process PATH/HOME precondition. This seam stays: door call sites
     and tests patch _hermes_bin.
+
     """
     return _common.hermes_bin()
 
@@ -847,22 +852,17 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {
-            "type": "string",
-            "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate"],
-            "description": "run=launch a graph; start=one plain-language goal string OR a five-line yaml spec (name, goal|nodes) in, the smallest synthesized graph dispatched out: smart defaults (provider = the seat's own route, timeout+budgets from the shape census, lane-key <team>/start-<slug> so a double-start dedupes while unfinished), validated through the existing run door; returns run_id + watch (the one status command); misuse refusals carry the accepting example. v1 synthesizes single-node and fixed-fanout-from-a-json-path shapes only — plural prose is not inferred, name items_from per node. wait=OPTIONAL blocking observation (not the default loop: lifecycle transitions wake the owner session on their own — end your turn after run); read state, RESPAWNING an idle runner if work is pending (blocks to the next boundary when one is live; when the lock is PROVEN wedged — Errno 11 with the kernel ledger showing zero holders and the admission lease dead — wait heals it first, the #44 escape hatch); status=read-model of a run (optional seats:true attaches the engine-wide seat-pool occupancy block — cap, live, holders, FIFO queue as a query, read-only); release=answer a held human gate; release_lock=operator hatch for a wedged runner.lock (#44): renames the stranded inode aside under the admission heal-barrier and hands the lane a fresh lock path — REFUSES unless zero live holders are proven (never heals on EACCES or a live holder); steer=queue steering text for a node; inbox=(child-side, cooperative) pull late steering lines baked for THIS spawn — call once at a natural seam; amend=replace the graph (invalidates changed nodes + all downstream by fingerprint), or pass patch to edit a few node fields without resubmitting the whole graph; submitted node text carrying {run.KEY} re-binds from the run's persisted launch binding (run_context_binding) or the amend refuses before any write (est-qohvi); diff=confirm surface: runs the amend door with dry_run FORCED (accepts patch or graph), returns the preview + graph_diff and touches nothing; stop=request stop; kill=node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed, the node finishes failed error_class=killed, siblings and the run keep going; redrive=engine retry-failed-run (#692 slice 1; mode OPTIONAL — omitted = same-fingerprint-resume, the safe refusing side; the token-spending new-fingerprint-rerun stays explicit): drop the failed lanes' committed records + the runner verdict, relaunch detached, resume from the preserved completed receipts; mode=same-fingerprint-resume refuses (writes nothing) when a completed receipt's effective fingerprint has drifted — mode=new-fingerprint-rerun re-drives drifted lanes under the efp override rule; the response enumerates re_drive + preserved receipts and consumes any scheduled watchdog redrive.request; list=all runs; save=shelve a graph in the library under a name (from run_id or inline graph); library=list shelved graphs richly (name, description, tags, provenance, path-relative id); optional check:true echoes a digest re-check block — the shelf-vs-author drift verb (est-dv8q4). validate=dry-run the door's validation pipeline (defaults fill + defect collection + model/route policy) with no ping and no writes; returns {ok, errors:[{node,field,msg,example}], resolved_routes} — every rejection row carries `example`, the minimal accepting fragment for the rule that fired (null when the rule has no banked example). run from=<name> replays a shelved graph. submit=quarantine a hand-rolled graph for study (requires why_not_library >=80 chars; never joins the library — the quartermaster's human-gated loop decides); inbox kind=submissions lists them newest-first. doctor_version=read-only version truth for THIS install: {live_version, newest_packaged, source_commit, source_repo, drift} comparing plugin.yaml against the install.json provenance that pack.py stamps at build time (one sidecar schema; a sidecar predating source_repo loads and reads null) \u2014 one read, no network.",
-        },
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held human gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install. Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/list/start)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase, [-_.]); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
         "from": {"type": "string", "description": "run: library graph name to replay (instead of graph or graph_path)."},
         "retry_backoff": {"type": "array", "items": {"type": "number"}, "description": "run only: two non-negative seconds [first, second] replacing the transient ladder's retry schedule (default: exponential, 2 s base, 30 s ceiling; est-9ceqc persists the backoff deadline + attempt count per node so a restart honors the window). The runner reads them from run.json meta; the node-level `retry` key caps attempts."},
         "retry_budget": {"type": "integer", "description": "run only: non-negative cap on total retry draws across ALL ladders for the run (default 6). A storm beyond the budget fails typed retry_skipped, never silently retries on."},
-        "run_context": {"type": ["string", "object"], "description": "run only: non-empty string seed appended to every first-wave agent (including agents behind gate-only paths), OR non-empty map of identifier keys to non-empty strings replacing only explicit {run.KEY} in node goals/contexts, agent repo lanes, fan-out goals/item goals and gate questions. Library-sourced launches also render profile, echo string output, gate options, wait.until_argv and fan-out precheck_argv; every surviving ref refuses before any write. Inline argv retains its existing unbound-placeholder refusal. Missing keys/malformed bindings reject before any run write — as does a seed against a graph with {run.KEY} refs, or a JSON-encoded map passed as a string. Values are persisted in prompts; do not supply secrets. A seed cannot replace baked literals. A graph may declare its binding contract as the graph-level run_context key {required:[KEY...], defaults:{KEY:val}} — a missing required key rejects before any run write with error_type missing_run_context_keys. The door persists an effective MAP to run.json run_context_binding; an amend whose submitted node text still carries {run.KEY} re-binds from it, and refuses fail-closed (error_type amend_run_context_unbound / amend_run_context_rebind) when the run has no persisted binding to re-bind from (est-qohvi)."},
+        "run_context": {"type": ["string", "object"], "description": "run only: non-empty string seed appended to every first-wave agent (including agents behind gate-only paths), OR non-empty map of identifier keys to non-empty strings replacing only explicit {run.KEY} in node goals/contexts, agent repo lanes, fan-out goals/item goals and gate questions. Library-sourced launches also render profile, echo string output, gate options, wait.until_argv; every surviving ref refuses before any write. Inline argv retains its existing unbound-placeholder refusal. Missing keys/malformed bindings reject before any run write — as does a seed against a graph with {run.KEY} refs, or a JSON-encoded map passed as a string. Values are persisted in prompts; do not supply secrets. A seed cannot replace baked literals. A graph may declare its binding contract as the graph-level run_context key {required:[KEY...], defaults:{KEY:val}} — a missing required key rejects before any run write with error_type missing_run_context_keys. The door persists an effective MAP to run.json run_context_binding; an amend whose submitted node text still carries {run.KEY} re-binds from it, and refuses fail-closed (error_type amend_run_context_unbound / amend_run_context_rebind) when the run has no persisted binding to re-bind from (est-qohvi)."},
         "description": {"type": "string", "description": "save: one-line purpose shown by library/list."},
         "params": {"type": "object", "additionalProperties": {"type": "object"}, "description": "save: optional meta.params descriptions/default suggestions for run_context keys. Required keys derive from graph refs, never this metadata. Omission retains prior params; {} deliberately clears them. Missing/dead declarations warn, never prevent saving."},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "save (optional): 1-10 discovery tags — legacy flat tokens (lowercase alnum [-_.] <=32) or faceted `facet:value` (facets: use_case, repo, domain, risk, note; values [a-z0-9._-] <=48; e.g. use_case:code-review). For explicit curation, library exposes tag_vocab for optional reuse. Resaving without tags keeps the entry's existing tags; stored in the meta envelope. library (optional): filter to entries carrying ALL listed tags (same 1-10 law as save — an empty array errors on BOTH verbs; omit tags for no filter); an empty result's tag_match_counts says which term starved."},
-        "check": {"type": "boolean", "description": "library (optional): audit the shelf while listing — every row echoes digest_match (stored provenance.source_digest vs a recompute over the shelved bytes; a hand-edited entry reads false), and author_source: match|drift when provenance.source names a readable JSON graph file whose nodes digest differently; top-level unstamped names every row with no stored stamp (pre-#126 or hand-stripped). Without check the library response bytes are unchanged (golden-bytes law)."},
         "why_not_library": {"type": "string", "description": "submit (REQUIRED, >=80 chars): why no library graph covered this task — name the entries you checked and the shape you needed. Only explicit study submissions require this field; ordinary run does not."},
         "check": {"type": "boolean", "description": "library (optional, default false): true = echo a `check` block — the shelf-vs-author drift verb (est-dv8q4). For every echoed row recompute wfcommon.source_digest over the entry's own canonical nodes and compare against the stored provenance.source_digest; when provenance.source resolves to a readable local graph file, recompute from that file's nodes too. Echo: {checked, ok, drifted:[{id, stored, recomputed, source_digest_match}], unstamped, unresolvable_source}; source_digest_match is null when no source-side measurement was possible (no source, or an unresolvable one). Read-only — never mutates the shelf; the response is byte-identical when the flag is absent. A drifted row is a shelf that no longer matches the bytes its author source carries."},
         "lane": {"type": "string", "description": "submit (optional, <=128 chars): lane label carried beside the submission for the quartermaster's triage; no scheduling effect."},
@@ -875,45 +875,11 @@ WORKFLOW_PARAMS = {
         "graph": {
             "type": "object",
             "description": (
-            "For run/amend: {name, nodes:[...], defaults:{schema, timeout, max_turns, reasoning, provider, model, context, require_route, fallback_models}} where `defaults` fills agent node keys the author left unset (explicit node keys always win; defaults.context is the shared preamble prepended once to each agent's own context) and where node = {id, type:'agent'|'gate'|'echo'|'join', after:[node ids], goal, context, "
-            "schema (json-schema for child output), model, provider (optional explicit Hermes provider paired with model; passed as --provider; when unset it is INHERITED from a provider-qualified model alias/tier), toolsets, max_turns, timeout (s wall-clock kill), shape (recon|build|review|publish \u2014 fills max_turns/timeout from the measured p95 census presets when the author left them unset; "
-            "a node with NO shape is DEFAULT_SHAPE=build, so the effective door default is the build preset (65 turns / 1500 s) baked into the committed graph.json \u2014 the runner-side 900 s floor only reaches hand-edited graphs that skipped the door bake; "
-            "explicit keys win), repo (optional path \u2014 absolute, or run-dir-relative \u2014 of the git lane this node owns: a done/partial whose lane still has uncommitted TRACKED changes commits as failed error_class incomplete_work instead of a false hand-off (the dad50be0 shape: fix green but uncommitted, downstream verifies the mutant); commit in the lane, then amend/re-run re-drives), run_budget (s, "
-            "child's own budget), max_api_calls / max_input_tokens (non-negative int ceilings, validated like run_budget: the runner samples the node's telemetry sidecar at its existing poll seam; when observed EXCEEDS declared it kills the child tree and commits terminal error_class ceiling_exceeded naming the ceiling and the observed value, never retried), "
-            "a node that declared ceilings reports its declared shape as accounting.task_total_ceiling (undeclared reads not_enforced, verbatim), reasoning (a hermes reasoning effort: none|minimal|low|medium|high|xhigh|max|ultra \u2014 passed to the child as --reasoning; levels are validated PER ROUTE at the door against the resolved (provider, model) route's supported set, with the supported list and nearest level in the error \u2014 no silent downgrade), "
-            "resume_hint (bool, optional; prompt-side only: on a RE-RUN spawn (transient retry, rate-limit park, bounded re-drive) the runner prepends a dead-attempt artifact inventory (work-dir files, this node's prior spawn logs, runner.log; size/mtime/last lines). absent = auto: fires only when the durable work dir already holds a prior attempt's files; true = always; false = never, prompts stay pre-#130; never part of the fingerprint), require_route (bool, "
-            "default TRUE on nodes that pin an explicit model: the door's submit ping affirmatively proving the pinned route dead \u2014 or answered from the fallback ladder \u2014 refuses the launch instead of silently billing another model; set false to opt into the ladder explicitly; the ping proving a route alive additionally binds the runner's served-model hold; "
-            "when the owner declares an estate `confidence_substrate` (plugin settings / workflows config), a proved-dead pin resolves to the first ping-alive declared rung instead of refusing \u2014 "
-            "engine-stamped substitution with a machine-injected result-schema disclosure (#116); no config = the refusal, verbatim; the sibling `route_verified` proof annotation is DOOR-BAKED only \u2014 never author-writable, "
-            "an author value is dropped at resolve and re-proved by this submit's ping), inputs:['<ancestor>' | '<ancestor>.<dotted.path>', ...] (inject a committed upstream output into the prompt as a labelled json block under '## Inputs'; unresolvable ref fails the node at spawn; "
-            "DIRECT parents from `after` are auto-injected capped at 8KB with a truncation marker \u2014 use inputs only to pick a dotted path or a non-parent ancestor; a parent listed in both appears once), fanout:{items | items_from:'<node_id>.<dotted.path>', goal (OPTIONAL template; an item's own `goal` key overrides it \u2014 when items carry their own goals the shared node goal prefixes each item prompt, "
-            "so no placeholder template is ever needed), schema, quorum (OPTIONAL positive int; ONLY when set: once quorum items have committed, the still-running stragglers are cancelled with error_class 'cancelled' and excluded from the failure math; when unset there is NO default \u2014 the fan-out waits for every item)"
-            ", quorum_mode (OPTIONAL; only 'all': explicitly wait for every item to settle, without changing the commit threshold; cannot be combined with numeric quorum or quorum_drain_s)"
-            ", quorum_drain_s (OPTIONAL number >= 0; ONLY meaningful WITH an explicit quorum: the quorum cancel is deferred by this many seconds — ONE drain window armed at the quorum moment lets stragglers still running then land their answer (anything that lands inside the window commits like any other item); the stragglers still running at its deadline are cancelled exactly as before. Default 0 = the documented today-behavior: cancellation is immediate at the quorum moment)"
-            ", ledger (OPTIONAL item-indexed INPUT LEDGER: one row per item, "
-            "positionally aligned; a row is a '<node_id>.<dotted.path>' input-ref string or {source:'<node_id>.<dotted.path>', artifact?:{file:rel/path under the run dir, sha256?:64-hex}} naming the on-disk artifact the item consumes. Admission refuses the graph fail-closed unless rows map 1:1 to items: a missing/extra row, two items sharing one source, a source head outside the node's after ancestry, "
-            "or (when run-dir bytes are measurable \u2014 amend/validate) an absent artifact file or sha256 mismatch are each refused with an error naming the item and the missing/extra source \u2014 an item can never silently consume another item's artifacts (#85))}, "
-            "on_fail ('skip' | '<fallback-agent-node-id>' \u2014 on this node's failure commit it `skipped` (join-tolerant, run continues; a join with one live dep still runs), and with a fallback id ALSO let that agent node run; validated at run time: fallback must exist, be an agent, not be an ancestor; cancelled deaths are never caught), "
-            "when (the same bounded expr as a gate: out.<ancestor>.<dotted.path> with == != > >= < <=, and/or/not, parens; heads must name an ancestor in this node's after closure; malformed or non-ancestor-headed is rejected before any write/spawn), "
-            "on_skip:'pass'|'prune' (requires when; default prune: a false predicate commits skipped with zero spawns; pass: commits done with {agent:'skipped'} and descendants proceed; predicate errors spawn anyway and log agent.when_error)"
-            "} \u2014 agent node. A provider requires a non-empty model; "
-            "model aliases are preserved; a literal 'provider/model' id keeps its route identity but is split into provider + model when the seat routes that provider (tiers resolve explicitly, and a matching provider/model prefix is removed for the CLI). Run/amend responses include requested/resolved provider/model routes. Gate node: {id, type:'gate', after, question, options, context, when (bounded expr: out.<node>.<dotted.path> with == != > >= < <=, and/or/not, parens; "
-            "malformed when is rejected at run/amend validation and holds the gate at fire \u2014 never a silent skip), wait:{wait_s, until_argv:[fixed argv, no shell; executable and interpreter script paths must reside under stable install roots at submit and probe time], every_s (default 60), timeout_s (default 3600)} (machine-answered gate: parks the run at zero tokens \u2014 wait_s alone = timer; until_argv re-runs until exit 0; timeout \u2192 gate fails; its last stdout/stderr tail is the gate's output, "
-            "usable via inputs). A human release pre-empts a park), on_skip:'pass'|'prune' (with when: prune (the default, omitted = prune) commits the gate `skipped` and every node whose deps are ALL skipped is skipped too \u2014 terminal, not a failure; a join with one live dep runs; pass = the question is skipped but the arm still runs)}. Echo node: {id, type:'echo', after, "
-            "output} — commits its `output` verbatim as the node result with zero tokens and no child spawn; downstream nodes consume it via after/inputs like any done node. Composite graphs: a top-level `include:[{as, use, seeds?, exports?}]` names library graphs "
-            "to expand into this graph at materialize time (never a node type): `as` is the alias (alnum start, [A-Za-z0-9_], no hyphen or dot, <= 24 chars, unique), `use` the library name, `seeds` a closed map {KEY: non-empty string} that renders {run.KEY} inside the "
-            "included subtree ONLY, `exports` an optional {inner_id: public_name} map. Included nodes land namespaced as `alias__<id>`; parent refs must name an exported public name or a literal alias__id (a bare inner id is refused); a present-but-malformed "
-            "include (null, object, empty list) is refused; an included graph's model_policy.forbidden_models unions into the parent (noted in include_notes); the committed graph.json is "
-            "the EXPANDED, include-STRIPPED truth (amend edits the expanded form; save shelves the author form with the include key — save(run_id) of a composite run refuses, save the author graph inline). Every guard refusal — unknown library entry, include cycle, alias/id collision, unbound seed, oversized merge — returns the same "
-            "errors:[{node:'include:<alias>', field, msg, example}] envelope before any write or spawn; non-fatal resolver warnings (e.g. a shared fixed scratch path) echo as include_notes on run/status and run.json records provenance `includes:[{alias, name, source_digest}]`. "
-            "Full grammar and worked examples: references/grammar.md in the `workflow` skill — read it before authoring your first graph. "
-            "Join node: {id, type:'join', after:[ids], keys:{label:'<node_id>.<dotted.path>', ...}, wait:'terminal'|'any'} "
-            "— commits a deterministic json object {label: resolved parent output} at the wave boundary with zero tokens "
-            "and no child spawn (keys committed sorted by label); wait:'terminal' (default) waits for every `after` parent "
-            "to settle and fails the join if any failed; wait:'any' fires once one parent is done/partial and drops the "
-            "keys of failed/skipped legs (fan-out-quorum flavour); a key whose committed parent lacks the dotted path "
-            "fails the node as an author typo. "
-            "Any key outside these closed sets is rejected at run/amend with errors:[{node, field, msg, example}] for EVERY defect — `example` is the rule's minimal accepting fragment (null when not yet banked), so a refusal is fixable without reading the grammar source."
+            "run/amend: the whole graph — {name, nodes:[...], defaults:{…}} (defaults fills agent node keys the author left unset; explicit node keys always win) — node types agent, gate, echo, join, each carrying a CLOSED key set validated at the door. THE GRAMMAR IS NOT HERE: per-key rules, the bounded `when` expression, the fan-out/gate/join/include shapes and worked examples live in references/grammar.md in the `workflow` skill — read it before authoring your first graph. "
+            "provider (optional explicit Hermes provider paired with model; passed as --provider; when unset it is INHERITED from a provider-qualified model alias/tier). reasoning (a hermes effort level passed to the child as --reasoning; validated PER ROUTE at the door against the resolved route's supported set — no silent downgrade; on the server's own 400 list the runner clamps to the nearest supported level and re-drives once). "
+            "fanout.items | items_from; an item's own `goal` key overrides a shared template goal. quorum (OPTIONAL positive int; ONLY when set: once quorum items have committed, the still-running stragglers are cancelled with error_class 'cancelled' and excluded from the failure math; when unset there is NO default — the fan-out waits for every item). resume_hint (bool, optional; prompt-side only, never part of the fingerprint — grammar.md). "
+            "repo (optional path — absolute or run-dir-relative — of the git lane this node owns: a done/partial over uncommitted TRACKED changes commits failed incomplete_work, not a false hand-off; commit, then amend/re-run re-drives).Composite graphs: `include:[{as, use, seeds?, exports?}]` expands library graphs at materialize time; nodes land namespaced `alias__<id>`; "
+            "graph.json is the EXPANDED, include-STRIPPED truth (save(run_id) of a composite run refuses — save the author graph inline); guard refusals return errors:[{node:'include:<alias>', field, msg, example}], resolver warnings echo as include_notes.Any key outside these closed sets is rejected at run/amend with errors:[{node, field, msg, example}] for EVERY defect — `example` is the rule's minimal accepting fragment (null when not yet banked), so a refusal is fixable without reading the grammar source."
             ),
         },
         "answer": {"type": "string", "description": "release: the human's answer text (from clarify)."},
@@ -927,7 +893,6 @@ WORKFLOW_PARAMS = {
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact — mid-run waits carry output pointers (keys+bytes) only, terminal payloads always include outputs."},
-        "seats": {"type": "boolean", "description": "status: true attaches the engine-wide `seats` block — seat-pool occupancy as a query: {dir, cap, live, free?, holders:[{pid, name?, held_for_s, child_pid?}], queued:[{pid, name?, waited_s}] (longest wait first). Derived read-only from the ledger files admission itself writes: the read never prunes tickets and never seeds the cap. `cap` is the pool-recorded truth (<seats>/.cap, first-writer-wins), null while unrecorded or disabled; over-admission surfaces as a negative `free`. The supervision read that retires pgrep + log-staleness heuristics (hw-6og read surface)."},
     },
     "required": ["action"],
 }
@@ -944,6 +909,11 @@ WORKFLOW_SCHEMA = {
     ),
     "parameters": WORKFLOW_PARAMS,
 }
+
+# The accepted-argument truth: schema properties plus the two keys act_* reads
+# without declaring (doctor_version's plugin_dir; #498's knobs). handle() refuses
+# anything else — no more per-param tombstones for the silent-ignore trap.
+_ARG_KEYS = frozenset(WORKFLOW_PARAMS["properties"]) | {"plugin_dir"} | frozenset(_CONCURRENCY_CAPS)
 
 # ---------- model tiers ----------
 # User-owned vocabulary: plugins.entries.hermes-workflows.settings.models is a dict
@@ -1228,11 +1198,6 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         return pf_err, None, None
     return None, table, routes
 
-def resolve_models(nodes):
-    """Compatibility wrapper: resolve models and return the historical (error, table) pair."""
-    err, table, _routes = _resolve_models(nodes)
-    return err, table
-
 # ---------- FEEDBACK #152be7f7: preflight LIVENESS ping (warn-and-surface) ----------
 # model_preflight proves RESOLUTION, not liveness; a live-but-quota-dead seat used to
 # first fail hours later at the first child spawn (transport_exhausted after the retry
@@ -1276,10 +1241,23 @@ def _ping_retry_after(exc):
         return None
 
 def _ping_note(exc, status):
-    """Short, credential-scrubbed note for the annotation: type + status + head of str."""
-    head = " ".join(str(exc or "").split())[:_PING_NOTE_MAX]
+    """Short, credential-scrubbed note for the annotation: type + status + head of str.
+    Never raises (the fail-open contract of the whole ping): a hostile __str__ is
+    still just an unknown, never a crash at submit."""
+    try:
+        head = " ".join(str(exc or "").split())[:_PING_NOTE_MAX]
+    except Exception:
+        return f"{type(exc).__name__}: (unprintable error)"
     head = _PING_KEYISH.sub("[redacted]", head)
     return (f"HTTP {status}: {head}" if status else f"{type(exc).__name__}: {head}").strip()
+
+def _route_label(v):
+    """The ONE recorded-route label parser: core's 'main-agent(openai)' /
+    'fallback_chain[0](x)' shape reduces to the bare id; anything else passes
+    through lowercased."""
+    v = str(v or "").strip().lower()
+    m = re.search(r"\(([^()]+)\)\s*$", v)
+    return m.group(1) if m else v
 
 def _same_ping_route(ri, provider, model):
     """True when the route core RECORDED for the ping is the pinned route itself.
@@ -1288,11 +1266,7 @@ def _same_ping_route(ri, provider, model):
     nothing about the pinned one — the caller degrades to 'unknown', never 'alive'/'dead'.
     The MODEL half also admits the ONE route-identity contract (wfcommon.route_ids_equal,
     est-2ek.1.699); a provider mismatch is never same-route."""
-    def _lbl(v):
-        v = str(v or "").strip().lower()
-        m = re.search(r"\(([^()]+)\)\s*$", v)  # 'main-agent(openai)' / 'fallback_chain[0](x)'
-        return m.group(1) if m else v
-    rp, rm = _lbl((ri or {}).get("provider")), _lbl((ri or {}).get("model"))
+    rp, rm = _route_label((ri or {}).get("provider")), _route_label((ri or {}).get("model"))
     lp, lm = str(provider).strip().lower(), str(model).strip().lower()
     return bool(rp) and rp == lp and (rm == lm or rm == lm.rsplit("/", 1)[-1]
                                       or _common.route_ids_equal((ri or {}).get("model"), lm, lp))
@@ -1396,11 +1370,11 @@ def _ping_route_once(provider, model):
             st = None
         if st in _PING_DEAD_STATUSES and _same_ping_route(ri, provider, model):
             return {"liveness": "dead", "retry_after_s": _ping_retry_after(exc),
-                    "note": _safe_ping_note(exc, st)}
+                    "note": _ping_note(exc, st)}
         if st in _PING_DEAD_STATUSES:
             return {"liveness": "unknown",
                     "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
-        return {"liveness": "unknown", "note": _safe_ping_note(exc, st)}
+        return {"liveness": "unknown", "note": _ping_note(exc, st)}
     if not _same_ping_route(ri, provider, model):
         return {"liveness": "unknown", "wrong_route": True,
                 "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
@@ -1428,19 +1402,10 @@ def _ping_reachable(model):
                  max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri)
     except Exception:
         return False
-    rm = str(ri.get("model") or "").strip().lower()
-    m = re.search(r"\(([^()]+)\)\s*$", rm)      # 'main-agent(openai)' label shape
-    if m:
-        rm = m.group(1)
+    rm = _route_label(ri.get("model"))
     lm = str(model).strip().lower()
     return bool(rm) and (rm == lm or rm == lm.rsplit("/", 1)[-1]
                          or _common.route_ids_equal(ri.get("model"), lm, lm.partition("/")[0] if "/" in lm else None))
-
-def _safe_ping_note(exc, status):
-    try:
-        return _ping_note(exc, status)
-    except Exception:
-        return f"{type(exc).__name__}: (unprintable error)"
 
 def _route_liveness_ping(routes):
     """FEEDBACK #152be7f7: warn-and-surface liveness, called ONCE at the _resolve_models
@@ -1487,16 +1452,7 @@ def _liveness_hint_suffix(notes):
               "blocked this launch; repoint the dead routes before their nodes spawn.")
 
 # ---------- #24/#25: fail-closed route gates at submit (field-report asks) ----------
-
-def _require_route_effective(node, graph):
-    """#25: node key > graph defaults > default True on nodes that pin an explicit
-    model. A node that pins nothing has nothing to hold (core auto-routes by design)."""
-    v = node.get("require_route")
-    if v is None:
-        v = (graph.get("defaults") or {}).get("require_route")
-    if v is None:
-        return bool(node.get("model"))
-    return bool(v)
+# Effective `require_route` precedence: wfcommon.require_route_effective.
 
 def _confidence_substitute(n, ent, reason_note):
     """#116: declared-fallback branch of the #25 gate (R6: same path, not a parallel
@@ -1558,7 +1514,7 @@ def _route_enforcement(graph, routes, skip=(), models=None):
         nid = n.get("id")
         if n.get("type") != "agent" or nid in skip or not n.get("model"):
             continue
-        if not _require_route_effective(n, graph):
+        if not _common.require_route_effective(n, graph):
             continue
         ent = (routes or {}).get(nid) or {}
         res = ent.get("resolved") or {}
@@ -2054,11 +2010,7 @@ def _unbound_gate_argv_refs(graph):
     token (FileNotFoundError on '{run.python}', forever, no probe ever run). Refuse
     it before any write or spawn, naming node, argv index and key. Applies to
     parent-authored and included gates alike: an included gate's seeds were already
-    rendered by expansion, so anything left here is unbound.
-    est-37d74 (#453): the SAME law covers fanout.precheck_argv — it is exec'd as
-    fixed argv per item before the child spawn, so a surviving {run.KEY} is an
-    unbound argv element there too (second traversal; the until_argv message stays
-    byte-identical, tests pin it)."""
+    rendered by expansion, so anything left here is unbound."""
     for node in graph.get("nodes") or []:
         if not isinstance(node, dict):
             continue
@@ -2070,18 +2022,6 @@ def _unbound_gate_argv_refs(graph):
                 if m:
                     return {"error": (
                         f"run placeholder unbound: node {node.get('id')!r} wait.until_argv[{i}] "
-                        f"still references {{run.{m.group(1)}}} — run_context renders goals, "
-                        "contexts, questions and profile only, never command argv; write the "
-                        "value into the argv element literally (or hand it to the probe through "
-                        "a file); refused before any write or spawn")}
-        fo = node.get("fanout")
-        argv = fo.get("precheck_argv") if isinstance(fo, dict) else None
-        if isinstance(argv, list):
-            for i, el in enumerate(argv):
-                m = _RUN_REF.search(el) if isinstance(el, str) else None
-                if m:
-                    return {"error": (
-                        f"run placeholder unbound: node {node.get('id')!r} fanout.precheck_argv[{i}] "
                         f"still references {{run.{m.group(1)}}} — run_context renders goals, "
                         "contexts, questions and profile only, never command argv; write the "
                         "value into the argv element literally (or hand it to the probe through "
@@ -2237,13 +2177,11 @@ def act_save(args):
     #50: `description` (<=200) and `tags` (1-10 flat or #70 `facet:value` tokens) ride
     in the entry's `meta` envelope; a save carrying NEITHER keeps writing the pre-#50
     BARE bytes. #70: omitting a field carries the previous envelope's value
-    forward. est-yka3m: a run_id save STRIPS arg-channel widths (the run.json
-    `knob_arg_keys` stamp names them) and echoes `knobs_stripped`.
+    forward.
     """
     graph, bad = _input_graph(args, run_id=True)
     if bad:
         return bad
-    stripped_knobs = []   # est-yka3m: arg-channel widths stripped (run_id source only)
     if graph is None and args.get("run_id"):
         graph = jload(run_dir(args["run_id"]) / "graph.json")
         # A composite run's graph.json is the EXPANDED, include-stripped truth —
@@ -2258,20 +2196,6 @@ def act_save(args):
                              "freeze the shelf. Save the AUTHOR graph instead: "
                              "save(graph=...) or save(graph_path=...) with the graph's "
                              "`include` annotation intact"}
-        # est-yka3m (PR#500 shelf-leak residual): widths the launch ARGS channel
-        # injected (stamped at submit into run.json `knob_arg_keys`) are door
-        # bytes, not author bytes — re-shelving them would silently freeze a
-        # per-run width on the shelf (against launch-only law #580 B1) and turn
-        # the entry's forged key into a co-declaration refusal on the next
-        # from=<entry> + concurrency launch. Strip exactly the stamped keys;
-        # author-written graph keys never carry the stamp, and an unstamped
-        # (pre-fix) run dir keeps its bytes verbatim — no retroactive strip.
-        _arg_knobs = _run_meta.get("knob_arg_keys")
-        if graph is not None and isinstance(_arg_knobs, list):
-            for _ck in _arg_knobs:
-                if (isinstance(_ck, str) and _ck in _CONCURRENCY_CAPS
-                        and graph.pop(_ck, None) is not None):
-                    stripped_knobs.append(_ck)
     if graph is None:
         return {"error": "save needs graph, graph_path or run_id of an existing run"}
     # Composite graphs: a shelved composite keeps the AUTHOR form (include key on
@@ -2429,10 +2353,6 @@ def act_save(args):
     saved = _lib_rel_name(p)   # #50: a general/<name> save must echo the replayable name
     out = {"saved": saved, "nodes": len(graph["nodes"]),
            "hint": f"re-run any time: workflow run from={saved}  |  /wf {saved}"}
-    if stripped_knobs:
-        # est-yka3m: warn-and-surface, the save channel's own idiom — a clean
-        # save's response stays byte-identical (no empty key, golden bytes).
-        out["knobs_stripped"] = sorted(stripped_knobs)
     # est-2ek.1.245: warn-and-surface on a shelved graph that hard-codes
     # launch-varying literals while carrying ZERO {run.KEY} binding points —
     # such entries silently replay the launch that froze them. NON-FATAL by
@@ -2667,7 +2587,7 @@ def act_library(args):
         return {"entry": dict(row, instantiate=launch, unfilled=unfilled,
                               command="workflow " + json.dumps(launch, ensure_ascii=False)),
                               **({"check": _library_digest_check([row])}
-                                 if args.get("check") else {})}
+                                 if check else {})}
     # Preserve the bare-library hint; populated recipes remain optional reuse.
     hinted = "workflow run from=<name> replays one; workflow save graph=... shelves a new one"
     if any(("id" in r) for r in rows):
@@ -2734,7 +2654,7 @@ def act_library(args):
                            "co-occur; drop the rarest term (" + rarest
                            + ") or union with two calls")
             out["hint"] = hinted   # out was built pre-diagnosis; refresh it
-    if args.get("check"):
+    if check:
         # est-dv8q4: the drift verb covers exactly the rows this listing echoes
         # (a tags filter narrows it) and lands no key when the flag is absent —
         # golden-bytes law untouched.
@@ -2763,9 +2683,9 @@ def act_validate(args):
         return {"error": "validate needs graph or graph_path"}
     _rd = None
     if args.get("run_id"):
-        _rd = run_dir(args["run_id"])
-        if not (_rd / "graph.json").exists():
-            return {"error": "unknown run_id"}
+        _rd, bad = _require_run(args)
+        if bad:
+            return bad
     # est-kg3y s12 (dag_lint parity): a library ENVELOPE is {meta, graph}. Validate the
     # graph body and surface meta.params disagreement as warn rows — never fatal, same
     # wording the save door uses. A bare graph has no declaration to disagree with.
@@ -2865,15 +2785,6 @@ def _owner_stamp():
 
 def _card(rid):
     return f'::workflow{{id="{rid}"}}'
-
-# #157: ONE card grammar — the enforcement module ships exactly what the tool
-# result carries, injected here rather than duplicated there.
-_cl_spec = importlib.util.spec_from_file_location("_hermes_workflows_card_ledger",
-                                                  Path(__file__).resolve().parent / "card_ledger.py")
-_card_ledger = importlib.util.module_from_spec(_cl_spec)
-_cl_spec.loader.exec_module(_card_ledger)
-_card_ledger.bind(_common.runs_root)
-_card_enforcement.bind(_card_ledger, _card, _common.run_is_terminal)
 
 
 def _lifecycle_notice(rid):
@@ -3258,7 +3169,7 @@ def _lane_state(key, entry):
     if st is None and not r.is_dir():
         state = "orphaned"
     live = st.get("runner_live", False) if st else False   # A2 one-read law
-    unfinished = state not in ("done", "partial", "failed", "stopped")   # est-3acn: partial is terminal
+    unfinished = state not in _common.TERMINAL_STATUSES
     return {"lane_key": key, "run_id": rid, "state": state,
             "runner_live": live, "unfinished": unfinished,
             "needs_resume": unfinished and not live, "last_event_ts": _last_event_ts(r)}
@@ -3450,14 +3361,9 @@ def _arm_from_launch(out):
     if not isinstance(out, dict) or not out.get("run_id"):
         return
     try:
-        spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_runner_watchdog",
-            Path(__file__).resolve().parent / "runner_watchdog.py")
-        if spec is None or spec.loader is None:
-            return
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        mod.ensure_tick()
+        wd = _watchdog_module()   # the ONE door-side watchdog loader (redrive's)
+        if wd is not None:
+            wd.ensure_tick()
     except Exception:
         pass
 
@@ -3495,34 +3401,8 @@ def act_run(args):
     graph, bad = _input_graph(args, library=True)
     if bad:
         return bad
-    lib_name = None
-    if graph is None and args.get("from"):
-        try:
-            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy-root graphs stay replayable
-        except ValueError as e:
-            return {"error": str(e)}
-        # #50: a library file is either the 1.1 BARE graph (passes through verbatim,
-        # R10) or the {meta, graph} ENVELOPE — the normalizer unwraps it. A missing,
-        # unreadable, or shapeless file lands in the nudge below (#50: the nudge IS
-        # the error text), so a typo never reads as a silently broken entry. F-2
-        # (#62): an UNKNOWN shape is quarantined — it lands in the same nudge, and
-        # the walk underneath never raises, so a broken sibling file cannot take a
-        # good replay or a typo hint down with it.
-        entry = _common.library_entry(raw)
-        graph = entry.get("graph")
-        if graph is None:
-            return _from_unknown_error(args["from"])
-        # l8i (instance-label-first law): an envelope's meta.description is
-        # instance datum — inject it into the launched graph when the graph
-        # root carries none (root `description` is a legal wf/1 key the shelf
-        # author could have written directly), so the read model and every
-        # title surface can resolve the description arm for shelf launches.
-        _gd = graph.get("description")
-        if not (isinstance(_gd, str) and _gd.strip()):
-            _ed = entry.get("description")
-            if isinstance(_ed, str) and _ed.strip():
-                graph["description"] = _ed.strip()
-        lib_name = _lib_rel_name(_lib_path(args["from"]))   # #50: general/ names keep their prefix
+    # #50: general/ names keep their prefix; from is truth past the ONE door.
+    lib_name = _lib_rel_name(_lib_path(args["from"])) if args.get("from") else None
     if graph is None:
         return {"error": "run needs graph, graph_path or from=<library name>"}
     # Composite graphs: expand `include` BEFORE every other gate so validation,
@@ -3532,16 +3412,6 @@ def act_run(args):
     if bad:
         return bad
     assert graph is not None   # bad None <=> expansion succeeded (same law as `assert models`)
-    # #498: launch-time concurrency args join the graph channel BEFORE validation, so the
-    # existing law applies unchanged (shape, owner clamp, bake, fingerprint exemption);
-    # one channel per key — co-declaration is refused, silence is not an option.
-    _arg_knobs = []   # est-yka3m: the merged keys ride the stamp (see _create_run)
-    for _ck in _CONCURRENCY_CAPS:
-        if _ck in args:
-            if _ck in graph:
-                return {"error": f"run: {_ck} declared both as a run arg and a graph key (one channel per key)"}
-            graph = {**graph, _ck: args[_ck]}
-            _arg_knobs.append(_ck)
     bad = _validation_error(graph) or _team_args_error(args)
     if bad:
         return bad
@@ -3677,18 +3547,13 @@ def act_run(args):
     bad = _rework_refusal(graph)          # #459 G3: grammar accepts, launch refuses
     if bad:
         return bad
-    # est-2ek.1.856 (B3): the seat-cap knobs are validated where they can still
-    # refuse — an invalid WORKFLOW_MAX_SEATS / config workflows.max_seats refuses
-    # the launch BEFORE any run directory is written or child spawned. Without
-    # this the typo only surfaced at the first node's spawn (a failed node), and
-    # 8/8 lanes shipped with the cap never read at all (the w54 field report).
+    # est-2ek.1.856 (B3): the seat-cap knobs are validated HERE, where they can
+    # still refuse the launch before any run directory is written or child
+    # spawned (the w54 field report; the typed law is SeatCapError's docstring).
     try:
         _common.seat_max_seats()
     except _common.SeatCapError as e:
-        return {"error": f"invalid seat cap: {e} "
-                        "(WORKFLOW_MAX_SEATS env or config workflows.max_seats; an integer "
-                        f"in [{_common.SEAT_CAP_FLOOR}, {_common.SEAT_CAP_CEILING}], or unset "
-                        "for the default; the per-run opt-out stays graph max_seats: 0)"}
+        return {"error": _common.seat_cap_error(e)}
     # 1.1 (RATIFY F2): profile validation runs on the RENDERED graph ({run.KEY} resolved).
     bad = _profile_error(graph)
     if bad:
@@ -3764,7 +3629,7 @@ def act_run(args):
             out = _create_run(args, graph, lib_name, models, routes, _liveness_notes, path,
                               includes=_includes, include_notes=_include_notes,
                               concurrency_meta=concurrency_meta, retry_meta=retry_meta,
-                              binding=_binding, arg_knobs=_arg_knobs)
+                              binding=_binding)
             if superseded_orphan:
                 out["superseded_orphan"] = superseded_orphan
         _arm_from_launch(out)   # OUTSIDE the flock — see _arm_from_launch's law
@@ -3772,7 +3637,7 @@ def act_run(args):
     out = _create_run(args, graph, lib_name, models, routes, _liveness_notes,
                       includes=_includes, include_notes=_include_notes,
                       concurrency_meta=concurrency_meta, retry_meta=retry_meta,
-                      binding=_binding, arg_knobs=_arg_knobs)
+                      binding=_binding)
     _arm_from_launch(out)
     return out
 
@@ -3847,8 +3712,7 @@ def _prove_run_dir(r, extra_dirs=()):
 
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
-                *, concurrency_meta=None, retry_meta=None, includes=None, include_notes=None, binding=None,
-                arg_knobs=None):
+                *, concurrency_meta=None, retry_meta=None, includes=None, include_notes=None, binding=None):
     """Under the lane flock: complete run dir, atomic registry entry, then spawn."""
     name = graph["name"]
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + "".join(
@@ -3894,16 +3758,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             "owner": _owner_stamp()}
     if concurrency_meta:
         meta.update(concurrency_meta)
-    if arg_knobs:
-        # est-yka3m (PR#500 shelf-leak residual): the arg-channel stamp. #498
-        # merged launch-time run args into the graph channel BEFORE the run-dir
-        # write, so graph.json is not author bytes for those keys and a later
-        # save(run_id) cannot tell which widths the door injected. The stamp
-        # names them; save(run_id) strips exactly those (launch-only law #580
-        # B1 — per-run widths never ride the shelf) and act_amend drops it (it
-        # describes the launched bytes an amend replaces). Absent args => no
-        # key: legacy run.json bytes preserved.
-        meta["knob_arg_keys"] = sorted(arg_knobs)
     # hw-23c (est-mcwq6): author-reachable retry knobs, VALIDATED AT THE DOOR
     # before any write — the bake runs in act_run beside _concurrency_bake and
     # arrives as retry_meta (parity with the sibling; the first #497 shape
@@ -3933,13 +3787,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     _pv = _common.plugin_version()
     if _pv:
         meta["plugin_version"] = _pv
-    # est-2ek.1.856 deep review D2: the advertised per-run seat-cap opt-out is
-    # baked where the runner reads it — run.json meta max_seats (the structural
-    # pass has already validated the value: integer in [4,64] or the explicit 0
-    # off-sentinel; _max_seats honours meta over env/config). Absent = key never
-    # written: a plain run keeps the exact golden key set.
-    if "max_seats" in graph:
-        meta["max_seats"] = graph["max_seats"]
     if binding is not None:
         # est-bwv0h: THE RUN RECORD IS THE ARCHIVE. The triple (row/graph bytes,
         # effective binding — tune defaults included, engine version) is the whole
@@ -3969,15 +3816,10 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
         meta["includes"] = includes
     if include_notes:
         meta["include_notes"] = include_notes
-    # #24 knob family: bake the EFFECTIVE widths + retry mode with author-vs-default
-    # provenance, and the author's REQUEST (what validation saw) so the runner can
-    # receipt requested-vs-applied. Absent knobs => no keys land (legacy shape).
-    _eff, _prov, _req, _ = _knob_bake(graph)   # a malformed cap was refused upstream
+    # #24 knob family: bake the EFFECTIVE widths + retry mode. Absent knobs =>
+    # no keys land (legacy shape).
+    _eff, _ = _knob_bake(graph)   # a malformed cap was refused upstream
     meta.update(_eff)
-    if _prov:
-        meta["knobs_provenance"] = _prov
-    if _req:
-        meta["_requested"] = _req
     (r / "run.json").write_text(json.dumps(meta))
     # AUTHORITY LAW (owner ruling, PR#97 review): every owner-facing automatic wake
     # is RUNNER-AUTHORED protocol text; graph-authored prose (gate questions etc.)
@@ -4069,6 +3911,15 @@ def _resolve_read_run(rid):
             return sib, st, str(sib)
     return r, None, None
 
+def _require_run(args):
+    """ONE run-dir preamble for the write verbs, twin of _resolve_read_run on the
+    read side (#58: a sibling read never becomes a cross-root write). Returns
+    (dir, None) or (None, the byte-identical unknown-run refusal)."""
+    r = run_dir(args.get("run_id"))
+    if not (r / "graph.json").exists():
+        return None, {"error": "unknown run_id"}
+    return r, None
+
 def _seats_root():
     """hw-6og (1/4): the seats pool THIS door can see — the same resolution the
     runner uses (WF_SEATS_DIR, else the resolved runs root's .seats). The
@@ -4107,11 +3958,8 @@ def act_status(args):
                                                                      # #133: the wall meter rides identically —
                                                                      # {elapsed_s, wall_s, p95_s, meter}, absent
                                                                      # when nothing grounds it
-                                                                     # #709: the frozen-strip drop list rides
-                                                                     # identically — [[flag, value], ...], absent
-                                                                     # when the node's spawns dropped nothing
-                                                                     "progress", "wall", "clocks", "item_counts",
-                                                                     "frozen_strip") if kk in v}
+                                                                     "progress", "wall", "clocks",
+                                                                     "item_counts") if kk in v}
                                            for k, v in st["nodes"].items()},
            "done": st["done"], "skipped": st["skipped"], "total": st["total"],
            # Optional desktop presentation; plain status remains sufficient.
@@ -4149,12 +3997,6 @@ def act_status(args):
     # already carries; an armed-less run never gains the key).
     if _inotes.get("plugin_version"):
         out["plugin_version"] = _inotes["plugin_version"]
-    # hw-6og (1/4): engine-wide seat-pool occupancy on demand — the liveness
-    # report that retires pgrep + log-staleness heuristics. Opt-in so every
-    # existing status payload stays byte-identical; derived from the ledger
-    # files admission writes (read-only: this read never prunes nor seeds).
-    if args.get("seats"):
-        out["seats"] = _common.seats_view(_seats_root())
     # Tier self-report (2026-09-24): a failed child's core -Q turn report carried
     # its typed verdict key ("typed") or not ("untyped"); absent = never noted.
     tier_rec = jload(r / "turn_report.tier")
@@ -4193,7 +4035,6 @@ def act_status(args):
                                   "respawn_eligible": True}
     if st["held_gate"]:
         out["gate"] = st["held_gate"]
-        _gi_note_open(r, st["held_gate"])   # PR-3: flag-gated, best-effort, never raises
     for nid, v in st["nodes"].items():
         rec = jload(r / "nodes" / f"{nid}.json")
         # est-2ek.1.95: the stop_reason's class rides ONLY off the via node's own
@@ -4276,19 +4117,20 @@ def act_status(args):
         tot = {"tokens_in": 0, "tokens_out": 0, "api_calls": 0, "tool_calls": 0, "cost": 0.0}
         api_calls_known = True
         for nid in out["nodes"]:
-            # bd_2026-11-13-0ukh: fold attribution uses the shared reader — a
-            # node's rows can straddle the natural and the budget-alias form
-            # (index-width flip, pre-budget history); a single-form prefix
-            # would show a vanity 0 while the node's children run.
-            mine = {k: m for k, m in cm.items() if k.startswith(
-                _common.skey_node_prefixes(st["run_id"], nid))}
+            # bd_2026-11-13-0ukh + WP-45: attribution, fold and heartbeat ride
+            # the ONE grouping (wfcommon.node_metrics_group) — a node's rows
+            # can straddle the natural and the budget-alias form (index-width
+            # flip, pre-budget history); a single-form prefix would show a
+            # vanity 0 while the node's children run.
             active = st["nodes"][nid].get("active_spawns", [])
+            grp = _common.node_metrics_group(cm, st["run_id"], nid, active)
+            mine = grp["mine"]
             if not mine and not active:
                 continue
             # a live-only node (verified spawn, no DB rows yet) folds as zeros,
             # exactly as the pre-helper sum-over-empty-did: "0▸0", not a crash.
-            f = _common.fold_child_metrics(mine.values()) or {k: 0 for k in tot}
-            current = _common.current_attempt(mine, active)
+            f = grp["folded"] or {k: 0 for k in tot}
+            current = grp["heartbeat"]
             line = {"tokens": f"{f['tokens_in']}▸{f['tokens_out']}"}
             if "api_calls" in f:
                 line["api_calls"] = f["api_calls"]
@@ -4330,6 +4172,7 @@ def act_status(args):
     if isinstance(_rid, str) and _rid in out["nodes"] and _common.run_is_terminal(st["status"]):
         # est-3acn: `partial` (RunBudget terminal) reports the declared result
         # too — the capped run's outputs are committed facts, and the owner
+
         # reading `result` is exactly who wants the harvest named.
         out["result"] = {"node": _rid, "status": out["nodes"][_rid]["status"],
                          "output": out["nodes"][_rid].get("output")}
@@ -4592,7 +4435,6 @@ def _release_core(r, gate_id, answer, ui=False):
     p = r / "gates" / f"{gate_id}.json"
     tmp = p.with_name(f"{gate_id}.json.{os.getpid()}.tmp"); tmp.write_text(json.dumps(rec, ensure_ascii=False))
     os.replace(tmp, p)
-    _gi_note_close(r, gate_id)   # PR-3: flag-gated, best-effort, never raises
     try:   # PR-4: an answered gate is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "release", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -4604,13 +4446,9 @@ def _release_core(r, gate_id, answer, ui=False):
     return {"ok": True, "at": rec["at"]}
 
 def act_release(args):
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
-    if (r / "stop.request").exists() or run_state(r)["status"] == "stopped":
-        # serialize stop→release: an answer must not land on a run that is being
-        # (or already was) stopped — amend or re-run instead.
-        return {"error": "run is stopped/stop pending — answer refused; amend or re-run to continue"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     gate_id = args.get("gate_id")
     # #19 (est-19k9w): optional CAS — a gate answer is a write against the
     # CURRENT graph (its efp is computed from the live defs); answering under a
@@ -4630,31 +4468,18 @@ def act_release(args):
         return (((run_state(r) or {}).get("nodes", {}).get(gate_id) or {})
                 .get("status") in ("done", "skipped"))
     mode = _resume_after_action(r, consumed=_gate_committed)
-    # est-gexk5 (the sibling sweep of #518's amend fix; found on the #518 R8
-    # adversary review): response truth equals observed effect. The consumed
-    # predicate is RECHECKED here, independent of the mode string — the est-3acn
-    # branch of _resume_after_action answers "consumed" for a run that closed
-    # terminal without ever consuming anything, and a runner that read alive
-    # across the whole grace window may still be dying. Promise the boundary
-    # commit only for what this handoff demonstrably did.
-    if mode == "respawned":
-        res["auto_resumed"] = True
-        hint = "runner respawned; wake delivery is optional (fail-open; ledger wake.jsonl) \u2014 wait only for inline observation"
-    elif mode == "consumed" and _gate_committed():
+    # est-gexk5: promise the boundary commit only on the independent recheck
+    # (est-3acn answers "consumed" on a terminal false-consume). WP-07 under
+    # always-park (WP-R01): a parked runner consumes within one poll — two
+    # arms; the down-copy promises nothing; auto_resumed names crash recovery.
+    if _gate_committed():
         hint = "answer recorded; the runner committed it at its boundary; wake delivery is optional (ledger wake.jsonl), wait for inline observation"
-    elif mode == "live":
-        hint = ("answer durable; the live-runner commit is expected but NOT observed inside the "
-                "handoff window: verify at the next status read or with wait; if the run stalls, "
-                "re-drive by resubmitting this release once the run reads interrupted — "
-                "wake delivery stays optional (ledger wake.jsonl)")
     else:
-        # Terminal false-consume: the run reads done/partial/stopped, so the
-        # re-drive-on-interrupted advice is UNSATISFIABLE (a terminal run never
-        # reads interrupted; act_wait respawns only running/pending/interrupted) —
-        # name the inertness instead.
-        hint = ("answer recorded; the run is terminal — no runner will commit this answer "
-                "and nothing will: it is inert for this run, no re-drive exists "
-                "(re-run the graph to continue); no wake arrives")
+        if mode == "respawned": res["auto_resumed"] = True
+        hint = ("answer durable — the boundary commit was not observed. Re-drive (wait, or resubmit this release) "
+                "once the run reads interrupted — a respawned runner consumes the answer at its first boundary; if "
+                "the run is terminal it never reads interrupted, nothing will commit the answer and it is inert for "
+                "this run (re-run the graph to continue). Wake delivery is optional (ledger wake.jsonl)")
     return {**res, "hint": hint}
 
 def act_release_lock(args):
@@ -4694,17 +4519,15 @@ def act_steer(args):
         return {"ok": False, "error": f"unknown steer cmd {args.get('cmd')!r}; only cmd=kill (lane kill) is admitted"}
     if args.get("cmd") == "kill":
         return act_kill(args)
-    r = run_dir(args.get("run_id"))
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     graph = jload(r / "graph.json")
-    if not graph:
-        return {"error": "unknown run_id"}
     byid = {n["id"]: n for n in graph["nodes"]}
     node = byid.get(args.get("node"))
     if not node:
         return {"error": "no such node"}
     st = run_state(r)
-    if not st:
-        return {"error": "unknown run_id"}
     run_status = st["status"]
     node_status = (st.get("nodes", {}).get(node["id"]) or {}).get("status")
     if kind(node).spawns is not True:
@@ -4715,6 +4538,7 @@ def act_steer(args):
         # est-3acn: `partial` joins the terminal refusals — a capped run has no
         # runner that will ever spawn that node either; the ledger + harvest are
         # the report, and amend/re-run is the correct verb.
+
         # Feedback #68: a terminal run has NO runner that will ever spawn that node —
         # reporting ok here made steering text vanish silently. An interrupted run
         # is NOT refused: wait/release/amend resume its runner, which then consumes
@@ -4832,6 +4656,72 @@ def _graph_unified_diff(old, new, max_lines=400):
             "changed_lines": sum(1 for ln in d if ln[:1] in "+-" and ln[:3] not in ("+++", "---"))}
 
 
+def apply_node_patch(old_graph, patch_obj):
+    """est-2del: per-node patch for amend — change a couple of fields without
+    resubmitting the whole (multi-KB) graph. Pure + fail-closed:
+
+      - patch_obj is {"nodes": {id: {field: value}}, "name": str}? — `nodes` is
+        the ONLY structural key; anything else is refused, so a typo'd patch
+        can never silently drop authoring (adding NEW nodes stays full-graph
+        work: patch edits, it does not author).
+      - a node's patch is a SHALLOW field merge; a field value of null deletes
+        the field; patching `id` or patching an unknown node id is refused by
+        name (no silent no-op, no re-keying).
+      - "name", when present, replaces the graph name.
+    Returns a NEW graph (deep-copied nodes, original order); never mutates.
+    Raises ValueError with a named reason — the door turns it into a typed
+    refusal before anything is written."""
+    import copy as _copy
+    if not isinstance(patch_obj, dict):
+        raise ValueError("patch must be an object")
+    unknown = sorted(set(patch_obj) - {"nodes", "name"})
+    if unknown:
+        raise ValueError(f"patch keys {unknown} not allowed (only 'nodes' and 'name')")
+    nodes = patch_obj.get("nodes")
+    if nodes is None and "name" not in patch_obj:
+        raise ValueError("patch is empty: needs nodes and/or name")
+    if nodes is not None:
+        if not isinstance(nodes, dict) or not nodes:
+            raise ValueError("patch.nodes must be a non-empty object of node id -> field updates")
+    if not isinstance(old_graph, dict) or not isinstance(old_graph.get("nodes"), list):
+        raise ValueError("committed graph has no nodes to patch")
+    byid = {}
+    for n in old_graph["nodes"]:
+        if isinstance(n, dict) and isinstance(n.get("id"), str):
+            byid[n["id"]] = n
+    new_nodes = []
+    seen = set()
+    for n in old_graph["nodes"]:
+        nid = n.get("id") if isinstance(n, dict) else None
+        if isinstance(nid, str) and nodes and nid in nodes:
+            upd = nodes[nid]
+            seen.add(nid)
+            if not isinstance(upd, dict) or not upd:
+                raise ValueError(f"patch.nodes.{nid} must be a non-empty object of field updates")
+            if "id" in upd:
+                raise ValueError(f"patch.nodes.{nid} cannot change the node id")
+            m = _copy.deepcopy(n)
+            for k, v in upd.items():
+                if v is None:
+                    m.pop(k, None)
+                else:
+                    m[k] = _copy.deepcopy(v)
+            new_nodes.append(m)
+        else:
+            new_nodes.append(_copy.deepcopy(n))
+    if nodes:
+        missing = sorted(set(nodes) - seen)
+        if missing:
+            raise ValueError(f"patch names unknown node ids {missing} (patch edits existing nodes only; adding nodes needs the full graph)")
+    out = _copy.deepcopy(old_graph)
+    out["nodes"] = new_nodes
+    if "name" in patch_obj:
+        if not isinstance(patch_obj["name"], str) or not patch_obj["name"]:
+            raise ValueError("patch.name must be a non-empty string")
+        out["name"] = patch_obj["name"]
+    return out
+
+
 def act_diff(args):
     """est-2del action=diff: the confirm surface for an amend — same door, same
     gates, dry_run FORCED true. Accepts patch or graph; returns the preview
@@ -4840,9 +4730,9 @@ def act_diff(args):
 
 
 def act_amend(args):
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     _patch = args.get("patch")
     if _patch is not None and (args.get("graph") or args.get("graph_path")):
         return {"error": "patch and graph/graph_path are exclusive — patch edits the "
@@ -4852,7 +4742,7 @@ def act_amend(args):
         return bad
     if _patch is not None:
         try:
-            new = _common.apply_node_patch(jload(r / "graph.json") or {}, _patch)
+            new = apply_node_patch(jload(r / "graph.json") or {}, _patch)
         except ValueError as e:
             return {"error": f"patch: {e}"}
     if new is None:
@@ -5037,8 +4927,8 @@ def act_amend(args):
     # #24/#580 B1 (launch-frozen law — grammar.md line 7's promise made code):
     # an amend NEVER re-bakes the knob family. The runner's hot-reload seam
     # re-reads graph.json only, so a re-baked run.json would disagree with the
-    # live scheduler until respawn; the launch-time bake and its provenance
-    # STAND. The response says so whenever the run launched with baked knobs:
+    # live scheduler until respawn; the launch-time bake STANDS. The response
+    # says so whenever the run launched with baked knobs:
     # knobs_frozen names the values that stay in effect for this run.
     _knobs_frozen = {k: meta[k] for k in KNOB_META_KEYS if k in meta} or None
     # An author-form amend of a composite run restamps run.json's include truth the
@@ -5061,29 +4951,17 @@ def act_amend(args):
     _name_changed = meta.get("name") != new["name"]
     if _name_changed or _includes or _include_notes:
         meta["name"] = new["name"]
-    # est-2ek.1.856 deep review D2: run.json's meta max_seats is the CURRENT
-    # graph's truth — SET-OR-REMOVE like the include notes: an amend that
-    # declares max_seats bakes it, an amend whose graph drops the key must drop
-    # it from run.json too (a stale opt-out surviving a graph swap would leave
-    # the runner honouring a cap its own graph no longer declares).
-    _MS_MISSING = object()                            # one sentinel, compared by identity
-    _ms_before = meta.get("max_seats", _MS_MISSING)   # pre-amend truth, before mutation
-    _ms_now = new.get("max_seats", _MS_MISSING)
-    if _ms_now is not _MS_MISSING:
-        meta["max_seats"] = new["max_seats"]
-    else:
-        meta.pop("max_seats", None)
+    _MISSING = object()                               # sentinel for the stamp check below
     # est-yka3m: the arg-channel stamp (run.json `knob_arg_keys`) describes the
     # LAUNCHED bytes. An amend replaces graph.json with author truth and the
     # widths stay frozen anyway (#580 B1), so the stamp dies with the bytes it
-    # described — set-or-drop, the same law as the include notes and max_seats
-    # above. A save(run_id) after an amend re-shelves re-shelves the amended
+    # described — set-or-drop, the same law as the include notes above.
+    # A save(run_id) after an amend re-shelve re-shelves the amended
     # author bytes unstripped.
-    _kab_before = meta.get("knob_arg_keys", _MS_MISSING)
+    _kab_before = meta.get("knob_arg_keys", _MISSING)
     meta.pop("knob_arg_keys", None)
     if (_name_changed or _includes or _include_notes
-            or _ms_before != _ms_now
-            or _kab_before is not _MS_MISSING):
+            or _kab_before is not _MISSING):
         mtmp = r / f"run.json.{os.getpid()}.tmp"
         mtmp.write_text(json.dumps(meta, ensure_ascii=False))
         os.replace(mtmp, r / "run.json")
@@ -5117,14 +4995,14 @@ def act_amend(args):
             **preview}
 
 def act_stop(args):
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
+
         return {"ok": True, "already": st["status"]}
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
-    _gi_note_close(r, None)   # PR-3: every open gate of a stopped run closes
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "stop", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -5157,14 +5035,15 @@ def act_kill(args):
         return {"error": "run_id required"}
     if not isinstance(nid, str) or not nid:
         return {"error": "node required (the lane to kill)"}
-    r = run_dir(run_id)
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     graph = jload(r / "graph.json", {}) or {}
     if nid not in {n.get("id") for n in graph.get("nodes") or []}:
         return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
+
         return {"ok": True, "already": st["status"]}
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
@@ -5178,10 +5057,11 @@ def act_kill(args):
 _REDRIVE_MODES = ("same-fingerprint-resume", "new-fingerprint-rerun")
 
 def _watchdog_module():
-    """Lazily spec-load the sibling runner_watchdog bound to THIS door's common
-    (the act_run arm-tail's pattern, same by-path law). Honest None on a partial-
-    tree copy. redrive CONSUMES this module's `redrive.request` continuation and
-    its P40 grant ledger — one authority for both file shapes, no second
+    """The ONE door-side loader of the sibling runner_watchdog, bound to THIS
+    door's common: the act_run arm-tail (_arm_from_launch) and redrive both
+    route through it - one dance, no second copy. Honest None on a partial-
+    tree copy. redrive CONSUMES this module's `redrive.request` continuation
+    and its P40 grant ledger — one authority for both file shapes, no second
     scheduler and no second copy of the constant next to the tick's."""
     try:
         spec = importlib.util.spec_from_file_location(
@@ -5227,18 +5107,10 @@ def act_redrive(args):
     spawn), so a SIGKILL scene still gets its interruption receipts before
     the new generation boots, and the retry-grant ledger is zeroed at this
     runner-generation boundary exactly as the tick zeroes it (P40).
-
-    Mode law (defaults audit 2026-11-23, amending #692's no-default clause):
-    an OMITTED mode lands on same-fingerprint-resume — the safe side of the
-    fork. Production evidence: 10 of 10 redrives over the 2026-11-21/23 run
-    shelf chose same-fingerprint-resume; the failure #692 guarded against (a
-    silent re-run of drifted completed receipts) is exactly the case the
-    default REFUSES with redrive_fingerprint_drift, writing nothing — a wrong
-    guess costs one typed round-trip, never a wrong write. The token-spending
-    mode (new-fingerprint-rerun, which re-drives drifted receipts) therefore
-    stays explicit-only. An UNKNOWN mode keeps the closed-set refusal. The
-    response echoes the applied mode and stamps mode_defaulted when the key
-    was absent."""
+    Evidence for the default: 10 of 10 redrives over the 2026-11-21/23 run shelf
+    chose same-fingerprint-resume — the refused side of the fork, as above. An
+    UNKNOWN mode keeps the closed-set refusal; the response echoes the applied
+    mode and stamps mode_defaulted when the key was absent."""
     mode = args.get("mode")
     mode_defaulted = mode is None
     if mode_defaulted:
@@ -5248,9 +5120,9 @@ def act_redrive(args):
                 "error": f"redrive mode {mode!r} invalid — one of {list(_REDRIVE_MODES)}; "
                          "omitting mode defaults to same-fingerprint-resume (the rerun mode "
                          "is explicit-only, wake-consumer law #692 as amended)"}
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
 
     def _refusal(st):
         s = (st or {}).get("status")
@@ -5475,8 +5347,6 @@ ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act
 
 def handle(args, **kwargs):
     try:
-        if "hermes_bin" in args:
-            return json.dumps({"error": "hermes_bin is not a workflow tool argument; configure plugins.entries.hermes-workflows.settings.hermes_bin or HERMES_WF_HERMES_BIN"})
         fn = ACTIONS.get(args.get("action"))
         if not fn:
             return json.dumps({"error": f"unknown action {args.get('action')!r}", "actions": sorted(ACTIONS)})
@@ -5487,158 +5357,6 @@ def handle(args, **kwargs):
     except Exception as e:
         import traceback
         return json.dumps({"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-800:]})
-
-# ---------- PR-3: zero-turn gate answers on the admission lane ----------
-# Scope law — HUMAN-TYPED ANSWERS ONLY. Spiked at hermes-agent origin/main 20c9da14eb:
-# `post_gateway_admission` fires from gateway/run_inbound_consumer.py::run_post_admission_hook,
-# called at gateway/run_inbound.py:1363 under `if not is_internal:`. Gateway wakes never reach
-# it (push platforms admit a synthetic MessageEvent(internal=True); api_server sessions get
-# gateway/wake.py self-POSTing /v1/chat/completions, which runs the turn directly). So this
-# handler can only ever see text a human typed, and CANNOT impersonate a wake: wake-delivered
-# text is out of scope by the core's contract. Hook contract (same file's docstring): kwargs are
-# session_key, platform, source (dict), message_id, text; a result `{"action": "handled",
-# "reply": <str, optional>}` skips the agent turn; ANYTHING else — None, another shape, a raise,
-# a timeout — is fail-open and the ordinary agent turn runs. Both hooks are flag-gated, default
-# off, read at CALL time (no restart): settings.admission_gates / settings.dispatch_witness.
-# pre_gateway_dispatch (gateway/run_inbound.py:73) passes event, gateway, session_store; the
-# witness returns None (= allow) and only records.
-
-_RELEASE_CMD = re.compile(r"^\s*wf\s+release\s+(\S+)\s+(\S+)\s+(.+?)\s*$", re.I | re.S)
-
-
-def _flag(key):
-    """Owner flag read at call time; only an explicit true enables (default off)."""
-    try:
-        v = _common.owner_setting(key)
-    except Exception:
-        return False
-    if isinstance(v, str):
-        return v.strip().lower() in ("1", "true", "yes", "on")
-    return v is True
-
-
-def _gi_note_open(r, held):
-    """status/wait surfaced a held gate to its OWNING session: index it (flag-gated)."""
-    try:
-        if not _flag("admission_gates") or not isinstance(held, dict) or not held.get("id"):
-            return
-        r = Path(r)
-        root = runs_root()
-        if r.resolve().parent != Path(root).resolve():
-            return                      # sibling/nested root: not this door's index
-        sid, skey = _session_env("HERMES_SESSION_ID"), _session_env("HERMES_SESSION_KEY")
-        if not (sid and skey):
-            return
-        owner = (jload(r / "run.json", {}) or {}).get("owner") or {}
-        if owner.get("session_id") != sid:
-            return
-        _gate_index.note_open(root, r.name, held["id"], skey, sid, held.get("options") or [])
-    except Exception:
-        pass
-
-
-def _gi_note_close(r, gate_id):
-    try:
-        if _flag("admission_gates"):
-            _gate_index.note_close(Path(r).parent, Path(r).name, gate_id)
-    except Exception:
-        pass
-
-
-def _gate_still_held(run_id, gate_id):
-    """The index is a hint; the run's own read model is the truth. UI/other-door answers never
-    close an index row, so every use re-verifies the hold."""
-    st = run_state(run_dir(run_id)) or {}
-    hg = st.get("held_gate") or {}
-    return st.get("status") == "held" and hg.get("id") == gate_id
-
-
-def _session_open_gates(root, session_key):
-    live = []
-    for row in _gate_index.open_rows(root, session_key):
-        try:
-            held = _gate_still_held(row["run_id"], row["gate_id"])
-        except Exception:
-            continue                    # unreadable: conservative, leave the row alone
-        if held:
-            live.append(row)
-        else:
-            _gate_index.note_close(root, row["run_id"], row["gate_id"])
-    return live
-
-
-def _admission_handler(event=None, gateway=None, session_store=None, **kw):
-    """post_gateway_admission: release a held gate from a human-typed answer, zero turns.
-    Returns core's `{"action": "handled", "reply": ...}` or None (ordinary turn) — None on
-    flag-off (before any index read), no/ambiguous match, and ANY failure."""
-    try:
-        if not _flag("admission_gates"):
-            return None
-        text = kw.get("text")
-        if text is None:
-            text = getattr(event, "text", None)
-        skey = kw.get("session_key") or getattr(event, "session_key", None)
-        if not isinstance(text, str) or not text.strip() or not isinstance(skey, str) or not skey:
-            return None
-        rows = _session_open_gates(runs_root(), skey)
-        if not rows:
-            return None
-        m = _RELEASE_CMD.match(text)
-        if m:
-            run, gate, answer = m.groups()
-            row = next((x for x in rows if x["run_id"] == run and x["gate_id"] == gate), None)
-            if row is None:
-                return None
-        elif len(rows) == 1:            # bare answers need exactly ONE open gate
-            row, answer, t = rows[0], None, text.strip()
-            opts = row.get("options") or []
-            if re.fullmatch(r"[0-9]+", t):
-                if 1 <= int(t) <= len(opts):
-                    answer = opts[int(t) - 1]
-            else:
-                answer = next((o for o in opts if o.strip().lower() == t.lower()), None)
-            if answer is None:
-                return None
-        else:
-            return None
-        res = act_release({"run_id": row["run_id"], "gate_id": row["gate_id"], "answer": answer})
-        if not (isinstance(res, dict) and res.get("ok")):
-            return None
-        return {"action": "handled",
-                "reply": f'Workflow "{row["run_id"]}": gate "{row["gate_id"]}" released '
-                         f'with "{answer}" (zero-turn admission path).'}
-    except Exception:
-        return None
-
-
-def _dispatch_witness(event=None, gateway=None, session_store=None, **kw):
-    """pre_gateway_dispatch observer: one correlation row per inbound. No control returned."""
-    try:
-        if _flag("dispatch_witness"):
-            _gate_index.witness_append(runs_root(), _gate_index.witness_row(event))
-    except Exception:
-        pass
-    return None
-
-
-def _wf_gates(_arg=""):
-    if not _flag("admission_gates"):
-        return ("Admission gates are off (set plugins.entries.hermes-workflows.settings."
-                "admission_gates: true). A gate is answered by an ordinary turn.")
-    skey = _session_env("HERMES_SESSION_KEY")
-    if not skey:
-        return "No session key in this context — cannot list this session's open gates."
-    rows = _session_open_gates(runs_root(), skey)
-    if not rows:
-        return "No open gates indexed for this session."
-    lines = [f"Open gates for this session ({len(rows)}):"]
-    for x in rows:
-        opts = x.get("options") or []
-        lines.append(f'- run "{x["run_id"]}" gate "{x["gate_id"]}"'
-                     + (": " + " ".join(f"{i}) {o}" for i, o in enumerate(opts, 1)) if opts else ": free text"))
-    lines.append("A bare option (or its number) answers the gate only when exactly one is open; "
-                 "`wf release <run> <gate> <answer>` always works.")
-    return "\n".join(lines)
 
 
 def _wf_command(raw_args):
@@ -5669,8 +5387,6 @@ def _wf_command(raw_args):
                          "(the door refuses an empty value by name):")
         lines.append(entry["command"])
         return "\n".join(lines)
-    if arg in ("gates", "gate"):
-        return _wf_gates()
     if arg == "orphans":   # PR-4: runs whose owner session died while held at a gate
         return _orphan_watch.render_orphans()
     out = act_library({})
@@ -5722,15 +5438,7 @@ def _hook_surface():
     register() gate below and the structural test's expected count
     (tests/test_sprint101_D-surface.py) — the count law says count from config,
     never a literal."""
-    return (("post_tool_call", _card_enforcement._post_tool_call),
-            ("pre_llm_call", _card_enforcement._pre_llm_call),
-            ("transform_llm_output", _card_enforcement._card_hook),
-            ("post_gateway_admission", _admission_handler),
-            ("pre_gateway_dispatch", _dispatch_witness),
-            ("pre_process_notification", _stopped_process_notification)) + tuple(_orphan_watch.HOOKS.items())
-
-# The card ledger's three hooks: registered at literal, allow-list-gated sites in register().
-_CARD_HOOKS = ("post_tool_call", "pre_llm_call", "transform_llm_output")
+    return (("pre_process_notification", _stopped_process_notification),) + tuple(_orphan_watch.HOOKS.items())
 
 def _hook_allowlist():
     """Hook NAMES this process may register: settings.enabled_hooks when the
@@ -5754,11 +5462,10 @@ def register(ctx):
     # ctx._abandon_load() and every later register_* is silently ignored.
     # Keep this body cheap and non-blocking: measured ~0.1s import, register()
     # < 1ms — two cached config reads (model_tiers, enabled_hooks) and in-memory
-    # registrations, no subprocess/network/run-dir scan (card_enforcement's/card_ledger's
-    # module exec is
-    # defs only; its I/O runs at hook time). Never pass override=True to
-    # register_tool: it is operator-gated (PluginToolOverrideError). Pinned by
-    # tests/test_hook_abandon_safety.py.
+    # registrations, no subprocess/network/run-dir scan (every spec-loaded
+    # module's exec is defs only; its I/O runs at hook time). Never pass
+    # override=True to register_tool: it is operator-gated
+    # (PluginToolOverrideError). Pinned by tests/test_hook_abandon_safety.py.
     global _CTX
     _CTX = ctx
     ctx.register_skill("workflow", HERE / "SKILL.md", description="Run and orchestrate agent workflows.")
@@ -5769,54 +5476,27 @@ def register(ctx):
             " — pick per node by how hard the step is. "
             "Unset = seat default. run echoes the resolved {node: model} table.")
     ctx.register_tool(name="workflow", toolset="workflows", schema=WORKFLOW_SCHEMA, handler=handle)
-    # Hook-led card ledger (card_ledger.py): post_tool_call records workflow
-    # launches, pre_llm_call reminds, transform_llm_output ships (#157) — all
-    # fail-open, no run-dir scan.
     # STRUCTURAL LAW (P1): every hook registration flows through register() gated
     # by the owner's config allow-list — the live count comes FROM CONFIG, never
-    # from a literal here or in a test. The quoted name stays literal at each site
-    # so the upstream drift probe (tests/test_upstream_hook_contract.py) parses it.
+    # from a literal here or in a test. The one literal register_hook site left in
+    # this body (P3 subagent_stop, below) is what the upstream drift probe
+    # (tests/test_upstream_hook_contract.py) parses; WP-R16 retired the #157 card
+    # shipper's three literal sites with the shipper itself.
     _hooks = _hook_allowlist()
-    if "post_tool_call" in _hooks:
-        ctx.register_hook("post_tool_call", _card_enforcement._post_tool_call)
-    if "pre_llm_call" in _hooks:
-        ctx.register_hook("pre_llm_call", _card_enforcement._pre_llm_call)
-    if "transform_llm_output" in _hooks:
-        ctx.register_hook("transform_llm_output", _card_enforcement._card_hook)
-    # PR-3 admission/witness pair (default-off, flags read at call time) and PR-4
-    # orphan-held observers (default-on advisory, owner setting `orphan_watch: false`
-    # disables; all I/O at hook time, fail-open): a core without the hook just ignores.
+    # PR-4 orphan-held observers (default-on advisory, owner setting
+    # `orphan_watch: false` disables; all I/O at hook time, fail-open) and the
+    # stopped-process notification ride here: a core without the hook just ignores.
     # Folded under the allow-list law at the P1 rebase: ONE variable-named loop over
     # the surface ON PURPOSE — the plugin still runs on the requires_hermes
-    # floor core (v2026.9.21), which predates
-    # post_gateway_admission, so a quoted literal here would make the upstream drift
-    # probe RED there; the loop's gate is pinned by tests/test_sprint101_D-surface.py.
+    # floor core (v2026.9.21), which predates some of these hook names, so a quoted
+    # literal here would make the upstream drift probe RED there; the loop's gate
+    # is pinned by tests/test_sprint101_D-surface.py.
     for _hook, _fn in _hook_surface():
-        if _hook in _CARD_HOOKS:
-            continue                      # registered above, literal, for the drift probe
         if _hook in _hooks:
             try:
                 ctx.register_hook(_hook, _fn)
             except Exception:
                 pass
-    # P3: subagent accounting — DEFAULT OFF; registers only when settings.hooks_allow
-    # lists 'subagent_accounting' (fail-closed gate). Harvest law, spool path (the
-    # interface), and honest coverage live in subagent_accounting.py. Cost: one module
-    # exec + one cached settings read — far inside the load deadline above.
-    try:
-        _sa_spec = importlib.util.spec_from_file_location(
-            "_hermes_workflows_subagent_accounting", HERE / "subagent_accounting.py")
-        if _sa_spec is None or _sa_spec.loader is None:
-            raise RuntimeError("subagent_accounting.py not loadable")
-        _subagent_accounting = importlib.util.module_from_spec(_sa_spec)
-        _sa_spec.loader.exec_module(_subagent_accounting)
-        _subagent_accounting.bind(_common)
-        if _subagent_accounting.enabled():
-            ctx.register_hook("subagent_stop", _subagent_accounting.harvest)
-    except Exception:
-        pass  # fail-open: accounting absent, plugin intact
-
-    # P5 native gate presentation (config-gated, DEFAULT OFF): when settings
 
     # Child telemetry (est-wqml6): DEFAULT OFF BY ENVIRONMENT, not by config.
     # The two stock hooks it consumes (post_api_request, post_tool_call) are
@@ -5837,30 +5517,5 @@ def register(ctx):
     except Exception:
         pass  # fail-open: telemetry absent, plugin intact
 
-    # P5 native-approval bridge (config-gated, DEFAULT OFF): when settings
-
-    # hooks_bridge_allow lists 'approval_bridge', held human gates are ALSO
-    # presented into the run owner's OWN session through core's public
-    # injection route (ctx.inject_message) and answered on this door's
-    # post_gateway_admission wf-release lane (zero turns) — no core private
-    # internals, no fallback to another session (upstream review
-    # NousResearch/hermes-agent#141665 point 2). The injected text is the run's
-    # runner-authored wake row verbatim plus a constant protocol footer — the
-    # bridge authors no gate prose. Off = a defs-only module exec + one
-    # in-memory settings read and nothing else: no registration, no thread.
-    # Degrades silently; desktop/tool release untouched.
-    if "_approval_bridge" not in globals():
-        globals()["_approval_bridge"] = None
-        try:
-            _ab_spec = importlib.util.spec_from_file_location(
-                "_hermes_workflows_approval_bridge", HERE / "approval_bridge.py")
-            _ab_mod = importlib.util.module_from_spec(_ab_spec)
-            _ab_spec.loader.exec_module(_ab_mod)
-            globals()["_approval_bridge"] = _ab_mod
-        except Exception:
-            pass
-    if globals()["_approval_bridge"] is not None:
-        globals()["_approval_bridge"].maybe_enable(
-            ctx, {"runs_root": runs_root, "act_release": act_release}, _common)
     ctx.register_command("wf", _wf_command, description="Workflow library: `/wf` lists, `/wf <name> [note]` replays a shelved graph",
                          args_hint="[name] [note]", argument_mode="text")

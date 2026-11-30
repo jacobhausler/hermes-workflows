@@ -11,18 +11,6 @@
           "skey": "wf:<RUN>:a:58925192.<NONCE>"
         },
         {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "a",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
-        },
-        {
           "event": "steer.baked",
           "n_lines": 0,
           "node": "a",
@@ -36,18 +24,6 @@
           "event": "node.started",
           "node": "b",
           "skey": "wf:<RUN>:b:00ec9693.<NONCE>"
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "b",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
         },
         {
           "event": "steer.baked",
@@ -249,7 +225,6 @@
     "status": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 2,
-      "explain": "stripped a (--max-turns), b (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "dag",
@@ -257,12 +232,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "result": "ok"
           },
@@ -271,12 +240,6 @@
         },
         "b": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "goal": "continue {a.result}",
             "result": "ok"
@@ -303,7 +266,6 @@
     "wait": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 2,
-      "explain": "stripped a (--max-turns), b (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "dag",
@@ -311,12 +273,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "result": "ok"
           },
@@ -325,12 +281,6 @@
         },
         "b": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "goal": "continue {a.result}",
             "result": "ok"
@@ -360,18 +310,6 @@
           "event": "node.started",
           "node": "a",
           "skey": "wf:<RUN>:a:9292dbef.<NONCE>"
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "a",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
         },
         {
           "event": "steer.baked",
@@ -544,7 +482,6 @@
     "status": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 1,
-      "explain": "stripped a (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "echo",
@@ -552,12 +489,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "message": "echo"
           },
@@ -583,7 +514,6 @@
     "wait": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 1,
-      "explain": "stripped a (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "echo",
@@ -591,12 +521,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "message": "echo"
           },
@@ -625,18 +549,6 @@
           "event": "node.started",
           "node": "a",
           "skey": "wf:<RUN>:a:16ad2965.<NONCE>"
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "a",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
         },
         {
           "event": "steer.baked",
@@ -690,42 +602,6 @@
           "spawn_no": 0
         },
         {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "b",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "b",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "b",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
-        },
-        {
           "attempts": 1,
           "attempts_log": [],
           "child_log_path": "<TEMP>/home/workflows/<RUN>/logs/b.0.a0.log",
@@ -772,8 +648,7 @@
           "done": 3,
           "event": "node.finished",
           "failed": 0,
-          "node": "b",
-          "skipped": null
+          "node": "b"
         },
         {
           "event": "run.done"
@@ -1055,8 +930,7 @@
               "goal": "item c",
               "result": "ok"
             }
-          ],
-          "skipped_items": null
+          ]
         },
         "status": "done"
       },
@@ -1235,7 +1109,6 @@
     "status": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 2,
-      "explain": "stripped a (--max-turns), b (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "fanout-quorum",
@@ -1243,12 +1116,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "result": [
               "a",
@@ -1261,12 +1128,6 @@
         },
         "b": {
           "fanout": true,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "all_results": [
               {
@@ -1372,8 +1233,7 @@
                 "goal": "item c",
                 "result": "ok"
               }
-            ],
-            "skipped_items": null
+            ]
           },
           "status": "done",
           "type": "agent"
@@ -1397,7 +1257,6 @@
     "wait": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 2,
-      "explain": "stripped a (--max-turns), b (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "fanout-quorum",
@@ -1405,12 +1264,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "result": [
               "a",
@@ -1423,12 +1276,6 @@
         },
         "b": {
           "fanout": true,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "all_results": [
               {
@@ -1534,8 +1381,7 @@
                 "goal": "item c",
                 "result": "ok"
               }
-            ],
-            "skipped_items": null
+            ]
           },
           "status": "done",
           "type": "agent"
@@ -1562,18 +1408,6 @@
           "event": "node.started",
           "node": "review",
           "skey": "wf:<RUN>:review:64c334ca.<NONCE>"
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "review",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
         },
         {
           "event": "steer.baked",
@@ -1779,7 +1613,6 @@
     "status": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 1,
-      "explain": "stripped review (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "ra-review-golden",
@@ -1787,12 +1620,6 @@
       "nodes": {
         "review": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "goal": "Review this change and report the findings.",
             "result": "ok"
@@ -1819,7 +1646,6 @@
     "wait": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 1,
-      "explain": "stripped review (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "ra-review-golden",
@@ -1827,12 +1653,6 @@
       "nodes": {
         "review": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "goal": "Review this change and report the findings.",
             "result": "ok"
@@ -1862,18 +1682,6 @@
           "event": "node.started",
           "node": "a",
           "skey": "wf:<RUN>:a:dc04c6dd.<NONCE>"
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "a",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
         },
         {
           "event": "steer.baked",
@@ -2065,7 +1873,6 @@
     "status": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 1,
-      "explain": "stripped a (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "retry-partial",
@@ -2074,12 +1881,6 @@
         "a": {
           "error": "child exited rc=1 (answer harvested from stdout)",
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "harvest": {
             "declared_status": null
           },
@@ -2124,7 +1925,6 @@
     "wait": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 1,
-      "explain": "stripped a (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "retry-partial",
@@ -2133,12 +1933,6 @@
         "a": {
           "error": "child exited rc=1 (answer harvested from stdout)",
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "harvest": {
             "declared_status": null
           },
@@ -2186,18 +1980,6 @@
           "event": "node.started",
           "node": "a",
           "skey": "wf:<RUN>:a:aa995d04.<NONCE>"
-        },
-        {
-          "event": "dispatch.warn",
-          "kind": "frozen_route_strip",
-          "node": "a",
-          "spawn": 0,
-          "stripped": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ]
         },
         {
           "event": "steer.baked",
@@ -2408,7 +2190,6 @@
     "status": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 3,
-      "explain": "stripped a (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "when-prune",
@@ -2416,12 +2197,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "go": false
           },
@@ -2457,7 +2232,6 @@
     "wait": {
       "card": "::workflow{id=\"<RUN>\"}",
       "done": 3,
-      "explain": "stripped a (--max-turns)",
       "failed_nodes": [],
       "graph_revision": "0:<REV>",
       "name": "when-prune",
@@ -2465,12 +2239,6 @@
       "nodes": {
         "a": {
           "fanout": false,
-          "frozen_strip": [
-            [
-              "--max-turns",
-              "65"
-            ]
-          ],
           "output": {
             "go": false
           },

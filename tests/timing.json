@@ -50,11 +50,6 @@
     "timeout_s": 1
   },
   {
-    "case": "test_admission_gates.py",
-    "wall_s": 2.2,
-    "timeout_s": 7
-  },
-  {
     "case": "test_admission_ledger_85.py",
     "wall_s": 4.1,
     "timeout_s": 13
@@ -100,11 +95,6 @@
     "timeout_s": 2
   },
   {
-    "case": "test_approval_bridge_p5.py",
-    "wall_s": 4.8,
-    "timeout_s": 15
-  },
-  {
     "case": "test_authoring_next_cut.py",
     "wall_s": 2.3,
     "timeout_s": 7
@@ -118,11 +108,6 @@
     "case": "test_bead_close_claim_13z1.py",
     "wall_s": 4.6,
     "timeout_s": 14
-  },
-  {
-    "case": "test_bead_close_fanout_485.py",
-    "wall_s": 6.9,
-    "timeout_s": 21
   },
   {
     "case": "test_blocked_legibility_100.py",
@@ -160,11 +145,6 @@
     "timeout_s": 1
   },
   {
-    "case": "test_card_ledger.py",
-    "wall_s": 5.8,
-    "timeout_s": 18
-  },
-  {
     "case": "test_card_notice_157.py",
     "wall_s": 0.4,
     "timeout_s": 2
@@ -195,11 +175,6 @@
     "timeout_s": 2
   },
   {
-    "case": "test_concurrency_run_args_498.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
-  },
-  {
     "case": "test_confidence_substrate_116.py",
     "wall_s": 1.0,
     "timeout_s": 3
@@ -218,11 +193,6 @@
     "case": "test_convoy_splice_ij0.py",
     "wall_s": 3.2,
     "timeout_s": 10
-  },
-  {
-    "case": "test_crash_no_exit_respawn_718.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
   },
   {
     "case": "test_crash_respawn_idempotence_8.py",
@@ -630,16 +600,6 @@
     "timeout_s": 6
   },
   {
-    "case": "test_lane_recover_cli_237r3.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
-    "case": "test_lane_recover_legacy_amend_237r4.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
     "case": "test_lane_shelf_guard_1599.py",
     "wall_s": 0.2,
     "timeout_s": 1
@@ -970,11 +930,6 @@
     "timeout_s": 4
   },
   {
-    "case": "test_plugin_resolution_live_not_old.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
     "case": "test_pool_seat_cap_fifo_mg5o2.py",
     "wall_s": 5.9,
     "timeout_s": 18
@@ -988,11 +943,6 @@
     "case": "test_portable_32.py",
     "wall_s": 5.2,
     "timeout_s": 16
-  },
-  {
-    "case": "test_post_exit_hook.py",
-    "wall_s": 0.6,
-    "timeout_s": 2
   },
   {
     "case": "test_post_exit_strip_xwvu9.py",
@@ -1123,11 +1073,6 @@
     "case": "test_require_route_25.py",
     "wall_s": 1.0,
     "timeout_s": 3
-  },
-  {
-    "case": "test_respawn_hardening_723.py",
-    "wall_s": 0.5,
-    "timeout_s": 2
   },
   {
     "case": "test_resume_fresh_session_102.py",
@@ -1405,11 +1350,6 @@
     "timeout_s": 99
   },
   {
-    "case": "test_single_source_bc_item_token_libks.py",
-    "wall_s": 0.3,
-    "timeout_s": 1
-  },
-  {
     "case": "test_skill_docs.py",
     "wall_s": 0.0,
     "timeout_s": 0
@@ -1495,11 +1435,6 @@
     "timeout_s": 3
   },
   {
-    "case": "test_stock_dispatch_selection_304.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
-  },
-  {
     "case": "test_stop_reason_status_95.py",
     "wall_s": 4.1,
     "timeout_s": 13
@@ -1508,16 +1443,6 @@
     "case": "test_string_type_validation_59.py",
     "wall_s": 0.4,
     "timeout_s": 2
-  },
-  {
-    "case": "test_stuck_node_finalize_733.py",
-    "wall_s": 1.1,
-    "timeout_s": 4
-  },
-  {
-    "case": "test_subagent_accounting_p3.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
   },
   {
     "case": "test_suite_admission_17.py",

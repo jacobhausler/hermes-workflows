@@ -19,17 +19,10 @@ SOURCE_ONLY_TESTS = {
     "tests/test_changelog_fragments_izi7.py",
     # crew2 wp-a (gauntlet-2 w2N-01/-02/-03): same shape as the izi7 row
     "tests/test_release_identity_crew2a.py",
-    # #298 review (R8 sibling sweep): same shape, source-only lane_recover.py / make_public.py
-    "tests/test_lane_recover_legacy_amend_237r4.py", "tests/test_respawn_hardening_723.py",
-    "tests/test_crash_no_exit_respawn_718.py", "tests/test_lane_recover_cli_237r3.py",
-    "tests/test_plugin_resolution_live_not_old.py", "tests/test_scrub_yml_166b.py",
-    # rebased onto main's #235: same shape, executes source-only lane_recover.py
-    "tests/test_stuck_node_finalize_733.py",
+    # #298 review (R8 sibling sweep): same shape, source-only make_public.py
+    "tests/test_scrub_yml_166b.py",
     # #248 r3 rebase onto main's #298: executes source-only make_public.py, reads scripts/scrub-list.txt
     "tests/test_personal_path_scrub_867.py",
-    # est-xwvu9: the post-exit hook is stripped from the shipped build; this test
-    # executes the source-only scripts/post_exit_hook.py (kept for our own dist path)
-    "tests/test_post_exit_hook.py",
     # issue #104 R10: consent/dissent ledger rows load the source-only admission_ledger.py
     "tests/test_admission_ledger_rows_104.py",
     # #477 (est-xl5n5): same shape — executes source-only make_public.py + gate_lint.py

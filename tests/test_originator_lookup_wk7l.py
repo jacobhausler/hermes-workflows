@@ -21,13 +21,15 @@ Red-proof (pre-fix head 992416a): B1-B4 all FAIL (B1 {} vs {'beta-session':'beta
 B2 default-session absent, B3 wrong_home_attribution='alpha', B4 keeps old labels);
 B5 passes pre-fix and must stay green.
 """
-import json, shutil, sqlite3, sys
+import importlib.util, json, shutil, sqlite3, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
-import wfcommon
+_spec = importlib.util.spec_from_file_location("wk7l_dashboard", ROOT / "dashboard" / "plugin_api.py")
+dash = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dash)  # the lookup landed in the dashboard module (SLIM-30 WP-31)
 
 ok = True
 def check(label, cond, detail=""):
@@ -55,7 +57,7 @@ EMPTY.mkdir(parents=True)
 
 def reset():
     # force TTL expiry however the cache is structured
-    c = wfcommon._profile_by_session_cache
+    c = dash._profile_by_session_cache
     if isinstance(c, dict) and "at" in c:
         c["at"] = 0.0
         c["map"] = {}
@@ -67,7 +69,7 @@ def reset():
 
 # B2 — root default state.db participates
 reset()
-m = dict(wfcommon.profiles_by_session(A))
+m = dict(dash.profiles_by_session(A))
 check("B2 root default profile db participates",
       m.get("default-session") == "default" and m.get("alpha-session") == "alpha",
       f"map={m}")
@@ -76,23 +78,23 @@ check("B2 root default profile db participates",
 # <root>/profiles/<name> must reach the ROOT's profiles census (sibling profiles),
 # not a profiles dir inside the profile (the raw join found nothing — probe {}).
 reset()
-m_root = dict(wfcommon.profiles_by_session(A))
+m_root = dict(dash.profiles_by_session(A))
 reset()
-m_named = dict(wfcommon.profiles_by_session(A / "profiles" / "alpha"))
+m_named = dict(dash.profiles_by_session(A / "profiles" / "alpha"))
 check("B1 named-profile home scans the normalized profiles root",
       m_named.get("alpha-session") == "alpha" and "beta-session" not in m_named,
       f"named={m_named} (root census for comparison: {m_root})")
 
 # B3 — cache keyed by normalized root: a home switch within the TTL re-sweeps
 reset()
-wfcommon.profiles_by_session(A)
-mB = dict(wfcommon.profiles_by_session(B))
+dash.profiles_by_session(A)
+mB = dict(dash.profiles_by_session(B))
 check("B3 within-TTL home switch returns the NEW root's map (no substitution)",
       mB.get("same-session") == "beta" and "alpha-session" not in mB,
       f"map={mB}")
 
 # B4 — a different empty root contributes nothing; no stale labels across roots
-mB2 = dict(wfcommon.profiles_by_session(EMPTY))
+mB2 = dict(dash.profiles_by_session(EMPTY))
 check("B4 empty root yields nothing, old map of ANOTHER root never retained",
       mB2 == {}, f"map={mB2}")
 
@@ -102,7 +104,7 @@ strange = FIX / "strange"
 (strange / "profiles" / "gamma" / "state.db").write_bytes(b"not a sqlite file at all")
 reset()
 try:
-    m = dict(wfcommon.profiles_by_session(strange))
+    m = dict(dash.profiles_by_session(strange))
     check("B5 foreign-schema db contributes nothing and never raises", m == {}, f"map={m}")
 except Exception as e:
     check("B5 foreign-schema db contributes nothing and never raises", False, f"raised {e!r}")

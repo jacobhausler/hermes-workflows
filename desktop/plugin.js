@@ -102,14 +102,11 @@ function fmtOutput(o) {
 
 const isBusy = status => status === 'running'
 const runningCount = data => data?.counts?.running ?? (data?.runs || []).filter(r => isBusy(r.status)).length
-// WF-03 (QA 2026-10-27): an absent status reads an em-dash, never the raw
-// sentinel word — 'unknown' on the screen reads like a broken sensor.
-// Ship 2.0 (FINAL lifecycle table): the table IS the public-label law. Every
-// raw status keeps its exact word (cancelled stays its own neutral word, never
-// folded into failed); only successful done is relabelled to Finished.
+// The public-label law (the view-model block): absent reads an em-dash;
+// every raw status keeps its exact word; only done is relabelled Finished.
 const statusLabel = s => !s ? '—' : s === 'done' ? 'Finished' : s
-// Census: an absent count keeps the '?' sentinel, never a fabricated 0 —
-// painting absence as zero is the bug class (FINAL sparse specimen).
+// Census: an absent count keeps the '?' sentinel — painting absence as
+// zero is the bug class.
 const nodesCount = r => `${countCell(r?.nodes_done, '?')}/${countCell(r?.nodes_total, '?')} terminal`
 
 // Fan-out expansion state: which fan-out node is fanned open, and which item is
@@ -121,10 +118,9 @@ const $fanExpanded = atom(null) // { runId, nodeId } — page-level stacked-card
 /** One item record per fan-out child, from the best source available:
  *  v0.7.2+ committed `output.all_results` (status/error/raw per index) → older
  *  per-item records in `output.items` → the backend's ONE bind-time item
- *  DECISION (`item_metrics[i].session_display`, shipped beside `session_current`
- *  from the exact record the chat binds: status + the error/refusal facts that
- *  normalize it — paint, tooltip and chat from one source, bd_2026-11-25-cj2
- *  display authority complete) → live progress from `item.finished` events
+ *  DECISION (`item_metrics[i].session_display`): status + the error/refusal
+ *  facts that normalize it — paint, tooltip and chat from one source)
+ *  → live progress from `item.finished` events
  *  (index/status/error/tail) → live membership from `item.started`
  *  indices on a running node — a dynamic fan-out (items_from) has no def items
  *  and no committed output until settle, and the runner emits started indices
@@ -173,42 +169,27 @@ function fanItems(def, st, events) {
     const rec = recs ? recs[i] : null
     const ev = byIdx.get(i)
     const metrics = im?.[i] || null
-    // bd_2026-11-25-cj2 (item source, frozen-record repair): the item's
-    // identity is a COMMITTED fact like its status — it rides the source the
-    // backend already read. The bind-time decision row (`metrics.item`) owns
-    // it pre-aggregate: the backend joins the record's canonical index into
-    // the fan-out's committed roster (the def's own `items`, or the
-    // `items_from` path over the head's committed output) — authentic
-    // execution evidence, while the per-item record keeps its frozen byte
-    // shape. The claim row itself (`rec.item`) owns it once the aggregate is
-    // published (certified all_results or a status-bearing legacy
-    // `output.items` row — the same rows the chat join adjudicated); the
-    // branch also serves historical runs whose item records did commit the
-    // key. Only rows no committed source owns (live/dynamic membership,
-    // pending placeholders) take the graph def item; never a positional
-    // guess over a record that names a different member.
+    // The item's identity is a COMMITTED fact like its status: the bind-time
+    // decision row (`metrics.item`) owns it pre-aggregate, the claim row
+    // (`rec.item`) once the aggregate is published; only rows no committed
+    // source owns (live/dynamic membership, pending placeholders) take the
+    // graph def item — never a positional guess over a record that names a
+    // different member.
     const item = metrics && 'item' in metrics ? metrics.item
       : rec && 'item' in rec ? rec.item
         : (defItems ? defItems[i] : undefined)
-    // bd_2026-11-25-cj2 (display authority, complete): `session_display` is
-    // the backend's ONE bind-time presentation decision for the exact selected
-    // execution — the raw status AND the error_class/refusal/error that
-    // normalize it (failed+cancelled is the neutral word; partial and adopted
-    // deaths ride their own class). A sourced row reads every execution field
-    // from that single decision: an absent field is an explicit absence, never
-    // an independently captured journal guess, and the chat below binds the
-    // same decision. The certified `all_results` row is the other modern
-    // single source — the advisory journal cannot fill a field the published
-    // row itself does not name. Journal fallback stands ONLY for rows no
-    // committed source owns (live/dynamic membership, pending placeholders,
-    // genuinely claimless historical rows). Cancelled is never a failure (the
-    // #7 law) for every source alike.
+    // `session_display` is the backend's ONE bind-time presentation decision
+    // for the exact selected execution — the raw status AND the
+    // error_class/refusal/error that normalize it. A sourced row reads every
+    // execution field from that single decision (an absent field is an
+    // explicit absence, never a journal guess; the certified `all_results`
+    // row is the other modern single source). Journal fallback stands ONLY
+    // for rows no committed source owns. Cancelled is never a failure.
     const src = (metrics && metrics.session_display && typeof metrics.session_display === 'object'
       && typeof metrics.session_display.status === 'string' && metrics.session_display.status
       ? metrics.session_display : null) || (publishedAggregate ? rec : null)
-    // est-zmpx8 (the #584 peer-review residual): the spent-cap refusal stamp is a
-    // record fact like error_class — read it verbatim where the source carries it,
-    // never invent one where it does not (AGENTS rule 8).
+    // The spent-cap refusal stamp is a record fact like error_class — read
+    // it verbatim where the source carries it, never invent one where not.
     const ec0 = src ? (src.error_class || null) : (rec?.error_class || ev?.error_class || null)
     const rf0 = src ? (src.refusal || null) : (rec?.refusal || ev?.refusal || null)
     const er0 = src ? (src.error || null) : (rec?.error || ev?.error || null)
@@ -219,29 +200,18 @@ function fanItems(def, st, events) {
     const goal = item && typeof item === 'object' && typeof item.goal === 'string' ? item.goal : fo.goal ? renderGoal(fo.goal, item, i) : ''
     rows.push({
       index: i, status, errorClass: ec0, refusal: rf0, item, goal,
-      // RC ch4 (ui2 FINAL): projection provenance — a row is a COMMITTED child
-      // record (all_results / per-item records), not a live-event guess. Only
-      // recorded rows project into the graph; live rows stay chips.
+      // Projection provenance — a row is a COMMITTED child record
+      // (all_results / per-item records), not a live-event guess.
       recorded: !!rec,
       label: itemLabel(item, i),
-      // bd_2026-11-25-cj2 (partial output): the row IS the record — read its OWN
-      // output verbatim, whatever terminal status it carries. The old `done` gate
-      // predates the partial harvest (RC ch4): it dropped a settled partial's
-      // committed answer, so the selected item painted 'No output yet.' over bytes
-      // its own all_results row names (red witness: the real _view carries no
-      // item_records carrier; the panel synthesizes facts from this row). An
-      // absent field stays an honest absence; a status gate may NOT launder a
-      // present one. The legacy aggregate `out.items[i]` fallback (no records at
-      // all, done node) is untouched — no node-output fallback is added.
+      // The row IS the record — read its OWN output verbatim, whatever
+      // terminal status it carries: an absent field stays an honest
+      // absence; a status gate may NOT launder a present one. (The legacy
+      // aggregate `out.items[i]` fallback is untouched.)
       output: rec ? rec.output : (recs == null && out && Array.isArray(out.items) && st?.status === 'done' ? out.items[i] : undefined),
-      // bd_2026-11-26-cj2 (selected Final): the committed Final is a record fact
-      // like output and error — carry the row's OWN `final` verbatim so the panel
-      // reads the Final tab from this same sourced row (the carrier-free
-      // synthesis below, and the item_records carrier when present, agree on it).
-      // A present field may not be dropped into `unknown`, and an absent one
-      // stays an honest absence — never a sibling's words, never an aggregate or
-      // card fallback (the red witness: a real settled partial whose
-      // all_results rows name distinct Finals rendered unknown for both).
+      // The committed Final is a record fact like output and error — carry
+      // the row's OWN `final` verbatim: a present field may not be dropped
+      // into `unknown`, an absent one stays an honest absence.
       final: rec ? rec.final : undefined,
       error: er0,
       tail: ev?.tail || null, // O2: record `raw` is gone; the log route tails the truth
@@ -277,11 +247,11 @@ function renderGoal(tmpl, item, i) {
   })
 }
 
-// WF-02 (QA 2026-10-27): cancelled joins the terminal tally as its OWN neutral
+// Cancelled joins the terminal tally as its OWN neutral
 // bucket — never folded into failed. The key rides the counts ONLY when
 // non-zero (the ratified no-cancelled fanCounts shape stays byte-identical for
 // every contract pin that deep-equals it).
-// RC ch4 (MF1 law): 'partial' joins the same way — its OWN bucket, terminal
+// 'partial' joins the same way — its OWN bucket, terminal
 // (the child finished) yet NEVER counted as a success. The exact ended census
 // is the one fraction the surface may print; a raw child PARTIAL is spelled
 // out by the bucket suffix, not smoothed into the parent's verdict.
@@ -301,7 +271,7 @@ const fanCounts = rows => {
 
 const fanSummary = c => `${c.terminal}/${c.total} terminal${c.skipped ? ` ·${c.skipped} skipped` : ''}${c.stopped ? ` ·${c.stopped} stopped` : ''}${c.cancelled ? ` ·${c.cancelled} cancelled` : ''}${c.partial ? ` ·${c.partial} partial` : ''}${c.running ? ` ·${c.running}▶` : ''}${c.failed ? `, ${c.failed} failed` : ''}`
 
-// RC ch4 (threshold ladder): the quorum progress model — pure, exported, no
+// The quorum progress model — pure, exported, no
 // DOM. `results` counts COMMITTED DONE results (a cancelled straggler or a
 // partial harvest is census, not a result); `threshold` is the declared quorum,
 // else the engine's implicit majority over a KNOWN item count — and stays null
@@ -317,7 +287,7 @@ export function fanThreshold(def, rows) {
   return { total, results: c.done, threshold, acked: threshold != null && c.done >= threshold }
 }
 
-// RC ch4 (same-run identities): the fan open/pick guards as ONE law, so two
+// The fan open/pick guards as ONE law, so two
 // runs carrying the same node id can never share an expansion. Keyed atoms
 // ({runId, nodeId[, index]}); the selectors refuse a cross-run match.
 export function fanOpenFor(detail, fanOpen) {
@@ -331,7 +301,7 @@ export function fanPickedRow(detail, openDef, fanItem, rows) {
   return (rows || []).find(r => r.index === fanItem.index) || null
 }
 
-// RC ch4 (child projection): fan-out child RECORDS project into the graph as
+// Fan-out child RECORDS project into the graph as
 // their own node identities (Council law: 10 identities, 14 projected
 // dependencies from 6 committed child records). Pure + exported so the unit
 // test pins the topology arithmetic without a DOM.
@@ -384,12 +354,12 @@ function fanPageProjection(detail) {
 // into node.metrics / node.item_metrics / run.metrics. Liveness is deterministic: while a
 // child cooks, api_calls/tool_calls rise and last_activity moves; flat + old = stalling.
 //
-// -- shared lifecycle + numeric view model (ship 2.0, ui2 FINAL lifecycle table) --
+// -- shared lifecycle + numeric view model --------------------------------------
 // The public-label and number laws live in this ONE block so every production
 // surface reads the same words and digits. Laws:
 //  - Exact raw statuses: no word folds into another; cancelled keeps its own
-//    neutral word and tone (the #7 law). Only successful done is relabelled, to
-//    the table's Finished; an absent status stays the WF-03 em-dash.
+//    neutral word and tone. Only successful done is relabelled, to the
+//    table's Finished; an absent status stays the em-dash.
 //  - Inactivity: an activity stamp <=5 s is fresh, >5 s is quiet, and a
 //    missing/invalid/future stamp is activity-unknown — stored `running` alone
 //    is not proof of life: nothing pulses off it and no cell may claim 0.
@@ -397,9 +367,9 @@ function fanPageProjection(detail) {
 //    invalid, fractional or beyond-safe counts read a dash, never rounded.
 //  - Token volume: two significant figures (999999 -> 1.0M, 17739101 -> 18M);
 //    an actual zero stays 0; null/empty/nonfinite is a dash, never a 0.
-//  - Cost (WF-09): a positive below the 4-dp render floor reads '<$0.0001',
-//    never '$0.0000'; zero dollars reads COST included ONLY with recorded
-//    activity; an unpriced or invalid cost shows nothing.
+//  - Cost: a positive below the 4-dp render floor reads '<$0.0001', never
+//    '$0.0000'; zero dollars reads COST included ONLY with recorded activity;
+//    an unpriced or invalid cost shows nothing.
 // BEGIN shared-view-model
 const FRESH_ACTIVITY_S = 5
 const ACTIVITY_WORD = {
@@ -428,13 +398,8 @@ function tokenMag(n) {
   const [v, unit] = r >= 1e9 ? [r / 1e9, 'B'] : r >= 1e6 ? [r / 1e6, 'M'] : [r / 1e3, 'k']
   return `${v >= 10 ? v.toFixed(0) : v.toFixed(1)}${unit}`
 }
-// kfmt keeps its name at every token cell and now IS the 2sf law; count
-// cells moved to exactCount, so a count is never abbreviated again.
+// ItemChips' node sandbox injects `kfmt` by name — the alias is its pin.
 const kfmt = tokenMag
-// WF-09 (QA 2026-10-27): a positive estimate must never render as '$0.0000' —
-// a sub-cent number floors to '<$0.0001'; zero is only reached through the
-// callers' truthy guards (seat-billed routes report cost 0 → 'included', no
-// dollar figure at all). An invalid/non-numeric cost is absence, not $0.
 const usd = v => typeof v === 'number' && Number.isFinite(v) && v > 0
   ? (v >= 1 ? `$${v.toFixed(2)}` : v >= 0.01 ? `$${v.toFixed(3)}` : v < 0.00005 ? '<$0.0001' : `$${v.toFixed(4)}`)
   : '—'
@@ -453,24 +418,30 @@ const idleCell = idle => idle != null ? `IDLE ${idle}s` : 'IDLE —'
 // Exactly 30 s is warning and exactly 90 s danger — the registered idle-tone
 // scale, separate from the <=5 s freshness cutoff above.
 const idleTone = s => s == null ? EDGE_TONE.pending : s < 30 ? EDGE_TONE.running : s < 90 ? EDGE_TONE.held : EDGE_TONE.failed
+/** THE run-view clock: elapsed ms since the run started — a terminal run
+ *  freezes at its last update, a live run counts to now; a missing or
+ *  unparseable start is honest absence (ms null, label ''). One source for
+ *  every run row's elapsed (pill, expanded card, tray row, pane row). */
+function runClock(run) {
+  const start = parseTime(run && run.started)
+  const end = runIsTerminal(run) ? parseTime(run && run.updated) : Date.now()
+  const ms = start && end > start ? end - start : null
+  return { ms, label: ms == null ? '' : fmtDur(ms) }
+}
 // END shared-view-model
 
-/** One dense line: `1.2k▸86 · 3⚡ · 4🔧 [· $0.012]`; live adds a heartbeat `● 4s`.
- *  Ship 2.0 (FINAL lifecycle table): the heartbeat pulses on KNOWN activity —
- *  fresh (<=5 s) or quiet (>5 s) alike, glyph-only — and a running child with
- *  no valid activity stamp reads an em-dash with nothing pulsing: stored
- *  `running` alone is not proof of life. Counts are exact safe integers; token
- *  volume rides the 2sf law; zero cost reads COST included only with recorded
- *  activity (never '$0.0000' — WF-09).
- *  #133: live also carries the wall meter word — `● 4s · near-wall` — the read
- *  model's {elapsed_s, wall_s, p95_s, meter} for a running node. Absent stays
- *  absent (never invented); the words are the run_state vocabulary verbatim. */
+/** One dense line: `1.2k▸86 · 3⚡ · 4🔧 [· $0.012]`; live adds a heartbeat
+ *  `● 4s`. The heartbeat pulses on KNOWN activity (the view-model block's
+ *  laws): a running child with no valid activity stamp reads an em-dash with
+ *  nothing pulsing. A running node also carries the wall meter word —
+ *  `● 4s · near-wall` — the read model's {elapsed_s, wall_s, p95_s, meter}
+ *  verbatim; absent stays absent, never invented. */
 function Vitals({ m, live, size, cost, wall }) {
   if (!m) return null
   const fs = size === 'xs' ? 10 : 11
   const sep = jsx('span', { style: { opacity: 0.45 }, children: '·' })
   const parts = []
-  if (m.tokens_in != null || m.tokens_out != null) parts.push(jsx('span', { title: `${m.tokens_in ?? '—'} in ▸ ${m.tokens_out ?? '—'} out${m.cache_read ? ` (${kfmt(m.cache_read)} cached)` : ''}`, children: `${kfmt(m.tokens_in)}▸${kfmt(m.tokens_out)}` }))
+  if (m.tokens_in != null || m.tokens_out != null) parts.push(jsx('span', { title: `${m.tokens_in ?? '—'} in ▸ ${m.tokens_out ?? '—'} out${m.cache_read ? ` (${tokenMag(m.cache_read)} cached)` : ''}`, children: `${tokenMag(m.tokens_in)}▸${tokenMag(m.tokens_out)}` }))
   if (m.api_calls != null) parts.push(jsx('span', { title: 'api calls', children: `${exactCount(m.api_calls)}⚡` }))
   if (m.tool_calls != null) parts.push(jsx('span', { title: 'tool calls', children: `${exactCount(m.tool_calls)}🔧` }))
   if (cost) {
@@ -492,7 +463,7 @@ function Vitals({ m, live, size, cost, wall }) {
   const kids = []
   parts.forEach((p, i) => { if (i) kids.push(sep); kids.push(p) })
   if (beat) { if (kids.length) kids.push(sep); kids.push(beat) }
-  // #133: the wall meter rides right after the heartbeat, one word, tone-coded
+  // The wall meter rides right after the heartbeat, one word, tone-coded
   // against the same EDGE_TONE palette the heartbeat already uses. Only when
   // the read model published it — an absent meter renders nothing at all.
   const meter = live && wall && typeof wall.meter === 'string' ? wall.meter : null
@@ -545,7 +516,7 @@ function ItemDetail({ row, compact }) {
       m ? jsx(Vitals, { m, live: row.status === 'running', cost: true }) : null),
     lastDesc ? box('text-[0.6875rem] text-(--ui-text-tertiary)', `last: ${lastDesc}`) : null,
     pre('goal', row.goal),
-    // WF-02: a cancelled child is not a failure — its reason line rides the
+    // A cancelled child is not a failure — its reason line rides the
     // neutral secondary colour, never the failed red.
     pre('error', row.error, row.status === 'cancelled' ? undefined : EDGE_TONE.failed),
     pre('output', fmtOutput(row.output)),
@@ -560,7 +531,7 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
     style: { display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' },
     children: rows.map(r => {
       const on = picked === r.index
-      // WF-02 (QA 2026-10-27): cancelled joins the neutral skipped tone.
+      // Cancelled joins the neutral skipped tone.
       const tone = r.status === 'done' ? EDGE_TONE.done : r.status === 'failed' ? EDGE_TONE.failed : r.status === 'running' ? EDGE_TONE.running : r.status === 'skipped' || r.status === 'stopped' || r.status === 'cancelled' ? EDGE_TONE.skipped : EDGE_TONE.pending
       // read-once: one binding shared by the guards and the derefs below
       const m = r.metrics || null
@@ -588,7 +559,7 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
   })
 }
 
-// Full-census fetch (bd_2026-11-13-yjp): /runs is PAGED — one call answers the
+// Full-census fetch: /runs is PAGED — one call answers the
 // first 100 rows plus the WHOLE-CENSUS summary, so a single fetch silently
 // stopped at page 1 while the pane's census line promised every counted run.
 // This queryFn walks bounded pages into one deduped index. Laws:
@@ -728,10 +699,9 @@ function bandRows(cols, availW, widthOf, colGap) {
 
 export function Dot({ status }) {
   if (status === 'running') {
-    // #48 F3 (deep review): the running branch consults the ONE table BEFORE
-    // its early return — the accent colour rides an inline style read from
-    // NODE_TONE.running.color at render time, so perturbing the table moves
-    // this dot too (a frozen Tailwind bg-(--ui-accent) class could not).
+    // The running branch consults the ONE table BEFORE its early return:
+    // the accent rides an inline style read from NODE_TONE.running.color at
+    // render time, so perturbing the table moves this dot too.
     return jsx('span', {
       'aria-hidden': true,
       className: 'inline-block size-1.5 shrink-0 animate-pulse rounded-full',
@@ -752,7 +722,7 @@ function DirectiveCard({ id }) {
   return jsx(DirectiveBody, { id })
 }
 
-// -- instance-label-first display title (l8i; owner axiom 2026-11-24: "the
+// -- instance-label-first display title (owner axiom: "the
 // name of a WOF instance describing it is more important than the name of the
 // template"). ONE resolver, every surface (in-chat pill, tray accordion row,
 // fleet landing row, rail, record header): title := the last human segment of
@@ -788,25 +758,25 @@ export function templateTag(run) {
 }
 
 // Two compact rows; absent metrics stay absent, never displayed as zero.
-// WF-06 (QA 2026-10-27): the header elapsed is the RUN clock — the word rides
+// The header elapsed is the RUN clock — the word rides
 // the value so the same run's node-card and timeline clocks (different
 // sources) can never be mistaken for it.
-// WF-09: a zero cost is the seat-billed truth, not a dollar figure — never
+// A zero cost is the seat-billed truth, not a dollar figure — never
 // 'COST $0.0000'; activity at zero reads 'COST included' (SKILL.md: report
 // metrics, not dollars; subscription routes report 'included').
 const inlineHeader = (data, elapsed) => {
   const m = data.metrics
   const first = [displayTitle(data), runStatusLabel(data), nodesCount(data)]
-  // WF-06: the pill's elapsed is the RUN clock — the word rides the value so
+  // The pill's elapsed is the RUN clock — the word rides the value so
   // node-card and timeline child clocks can never be mistaken for it.
   if (elapsed != null) first.push(`run ${fmtDur(elapsed)}`)
   const second = []
-  // l8i: the demoted template rides the SECOND (muted, small) row of the
+  // The demoted template rides the SECOND (muted, small) row of the
   // expanded card — secondary metadata, never the headline word.
   const tmpl = templateTag(data)
   if (tmpl) second.push(`template ${tmpl}`)
   if (m) {
-    // FINAL numeric laws: token volume is 2sf (IN/OUT), counts are exact safe
+    // The numeric laws: token volume is 2sf (IN/OUT), counts are exact safe
     // integers (API/TOOL) — a count is never abbreviated, never rounded.
     if (m.tokens_in != null) second.push(`IN ${tokenMag(m.tokens_in)}`)
     if (m.tokens_out != null) second.push(`OUT ${tokenMag(m.tokens_out)}`)
@@ -815,7 +785,7 @@ const inlineHeader = (data, elapsed) => {
     if (m.cost > 0) second.push(`COST ${usd(m.cost)}`)
     else if (m.cost === 0 && hasRecordedActivity(m)) second.push('COST included')
     // Running-with-live always answers both cells: an unknown activity stamp
-    // reads IDLE —, never silence and never 0 (FINAL running-unknown row:
+    // reads IDLE —, never silence and never 0 (the running-unknown row:
     // LIVE — / IDLE —).
     if (m.live > 0 && data.status === 'running') {
       second.push(`LIVE ${exactCount(m.live)}`)
@@ -831,17 +801,15 @@ const inlineHeader = (data, elapsed) => {
 // stale=true is the CACHED-directive state: a refetch failure over last-good
 // data reads Disconnected · last known <status> and never infers liveness.
 export function pillModel(run, stale = false) {
-  const start = parseTime(run?.started)
-  // w2N-08: runIsTerminal — a terminal partial freezes the run clock too.
-  const end = runIsTerminal(run) ? parseTime(run?.updated) : Date.now()
+  // The RUN clock (runClock): the word rides the value so node-card and
+  // timeline child clocks can never be mistaken for it.
+
   const bits = [displayTitle(run), runStatusLabel(run, stale), nodesCount(run)]
-  const elapsed = start && end > start ? end - start : null
-  // WF-06: the pill's elapsed is the RUN clock — the word rides the value so
-  // node-card and timeline child clocks can never be mistaken for it.
-  if (elapsed != null) bits.push(`run ${fmtDur(elapsed)}`)
+  const clk = runClock(run)
+  if (clk.label) bits.push(`run ${clk.label}`)
   // #48: the pill speaks the ONE tone table — its tone entry IS NODE_TONE's
   // (parity is a law; a forked palette is the bug class).
-  // l8i: the demoted template rides the model as secondary metadata — the
+  // The demoted template rides the model as secondary metadata — the
   // collapsed line never prints it; the card surfaces it on hover/detail.
   return { collapsedLine: bits.join(' · '), expanded: false, template: templateTag(run),
            tone: NODE_TONE[run?.status] || NODE_TONE.pending }
@@ -887,7 +855,7 @@ function DirectiveBody({ id }) {
     return jsxs('span', {
       style: { ...frame, flexDirection: 'row', alignItems: 'center', gap: 6, cursor: 'pointer' },
       role: 'button',
-      // l8i: hover is where the demoted template rides on the compact pill.
+      // Hover is where the demoted template rides on the compact pill.
       title: pill.template ? `template ${pill.template} — Expand` : 'Expand',
       onClick: () => setOpen(true),
       children: [
@@ -899,15 +867,14 @@ function DirectiveBody({ id }) {
       ]
     })
   }
-  const start = parseTime(data.started)
-  const end = runIsTerminal(data) ? parseTime(data.updated) : Date.now()
+
   const nodes = data.graph?.nodes || []
-  // RC ch4 (same-run identities): one selector law for the fan open/pick
-  // guards — a fanOpen/fanItem from ANOTHER run can never drive this card.
+  // One selector law for the fan open/pick guards — a fanOpen/fanItem from
+  // ANOTHER run can never drive this card.
   const openDef = fanOpenFor(data, fanOpen)
   const rows = openDef ? fanItems(openDef, (data.nodes || {})[openDef.id], data.events) : null
   const picked = fanPickedRow(data, openDef, fanItem, rows)
-  const headerRows = inlineHeader(data, start ? end - start : null)
+  const headerRows = inlineHeader(data, runClock(data).ms)
   return jsxs('span', {
     style: frame,
     children: [
@@ -935,11 +902,11 @@ function DirectiveBody({ id }) {
 }
 
 /** Inline fan-out expansion under the mini-DAG: item chips, then the picked
- *  item's detail. Clicks inside never bubble to the card's navigate.
- *  RC ch4: the header labels the fraction as the FANOUT AGGREGATE (MF1 fix —
- *  an aggregate badge never poses as the child's verdict) and the threshold
- *  ladder rides its own row: exact `${results}/${total} results` + threshold
- *  tick, never a tweened numerator, "quorum" never surfaces as copy. */
+ *  item's detail. Clicks inside never bubble to the card's navigate. The
+ *  header labels the fraction as the FANOUT AGGREGATE (an aggregate badge
+ *  never poses as the child's verdict) and the threshold ladder rides its
+ *  own row: exact `${results}/${total} results` + threshold tick, never a
+ *  tweened numerator, "quorum" never surfaces as copy. */
 function FanStrip({ runId, def, rows, picked }) {
   const c = fanCounts(rows)
   const t = fanThreshold(def, rows)
@@ -992,7 +959,7 @@ function FanStrip({ runId, def, rows, picked }) {
 // Compact DAG for the transcript card: same band-wrap layout + edge tones as
 // the page, pills instead of cards. Pills are measured after mount AND every
 // column is placed by bandRows, so it shares the page's no-clip no-scroll law.
-// RC ch4 (shared grammar, ported ONCE): this one function serves every
+// This one function serves every
 // expansion mount (directive card, rail strip, tray accordion) — route
 // identity, echoes and attempt ticks arrive here for all of them together.
 // When this run's open fan has COMMITTED child records they project as their
@@ -1028,15 +995,11 @@ export function MiniGraph({ detail }) {
     const out = nstate?.output
     // read-once: the guard and the interpolation below share this binding
     const apiCalls = nstate ? nstate.metrics?.api_calls : null
-    // SHARED set-size law (#733, finished here): the pill counts the law's
-    // membership the caller carries (def._fanMembers, computed once per render
-    // from fanItems — committed records, declared items, finished AND started
-    // indices; the same decoration _fanChild follows on the page canvas). The
-    // old own-derivation (all_results / legacy-items length) predated the law
-    // and answered '×?' for a running items_from fan whose started indices the
-    // page already counts, and shrank to the committed count mid-ladder — two
-    // memberships for one run. Widen over it, never shrink: a fanItems blind
-    // spot (legacy bare-item outputs) may only ADD to the count.
+    // SHARED set-size law: the pill counts the membership the caller
+    // carries (def._fanMembers, computed once per render from fanItems —
+    // committed records, declared items, finished AND started indices; the
+    // same decoration _fanChild follows on the page canvas). Widen over it,
+    // never shrink: a fanItems blind spot may only ADD to the count.
     const legacyItems = out && Array.isArray(out.all_results) ? out.all_results.length : out && Array.isArray(out.items) ? out.items.length : Array.isArray(fo?.items) ? fo.items.length : null
     const items = Math.max(def._fanMembers || 0, legacyItems || 0) || null
     const isOpen = !!fo && openDef?.id === def.id
@@ -1129,13 +1092,12 @@ const $railOpen = atom(null)
 // atom instrumentation); component bodies live beside the models below.
 // (test_register_surface locks the 'session-strip' registration.)
 export const $trayOpen = atom(null)
-// est-z717 SETTINGS GATE: the live-run tray is OPTIONAL until the native tray
-// SDK area lands (NousResearch/hermes-agent#133724). Tri-state atom:
-// null = not yet answered (renders HIDDEN — default OFF), true/false = the
-// answer of GET /settings (the door's owner_settings shape, plugins.entries.
-// hermes-workflows.settings.tray). In-memory plugin atom — never localStorage.
-// The PillRail is UNTOUCHED by this gate: it stays the always-on surface.
-// When #133724 lands, default-on rides that mount (one line in register()).
+// SETTINGS GATE: the live-run tray is OPTIONAL until the native tray SDK
+// area lands. Tri-state atom: null = not yet answered (renders HIDDEN —
+// default OFF), true/false = the answer of GET /settings. In-memory
+// plugin atom — never localStorage. The PillRail is UNTOUCHED by this
+// gate: it stays the always-on surface. When the SDK area lands,
+// default-on rides that mount (one line in register()).
 export const $trayGate = atom(null)
 
 /** Pure pill-toggle (exported so node can test the transition table without a
@@ -1179,20 +1141,33 @@ export function sessionStripArea(composerAreas) {
   return composerAreas?.tray ?? composerAreas?.underside ?? composerAreas?.top
 }
 
-/** Model split of one chat's runs: held first, then running by started desc,
- *  active capped at 3 with the rest as an overflow count; terminal runs fold
- *  into at most 5 lines (most recently updated first). */
+/** THE live/terminal partition (one comparator, three surfaces): held first,
+ *  then non-held live runs by started desc (unparseable starts sort last by
+ *  comparator arithmetic, stable insertion order otherwise); terminal runs
+ *  separate in input order; falsy entries are dropped. splitRuns, railModel
+ *  and trayRunModel all derive from THIS split, so their order parity is
+ *  structural, not a test-pinned coincidence. Pure, node-testable. */
+function liveSplit(runs) {
+  const held = [], rest = [], terminal = []
+  for (const r of runs || []) {
+    if (!r) continue
+    if (runIsTerminal(r)) terminal.push(r)
+    else if (r.status === 'held') held.push(r)
+    else rest.push(r)
+  }
+  rest.sort((a, b) => parseTime(b.started) - parseTime(a.started))
+  return { live: [...held, ...rest], terminal }
+}
+
+/** Model split of one chat's runs: the liveSplit order capped at 3 with the
+ *  rest as an overflow count; terminal runs fold into at most 5 lines (most
+ *  recently updated first). */
 export function splitRuns(runs) {
-  const list = runs || []
-  const live = list.filter(r => !runIsTerminal(r))
-  const terminal = list.filter(r => runIsTerminal(r))
-  const held = live.filter(r => r.status === 'held')
-  const rest = live.filter(r => r.status !== 'held')
-    .sort((a, b) => parseTime(b.started) - parseTime(a.started))
-  const active = [...held, ...rest]
+  const { live, terminal } = liveSplit(runs)
+
   return {
-    active: active.slice(0, 3),
-    overflow: Math.max(0, active.length - 3),
+    active: live.slice(0, 3),
+    overflow: Math.max(0, live.length - 3),
     terminalFold: terminal
       .sort((a, b) => parseTime(b.updated) - parseTime(a.updated))
       .slice(0, 5),
@@ -1235,7 +1210,7 @@ export function paneModel(runs, profilesBySession) {
   }
 }
 
-/** Own-property-only session->profile read (est-wk7l): a persisted session id
+/** Own-property-only session->profile read: a persisted session id
  *  that collides with an Object.prototype member (toString / constructor /
  *  __proto__) must never resolve through the prototype chain — the pane would
  *  print a native function or '[object Object]' as the agent's name. Only an
@@ -1260,33 +1235,28 @@ export function safeProfileLabel(map, sessionId) {
 const pillProgress = r =>
   (r?.nodes_done != null && r?.nodes_total != null) ? `${countCell(r.nodes_done, '?')}/${countCell(r.nodes_total, '?')}` : '?'
 
-/** Rail model over one chat's owned runs: the LIVE set folded into pills —
- *  held first, then running by started desc, capped at 3 (the same policy as
- *  splitRuns, which stays for the pane and the terminal fold). Pure, so node
- *  can test it without a DOM. */
+/** Rail model over one chat's owned runs: the liveSplit live set folded into
+ *  pills, capped at 3. Pure, so node can test it without a DOM. */
 export function railModel(ownedRunsList) {
-  const live = (ownedRunsList || []).filter(r => !runIsTerminal(r))
-  const held = live.filter(r => r.status === 'held')
-  const rest = live.filter(r => r.status !== 'held')
-    .sort((a, b) => parseTime(b.started) - parseTime(a.started))
-  const active = [...held, ...rest]
+  const { live } = liveSplit(ownedRunsList)
+
   return {
-    pills: active.slice(0, 3).map(r => ({
+    pills: live.slice(0, 3).map(r => ({
       id: r.id,
-      // l8i: instance label first — same resolver as the directive pill.
+      // Instance label first — same resolver as the directive pill.
       label: displayTitle(r),
       status: runStatusLabel(r),
       progress: pillProgress(r),
       held: r.status === 'held',
     })),
-    overflow: Math.max(0, active.length - 3)
+    overflow: Math.max(0, live.length - 3)
   }
 }
 
 export function Pill({ run, sid, open, onToggle, suppressGates }) {
-  // #48 F3 (deep review): the ACTUAL Pill (not just pillModel) borders itself
-  // from the ONE tone table — border colour and the open ring both read the
-  // run's NODE_TONE entry at render time; a table perturbation moves them.
+  // The ACTUAL Pill (not just pillModel) borders itself from the ONE tone
+  // table — border colour and the open ring both read the run's NODE_TONE
+  // entry at render time.
   const tone = NODE_TONE[run?.status] || NODE_TONE.pending
   // A div, not a <button>: held pills embed GateActions whose option buttons
   // are SDK Buttons — button-in-button is invalid DOM nesting and every gate
@@ -1294,7 +1264,7 @@ export function Pill({ run, sid, open, onToggle, suppressGates }) {
   // carries the toggle; GateActions sit beside it, not inside the clickable.
   return jsxs('div', {
     role: 'group',
-    // l8i: instance label in the tooltip headline; the demoted template rides
+    // Instance label in the tooltip headline; the demoted template rides
     // behind it as the secondary fact.
     title: templateTag(run)
       ? `${displayTitle(run)} (template ${run.name}) — node strip above the rail`
@@ -1307,22 +1277,20 @@ export function Pill({ run, sid, open, onToggle, suppressGates }) {
       display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 260,
       fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999,
       background: 'var(--ui-sidebar-surface-background, var(--card))',
-      // F8 (deep review): the previous value concatenated a box-shadow into the
-      // `border` shorthand — an invalid declaration the browser drops WHOLE, so
-      // the open pill lost its border entirely (inverted signal, not cosmetic).
-      // Ring rides on its own real property. #48 F3: both colours come from the
-      // ONE tone table (border = the state's borderColor; the open ring rides
-      // boxShadow as a centered color-mix of the state's accent).
+      // A box-shadow inside the `border` shorthand is an invalid declaration
+      // the browser drops WHOLE (the open pill would lose its border — an
+      // inverted signal): the ring rides its own real property, and both
+      // colours come from the ONE tone table (border = borderColor; ring =
+      // a centered color-mix of the state's accent).
       border: `1px solid ${tone.borderColor}`,
       boxShadow: open ? `inset 0 0 0 1px color-mix(in srgb, ${tone.color} 55%, transparent)` : undefined,
     },
     children: [
       jsxs('span', {
         role: 'button',
-        // F7 (deep review): role=button WITHOUT tabIndex is not focusable — a
-        // pill click left focus in the composer, the rail's onKeyDown never saw
-        // Escape, and the advertised Esc-collapse was dead (the first reader
-        // verified F6 closed but missed the regression F6 itself introduced).
+        // role=button WITHOUT tabIndex is not focusable — the advertised
+        // Esc-collapse would be dead. Focusable label + keyboard activation
+        // = the a11y contract of role=button.
         // Focusable label + keyboard activation = the a11y contract of role=button.
         tabIndex: 0,
         onClick: e => { e?.stopPropagation?.(); onToggle?.() },
@@ -1434,28 +1402,18 @@ export function trayScoping(runs, sid) {
 
 const runStatusOf = r => (r && r.status) || 'pending'
 
-/** ---- #230 RUNNING-ONLY LEDGER -------------------------------------------------
- *  The tray's ledger is the live set ONLY: rows = runs whose status ∉
- *  TERMINAL={done,failed,stopped,partial} (w2N-08: the est-3acn capped close
- *  is terminal — a capped run leaves like any other closed verdict). A
- *  terminal run LEAVES the tray outright —
- *  no ack-away ledger, no 60 s recap (both superseded, deleted with their
- *  exports). Ordering is THE SAME comparator as splitRuns: held first, then
- *  the rest by started desc — asserted as trayRunModel order == splitRuns
- *  active order on one shared ledger (splitRuns caps `active` at 3; the tray
- *  lists every live run, uncapped, same comparator). Pure, node-testable. */
+/** ---- Running-only ledger ---------------------------------------------------
+ *  The tray's ledger is the live set ONLY (liveSplit's live arm): a terminal
+ *  run LEAVES the tray outright — no ack-away ledger, no 60 s recap. Uncapped:
+ *  the tray lists every live run, the rail caps at 3; same comparator by
+ *  construction. Rows carry the raw status word (`pending` for an absent one).
+ *  Pure, node-testable. */
 export function trayRunModel(runs) {
-  const live = (runs || []).filter(r => r && !runIsTerminal(r))
-  const held = live.filter(r => runStatusOf(r) === 'held')
-  const rest = live.filter(r => runStatusOf(r) !== 'held')
-    .sort((a, b) => parseTime(b.started) - parseTime(a.started))
-  return { rows: [...held, ...rest].map(r => ({ id: r.id, status: runStatusOf(r), run: r })) }
+  return { rows: liveSplit(runs).live.map(r => ({ id: r.id, status: runStatusOf(r), run: r })) }
+
 }
 
-/** The live set as a PLAIN run array (#230 spec): the running-only ledger
- *  (status ∉ TERMINAL) in THE SAME comparator as splitRuns — held first,
- *  then the rest by started desc, uncapped. Terminal runs leave outright
- *  (no ack-away ledger, no 60 s recap window — the tray never renders one). */
+/** The live set as a PLAIN run array — the same rows, unwrapped. */
 export function trayLiveModel(runs) {
   return trayRunModel(runs).rows.map(r => r.run)
 }
@@ -1473,19 +1431,14 @@ export function flipChevron(current) {
   return current ? '▴' : '▾'
 }
 
-/** Pure visibility rule: zero rows (an empty ledger, a null ledger, a bare
- *  {rows:[]} model, or a ledger of ONLY terminal runs — they all produce
- *  zero rows) hides the tray entirely: the collapsed row renders nothing.
- *  Accepts the trayRunModel model OR a plain live-set array (the
- *  trayLiveModel shape) — both are zero when nothing lives.
- *  est-z717 SETTINGS GATE (2nd arg): the tray renders ONLY under the owner's
- *  explicit opt-in — `gate === true`, the answer of GET /settings (the door's
- *  owner_setting('tray'), plugins.entries.hermes-workflows.settings.tray).
- *  Anything else — absent, null (never fetched / backend down), false, a
- *  truthy non-boolean — stays HIDDEN: default OFF while the native tray SDK
- *  area (hermes-agent#133724) is unlanded; when it lands, default-on rides
- *  that mount. (The retired #22 wall-clock parity arg is replaced here —
- *  #230 already ignored it, there is no recap window.) */
+/** Pure visibility rule: zero rows hides the tray entirely (an empty ledger,
+ *  a null ledger, a bare {rows:[]} model, or only-terminal runs all produce
+ *  zero rows) — the collapsed row renders nothing. Accepts the trayRunModel
+ *  model or a plain live-set array. SETTINGS GATE (2nd arg): the tray renders
+ *  ONLY under the owner's explicit opt-in — `gate === true`, the answer of
+ *  GET /settings (owner_setting('tray')). Anything else — absent, null,
+ *  false, a truthy non-boolean — stays HIDDEN: default OFF while the native
+ *  tray SDK area is unlanded; when it lands, default-on rides that mount. */
 export function trayShouldShow(model, gate) {
   if (gate !== true) return false
   const rows = Array.isArray(model) ? model : ((model && model.rows) || [])
@@ -1552,21 +1505,13 @@ export function RunTrayRow({ runs, count, expanded, onExpand }) {
   }, 'tray-row')
 }
 
-function trayElapsed(r) {
-  // Wall-clock elapsed since the run started (useTick re-renders the live
-  // tray every second, so the figure ages honestly; 'updated' is a node
-  // commit time, not "now" — a held run's elapsed must keep counting).
-  const start = parseTime(r.started)
-  return start ? fmtDur(Math.max(0, Date.now() - start)) : ''
-}
-
 const trayBarPct = r => (r?.nodes_done != null && r?.nodes_total != null && r.nodes_total > 0)
   ? `${Math.floor((r.nodes_done / r.nodes_total) * 100)}%` : '0%'
 
-/** Per-run chip (design row anatomy). Title is the ONE l8i resolver
+/** Per-run chip (design row anatomy). Title is the ONE title resolver
  *  (instance label first — lane_key's human segment, else description, else
  *  name); the demoted template rides a muted badge beside it. lane_key and
- *  token totals have NO read-model surface on rows predating the l8i read
+ *  token totals have NO read-model surface on rows predating the recorded-session read
  *  (the door's lane ledger and per-run token rollup are not exposed on
  *  /runs): the chips render ONLY when the run record carries the field — an
  *  absent fact is never fabricated (the rail's '?' law). The current-node
@@ -1598,7 +1543,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
     children: [
       jsx('span', { style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
       jsx('span', { style: { fontWeight: 600 }, children: displayTitle(r) }, 'name'),
-      // l8i: the template word is secondary metadata — muted, after the
+      // The template word is secondary metadata — muted, after the
       // (also-secondary) lane chip; the full lane_key chip stays so a
       // team-prefixed key reads whole next to its short title segment.
       templateTag(r)
@@ -1614,7 +1559,9 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
         style: { width: trayBarPct(r), minWidth: 24, height: 4, borderRadius: 2, background: tone.color, opacity: 0.6 }
       }, 'bar'),
       current ? jsx('span', { style: { opacity: 0.7 }, children: `→ ${current}` }, 'current') : null,
-      trayElapsed(r) ? jsx('span', { style: { opacity: 0.6 }, children: trayElapsed(r) }, 'elapsed') : null,
+      // runClock: a held row's elapsed keeps counting to now (updated is a
+      // node commit time, not "now"), and useTick re-renders every second.
+      runClock(r).label ? jsx('span', { style: { opacity: 0.6 }, children: runClock(r).label }, 'elapsed') : null,
       (ti != null || to != null)
         ? jsx('span', { title: 'tokens in ▸ out', style: { opacity: 0.7 }, children: `${kfmt(ti ?? 0)}▸${kfmt(to ?? 0)}` }, 'tokens')
         : null,
@@ -1666,7 +1613,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
     ? trayScoping(runs, sid)
     : (runs || []).filter(r => r && !runIsTerminal(r))
   const model = trayRunModel(scoped)
-  // est-z717: the settings gate rides as a PROP from the mount owner (the
+  // The settings gate rides as a PROP from the mount owner (the
   // $trayGate atom value resolved by SessionStrip via useValue — F2 law,
   // never an atom .get inside a component). Default OFF: only literal true
   // shows the tray; the PillRail below is never gated.
@@ -1740,7 +1687,7 @@ export function SessionStrip() {
   const trayExpanded = !!(trayState && trayState.expanded)
   const railRef = useRef(null)
   const trayRef = useRef(null)
-  // est-z717 settings gate (in-memory atom, hook order unconditional): null =
+  // Settings gate (in-memory atom, hook order unconditional): null =
   // unanswered => HIDDEN (default OFF); register()'s bootstrap fills it from
   // GET /settings. PillRail stays mounted regardless (always-on surface).
   const trayGate = useValue($trayGate)
@@ -1817,7 +1764,7 @@ export function SessionStrip() {
             type: 'button', className: 'text-[0.6875rem] text-(--ui-text-tertiary)',
             style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, textAlign: 'left' },
             onClick: () => $stripFold.set(folded ? pairKey : null),
-            // WF-05 (QA 2026-10-27): the chevron answers the CURRENT state —
+            // The chevron answers the CURRENT state —
             // ▸ points right while collapsed, ▾ opens downward when expanded
             // (the fold's own disclosure vocabulary, one glyph one truth).
             children: [`${folded ? '▸' : '▾'} ${terminalTotal} finished`]
@@ -1830,10 +1777,10 @@ export function SessionStrip() {
               type: 'button', className: 'text-left text-[0.6875rem] text-(--ui-text-tertiary)',
               style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
               onClick: () => openRun(r.id),
-              // l8i: the fold's row leads with the instance label, same law.
+              // The fold's row leads with the instance label, same law.
               children: `${displayTitle(r)} · ${runStatusLabel(r)} · ${ago(r.updated) || 'unknown'}`
             }, r.id)),
-            // WF-04 (QA 2026-10-27): the fold lists at most 5 but the label
+            // The fold lists at most 5 but the label
             // counts ALL N — the hidden rows keep an explicit affordance to
             // the pane that lists every one (label N, rendered K used to
             // silently lose N−K finished runs).
@@ -1896,7 +1843,7 @@ function gateDwell(gate, answered, events) {
 export function gateAnswerFor(detail, def, st) {
   const gs = detail && detail.gates
   if (gs && Object.prototype.hasOwnProperty.call(gs, String(def.id))) {
-    const g = gs[String(def.id)]   // own-property only (est-wk7l): a node id
+    const g = gs[String(def.id)]   // own-property only: a node id
     if (g && typeof g === 'object' && 'answer' in g) return g  // like 'toString' never resolves via the prototype
   }
   const out = st && st.status === 'done' ? st.output : null
@@ -2070,7 +2017,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 'mt-1 flex items-center gap-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
                 jsx('span', { children: statusLabel(status) }),
                 fc ? jsx('span', { children: fanSummary(fc) }) : null,
-                // WF-06 (QA 2026-10-27): the card's elapsed is the NODE clock
+                // The card's elapsed is the NODE clock
                 // (record ms — the child wall this node billed), a different
                 // source than the header's run clock; the word labels it.
                 dur ? jsx('span', { children: `node ${dur}` }) : null,
@@ -2118,7 +2065,7 @@ const EDGE_TONE = {
   skipped: 'var(--ui-text-tertiary)'
 }
 
-// #133: wall-meter word tones (Vitals). Declared here, right after EDGE_TONE:
+// Wall-meter word tones (Vitals). Declared here, right after EDGE_TONE:
 // a top-level const here reads EDGE_TONE at module-eval time, so it must not
 // sit above the palette (TDZ). The words are the run_state meter vocab verbatim.
 const METER_TONE = { 'on-track': EDGE_TONE.running, 'near-wall': EDGE_TONE.held, 'over-p95': EDGE_TONE.failed }
@@ -2153,7 +2100,7 @@ export const NODE_TONE = {
 // The ask vocabulary says 'waiting', the read model says 'pending' — the SAME
 // entry, not a twin: one table, one voice.
 NODE_TONE.waiting = NODE_TONE.pending
-// WF-02 (QA 2026-10-27): cancelled is never a failure — the SAME neutral, calm
+// Cancelled is never a failure — the SAME neutral, calm
 // entry as skipped (stop != failure, the #7 law; a resume re-drives it).
 NODE_TONE.cancelled = NODE_TONE.skipped
 // w2N-08: the budget-capped close (est-3acn) is a CLOSED verdict — the SAME
@@ -2164,7 +2111,7 @@ NODE_TONE.cancelled = NODE_TONE.skipped
 NODE_TONE.partial = NODE_TONE.stopped
 
 // @scope motion-tokens begin (bd_2026-11-13-s20-motion-style)
-// The registered motion vocabulary (ui2 DESIGN Round 10, "Registered motion
+// The REGISTERED motion vocabulary ("Registered motion
 // tokens"): the fifteen dur/ease tokens below are the WHOLE timing vocabulary
 // the plugin ships — verbatim names, verbatim values, table order pinned by
 // tests/ship20-style-identity.mjs. The consolidated sheet in the
@@ -2232,10 +2179,10 @@ export function PolishStyles() {
 /** Pure edge-flow decision (exported so node can pin the truth table):
  *  running upstream => march; items_from data edge => shimmer ONLY while the
  *  consumer runs (data arriving is the live moment, calm after); dead dashed,
- *  never animated, when the upstream failed OR — F5 (#48 deep review) — the
- *  downstream can no longer run (`canRun === false`, the canRun-style
- *  readiness the read model derives from dependencies + blocked_by) and its
- *  upstream is settled: done | failed | blocked. Pending => faint dots;
+ *  never animated, when the upstream failed OR the downstream can no longer
+ *  run (`canRun === false`, the readiness the read model derives from
+ *  dependencies + blocked_by) and its upstream is settled:
+ *  done | failed | blocked. Pending => faint dots;
  *  everything else calm. */
 export function edgeFlowPolicy(upState, downState, dataFlow = false, canRun = true) {
   if (upState === 'failed') return { flow: false, shimmer: false, dead: true, dash: '3 3' }
@@ -2260,19 +2207,17 @@ export function runHeaderModel(run) {
   const status = (run && run.status) || 'pending'
   const t = NODE_TONE[status] || NODE_TONE.pending
   const calm = runIsTerminal(run)
-  const start = parseTime(run?.started)
-  const end = calm ? parseTime(run?.updated) : Date.now()
-  const elapsed = start && end > start ? end - start : 0
+  const clk = runClock(run)
   const accent = t.color
   return {
-    status, accent, calm, elapsed, elapsedLabel: fmtDur(elapsed),
+    status, accent, calm, elapsed: clk.ms ?? 0, elapsedLabel: clk.label,
     gradient: calm
       ? `linear-gradient(90deg, ${accent} 0%, transparent 72%)`
       : `linear-gradient(90deg, ${accent} 0%, color-mix(in srgb, ${accent} 45%, transparent) 45%, transparent 100%)`
   }
 }
 
-// RC ch4 (route identity): every route carries a static identity stroke, a
+// Every route carries a static identity stroke, a
 // static target arrow (the existing marker) and matching open-ring endpoint
 // echoes. Six deterministic palette aliases cycle by dependency order; they
 // REUSE host palette tokens (--ui-purple/-cyan/-orange/-green/-yellow are the
@@ -2300,9 +2245,8 @@ function edgeTone(upState, downState) {
   return NODE_TONE.pending.color
 }
 
-// #48: the timeline reads the ONE tone table's colour column too — the same
-// decision tree as before, no parallel palette. WF-02 (QA 2026-10-27):
-// cancelled reads neutral like skipped/stopped, never the failed red.
+// The timeline reads the ONE tone table's colour column too: cancelled
+// reads neutral like skipped/stopped, never the failed red.
 const timelineTone = sp => sp.status === 'pending' ? NODE_TONE.pending.color
   : sp.status === 'skipped' || sp.status === 'stopped' || sp.status === 'cancelled' ? NODE_TONE.skipped.color
   : sp.kind === 'gate' && sp.status === 'held' ? NODE_TONE.held.color
@@ -2456,10 +2400,9 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
   }
   // #48: items_from data-flow edges (producer -> fan-out consumer) ride the
   // same rails as dependency edges but shimmer ONLY while the consumer runs.
-  // F4 (deep review): the dedup keeps ONE edge per link and ORs the data
-  // flags — the ordinary producer->fan-out shape (after:['gen'] AND
-  // fanout.items_from:'gen.items') must reach the policy data-classified,
-  // or the shimmer the promise makes is silently dropped by the seen-set.
+  // The dedup keeps ONE edge per link and ORs the data flags — the ordinary
+  // producer->fan-out shape (after AND items_from) must reach the policy
+  // data-classified, or the shimmer is silently dropped by the seen-set.
   for (const e of dataEdges) {
     if (!rects[e.from] || !rects[e.to] || e.from === e.to) continue
     const k = `${e.from}>${e.to}`
@@ -2468,9 +2411,9 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
     else byKey.set(k, { from: e.from, to: e.to, data: true })
   }
   const edges = [...byKey.values()]
-  // F5 (#48 deep review): canRun-style readiness derived the way the read
-  // model spells it — every `after` dep must be satisfied (done/skipped/
-  // partial) for a pending node to run; anything else is its blocked_by list.
+  // canRun-style readiness derived the way the read model spells it — every
+  // `after` dep must be satisfied (done/skipped/partial) for a pending node
+  // to run; anything else is its blocked_by list.
   const depSatisfied = st => st === 'done' || st === 'skipped' || st === 'partial'
   const canRunNow = def => {
     if (!def) return true
@@ -2509,7 +2452,7 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
     // one leaving the failure.
     const policy = edgeFlowPolicy(up, down, e.data, canRunNow(nodes.find(n => n.id === e.to)))
     const d = routeEdge(x1, y1, x2, y2, rects, [e.from, e.to])
-    // RC ch4 (identity layer): one deterministic tint per route, cycling by
+    // One deterministic tint per route, cycling by
     // dependency order. The identity stroke rides the SAME routed d as a
     // static 0.8px dashed overlay; matching open-ring echoes mark both ports;
     // the state stroke underneath keeps every incumbent dash/marker law.
@@ -2553,10 +2496,9 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
         jsx('marker', { id: `${mid}-live`, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto', markerUnits: 'userSpaceOnUse',
           children: jsx('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: 'context-stroke' }) }),
         jsx('marker', { id: `${mid}-dead`, viewBox: '0 0 10 10', refX: 10, refY: 5, markerWidth: 8, markerHeight: 8, orient: 'auto', markerUnits: 'userSpaceOnUse',
-          // F3 (deep review): the dead arrowhead follows the ONE table — it
-          // reads NODE_TONE.failed.color at render time like the failed edge
-          // stroke does, so a table perturbation moves stroke and head
-          // together (the old hardcoded EDGE_TONE.failed drifted on its own).
+          // The dead arrowhead follows the ONE table — it reads
+          // NODE_TONE.failed.color at render time like the failed edge
+          // stroke, so a table perturbation moves stroke and head together.
           children: jsx('path', { d: 'M 0 0 L 10 5 L 0 10 z', fill: (NODE_TONE.failed || NODE_TONE.pending).color }) })
       ] }),
       ...paths
@@ -2566,16 +2508,13 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
 
 /** Fan-out: the real card in front + the numeric items badge.
  *  THE one fan-stack (O4): the page canvas uses the card geometry (badge);
- *  MiniGraph's pills reuse it in pill mode (the pill carries its own ×N count).
- *  RC ch4 (ui2 FINAL incumbent-replacement ledger): the ghost rings/offset
- *  cards are RETIRED — footer ATTEMPT TICKS (3px squares, DESIGN ladder
- *  "Attempts: short footer ticks") replace ghost multiplication, not graph
- *  membership. The numeric terminal/count data the ghosts were decoration for
- *  stays exactly where it was (badge `${terminal}/${count}` / `×${count}`).
- *  Calm by construction: the stack mounts no <animate> in any state — flow
- *  lives only on edges via edgeFlowPolicy (the retired FanStack mapping was
- *  inferred liveness; ticks are static facts). Expanded: no ticks (the real
- *  cards are right there). */
+ *  MiniGraph's pills reuse it in pill mode (the pill carries its own ×N
+ *  count). Ghost rings/offset cards are RETIRED — footer ATTEMPT TICKS
+ *  (3px squares) replace ghost multiplication, not graph membership; the
+ *  numeric terminal/count data stays exactly where it was. Calm by
+ *  construction: the stack mounts no <animate> in any state — flow lives
+ *  only on edges via edgeFlowPolicy. Expanded: no ticks (the real cards
+ *  are right there). */
 const ATTEMPT_TICK = { size: 3, gap: 2, max: 3 }
 export function attemptTicks(count) {
   return Math.min(Math.max((count | 0) - 1, 0), ATTEMPT_TICK.max)
@@ -2735,7 +2674,7 @@ export function GraphView({ detail }) {
         const fm = fanMeta(def)
         if (!fm) return [card]
         const exp = isExpanded(def)
-        // RC ch4: the stack retired its ghost links (attempt ticks are
+    // The stack retired its ghost links (attempt ticks are
         // static), so it no longer consumes the flow policy — the live/
         // dataFlow props and their GraphView-side derivation went with them.
         const stack = jsx(FanStack, {
@@ -2819,7 +2758,7 @@ function Timeline({ detail }) {
   // a row selects the node so the wide Report panel shows it.
   return box(
     'flex w-60 shrink-0 flex-col gap-1.5 overflow-y-auto border-l border-(--ui-stroke-secondary) px-3 py-2',
-    // WF-06 (QA 2026-10-27): the axis total is the RUN wall measured on the
+    // The axis total is the RUN wall measured on the
     // event spine — named so it can't be confused with the header's clock.
     box('mb-1 flex items-center justify-between text-[0.6875rem] text-(--ui-text-tertiary)',
       jsx('span', { children: 'timeline' }), jsx('span', { title: 'run wall span (first → last event)', children: fmtDur(total) })),
@@ -2838,7 +2777,7 @@ function Timeline({ detail }) {
         children: [
           box('flex items-center justify-between gap-2',
             box('min-w-0 flex-1 truncate text-(--ui-text-secondary)', sp.id),
-            // WF-06: each row duration is the CHILD wall for that node
+            // Each row duration is the CHILD wall for that node
             // (node.started → node.finished on the event spine).
             jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', title: 'child wall (node.started → node.finished)', children: fmtDur(end - sp.start) })),
           jsx('div', {
@@ -2857,36 +2796,25 @@ function Timeline({ detail }) {
   )
 }
 
-// -- stored-session navigation (bd_2026-11-13-cj2, UI-2 RC navigation adapter) --
+// -- stored-session navigation ------------------------------------------------
 // BEGIN stored-session-nav
-// Read-only viewing law (synthesis/NAVIGATION.md §Resume-without-side-effects):
-// a conversation link opens/focuses the RECORDED stored session through
-// host.openSession — the SDK's own core door. Never composer, never a
-// hydration wait, resume, submit, insert, nudge, and never another session's
-// ID as a stand-in. The SDK was inspected at wiring time: openSession(
-// storedSessionId, options) takes the PluginOpenSessionOptions union
-// (hermes-agent apps/desktop/src/sdk/index.ts), whose `intent` admits
-// 'in-place'|'main'|'stack'|'tab'|'window'; there is NO `readOnly` option, so
-// none is invented — this block passes only the union's own default, made
-// explicit as data so the read-only route is visible at the call site.
-// Id verification is provenance, not parsing: an ID counts only when it rode a
-// designated recorded field — the run's owner stamp, or a node's backend
-// state.db-joined metrics.session_ids — and, for fields that mix runtime and
-// stored shapes (owner.session_id, a CLI-era runtime id), only the measured
-// stored-session shape qualifies (desktop-owned rows are `local-` + 64 hex;
-// that same string is the state.db sessions.id and the openSession key).
-// Wave D: provenance is also POSITION — of a node's attempt list only the LAST
-// (chronologically newest) row's ID stands for the CURRENT attempt; the selector
-// selects that one entry FIRST and validates it (shape + the read model's
-// session_ids_expired flag) and never falls back to another session's ID.
-// Wave E: where the read model can, position is REPLACED BY THE RECORD —
-// `session_current` carries the id of the exact `#a<attempt>` title the run's
-// own node/item record names as current (or null: a known attempt whose row is
-// gone). The binding outranks the last surviving entry; the last-entry law
-// stands only where no binding ships (claimless historical payloads).
-// Missing/expired/unverified renders unavailable and makes NO host call; an
-// absent adapter renders unavailable; a rejection stays a local error state
-// with the exact ID for inspection. No core DOM or storage mutation anywhere.
+// Read-only viewing law: a conversation link opens/focuses the RECORDED
+// stored session through host.openSession — the SDK's own core door. Never
+// composer, hydration wait, resume, submit, insert, nudge, and never another
+// session's ID as a stand-in. openSession's options union carries NO
+// readOnly option, so none is invented — the call site passes only the
+// union's own default, made explicit as data.
+// Id verification is provenance, not parsing: an ID counts only when it rode
+// a designated recorded field (the run's owner stamp, or a node's backend
+// state.db-joined metrics.session_ids), and for fields that mix runtime and
+// stored shapes only the measured stored-session shape qualifies
+// (`local-` + 64 hex — the state.db sessions.id and the openSession key).
+// Position and record: of a node's attempt list only the LAST row stands,
+// and where the read model binds the current attempt from the run's own
+// records (`session_current`) the binding outranks the last survivor.
+// SELECT BEFORE VALIDATE: a runtime-shaped, malformed or expiry-flagged
+// selection reads ABSENT — no walk-back. Missing/expired/unverified renders
+// unavailable and makes NO host call; no core DOM or storage mutation.
 const STORED_SESSION_SHAPE = /^local-[0-9a-f]{64}$/
 
 /** Recorded desktop-stored IDs only, in recorded order (runtime-shaped CLI IDs
@@ -2896,30 +2824,20 @@ export function storedSessionIds(metrics) {
   return raw.filter(s => typeof s === 'string' && STORED_SESSION_SHAPE.test(s.trim()))
             .map(s => s.trim())
 }
-/** The node's CURRENT recorded session. Wave E (captain missing-current
- *  counterexample): when the read model BINDS the current attempt from the
- *  run's own records (session_current — the id of the exact `#a<attempt>`
- *  title the node/item record names, or the computed absence null when that
- *  row never landed or was expunged), THAT binding is the destination: the
- *  last surviving entry of session_ids is inspection data only, and an older
- *  attempt is never promoted over a known-newer one whose row is gone. The
- *  bound entry is select-before-validated exactly like the last entry below —
- *  runtime-shaped, malformed, or flagged expired reads as ABSENT (null).
- *  Where no binding ships (historical/claimless payloads — a bare
- *  child_metrics fold has no run records in view; every navigation payload
- *  the surfaces ship goes through the record-bound projection), the
- *  CHRONOLOGICAL last-entry law stands: the read model ships attempts in
- *  (started_at, rowid) order, so the LAST entry IS the newest recorded
- *  attempt — attempt suffixes are never sorted lexically, or #a10 would beat
- *  #a2 and the link would open the older chat (pinned by
- *  tests/test_stored_session_order_cj2.py, replayed end-to-end by
- *  tests/test_current_attempt_replay_cj2.py). SELECT BEFORE VALIDATE either
- *  way: when the ONE selected entry is runtime-shaped, malformed, or flagged
- *  expired by the authoritative state.db lookup (session_ids_expired), the
- *  destination is ABSENT — no walk-back to an older attempt's session (the
- *  Wave A bless fell back to another session whose click opened the older
- *  chat under a rotation nobody verified). A rotated attempt re-lands this
- *  link on the fresh ID at the next fetch — no cached first ID, ever. */
+/** The node's CURRENT recorded session. Where the read model BINDS the
+ *  current attempt (`session_current` — the exact `#a<attempt>` title the
+ *  run's own record names, or the computed absence null) THAT binding is
+ *  the destination: the last surviving entry of session_ids is inspection
+ *  data only; an older attempt is never promoted. Where no binding ships
+ *  (historical/claimless payloads) the CHRONOLOGICAL last-entry law
+ *  stands: the read model ships attempts in (started_at, rowid) order, so
+ *  the LAST entry IS the newest — suffixes are never sorted lexically
+ *  (pinned by tests/test_stored_session_order_cj2.py, replayed by
+ *  tests/test_current_attempt_replay_cj2.py). SELECT BEFORE VALIDATE
+ *  either way: a runtime-shaped, malformed or expiry-flagged selection
+ *  reads ABSENT — no walk-back to an older attempt's session. A rotated
+ *  attempt re-lands this link on the fresh ID at the next fetch — no
+ *  cached first ID, ever. */
 export function latestStoredSessionId(metrics) {
   if (metrics && typeof metrics === 'object' && 'session_current' in metrics) {
     const cur = typeof metrics.session_current === 'string' ? metrics.session_current.trim() : ''
@@ -3019,7 +2937,7 @@ const TAIL_BYTES = 16384          // the contract's chosen constant, mirrored
 const defaultTabFor = st =>
   st === 'running' || st === 'failed' || st === 'partial' ? 'Log' : st === 'done' ? 'Output' : 'Prompt'
 
-// WF-03 (QA 2026-10-27): the backend node_facts substitutes the literal string
+// The backend node_facts substitutes the literal string
 // 'unknown' for every absent fact. unk stays the sentinel producer (the O2
 // contract — absent reads `unknown`, never a fabricated 0); the NodePanel
 // section renderers below HIDE sentinel-valued sections instead of printing
@@ -3027,7 +2945,7 @@ const defaultTabFor = st =>
 // honest sentences ('prompt: unknown (not persisted)' etc.).
 const unk = v => v == null || v === '' ? UNKNOWN : v
 const factText = v => typeof v === 'string' ? v : v == null ? UNKNOWN : (() => { try { return JSON.stringify(v, null, 2) } catch { return String(v) } })()
-// WF-03 (QA 2026-10-27): logBase/attemptNo are DISPLAY helpers of the panel
+// LogBase/attemptNo are DISPLAY helpers of the panel
 // log-head — an absent path/attempt reads an em-dash, never the raw word.
 const logBase = p => { const s = String(p ?? ''); const i = s.lastIndexOf('/'); return i < 0 ? (s || '—') : s.slice(i + 1) || '—' }
 const attemptNo = facts => {
@@ -3050,7 +2968,7 @@ function useNodeLogTail(runId, nodeId, facts, tab, open, live) {
 }
 
 function NodePanel({ detail }) {
-  // WF-03 (QA 2026-10-27): the backend node_facts substitutes the literal
+  // The backend node_facts substitutes the literal
   // string 'unknown' for absent facts. On screen that raw sentinel reads like
   // a broken sensor, so every FACTS section HIDES itself when its fact is not
   // known (unk stays the sentinel producer for the data layer; the tab bodies
@@ -3069,15 +2987,12 @@ function NodePanel({ detail }) {
   const rows = def && def.fanout ? fanItems(def, shown, detail.events) : null
   const picked = rows && fanItem && fanItem.runId === detail.id && fanItem.nodeId === def.id
     ? rows.find(r => r.index === fanItem.index) : null
-  // Picking a fan-out item swaps FACTS to that item's record: the backend ships
-  // per-item records merged as item_records[i] (same closed key set); where they
-  // are absent, the fanItems row is the only truth and every other fact reads
-  // `unknown`. Node-level facts arrive merged flat onto nodes[id] (the _view
-  // merge of wfcommon.node_facts), so `shown` IS the record read.
-  // est-zmpx8: 'refusal' rides the closed set (wfcommon.FACT_KEYS carries it since
-  // #584), so the synthesized fan-item shape stays key-complete; an item whose row
-  // carries no stamp keeps a null there — the section below hides it, never prints
-  // a fabricated one.
+  // Picking a fan-out item swaps FACTS to that item's record: the backend
+  // ships per-item records merged as item_records[i] (the same closed key
+  // set, 'refusal' stamp included — an item whose row carries no stamp
+  // keeps a null there, and the section below hides it, never prints a
+  // fabricated one). Node-level facts arrive merged flat onto nodes[id];
+  // `shown` IS the record read.
   const ITEM_FACTS = ['status', 'error_class', 'refusal', 'error', 'attempts', 'attempts_log', 'final', 'harvest', 'output', 'ms', 'started', 'log_path', 'prompt_path', 'efp', 'skey', 'steer']
   const facts = picked
     ? (shown.item_records && shown.item_records[picked.index])
@@ -3105,9 +3020,9 @@ function NodePanel({ detail }) {
         className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 text-[0.6875rem]',
         children: text }))
     : null
-  // FACTS (left column). WF-03 (QA 2026-10-27): a sentinel-valued or absent fact HIDES
-  // its section instead of printing the raw word 'unknown' — hidden is honest absence,
-  // never a fabricated value; structured facts print as JSON.
+  // FACTS (left column): a sentinel-valued or absent fact HIDES its section
+  // instead of printing the raw word — hidden is honest absence, never a
+  // fabricated value; structured facts print as JSON.
   const chip = (text, onClick, on) => jsx('button', {
     type: 'button', onClick,
     style: {
@@ -3122,14 +3037,11 @@ function NodePanel({ detail }) {
     ...(Array.isArray(def.inputs) ? def.inputs : []).map(s => chip(String(s), undefined, false)))
   const budgetBits = [['max_turns', def.max_turns], ['timeout', def.timeout], ['run_budget', def.run_budget], ['shape', def.shape]]
     .filter(([, v]) => factKnown(v))
-  // WF-02: a cancelled class keeps the error text but loses the red tone.
-  // bd_2026-11-25-cj2 (item source): the tone follows the SELECTED row's own
-  // class — facts carries it verbatim (the closed record, or the sourced
-  // decision synthesized into it). The node's aggregate class is a
-  // SIBLING's death, never this item's tone: when an item is picked, no
-  // 'shown' term is consulted anywhere in this panel (sourced absent
-  // optionals stay absent; the aggregate still owns everything with no
-  // item picked, and raw facts/telemetry/log routes stay separate).
+  // A cancelled class keeps the error text but loses the red tone. The
+  // tone follows the SELECTED row's own class — the node's aggregate
+  // class is a SIBLING's death, never this item's tone: with an item
+  // picked no 'shown' term is consulted; the aggregate owns everything
+  // only with no item picked.
   const cancelledClass = (facts && facts.error_class) === 'cancelled'
     || (picked && picked.errorClass) === 'cancelled'
   const steerTrip = facts?.steer
@@ -3156,14 +3068,11 @@ function NodePanel({ detail }) {
       : null,
     shown.parked ? sect('parked', box('text-xs text-(--ui-text-secondary)', factText(shown.parked))) : null,
     pre('error', facts && facts.error !== UNKNOWN ? facts.error : null, cancelledClass ? undefined : EDGE_TONE.failed),
-    // est-zmpx8 (the #584 residual): the refusal stamp — the machine-readable class
-    // of a REFUSAL (wf.py `_window_spent_record` → wfcommon.FACT_KEYS `refusal`) —
-    // renders verbatim beside the death facts. Same WF-03 discipline as error_class
-    // above: a sentinel/absent stamp hides its section, so rule 8 holds both ways —
-    // honest absence on screen, never a fabricated value. bd_2026-11-25-cj2 (item
-    // source): facts is the selected row's own closed fact set (or the sourced
-    // decision) — a node-level refusal never stands in for an item that refused
-    // nothing.
+    // The refusal stamp — the machine-readable class of a REFUSAL
+    // (wfcommon.FACT_KEYS `refusal`) — renders verbatim beside the death
+    // facts; a sentinel/absent stamp hides its section (honest absence,
+    // never a fabricated value). A node-level refusal never stands in for
+    // an item that refused nothing.
     factKnown(facts?.refusal)
       ? sect('refusal', box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)',
           unk(facts.refusal)))
@@ -3176,21 +3085,15 @@ function NodePanel({ detail }) {
       `${facts.efp}${shown.stale_of_amend ? ' · stale of amend' : ''}`)) : null,
     steerTrip ? sect('steer', box('text-xs text-(--ui-text-secondary)', steerTrip)) : null,
     factKnown(facts?.skey) ? sect('skey', box('text-xs select-text text-(--ui-text-tertiary)', facts.skey)) : null,
-    // bd_2026-11-13-cj2: the explicit conversation link, agent lanes only (an
-    // echo/gate node never had a child chat — the row would LIE there). The ID
-    // comes only from the backend's state.db-joined metrics.session_ids /
-    // item_metrics[i].session_ids; picked fan-out item swaps the row to that
-    // item's own recorded session. Expired row -> field gone at next fetch ->
-    // honest 'Session unavailable', never a stale link.
-    // Captain solo-to-fan correction: SELECTION IDENTITY determines the
-    // address BEFORE metrics are read. A picked item reads ONLY the evidence
-    // attached to its own row (the fanItems row carries that item's
-    // item_metrics entry verbatim — re-reading the map by index is a second
-    // lookup that can straddle a refresh) — when the whole item map or that
-    // row is absent (a real amend that turned a solo agent into a fan-out has
-    // no item data before the replacement spawns), the destination is ABSENT:
-    // the node's own metrics (its obsolete solo history) and a sibling item's
-    // row can never stand in as the item's destination. Pinned by
+    // The explicit conversation link, agent lanes only (an echo/gate node
+    // never had a child chat — the row would LIE there). The ID comes only
+    // from the backend's state.db-joined metrics.session_ids /
+    // item_metrics[i].session_ids; a picked item reads ONLY the evidence
+    // attached to its own row (re-reading the map by index is a second
+    // lookup that can straddle a refresh) — with no such row the
+    // destination is ABSENT: neither the node's own metrics (obsolete
+    // solo history) nor a sibling's row can stand in. An expired row reads
+    // honest 'Session unavailable', never a stale link. Pinned by
     // tests/test_selected_item_identity_cj2.py, and the paint/chat pair by
     // tests/test_display_authority_pair_cj2.py.
     def.type === 'agent'
@@ -3211,13 +3114,10 @@ function NodePanel({ detail }) {
       ? box('text-[0.6875rem] text-(--ui-text-tertiary)', logBase(facts?.prompt_path)) : null
   const tabBody = () => {
     if (activeTab === 'Output') {
-      // bd_2026-11-25-cj2 (panel detail): `facts` IS the chosen record — the
-      // picked item's own closed record (or the sourced decision) when an item
-      // is selected, the whole-node projection itself otherwise. An item with
-      // no output of its own reports honest absence here; the node aggregate,
-      // which may name a SIBLING's answer, may never stand in for it. The
-      // aggregate still owns Output with no item picked, and the raw node
-      // route is untouched.
+      // `facts` IS the chosen record — the picked item's own closed record
+      // (or the sourced decision), the whole-node projection otherwise.
+      // An item with no output of its own reports honest absence; the
+      // aggregate may never stand in for a SIBLING's answer.
       const out = fmtOutput(facts?.output)
       return out
         ? box('flex flex-col gap-1',
@@ -3263,18 +3163,16 @@ function NodePanel({ detail }) {
     'flex flex-col gap-3 border-t border-(--ui-stroke-secondary) p-4',
     box(
       'flex items-center gap-2',
-      // bd_2026-11-25-cj2 (item source): with an item picked, the header's
-      // badge and class ARE the item's — effStatus is that row's normalized
-      // status, facts.error_class the class its own record/decision names.
-      // Without a pick, facts IS shown and every expression here is the
-      // node reading it always gave.
+      // With an item picked, the header's badge and class ARE the item's
+      // — effStatus is that row's normalized status, facts.error_class the
+      // class its own record names. Without a pick, facts IS shown.
       jsx(Dot, { status: effStatus }),
       box('min-w-0 flex-1 truncate text-sm font-medium', name),
       jsx(Badge, { variant: 'outline', children: statusLabel(effStatus) }),
       // F2 desktop (RATIFY): delegation badge — ONLY when the def carries
       // `profile`; a no-team def yields null and the panel is byte-identical.
       def.profile ? jsx('span', { title: `as @${def.profile}`, className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: `as @${def.profile}` }) : null,
-      // WF-03: the header never prints a raw sentinel — an unknown error_class
+      // The header never prints a raw sentinel — an unknown error_class
       // hides its chip; the model·provider·reasoning line renders only the
       // parts the record actually carries.
       factKnown(facts?.error_class)
@@ -3330,17 +3228,17 @@ export function WorkflowsPage() {
                 box(
                   'flex items-center gap-2 border-b border-(--ui-stroke-secondary) px-4 py-2',
                   jsx(Dot, { status: d.status }),
-                  // l8i: the record page heads with the instance label; the
+                  // The record page heads with the instance label; the
                   // demoted template rides a muted kind badge beside it.
                   box('text-sm font-medium', displayTitle(d)),
                   templateTag(d) ? jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', title: 'template', children: `template ${templateTag(d)}` }) : null,
                   box('text-xs text-(--ui-text-tertiary)', runStatusLabel(d)),
                   // Agent-first (2026-10-03): the record page names the launching
                   // agent next to the state — the same fact the pane row shows,
-                  // honest 'unknown' included (deep review #156 A2 — one law,
+                  // honest 'unknown' included (one law,
                   // both surfaces; never a fabricated name).
                   jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', title: 'launched by this agent', children: `@${originLabel(d.owner, d.owner_profile)}` }),
-                  // bd_2026-11-13-cj2: the launch receipt's inverse — an explicit
+                  // The launch receipt's inverse — an explicit
                   // link to the RECORDED owner session (owner.ui_session_id, or
                   // owner.session_id only when it is stored-shaped; never the
                   // viewer's focused chat, never another session). Missing or
@@ -3351,7 +3249,7 @@ export function WorkflowsPage() {
                     note: 'no stored owner session recorded',
                     focusKey: `${d.id}:owner`
                   }),
-                  // WF-06 (QA 2026-10-27): the record header shows the RUN
+                  // The record header shows the RUN
                   // wall — the word keeps it distinct from the node cards'
                   // node clocks and the timeline's child spans.
                   hdr.elapsed ? jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: `run ${hdr.elapsedLabel}` }) : null,
@@ -3378,33 +3276,19 @@ export function WorkflowsPage() {
 // count (the tab title); no statusbar chip, no second count anywhere.
 
 // ==== @scope window-ownership (bd_2026-11-13-s20-fleet-window) ====
-// The hygiene census counts WINDOWS, separately from workflow run counts
-// (e7h fleet order; ui2 synthesis FINAL.md 'pane census' + 'tab count': the
-// window census is separately defined, never a duplicate run count).
-// Ownership is taken from the ACTUAL SDK surface, surveyed at the pinned
-// source hermes-agent@8b66a51036c1e20920a17cdd049fdf55c968d683
-// (apps/desktop/src/sdk/index.ts):
-// the exported host has state/settings/notify/navigate/sessions/request/
-// composer and NONE of them reports a window. host.state exposes only
-// session/gateway/profile/viewport readonly atoms (sdk/index.ts:670-717);
-// host.sessions is pin/reorder/reorderPinned/setColour only
-// (sdk/sessions.ts); the session-window door resolves to Promise<void>
-// (sdk/index.ts:957) — a handle-less open cannot seed an owned set; and the
-// app's window store (@/store/windows) is app-internal, not re-exported.
-// There is no window enumeration and no window close verb on the surface.
-// A plugin-side registry would therefore be bookkeeping, not ownership —
-// and a capability probed under a name the SDK has never carried is a
-// guess, not a survey. So the surveyed conclusion stands, pinned by
-// tests/ship20-fleet-window{,-render}.mjs rather than feature-detected:
-// window ownership is UNAVAILABLE, and the census says exactly that in
-// words. No number is fabricated.
-// UNPROVABLE CLOSING PREDICATE, named: with no close handle the plugin
-// cannot instruct a Desktop window to close, and with no enumeration it
-// cannot observe one closed — any Close here would restate bookkeeping, not
-// close anything. The close verb below therefore touches nothing at all:
-// zero door calls means conversation history and every window stay
-// byte-identically unreachable. When core ships a real ownership surface
-// (live check: bead bd_2026-11-13-s20-native-fleet), this region revises.
+// The hygiene census counts WINDOWS, separately from run counts — never a
+// duplicate run count. The surveyed SDK surface (apps/desktop/src/sdk/
+// index.ts) exposes no window enumeration and no window close verb
+// (host.sessions is pin/reorder/reorderPinned/setColour only; the
+// session-window door resolves to Promise<void> — a handle-less open
+// cannot seed an owned set). A plugin-side registry would therefore be
+// bookkeeping, not ownership, so window ownership is UNAVAILABLE and the
+// census says exactly that in words — no number is fabricated. With no
+// close handle the plugin cannot instruct a Desktop window to close and,
+// with no enumeration, cannot observe one closed: a Close would restate
+// bookkeeping, not close anything, so the
+// close verb below touches nothing. When a real ownership surface
+// ships, this region revises.
 export const WINDOW_CENSUS_LABELS = ['Live', 'Done', 'Unowned']
 export const WINDOW_CENSUS_STATE = 'unavailable'
 export const WINDOW_CLOSE_STATE = 'unavailable'
@@ -3412,7 +3296,7 @@ export const WINDOW_CLOSE_PREDICATE = 'unprovable'
 
 /** Zero-arity by law: the census sentence takes no data argument, so it is
  *  structurally incapable of re-reading the run rows or run counts it must
- *  stay independent of (ui2 tab-count law). */
+ *  stay independent of the tab-count law. */
 export function windowCensusLine() {
   return `${WINDOW_CENSUS_LABELS.join(' · ')} · ${WINDOW_CENSUS_STATE}`
 }
@@ -3440,7 +3324,7 @@ export function PaneTabTitle() {
 }
 
 export function PaneRow({ run, thisChat }) {
-  // l8i (instance-label-first law): the fleet landing row has WIDTH, so it is
+  // The fleet landing row has WIDTH, so it is
   // the one surface that keeps a template COLUMN — run.name (the template)
   // renders as a muted column beside the instance label, never as the title.
   const t = templateTag(run)
@@ -3457,10 +3341,8 @@ export function PaneRow({ run, thisChat }) {
   else if (run.status === 'failed') fact = run.runner_exit?.reason || 'failed'
   else if (run.status === 'interrupted') fact = `interrupted · ${nodesCount(run)}`
   else if (run.status === 'running') {
-    const start = parseTime(run.started)
-    const elapsed = start ? fmtDur(Date.now() - start) : ''
     const idle = run.metrics ? idleS(run.metrics) : null
-    fact = [`${nodesCount(run)}`, elapsed, idleCell(idle)].filter(Boolean).join(' · ')
+    fact = [`${nodesCount(run)}`, runClock(run).label, idleCell(idle)].filter(Boolean).join(' · ')
   } else fact = ago(run.updated)
   return jsx(PanelListRow, {
     active: false,
@@ -3469,13 +3351,13 @@ export function PaneRow({ run, thisChat }) {
       className: 'inline-flex min-w-0 items-center gap-1',
       children: [
         jsx('span', { className: 'truncate', children: displayTitle(run) }),
-        // l8i: the template COLUMN (the fleet view has the width for it).
+        // The template COLUMN (the fleet view has the width for it).
         // Unlabeled runs resolve to name, so the column prints only when it
         // is a genuinely SECOND fact (templateTag nulls the duplicate).
         t ? jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: 'template', children: t }) : null,
         // Agent-first (2026-10-03): who launched it, on EVERY row — including
         // the honest word 'unknown' when the read model cannot attribute it
-        // (deep review #156 A2: 'originator on every row' is the law; silence
+        // ('originator on every row' is the law; silence
         // was a contrary contract). Never a fabricated name.
         jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: `launched by @${run.origin || 'unknown'}`, children: `@${run.origin || 'unknown'}` }),
         thisChat ? jsx(PanelPill, { tone: 'muted', children: 'this chat' }) : null
@@ -3516,12 +3398,11 @@ export function WorkflowsPane() {
   // it's a fact about the row, not an ownership gate.
   const { running, rest } = paneModel(runs, null)
   // The census counts are the backend's full-census numbers (wfcommon
-  // run_summary); absent means unknown, never a fabricated zero. WF-07
-  // (QA 2026-10-27): run_summary answers the full-census count at the TOP
-  // LEVEL ({total, counts}) — counts carries no total key, so the census
-  // reads data.total first (counts.total stays the fallback for legacy
-  // payloads; 'runs ?' on a payload that answers a number was the bug).
-  // bd_2026-11-13-yjp: the summary stays GLOBAL and distinct from the loaded
+  // run_summary); absent means unknown, never a fabricated zero.
+  // run_summary answers the full-census count at the TOP LEVEL
+  // ({total, counts}) — the census reads data.total first
+  // (counts.total stays the fallback for legacy payloads).
+  // The summary stays GLOBAL and distinct from the loaded
   // rows — when the bounded walk could not cover the counted census (a page
   // flaked mid-walk, or the hard page cap was hit) the line says
   // `loaded N of M` instead of implying every counted run is on screen.
@@ -3531,12 +3412,12 @@ export function WorkflowsPane() {
   // F1 (ASTRA REVIEW-2): the fetcher records `truncated` when the hard page cap
   // clipped the walk — a measured fact independent of any total. The census
   // line discloses the clip even when no numeric total implies it.
-  // REPAIR (recover-the-four independent review, #726 HOLD): the cap proves
-  // the scan STOPPED, not that an unread row EXISTS — an exactly-3000 census
-  // and a 3001-row one answer page 30 identically when the total is omitted,
-  // so the unknown-total disclosure says `more unknown (page cap)` and never
-  // claims 'more exist'. Only a CONFIRMED total carries a shortfall claim
-  // (`loaded N of M`), because the number — not the cap — is the evidence.
+  // The cap proves the scan STOPPED, not that an unread row EXISTS — an
+  // exactly-3000 census and a 3001-row one answer page 30 identically
+  // when the total is omitted: the unknown-total disclosure says
+  // `more unknown (page cap)`, never 'more exist'. Only a CONFIRMED total
+  // carries a shortfall claim (`loaded N of M`) — the number, not the
+  // cap, is the evidence.
   const truncated = data?.truncated === true
   let census
   if (!counts) census = 'runs unknown'
@@ -3547,7 +3428,7 @@ export function WorkflowsPane() {
   }
   if (truncated && !(typeof total === 'number' && typeof loaded === 'number' && loaded < total))
     census += ` · first ${loaded} loaded — more unknown (page cap)`
-  // Agent-first pane law (owner, est-wk7l round): THE REST renders EVERY row —
+  // Agent-first pane law: THE REST renders EVERY row —
   // no pane-level cap, no fold. paneModel is uncapped and the consumer must
   // not re-introduce one (the old slice(0,10)+show-all fold made the PR body's
   // "no caps on foreign runs" a lie; the render pin mounts the pane with >10
@@ -3614,11 +3495,9 @@ export default {
   register(ctx) {
     ctxRest = (path, opts) => ctx.rest(path, opts)   // keep the api() error wrapper — never reassign api
 
-    // est-z717 tray settings gate: ONE bootstrap read of the door's owner
-    // settings (GET /settings -> {tray}) resolved into $trayGate. FAIL-CLOSED
-    // by construction: until the answer arrives $trayGate stays null and the
-    // tray hides; a backend error leaves it null (hidden) forever — the
-    // default-OFF law (the native tray SDK area #133724 is unlanded).
+    // Tray settings gate: ONE bootstrap read of the door's owner-setting
+    // answer feeds the atom — hidden until answered true, the
+    // default-OFF law (the native tray SDK area is unlanded).
     api('/settings').then(s => { $trayGate.set(s?.tray === true) }).catch(() => {})
 
     ctx.register({
@@ -3670,13 +3549,12 @@ export default {
 
 // ==== region motion-allocator @scope begin (bd_2026-11-13-s20-motion-core) ====
 // One bounded motion admission engine for the graph AND its associated
-// collection surfaces — ui2/synthesis/DESIGN.md, "Phase, liveness and hard
-// budget". Pure over an injected clock: every temporal decision is a function
+// collection surfaces ("Phase, liveness and hard budget").
+// Pure over an injected clock: every temporal decision is a function
 // of the labelled schedule the caller replays via advance(now), so this region
 // needs no mounted surface, no DOM access and no wall-clock timers ("timers
 // cannot evade this limit"). Live shards call request()/insert() on state
-// transitions; nothing here renders, mounts, emits or identifies CSS
-// (s20-motion-style owns emission identity).
+// transitions; nothing here renders, mounts, emits or identifies CSS.
 
 export const MOTION_CAP = 12
 // Priority classes, highest first: transitions, attention, running glyphs,

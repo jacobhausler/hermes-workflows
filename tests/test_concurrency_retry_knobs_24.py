@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""#24 knob family: launch-time concurrency validation/receipt + work-metered retry.
+"""#24 knob family: launch-time concurrency validation + work-metered retry.
 
 Before this fix the knobs were live-but-unreachable: wf.py read meta["concurrency"]
 (default 4) and meta["item_concurrency"] (default 8) from run.json, but the door
@@ -10,12 +10,11 @@ IDENTICAL wall (node.timeout re-read from the same def every spawn), so a 2400 s
 burned 2x2400 s of wall for zero result.
 
 Part A (door, in-process, fake bin): graph-level keys accepted + validated with the
-repo's reject shape; run/amend bakes the effective value + provenance into run.json;
-a missing knob adds NO keys (key-set frozen for pre-existing run.json readers).
-Part B (runner subprocess + fake hermes): concurrency.applied receipt with observed
-receipt; loud mismatch receipt; a knob-free run emits NOTHING (ratified: zero
-concurrency.applied / node.running_width events, no wall stamp, no spawn-wall env —
-the legacy event stream stays byte-identical to the frozen capture) yet launches; work-metered
+repo's reject shape; run/amend bakes the EFFECTIVE value into run.json; a missing
+knob adds NO keys (key-set frozen for pre-existing run.json readers).
+Part B (runner subprocess + fake hermes): a knob-free run launches (the legacy
+event stream stays byte-identical to the frozen capture: no wall stamp, no
+spawn-wall env); work-metered
 timeout retry (second spawn resumes, inherits ~remaining wall, emits dead_letter
 exactly once, never a third spawn); a zero-ledger hang stays wall-only (2 spawns).
 
@@ -140,21 +139,16 @@ if rid:
     call(action="stop", run_id=rid); wait_dead(rid)
     m = run_json_meta(rid)
     # #100 item 4 (main ruling, rides the rebase): an over-default author ask
-    # bakes DOWN to the default; the raw ask lands in _requested.
-    check("run.json carries requested values",
-          m.get("_requested", {}).get("concurrency") == 16
-          and m.get("_requested", {}).get("item_concurrency") == 12
-          and m.get("concurrency") == 4 and m.get("item_concurrency") == 8
+    # bakes DOWN to the default; the applied values are the whole truth.
+    check("run.json carries the applied bake",
+          m.get("concurrency") == 4 and m.get("item_concurrency") == 8
           and m.get("retry") == {"mode": "work-metered", "resume_floor_s": 30}, m)
-    check("run.json carries author-vs-default provenance",
-          (m.get("knobs_provenance") or {}).get("concurrency") == "author"
-          and (m.get("knobs_provenance") or {}).get("retry") == "author", m)
 
 # #580 B1 (launch-frozen law — grammar.md line 7's promise made code): an amend
 # NEVER re-bakes the knob family. The runner's hot-reload seam re-reads only
 # graph.json at the wave boundary, so a re-baked run.json would disagree with
-# the live scheduler until respawn; the launch-time bake and its provenance
-# STAND, and the amend response names the frozen values (knobs_frozen).
+# the live scheduler until respawn; the launch-time bake STANDS, and the amend
+# response names the frozen values (knobs_frozen).
 nodes_v1 = NARROW["nodes"]
 r = call(action="run", graph={"name": "knob-a-amend", "nodes": nodes_v1, "concurrency": 16})
 rid = r.get("run_id")
@@ -163,9 +157,8 @@ if rid:
     am = call(action="amend", run_id=rid, graph={"name": "knob-a-amend", "nodes": nodes_v1})
     check("amend without knob accepted", am.get("ok"), am)
     m = run_json_meta(rid)
-    check("amend keeps the launch-frozen bake (value and provenance unmoved)",
-          m.get("concurrency") == 4 and m.get("_requested", {}).get("concurrency") == 16
-          and (m.get("knobs_provenance") or {}).get("concurrency") == "author", m)
+    check("amend keeps the launch-frozen bake (value unmoved)",
+          m.get("concurrency") == 4, m)
     check("amend response carries knobs_frozen naming the frozen bake",
           bool(am.get("knobs_frozen")) and am["knobs_frozen"].get("concurrency") == 4, am)
 else:
@@ -187,7 +180,7 @@ if r.get("run_id"):
 # ---------- part B: the runner (subprocess wf.py + fake children)
 # est-2ek.1.762 pin (lane arrival): the spawn legs carry the code-level
 # WF_RUNS_ROOT pin to THIS test's own scratch runs root — exactly the dir the
-# door already resolves under the pinned HERMES_HOME (line 54's pop), so child
+# door already resolves under the pinned HERMES_HOME (line 53's pop), so child
 # behaviour is unchanged; the in-process golden-solo leg (A) never sees this
 # key and its zero-key contract (LEGACY above) stays intact.
 envb = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS), FAKE_LOG=str(HOME / "fake.log"))
@@ -216,9 +209,6 @@ def events(r):
 def rec_of(r, nid):
     return json.loads((r / "nodes" / f"{nid}.json").read_text())
 
-def widths(r, nid):
-    return [e["running"] for e in events(r) if e["event"] == "node.running_width" and e.get("node") == nid]
-
 WAVE = {"name": "w", "nodes": [{"id": "w", "type": "agent",
                                 "fanout": {"items": ["i1", "i2", "i3", "i4", "i5"], "goal": "SLEEP 0.6 {item}"}}]}
 
@@ -228,34 +218,13 @@ def attempt_walls(d):
 
 BASE_ATTEMPTS = HOME / "attempts"
 
-# B1: applied receipt + observed width, knob honored (no knob set today produces this)
-r = mk("knob-b-width", WAVE["nodes"], {"item_concurrency": 2})
-out = wf("knob-b-width")
-check("width run completes", out.startswith("WORKFLOW_DONE"), out)
-evs = [e for e in events(r) if e["event"] == "concurrency.applied"]
-check("concurrency.applied emitted", len(evs) == 1, events(r))
-if evs:
-    e = evs[0]
-    check("receipt carries requested/applied/knobs",
-          e.get("requested", {}).get("item_concurrency") == 2
-          and e.get("applied", {}).get("item_concurrency") == 2
-          and e.get("knobs", {}).get("item_concurrency") == "author", e)
-ws = widths(r, "w")
-check("observed width honored the knob (max 2)", ws and max(ws) == 2, ws)
-
-# B2: knob-free run (no knob keys in run.json) => NO receipts, per the ratified
-# contract: the event stream of a knob-free run stays byte-identical to the
-# frozen capture. Zero concurrency.applied, zero node.running_width; and for the
+# B1: knob-free run (no knob keys in run.json) => launches; and for the
 # death side, a knob-free timeout record carries no 'wall' key and the child's
 # spawn env carries no HERMES_WF_SPAWN_WALL_S line (the fake records a wall line
 # into walls.txt only when that env is actually set).
 r = mk("knob-b-legacy", WAVE["nodes"], {})
 out = wf("knob-b-legacy")
 check("knob-free run completes", out.startswith("WORKFLOW_DONE"), out)
-check("knob-free run: zero concurrency.applied events",
-      not [e for e in events(r) if e["event"] == "concurrency.applied"], events(r))
-check("knob-free run: zero node.running_width events",
-      not [e for e in events(r) if e["event"] == "node.running_width"], events(r))
 r = mk("knob-b-legacy-deaths", [{"id": "z", "type": "agent", "goal": "hang"}],
        {"node_timeout": 3})
 ad = attempt_walls(BASE_ATTEMPTS / "knob-b-legacy-deaths")
@@ -265,17 +234,7 @@ check("knob-free timeout death: no 'wall' key in the node record",
 check("knob-free spawn: no HERMES_WF_SPAWN_WALL_S env line",
       not (ad / "walls.txt").exists(), (ad / "walls.txt").read_text() if (ad / "walls.txt").exists() else "")
 
-# B3: LOUD receipt when a graph asked wider than capacity
-r = mk("knob-b-mismatch", [{"id": "m", "type": "agent", "goal": "x"}],
-       {"concurrency": 4, "_requested": {"concurrency": 16, "knobs": {"concurrency": "author"}}})
-out = wf("knob-b-mismatch", timeout=120)
-evs = [e for e in events(r) if e["event"] == "concurrency.applied"]
-check("mismatch receipt loud", evs and evs[0].get("mismatch") and
-      evs[0].get("requested", {}).get("concurrency") == 16
-      and evs[0].get("knobs", {}).get("concurrency") == "author", evs)
-check("mismatch does not block the run", out.startswith("WORKFLOW_DONE"), out)
-
-# B4: work-metered timeout, RESUMER FINISHES — hang child with ledger progress dies
+# B2: work-metered timeout, RESUMER FINISHES — hang child with ledger progress dies
 # at the wall; the ONE resume spawn inherits the remaining wall and commits.
 r = mk("knob-b-metered", [{"id": "h", "type": "agent", "goal": "RESUME hang"}],
        {"node_timeout": 4, "retry": {"mode": "work-metered", "resume_floor_s": 2}})
@@ -300,7 +259,7 @@ check("metered+finish: run completes on the resume", out.startswith("WORKFLOW_DO
 check("metered+finish: total wall bounded (fare+backoff+resume+reap overhead+3s margin)",
       wall < 4 + 5 + 2 + 4 + 3, f"wall={wall:.1f}s")
 
-# B5: work-metered timeout, SECOND DEATH AT ANY WALL = dead-letter, never a third spawn
+# B3: work-metered timeout, SECOND DEATH AT ANY WALL = dead-letter, never a third spawn
 r = mk("knob-b-dead", [{"id": "h", "type": "agent", "goal": "RESUME hang"}],
        {"node_timeout": 4, "retry": {"mode": "work-metered", "resume_floor_s": 2}})
 ad = attempt_walls(BASE_ATTEMPTS / "knob-b-dead")
@@ -316,7 +275,7 @@ check("second death: node failed honestly", rec_of(r, "h")["status"] == "failed"
 check("second death: bounded wall (fare+backoff+resume+reap overhead+3s margin), not unbounded",
       wall < 4 + 5 + 2 + 4 + 3, f"wall={wall:.1f}s")
 
-# B6: zero-ledger hang stays wall-only (identical to the legacy ladder, fail-closed)
+# B4: zero-ledger hang stays wall-only (identical to the legacy ladder, fail-closed)
 r = mk("knob-b-zero", [{"id": "z", "type": "agent", "goal": "z"}],
        {"node_timeout": 4, "retry": {"mode": "work-metered", "resume_floor_s": 30}})
 ad = attempt_walls(BASE_ATTEMPTS / "knob-b-zero")
@@ -326,7 +285,7 @@ check("zero-ledger death never re-driven", len(logs) == 1, str([p.name for p in 
 check("no dead_letter for zero-ledger (fail-closed as before)",
       not [e for e in events(r) if e["event"] == "dead_letter"], events(r))
 
-# B7: explicit wall mode — the legacy ladder re-drives at the IDENTICAL wall
+# B5: explicit wall mode — the legacy ladder re-drives at the IDENTICAL wall
 # (the knob opted in, so the spawn env carries the wall the fake records)
 r = mk("knob-b-legacy-retry", [{"id": "q", "type": "agent", "goal": "RESUME hang"}],
        {"node_timeout": 4, "retry": {"mode": "wall"}})
@@ -337,7 +296,7 @@ check("wall mode re-drives with the full wall again (no resume meter)",
       len(walls) >= 2 and walls[0] == walls[1] == 4.0, str(walls))
 check("wall mode emits no dead_letter", not [e for e in events(r) if e["event"] == "dead_letter"], events(r))
 
-# B8 (#580 B3, runner seam): a persisted NON-FINITE resume floor — 1e309 is
+# B6 (#580 B3, runner seam): a persisted NON-FINITE resume floor — 1e309 is
 # JSON-legal round-trip (writes Infinity) and lands in run.json from a
 # pre-cure/hand-written byte, the door now refuses it at admission but the
 # runner must not wear an author-inf wall either. _retry_conf normalizes the

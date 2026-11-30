@@ -28,13 +28,6 @@
     "after": []
   },
   {
-    "case": "test_admission_gates.py",
-    "tier": 1,
-    "burn": "20c9da14eb",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_admission_ledger_85.py",
     "tier": 1,
     "burn": "85",
@@ -91,13 +84,6 @@
     "after": []
   },
   {
-    "case": "test_approval_bridge_p5.py",
-    "tier": 1,
-    "burn": "p5",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_authoring_next_cut.py",
     "tier": 1,
     "burn": "#71",
@@ -115,13 +101,6 @@
     "case": "test_bead_close_claim_13z1.py",
     "tier": 1,
     "burn": "est-13z1",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_bead_close_fanout_485.py",
-    "tier": 1,
-    "burn": "est-pending",
     "order_group": null,
     "after": []
   },
@@ -203,13 +182,6 @@
     "after": []
   },
   {
-    "case": "test_concurrency_run_args_498.py",
-    "tier": 1,
-    "burn": "498",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_confidence_substrate_116.py",
     "tier": 1,
     "burn": "116",
@@ -234,13 +206,6 @@
     "case": "test_convoy_splice_ij0.py",
     "tier": 1,
     "burn": "est-ij0",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_crash_no_exit_respawn_718.py",
-    "tier": 1,
-    "burn": "est-2ek.1.718",
     "order_group": null,
     "after": []
   },
@@ -367,13 +332,6 @@
     "case": "test_engine_next_cut.py",
     "tier": 1,
     "burn": "#71",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_enum_clamp_5med_flah.py",
-    "tier": 1,
-    "burn": "est-flah",
     "order_group": null,
     "after": []
   },
@@ -695,20 +653,6 @@
     "after": []
   },
   {
-    "case": "test_lane_recover_cli_237r3.py",
-    "tier": 1,
-    "burn": "237r3",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_lane_recover_legacy_amend_237r4.py",
-    "tier": 1,
-    "burn": "237r4",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_lane_shelf_guard_1599.py",
     "tier": 1,
     "burn": "est-2ek.1.599",
@@ -947,13 +891,6 @@
     "after": []
   },
   {
-    "case": "test_omit_policy_flags_yq2x.py",
-    "tier": 1,
-    "burn": "est-yq2xq",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_on_exit_129.py",
     "tier": 1,
     "burn": "129",
@@ -1080,13 +1017,6 @@
     "after": []
   },
   {
-    "case": "test_plugin_asks_164_fallback.py",
-    "tier": 1,
-    "burn": "est-2ek.1.164",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_plugin_asks_165_remaining.py",
     "tier": 1,
     "burn": "est-2ek.1.165",
@@ -1108,13 +1038,6 @@
     "after": []
   },
   {
-    "case": "test_plugin_resolution_live_not_old.py",
-    "tier": 1,
-    "burn": "est-ujtf",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_pool_seat_cap_fifo_mg5o2.py",
     "tier": 1,
     "burn": "est-mg5o2",
@@ -1132,13 +1055,6 @@
     "case": "test_portable_32.py",
     "tier": 1,
     "burn": "32",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_post_exit_hook.py",
-    "tier": 1,
-    "burn": "est-w4qa",
     "order_group": null,
     "after": []
   },
@@ -1314,13 +1230,6 @@
     "case": "test_require_route_25.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_respawn_hardening_723.py",
-    "tier": 1,
-    "burn": "723",
     "order_group": null,
     "after": []
   },
@@ -1696,13 +1605,6 @@
     "after": []
   },
   {
-    "case": "test_single_source_bc_item_token_libks.py",
-    "tier": 1,
-    "burn": "est-libks",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_skip_pass_effects_0lxnh.py",
     "tier": 1,
     "burn": "est-0lxnh",
@@ -1815,13 +1717,6 @@
     "after": []
   },
   {
-    "case": "test_stock_dispatch_selection_304.py",
-    "tier": 1,
-    "burn": "304",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_stop_reason_status_95.py",
     "tier": 1,
     "burn": "est-2ek.1.95",
@@ -1832,20 +1727,6 @@
     "case": "test_string_type_validation_59.py",
     "tier": 1,
     "burn": "59",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_stuck_node_finalize_733.py",
-    "tier": 1,
-    "burn": "733",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_subagent_accounting_p3.py",
-    "tier": 1,
-    "burn": "p3",
     "order_group": null,
     "after": []
   },

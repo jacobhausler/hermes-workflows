@@ -43,8 +43,7 @@ def fresh(home, name, **fields):
     (run / "graph.json").write_text(json.dumps({"name": name, "nodes": [node]}))
     meta = {"_run": run, "hermes_bin": str(home / "absent-hermes"),
             "_spawn_n": {}, "_procs_lock": threading.Lock(), "_procs": {},
-            "_stop": threading.Event(), "_retries_left": 0,
-            "max_seats": 0, "node_timeout": 1}
+            "_stop": threading.Event(), "_retries_left": 0, "node_timeout": 1}
     return run, node, {name: node}, meta
 
 
@@ -68,7 +67,8 @@ def test_error_class_contract():
         home = Path(tmp)
         with patch.dict(os.environ, {"HERMES_HOME": str(home),
                                      "WF_RUNS_ROOT": str(home / "workflows"),
-                                     "WF_SEATS_DIR": str(home / "seats")}):
+                                     "WF_SEATS_DIR": str(home / "seats"),
+                                     "WORKFLOW_MAX_SEATS": "0"}):
             with patch.object(wf, "hermes_home", return_value=home), \
                  patch.object(wf, "seat_forbidden_models", return_value=[]):
                 # Real Popen on a guaranteed-absent executable: no agent, model,
