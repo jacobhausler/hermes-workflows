@@ -792,6 +792,45 @@ if _FAKE_MODE == "rc130_quiet":
     # `unknown` classification and stay terminal (no lease re-drive).
     print("some unrelated chatter, no lease marker")
     sys.exit(130)
+if _FAKE_MODE == "scc_create":
+    # session-create contention (est-ship20 u0sd field shape, estate incident
+    # 2026-11-28/29): attempt 1 prints the store-side create-failure warning and
+    # main.py's refusal copy back-to-back and exits 1 — the titled create rode the
+    # gateway's writer convoy past the client's fixed 30 s budget; the ROW LANDED
+    # late, the response died. The SAME-TITLE re-drive answers (the landed row
+    # attaches with zero new create). Both spawns' --continue keys are journaled to
+    # FAKE_SCC_KEYS so the test can pin the law: the re-drive carries the SAME key.
+    cnt = 0
+    if os.environ.get("FAKE_ATTEMPT_DIR"):
+        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
+        p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "attempts")
+        cnt = int(open(p).read()) if os.path.exists(p) else 0
+        open(p, "w").write(str(cnt + 1))
+    _cont = sys.argv[sys.argv.index("--continue") + 1] if "--continue" in sys.argv else ""
+    if os.environ.get("FAKE_SCC_KEYS"):
+        with open(os.environ["FAKE_SCC_KEYS"], "a") as _f:
+            _f.write(_cont + "\n")
+    if cnt == 0:
+        print("2026-11-29 02:26:31,000 WARNING hermes_cli.gateway_session_store: "
+              "Failed to create titled session 'wf:scc' on the gateway: Gateway did "
+              "not answer session.create", flush=True)
+        print("No session found matching 'wf:scc' and a new titled session could "
+              "not be created.", flush=True)
+        sys.exit(1)
+    print("```json\n" + json.dumps({"result": "scc-recovered"}) + "\n```")
+    sys.exit(0)
+if _FAKE_MODE == "scc_dead":
+    # chronic twin: EVERY spawn dies on the create notice — the one same-title
+    # re-drive contends too and the node must end terminal typed after EXACTLY
+    # 2 spawns (the sealed hatch: no convoy ticket loop).
+    print("No session found matching 'wf:scc' and a new titled session could "
+          "not be created.", flush=True)
+    sys.exit(1)
+if _FAKE_MODE == "rc1_quiet":
+    # control twin: rc=1 WITHOUT the create notice — keeps the existing
+    # classification untouched (no scc events, no scc re-drive).
+    print("work chatter, no create marker")
+    sys.exit(1)
 if _FAKE_MODE == "dead_session_102" and "DEADSESS" in q:
     # #102: drive 1 dies on its wall leaving a session row with tool_call_count>0
     # (bounded-retry gate opens) and NO persisted messages when FAKE_MESSAGES=0;

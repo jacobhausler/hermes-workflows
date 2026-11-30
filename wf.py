@@ -4668,6 +4668,12 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # (see _is_lease_busy) — bounded transient, one FRESH-session
                            # re-drive, never terminal on a lease collision.
                            "lease_busy",
+                           # session-create contention: rc=1 death on the CLI's verbatim
+                           # titled-create exit notice (see _is_session_create_contention)
+                           # — the create landed server-side behind the writer convoy but
+                           # the response died past the client's fixed 30 s budget; one
+                           # bounded SAME-TITLE re-drive attaches the landed row.
+                           "session_create_contention",
                            # est-pygyy (#56): a node declaring `effects` effect-receipt
                            # postconditions committed failed because the runner could
                            # not PROVE them at the commit edge (artifact missing/empty/
@@ -5247,6 +5253,53 @@ def _is_lease_busy(rc, out):
     for l in (out or "").splitlines():
         if LEASE_BUSY_TOKEN in l.strip().lower():
             return True, l.strip()
+    return False, None
+
+# ---------- session-create contention: the titled-create convoy is transient ----------
+# Field law (estate incident 2026-11-28, contfix LOCATE.md sha 16c9d077…): the
+# gateway serializes ALL titled-session creates behind one untimed asyncio lock
+# (gateway/session_controls.py:505-569) whose inner state.db writes have a 20 s
+# patience against 60 s transcript/foreign-WAL writers, while the CLI client budget
+# is a FIXED 30 s RPC timeout with zero retry (hermes_cli/gateway_client.py:19,
+# one-shot at gateway_session_store.py:713-730, refusal + exit 1 at main.py:1271-1276).
+# Under any writer convoy the server completes the create 30-140 s AFTER the client
+# hung up: the session ROW LANDS, the response is lost. Two facts must BOTH hold
+# (mirrors the est-tmuu / lease-busy law): (1) the child exited rc == 1 (runner-known);
+# (2) its merged capture carries the CLI's verbatim exit notice emitted immediately
+# before that sys.exit(1). The consequence is the ONE bounded re-drive with a
+# deliberately OPPOSITE shape to lease_busy: the SAME title, not a fresh one —
+# --continue of the landed row attaches with ZERO new create; a fresh title would
+# just re-roll the same convoy dice. The wait is the row-landing budget measured in
+# the incident corpus; see SCC_BACKOFF_S. A second contention death (row never
+# landed, or convoy chronic) is terminal typed: the operator re-drives the node at
+# a quieter moment under the next attempt key.
+SCC_RC = 1
+SCC_TOKENS = ("and a new titled session could not be created",   # main.py refusal copy
+              "failed to create titled session")                 # store-side warning copy
+# 120 s, not 45: the incident corpus measures row landing 30-140 s after the
+# REQUEST; the dead attempt burned the client's 30 s budget before the backoff
+# starts, so the re-drive must enter at t_request+150 s or later to find the
+# row already landed and ATTACH (a re-drive that finds no row becomes another
+# convoy ticket itself — field-measured on the first live redrives, 2026-11-28
+# 04:08). Over-waiting only costs node wall (budgets are minutes-scale).
+SCC_BACKOFF_S = float(os.environ.get("WF_SCC_BACKOFF_S", "120"))
+
+def _is_session_create_contention(rc, out):
+    """(bool, marker-line) — True only when BOTH contention facts hold: the child
+    exited rc == SCC_RC (1) AND the TAIL of its capture (last 3 non-blank lines)
+    carries one of the CLI's titled-create failure copies — main.py's verbatim
+    refusal or gateway_session_store's create-failure warning, printed back-to-back
+    before the exit. Tail-scoped because a NESTED hermes invocation's warning echoed
+    mid-run by the child's own tool output is prose, not this death (the deployed
+    stopgap field-proved this scoping). Returns (False, None) otherwise; the caller
+    keeps the existing classification exactly."""
+    if rc != SCC_RC:
+        return False, None
+    for l in [l for l in (out or "").splitlines() if l.strip()][-3:]:
+        low = l.strip().lower()
+        for t in SCC_TOKENS:
+            if t in low:
+                return True, l.strip()
     return False, None
 
 def _classify_config_input(out, ms):
@@ -10202,6 +10255,66 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     "quota": {"identity": ident, "reset": reset_s},
                     "raw": (out or "")[-2000:], "ms": ms,
                     "final": final_reply, **sk, **evd}
+        scc, scc_marker = _is_session_create_contention(rc, out)
+        if scc:
+            # est-ship20 scc: the titled-create convoy. The CLI printed its own exit
+            # notice (main.py:1271-1276) — the server-side create is IN FLIGHT or LANDED,
+            # the client just gave up at its fixed 30 s budget. ONE bounded re-drive
+            # under the SAME attempt key / SAME title: --continue attaches the landed
+            # row with zero new create (a fresh #a{n+1} title would re-roll the convoy).
+            # The gate-400 clamp is the structural precedent: inline recursion, sealed
+            # hatch, quarantine law honored, ms rolled up, attempts_log carries the fact.
+            _sck = (node["id"], index)
+            _sc_used = meta.setdefault("scc_retries_used", {})
+            def _scc_terminal(note):
+                return {"status": "failed",
+                        "error": f"child exited rc={rc}: titled-session create convoy — "
+                                 f"the gateway accepted no answer inside the client's "
+                                 f"budget (the create typically lands server-side late). "
+                                 f"{note} Marker: {scc_marker}",
+                        "error_class": "session_create_contention",
+                        "raw": (out or "")[-2000:], "ms": ms,
+                        "final": final_reply, **sk, **evd}
+            if _sc_used.get(_sck):
+                return _scc_terminal("Same-title re-drive already spent this attempt: "
+                                     "re-drive the node when the writer load drops.")
+            _sc_used[_sck] = True
+            log(run, "node.retrying", node=node["id"], error_class="session_create_contention",
+                backoff_s=SCC_BACKOFF_S, **({"index": index} if index is not None else {}))
+            if meta["_stop"].wait(SCC_BACKOFF_S) or meta["_stop"].is_set():
+                return _scc_terminal("Stop was requested during the contention backoff.")
+            iso = _isolate_prior(meta, {"pid": proc.pid, "spawn": spawn_no,
+                                        "tree_pids": _tree_live,
+                                        "attempts_log": [
+                                            {"attempt": attempt, "error_class": "session_create_contention",
+                                             "at": now(), "same_title_pending": True}]},
+                                 "node", {"node": node["id"], "index": index})
+            if iso is not None:
+                al = list(iso.get("attempts_log") or [])
+                al.append({"attempt": len(al), "error_class": "left_live_descendants", "at": now()})
+                iso["attempts_log"] = al
+                return iso
+            r2 = run_child(meta, node, byid, goal, context, schema,
+                           attempt_note=attempt_note, steering=steering, attempt=attempt,
+                           skey=skey, inputs=inputs, index=index,
+                           resume_preamble="\n\n".join(
+                               p for p in (resume_preamble,
+                                           _resume_hint_block(run, node, index)) if p),
+                           seat_cancel=seat_cancel, seat_hold=seat_hold,
+                           seat_admit_lock=seat_admit_lock,
+                           model_override=model_override)
+            r2["ms"] = r2.get("ms", 0) + ms
+            al = list(r2.get("attempts_log") or [])
+            al.append({"attempt": len(al), "error_class": "session_create_contention",
+                       "at": now(), "same_title_redrive": True})
+            r2["attempts_log"] = al
+            if r2.get("error_class") == "session_create_contention":
+                # the re-drive died on the same notice (hatch already spent => terminal
+                # record from the recursive call): roll the first death into its attempts
+                r2["attempts_log"] = al + [{"attempt": len(al),
+                                            "error_class": "session_create_contention",
+                                            "at": now(), "first_death": True}]
+            return r2
         lb, lb_marker = _is_lease_busy(rc, out)
         if lb:
             # lease-busy: the CLI's own fail-closed lease notice + its lease-wait exit
