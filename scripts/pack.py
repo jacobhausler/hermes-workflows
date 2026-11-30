@@ -146,10 +146,6 @@ INCLUDE_FILES = (
     # `subagent_accounting` token is allowed — absent from the ZIP the module simply
     # fails to load and the lane dies silently (est-4vnq finding-4 pack law).
     "subagent_accounting.py",
-    # P5 (est-431 lane, #431): __init__.py spec-loads this by file path when the
-    # `approval` token is allowed — absent from the ZIP the armed P5 bridge is a
-    # permanent silent no-op (est-4vnq finding-4, the sibling shape verbatim).
-    "approval_bridge.py",
     # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
     # guarded import, degrades to None by design when absent) — absent from the
     # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
