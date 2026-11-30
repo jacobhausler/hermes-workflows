@@ -186,7 +186,7 @@ See [grammar](references/grammar.md#terminal-postmortem-optional) for validation
 publication guards, and crash recovery.
 
 - `node.failed` events carry `error_class` from the closed set defined in code
-  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|resume_policy|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
+  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|resume_policy|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|session_create_contention|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
@@ -252,6 +252,18 @@ publication guards, and crash recovery.
   replay-safety evidence the other bounded classes need cannot exist; a harvestable
   fenced answer still outranks the class (#4 harvest law runs first). A rc=130 death
   WITHOUT the notice keeps its existing classification untouched.
+  `session_create_contention` (est-u0sd): a child that died rc=1 carrying the CLI's own
+  titled-create exit notice (`...and a new titled session could not be created` /
+  `Failed to create titled session ... Gateway did not answer session.create`) — the
+  gateway serialized the create behind its state.db writer convoy and answered after the
+  client's fixed 30 s budget; the session row typically LANDS server-side late. ONE
+  bounded re-drive under the SAME attempt key and SAME title after `WF_SCC_BACKOFF_S`
+  (default 120 s — the measured row-landing budget), preceded by `node.retrying
+  error_class=session_create_contention`: `--continue` attaches the landed row with ZERO
+  new create, the deliberate opposite of `lease_busy` (a fresh title would just re-roll
+  the same convoy dice). A second contention death is terminal typed — re-drive the node
+  at a quieter writer moment. The classifier is tail-scoped (last 3 non-blank lines): a
+  mid-run warning echoed by a nested invocation's tool output is prose, not this death.
   `ratelimit` (#54): a credential-window 429 — the child's stdout carries the CLI's
   own `... credentials are rate-limited for <model> ...` banner. Classified BEFORE
   transport/fatal_quota (the banner wins even when quota phrases co-occur: this death
