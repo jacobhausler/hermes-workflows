@@ -208,7 +208,9 @@ def _model_policy_error(graph):
 
 
 def _input_graph(args, *, run_id=False, library=False):
-    """Choose one explicitly supplied source; never discover files on the caller's behalf."""
+    """Choose one explicitly supplied source; never discover files on the caller's
+    behalf. `library` arms the ONE from= door: a shelf entry (bare graph or
+    {meta, graph} envelope) is unwrapped here, so no caller hand-rolls the load."""
     supplied = [key for key in ("graph", "graph_path") if args.get(key) is not None]
     supplied += [key for key, enabled in (("run_id", run_id), ("from", library))
                  if enabled and args.get(key)]
@@ -245,6 +247,28 @@ def _input_graph(args, *, run_id=False, library=False):
         bad = _inline_graph_size_error(graph)
         if bad:
             return None, bad
+        return graph, None
+    if library and args.get("from"):
+        # #50: a library file is the 1.1 BARE graph (verbatim, R10) or the
+        # {meta, graph} ENVELOPE (the normalizer unwraps). Missing, unreadable,
+        # shapeless or UNKNOWN-shape (F-2 #62) files all land in the
+        # library_not_found nudge — the walk never raises, a typo never reads
+        # as a silently broken entry.
+        try:
+            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy roots stay replayable
+        except ValueError as e:
+            return None, {"error": str(e)}
+        entry = _common.library_entry(raw)
+        graph = entry.get("graph")
+        if graph is None:
+            return None, _from_unknown_error(args["from"])
+        # l8i (instance-label-first law): an envelope's meta.description is
+        # instance datum — inject it when the graph root has no non-empty one.
+        _gd = graph.get("description")
+        if not (isinstance(_gd, str) and _gd.strip()):
+            _ed = entry.get("description")
+            if isinstance(_ed, str) and _ed.strip():
+                graph["description"] = _ed.strip()
         return graph, None
     return None, None
 
@@ -874,7 +898,6 @@ WORKFLOW_PARAMS = {
         "description": {"type": "string", "description": "save: one-line purpose shown by library/list."},
         "params": {"type": "object", "additionalProperties": {"type": "object"}, "description": "save: optional meta.params descriptions/default suggestions for run_context keys. Required keys derive from graph refs, never this metadata. Omission retains prior params; {} deliberately clears them. Missing/dead declarations warn, never prevent saving."},
         "tags": {"type": "array", "items": {"type": "string"}, "description": "save (optional): 1-10 discovery tags — legacy flat tokens (lowercase alnum [-_.] <=32) or faceted `facet:value` (facets: use_case, repo, domain, risk, note; values [a-z0-9._-] <=48; e.g. use_case:code-review). For explicit curation, library exposes tag_vocab for optional reuse. Resaving without tags keeps the entry's existing tags; stored in the meta envelope. library (optional): filter to entries carrying ALL listed tags (same 1-10 law as save — an empty array errors on BOTH verbs; omit tags for no filter); an empty result's tag_match_counts says which term starved."},
-        "check": {"type": "boolean", "description": "library (optional): audit the shelf while listing — every row echoes digest_match (stored provenance.source_digest vs a recompute over the shelved bytes; a hand-edited entry reads false), and author_source: match|drift when provenance.source names a readable JSON graph file whose nodes digest differently; top-level unstamped names every row with no stored stamp (pre-#126 or hand-stripped). Without check the library response bytes are unchanged (golden-bytes law)."},
         "why_not_library": {"type": "string", "description": "submit (REQUIRED, >=80 chars): why no library graph covered this task — name the entries you checked and the shape you needed. Only explicit study submissions require this field; ordinary run does not."},
         "check": {"type": "boolean", "description": "library (optional, default false): true = echo a `check` block — the shelf-vs-author drift verb (est-dv8q4). For every echoed row recompute wfcommon.source_digest over the entry's own canonical nodes and compare against the stored provenance.source_digest; when provenance.source resolves to a readable local graph file, recompute from that file's nodes too. Echo: {checked, ok, drifted:[{id, stored, recomputed, source_digest_match}], unstamped, unresolvable_source}; source_digest_match is null when no source-side measurement was possible (no source, or an unresolvable one). Read-only — never mutates the shelf; the response is byte-identical when the flag is absent. A drifted row is a shelf that no longer matches the bytes its author source carries."},
         "lane": {"type": "string", "description": "submit (optional, <=128 chars): lane label carried beside the submission for the quartermaster's triage; no scheduling effect."},
@@ -956,6 +979,11 @@ WORKFLOW_SCHEMA = {
     ),
     "parameters": WORKFLOW_PARAMS,
 }
+
+# The accepted-argument truth: schema properties plus the two keys act_* reads
+# without declaring (doctor_version's plugin_dir; #498's knobs). handle() refuses
+# anything else — no more per-param tombstones for the silent-ignore trap.
+_ARG_KEYS = frozenset(WORKFLOW_PARAMS["properties"]) | {"plugin_dir"} | frozenset(_CONCURRENCY_CAPS)
 
 # ---------- model tiers ----------
 # User-owned vocabulary: plugins.entries.hermes-workflows.settings.models is a dict
@@ -2678,7 +2706,7 @@ def act_library(args):
         return {"entry": dict(row, instantiate=launch, unfilled=unfilled,
                               command="workflow " + json.dumps(launch, ensure_ascii=False)),
                               **({"check": _library_digest_check([row])}
-                                 if args.get("check") else {})}
+                                 if check else {})}
     # Preserve the bare-library hint; populated recipes remain optional reuse.
     hinted = "workflow run from=<name> replays one; workflow save graph=... shelves a new one"
     if any(("id" in r) for r in rows):
@@ -2745,7 +2773,7 @@ def act_library(args):
                            "co-occur; drop the rarest term (" + rarest
                            + ") or union with two calls")
             out["hint"] = hinted   # out was built pre-diagnosis; refresh it
-    if args.get("check"):
+    if check:
         # est-dv8q4: the drift verb covers exactly the rows this listing echoes
         # (a tags filter narrows it) and lands no key when the flag is absent —
         # golden-bytes law untouched.
@@ -2774,9 +2802,9 @@ def act_validate(args):
         return {"error": "validate needs graph or graph_path"}
     _rd = None
     if args.get("run_id"):
-        _rd = run_dir(args["run_id"])
-        if not (_rd / "graph.json").exists():
-            return {"error": "unknown run_id"}
+        _rd, bad = _require_run(args)
+        if bad:
+            return bad
     # est-kg3y s12 (dag_lint parity): a library ENVELOPE is {meta, graph}. Validate the
     # graph body and surface meta.params disagreement as warn rows — never fatal, same
     # wording the save door uses. A bare graph has no declaration to disagree with.
@@ -3269,7 +3297,7 @@ def _lane_state(key, entry):
     if st is None and not r.is_dir():
         state = "orphaned"
     live = st.get("runner_live", False) if st else False   # A2 one-read law
-    unfinished = state not in ("done", "partial", "failed", "stopped")   # est-3acn: partial is terminal
+    unfinished = state not in _common.TERMINAL_STATUSES
     return {"lane_key": key, "run_id": rid, "state": state,
             "runner_live": live, "unfinished": unfinished,
             "needs_resume": unfinished and not live, "last_event_ts": _last_event_ts(r)}
@@ -3506,34 +3534,8 @@ def act_run(args):
     graph, bad = _input_graph(args, library=True)
     if bad:
         return bad
-    lib_name = None
-    if graph is None and args.get("from"):
-        try:
-            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy-root graphs stay replayable
-        except ValueError as e:
-            return {"error": str(e)}
-        # #50: a library file is either the 1.1 BARE graph (passes through verbatim,
-        # R10) or the {meta, graph} ENVELOPE — the normalizer unwraps it. A missing,
-        # unreadable, or shapeless file lands in the nudge below (#50: the nudge IS
-        # the error text), so a typo never reads as a silently broken entry. F-2
-        # (#62): an UNKNOWN shape is quarantined — it lands in the same nudge, and
-        # the walk underneath never raises, so a broken sibling file cannot take a
-        # good replay or a typo hint down with it.
-        entry = _common.library_entry(raw)
-        graph = entry.get("graph")
-        if graph is None:
-            return _from_unknown_error(args["from"])
-        # l8i (instance-label-first law): an envelope's meta.description is
-        # instance datum — inject it into the launched graph when the graph
-        # root carries none (root `description` is a legal wf/1 key the shelf
-        # author could have written directly), so the read model and every
-        # title surface can resolve the description arm for shelf launches.
-        _gd = graph.get("description")
-        if not (isinstance(_gd, str) and _gd.strip()):
-            _ed = entry.get("description")
-            if isinstance(_ed, str) and _ed.strip():
-                graph["description"] = _ed.strip()
-        lib_name = _lib_rel_name(_lib_path(args["from"]))   # #50: general/ names keep their prefix
+    # #50: general/ names keep their prefix; from is truth past the ONE door.
+    lib_name = _lib_rel_name(_lib_path(args["from"])) if args.get("from") else None
     if graph is None:
         return {"error": "run needs graph, graph_path or from=<library name>"}
     # Composite graphs: expand `include` BEFORE every other gate so validation,
@@ -4080,6 +4082,15 @@ def _resolve_read_run(rid):
             return sib, st, str(sib)
     return r, None, None
 
+def _require_run(args):
+    """ONE run-dir preamble for the write verbs, twin of _resolve_read_run on the
+    read side (#58: a sibling read never becomes a cross-root write). Returns
+    (dir, None) or (None, the byte-identical unknown-run refusal)."""
+    r = run_dir(args.get("run_id"))
+    if not (r / "graph.json").exists():
+        return None, {"error": "unknown run_id"}
+    return r, None
+
 def _seats_root():
     """hw-6og (1/4): the seats pool THIS door can see — the same resolution the
     runner uses (WF_SEATS_DIR, else the resolved runs root's .seats). The
@@ -4337,9 +4348,8 @@ def act_status(args):
     # output IS the run verdict; terminal status/wait report it (derive-only: the
     # node entry built above). Graphs without the key never gain the field.
     _rid = (jload(r / "graph.json", {}) or {}).get("result")
-    if isinstance(_rid, str) and _rid in out["nodes"] and st["status"] in ("done", "partial", "failed", "stopped"):
-        # est-3acn: `partial` (RunBudget terminal) reports the declared result
-        # too — the capped run's outputs are committed facts, and the owner
+    if isinstance(_rid, str) and _rid in out["nodes"] and st["status"] in _common.TERMINAL_STATUSES:
+        # est-3acn: the capped run's outputs are committed facts — the owner
         # reading `result` is exactly who wants the harvest named.
         out["result"] = {"node": _rid, "status": out["nodes"][_rid]["status"],
                          "output": out["nodes"][_rid].get("output")}
@@ -4614,13 +4624,9 @@ def _release_core(r, gate_id, answer, ui=False):
     return {"ok": True, "at": rec["at"]}
 
 def act_release(args):
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
-    if (r / "stop.request").exists() or run_state(r)["status"] == "stopped":
-        # serialize stop→release: an answer must not land on a run that is being
-        # (or already was) stopped — amend or re-run instead.
-        return {"error": "run is stopped/stop pending — answer refused; amend or re-run to continue"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     gate_id = args.get("gate_id")
     # #19 (est-19k9w): optional CAS — a gate answer is a write against the
     # CURRENT graph (its efp is computed from the live defs); answering under a
@@ -4704,27 +4710,22 @@ def act_steer(args):
         return {"ok": False, "error": f"unknown steer cmd {args.get('cmd')!r}; only cmd=kill (lane kill) is admitted"}
     if args.get("cmd") == "kill":
         return act_kill(args)
-    r = run_dir(args.get("run_id"))
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     graph = jload(r / "graph.json")
-    if not graph:
-        return {"error": "unknown run_id"}
     byid = {n["id"]: n for n in graph["nodes"]}
     node = byid.get(args.get("node"))
     if not node:
         return {"error": "no such node"}
     st = run_state(r)
-    if not st:
-        return {"error": "unknown run_id"}
     run_status = st["status"]
     node_status = (st.get("nodes", {}).get(node["id"]) or {}).get("status")
     if kind(node).spawns is not True:
         return {"ok": False, "error": "gate nodes do not accept steering; use release for a held gate"}
     live_failure = (run_status == "failed" and st.get("runner_live")
                     and not (r / "stop.request").exists() and not _common.run_abort_flag(r))
-    if run_status in ("done", "partial", "failed", "stopped") and not live_failure:
-        # est-3acn: `partial` joins the terminal refusals — a capped run has no
-        # runner that will ever spawn that node either; the ledger + harvest are
-        # the report, and amend/re-run is the correct verb.
+    if run_status in _common.TERMINAL_STATUSES and not live_failure:
         # Feedback #68: a terminal run has NO runner that will ever spawn that node —
         # reporting ok here made steering text vanish silently. An interrupted run
         # is NOT refused: wait/release/amend resume its runner, which then consumes
@@ -4850,9 +4851,9 @@ def act_diff(args):
 
 
 def act_amend(args):
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     _patch = args.get("patch")
     if _patch is not None and (args.get("graph") or args.get("graph_path")):
         return {"error": "patch and graph/graph_path are exclusive — patch edits the "
@@ -5127,11 +5128,11 @@ def act_amend(args):
             **preview}
 
 def act_stop(args):
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     st = run_state(r)
-    if st and st["status"] in ("done", "partial", "failed", "stopped"):
+    if st and st["status"] in _common.TERMINAL_STATUSES:
         return {"ok": True, "already": st["status"]}
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     _gi_note_close(r, None)   # PR-3: every open gate of a stopped run closes
@@ -5167,14 +5168,14 @@ def act_kill(args):
         return {"error": "run_id required"}
     if not isinstance(nid, str) or not nid:
         return {"error": "node required (the lane to kill)"}
-    r = run_dir(run_id)
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
     graph = jload(r / "graph.json", {}) or {}
     if nid not in {n.get("id") for n in graph.get("nodes") or []}:
         return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
-    if st and st["status"] in ("done", "partial", "failed", "stopped"):
+    if st and st["status"] in _common.TERMINAL_STATUSES:
         return {"ok": True, "already": st["status"]}
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
@@ -5237,18 +5238,10 @@ def act_redrive(args):
     spawn), so a SIGKILL scene still gets its interruption receipts before
     the new generation boots, and the retry-grant ledger is zeroed at this
     runner-generation boundary exactly as the tick zeroes it (P40).
-
-    Mode law (defaults audit 2026-11-23, amending #692's no-default clause):
-    an OMITTED mode lands on same-fingerprint-resume — the safe side of the
-    fork. Production evidence: 10 of 10 redrives over the 2026-11-21/23 run
-    shelf chose same-fingerprint-resume; the failure #692 guarded against (a
-    silent re-run of drifted completed receipts) is exactly the case the
-    default REFUSES with redrive_fingerprint_drift, writing nothing — a wrong
-    guess costs one typed round-trip, never a wrong write. The token-spending
-    mode (new-fingerprint-rerun, which re-drives drifted receipts) therefore
-    stays explicit-only. An UNKNOWN mode keeps the closed-set refusal. The
-    response echoes the applied mode and stamps mode_defaulted when the key
-    was absent."""
+    Evidence for the default: 10 of 10 redrives over the 2026-11-21/23 run shelf
+    chose same-fingerprint-resume — the refused side of the fork, as above. An
+    UNKNOWN mode keeps the closed-set refusal; the response echoes the applied
+    mode and stamps mode_defaulted when the key was absent."""
     mode = args.get("mode")
     mode_defaulted = mode is None
     if mode_defaulted:
@@ -5258,9 +5251,9 @@ def act_redrive(args):
                 "error": f"redrive mode {mode!r} invalid — one of {list(_REDRIVE_MODES)}; "
                          "omitting mode defaults to same-fingerprint-resume (the rerun mode "
                          "is explicit-only, wake-consumer law #692 as amended)"}
-    r = run_dir(args.get("run_id"))
-    if not (r / "graph.json").exists():
-        return {"error": "unknown run_id"}
+    r, bad = _require_run(args)
+    if bad:
+        return bad
 
     def _refusal(st):
         s = (st or {}).get("status")
@@ -5482,8 +5475,10 @@ ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act
 
 def handle(args, **kwargs):
     try:
-        if "hermes_bin" in args:
-            return json.dumps({"error": "hermes_bin is not a workflow tool argument; configure plugins.entries.hermes-workflows.settings.hermes_bin or HERMES_WF_HERMES_BIN"})
+        unknown = sorted(k for k in args if k not in _ARG_KEYS)
+        if unknown:
+            return json.dumps({"error": f"unknown argument(s): {', '.join(unknown)} — not "
+                                        "accepted; the workflow tool schema names the accepted keys"})
         fn = ACTIONS.get(args.get("action"))
         if not fn:
             return json.dumps({"error": f"unknown action {args.get('action')!r}", "actions": sorted(ACTIONS)})

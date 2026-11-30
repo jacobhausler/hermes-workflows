@@ -68,6 +68,10 @@ FP_RULE_LEGACY = 1  # before b79fa21: budgets participated in def_hash
 FP_RULE_VERSION = 2  # b79fa21: exclude budgets
 FP_RULES = (FP_RULE_LEGACY, FP_RULE_VERSION)
 
+# The terminal-run law, ONE statement (est-3acn: `partial` is terminal — a
+# capped run's receipts are committed verdicts). Add statuses HERE, never at read sites.
+TERMINAL_STATUSES = ("done", "partial", "failed", "stopped")
+
 # #24 knob family — ONE truth for door (validation/bake) and runner (fallbacks):
 # the runner has always read meta["concurrency"]/meta["item_concurrency"] with
 # these defaults; they were simply unreachable through any sanctioned surface.
