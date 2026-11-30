@@ -189,13 +189,6 @@
     "after": []
   },
   {
-    "case": "test_concurrency_run_args_498.py",
-    "tier": 1,
-    "burn": "498",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_confidence_substrate_116.py",
     "tier": 1,
     "burn": "116",

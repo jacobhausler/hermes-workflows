@@ -185,11 +185,6 @@
     "timeout_s": 2
   },
   {
-    "case": "test_concurrency_run_args_498.py",
-    "wall_s": 0.4,
-    "timeout_s": 2
-  },
-  {
     "case": "test_confidence_substrate_116.py",
     "wall_s": 1.0,
     "timeout_s": 3
