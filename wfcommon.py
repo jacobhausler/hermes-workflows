@@ -862,7 +862,23 @@ def profile_errors(nodes, launcher=None, profiles_dir=None):
                 cfg = _yaml_load((ph / "config.yaml").read_text(encoding="utf-8"))
             except Exception:
                 cfg = None                      # unparseable: this rule stays silent
-            decl, explicit = _model_route_claim(cfg)
+            # (declared-model-or-None, provider-explicit) fold over the profile's
+            # config, per core's documented `model:` block: a mapping whose route
+            # key is `default` (or the alias key `model`) plus `provider`; a bare
+            # `provider/model` or `provider:model` string carries the provider
+            # itself. Only a NAMED, non-empty provider counts as explicit — auto
+            # is a decision, absence is a hole. Non-dict / model-less configs
+            # make no claim: (None, True).
+            m = cfg.get("model") if isinstance(cfg, dict) else None
+            decl, explicit = None, True
+            if isinstance(m, str) and m.strip():
+                decl, explicit = m.strip(), ("/" in m or ":" in m)
+            elif isinstance(m, dict):
+                d0 = m.get("default") or m.get("model")
+                if isinstance(d0, str) and d0.strip():
+                    prov = m.get("provider")
+                    decl = d0.strip()
+                    explicit = bool(isinstance(prov, str) and prov.strip())
             if decl and not explicit:
                 errs.append({"node": nid, "field": "profile",
                              "msg": f"profile {prof!r} carries a route without a provider: "
@@ -872,32 +888,6 @@ def profile_errors(nodes, launcher=None, profiles_dir=None):
                              "example": _door_example("profile_route_incomplete")})
     return errs
 
-
-def _model_route_claim(cfg):
-    """(declared-model-or-None, provider-explicit) from a profile config.yaml.
-    Shape follows core's documented `model:` block: a mapping whose route key
-    is `default` (or the alias key `model`) plus `provider`; a bare
-    `provider/model` or `provider:model` string carries the provider itself.
-    Only a NAMED, non-empty provider counts as explicit — auto is a decision,
-    absence is a hole. Non-dict / model-less configs make no claim: (None, True)."""
-    if not isinstance(cfg, dict):
-        return None, True
-    m = cfg.get("model")
-    if m is None:
-        return None, True
-    if isinstance(m, str):
-        if not m.strip():
-            return None, True
-        if "/" in m or ":" in m:
-            return m.strip(), True
-        return m.strip(), False
-    if not isinstance(m, dict):
-        return None, True
-    decl = m.get("default") or m.get("model")
-    if not (isinstance(decl, str) and decl.strip()):
-        return None, True
-    prov = m.get("provider")
-    return decl.strip(), bool(isinstance(prov, str) and prov.strip())
 
 def requires_errors(nodes, parents=None):
     """1.1 (RATIFY F4) structural validation of `requires` on agent/gate nodes, called by
@@ -1250,28 +1240,6 @@ def norm_tags(tags):
             out.append(t)
     return out, None
 
-def _normalize_tags_read(tags):
-    """est-qeul: canonical READ fold for meta.tags. Each stored token goes through
-    the save grammar (norm_tags, ONE ':' and all); a token invalid there is dropped
-    from the read, never an error — quarantine (F-2 #62) is for whole-entry shape,
-    and a single junk element must not poison the entry's discovery coverage any
-    more than the old isinstance filter silently did. Empty list (or the deliberate
-    erase `meta.tags: []`) survives untouched — the retain branch keys on presence
-    and must still SEE the [] state (see act_save's #146 item 3)."""
-    if not isinstance(tags, list):
-        return []
-    out, seen = [], set()
-    for t in tags:
-        if not isinstance(t, str):
-            continue
-        one, err = norm_tags([t])
-        if err or not one:
-            continue
-        if one[0] not in seen:
-            seen.add(one[0])
-            out.append(one[0])
-    return out
-
 def library_entry(data):
     if not isinstance(data, dict):
         return {"invalid": "invalid: not a JSON object"}
@@ -1308,10 +1276,21 @@ def library_entry(data):
     # replay readers all read the normalized list). Deterministic order: the
     # normalizer dedups preserving first-seen order. The tag grammar lives HERE
     # in the shared module (est-qeul moved it out of the door; the door's
-    # _norm_tags now delegates to norm_tags), so the read fold calls it
-    # directly — no hook, and no dependency from the shared module back onto
-    # the door's import graph.
-    tags = _normalize_tags_read(meta.get("tags"))
+    # _norm_tags now delegates to norm_tags), so the read fold — inlined here —
+    # calls it directly: no hook, and no dependency from the shared module back
+    # onto the door's import graph. A stored `tags: []` (the deliberate erase)
+    # folds to [] untouched — the retain branch keys on presence and must still
+    # SEE the [] state (see act_save's #146 item 3).
+    raw_tags = meta.get("tags")
+    tags, seen_t = [], set()
+    for t in raw_tags if isinstance(raw_tags, list) else ():
+        if not isinstance(t, str):
+            continue
+        one, err = norm_tags([t])
+        if err or not one or one[0] in seen_t:
+            continue
+        seen_t.add(one[0])
+        tags.append(one[0])
     return {"meta": meta, "graph": graph, "description": description,
             "tags": tags, "envelope": envelope}
 # #32 (publish-as-file): top-level `grammar` names the dialect a shared file was written
@@ -1700,7 +1679,6 @@ def _after_consumers(nodes, gate_id):
             if isinstance(dep, str):
                 children.setdefault(dep, []).append(nid)
     out, queue, seen = set(), [gate_id], {gate_id}
-    byid = {n.get("id"): n for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
     while queue:
         for c in children.get(queue.pop(), []):
             if c in seen:
@@ -1708,16 +1686,15 @@ def _after_consumers(nodes, gate_id):
             seen.add(c)
             out.add(c)
             queue.append(c)
-    return out, byid
+    return out
 
 
-def wall_invariant_errors(nodes, defaults=None):
-    """[{node, field, msg}] — the #475 admission law, ONE row per offending gate.
-    `nodes` is the (already id-validated) node list; `defaults` is the graph's
-    defaults block when the caller can see it (graph-dict callers); None means the
-    resolver must not consult it and skips to the preset floor."""
-    errs = []
-    nodes = [n for n in (nodes or []) if isinstance(n, dict)]
+def _wall_invariant_pass(nodes, defaults):
+    """ONE derivation of the #475 walls law: yields (gate_id, hold, cwalls, max_wall)
+    per gate with a decidable hold, cwalls = (consumer id, wall) pairs sorted by id.
+    Both severities branch off this generator — the admission error takes the rows
+    where a consumer exists and the hold exceeds the max lane wall; the door advisory
+    takes the sub-hold consumers of every gate the admission does NOT refuse."""
     walls = {}
     for n in nodes:
         gid = n.get("id")
@@ -1726,21 +1703,29 @@ def wall_invariant_errors(nodes, defaults=None):
         w = _lane_wall_seconds(n, defaults)
         if w is not None:
             walls[gid] = w
+    max_wall = max(walls.values()) if walls else None
     for n in nodes:
         gid = n.get("id")
         hold = _decidable_hold(n)
         if hold is None or not isinstance(gid, str):
             continue
-        consumers, byid = _after_consumers(nodes, gid)
-        cwalls = [walls[c] for c in consumers if c in walls]
-        max_wall = max(walls.values()) if walls else None
-        if cwalls and max_wall is not None and hold > max_wall:
-            errs.append({"node": gid, "field": "hold_timeout",
-                         "msg": f"hold_timeout {hold} exceeds the enclosing graph's max lane wall "
-                                f"{max_wall}s — every consumer lane of this gate dies at its wall "
-                                f"before the hold can release (#475); raise the consumer timeout(s) "
-                                f"to >= {hold} or lower hold_timeout"})
-    return errs
+        consumers = _after_consumers(nodes, gid)
+        yield gid, hold, sorted((c, walls[c]) for c in consumers if c in walls), max_wall
+
+
+def wall_invariant_errors(nodes, defaults=None):
+    """[{node, field, msg}] — the #475 admission law, ONE row per offending gate.
+    `nodes` is the (already id-validated) node list; `defaults` is the graph's
+    defaults block when the caller can see it (graph-dict callers); None means the
+    resolver must not consult it and skips to the preset floor."""
+    return [{"node": gid, "field": "hold_timeout",
+             "msg": f"hold_timeout {hold} exceeds the enclosing graph's max lane wall "
+                    f"{max_wall}s — every consumer lane of this gate dies at its wall "
+                    f"before the hold can release (#475); raise the consumer timeout(s) "
+                    f"to >= {hold} or lower hold_timeout"}
+            for gid, hold, cwalls, max_wall in _wall_invariant_pass(
+                    [n for n in (nodes or []) if isinstance(n, dict)], defaults)
+            if cwalls and max_wall is not None and hold > max_wall]
 
 
 def wall_invariant_warnings(graph):
@@ -1749,30 +1734,15 @@ def wall_invariant_warnings(graph):
     law. Pure over the raw (unfilled) graph; NON-FATAL by law: the save lands, the
     launch proceeds, the row names both numbers. Gates the admission REFUSES are
     omitted here — the error owns that surface, never both."""
-    rows = []
-    if not isinstance(graph, dict):
-        return rows
-    nodes = graph.get("nodes")
-    if not isinstance(nodes, list):
-        return rows
+    if not (isinstance(graph, dict) and isinstance(graph.get("nodes"), list)):
+        return []
     defaults = graph.get("defaults") if isinstance(graph.get("defaults"), dict) else None
-    walls = {}
-    for n in nodes:
-        if isinstance(n, dict) and isinstance(n.get("id"), str):
-            w = _lane_wall_seconds(n, defaults)
-            if w is not None:
-                walls[n["id"]] = w
-    max_wall = max(walls.values()) if walls else None
-    for n in nodes:
-        gid = n.get("id") if isinstance(n, dict) else None
-        hold = _decidable_hold(n)
-        if hold is None or not isinstance(gid, str):
-            continue
-        consumers, byid = _after_consumers(nodes, gid)
-        cwalls = [(c, walls[c]) for c in consumers if c in walls]
+    rows = []
+    for gid, hold, cwalls, max_wall in _wall_invariant_pass(
+            [n for n in graph["nodes"] if isinstance(n, dict)], defaults):
         if cwalls and max_wall is not None and hold > max_wall:
-            continue  # the admission error covers this gate; one voice per defect
-        for c, w in sorted(cwalls):
+            continue  # the admission error owns this gate; one voice per defect
+        for c, w in cwalls:
             if w < hold:
                 rows.append({"node": gid, "field": "hold_timeout",
                              "msg": f"gate {gid!r} can hold {hold}s past after-consumer "
