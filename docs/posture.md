@@ -8,7 +8,7 @@ in the ledger and in the owner's chat.
 
 | North star | What it costs when ignored | Receipt in this package |
 |---|---|---|
-| Sequencing, gating, joining agent work IS graph authoring — write the DAG, even a one-node one. | Prose orchestration: unresumable, ungated, unplayable. | one-node graphs in `library/` |
+| Sequencing, gating, joining agent work IS graph authoring — write the DAG, even a one-node one. | Prose orchestration: unresumable, ungated, unplayable. | the one-node `check` graph in [AGENTS.md](../AGENTS.md) §3b (the smallest shipped `library/` graph has 3 nodes) |
 | The graph is compute; the ledger is memory, and the graph ends at PR-open. | State stranded in a transcript; a lane only a chat replay can read. | `bead_close`/`effects` read-back (`bd` is one adapter) |
 | The close carries its receipt and the runner re-reads the ledger. | Close-out left as tail work inside the acting seat. | mandatory close-out node |
 | The shelf is the deploy surface; fix library graphs in place. | A defect you work around by hand-rolling a private replacement is a defect you adopted. | `library` + `run from:<name>` |

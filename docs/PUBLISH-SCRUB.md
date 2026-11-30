@@ -14,6 +14,14 @@ allow-listed by the `exhaust` guard regex); **EXPOSURE** = private estate
 data that must not ship (rewritten in place or excluded from the publish
 tree).
 
+Provenance: this is the record of the dated 2026-09-24 pass — the `file:line`
+anchors and hit counts are pass-time, and line anchors drift with every later
+edit (the est-867 lesson in `scripts/.scrub-guards`); the classifications and
+guard rows are the durable contract. The live gate is
+`python3 scripts/make_public.py`, which audits ALL text files against
+`scripts/scrub-list.txt` (a wider vocabulary than the one-pass grep below)
+with the `scripts/.scrub-guards` allow-list.
+
 ## GUARD — kept verbatim
 
 | file:line | why |
@@ -32,7 +40,7 @@ all 14 lines. Allow-listed via the `exhaust` guard pattern.
 
 | file:line | disposition |
 |---|---|
-| examples/callindor-move-plan.json:2 | host name in example name; whole `examples/` dir excluded from the publish tree by `scripts/make_public.py` (examples stay out of the pack per scripts/pack.py too). |
+| examples/callindor-move-plan.json:2 | host name in example name; at pass time the whole `examples/` dir was excluded from the publish tree. Later superseded: `examples/` now ships (the curated public set) in both the publish tree and the pack, and neither owner-local file named in this section still exists. |
 | examples/torture-v3.json | also owner-local (worktree paths); excluded with the dir. |
 | tests/test_papercuts_0922.py:1,30,31 | docstring "haus feedback" → neutral; fixture hosts `gaidin`/`rhuidean` → neutral `alpha`/`beta`; template-render assertion kept equivalent (items[1] still renders `probe beta #1`). |
 | tests/test_packaging.py:84 | see GUARD row above — rewritten to neutral whitelist assertion (kept assertions equivalent, removes the string). |
@@ -40,14 +48,18 @@ all 14 lines. Allow-listed via the `exhaust` guard pattern.
 | tests/test_failed_events_77.py:2 | docstring "haus-verb-roadmap" → "verb-roadmap". |
 | tests/test_wait_payload_76.py:2 | docstring "haus-verb-roadmap" → "verb-roadmap". |
 | tests/test_edge_routing.mjs:18-20 | node ids `callindor`/`rhuidean` used as graph fixtures → neutral `hub-a`/`hub-b`; geometry assertions are rect-relative, so equivalence holds. |
-| plugin.yaml:9 | `author: hermes (Nous Research user build)` → `author: hermes` (no invented org attribution in a public manifest). |
+| plugin.yaml:9 | `author: hermes (Nous Research user build)` → `author: hermes` (no invented org attribution in a public manifest). Later re-pinned to `author: "Jacob Hausler"` — AGENTS.md §4c rule 4 allows the real name exactly in `plugin.yaml`, guarded in `scripts/.scrub-guards`. |
 
 ## Publish-tree exclusions (scripts/make_public.py)
 
-`examples/**`, `docs/PUBLISH-SCRUB.md`, `.git*`, `__pycache__`,
-`tests/home*`, `*.log`, plus `scripts/.scrub-guards` self-exemption from the
-refusal audit (the allow-list necessarily quotes guard tokens). Any non-guard
-hit in a copied file → exit 1 printing `file:line`.
+Current set (verified against `EXCLUDE_DIRS`/`EXCLUDE_PATTERNS` in
+`scripts/make_public.py`, not the 2026-09-24 pass-time state):
+`docs/PUBLISH-SCRUB.md`, `.git/`, `__pycache__`, `tests/home*`, `*.log`.
+`.github/`, `.gitignore` and `examples/**` now SHIP (the pass-time
+`examples/**` exclusion was later lifted), plus `scripts/.scrub-guards`
+self-exemption from the refusal audit (the allow-list necessarily quotes
+guard tokens). Any non-guard hit in a copied file → exit 1 printing
+`file:line`.
 
 Post-scrub verification: re-running the same grep over the staged tree must
 return zero hits (evidence pasted in the lane's final report).
