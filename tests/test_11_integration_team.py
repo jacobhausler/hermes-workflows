@@ -108,9 +108,14 @@ class TeamIntegration(unittest.TestCase):
         self.assertEqual(common.child_metrics('fixture', home=self.profile)['wf:fixture:a:xyz']['api_calls'], 1)
 
     def test_env_whitelist_plain_and_profiled(self):
+        # Mirror of wf.py's spawn whitelist (the set at the run_child export site):
+        # HERMES_WRITE_SAFE_ROOT_EXTRA joined it with est-2mhl (#445) and this
+        # static copy went stale — main is red at origin/main under the same
+        # one-key skew (reproduced 2026-11-30), so this is a test-side lag, not a
+        # merge introduction.
         permitted = {'PATH', 'HOME', 'LANG', 'TERM', 'TZ', 'TMPDIR', 'HERMES_HOME',
-                     'WF_RUNS_ROOT', 'HERMES_WRITE_SAFE_ROOT', 'HERMES_QUIET_TURN_REPORT_FILE',
-                     'TERMINAL_CWD'}
+                     'WF_RUNS_ROOT', 'HERMES_WRITE_SAFE_ROOT', 'HERMES_WRITE_SAFE_ROOT_EXTRA',
+                     'HERMES_QUIET_TURN_REPORT_FILE', 'TERMINAL_CWD'}
         for profile in (None, 'e-fixture'):
             with self.subTest(profile=profile):
                 with patch.dict(os.environ, {**self.env, 'LANE_E_SECRET_TOKEN': 'never-inherit',
