@@ -84,6 +84,16 @@ _outcome_spec = importlib.util.spec_from_file_location("_hermes_workflows_outcom
 assert _outcome_spec is not None and _outcome_spec.loader is not None
 _outcome = importlib.util.module_from_spec(_outcome_spec)
 _outcome_spec.loader.exec_module(_outcome)
+# SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
+# every pack (scripts/pack.py) — the old lazy guarded import only degraded a
+# half-install the estate never produces. Same purity law as wfcommon/outcome;
+# the dir resolved above is the plugin-dir proof, so a runner copy executed
+# beside no sibling (door copies, fake-home stagings) binds park_watch from it.
+_pw_spec = importlib.util.spec_from_file_location(
+    "_hermes_workflows_park_watch", _OUTCOME_PATH.parent / "park_watch.py")
+assert _pw_spec is not None and _pw_spec.loader is not None
+park_watch = importlib.util.module_from_spec(_pw_spec)
+_pw_spec.loader.exec_module(park_watch)
 # Bind every name OFF the private instance above. A `from wfcommon import ...`
 # statement is an import of the GENERIC top-level name — it re-executes the
 # sibling into sys.modules as bare 'wfcommon' (the exact leak this module's
@@ -12798,28 +12808,6 @@ def build_inputs(run, node, outputs):
 
 # ---------- machine-answered gates (P4, jury form) ----------
 
-_PW_UNSET = object()
-_PW_MOD = _PW_UNSET
-
-
-def _park_watch_mod():
-    """Lazy guarded import of the park watchdog kernel (stdlib-only sibling;
-    byte-identical degradation when the file is absent or broken)."""
-    global _PW_MOD
-    if _PW_MOD is _PW_UNSET:
-        try:
-            import park_watch
-            _PW_MOD = park_watch
-        except Exception:
-            _PW_MOD = None
-    return _PW_MOD
-
-
-def _park_watch_cfg():
-    pw = _park_watch_mod()
-    return pw.config(wfcommon) if pw is not None else None
-
-
 def _prune_cascade_commit(run, byid, nodes, states):
     """Commit the derived prune-skips as efp-stamped facts (replay-skip law) and
     return the ids. ONE copy of the cascade commit: the top-of-loop pass and the
@@ -12871,7 +12859,7 @@ def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
     attempt, last, _wv = 0, {}, None
     pk_path = run / "gates" / (f"{gate['id']}.held.json" if hold else f"{gate['id']}.parked.json")
     (run / "gates").mkdir(exist_ok=True)
-    pw_cfg = _park_watch_cfg() if kind in ("check", "hold") else None
+    pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
     ht = gate.get("hold_timeout") if hold else None
     hm, hdef = {}, efp(byid, gate)
     def mirror(**extra):
@@ -12947,7 +12935,7 @@ def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
     def pw_tick(now_ts, dispatch_failed=False, persist=True):
         if pw_cfg is None:
             return None
-        _r = _park_watch_mod().tick(watch, now_ts, dispatch_failed=dispatch_failed,
+        _r = park_watch.tick(watch, now_ts, dispatch_failed=dispatch_failed,
                                     timeout_s=pw_cfg[0], strikes_max=pw_cfg[1])
         # Holds persist only at entry and at settle (base law): the entry
         # strike stays on disk, revival re-strikes — in-loop ticks are transient.
