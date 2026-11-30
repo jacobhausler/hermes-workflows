@@ -164,9 +164,9 @@ boundaries: non-blocking commit pre-wave, park/hold post; a deferred gate
 journals gate.deferred/blocked_by (grammar.md). `hold_timeout` + `default_option` makes a
 decorative gate release itself (`gate.auto_released`); `hold_timeout` alone logs
 `gate.expired` once and keeps holding, bounded by the park-watchdog floor
-(default 6 h, `gate.watchdog_settled`). Fan-out `quorum` (optional) races: once N
-succeed, the rest are cancelled; without it the fan-out waits for every item;
-`goal` is optional when items carry their own. Machine gates: `wait:{"wait_s":N}` or
+(default 6 h, `gate.watchdog_settled`). Fan-out `quorum` (optional) races: N done cancels the rest;
+unkeyed n>=3 races at majority (un-started lanes cancel;
+`quorum_mode:"all"` waits all; `goal` optional per item). Machine gates: `wait:{"wait_s":N}` or
 `wait:{"until_argv":[…],"every_s":60,"timeout_s":3600}`. Template guarantees: [references/example-tour.md](references/example-tour.md). Tested examples:
 [examples/basics/approve-publish.json](examples/basics/approve-publish.json),
 [examples/basics/branch-on-verdict.json](examples/basics/branch-on-verdict.json).

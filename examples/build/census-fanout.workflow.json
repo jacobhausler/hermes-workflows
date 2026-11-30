@@ -29,6 +29,7 @@
       "max_turns": 5,
       "timeout": 600,
       "fanout": {
+        "quorum_mode": "all",
         "items_from": "census-roster.items",
         "goal": "Audit item '{item}'. Run the command listed for this item EXACTLY as written, with your terminal tool, then answer honestly against the contract. Reply with ONLY fenced json {\"item\": \"{item}\", \"observed\": \"<first line of stdout, verbatim>\", \"ok\": <true|false>} and nothing else. ok means: the command ran AND its output is a real observation of the thing this item names. If the command finds nothing to observe (for example it prints the NO_GAUGE_FOUND marker), set observed to that verbatim line and ok:false - an honest dead gauge is worth more than a fabricated reading, and a later tally node reads your fields from the record.",
         "schema": {

@@ -1328,6 +1328,21 @@ def consolidate_tally(n_items, finals, inflight=0, pending_batch=None):
 # ONLY if a future census shows misfires — added at the census, not pre-hung.
 STRAGGLER_GRACE_S = 180
 
+# ---------- bd_2026-11-13-eh1: the flipped fan-out default (2.0) ----------
+# The 8gx counterfactual replay (bead bd_2026-11-13-8gx, closed on receipt) and
+# the owner ruling on bd_2026-11-13-3ia ("FLIP AS RECOMMENDED") set the law, and
+# the owner's zero-loss gate recorded on bd_2026-11-13-eh1 (2026-11-25: a
+# clamped-median drain would drop 6/81 COMPLETED answers) fixes its shape:
+# with no authored policy a wave of n>=3 races at the implicit majority,
+# cancelling UN-STARTED lanes at the quorum moment while a lane already RUNNING
+# always gets to land its answer (the bounded kill is authored, not defaulted:
+# `quorum_drain_s`); n<=2 waits for every item; the pre-flip wait-all default
+# survives as the authored opt-out `quorum_mode:"all"`
+# (grammar: references/grammar.md#fan-out). Only the wave-size floor is an
+# ENGINE CONSTANT — the default needs no window constant because it has no
+# default deadline.
+FANOUT_DEFAULT_RACE_MIN_ITEMS = 3
+
 
 def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
                       grace_s=STRAGGLER_GRACE_S):
@@ -2419,21 +2434,36 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         elif q is not None:
                             E(nid, "fanout.quorum_mode",
                               'fanout.quorum_mode "all" cannot be combined with fanout.quorum')
-                    # est-06xk (#123): drain-with-deadline is an OPT-IN modifier of
-                    # the quorum race — a number of seconds >= 0 (0 = today's
-                    # immediate SIGKILL at the quorum moment). bool is not a number
-                    # here (True would silently mean 1s); without an explicit quorum
-                    # there is no race and nothing to drain — refuse, never ignore.
+                    # est-06xk (#123), flipped by bd_2026-11-13-eh1: drain-window
+                    # seconds >= 0 (0 = immediate SIGKILL at the quorum moment).
+                    # Legal on ANY racing wave: with an explicit numeric quorum
+                    # (defers the authored cancel; unset/0 = the verbatim
+                    # pre-flip immediate kill), or ALONE on the flipped default
+                    # (replaces the cohort-median window; 0 = bare-majority
+                    # immediate). bool is not a number here (True would silently
+                    # mean 1s). With quorum_mode "all" the wave never cancels —
+                    # a drain there is a conflicting policy; on a literal wave
+                    # of fewer than FANOUT_DEFAULT_RACE_MIN_ITEMS items the wave
+                    # waits for every item — no quorum moment to drain until.
+                    # An items_from wave (n unknown at admission) is accepted:
+                    # the runner logs `fanout.drain_inert` if the settled wave
+                    # turns out not to race. Never silent, never ignored.
                     ds = fo.get("quorum_drain_s")
                     if ds is not None:
                         if isinstance(ds, bool) or not isinstance(ds, (int, float)) or not ds >= 0:
                             E(nid, "fanout.quorum_drain_s",
                               "fanout.quorum_drain_s must be a number >= 0 (drain-window "
                               "seconds; 0 = cancel stragglers immediately at the quorum moment)")
-                        elif q is None:
+                        elif fo.get("quorum_mode") == "all":
                             E(nid, "fanout.quorum_drain_s",
-                              "fanout.quorum_drain_s is only meaningful with an explicit "
-                              "fanout.quorum (without quorum the fan-out waits for every item)")
+                              'fanout.quorum_drain_s cannot be combined with fanout.quorum_mode "all" '
+                              "(wait-all cancels nothing to drain)")
+                        elif q is None and isinstance(fo.get("items"), list) \
+                                and len(fo["items"]) < FANOUT_DEFAULT_RACE_MIN_ITEMS:
+                            E(nid, "fanout.quorum_drain_s",
+                              "fanout.quorum_drain_s without fanout.quorum needs at least "
+                              f"{FANOUT_DEFAULT_RACE_MIN_ITEMS} items (a smaller wave waits for "
+                              "every item — there is no quorum moment to drain until)")
                     # #85: the input LEDGER is a list of per-item declarations; row
                     # CONTENT (source/artifact shape) is measured by the admission
                     # guard below the door — here only the container shape is a

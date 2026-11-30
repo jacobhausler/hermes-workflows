@@ -50,6 +50,7 @@
       "max_turns": 6,
       "timeout": 600,
       "fanout": {
+        "quorum_mode": "all",
         "schema": {
           "type": "object",
           "required": ["lane", "obs"]

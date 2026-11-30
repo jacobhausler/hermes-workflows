@@ -21,7 +21,10 @@ the answer back to the owning session. `hold_timeout` + `default_option` makes a
 decorative gate release itself (`gate.auto_released`); `hold_timeout` alone logs
 `gate.expired` once and keeps holding, bounded by the park-watchdog floor (a
 persisted time-box, default 6 h, event `gate.watchdog_settled`). Fan-out `quorum` (optional) races: once N
-succeed, the rest are cancelled; without it the fan-out waits for every item;
+succeed, the rest are cancelled; an unkeyed wave of n>=3 takes the 2.0 default
+race at the implicit majority — at the quorum moment un-started lanes cancel
+and a running lane always lands its answer (the bounded kill is authored:
+`quorum_drain_s`); `quorum_mode:"all"` (or n<=2) waits for every item;
 `goal` is optional when items carry their own. Machine gates: `wait:{"wait_s":N}` or
 `wait:{"until_argv":[…],"every_s":60,"timeout_s":3600}`. Tested examples:
 [examples/basics/approve-publish.json](../examples/basics/approve-publish.json),
@@ -75,7 +78,8 @@ Author-run receipt:
 [receipts/triage-route/author-run.json](../receipts/triage-route/author-run.json).
 [examples/build/quorum-probe.workflow.json](../examples/build/quorum-probe.workflow.json) folds
 the speed/coverage contrast into one file: a `quorum`-raced probe fan-out whose
-report must state the cancelled straggler set honestly, beside a no-quorum barrier
+report must state the cancelled straggler set honestly, beside a pinned
+`quorum_mode:"all"` barrier
 that reconciles survivors against an explicit master catalog so a dead lane prints
 as a loud coverage gap, never silent loss. The two fan-outs are sibling nodes with no
 branch gates, so every author/peer lap walks both folded modes in a single launch;
@@ -83,7 +87,7 @@ laps exist per-engine-side, not per-mode.
 [examples/build/bulk-transform.workflow.json](../examples/build/bulk-transform.workflow.json) is a barrier-fan-out TEMPLATE (declared manifest -> per-file transform lanes -> audit that reconciles all_results against the manifest via an ancestor `inputs:` ref and re-checks the filesystem itself; evidence-without-command is a failed lane). Smoke-run on the author's deployment: [receipts/bulk-transform/author-run.json](../receipts/bulk-transform/author-run.json).
 [examples/build/census-fanout.workflow.json](../examples/build/census-fanout.workflow.json) is a
 census TEMPLATE (fan-out auditing N generic machine items with a DETERMINISTIC
-TALLY): an echo roster node carries the master item list, a no-quorum barrier
+TALLY): an echo roster node carries the master item list, a `quorum_mode:"all"` barrier
 audits every item against `{item, observed, ok}`, and the tally synth READS
 `audit.all_results` against the roster — every item answered or NAMED missing,
 counts computed from the record, never prose. One item (battery-gauge) is a

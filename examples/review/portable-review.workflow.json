@@ -26,6 +26,7 @@
         "recon"
       ],
       "fanout": {
+        "quorum_mode": "all",
         "items_from": "recon.files",
         "goal": "Review {item} in one paragraph: what it does and one concrete risk. Reply exactly: {\"file\": \"{item}\", \"finding\": \"<one paragraph>\"}",
         "schema": {
