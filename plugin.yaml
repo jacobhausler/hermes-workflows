@@ -18,9 +18,7 @@ provides_hooks:
   # env (HERMES_WF_TELEMETRY) — declared per upstream review
   # NousResearch/hermes-agent#141665 point 3: hooks registered behind a flag
   # still have to be declared, the validator only sees them when on.
-  - post_tool_call
-  - pre_llm_call
-  - transform_llm_output
+  - post_tool_call         # gated: HERMES_WF_TELEMETRY spawn env (node_telemetry.py, same lane as post_api_request)
   - post_gateway_admission
   - pre_gateway_dispatch
   - pre_process_notification # optional on core versions that expose the producer admission hook

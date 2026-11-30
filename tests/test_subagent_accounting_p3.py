@@ -73,7 +73,8 @@ try:
     # ---- 1: default OFF, and malformed allow-lists read OFF (fail-closed) ------
     ctx = Ctx(); door.register(ctx)
     check("default-off: no subagent_stop registration", "subagent_stop" not in ctx.hooks)
-    check("default-off: #157 card hook still registered", "transform_llm_output" in ctx.hooks)
+    check("default-off: the #157-adjacent shipper surface is gone (WP-R16), admission pair still registered",
+          "transform_llm_output" not in ctx.hooks and "post_gateway_admission" in ctx.hooks)
     check("fail-closed gate: enabled() agrees no-file is False", sa.enabled() is False)
     for label, body in (("scalar", "        hooks_allow: subagent_accounting\n"),
                         ("mapping", "        hooks_allow: {subagent_accounting: true}\n"),
@@ -82,8 +83,8 @@ try:
         settings_yaml(body); c2 = Ctx(); door.register(c2)
         check(f"fail-closed gate: {label} reads OFF", "subagent_stop" not in c2.hooks,
               repr(door._common._raw_owner_settings()[0].get("hooks_allow")))
-    check("fail-closed gate: malformed leaves the #157 card hook on every register",
-          "transform_llm_output" in c2.hooks)
+    check("fail-closed gate: malformed allow-lists leave the loop surface on every register",
+          "post_gateway_admission" in c2.hooks)
 
     # ---- 2: gated ON -----------------------------------------------------------
     settings_yaml("        hooks_allow:\n          - subagent_accounting\n")

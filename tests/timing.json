@@ -160,11 +160,6 @@
     "timeout_s": 1
   },
   {
-    "case": "test_card_ledger.py",
-    "wall_s": 5.8,
-    "timeout_s": 18
-  },
-  {
     "case": "test_card_notice_157.py",
     "wall_s": 0.4,
     "timeout_s": 2
@@ -1493,11 +1488,6 @@
     "case": "test_steer_truth_0924.py",
     "wall_s": 0.9,
     "timeout_s": 3
-  },
-  {
-    "case": "test_stock_dispatch_selection_304.py",
-    "wall_s": 0.2,
-    "timeout_s": 1
   },
   {
     "case": "test_stop_reason_status_95.py",

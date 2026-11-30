@@ -3,7 +3,8 @@
 
 The plugin registers hooks on the Hermes core via ctx.register_hook("<name>").
 If a core-side change removes or renames one of those hook points, the plugin
-fails silently at runtime (card loss) — nothing in CI catches it today. This
+fails silently at runtime (advisory hooks stop firing) — nothing in CI catches
+it today. This
 test is the drift probe: it parses the hook names THIS plugin registers out of
 __init__.py source, extracts the core's VALID_HOOKS set out of
 hermes_cli/plugins.py WITHOUT importing it (importing pulls heavy agent

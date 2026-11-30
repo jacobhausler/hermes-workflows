@@ -37,7 +37,7 @@ an abandoned timeout worker cannot tear a half-write — the trade is that the
 fire site waits on us. So the harvest is one mkdir probe + one small append, no
 locking, no reading, no network.
 
-FAIL-OPEN (card_enforcement's law): every path is guarded; a write that cannot
+FAIL-OPEN (the plugin's standing law): every path is guarded; a write that cannot
 happen is a debug-log line. Accounting is optional, the session that pays for it
 is not. Stdlib only; no host import beyond the wfcommon module the door injects
 via bind() (path resolution is NOT reimplemented here).
@@ -60,7 +60,7 @@ SPOOL_MAX_BYTES = 8 * 1024 * 1024
 
 
 def bind(common):
-    """The door injects its already-loaded wfcommon module (card_enforcement law)."""
+    """The door injects its already-loaded wfcommon module (the door-owned-module hygiene)."""
     global _COMMON
     _COMMON = common
 

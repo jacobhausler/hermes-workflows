@@ -26,13 +26,6 @@ amend_preview = _common.amend_preview
 quote_json_parse_error = _common.quote_json_parse_error
 kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE_TYPES) via this
 
-# #157: card enforcement + ledger — bind our OWN modules (never a sys.path sibling).
-_ce_spec = importlib.util.spec_from_file_location("_hermes_workflows_card_enforcement",
-                                                  Path(__file__).resolve().parent / "card_enforcement.py")
-assert _ce_spec is not None and _ce_spec.loader is not None
-_card_enforcement = importlib.util.module_from_spec(_ce_spec)
-_ce_spec.loader.exec_module(_card_enforcement)
-
 # PR-3: admission-gate index + dispatch witness — bound by path like its siblings.
 _gi_spec = importlib.util.spec_from_file_location("_hermes_workflows_gate_index",
                                                   Path(__file__).resolve().parent / "gate_index.py")
@@ -2877,15 +2870,6 @@ def _owner_stamp():
 def _card(rid):
     return f'::workflow{{id="{rid}"}}'
 
-# #157: ONE card grammar — the enforcement module ships exactly what the tool
-# result carries, injected here rather than duplicated there.
-_cl_spec = importlib.util.spec_from_file_location("_hermes_workflows_card_ledger",
-                                                  Path(__file__).resolve().parent / "card_ledger.py")
-_card_ledger = importlib.util.module_from_spec(_cl_spec)
-_cl_spec.loader.exec_module(_card_ledger)
-_card_ledger.bind(_common.runs_root)
-_card_enforcement.bind(_card_ledger, _card)
-
 
 def _lifecycle_notice(rid):
     """Optional presentation, never an execution or reply prerequisite."""
@@ -5729,15 +5713,9 @@ def _hook_surface():
     register() gate below and the structural test's expected count
     (tests/test_sprint101_D-surface.py) — the count law says count from config,
     never a literal."""
-    return (("post_tool_call", _card_enforcement._post_tool_call),
-            ("pre_llm_call", _card_enforcement._pre_llm_call),
-            ("transform_llm_output", _card_enforcement._card_hook),
-            ("post_gateway_admission", _admission_handler),
+    return (("post_gateway_admission", _admission_handler),
             ("pre_gateway_dispatch", _dispatch_witness),
             ("pre_process_notification", _stopped_process_notification)) + tuple(_orphan_watch.HOOKS.items())
-
-# The card ledger's three hooks: registered at literal, allow-list-gated sites in register().
-_CARD_HOOKS = ("post_tool_call", "pre_llm_call", "transform_llm_output")
 
 def _hook_allowlist():
     """Hook NAMES this process may register: settings.enabled_hooks when the
@@ -5761,11 +5739,10 @@ def register(ctx):
     # ctx._abandon_load() and every later register_* is silently ignored.
     # Keep this body cheap and non-blocking: measured ~0.1s import, register()
     # < 1ms — two cached config reads (model_tiers, enabled_hooks) and in-memory
-    # registrations, no subprocess/network/run-dir scan (card_enforcement's/card_ledger's
-    # module exec is
-    # defs only; its I/O runs at hook time). Never pass override=True to
-    # register_tool: it is operator-gated (PluginToolOverrideError). Pinned by
-    # tests/test_hook_abandon_safety.py.
+    # registrations, no subprocess/network/run-dir scan (every spec-loaded
+    # module's exec is defs only; its I/O runs at hook time). Never pass
+    # override=True to register_tool: it is operator-gated
+    # (PluginToolOverrideError). Pinned by tests/test_hook_abandon_safety.py.
     global _CTX
     _CTX = ctx
     ctx.register_skill("workflow", HERE / "SKILL.md", description="Run and orchestrate agent workflows.")
@@ -5776,20 +5753,13 @@ def register(ctx):
             " — pick per node by how hard the step is. "
             "Unset = seat default. run echoes the resolved {node: model} table.")
     ctx.register_tool(name="workflow", toolset="workflows", schema=WORKFLOW_SCHEMA, handler=handle)
-    # Hook-led card ledger (card_ledger.py): post_tool_call records workflow
-    # launches, pre_llm_call reminds, transform_llm_output ships (#157) — all
-    # fail-open, no run-dir scan.
     # STRUCTURAL LAW (P1): every hook registration flows through register() gated
     # by the owner's config allow-list — the live count comes FROM CONFIG, never
-    # from a literal here or in a test. The quoted name stays literal at each site
-    # so the upstream drift probe (tests/test_upstream_hook_contract.py) parses it.
+    # from a literal here or in a test. The one literal register_hook site left in
+    # this body (P3 subagent_stop, below) is what the upstream drift probe
+    # (tests/test_upstream_hook_contract.py) parses; WP-R16 retired the #157 card
+    # shipper's three literal sites with the shipper itself.
     _hooks = _hook_allowlist()
-    if "post_tool_call" in _hooks:
-        ctx.register_hook("post_tool_call", _card_enforcement._post_tool_call)
-    if "pre_llm_call" in _hooks:
-        ctx.register_hook("pre_llm_call", _card_enforcement._pre_llm_call)
-    if "transform_llm_output" in _hooks:
-        ctx.register_hook("transform_llm_output", _card_enforcement._card_hook)
     # PR-3 admission/witness pair (default-off, flags read at call time) and PR-4
     # orphan-held observers (default-on advisory, owner setting `orphan_watch: false`
     # disables; all I/O at hook time, fail-open): a core without the hook just ignores.
@@ -5799,8 +5769,6 @@ def register(ctx):
     # post_gateway_admission, so a quoted literal here would make the upstream drift
     # probe RED there; the loop's gate is pinned by tests/test_sprint101_D-surface.py.
     for _hook, _fn in _hook_surface():
-        if _hook in _CARD_HOOKS:
-            continue                      # registered above, literal, for the drift probe
         if _hook in _hooks:
             try:
                 ctx.register_hook(_hook, _fn)

@@ -2033,7 +2033,7 @@ def _wake_identity(run, event, key, graph=None):
 # ONE seam drives both halves of a lifecycle transition: notify() owns the
 # owner-session wake; the bridge mirrors the SAME instance to the operator's
 # configured endpoint when — and only when — the owner setting enables it.
-# Private spec-load under a prefixed module name (the wfcommon/card_enforcement
+# Private spec-load under a prefixed module name (the wfcommon/orphan_watch
 # hygiene: no sys.path mutation, no generic name joining sys.modules). A missing
 # or broken hooks_outbound.py means NO bridge: the run loop is byte-identical.
 _OUTBOUND = None
