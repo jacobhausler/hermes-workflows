@@ -5144,6 +5144,21 @@ def node_rec(r, n, byid, memo=None, legacy_memo=None):
         if record_efp_valid(rec, byid, n, memo=memo):
             if st == "failed" and _answer_harvest_valid(n, rec):
                 return "done", rec
+            if st == "failed" and (rec or {}).get("error_class") == "route_inexpressible" \
+                    and n.get("require_route") is False:
+                # bd_2026-11-13-684e (the #483 follow-through): require_route is a
+                # policy key — excluded from def_hash by design — so the refusal's
+                # own advice ("amend require_route:false") could never un-stamp a
+                # committed refusal: replay re-emitted it and the only escape was
+                # an explicit redrive. The refusal is pre-Popen (zero attempts,
+                # zero billing): it records a policy gate, not work, so it reads
+                # retriable once that advice HAS LANDED on this def. Scoped to
+                # the exact dialog shape — this class only, node-level
+                # `require_route: false` only; a `defaults` flip or any other
+                # failure keeps its committed verdict and redrives explicitly.
+                # The re-drive re-checks expressibility at spawn, so a retriable
+                # reading can never double-bill.
+                return "pending", rec
             return st, rec
         if "efp" not in rec and _legacy_chain_unchanged(r, n, byid, legacy_memo):
             return st, rec

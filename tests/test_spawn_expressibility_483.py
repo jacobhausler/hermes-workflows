@@ -240,5 +240,54 @@ check("E8 the profile-carried leg is NOT refused (no dispatch.refused for this n
       not [e for e in events(RUN_A) if e.get("event") == "dispatch.refused"
            and e.get("node") == "zapleg"], events(RUN_A)[-3:])
 
+# ---- E9 (bd_2026-11-13-684e): the refusal advice must not dead-end. A
+# COMMITTED route_inexpressible refusal re-emits on replay while the def is
+# unchanged (the verdict stands); once the refusal's own node-level
+# require_route:false amend has LANDED it reads pending, so the next wave /
+# wait re-drives it without an explicit redrive. require_route is a policy key
+# — the premise that the amend is fingerprint-inert is pinned HERE, not
+# assumed. Scope legs: a committed refusal of any OTHER class stays failed
+# under the same def, and an unamended refusal stays failed. The re-drive
+# itself is E3 (require_route:false runs on the seat default), so the advice
+# is end-to-end live: refuse -> amend -> next wait re-drives -> done.
+import wfcommon  # noqa: E402
+
+n9 = node("pinned", provider=PROV, model=MODEL)
+byid9 = {n9["id"]: n9}
+e9_0 = wfcommon.efp(byid9, n9)
+rec9 = {"status": "failed", "error": err1, "error_class": "route_inexpressible",
+        "raw": "", "ms": 0, "attempts": 1, "spawn": 1,
+        "efp": e9_0, "fp_rule_version": wfcommon.FP_RULE_VERSION}
+(RUN_A / "nodes" / "pinned.json").write_text(json.dumps(rec9))
+st_a, _ = wfcommon.node_rec(RUN_A, n9, byid9)
+check("E9a unamended committed refusal: the failed verdict stands",
+      st_a == "failed", (st_a,))
+n9b = {**n9, "require_route": False}
+byid9b = {n9b["id"]: n9b}
+e9_1 = wfcommon.efp(byid9b, n9b)
+check("E9b premise: amending require_route is fingerprint-inert (policy key)",
+      e9_1 == e9_0, (e9_0, e9_1))
+st_b, rec_b = wfcommon.node_rec(RUN_A, n9b, byid9b)
+check("E9c the advice HAS LANDED: refusal reads pending — replay re-drives it",
+      st_b == "pending" and (rec_b or {}).get("error_class") == "route_inexpressible",
+      (st_b, (rec_b or {}).get("error_class")))
+rec9t = {**rec9, "error_class": "transport"}
+(RUN_A / "nodes" / "pinned.json").write_text(json.dumps(rec9t))
+st_c, _ = wfcommon.node_rec(RUN_A, n9b, byid9b)
+check("E9d scope: an other-class failure keeps its committed verdict",
+      st_c == "failed", (st_c,))
+(RUN_A / "nodes" / "pinned.json").write_text(json.dumps(rec9))
+# E9e: collapse-to-one — the amend PREVIEW agrees with the runner's replay law
+# (both read node state through node_rec): the unamended refusal previews as
+# no work; the amended one lands in `changed` + `will_rerun`.
+(RUN_A / "graph.json").write_text(json.dumps(
+    {"name": "ex483a", "nodes": [n9]}))
+pv0 = wfcommon.amend_preview(RUN_A, [n9])
+pv1 = wfcommon.amend_preview(RUN_A, [n9b])
+check("E9e preview agrees: unamended refusal is not a rerun; amended one is",
+      "pinned" not in pv0["changed"] and "pinned" not in pv0["will_rerun"]
+      and "pinned" in pv1["changed"] and "pinned" in pv1["will_rerun"],
+      str((pv0, pv1))[:400])
+
 print(f"{'FAILED' if not ok else 'OK'}: spawn-expressibility #483 suite")
 sys.exit(1 if not ok else 0)
