@@ -12850,24 +12850,6 @@ def _settle_park_hold(run, gate, byid, hm, reason):
         strikes=int(watch.get("strikes", 0) or 0), blocked_s=held_s)
 
 
-def _gate_release_commit(run, gate, byid, ans):
-    """hw-p2g: the release commit, shared by the runner pass and the wave-boundary
-    drain so the two decisions can never diverge."""
-    save_node(run, gate, byid, {"status": "done", "output": ans})
-    log(run, "gate.released", node=gate["id"])
-
-
-def _gate_skip_commit(run, gate, byid):
-    """hw-p2g: the when-false skip commit (the exact pre-existing shape), shared
-    by the wait-gate path, the plain-gate path and the wave-boundary drain."""
-    rec = {"gate": "skipped", "when": gate.get("when"), "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
-    (run / "gates").mkdir(exist_ok=True)   # 5c37b19: a deleted gates/ degrades
-    (run / "gates" / f"{gate['id']}.json").write_text(json.dumps(rec))   # to a recreate, not a runner kill
-    save_node(run, gate, byid, {"status": "skipped" if gate.get("on_skip", "prune") == "prune" else "done", "output": rec})
-    log(run, "gate.skipped", node=gate["id"], on_skip=gate.get("on_skip", "prune"))
-    return rec
-
-
 def park_gate(run, run_id, gate, byid, consume_markers):
     """Park on gate.wait in-process: timer (wait_s) and/or a fixed argv check re-run
     every every_s until exit 0. Zero tokens. Returns 'released' | 'failed' | 'stopped'
@@ -13991,29 +13973,28 @@ def main(run_id):
                 continue
             ans = gate_answer_valid(run, gate, rs.byid)
             if ans is not None:
-                _gate_release_commit(run, gate, rs.byid, ans)
+                save_node(run, gate, rs.byid, {"status": "done", "output": ans})
+                log(run, "gate.released", node=gate["id"])
                 continue
-            if gate.get("wait"):
-                # `when` still applies first: a false `when` skips a wait-gate too.
-                try:
-                    cond = when_true(gate, outputs)
-                except Exception as e:
-                    cond = True
-                    log(run, "gate.when_error", node=gate["id"], error=str(e))
-                if not cond:
-                    _gate_skip_commit(run, gate, rs.byid)
-                    continue
-                res = park_gate(run, run_id, gate, rs.byid, consume_markers)
-                if res == "stopped": return "stopped"
-                continue   # released/failed/reloaded: top of loop recomputes states
+            # ONE when-evaluation for both gate shapes: `when` still applies
+            # first — a false `when` skips a wait-gate too (the two branches
+            # used to decide this one job twice).
             try:
                 cond = when_true(gate, outputs)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the human
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
             if not cond:
-                _gate_skip_commit(run, gate, rs.byid)
+                rec = {"gate": "skipped", "when": gate.get("when"), "_def": efp(rs.byid, gate), "fp_rule_version": FP_RULE_VERSION}
+                (run / "gates").mkdir(exist_ok=True)   # 5c37b19: a deleted gates/ degrades
+                (run / "gates" / f"{gate['id']}.json").write_text(json.dumps(rec))   # to a recreate, not a runner kill
+                save_node(run, gate, rs.byid, {"status": "skipped" if gate.get("on_skip", "prune") == "prune" else "done", "output": rec})
+                log(run, "gate.skipped", node=gate["id"], on_skip=gate.get("on_skip", "prune"))
                 continue
+            if gate.get("wait"):
+                res = park_gate(run, run_id, gate, rs.byid, consume_markers)
+                if res == "stopped": return "stopped"
+                continue   # released/failed/reloaded: top of loop recomputes states
             log(run, "gate.held", node=gate["id"], question=gate.get("question"),
                 options=gate.get("options"), context=gate.get("context"))
             emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
