@@ -1,7 +1,8 @@
 name: pr-compliance
 # Enforcement gate (owner directive 2026-10-09: agents must NOT be able to
 # avoid compliance). Required status check on main: a PR merges only if the
-# PR DIFF adds an archify explainer PNG OR the body carries the C2
+# PR DIFF adds an archify explainer PNG AND the body leads with a
+# Problem/User-story prose section (C8), OR the body carries the C2
 # two-claim exemption token. Fails closed: workflow error = red = blocked.
 # Machine-checks FORM only (PNG exists / token has two sentences); claim
 # truth stays with the reviewer — that half is unforgeable only by reading.
@@ -28,7 +29,7 @@ jobs:
           # est-2d1c9: depth 2 keeps the PR merge-commit's parents present
           # so the C1 diff scope below can resolve HEAD^1.
           fetch-depth: 2
-      - name: diagram or two-claim exemption (standard v0.2 C1/C2)
+      - name: diagram or two-claim exemption (standard C1/C2, prose section C8)
         run: |
           set -uo pipefail
           # C2 honored mechanically FIRST (est-2d1c9): the exemption must
@@ -59,8 +60,8 @@ jobs:
             if printf '%s' "$BODY" | grep -qiE '^#{1,3}[[:space:]]*(Problem|User[ -]?Story|Story|Why|Context)([:.][[:space:]]|.*)?$|^[[:space:]]*\*\*[: ]?(Problem|User[ -]?Story|Story|Why|Context)'; then
               echo "compliant: archify explainer in PR diff + prose header in body (C1/C8)"; exit 0
             fi
-            echo "::error::diagram present but body lacks a leading '## Problem' or '## User story' prose section (v0.3 C8: reviewers must get the what/why before the canvas — haus-docs rules/pr-diagram-standard.md)"
+            echo "::error::diagram present but body lacks a leading Problem / User-story / Story / Why / Context prose section (C8: reviewers must get the what/why before the canvas — haus-docs rules/pr-diagram-standard.md)"
             exit 1
           fi
-          echo "::error::needs a docs/pr-diagrams/*.png ADDED IN THIS PR'S DIFF (tree-inherited PNGs do not count — est-2d1c9) OR 'pr-diagram: exempt — <what>. <why>.' in the body (haus-docs rules/pr-diagram-standard.md v0.2 C1/C2)"
+          echo "::error::needs a docs/pr-diagrams/*.png ADDED IN THIS PR'S DIFF (tree-inherited PNGs do not count — est-2d1c9) OR 'pr-diagram: exempt — <what>. <why>.' in the body (haus-docs rules/pr-diagram-standard.md C1/C2)"
           exit 1
