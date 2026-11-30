@@ -89,3 +89,49 @@ this review's re-run evidence. Full-suite numbers, if the background suite
 run completed, are appended below.
 
 <!-- suite tail appended by the seat when the ledger lands -->
+
+## Lap 2026-11-30T12:43Z — closecrew5-wide crew.14 re-verify at candidate 93701e6
+Fresh measures at candidate (product repo `~/.hermes/work/ship20-estate-resume/product`):
+- 74u pends unchanged: `git ls-tree -r 93701e6 --name-only | grep -cE
+  '^(phase-l/|ship-2\.0/)'` → **0**; s20-native capture packs:
+  `git log --all --diff-filter=A -- '*s20-native-chat*' '*s20-native-gate*'
+  '*s20-native-tray*'` → **empty on every ref**; the sole ref
+  `ship20/closecrew/s20-native-gate` is **0 commits / 0 files** ahead of
+  candidate (`git rev-list --count` → 0; `git diff --name-only | wc -l` → 0).
+  Witness is @native-mac-only (per s20-retire-proof and today's crew.23 sweeps
+  at 09:09Z/09:39Z, 177 refs re-swept, same result).
+- 9fq pends unchanged: `changelog.d/` at candidate = **12 fragments + README**
+  (`git ls-tree`, none mission); `git log --all --diff-filter=A --
+  'changelog.d/*mission*'` → **empty** (no mission fragment authored on any ref
+  in history). Retained W5 fence `bd_2026-11-13-em5` row status **open**; its
+  prerequisite captain merges are still NOT merged into the candidate:
+  `git merge-base --is-ancestor 9c3df3c 93701e6` → rc 1; `... ee04e59 ...` →
+  rc 1 (matches em5's crew.15 lap-2 comment at 10:23Z).
+- xf6/1v2 gate re-runs at this proof head (`ship20/closecrew5/pvm` = candidate
+  + proof/review-W6 only):
+  `python3 tests/test_skill_docs.py` → rc 0, "ALL PASS: portable workflow skill";
+  `python3 tests/test_docs_hint_cap_73c.py` → rc 0, "TOTAL 10 PASS 0 FAIL";
+  `python3 tests/test_door_quorum_copy.py` → rc 0, 14 PASS lines, "ALL-PASS";
+  `wc -l SKILL.md` → 109 (≤110); `node --check desktop/plugin.js` → rc 0;
+  `python3 scripts/make_public.py` → rc 0, 944 files published, **0 scrub hits**.
+- Sibling-branch note: `ship20/closecrew6/pvm` @ 2d82fa2 (branched off the
+  candidate directly, not off this branch) carries the 04:54Z re-verify lap
+  with the same verdict; either branch's proof may fold for release-prep.
+- Full-suite finding (new warning, this lap): `python3 scripts/suite.py` at the
+  proof head reports `test_11_integration_team.py` red — deterministic
+  seat-env bleed, NOT a candidate code defect. Minimal repro:
+  `env -i PATH=… HOME=… HERMES_WRITE_SAFE_ROOT=/tmp/pvm-sr python3
+  tests/test_11_integration_team.py` → FAIL (failures=1, rc 1) while
+  `env -i` without HERMES_WRITE_SAFE_ROOT at detached 93701e6 → 4 tests OK.
+  Cause: wf.py:9368 grants the profiled child `HERMES_WRITE_SAFE_ROOT_EXTRA`
+  whenever a write jail is in force (est-2mhl @ 468a912, in candidate,
+  `merge-base --is-ancestor` rc 0), and wf.py:9411's shipped whitelist carries
+  that key, but the test's `permitted` set (test_11_integration_team.py ~113)
+  never gained it — so every estate seat (which exports
+  HERMES_WRITE_SAFE_ROOT) false-reds while clean CI stays green. One-line
+  test fix; outside this review's proof-only write scope, filed as discovery
+  (see bead cited in the pvm gap comment).
+- Disposition: verdict unchanged — review-W6 (pvm) **stays OPEN**; pends 9fq
+  (em5 closure + captain fence replacement + mission paragraph landing) and
+  74u (native-mac s20-native-chat/gate/tray captures via s20-retire-proof +
+  Mac-side ui-qa skill source). Downstream s2z (changelog fold) stays blocked.
