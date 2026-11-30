@@ -17,7 +17,7 @@ interrupts a live wave: the runner consumes `restart.request` and reloads at
 the next wave boundary. `diff` (or `dry_run:true`) is the confirm surface —
 same door, writes nothing, returns the preview plus a unified `graph_diff`.
 
-## Application: the promised paths (E18; ships in #691, open, layout final)
+## Application: the promised paths (E18; merged #691)
 
 The doc map promised, and the runner now ships, application evidence AT
 APPLICATION TIME — at boot (an amendment applied while the runner was down)

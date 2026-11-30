@@ -30,8 +30,8 @@ Where it lives and where you see it:
   dict stamps `disposition` beside `status` (including the interruption
   demotion, where a torn `running` projects as `UNKNOWN`).
 - Finalized fan-out item records (`nodes/<id>.<i>.json`) carry `disposition`
-  too — the same table, never a locally re-invented vocabulary (ships in #691,
-  open; see [03-incidents.md](03-incidents.md)).
+  too — the same table, never a locally re-invented vocabulary (merged #691;
+  see [03-incidents.md](03-incidents.md)).
 - The set is pinned: a status value the engine writes that is absent from the
   table is a build failure, asserted in `tests/test_disposition_table_25t.py`
   (`{SUCCEEDED, PARTIAL, FAILED, CANCELLED, SKIPPED, UNKNOWN}` and
