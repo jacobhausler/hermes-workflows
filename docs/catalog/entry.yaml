@@ -1,6 +1,6 @@
 name: hermes-workflows
 repo: https://github.com/jacobhausler/hermes-workflows
-sha: REPLACE_AT_RELEASE
+sha: 5bc96d8dbae391e7be69dd5337253c4b0ff74092
 description: Agent-owned workflow graphs for Hermes — a background runner executes a JSON DAG of agent
   nodes, fan-outs (quorum) and human/machine gates with fingerprint replay-skip resume, cooperative steer,
   typed failure events and compact status payloads; ships a desktop DAG view, an inline transcript card
@@ -10,12 +10,12 @@ tier: community
 category: automation
 requires_hermes: ">=0.21.4"
 docs_url: https://github.com/jacobhausler/hermes-workflows#readme
-version: "1.4.13"
-image: https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
+version: "2.0.0"
+image: https://raw.githubusercontent.com/jacobhausler/hermes-workflows/5bc96d8dbae391e7be69dd5337253c4b0ff74092/assets/dag-review.png
 screenshots:
-  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/dag-review.png
-  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/branch-gate.png
-  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/REPLACE_AT_RELEASE/assets/fanout.png
+  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/5bc96d8dbae391e7be69dd5337253c4b0ff74092/assets/dag-review.png
+  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/5bc96d8dbae391e7be69dd5337253c4b0ff74092/assets/branch-gate.png
+  - https://raw.githubusercontent.com/jacobhausler/hermes-workflows/5bc96d8dbae391e7be69dd5337253c4b0ff74092/assets/fanout.png
 platforms: []
 capabilities:
   provides_tools:
