@@ -19,8 +19,8 @@ The fix (est-ja41, this pin):
   * the two-death cap and the transport_exhausted demotion run on
     `ladder_attempts` (THIS ladder's own attempts). An inherited log alone
     never demotes a record the ladder never touched (A1 shape: an
-    transport_exhausted laundering would also unlock the fallback ladder for
-    a death that was never the ladder's);
+    transport_exhausted laundering would make a final verdict out of a
+    death that was never the ladder's);
   * the retry-sleep schedule indexes ladder_attempts, so an inherited log
     cannot shift the first ladder sleep from 5 s to 20 s (the fake's
     transport deaths are instant — this branch is law-pinned by the schedule
@@ -165,8 +165,8 @@ try:
     finally:
         _wfmod._attempt_api_calls = _saved2
 
-    # ---- A4: the ladder's OWN two-death demotion is intact (the Q4 law,
-    # est-2ek.1.164 fallback trigger). Exhausting the ladder (2 respawns + a
+    # ---- A4: the ladder's OWN two-death demotion is intact (the Q4 law).
+    # Exhausting the ladder (2 respawns + a
     # third death) from a fresh record must demote to transport_exhausted. ----
     m6 = unit_meta(retries=99)
     r_in3 = transport_r()
@@ -178,7 +178,7 @@ try:
     # Q4 law: AT MOST 2 respawns — the loop logs the death before each respawn,
     # so a fully-spent ladder holds exactly 2 own entries, then the third death
     # exits and the verdict demotes.
-    check("A4: ladder spent both respawns on the same dead model -> transport_exhausted (fallback trigger intact)",
+    check("A4: ladder spent both respawns on the same dead model -> transport_exhausted (the Q4 demotion law)",
           r6.get("error_class") == "transport_exhausted"
           and [a.get("error_class") for a in (r6.get("attempts_log") or [])] == ["transport"] * 2,
           json.dumps({"ec": r6.get("error_class"),

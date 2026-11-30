@@ -1030,13 +1030,6 @@ AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "prov
               # jam-h23: on-death catch. 'skip' commits the failed node `skipped`
               # (join-tolerant); '<fallback-node-id>' additionally lets that agent run.
               "on_fail",
-              # est-2ek.1.164: transport fallback rungs — tried IN ORDER, only
-              # when the same-model Q4 ladder exhausted with
-              # error_class=transport_exhausted. List of non-empty strings
-              # (<=8 rungs, billing guard); every other error class never
-              # falls back. Validated by shape below; honored by
-              # wf._fallback_ladder.
-              "fallback_models",
               # est-ggqs: per-node clamp policy for a harvest-on-death `partial`
               # (HARVEST_POLICIES). 'strict' (= absent) keeps the after-edge block;
               # 'validate' commits a schema-valid, self-declared-complete harvest
@@ -1435,9 +1428,6 @@ def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
 
 DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "model", "context",
                  "require_route",   # #25: bool — fail-closed pinned routes (see AGENT_KEYS)
-                 # est-2ek.1.164: the transport fallback rungs fill from graph
-                 # defaults like any defaults key (per-node key wins).
-                 "fallback_models",
                  "retry"}   # hw-23c: the retry block rides defaults too (per-node key wins)
 # Shape presets (sprint101 #11): max_turns/timeout per rough node shape = the p95 of
 # SUCCESSFUL agent nodes per shape, measured 2026-09-25 over the run dirs behind
@@ -1503,19 +1493,6 @@ def _defaults_errors(d):
     if "retry" in d:
         # hw-23c: same closed shape as the node key, shared through one helper.
         errs.extend(_retry_block_errors(d["retry"], "defaults.retry"))
-    if "fallback_models" in d:
-        # est-2ek.1.164: same closed shape as the node key — list of non-empty
-        # strings, <=8 rungs — so a bad defaults value is named at the door,
-        # never discovered at spawn.
-        fm = d["fallback_models"]
-        if not isinstance(fm, list) or not fm or not all(
-                isinstance(x, str) and x.strip() for x in fm):
-            E("defaults.fallback_models", "fallback_models must be a non-empty list "
-                                          "of non-empty model-id strings")
-        elif len(fm) > 8:
-            E("defaults.fallback_models", f"fallback_models has {len(fm)} rungs; the "
-                                          "billing cap is 8 (every rung is one extra "
-                                          "spawn)")
     return errs
 
 _PRE_RUN_REF = re.compile(r"\{run\.[^{}]*\}")
@@ -1571,10 +1548,6 @@ def apply_graph_defaults(graph):
             for k in ("schema", "reasoning", "provider", "model"):
                 if n.get(k) is None and defaults.get(k) is not None:
                     n[k] = defaults[k]
-            # est-2ek.1.164: the fallback rungs fill like any defaults key
-            # (per-node key wins; a COPY so mutation never touches defaults).
-            if n.get("fallback_models") is None and defaults.get("fallback_models") is not None:
-                n["fallback_models"] = list(defaults["fallback_models"])
             # hw-23c: the retry block fills like any defaults key (per-node key
             # wins; a COPY so mutation never touches defaults).
             if n.get("retry") is None and defaults.get("retry") is not None:
@@ -2095,21 +2068,6 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         _near = f"; nearest node id(s): {_close} — possible typo"
                 E(nid, "after", f"references unknown 'after': {a}{_near}",
                   example=_door_example("unknown_after_ref"))
-        if "fallback_models" in n:
-            # est-2ek.1.164: closed shape — a list of non-empty strings, <=8
-            # (billing guard: every rung is ONE extra spawn sharing the run's
-            # retry budget; an unbounded list is an unbounded bill). A bare
-            # string or a non-string element is refused HERE, never discovered
-            # at spawn.
-            fm = n["fallback_models"]
-            if not isinstance(fm, list) or not fm or not all(
-                    isinstance(x, str) and x.strip() for x in fm):
-                E(nid, "fallback_models", "fallback_models must be a non-empty list "
-                                          "of non-empty model-id strings")
-            elif len(fm) > 8:
-                E(nid, "fallback_models", f"fallback_models has {len(fm)} rungs; the "
-                                          "billing cap is 8 (every rung is one extra "
-                                          "spawn)")
         if "toolsets" in n:
             # spool key c258f0730346b426 (from est-2ek.1.142): the field passed
             # the closed-set validator with NO shape check, so a dict/int/nested
