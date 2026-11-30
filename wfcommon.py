@@ -7875,7 +7875,38 @@ def _seat_cap_valid(v, label):
     return n
 
 
-def seat_max_seats(dotenv_reader=None):
+def seat_cap_error(e):
+    """The ONE seat-cap refusal text — the door and both runner catch sites
+    hand-copied it three times and the copies had drifted (est-2ek.1.856)."""
+    return (f"invalid seat cap: {e} "
+            "(WORKFLOW_MAX_SEATS env or config workflows.max_seats; an integer "
+            f"in [{SEAT_CAP_FLOOR}, {SEAT_CAP_CEILING}], or unset for the default; "
+            "the per-run opt-out stays graph/run.json max_seats: 0)")
+
+
+def config_lite_lookup(section_want, key_want):
+    """One YAML-lite scalar-key scan of <home>/config.yaml for bare hosts — the
+    shape seat_max_seats hand-copied, cron_bridge's tick_schedule row, and
+    seat_forbidden_models' list-shaped cousin (est-2ek.1.856). Unreadable
+    config reads as None, never fatal."""
+    try:
+        lines = (hermes_home() / "config.yaml").read_text().splitlines()
+    except OSError:
+        return None
+    section = None
+    for line in lines:
+        line = line.split(" #", 1)[0]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        text = line.strip()
+        if indent == 0:
+            section = text.partition(":")[0]
+        elif section == section_want and indent == 2:
+            key, _, scalar = text.partition(":")
+            if key == key_want and scalar.strip():
+                return scalar.strip().strip("'\"")
+    return None
     """The global agent-seat cap, resolved at every use (config is re-read, never baked).
 
     Precedence (est-2ek.1.856): WORKFLOW_MAX_SEATS env > .env files read fresh
@@ -7888,9 +7919,9 @@ def seat_max_seats(dotenv_reader=None):
     A per-run graph key deliberately does NOT exist: capacity is the operator's
     job, and the pool's recorded .cap (first writer wins) is its single truth.
     Config is read core-first (load_config_readonly — the seat's profile-aware
-    config, including the `workflows` section core defaults away), then a lite
-    top-level scan of <home>/config.yaml for bare hosts without hermes_cli
-    (same shape as seat_forbidden_models)."""
+    config, including the `workflows` section core defaults away), then the
+    lite top-level scan (config_lite_lookup) for bare hosts without
+    hermes_cli."""
     env = (os.environ.get("WORKFLOW_MAX_SEATS") or "").strip()
     if env:
         return _seat_cap_valid(env, "WORKFLOW_MAX_SEATS")
@@ -7915,30 +7946,7 @@ def seat_max_seats(dotenv_reader=None):
     except Exception:
         raw = None
     if raw is None:
-        home = None
-        try:
-            from hermes_constants import get_hermes_home
-            home = get_hermes_home()
-        except Exception:
-            home = Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
-        try:
-            lines = (home / "config.yaml").read_text().splitlines()
-        except OSError:
-            lines = []
-        section = None
-        for line in lines:
-            line = line.split(" #", 1)[0]
-            if not line.strip() or line.lstrip().startswith("#"):
-                continue
-            indent = len(line) - len(line.lstrip())
-            text = line.strip()
-            if indent == 0:
-                section = text.partition(":")[0]
-            elif section == "workflows" and indent == 2:
-                key, _, scalar = text.partition(":")
-                if key == "max_seats" and scalar.strip():
-                    raw = scalar.strip().strip("'\"")
-                    break
+        raw = config_lite_lookup("workflows", "max_seats")
     if raw is None:
         return SEATS_DEFAULT
     return _seat_cap_valid(raw, "config workflows.max_seats")
