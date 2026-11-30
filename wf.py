@@ -4518,14 +4518,6 @@ _QUOTA_PHRASE_TOKENS = ("usage limit", "quota exceeded", "quota exceeded for",
                         "subscription", "out of credits", "spending limit",
                         "insufficient_quota")
 _QUOTA_HORIZON_RE = re.compile(r"reset(?:s|ting)?\D{0,10}?(\d+)\s*(hour|hr|h|day|d|min|minute)")
-# E19 (bd_2026-11-13-25t): the core's typed RESUME refusal — the deterministic
-# rc=2 argv death whose capture opens with the update banner. Corpus: 34 attempt
-# logs + 661/662 banners pointing operators at "gateway restart" while the real
-# cause sat on the LAST Error: line ("Resume retains gateway session policy;
-# creation overrides are unsupported on resume."). A deterministic INPUT fact —
-# terminal at the first attempt, outside both ladders, like config_input.
-_RESUME_POLICY_TOKENS = ("unsupported on resume",
-                         "resume retains gateway session policy")
 # E21 (bd_2026-11-13-25t): the account-state phrases that make a 429 a FACT
 # about the subscription, not a window. A horizon-less account cap classed
 # transient legally burned the full 8-attempt cap and 60 minutes of lane on
@@ -4564,10 +4556,6 @@ _CAP_TOKENS = ("tool-call limit", "tool call limit", "turn limit",
 ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "timeout", "transport", "transport_exhausted",
                            "fatal_quota", "ratelimit", "route_unavailable",
-                           # E19: the deterministic resume-policy argv death (the
-                           # child's last Error: line names it) — outside both
-                           # ladders, like config_input; zero transient draws.
-                           "resume_policy",
                            # E21: the deterministic account-state 429, with or
                            # without a reset horizon — quota_exhausted carries
                            # {identity, reset} and never consumes the attempt
@@ -5158,13 +5146,9 @@ def _classify_rc_output(out):
             marker = l
             break
     err_line = next((l for l in reversed(lines) if l.lower().startswith("error:")), None)
-    if err_line and any(t in err_line.lower() for t in _RESUME_POLICY_TOKENS):
-        return "resume_policy", err_line
     if marker is None:
         return "unknown", err_line
     low = marker.lower()
-    if any(t in low for t in _RESUME_POLICY_TOKENS):
-        return "resume_policy", marker
     if any(t in low for t in _UNRESOLVED_MODEL_TOKENS) or any(t in low for t in _MODEL404_TOKENS):
         return "unresolved_model", marker
     if any(t in low for t in _PROVIDER400_TOKENS) or "error code: 400" in low or "http 400" in low:
