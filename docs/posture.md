@@ -22,7 +22,7 @@ in the ledger and in the owner's chat.
 | Claimed-count is a badge, not a process count; report one backlog vocabulary, each field by its exact query. | Any claimed count above live runner pids is dead-claim debt. | `list` `counts`/`total` |
 | A watchdog needs a signature, not a hunch, and must kill and re-drive in the same pass. | Killing on silence; a kill that strands what it killed. | `runner_watchdog.py` |
 | No daemons until a number proves one: silent-when-clean, push-on-find, dead-man-on-itself. | A monitor that cannot tell "nothing to do" from "watchdog dead". | `park_watch.py` (the 9.3 h park burn) |
-| Measured rules only: no receipt, no rule. | Doctrine that outlived the run that bought it. | `docs/retention.md` (4.5-vs-19.5 GiB), `showcase.md` §3, peer lanes `atbrace:hw-36y` |
+| Measured rules only: no receipt, no rule. | Doctrine that outlived the run that bought it. | `showcase.md` §3, peer lanes `atbrace:hw-36y` |
 
 Three words, each defined once by the exact query that finds it: a *husk* is a
 `status`/`list` row reading `runner_live:false` over unfinished work; a *wedge* is
