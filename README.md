@@ -7,7 +7,7 @@ Your agent authors a JSON graph of agent nodes, fan-outs and gates; a background
 runner executes it outside the caller process tree and hands results back through
 the same `workflow` tool it launched from. Hermes Desktop draws the live DAG.
 
-![Graph lifecycle: the door admits and validates the graph, the runner spawns one kernel-flock'd process, agent lanes fan out, a gate holds at zero tokens, amend swaps the rest — typed failures land in the ledger beside the report card](docs/pr-diagrams/showcase-dag-lifecycle.png)
+![Graph lifecycle: the door admits and validates the graph, spawning one kernel-flock'd runner process; agent lanes fan out, a gate holds at zero tokens, amend swaps the rest — typed failures land in the ledger beside the report card](docs/pr-diagrams/showcase-dag-lifecycle.png)
 
 Four production diagrams, glossed two lines each:
 [docs/showcase.md](docs/showcase.md).
