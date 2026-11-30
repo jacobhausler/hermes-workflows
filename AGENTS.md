@@ -247,8 +247,8 @@ publication guards, and crash recovery.
   own `... credentials are rate-limited for <model> ...` banner. Classified BEFORE
   transport/fatal_quota (the banner wins even when quota phrases co-occur: this death
   never stamps the quota cache — the seat is fine, the credential window is closed).
-  The node PARKS at engine-fixed jittered ~5-minute intervals (300 s ± 20%; no
-  author knob). The wall is a real
+  The node PARKS at jittered ~5-minute intervals (300 s ± 20% default; run.json
+  meta keys `ratelimit_interval`/`ratelimit_jitter`). The wall is a real
   bound: a park fires only when the WORST-CASE jittered wait (interval × (1 + jitter))
   plus a real respawn window (≥ 15% of the wall, floor 0.25 s) still fit inside it —
   otherwise zero parks — the deadline is rechecked after the wait, and every spawn
@@ -379,7 +379,7 @@ A change is done when: targeted test, full suite, and validate green; scrub prin
 
 ### 4b′. Navigate with the knowledge graph (optional)
 
-Optional AST-only exploration aid, folded to [references/graphify-navigation.md](references/graphify-navigation.md) to keep this file inside the hint cap. Never a gate; never committed.
+Optional AST-only exploration aid, folded to [references/graphify-navigation.md](references/graphify-navigation.md). Never a gate; never committed.
 
 ### 4c. Rules
 
