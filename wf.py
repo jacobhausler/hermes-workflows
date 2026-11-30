@@ -112,12 +112,6 @@ prune_states = wfcommon.prune_states
 # (est-7m6wv horde) `dep_satisfied` re-bind deleted: the runner enforces the
 # after-edge law through release_law, never this direct handle (zero call sites).
 active_child = wfcommon.active_child
-# bd_2026-11-13-cj2 (input capture): the shared capture-shape law binds from
-# wfcommon (ONE validator for writer and read model); the writer lives beside
-# skey_for below.
-fanout_inputs_path = wfcommon.fanout_inputs_path
-fanout_inputs_read = wfcommon.fanout_inputs_read
-fanout_input_value = wfcommon.fanout_input_value
 admission_ledger_errors = wfcommon.admission_ledger_errors   # #85: artifact-admission guard at runner re-validation
 FP_RULE_VERSION = wfcommon.FP_RULE_VERSION
 record_efp_valid = wfcommon.record_efp_valid
@@ -3843,8 +3837,8 @@ def commit_item_record(run, node, byid, index, result):
     # pre-aggregate read model resolves a dynamic fan-out row's identity by
     # matching the record's OWN base skey into the runner's dispatch-time
     # input capture (wf.capture_fanout_inputs_batch for a wave's first
-    # attempts, wf.capture_fanout_input for a fresh-nonce retry;
-    # wfcommon.fanout_inputs_path), never by re-walking the ancestor's
+    # attempts, a one-row _publish_fanout_inputs plan for a fresh-nonce
+    # retry; wfcommon.fanout_inputs_path), never by re-walking the ancestor's
     # current output. The read joins
     # evidence instead of widening the historical record format.
     for k in ("output", "error", "error_class", "reason", "ms", "attempts", "attempts_log",
@@ -10705,7 +10699,7 @@ def skey_for(run, byid, node, index=None):
 # batch (capture_fanout_inputs_batch) — minting a key and rewriting the whole
 # map inside every fresh _spawn serialized 1+2+…+N entries per wave, which
 # bounds no image and fails the wave budget at width 8. The single-key path
-# (capture_fanout_input) stands for fresh-nonce RETRY-lane spawns, which
+# (a one-row plans publish) stands for fresh-nonce RETRY-lane spawns, which
 # report their write work separately and cannot hide healthy-wave costs.
 FANOUT_INPUTS_VERSION = wfcommon.FANOUT_INPUTS_VERSION
 _FANOUT_INPUTS_MAX_SLOT = 16384   # serialized bytes per capture slot
@@ -10735,9 +10729,9 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
     text or the canonical records. The retention half of this law ENDS at
     the canonical settlement transition: a key whose replacement record has
     committed is no longer "attached to a retained canonical record", and
-    the SETTLE MODE of this same publisher (plans=None, reached via
-    _settle_fanout_inputs at a settled dynamic wave's join or at its
-    fanout_empty death) prunes it at that transition — a pending key is
+    the SETTLE MODE of this same publisher (plans=None, called directly at
+    a settled dynamic wave's join or at its fanout_empty death) prunes it
+    at that transition — a pending key is
     never pruned before its own record settles, and a published wave never
     carries a superseded key past its settlement. Settlement is a mode of
     the writer, not a third writer: the pruned image serializes, bounds and
@@ -10864,29 +10858,6 @@ def _publish_fanout_inputs(run, lock, node, plans, width):
         return captured
 
 
-def _settle_fanout_inputs(run, lock, node):
-    """The canonical settlement transition of the carrier: SETTLE MODE of
-    the one writer (see _publish_fanout_inputs, plans=None) — enforced
-    exactly once per settled dynamic wave at its join, and at the
-    fanout_empty death of a dynamic roster. Zero writes when the image is
-    already retained, so replay and adoption settle without a new write or
-    a remint; failure-safe by the publisher's own law."""
-    return _publish_fanout_inputs(run, lock, node, None, 0)
-
-
-def capture_fanout_input(run, lock, node, index, skey, item, width):
-    """Single-key capture: publish the dispatched input for one fan-out item
-    under its (freshly minted) base execution key. This is the per-attempt
-    lane — a fresh-nonce retry captures its distinct key before launch, and
-    a same-key re-drive reuses the captured value with ZERO new writes; the
-    first attempts of a dynamic wave ride the batch preplan instead. Every
-    publication law lives in _publish_fanout_inputs; a crash, an
-    unrepresentable value, an over-cap artifact or a write failure LOSES
-    evidence, never reassigns it."""
-    base = str(skey).split("#a", 1)[0]
-    _publish_fanout_inputs(run, lock, node, [(index, base, item)], width)
-
-
 def capture_fanout_inputs_batch(run, lock, node, byid, items):
     """The scheduler-owned preplan for one freshly expanded DYNAMIC fan-out:
     mint one dispatch key per actual first launch attempt and publish the
@@ -10944,7 +10915,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # either way.
                 if fo.get("items") is None:
                     try:
-                        _settle_fanout_inputs(run, threading.Lock(), node)
+                        _publish_fanout_inputs(run, threading.Lock(), node, None, 0)
                     except Exception:
                         pass                         # retention lost, never a death
                 _of = node.get("on_fail")
@@ -10988,7 +10959,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
 
             def _capture_input(i, sk, it):
                 try:
-                    capture_fanout_input(run, inputs_lock, node, i, sk, it, len(items))
+                    _publish_fanout_inputs(run, inputs_lock, node,
+                                          [(i, str(sk).split("#a", 1)[0], it)], len(items))
                 except Exception:
                     # publication is best-effort: a lost capture costs a label,
                     # never a spawn, and never reassigns existing evidence.
@@ -11542,8 +11514,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         # adopted claim needs no lookup: the def's own items
                         # list is the positional roster law both writer and
                         # reader already apply to this wave.
-                        got, val = fanout_input_value(
-                            fanout_inputs_read(run, nid), i,
+                        got, val = wfcommon.fanout_input_value(
+                            wfcommon.fanout_inputs_read(run, nid), i,
                             str(r.get("skey") or "").split("#a", 1)[0])
                         if got:
                             row["item"] = val
@@ -11622,7 +11594,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # and untouched indices lose their superseded slots on shrink.
             if dynamic_fanout:
                 try:
-                    _settle_fanout_inputs(run, inputs_lock, node)
+                    _publish_fanout_inputs(run, inputs_lock, node, None, 0)
                 except Exception:
                     pass                             # retention lost, never a wave death
             _width_flush(meta, run)   # #24: observed item width of THIS fan-out wave

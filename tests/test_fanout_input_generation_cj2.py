@@ -628,7 +628,8 @@ def key_at(index, nonce):
 
 
 def cap(index, skey, item, width=2):
-    wfmod.capture_fanout_input(unit, u_lock, unode, index, skey, item, width)
+    wfmod._publish_fanout_inputs(unit, u_lock, unode,
+                                 [(index, str(skey).split("#a", 1)[0], item)], width)
 
 
 cap(0, key_at(0, 'aaa111'), 'Amber')

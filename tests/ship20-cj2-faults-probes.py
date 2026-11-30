@@ -127,8 +127,7 @@ def dumps(obj, *a, **kw):
     inwf = caller.f_code.co_filename == str(REPO / "wf.py")
     carrier = isinstance(obj, dict) and {"version", "items"} <= obj.keys() and inwf
     slot = (inwf and isinstance(obj, dict) and set(obj) == {"skey", "item"}
-            and caller.f_code.co_name in {"capture_fanout_input",
-                                          "_publish_fanout_inputs"})
+            and caller.f_code.co_name == "_publish_fanout_inputs")
     op = "serialize-image" if carrier else "serialize-slot" if slot else None
     if op:
         run = caller.f_locals.get("run")
@@ -297,11 +296,12 @@ def _writer_body():
           and not history(run / "events.jsonl"),
           "writer-faults: fresh run not quiet before first capture")
     value = "CJ2_ITEM_0000_" + "x" * 32
-    wf.capture_fanout_input(run, guard, node, 0, old, value, 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, old, value)], 2)
     dump(run / "nodes" / "review.0.json", {"status": "done", "skey": old})
     before = side.read_bytes()
     mark = len(rows)
-    wf.capture_fanout_input(run, guard, node, 0, old + "#a1", "wrong replacement", 2)
+    wf._publish_fanout_inputs(
+        run, guard, node, [(0, str(old + "#a1").split("#a", 1)[0], "wrong replacement")], 2)
     same = layers(rows[mark:])
     check(not same["replace"]["calls"] and not same["temp-write"]["calls"]
           and not same["serialize-image"]["calls"] and side.read_bytes() == before,
@@ -309,7 +309,7 @@ def _writer_body():
     abandoned = wf.skey_for(run, byid, node, 0)
     check(side.read_bytes() == before and not history(run / "events.jsonl"),
           "writer-faults: key mint consumed events or rewrote the image")
-    wf.capture_fanout_input(run, guard, node, 0, abandoned, "NEVER_LAUNCHED", 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, abandoned, "NEVER_LAUNCHED")], 2)
     banked = side.read_bytes()
     check(wc.fanout_input_value(wc.fanout_inputs_read(run, "review"), 0, old)
           == (True, value),
@@ -322,7 +322,7 @@ def _writer_body():
     V = {"v": ["界", chr(92), chr(34)]}
     fault[0] = True
     mark = len(rows)
-    wf.capture_fanout_input(run, guard, node, 0, fresh_key, V, 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, fresh_key, V)], 2)
     failed = layers(rows[mark:])
     check(not fault[0] and side.read_bytes() == banked
           and list(side.parent.iterdir()) == [side],
@@ -334,7 +334,7 @@ def _writer_body():
           == failed["temp-write"]["total"] == failed["serialize-image"]["total"],
           "writer-faults: rename-refusal accounting " + json.dumps(failed))
     mark = len(rows)
-    wf.capture_fanout_input(run, guard, node, 0, fresh_key, V, 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, fresh_key, V)], 2)
     retried = layers(rows[mark:])
     check(retried["replace"]["calls"] == 1 and retried["replace"]["failed"] == 0
           and list(side.parent.iterdir()) == [side]
@@ -346,7 +346,7 @@ def _writer_body():
     banked = side.read_bytes()
     new1 = wf.skey_for(run, byid, node, 0)
     mark = len(rows)
-    wf.capture_fanout_input(run, guard, node, 0, new1, "SHORTFIRST", 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, new1, "SHORTFIRST")], 2)
     short = layers(rows[mark:])
     check(not short_write[0] and side.read_bytes() == banked
           and list(side.parent.iterdir()) == [side],
@@ -360,7 +360,7 @@ def _writer_body():
           "writer-faults: short-write accounting " + json.dumps(short))
     mark = len(rows)
     new2 = wf.skey_for(run, byid, node, 0)
-    wf.capture_fanout_input(run, guard, node, 0, new2, "y" * 40000, 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, new2, "y" * 40000)], 2)
     over = layers(rows[mark:])
     check(side.read_bytes() == banked
           and over["serialize-image"]["calls"] == 0
@@ -368,7 +368,7 @@ def _writer_body():
           "writer-faults: over-cap value rewrote the image (honest no-label "
           "broken) " + json.dumps(over))
     mark = len(rows)
-    wf.capture_fanout_input(run, guard, node, 0, new1, "accepted replacement", 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, new1, "accepted replacement")], 2)
     healed = layers(rows[mark:])
     check(healed["replace"]["calls"] == healed["serialize-image"]["calls"] == 1
           and healed["replace"]["failed"] == 0
@@ -383,7 +383,7 @@ def _writer_body():
           "writer-faults: a never-canonicalized capture outlived its "
           "replacement era")
     mark = len(rows)
-    wf.capture_fanout_input(run, guard, node, 0, new1, "ignored stand-off", 2)
+    wf._publish_fanout_inputs(run, guard, node, [(0, new1, "ignored stand-off")], 2)
     check(not layers(rows[mark:])["replace"]["calls"]
           and slots(read(side))["0"][new1] == "accepted replacement",
           "writer-faults: same-key re-drive after a lost publish did not stand")
@@ -449,8 +449,8 @@ def leg_spawned_correction():
     dump(run / "run.json", {"name": phase, "item_concurrency": 1,
                             "hermes_bin": str(stub)})
     abandoned = wf.skey_for(run, byid, node, 7)
-    wf.capture_fanout_input(run, threading.Lock(), node, 7, abandoned,
-                            "NEVER_LAUNCHED", 8)
+    wf._publish_fanout_inputs(run, threading.Lock(), node,
+                              [(7, abandoned, "NEVER_LAUNCHED")], 8)
     check(not history(run / "events.jsonl")
           and not history(run / "spawn-ledger.jsonl")
           and list((run / "nodes").iterdir()) == [],
@@ -531,7 +531,7 @@ def _adoption_lap(mode):
     dump(run / "run.json", {"name": run.name, "item_concurrency": 1})
     key = wf.skey_for(run, byid, node, 0)
     if mode != "absent":
-        wf.capture_fanout_input(run, threading.Lock(), node, 0, key, original, 1)
+        wf._publish_fanout_inputs(run, threading.Lock(), node, [(0, key, original)], 1)
     ready, release = run / "ready", run / "release"
     lp = run / "orphan.log"
     spawn_cmd = [sys.executable, "-B", str(_spawn_stubs() / "parked_child.py"),

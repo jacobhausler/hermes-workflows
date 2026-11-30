@@ -236,8 +236,7 @@ class Era:
             inwf = caller.f_code.co_filename == str(self.repo / "wf.py")
             carrier_row = (isinstance(obj, dict)
                            and {"version", "items"} <= obj.keys() and inwf)
-            slot_row = (caller.f_code.co_name in ("capture_fanout_input",
-                                                  "_publish_fanout_inputs")
+            slot_row = (caller.f_code.co_name == "_publish_fanout_inputs"
                         and isinstance(obj, dict) and set(obj) == {"skey", "item"})
             if carrier_row:
                 self.record("serialize-image", bytes=len(text.encode("utf-8")),
@@ -270,9 +269,7 @@ class Era:
             return result
 
         def fsync_hook(fd):
-            if sys._getframe(1).f_code.co_name in ("capture_fanout_input",
-                                                   "_publish_fanout_inputs",
-                                                   "_settle_fanout_inputs"):
+            if sys._getframe(1).f_code.co_name == "_publish_fanout_inputs":
                 self.record("fsync")
             return self._orig[3](fd)
 
