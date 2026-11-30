@@ -238,7 +238,11 @@ def browser():
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         page = None
-        for _ in range(100):
+        # Cold-start chrome-headless-shell measured 27.4 s on this host
+        # (dbus timeouts + fontconfig cache probe); a fixed 100x0.2 s poll
+        # (~20 s) flakes red on a healthy shell. Deadline, not spin count.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
             try:
                 tabs = json.loads(urllib.request.urlopen(
                     f"http://127.0.0.1:{dbg}/json", timeout=2).read())
@@ -246,7 +250,7 @@ def browser():
                 break
             except Exception:
                 time.sleep(0.2)
-        assert page, "devtools /json never came up"
+        assert page, "devtools /json never came up within 120 s"
         ws = WS(*_split_ws_url(page["webSocketDebuggerUrl"]))
         state = {"id": 0, "consoleErrors": [], "failedRequests": []}
 
