@@ -19,7 +19,7 @@ only (§3/A3): a bare digit or unknown token fails the generator closed.
 LAYOUT RULE (§2 as amended in-thread 2026-10-06; this paragraph IS the spec — the
 diagram lying about its graph is a bug in THIS file, named defendant):
   lane  = actor class from the node's `type` key: agent -> "work" (Agents),
-          gate -> "gates" (Gates), echo -> "room" (Deterministic).
+          gate -> "gates" (Gates), echo/join -> "room" (Deterministic).
           Model pins are NEVER consulted (they ride the seat and change more often
           than the shape; a pin edit must not re-draw a diagram).
   col   = longest-path depth from roots, capped at 5.

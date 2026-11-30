@@ -46,8 +46,9 @@ in a scanned suffix cannot be grepped at all: it BLOCKS as a
 "<path>:binary_unscanned" finding and must be allowlisted with named evidence
 (a byte-identical relocation is not new payload and is not blocked).
 
-Fail-closed law (mirrors scripts/graph_path_ban.py): git failure, an
-unresolvable sha, unparsable status output, truncated rename records, a changed
+Fail-closed law (ported from the retired scripts/graph_path_ban.py): git
+failure, an unresolvable sha, unparsable status output, truncated rename
+records, a changed
 .py whose new content no longer parses, or any allowlist inconsistency =>
 exit 2 with a loud FAIL-CLOSED row, never green.
 
