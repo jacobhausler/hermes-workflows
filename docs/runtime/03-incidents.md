@@ -40,7 +40,7 @@ harvested answer before the kill lands `partial` with the same account.
 `wall_account` is per-death record bytes — durable evidence, recomputable from
 the named fields, never a live guess.
 
-## Where quarantine rows are written (E17; durable rows ship in #691, open)
+## Where quarantine rows are written (E17; merged #691)
 
 The #61 quarantine law: attempt N+1 never shares a worktree with live
 descendants of any prior generation; the kill is proven, then RECORDED at the
@@ -78,7 +78,7 @@ quarantine instant.
   why_not_library, lane, graph}`); `inbox kind=submissions` lists them
   newest-first. Promotion is the quartermaster's human-gated loop.
 
-## Post-kill recovery: `wf.py recover <run_id>` (E16; ships in #691, open)
+## Post-kill recovery: `wf.py recover <run_id>` (E16; merged #691)
 
 One JSON line answering "what effects are durable, which record is torn, what
 re-drive is idempotent", computed from `side_effects.jsonl` + node records +
