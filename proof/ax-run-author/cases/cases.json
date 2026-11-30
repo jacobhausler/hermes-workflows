@@ -1,0 +1,188 @@
+{
+  "lane": "ax/scenarios/authoring",
+  "bead": "bd_2026-11-13-s20-ax-authoring",
+  "subject": "first launch and authored workflows: cold launch/setup, varied benign prompts, malformed benign input, admitted/refused routes, launch-versus-complete",
+  "head": {
+    "repo": "/Users/jacobhausler/code/hermes-workflows (objects; private detached checkout at src/)",
+    "commit": "922bc3a33e0dc2498266fd712b1525f4356efa48",
+    "tree": "0a1c846ad4abdd352f0a158326f3f1d7e94ad0b1"
+  },
+  "ground_rules": [
+    "artifact-only: no product checkout writes; every root is a disposable scratch HERMES_HOME and independent of any live seat",
+    "no live delivery: runner spawns are captured in-process (zero Popen of hermes children, zero wakes sent); hand-built ledgers stand in for terminal states",
+    "no provider pings: the door's liveness probe is faked and counted — a leg that triggers a real ping FAILS",
+    "no held-out outcomes: these are reusable case definitions with exact behavioral oracles; success/friction lines are what a real trial WOULD bank (see EVIDENCE-SLOTS.md), never values this harness asserts"
+  ],
+  "cases": [
+    {
+      "id": "AXA-01",
+      "title": "cold launch: one plain-language goal on an uninitiated seat takes care of the rest",
+      "inputs": {
+        "setup": "fresh scratch HERMES_HOME; no config.yaml; no workflows/ dir; WF_RUNS_ROOT unset; runner spawn captured",
+        "goal_strings": [
+          "Summarize the change log for the last week",
+          "Tidy the notes folder and list what you moved",
+          "Draft three names for the weekend ride club and pick one"
+        ]
+      },
+      "requests": [
+        "workflow {action: start, goal: <one benign string>} on the cold seat"
+      ],
+      "expected": [
+        "launch receipt {run_id, models, routes, hint, card, lifecycle_notice, watch}; watch == 'workflow{action:\"status\",run_id:<minted>}'",
+        "runs root minted at the default resolver output <HERMES_HOME>/workflows (no env, no setup step); run dir named <YYYYmmdd-HHMMSS>-<name-slug>",
+        "run dir complete BEFORE the captured spawn: graph.json + run.json + nodes/ + gates/ + wake_protocol present at spawn-capture instant (durability-before-spawn law — no phantom run_id)",
+        "baked graph carries grammar wf/1, description == the goal verbatim, one 'work' agent node with a shape preset bake (recon|build|review|publish family) and baked max_turns/timeout from the door preset (65/1500 build)",
+        "cold-seat route truth: node model unset rides the seat default — routes row {requested: {provider: null, model: null}, resolved: {provider: null, model: null}, note naming 'seat default — ping skipped'}; zero pings issued",
+        "the launch receipt itself contains no terminal claim: no status/done key; run_state reads 'pending'",
+        "a named alias/model on the SAME cold seat refuses exact: \"node 'w': unknown model 'worker' — not a tier, alias, or provider/model id; tiers: []; aliases: []\" (fail-closed at submit, nothing minted)"
+      ],
+      "sibling_controls": [
+        "second and third goal strings mint distinct run ids and never reuse the first dir",
+        "after the cold leg the scratch tree contains only workflows/ — no stray config, cache, or lock files"
+      ]
+    },
+    {
+      "id": "AXA-02",
+      "title": "authored workflows: varied benign graph shapes all pass the validate seam without touching the world",
+      "inputs": {
+        "setup": "seat with model aliases (worker/mid/strong -> seat models); liveness probe faked and counted",
+        "graphs": [
+          "linear two-agent chain with after-edges, alias models",
+          "fan-out with items list + optional quorum",
+          "human gate with question + options ['ship','hold']",
+          "machine gate wait:{wait_s}",
+          "branch pair with when + on_skip:'prune'",
+          "graph-level defaults {timeout, max_turns, reasoning} + per-node shape presets",
+          "library ENVELOPE {meta, graph} input"
+        ]
+      },
+      "requests": [
+        "workflow {action: validate, graph: <each benign shape>}",
+        "wf.py validate --json <file> (CLI is the same door pipeline, one verdict)"
+      ],
+      "expected": [
+        "every shape: ok true, errors [], hint == 'validated only — nothing pinged or written; run it: workflow run graph=...'",
+        "resolved_routes names EVERY spawning node with {requested, resolved} only — no gate/echo/join rows (non-spawning nodes carry no model route)",
+        "envelope input: graph body validated, meta.params disagreement rides warnings only, never fatal (s12 parity)",
+        "CLI --json exits 0 and strict-parses as ONE JSON document (#479: warnings never echo after the envelope in JSON mode)",
+        "zero writes: scratch tree sha256 dump identical before/after each validate; ping counter unchanged"
+      ]
+    },
+    {
+      "id": "AXA-03",
+      "title": "malformed benign inputs: the red verdict is typed, located, and the CLI exit code is exact",
+      "inputs": {
+        "defects": [
+          "duplicate node ids",
+          "agent node with no goal",
+          "after: referencing a ghost node",
+          "nodes: [] (empty list)",
+          "shape: 'turbo' (unknown shape word)",
+          "nodes[0] is a string, not an object",
+          "two-node cycle a<->b",
+          "goal: empty / goal: list (start misuse)"
+        ]
+      },
+      "requests": [
+        "workflow {action: validate, graph: <each defective graph>}",
+        "wf.py validate [--json] <red file> | <nonexistent path> | <two paths> | <--yaml flag>",
+        "workflow {action: start, goal: '' } and {goal: [list]}"
+      ],
+      "expected": [
+        "every defect: ok false; error begins 'graph invalid: ' and names the exact rule; errors[] rows are {node, field, msg, example} dicts; the cycle row carries the banked accepting example (z79 rule-example channel)",
+        "msg rows exact: \"duplicate node ids: ['a']\"; 'agent node has no goal'; \"references unknown 'after': ghost\"; 'nodes must be a non-empty list'; \"shape 'turbo' invalid; allowed: ['build', 'publish', 'recon', 'review']\"; 'nodes[0] is not an object'; cycle row 'cycle in graph (nodes still waiting on each other: ...)'",
+        "CLI: red file -> exit 1; nonexistent file -> exit 2 ('validate: not a readable file: ...'); two paths / unknown flag -> exit 2 with the usage line; --json red output strict-parses (exit 1, one JSON document)",
+        "start misuse: {error: 'start: needs one plain-language goal string OR a five-line yaml spec; got nothing', usage, example} — usage AND example ride the door's rule-example bank, and nothing is minted",
+        "all refusals are pre-write: no run dir, no lane entry, no ping"
+      ]
+    },
+    {
+      "id": "AXA-04",
+      "title": "admitted and refused routes: resolution, typo hint, model policy, dry-run launch",
+      "inputs": {
+        "seat": "config with default seat-fast and aliases worker->seat-fast, mid->seat-mid, strong->seat-strong",
+        "routes": [
+          "alias model 'worker' -> admitted, resolved model seat-fast, requested kept verbatim",
+          "typo alias 'woker' -> refused with did-you-mean naming the near-miss candidates and both seat lists",
+          "literal 'fakeprov/axa-model' with fakeprov in the seat's provider set -> provider baked, requested keeps the literal",
+          "model_policy.forbidden_models ['seat-mid'] with node model 'mid' -> refused AFTER resolution: resolves to forbidden model 'seat-mid'",
+          "model_policy.require_model with an unset model -> 'model policy requires an explicit model'"
+        ]
+      },
+      "requests": [
+        "workflow {action: validate, graph: ...} per route",
+        "workflow {action: run, graph: ..., dry_run: true}"
+      ],
+      "expected": [
+        "admitted rows: resolved_routes.{node}.resolved.{provider,model} names the effective route; no credential or config values leak into the payload",
+        "refused rows are submit-time (validate and run both), exact texts as listed, nothing spawned or minted",
+        "dry_run: {ok: true, dry_run: true, models, routes, hint: 'nothing written — re-run without dry_run to launch'}; the runs root does NOT exist afterwards; zero spawns; advisory rows (single-char id, wall-invariant) surface under run_warnings, never blocking"
+      ]
+    },
+    {
+      "id": "AXA-05",
+      "title": "launch versus complete: a run_id is a launch receipt, never a completion claim",
+      "inputs": {
+        "setup": "alias seat; liveness faked; spawn captured; runs root pinned to scratch"
+      },
+      "requests": [
+        "workflow {action: run, graph: <benign>} (spawn captured, no runner ever runs)",
+        "workflow {action: status, run_id: <minted>}",
+        "hand-build the ledger: nodes/<id>.json done (efp of committed def) + run.started/node.done events + runner_exit {reason: done}",
+        "workflow {action: status, run_id: <minted>} again",
+        "on a second fresh launch: write only stop.request and run the status read"
+      ],
+      "expected": [
+        "launch receipt keys are exactly {run_id, models, routes, hint, card, lifecycle_notice} (plus lane/dedup arms): hint says the run is ACCEPTED and finishes without the session — it asserts no completion",
+        "status immediately after launch: 'pending' (never done/failed/stopped); node records absent or pending",
+        "status after the hand-built ledger: 'done' — completion exists ONLY as run-dir ledger truth read by the read model; the minted run_id never changed and the dir name is byte-identical to it",
+        "launch receipt on the stopped arm stays non-terminal at mint; with runner_exit reason 'stopped' the read model says 'stopped' — a launch never carries a terminal verdict either way",
+        "gates/ and nodes/ dirs plus wake_protocol and run.json/graph.json exist at mint (launch-shape control)"
+      ]
+    },
+    {
+      "id": "AXA-06",
+      "title": "first-launch dedupe: the derived lane key absorbs a double-start while the incumbent is unfinished",
+      "inputs": {
+        "setup": "cold-style seat, team 'axa', one benign goal string started twice, then thrice after hand-completing"
+      },
+      "requests": [
+        "workflow {action: start, goal: G, team: axa} (mints; lane key axa/start-<slug>)",
+        "same start again while the incumbent is pending",
+        "hand-build the incumbent to done, then the same start a third time"
+      ],
+      "expected": [
+        "second start returns {deduped: true, run_id: <incumbent>, state: 'pending', runner_live, needs_resume, hint: 'wait run_id=... resumes it', watch}; ZERO new run dirs, ZERO new spawns",
+        "third start AFTER the incumbent reaches a terminal state mints a FRESH run (dedupe is while-unfinished only)",
+        "the first start without a team rides the bare 'start-<slug>' key — team is what namespaces the dedupe; the two keys never collide"
+      ]
+    },
+    {
+      "id": "AXA-07",
+      "title": "oracle controls: the validator discriminates (mutation battery) and the case slots honor the frozen receipt schema",
+      "inputs": {
+        "pristine": "one accepted multi-node graph with aliases",
+        "mutations": [
+          "duplicate an id (names nodes/nodes)",
+          "strip a goal from one node (names that node's goal field)",
+          "point one after at a ghost (names that node's after field)",
+          "break one shape word (names that node's shape field)",
+          "close a cycle with one extra after (names the cycle)"
+        ]
+      },
+      "requests": [
+        "validate pristine -> ok",
+        "validate each single-defect mutant -> red AT the mutation",
+        "re-validate pristine after the battery -> ok (no contamination)",
+        "schema-slot lint: every field named in cases.json evidence_slots must be a required/attestation field of the frozen receipt.schema.json, and every case must name the mission-check oracle"
+      ],
+      "expected": [
+        "a green pristine and a green re-run bracket every red (non-vacuous oracle: the validator accepts the benign and refuses exactly the injected defect)",
+        "each mutant's first error row names the mutated node id and field (or the graph-level field for dup/cycle)",
+        "slot lint passes against ax/scoring/receipt.schema.json verbatim: trial_id, cell, arm, rep, attempt_no, agent_key, task_key, workflow_key, accounting_key, dispatch_s, seat_s, attestation{...}, mission_verified, claimed_success, calls_to_mission, imputed, quarantine_class, friction_lines",
+        "this leg is a PURPOSE-BUILT SYNTHETIC control: no held-out trial row is read, and no outcome is claimed for any future wave"
+      ]
+    }
+  ]
+}

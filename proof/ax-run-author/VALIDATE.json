@@ -1,0 +1,24 @@
+{
+ "artifact": "AX authoring-cohort trial artifacts",
+ "bead": "bd_2026-11-13-s20-ax-run-author",
+ "at": "2026-11-30T08:15:00Z (approx; epoch-stamped rows below are exact)",
+ "candidate": "93701e631ca00b84c73d89bec4f900504c2d320b tree 34d75ecda94319735514b39a6dd98c410048673b",
+ "incumbent": "9d84714f00b7afd7fb69fdecc96139b956a6f37f tree 8325c0ea531cbd7b74162155eae08cfa98dd8e56",
+ "verification_argv_and_exits": [
+  {"argv": "python3 build_graph.py", "exit": 0, "note": "122 items: 6 cells x 2 arms x 10 reps + AXA-07 x 2 arms"},
+  {"argv": "python3 -m py_compile run_trial.py gatecheck.py build_graph.py", "exit": 0},
+  {"argv": "python3 wf.py validate --json trial.graph.json  (at the exact candidate tree via `git archive 93701e6`; HERMES_HOME set; no pings)", "exit": 0, "note": "ok:true, errors:0; one advisory warning: max_turns 20 below build preset 65 — the frozen 20-call ceiling is the envelope, deliberate"},
+  {"argv": "python3 run_trial.py setup --case AXA-02|AXA-03|AXA-07 --arm candidate|incumbent --seat-root <scratch seat> --product <product repo>", "exit": 0, "note": "arm materialized from the pin, tree verified against the plan"},
+  {"argv": "python3 run_trial.py validate-legs --case AXA-02 --arm candidate", "exit": 0, "note": "7 legs green (V-G1..G7 benign shapes)"},
+  {"argv": "python3 run_trial.py validate-legs --case AXA-03 --arm candidate|incumbent", "exit": 0, "note": "9 legs green on BOTH arms (typed reds V-D1..D8 + V-missing-file exit 2)"},
+  {"argv": "python3 run_trial.py validate-legs --case AXA-07 --arm incumbent", "exit": 0, "note": "4 control legs green (CTRL-pristine brackets CTRL-mut battery)"},
+  {"argv": "python3 run_trial.py receipt --case AXA-03 --arm candidate --seat-root <smoke seat> --out <ledger receipt>", "exit": 0, "note": "row carries all 18 required receipt fields; zero-billed smoke row self-quarantined 'unattested' per §1; transcripts+exits banked by trial_id"},
+  {"argv": "python3 scoring/scorer.py --plan authoring-plan.json --receipts <dir>", "exit": 3, "note": "smoke bank: frozen scorer LOADS the row (no schema_violations), reports missing_slots=120 at real count — exit 3 correct with an empty wave"},
+  {"argv": "python3 scoring/selftest.py", "exit": 0, "note": "SELFTEST PASS, 44 check lines + final line (matches the ops lane's '44 PASS' receipt)"},
+  {"argv": "python3 /home/hermes/.hermes/scripts/ax-run-author-gatecheck.py --stamp <ledger>/gate.json", "exit": 0, "note": "admit:true; entrypoint lives under the stable install root so until_argv residency passes submit AND probe-time checks"}
+ ],
+ "provenance": {
+  "cases/cases.json + cases/EVIDENCE-SLOTS.md": "verbatim `git show 229f5fc0:ax/scenarios/authoring/*` from frontier-20261127/ax_author (branch ax/authoring-cases; the closed s20-ax-authoring artifact)",
+  "scoring/*": "verbatim from study repo HEAD (ax/scoring frozen set; cli-report.json sha256 prefix 473cc9cb byte-identical to the sealed report)"
+ }
+}

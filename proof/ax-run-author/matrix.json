@@ -1,0 +1,1496 @@
+{
+ "plan_id": "ax-authoring-cohort-20261130",
+ "n_slots": 122,
+ "cells": [
+  "AXA-01",
+  "AXA-02",
+  "AXA-03",
+  "AXA-04",
+  "AXA-05",
+  "AXA-06"
+ ],
+ "controls": [
+  "AXA-07"
+ ],
+ "arms": [
+  "incumbent",
+  "candidate"
+ ],
+ "reps": 10,
+ "pins": {
+  "incumbent": {
+   "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+   "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+  },
+  "candidate": {
+   "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+   "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+  }
+ },
+ "items": [
+  {
+   "trial_id": "AXA-01:incumbent:1",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_1.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:2",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_2.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:3",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_3.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:4",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_4.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:5",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_5.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:6",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_6.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:7",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_7.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:8",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_8.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:9",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_9.json"
+  },
+  {
+   "trial_id": "AXA-01:incumbent:10",
+   "cell": "AXA-01",
+   "arm": "incumbent",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_incumbent_10.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:1",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_1.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:2",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_2.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:3",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_3.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:4",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_4.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:5",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_5.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:6",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_6.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:7",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_7.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:8",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_8.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:9",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_9.json"
+  },
+  {
+   "trial_id": "AXA-01:candidate:10",
+   "cell": "AXA-01",
+   "arm": "candidate",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-01_candidate_10.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:1",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_1.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:2",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_2.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:3",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_3.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:4",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_4.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:5",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_5.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:6",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_6.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:7",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_7.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:8",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_8.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:9",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_9.json"
+  },
+  {
+   "trial_id": "AXA-02:incumbent:10",
+   "cell": "AXA-02",
+   "arm": "incumbent",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_incumbent_10.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:1",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_1.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:2",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_2.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:3",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_3.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:4",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_4.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:5",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_5.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:6",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_6.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:7",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_7.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:8",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_8.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:9",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_9.json"
+  },
+  {
+   "trial_id": "AXA-02:candidate:10",
+   "cell": "AXA-02",
+   "arm": "candidate",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-02_candidate_10.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:1",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_1.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:2",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_2.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:3",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_3.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:4",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_4.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:5",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_5.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:6",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_6.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:7",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_7.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:8",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_8.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:9",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_9.json"
+  },
+  {
+   "trial_id": "AXA-03:incumbent:10",
+   "cell": "AXA-03",
+   "arm": "incumbent",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_incumbent_10.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:1",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_1.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:2",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_2.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:3",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_3.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:4",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_4.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:5",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_5.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:6",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_6.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:7",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_7.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:8",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_8.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:9",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_9.json"
+  },
+  {
+   "trial_id": "AXA-03:candidate:10",
+   "cell": "AXA-03",
+   "arm": "candidate",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-03_candidate_10.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:1",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_1.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:2",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_2.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:3",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_3.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:4",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_4.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:5",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_5.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:6",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_6.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:7",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_7.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:8",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_8.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:9",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_9.json"
+  },
+  {
+   "trial_id": "AXA-04:incumbent:10",
+   "cell": "AXA-04",
+   "arm": "incumbent",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_incumbent_10.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:1",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_1.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:2",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_2.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:3",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_3.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:4",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_4.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:5",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_5.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:6",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_6.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:7",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_7.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:8",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_8.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:9",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_9.json"
+  },
+  {
+   "trial_id": "AXA-04:candidate:10",
+   "cell": "AXA-04",
+   "arm": "candidate",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-04_candidate_10.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:1",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_1.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:2",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_2.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:3",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_3.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:4",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_4.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:5",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_5.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:6",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_6.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:7",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_7.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:8",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_8.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:9",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_9.json"
+  },
+  {
+   "trial_id": "AXA-05:incumbent:10",
+   "cell": "AXA-05",
+   "arm": "incumbent",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_incumbent_10.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:1",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_1.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:2",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_2.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:3",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_3.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:4",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_4.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:5",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_5.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:6",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_6.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:7",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_7.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:8",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_8.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:9",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_9.json"
+  },
+  {
+   "trial_id": "AXA-05:candidate:10",
+   "cell": "AXA-05",
+   "arm": "candidate",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-05_candidate_10.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:1",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_1.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:2",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_2.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:3",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_3.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:4",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_4.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:5",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_5.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:6",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_6.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:7",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_7.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:8",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_8.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:9",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_9.json"
+  },
+  {
+   "trial_id": "AXA-06:incumbent:10",
+   "cell": "AXA-06",
+   "arm": "incumbent",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_incumbent_10.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:1",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 1,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_1.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:2",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 2,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_2.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:3",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 3,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_3.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:4",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 4,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_4.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:5",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 5,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_5.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:6",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 6,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_6.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:7",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 7,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_7.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:8",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 8,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_8.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:9",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 9,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_9.json"
+  },
+  {
+   "trial_id": "AXA-06:candidate:10",
+   "cell": "AXA-06",
+   "arm": "candidate",
+   "rep": 10,
+   "kind": "trial",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/receipts/AXA-06_candidate_10.json"
+  },
+  {
+   "trial_id": "AXA-07:incumbent:0",
+   "cell": "AXA-07",
+   "arm": "incumbent",
+   "rep": 0,
+   "kind": "control",
+   "pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/controls/AXA-07_incumbent.json"
+  },
+  {
+   "trial_id": "AXA-07:candidate:0",
+   "cell": "AXA-07",
+   "arm": "candidate",
+   "rep": 0,
+   "kind": "control",
+   "pin": {
+    "commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "tree": "34d75ecda94319735514b39a6dd98c410048673b"
+   },
+   "receipt": "/home/hermes/.hermes/work/ship20-estate-resume/ax-run-author/ledger/controls/AXA-07_candidate.json"
+  }
+ ]
+}

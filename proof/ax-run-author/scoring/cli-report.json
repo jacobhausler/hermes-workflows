@@ -1,0 +1,342 @@
+{
+ "billing_bleed": [],
+ "cells": {
+  "cold:amend-resume|candidate": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 0,
+    "rate": 0.0
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:amend-resume|incumbent": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 1,
+    "rate": 0.1
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:fan-out-gate|candidate": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 0,
+    "rate": 0.0
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:fan-out-gate|incumbent": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 1,
+    "rate": 0.1
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:repair-loop|candidate": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 0,
+    "rate": 0.0
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:repair-loop|incumbent": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 1,
+    "rate": 0.1
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:steer-amend|candidate": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 0,
+    "rate": 0.0
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  },
+  "cold:steer-amend|incumbent": {
+   "calls_to_mission": {
+    "n": 10,
+    "p50": 5,
+    "p95": 10
+   },
+   "censoring": {
+    "headline_overridden": false,
+    "imputed": 1,
+    "rate": 0.1
+   },
+   "denominator": {
+    "adjudicable": 10,
+    "excluded": {},
+    "missing": 0,
+    "planned": 10
+   },
+   "false_success_count": 1,
+   "first_accepted_result_s": {
+    "n": 10,
+    "p50": 130,
+    "p95": 180
+   },
+   "friction_tax": 0,
+   "off_scale_severities": [],
+   "retried_reps": 0,
+   "retry_storms": [],
+   "seat_s": {
+    "n": 10,
+    "p50": 150,
+    "p95": 200
+   },
+   "success": {
+    "denominator": 10,
+    "numerator": 9,
+    "rate": 0.9
+   },
+   "verdict": "scored"
+  }
+ },
+ "controls": {
+  "behavioral_zeros_by_rep": {},
+  "cells_adjudicable_both_arms": [
+   "cold:amend-resume",
+   "cold:fan-out-gate",
+   "cold:repair-loop",
+   "cold:steer-amend"
+  ],
+  "dispatch_overlap": true,
+  "pool_position_watch": false
+ },
+ "missing_slots": [],
+ "ok": true,
+ "rejects": {
+  "duplicate_slot": {},
+  "duplicate_trial_id": {},
+  "schema_violations": []
+ },
+ "totals": {
+  "duplicate_slot_extras": 0,
+  "duplicate_trial_id_extras": 0,
+  "missing": 0,
+  "planned_slots": 80,
+  "resident_slots": 80
+ }
+}

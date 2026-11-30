@@ -1,0 +1,22 @@
+{
+ "plan_id": "ax-authoring-cohort-20261130",
+ "frozen_schema_source": "ax/scoring/cell-plan.json (plan_id ax-contract-2026-11-26; this file is a cohort instance of that frozen schema, not an amendment — contract §8 preserves the frozen text verbatim)",
+ "cohort_bead": "bd_2026-11-13-s20-ax-run-author",
+ "arms": ["incumbent", "candidate"],
+ "pins": {
+  "incumbent": {"commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+                "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"},
+  "candidate": {"commit": "93701e631ca00b84c73d89bec4f900504c2d320b",
+                "tree": "34d75ecda94319735514b39a6dd98c410048673b"}
+ },
+ "cells": ["AXA-01", "AXA-02", "AXA-03", "AXA-04", "AXA-05", "AXA-06"],
+ "controls": ["AXA-07"],
+ "reps": 10,
+ "n_min": 5,
+ "ceiling_calls": 20,
+ "envelope_s": 600,
+ "ladder": {"rungs": [3, 6, 9, 12], "qwen_ceiling": 30,
+            "router_stop_outstanding": 16,
+            "note": "rung receipts bank per wave-day; widest CLEAN prefix only; item_concurrency at launch is the rung width"},
+ "cell_binding": "case ids from the frozen authoring case set (cases/cases.json, frontier ax/authoring-cases @229f5fc0); EVIDENCE-SLOTS.md names which receipt fields each cell banks; AXA-07 is the case set's own control battery — validator evidence, never a trial row and never a headline (regression-guard law)"
+}

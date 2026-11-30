@@ -1,0 +1,15 @@
+{
+  "plan_id": "ax-contract-2026-11-26",
+  "frozen_at": "2026-11-26T13:05:00Z",
+  "source_pin": {
+    "commit": "9d84714f00b7afd7fb69fdecc96139b956a6f37f",
+    "tree": "8325c0ea531cbd7b74162155eae08cfa98dd8e56"
+  },
+  "arms": ["incumbent", "candidate"],
+  "cells": ["cold:amend-resume", "cold:fan-out-gate", "cold:steer-amend", "cold:repair-loop"],
+  "reps": 10,
+  "n_min": 5,
+  "ceiling_calls": 20,
+  "envelope_s": 600,
+  "ladder": {"rungs": [3, 6, 9, 12], "qwen_ceiling": 30, "router_stop_outstanding": 16}
+}

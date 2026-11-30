@@ -1,0 +1,19 @@
+{
+  "$schema": "trial-receipt-v1",
+  "required": [
+    "trial_id", "cell", "arm", "rep", "attempt_no", "agent_key",
+    "task_key", "workflow_key", "accounting_key", "dispatch_s", "seat_s",
+    "attestation", "mission_verified", "claimed_success",
+    "calls_to_mission", "imputed", "quarantine_class", "friction_lines"
+  ],
+  "attestation_required": [
+    "served_model", "billing_provider", "api_call_count",
+    "tool_call_count", "endpoint"
+  ],
+  "arms_enum": ["incumbent", "candidate"],
+  "quarantine_enum": [
+    null, "provider_down", "host_oom", "seat_crash", "unattested"
+  ],
+  "behavioral_zero_reasons": ["missing_friction_report", "seat_wall_timeout"],
+  "identity": "trial_id unique; (cell, arm, rep) unique; one agent_key per accounting_key"
+}
