@@ -135,10 +135,6 @@ INCLUDE_FILES = (
     "wfstart.py",  # bd_2026-11-13-9i1 (start verb): imported by __init__.py at bind time — same law, same fate if omitted
     "card_enforcement.py",  # #157: imported by __init__.py at bind time — a packaged plugin without it dies at import
     "wake_native.py",
-    # P3 (est-w86l0 lane, #430): __init__.py spec-loads this by file path when the
-    # `subagent_accounting` token is allowed — absent from the ZIP the module simply
-    # fails to load and the lane dies silently (est-4vnq finding-4 pack law).
-    "subagent_accounting.py",
     # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
     # guarded import, degrades to None by design when absent) — absent from the
     # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
