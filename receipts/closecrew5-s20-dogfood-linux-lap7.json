@@ -1,0 +1,15 @@
+{
+ "lane": "closecrew5-wide re-prompt (lap7) / bd_2026-11-13-s20-dogfood-linux — close-stands verification at 93701e6",
+ "candidate": "93701e631ca00b84c73d89bec4f900504c2d320b",
+ "branch": "ship20/closecrew5/s20-dogfood-linux (origin tip ecd847e at read time)",
+ "date_utc": "2026-11-30",
+ "verdict": "CLOSE STANDS — no bd write this lap (row closed with digest-bound evidence; re-verified below against live bytes)",
+ "gathered_now": {
+  "live_row_read": "dolt sql direct read (embeddeddolt/bd_2026_11_13): status=closed, updated_at=2026-11-30 00:26:36, assignee=hermes; close_reason cites pack sha d09b8599..., 577 entries, 575 OK/0 FAILED, validate rc=0, CI 46310325032 success; comments count=1 (lap2 evidence). updated_at still equal to closed_at proves no reopen/edit since close.",
+  "digest_reproduction": "git worktree add --detach 93701e6 -> python3 scripts/pack.py --output hw-lap7.zip -> sha256 d09b85992fa5ec7eba3b1ebc9a5f28db6a6e521845f9b8d681fe8ae4b13e221e (== lap1/2/3/5/6, 5th consecutive reproduction); sha256sum -c sidecar OK; 577 zip entries, 575 source files",
+  "isolated_unpack_validate": "python -m zipfile -e hw-lap7.zip -> hermes plugins validate <unpacked tree> -> 'Validation passed.' rc=0 on this Linux host",
+  "convoy_context": "25+ direct bd show attempts 18:16-18:40Z refused by lock convoy (sibling crew bd-real show/export/comment ops on same store, /proc verified); dolt sql read path succeeded where bd blocked"
+ },
+ "acceptance_mapping": "isolated Linux install of final archive = digest_reproduction + isolated_unpack_validate (this lap) + lap2/lap3 runtime legs (gateway mount :9525, gate hold/release, stop, SIGKILL recovery, replacement, rollback readback) unchanged",
+ "action_taken": "none on tracker (closed rows stay closed on evidence; no reopen event); this receipt is the lap7 stamp"
+}
