@@ -87,7 +87,7 @@ R15/R16 among the risky set shipped):
 |---|---|---|
 | WP-R05 | −1,940 | CJ2 belief reversal (committed item record carries its own dispatch input; ≥1.5k cj2 tests die) |
 | WP-R04 | −1,807 | reverses owner directive 2026-10-10 (fan-out consolidate retire) |
-| WP-R19 | −1,325 | retention.py relocate-then-delete (haus side must receive it first; dies if the owner rules the deployed copy a product promise) |
+| WP-R19 | −1,325 | retention.py relocate-then-delete (consuming deployment must receive it first; dies if the owner rules the deployed copy a product promise) |
 
 Those three are −5,072 (57% of the gap). All remaining R* rows together were budgeted
 +7,629, and measured landings ran 357 below the plan's safe-floor estimate — the
