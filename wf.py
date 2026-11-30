@@ -10745,12 +10745,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # never a spawn, and never reassigns existing evidence.
                     pass
             # wf1.1 A5: the WAIT-SET and the COMMIT THRESHOLD are split. Waiting is
-            # ALL items unless the author wrote numeric `quorum`. The shared graph
-            # validator makes authored `quorum_mode: "all"` mutually exclusive
-            # with that race, so it takes the ordinary no-cancel path even at
-            # majority. The commit threshold is unchanged:
-            # explicit `quorum`, else the majority rule (sprint101 #12) so a 1-of-6
-            # death still commits with partial credit.
+            # ALL items unless the author wrote numeric `quorum`. The commit
+            # threshold is unchanged: explicit `quorum`, else the majority rule
+            # (sprint101 #12) so a 1-of-6 death still commits with partial credit.
             explicit_quorum = fo.get("quorum")
             quorum = explicit_quorum or (len(items) // 2 + 1)
             # est-06xk (#123): drain-with-deadline. `quorum_drain_s` (door-validated

@@ -203,16 +203,16 @@ Held, Interrupted, Running, Finished (held first; All is the union,
 uncapped). Every row is a read-model row; nothing on that page resumes a
 run.
 
-For a council or census that must hear from every lane, pin the waiting policy
-on that fan-out:
+For a council or census that must hear from every lane, the waiting policy is
+the default: leave numeric `quorum` unset on that fan-out:
 
 ```json
-{"id":"review","type":"agent","fanout":{"items":["a","b","c"],"goal":"Review {item}","quorum_mode":"all"}}
+{"id":"review","type":"agent","fanout":{"items":["a","b","c"],"goal":"Review {item}"}}
 ```
 
 This waits for each item to settle; it does not require each item to succeed.
-Waiting for all is still the default. Numeric `quorum` is a separate, explicit
-race; do not combine it or `quorum_drain_s` with `quorum_mode:"all"`. Check
+Waiting for all is the default. Numeric `quorum` is a separate,
+explicit race, and `quorum_drain_s` only tunes that race. Check
 the per-item records below for missing or failed lanes rather than inferring
 full coverage from the parent verdict. See the [fan-out grammar](../../references/grammar.md#fan-out).
 
