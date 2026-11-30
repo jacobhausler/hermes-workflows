@@ -13,9 +13,11 @@ incidents that bought each rule.
   value. One truth per pool; the seed is frozen at first record by design —
   operators change a live pool's cap by removing `.cap` while the pool is idle.
   A corrupt `.cap` is re-seeded, never trusted, never fatal. A per-run
-  declaration never sets the pool's global truth (the run.json `max_seats`
-  ceiling face carries it UNDER the pool cap; the est-v72m4 finding is that
-  one author must not negotiate global capacity from a graph).
+  declaration never sets the pool's global truth (the est-v72m4 finding: one
+  author must not negotiate global capacity from a graph — the run.json
+  `max_seats` ceiling face that first embodied the UNDER-the-pool-cap rule was
+  later itself deleted, A6, for duplicating this very law; a run that wants
+  fewer seats simply spawns fewer).
 - **est-gxjh6 — a raised cap needed a gateway restart.** Env/config were read
   once at import; the knobs (`WORKFLOW_MAX_SEATS` env > `.env` files read
   fresh > config `workflows.max_seats`) are now re-resolved at every acquire,

@@ -172,8 +172,9 @@ for unfinished work with no verified live runner (see operations.md).
   side-effecting goals re-check external state before acting.
 - **`seat_wait` is admission starvation, not a defect** — it spent zero tokens
   waiting. Re-drive when seats free and stagger same-seat waves; never edit the
-  def to chase it, and treat a per-run seat-cap override as admission against
-  the same shared registry, not an isolated reservation.
+  def to chase it, and reach for no per-run seat-cap knob — the pool truth is
+  the operator's alone (the per-run ceiling key was deleted; see operations.md
+  §Global agent-seat admission).
 - **Dispatch caps doctrine: guards mechanical, judgment only in graph seats.**
   Caps are per-subject interval / per-tick / live-laps numbers — the cap is a
   meter, never the governor's opinion: it stops dispatch, it never evaluates the
@@ -210,6 +211,7 @@ Read the class, not the prose.
 | `budget_exhausted` | A RunBudget cap refused the spawn BEFORE submit, billed nothing | Raise the run budget or shrink the wave (operations.md) |
 | `cancelled` | A `stop`, or a fan-out straggler at quorum; the run reads `stopped` | `wait` re-drives it — never a failure |
 | `cap_exhausted` | The core's own `max_iterations_reached(n/m)` stamp | Raise the cap with answer-writing calls counted, or split the node (budgets.md) |
+| `ceiling_exceeded` | A telemetry sample observed the node over its declared `max_api_calls`/`max_input_tokens`; the child tree is killed and the error names ceiling and observed value | Amend the declared ceiling, or tighten the node's work so it fits — terminal, neither ladder touches it (grammar.md) |
 | `config_input` | rc!=0 within ~1 s of spawn + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
 | `crashed` | Lane exited without a typed artifact receipt (e.g. `crashed: graph invalid`) | Correct the graph/definition and amend — a recorded fatal crash is not wait-recoverable |
 | `declared_failure` | The child's own `node_outcome` token declared failure | Read the child's answer; deterministic, outside both ladders |
@@ -229,6 +231,7 @@ Read the class, not the prose.
 | `precondition` | Zero spawns: unmet `requires`, `blocked_by_partial_ancestor`, or `publisher_ungated` | `amend` the missing field, set `after_partial:true`, or land suite proof upstream (grammar.md) |
 | `provider_400` | The provider refused the request itself (400) | Fix the payload/model params; never retryable |
 | `quorum` | A fan-out node died so N is unreachable; survivors still commit | Read `failed_detail`; re-drive only the dead items |
+| `quota_exhausted` | The deterministic account-state 429 (E21): the machine form `quota_exhausted{identity, reset}` rides the record (`reset: null` when the provider names no horizon); fails at ATTEMPT 1, zero transient draws, and the class never consumes the attempt cap | Amend to a funded identity, or wait the named horizon out — a bare re-drive re-meets the same account fact (AGENTS.md §3d) |
 | `ratelimit` | The `credentials are rate-limited for <model>` banner; parks at jittered ~5-min intervals | Wait the window out or switch model — the error text is verbatim for the switch |
 | `route_inexpressible` | A `require_route` lane whose pin cannot survive the spawn funnel's UNCONDITIONAL creation-override strip (always on since #709 — there is no host switch to lift anymore) | Route the pin through a profile the host resolves, repin an expressible seat, or opt the lane into the fallback (`require_route:false`) |
 | `route_substitution_denied` | A post-admission substitution would bill a route other than the proved-alive receipt | Amend the node to the route you accept (or delete the receipts and re-admit through the door ping) |
