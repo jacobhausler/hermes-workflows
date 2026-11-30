@@ -8347,19 +8347,18 @@ _FROZEN_ROUTE_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
                        "-t", "-m", "--provider")
 
 
-def _strip_frozen_route_flags(cmd, dropped=None):
+def _strip_frozen_route_flags(cmd):
     """Drop creation-override PAIRS from an agent-child argv (always on; see
     the block comment). Each flag consumes exactly its own value token, which
-    is how the argv builder above materializes them. #709 review: the drop is
-    LOUD — pass a `dropped` list to collect the removed [flag, value] pairs in
-    argv order; the caller journals them as a dispatch.warn event. Silent
-    removal of an author-declared field is the landmine this whole branch
-    retires, so every real-spawn call site MUST pass the collector."""
+    is how the argv builder above materializes them. SLIM-30 WP-13 retires the
+    per-attempt journal (the dropped-pair collector + dispatch.warn
+    {kind: frozen_route_strip}): the funnel invariant is the strip itself, and
+    the strip can only fire if a future builder re-adds a frozen pair — the
+    launch-time door advisory is the author-facing channel for inexpressible
+    keys, not one event per spawn."""
     out, i = [], 0
     while i < len(cmd):
         if cmd[i] in _FROZEN_ROUTE_FLAGS:
-            if dropped is not None:
-                dropped.append(cmd[i:i + 2])
             i += 2
             continue
         out.append(cmd[i])
@@ -8563,14 +8562,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # _route_hold billing gate. #483: the guard after the strip refuses typed
     # BEFORE the child starts; every expressible pin returns None and spawns
     # byte-identical.
-    _stripped_pairs = []
-    cmd = _strip_frozen_route_flags(cmd, _stripped_pairs)   # #709: the funnel truth, pre-door, pre-Popen
-    if _stripped_pairs:
-        # LOUD by law: dropping an author-declared field without a journal
-        # entry is exactly the marker-class landmine #709 retires. One
-        # dispatch.warn per spawn that dropped anything, naming every pair.
-        log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
-            kind="frozen_route_strip", stripped=_stripped_pairs)
+    cmd = _strip_frozen_route_flags(cmd)   # #709: the funnel truth, pre-door, pre-Popen
     _rx = _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=index)
     if _rx is not None:
         return _rx

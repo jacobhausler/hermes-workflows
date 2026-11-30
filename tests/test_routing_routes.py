@@ -129,14 +129,11 @@ with tempfile.TemporaryDirectory(prefix=".routing-test-", dir=HERE) as tmp:
     _kids = [c for c in captured if hasattr(c[1].get("stdout"), "write")]
     assert _kids, captured
     argv = _kids[0][0]
-    # #709 truth: the pairs never ride the child argv (funnel strip, pre-Popen);
-    # what the builder appended — SPLIT into -m and --provider, never the joined
-    # "provider/model" token — is durable in the run's dispatch.warn journal.
+    # #709 truth: the pairs never ride the child argv (funnel strip, pre-Popen) —
+    # the silent argv IS the whole law (SLIM-30 WP-13 retires the dispatch.warn
+    # journal). The builder still SPLITs route pins into -m and --provider, never
+    # the joined "provider/model" token: pin-identity witnesses are the unit
+    # probes above and the door-side refusals in the routing suite.
     assert "-m" not in argv and "--provider" not in argv and "gpt-6-luna" not in argv, argv
-    _ev = [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
-    _stripped = [p for e in _ev if e.get("event") == "dispatch.warn"
-                 and e.get("kind") == "frozen_route_strip" for p in e.get("stripped") or []]
-    assert _stripped == [["-m", "gpt-6-luna"], ["--provider", "openai-codex"]], _stripped
-    assert "openai-codex/gpt-6-luna" not in [v for _, v in _stripped], _stripped
 
 print("ALL PASS")

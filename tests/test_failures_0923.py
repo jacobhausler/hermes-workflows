@@ -118,18 +118,10 @@ check("Q1 spawn_cmd: --query-file names the durable prompt file in the run dir",
       and sc[sc.index("--query-file") + 1].endswith(".prompt.md")
       and "--oneshot" in sc and "<prompt>" not in sc and not any("/tmp" in a for a in sc),
       json.dumps(sc)[:220])
-# #709 truth + WP-10: the declared -m never reaches the child (funnel strip) and
-# the -t pair is no longer even BUILT (the toolsets argv face died with the
-# clamp cluster); the record proves the -m drop is LOUD — a dispatch.warn on
-# this spawn names it.
-check("Q1 the declared -m/-t pairs are NOT on the spawn_cmd (never built / funnel strip)",
+# #709 truth: the declared -m/-t pairs never reach the child (funnel strip).
+# SLIM-30 WP-13: the drop is silent — the spawn_cmd IS the durable observation.
+check("Q1 the declared -m/-t pairs are NOT on the spawn_cmd (funnel strip, #709)",
       "-m" not in sc and "-t" not in sc and "sol" not in sc and "web" not in sc,
-      json.dumps(sc)[:220])
-check("Q1 dispatch.warn names exactly the dropped pairs",
-      any(e.get("event") == "dispatch.warn" and e.get("kind") == "frozen_route_strip"
-          and e.get("node") == "live"
-          and e.get("stripped") == [["-m", "sol"]]
-          for e in (json.loads(l) for l in (r / "events.jsonl").read_text().splitlines())),
       json.dumps(sc)[:220])
 check("Q1 the durable prompt file exists and spawn_cmd leaks no tmp path",
       live and Path(sc[sc.index("--query-file") + 1]).exists()
