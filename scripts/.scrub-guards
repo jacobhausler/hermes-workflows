@@ -295,3 +295,8 @@ proof/publish-catalog/RECEIPT-20261129.md
 proof/publish-catalog/RECEIPT-20261130.md
 proof/publish-catalog/RECEIPT-20261201.md
 proof/publish-catalog/verify-output-v200.txt
+# PR body submitted verbatim to upstream #161979: the candidate-lineage
+# URLs name the fork owner identity that IS the provenance (rule 5
+# submitter), same GUARD class as docs/catalog/pr-body.md. GUARD per
+# AGENTS.md rule 4.
+proof/publish-catalog/pr-body-v200.md
