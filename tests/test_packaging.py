@@ -226,8 +226,6 @@ def main() -> None:
             # silent no-op on every packaged install (est-4vnq finding-4 pack law).
             check("park_watch.py ships in the ZIP (wf.py imports it at runtime)",
                   root + "park_watch.py" in members)
-            check("docs/native-hooks.md ships in the ZIP (the p5 discoverability doc)",
-                  root + "docs/native-hooks.md" in members)
             # est-4vnq finding-4, mechanical form (35f): every check above is a
             # hand-added line encoding one PAST incident, so the next omitted
             # spec-load ships silently until a shipped test dies on it — the

@@ -161,7 +161,6 @@ INCLUDE_FILES = (
     # and every ZIP-installed watchdog tick died. Stdlib-only, both.
     "node_telemetry.py",
     "runner_watchdog.py",
-    "docs/native-hooks.md",  # the p3/p5 switch board: an unshipped doc is invisible to ZIP installs
     # P41 (hw-g6v): the tick launcher law and the one-line "Gateway draining"
     # operator rule-out — the tick-ops doc of an installed plugin must travel
     # with it (the unshipped-doc-is-invisible law above, verbatim shape).
