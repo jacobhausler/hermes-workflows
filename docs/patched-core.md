@@ -85,4 +85,5 @@ Or the grep check: `grep -c turn_exit_reason hermes_cli/quiet_single_query.py` �
 
 After patching, a workflow node that exhausts `max_turns` should arrive as
 `node.failed` with `error_class="cap_exhausted"` on the next run — the read model's
-`turn_report` tier note flips from `untyped (core patch not applied)` to typed.
+`turn_report` tier note flips from `untyped` (the patch is absent) to `typed`
+(the note carries the bare tier value; see AGENTS.md §2d).
