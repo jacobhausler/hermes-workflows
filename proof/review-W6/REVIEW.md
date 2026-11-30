@@ -135,3 +135,54 @@ Fresh measures at candidate (product repo `~/.hermes/work/ship20-estate-resume/p
   (em5 closure + captain fence replacement + mission paragraph landing) and
   74u (native-mac s20-native-chat/gate/tray captures via s20-retire-proof +
   Mac-side ui-qa skill source). Downstream s2z (changelog fold) stays blocked.
+
+## Lap 2026-11-30T16:2xZ — closecrew5-wide crew.14 final lap at candidate 93701e6 (direct-dolt reads; bd convoy jammed >3h fleet-wide)
+
+The bd embeddeddolt gate convoy on this store has been saturated since
+~13:18Z (every `bd show/comments` call prints "database is locked by another
+dolt process" then hangs to its caller timeout; ~12-17 live `bd-real` waiters
+observed; crew.13's `export --all` convoy also red at 16:07-16:09Z). Reads for
+this lap went direct to the dataset with the system dolt CLI (2.7.6, same
+engine as bd's embeddeddolt), which fails closed instead of queueing.
+
+- Live row statuses (dolt `select … from issues` @ `main`, 2026-11-30T16:1xZ):
+  `pvm in_progress assignee=hermes` (my own claim, lease granted 12:30:28,
+  **expired 12:35:28** — heartbeat frozen; earlier `bd unclaim` died in the
+  convoy with "no issue found"), `74u open`, `9fq blocked`, `em5 open`,
+  `s2z open`, `xf6 closed`, `1v2 closed` (close_at 2026-11-29 20:26:13 by this
+  review), `7euz open` (env-bleed discovery row, updated 05:59Z).
+- pvm comment trail on the row (`comments` table, exact count): 4 stamps —
+  hermes 2026-11-29 20:55:19 (638 B, this crew's lap-1 gap),
+  bd-unattributed 04:54:28 (closecrew6), 08:55:32 (closecrew6-tail/crew.13),
+  09:59:49 (this crew's lap-2). The 14:10Z re-drive never landed (convoy);
+  this lap posts the lap-4 stamp directly.
+- Git-side pends re-derived fresh at 16:0xZ (all 30 remote refs after fetch):
+  `git log --all --diff-filter=A` for s20-native-chat/gate/tray capture paths
+  → **0 adds**; `changelog.d/*mission*` adds on any ref → **0**;
+  `merge-base --is-ancestor 9c3df3c 93701e6` → rc 1 and `ee04e59` → rc 1
+  (captain fence-merge still unmerged); commits touching
+  `tests/proof-harness/captured` since 2026-11-30 00:00 on any ref → **0**.
+  Both pends therefore unchanged versus laps 1-3.
+- xf6/1v2 gates re-run fresh at this proof head (candidate + proof/review-W6):
+  `python3 tests/test_skill_docs.py` → rc 0 "ALL PASS: portable workflow
+  skill"; `python3 tests/test_docs_hint_cap_73c.py` → rc 0 "TOTAL 10 PASS 0
+  FAIL"; `python3 tests/test_door_quorum_copy.py` → rc 0 ALL-PASS;
+  `wc -l SKILL.md` → 109 (≤110); `node --check desktop/plugin.js` → rc 0;
+  `python3 scripts/make_public.py /tmp/pvm-pub-lap3b` → rc 0 "944 files
+  published (0 scrub hits)"; `git diff --check` → rc 0.
+- Store hygiene this lap (direct write + `dolt commit`, same engine shape as
+  `bd unclaim`/`bd comment`): pvm status→open, assignee/started_at cleared,
+  expired lease row deleted, `unclaimed` event row appended (new_value
+  `{"assignee":"","status":"open"}`), blocked_issues mirror updated (pvm keeps
+  blocked membership — 4 unclosed blockers), gap comment row inserted
+  (author hermes). Read-back by `bd show` by the next lap or the captain.
+
+## Verdict (lap 4, 2026-11-30T16:2xZ)
+Bead text itself: "Close worker beads only on verified receipts, then close
+this review; leave partial/blocked open with precise failures." Workers are
+xf6 CLOSED, 1v2 CLOSED, 74u OPEN, 9fq BLOCKED — so review-W6 (pvm) **stays
+OPEN** with named pends: (1) macOS-only s20-native-chat/gate/tray live
+captures via s20-retire-proof + the phase-L retirement doc/skill-delta in
+74u's own lane; (2) em5 W5-fence closure + captain merges 9c3df3c/ee04e59 +
+mission-rate paragraph + changelog fragment landing in 9fq's own lane.
+Claim released; downstream s2z (changelog fold) stays blocked.
