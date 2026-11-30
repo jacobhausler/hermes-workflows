@@ -4286,19 +4286,20 @@ def act_status(args):
         tot = {"tokens_in": 0, "tokens_out": 0, "api_calls": 0, "tool_calls": 0, "cost": 0.0}
         api_calls_known = True
         for nid in out["nodes"]:
-            # bd_2026-11-13-0ukh: fold attribution uses the shared reader — a
-            # node's rows can straddle the natural and the budget-alias form
-            # (index-width flip, pre-budget history); a single-form prefix
-            # would show a vanity 0 while the node's children run.
-            mine = {k: m for k, m in cm.items() if k.startswith(
-                _common.skey_node_prefixes(st["run_id"], nid))}
+            # bd_2026-11-13-0ukh + WP-45: attribution, fold and heartbeat ride
+            # the ONE grouping (wfcommon.node_metrics_group) — a node's rows
+            # can straddle the natural and the budget-alias form (index-width
+            # flip, pre-budget history); a single-form prefix would show a
+            # vanity 0 while the node's children run.
             active = st["nodes"][nid].get("active_spawns", [])
+            grp = _common.node_metrics_group(cm, st["run_id"], nid, active)
+            mine = grp["mine"]
             if not mine and not active:
                 continue
             # a live-only node (verified spawn, no DB rows yet) folds as zeros,
             # exactly as the pre-helper sum-over-empty-did: "0▸0", not a crash.
-            f = _common.fold_child_metrics(mine.values()) or {k: 0 for k in tot}
-            current = _common.current_attempt(mine, active)
+            f = grp["folded"] or {k: 0 for k in tot}
+            current = grp["heartbeat"]
             line = {"tokens": f"{f['tokens_in']}▸{f['tokens_out']}"}
             if "api_calls" in f:
                 line["api_calls"] = f["api_calls"]
