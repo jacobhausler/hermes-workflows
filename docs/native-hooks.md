@@ -26,8 +26,8 @@ docstring is its man page"); this file is the pointer and the switch board.
   owner's OWN gateway session as a plugin-injected message — core's public
   route `ctx.inject_message` (`gateway/run_plugin_injection.py`) — so an
   operator already in the gateway surface sees the hold without polling. The
-  answer comes back on the door's own `post_gateway_admission` `wf release`
-  lane (zero turns) or the tool/desktop paths; there is **no fallback to any
+  answer comes back on the tool/desktop release paths; there is **no fallback
+  to any
   other session** and no read of core private approval internals (upstream
   review NousResearch/hermes-agent#141665 point 2). Authority law: the injected
   body is the runner's own `wake.jsonl` `gate.held` sentence verbatim plus one

@@ -33,13 +33,6 @@ assert _ce_spec is not None and _ce_spec.loader is not None
 _card_enforcement = importlib.util.module_from_spec(_ce_spec)
 _ce_spec.loader.exec_module(_card_enforcement)
 
-# PR-3: admission-gate index + dispatch witness — bound by path like its siblings.
-_gi_spec = importlib.util.spec_from_file_location("_hermes_workflows_gate_index",
-                                                  Path(__file__).resolve().parent / "gate_index.py")
-assert _gi_spec is not None and _gi_spec.loader is not None
-_gate_index = importlib.util.module_from_spec(_gi_spec)
-_gi_spec.loader.exec_module(_gate_index)
-
 # bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
 # siblings, and handed this door's own wfcommon so one YAML policy serves both.
 _ws_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfstart",
@@ -4203,7 +4196,6 @@ def act_status(args):
                                   "respawn_eligible": True}
     if st["held_gate"]:
         out["gate"] = st["held_gate"]
-        _gi_note_open(r, st["held_gate"])   # PR-3: flag-gated, best-effort, never raises
     for nid, v in st["nodes"].items():
         rec = jload(r / "nodes" / f"{nid}.json")
         # est-2ek.1.95: the stop_reason's class rides ONLY off the via node's own
@@ -4602,7 +4594,6 @@ def _release_core(r, gate_id, answer, ui=False):
     p = r / "gates" / f"{gate_id}.json"
     tmp = p.with_name(f"{gate_id}.json.{os.getpid()}.tmp"); tmp.write_text(json.dumps(rec, ensure_ascii=False))
     os.replace(tmp, p)
-    _gi_note_close(r, gate_id)   # PR-3: flag-gated, best-effort, never raises
     try:   # PR-4: an answered gate is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "release", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -5134,7 +5125,6 @@ def act_stop(args):
     if st and st["status"] in ("done", "partial", "failed", "stopped"):
         return {"ok": True, "already": st["status"]}
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
-    _gi_note_close(r, None)   # PR-3: every open gate of a stopped run closes
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "stop", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
@@ -5495,158 +5485,6 @@ def handle(args, **kwargs):
         import traceback
         return json.dumps({"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-800:]})
 
-# ---------- PR-3: zero-turn gate answers on the admission lane ----------
-# Scope law — HUMAN-TYPED ANSWERS ONLY. Spiked at hermes-agent origin/main 20c9da14eb:
-# `post_gateway_admission` fires from gateway/run_inbound_consumer.py::run_post_admission_hook,
-# called at gateway/run_inbound.py:1363 under `if not is_internal:`. Gateway wakes never reach
-# it (push platforms admit a synthetic MessageEvent(internal=True); api_server sessions get
-# gateway/wake.py self-POSTing /v1/chat/completions, which runs the turn directly). So this
-# handler can only ever see text a human typed, and CANNOT impersonate a wake: wake-delivered
-# text is out of scope by the core's contract. Hook contract (same file's docstring): kwargs are
-# session_key, platform, source (dict), message_id, text; a result `{"action": "handled",
-# "reply": <str, optional>}` skips the agent turn; ANYTHING else — None, another shape, a raise,
-# a timeout — is fail-open and the ordinary agent turn runs. Both hooks are flag-gated, default
-# off, read at CALL time (no restart): settings.admission_gates / settings.dispatch_witness.
-# pre_gateway_dispatch (gateway/run_inbound.py:73) passes event, gateway, session_store; the
-# witness returns None (= allow) and only records.
-
-_RELEASE_CMD = re.compile(r"^\s*wf\s+release\s+(\S+)\s+(\S+)\s+(.+?)\s*$", re.I | re.S)
-
-
-def _flag(key):
-    """Owner flag read at call time; only an explicit true enables (default off)."""
-    try:
-        v = _common.owner_setting(key)
-    except Exception:
-        return False
-    if isinstance(v, str):
-        return v.strip().lower() in ("1", "true", "yes", "on")
-    return v is True
-
-
-def _gi_note_open(r, held):
-    """status/wait surfaced a held gate to its OWNING session: index it (flag-gated)."""
-    try:
-        if not _flag("admission_gates") or not isinstance(held, dict) or not held.get("id"):
-            return
-        r = Path(r)
-        root = runs_root()
-        if r.resolve().parent != Path(root).resolve():
-            return                      # sibling/nested root: not this door's index
-        sid, skey = _session_env("HERMES_SESSION_ID"), _session_env("HERMES_SESSION_KEY")
-        if not (sid and skey):
-            return
-        owner = (jload(r / "run.json", {}) or {}).get("owner") or {}
-        if owner.get("session_id") != sid:
-            return
-        _gate_index.note_open(root, r.name, held["id"], skey, sid, held.get("options") or [])
-    except Exception:
-        pass
-
-
-def _gi_note_close(r, gate_id):
-    try:
-        if _flag("admission_gates"):
-            _gate_index.note_close(Path(r).parent, Path(r).name, gate_id)
-    except Exception:
-        pass
-
-
-def _gate_still_held(run_id, gate_id):
-    """The index is a hint; the run's own read model is the truth. UI/other-door answers never
-    close an index row, so every use re-verifies the hold."""
-    st = run_state(run_dir(run_id)) or {}
-    hg = st.get("held_gate") or {}
-    return st.get("status") == "held" and hg.get("id") == gate_id
-
-
-def _session_open_gates(root, session_key):
-    live = []
-    for row in _gate_index.open_rows(root, session_key):
-        try:
-            held = _gate_still_held(row["run_id"], row["gate_id"])
-        except Exception:
-            continue                    # unreadable: conservative, leave the row alone
-        if held:
-            live.append(row)
-        else:
-            _gate_index.note_close(root, row["run_id"], row["gate_id"])
-    return live
-
-
-def _admission_handler(event=None, gateway=None, session_store=None, **kw):
-    """post_gateway_admission: release a held gate from a human-typed answer, zero turns.
-    Returns core's `{"action": "handled", "reply": ...}` or None (ordinary turn) — None on
-    flag-off (before any index read), no/ambiguous match, and ANY failure."""
-    try:
-        if not _flag("admission_gates"):
-            return None
-        text = kw.get("text")
-        if text is None:
-            text = getattr(event, "text", None)
-        skey = kw.get("session_key") or getattr(event, "session_key", None)
-        if not isinstance(text, str) or not text.strip() or not isinstance(skey, str) or not skey:
-            return None
-        rows = _session_open_gates(runs_root(), skey)
-        if not rows:
-            return None
-        m = _RELEASE_CMD.match(text)
-        if m:
-            run, gate, answer = m.groups()
-            row = next((x for x in rows if x["run_id"] == run and x["gate_id"] == gate), None)
-            if row is None:
-                return None
-        elif len(rows) == 1:            # bare answers need exactly ONE open gate
-            row, answer, t = rows[0], None, text.strip()
-            opts = row.get("options") or []
-            if re.fullmatch(r"[0-9]+", t):
-                if 1 <= int(t) <= len(opts):
-                    answer = opts[int(t) - 1]
-            else:
-                answer = next((o for o in opts if o.strip().lower() == t.lower()), None)
-            if answer is None:
-                return None
-        else:
-            return None
-        res = act_release({"run_id": row["run_id"], "gate_id": row["gate_id"], "answer": answer})
-        if not (isinstance(res, dict) and res.get("ok")):
-            return None
-        return {"action": "handled",
-                "reply": f'Workflow "{row["run_id"]}": gate "{row["gate_id"]}" released '
-                         f'with "{answer}" (zero-turn admission path).'}
-    except Exception:
-        return None
-
-
-def _dispatch_witness(event=None, gateway=None, session_store=None, **kw):
-    """pre_gateway_dispatch observer: one correlation row per inbound. No control returned."""
-    try:
-        if _flag("dispatch_witness"):
-            _gate_index.witness_append(runs_root(), _gate_index.witness_row(event))
-    except Exception:
-        pass
-    return None
-
-
-def _wf_gates(_arg=""):
-    if not _flag("admission_gates"):
-        return ("Admission gates are off (set plugins.entries.hermes-workflows.settings."
-                "admission_gates: true). A gate is answered by an ordinary turn.")
-    skey = _session_env("HERMES_SESSION_KEY")
-    if not skey:
-        return "No session key in this context — cannot list this session's open gates."
-    rows = _session_open_gates(runs_root(), skey)
-    if not rows:
-        return "No open gates indexed for this session."
-    lines = [f"Open gates for this session ({len(rows)}):"]
-    for x in rows:
-        opts = x.get("options") or []
-        lines.append(f'- run "{x["run_id"]}" gate "{x["gate_id"]}"'
-                     + (": " + " ".join(f"{i}) {o}" for i, o in enumerate(opts, 1)) if opts else ": free text"))
-    lines.append("A bare option (or its number) answers the gate only when exactly one is open; "
-                 "`wf release <run> <gate> <answer>` always works.")
-    return "\n".join(lines)
-
 
 def _wf_command(raw_args):
     """`/wf` — the library front door. `/wf <name> [note]` supplies the note
@@ -5676,8 +5514,6 @@ def _wf_command(raw_args):
                          "(the door refuses an empty value by name):")
         lines.append(entry["command"])
         return "\n".join(lines)
-    if arg in ("gates", "gate"):
-        return _wf_gates()
     if arg == "orphans":   # PR-4: runs whose owner session died while held at a gate
         return _orphan_watch.render_orphans()
     out = act_library({})
@@ -5732,8 +5568,6 @@ def _hook_surface():
     return (("post_tool_call", _card_enforcement._post_tool_call),
             ("pre_llm_call", _card_enforcement._pre_llm_call),
             ("transform_llm_output", _card_enforcement._card_hook),
-            ("post_gateway_admission", _admission_handler),
-            ("pre_gateway_dispatch", _dispatch_witness),
             ("pre_process_notification", _stopped_process_notification)) + tuple(_orphan_watch.HOOKS.items())
 
 # The card ledger's three hooks: registered at literal, allow-list-gated sites in register().
@@ -5790,14 +5624,14 @@ def register(ctx):
         ctx.register_hook("pre_llm_call", _card_enforcement._pre_llm_call)
     if "transform_llm_output" in _hooks:
         ctx.register_hook("transform_llm_output", _card_enforcement._card_hook)
-    # PR-3 admission/witness pair (default-off, flags read at call time) and PR-4
-    # orphan-held observers (default-on advisory, owner setting `orphan_watch: false`
-    # disables; all I/O at hook time, fail-open): a core without the hook just ignores.
+    # PR-4 orphan-held observers (default-on advisory, owner setting
+    # `orphan_watch: false` disables; all I/O at hook time, fail-open) and the
+    # stopped-process notification ride here: a core without the hook just ignores.
     # Folded under the allow-list law at the P1 rebase: ONE variable-named loop over
     # the surface ON PURPOSE — the plugin still runs on the requires_hermes
-    # floor core (v2026.9.21), which predates
-    # post_gateway_admission, so a quoted literal here would make the upstream drift
-    # probe RED there; the loop's gate is pinned by tests/test_sprint101_D-surface.py.
+    # floor core (v2026.9.21), which predates some of these hook names, so a quoted
+    # literal here would make the upstream drift probe RED there; the loop's gate
+    # is pinned by tests/test_sprint101_D-surface.py.
     for _hook, _fn in _hook_surface():
         if _hook in _CARD_HOOKS:
             continue                      # registered above, literal, for the drift probe
@@ -5848,8 +5682,8 @@ def register(ctx):
 
     # hooks_bridge_allow lists 'approval_bridge', held human gates are ALSO
     # presented into the run owner's OWN session through core's public
-    # injection route (ctx.inject_message) and answered on this door's
-    # post_gateway_admission wf-release lane (zero turns) — no core private
+    # injection route (ctx.inject_message) and answered on the door's own
+    # release paths (tool action / desktop card) — no core private
     # internals, no fallback to another session (upstream review
     # NousResearch/hermes-agent#141665 point 2). The injected text is the run's
     # runner-authored wake row verbatim plus a constant protocol footer — the

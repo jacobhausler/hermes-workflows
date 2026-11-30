@@ -6,10 +6,8 @@ ALSO presented into the run owner's OWN gateway session as a plugin-injected
 message — core's public route ``PluginContext.inject_message``
 (``gateway/run_plugin_injection.py``) — so an operator already living in the
 gateway surface sees the hold there without polling. The answer comes back on
-the door's ordinary admission lane: the ``post_gateway_admission`` ``wf
-release`` handler (``_admission_handler`` in ``__init__.py``) maps a typed
-answer to a release with zero turns; the tool action and the desktop gate card
-are untouched. Core consent-gates the route
+the door's ordinary release paths: the tool action and the desktop gate
+card. Core consent-gates the route
 (``plugins.entries.hermes-workflows.settings.allow_gateway_injection: true``);
 without consent every presentation is refused and this module degrades silently.
 This module is the ONLY place the plugin registers the approval-observer hook
@@ -42,7 +40,7 @@ Lifecycle (one hold event = one instance = at most one release):
     — the per-gate-instance identity — and an emitter thread injects it once
     into the owner session (bounded inflight, ``pattern_key =
     "wf-gate:<token>"`` stays the instance's identity for the observer pair);
-  * releases happen through the door's OWN paths — the admission handler, the
+  * releases happen through the door's OWN paths — the
     tool action, the desktop card, all riding ``act_release`` (CAS, answer
     file, respawn law). The tailer's next sweep RECONCILES every unresolved
     instance against the gate's answer file and the run dir's liveness: the
@@ -77,10 +75,9 @@ ANSWER_APPROVE = "approve"                  # the answer token the release recor
 TICK_S = 5.0
 _MAX_INFLIGHT = 8                           # emissions presented and unanswered
 _KEEP_RESOLVED = 256                        # resolved-token FIFO cap
-PRESENT_NOTE = ("\n\nAnswer this hold in this session: a bare option (or its number) releases "
-                "the gate when exactly one is open here, `wf release <run> <gate> <answer>` "
-                "always works, and `/wf gates` lists this session's open gates. Question and "
-                "options: workflow status or the desktop gate card.")
+PRESENT_NOTE = ("\n\nAnswer this hold: the `workflow` tool's `release` action or the desktop "
+                "gate card releases it; `wf release <run> <gate> <answer>` always works. "
+                "Question and options: workflow status or the desktop gate card.")
 
 _lock = threading.RLock()
 _door = None
@@ -248,7 +245,7 @@ def _tick(door):
 
 def _reconcile(root, live):
     """Terminal bookkeeping for instances whose hold is gone: answered on any
-    release path (admission/tool/desktop — all write the gate's answer file
+    release path (tool/desktop — all write the gate's answer file
     through the door) or gone with the run dir. Enters the FIFO so the bounded
     trim reaches it, and the emitter never re-presents it. Never releases
     anything: this surface is a copy; absence of a hold is not a choice."""
@@ -340,8 +337,8 @@ def _session_key(run):
 
 def _emit(rid, run, gate_id, token):
     """Present ONE hold on the owner's session through the public route. The
-    answer does NOT ride this return value — the door's admission handler, the
-    tool action and the desktop card release, and the compat hooks map only
+    answer does NOT ride this return value — the door's tool action and the
+    desktop card release, and the compat hooks map only
     their own channel (observer law)."""
     try:
         with _lock:
@@ -359,7 +356,7 @@ def _emit(rid, run, gate_id, token):
         if gate is None:
             _skip(token)
             return
-        try:                                 # already answered (tool/desktop/admission raced us)?
+        try:                                 # already answered (tool/desktop raced us)?
             if _common.gate_answer_valid(run, gate, {n["id"]: n for n in graph["nodes"] if isinstance(n, dict)}) is not None:
                 _skip(token)
                 return
