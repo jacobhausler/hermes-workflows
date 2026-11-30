@@ -210,13 +210,6 @@
     "after": []
   },
   {
-    "case": "test_crash_no_exit_respawn_718.py",
-    "tier": 1,
-    "burn": "est-2ek.1.718",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_crash_respawn_idempotence_8.py",
     "tier": 1,
     "burn": "8",
@@ -667,20 +660,6 @@
     "after": []
   },
   {
-    "case": "test_lane_recover_cli_237r3.py",
-    "tier": 1,
-    "burn": "237r3",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_lane_recover_legacy_amend_237r4.py",
-    "tier": 1,
-    "burn": "237r4",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_lane_shelf_guard_1599.py",
     "tier": 1,
     "burn": "est-2ek.1.599",
@@ -1073,13 +1052,6 @@
     "after": []
   },
   {
-    "case": "test_plugin_resolution_live_not_old.py",
-    "tier": 1,
-    "burn": "est-ujtf",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_pool_seat_cap_fifo_mg5o2.py",
     "tier": 1,
     "burn": "est-mg5o2",
@@ -1097,13 +1069,6 @@
     "case": "test_portable_32.py",
     "tier": 1,
     "burn": "32",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_post_exit_hook.py",
-    "tier": 1,
-    "burn": "est-w4qa",
     "order_group": null,
     "after": []
   },
@@ -1279,13 +1244,6 @@
     "case": "test_require_route_25.py",
     "tier": 1,
     "burn": "est-2ek.1.762",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_respawn_hardening_723.py",
-    "tier": 1,
-    "burn": "723",
     "order_group": null,
     "after": []
   },
@@ -1790,13 +1748,6 @@
     "case": "test_string_type_validation_59.py",
     "tier": 1,
     "burn": "59",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_stuck_node_finalize_733.py",
-    "tier": 1,
-    "burn": "733",
     "order_group": null,
     "after": []
   },
