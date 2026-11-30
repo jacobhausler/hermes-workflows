@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """hw-qh6: retry re-drives start seeded — the #130 inventory rides the schema-correction
-and gate400 clamp re-drives, not just the ladder/park respawns.
+re-drive, not just the ladder/park respawns.
 
 Measured 2026-10-26: a re-drive that starts a fresh session redoes orientation from
 zero (one re-drive burned 5.4M calls rebuilding a 4-call plan). #130 already ships the
