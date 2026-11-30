@@ -113,7 +113,7 @@ try:
     _reg_src = src[src.index("def register(ctx):"):]
     _sites = _re.findall(r'ctx\.register_hook\(\s*["\']([A-Za-z0-9_]+)["\']', _reg_src)
     _surface = dict(door._hook_surface())
-    _GATED_ADDITIONS = {"subagent_stop"}  # P3 config-gated lane: a literal site of its own, gated by its own allow-list, pinned by tests/test_subagent_accounting_p3.py
+    _GATED_ADDITIONS = set()  # P3 subagent accounting retired (SLIM-30 WP-35): no config-gated literal register_hook site remains
     check("every ctx.register_hook site lives in register() and names a surface or gated-addition hook",
           len(_sites) >= 1 and all(n in _surface or n in _GATED_ADDITIONS for n in _sites), str(_sites))
     check("the literal sites are the card ledger's three hooks (plus sanctioned config-gated additions)",

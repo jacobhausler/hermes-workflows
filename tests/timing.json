@@ -1515,11 +1515,6 @@
     "timeout_s": 4
   },
   {
-    "case": "test_subagent_accounting_p3.py",
-    "wall_s": 0.1,
-    "timeout_s": 1
-  },
-  {
     "case": "test_suite_admission_17.py",
     "wall_s": 0.5,
     "timeout_s": 2

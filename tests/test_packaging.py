@@ -230,10 +230,6 @@ def main() -> None:
             # probe below cannot see it — pin the ZIP membership directly.
             check("hooks_outbound.py ships in the ZIP (wf.py spec-loads it; the shipped bridge test needs it)",
                   root + "hooks_outbound.py" in members)
-            # P3 (#430, est-w86l0 lane): __init__.py spec-loads subagent_accounting.py by
-            # FILE PATH when the token is allowed — same est-4vnq finding-4 shape.
-            check("subagent_accounting.py ships in the ZIP (__init__.py spec-loads it)",
-                  root + "subagent_accounting.py" in members)
             # P5 (#431, est-431 lane): approval_bridge.py + its switch-board doc — the
             # same finding-4 shape; an absent bridge armed per docs/native-hooks.md is a
             # silent no-op on every ZIP install.
@@ -244,7 +240,7 @@ def main() -> None:
             # silent no-op on every packaged install (est-4vnq finding-4 pack law).
             check("park_watch.py ships in the ZIP (wf.py imports it at runtime)",
                   root + "park_watch.py" in members)
-            check("docs/native-hooks.md ships in the ZIP (the p3/p5 discoverability doc)",
+            check("docs/native-hooks.md ships in the ZIP (the p5 discoverability doc)",
                   root + "docs/native-hooks.md" in members)
             # est-4vnq finding-4, mechanical form (35f): every check above is a
             # hand-added line encoding one PAST incident, so the next omitted

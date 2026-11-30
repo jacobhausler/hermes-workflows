@@ -1843,13 +1843,6 @@
     "after": []
   },
   {
-    "case": "test_subagent_accounting_p3.py",
-    "tier": 1,
-    "burn": "p3",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_suite_admission_17.py",
     "tier": 1,
     "burn": "17",
