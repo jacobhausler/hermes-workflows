@@ -4640,25 +4640,18 @@ def act_release(args):
         return (((run_state(r) or {}).get("nodes", {}).get(gate_id) or {})
                 .get("status") in ("done", "skipped"))
     mode = _resume_after_action(r, consumed=_gate_committed)
-    # est-gexk5: response truth equals observed effect — the boundary commit is
-    # promised ONLY on the independent recheck (the est-3acn branch of
-    # _resume_after_action answers "consumed" for a run that closed terminal
-    # without consuming). SLIM-30 WP-07: under always-park (WP-R01) a runner at
-    # a hold is parked and consumes within one poll — no exit-at-hold shape to
-    # write copy for, so the four arms collapse to two. The down-arm copy is
-    # truthful for every down shape (dying, dead, terminal): it promises
-    # nothing, and offers the re-drive only where the run can still read
-    # interrupted; auto_resumed names the crash-recovery respawn alone.
+    # est-gexk5: promise the boundary commit only on the independent recheck
+    # (est-3acn answers "consumed" on a terminal false-consume). WP-07 under
+    # always-park (WP-R01): a parked runner consumes within one poll — two
+    # arms; the down-copy promises nothing; auto_resumed names crash recovery.
     if _gate_committed():
         hint = "answer recorded; the runner committed it at its boundary; wake delivery is optional (ledger wake.jsonl), wait for inline observation"
     else:
-        if mode == "respawned":
-            res["auto_resumed"] = True
-        hint = ("answer durable — the boundary commit was not observed. Re-drive (wait, or resubmit "
-                "this release) once the run reads interrupted — a respawned runner consumes the "
-                "answer at its first boundary; if the run is terminal it never reads interrupted, "
-                "nothing will commit the answer and it is inert for this run (re-run the graph to "
-                "continue). Wake delivery is optional (ledger wake.jsonl)")
+        if mode == "respawned": res["auto_resumed"] = True
+        hint = ("answer durable — the boundary commit was not observed. Re-drive (wait, or resubmit this release) "
+                "once the run reads interrupted — a respawned runner consumes the answer at its first boundary; if "
+                "the run is terminal it never reads interrupted, nothing will commit the answer and it is inert for "
+                "this run (re-run the graph to continue). Wake delivery is optional (ledger wake.jsonl)")
     return {**res, "hint": hint}
 
 def act_release_lock(args):
