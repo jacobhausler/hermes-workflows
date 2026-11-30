@@ -41,6 +41,14 @@ re-arms: a new runner-process death is new state even at an unchanged failed
 set (the wake-matrix catchable-crash pin). The baseline moves only when a
 delivery SETTLES (delivered true or nowhere-ever null); a try-later False
 leaves it stale so the retry re-notices.
+Retry CADENCE (bd_2026-11-13-efps): a retry verdict re-drives INSIDE one
+notify() call under the same tid (`wake_attempts` on the row counts the
+attempts; `WF_WAKE_NATIVE_ATTEMPTS`, default 3), and the terminal wake gets
+an exit-cadence re-notify grace (`WF_WAKE_TERMINAL_DELAYS`) — a last event
+has no next event to piggyback. A named admission refusal rides its code
+(`session_busy`, `runtime_coordination_required`); only an un-named exception
+keeps `transport_error`. The watchdog's reap-wake dedupe follows the same
+settle law: a `delivered:false` row does not dedupe a re-drive.
 
 `StateIdentityLedger` — `notices/state_seen.json`:
 `{"ids": ["<hashes>", newest first, capped at NOTICE_SEEN_CAP=200]}`. A
