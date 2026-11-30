@@ -8371,13 +8371,19 @@ def child_metrics(run_id, home=None):
     # sqlite returns SQLITE_BUSY to an ro handle immediately (the busy
     # timeout never fires; a read-only handle may not roll the journal
     # back). A fold racing a live child's session-row INSERT therefore read
-    # {} — the low-lie the amended-roster witness caught red at 93701e6:
-    # the re-keyed view lost item_metrics for a fan-out node whose records
-    # and rows exist (tests/test_amended_roster_race_cj2.py, dict leg).
-    # ONE query per attempt, bounded retries, retries-exhausted keeps the
-    # documented {} (genuinely unreadable stays honest absence).
+    # {} — the low-lie the amended-roster witness caught red at 93701e6: the
+    # re-keyed view lost item_metrics for a fan-out node whose records and
+    # rows exist (tests/test_amended_roster_race_cj2.py, both dict and list
+    # legs go red when the re-keyed read lands inside the writer's window).
+    # The window is one writer transaction — milliseconds unloaded, but a
+    # loaded box can deschedule the runner between INSERT and COMMIT for
+    # most of a second — so: ONE query per attempt, 8 bounded attempts
+    # (exponential 20ms..500ms, worst-case ~1.3s), retries-exhausted keeps
+    # the documented {} (genuinely unreadable stays honest absence, never a
+    # hang). The happy path pays nothing.
+    import time
     rows = None
-    for attempt in range(4):
+    for attempt in range(8):
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
@@ -8420,9 +8426,9 @@ def child_metrics(run_id, home=None):
                 c.close()
             break
         except Exception:
-            if attempt == 3:
+            if attempt == 7:
                 return {}
-            time.sleep(0.02 * (attempt + 1))
+            time.sleep(min(0.5, 0.02 * (2 ** attempt)))
     for _db_row in rows:
         # SELECT tail: started_at, expired, rowid.
         started, expired, rowid = _db_row[-3], _db_row[-2], _db_row[-1]
