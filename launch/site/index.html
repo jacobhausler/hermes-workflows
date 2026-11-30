@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hermes Workflows 2.0 — launch demo</title>
+<meta name="description" content="Demo cuts and stills for Hermes Workflows 2.0: a DAG of agents run as a background process by a Hermes plugin.">
+<link rel="icon" href="data:,">
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --ink:#e6edf3; --dim:#8b949e;
+    --accent:#7ee787; --chip:#30363d; --line:#21262d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:16px/1.6 system-ui,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+  main{max-width:1000px;margin:0 auto;padding:32px 20px 80px}
+  header h1{font-size:34px;margin:0 0 4px}
+  header p.tag{color:var(--dim);margin:0 0 28px;font-size:18px}
+  h2{font-size:22px;margin:48px 0 10px;border-top:1px solid var(--line);padding-top:28px}
+  .steps{display:flex;gap:12px;flex-wrap:wrap;padding:0;margin:16px 0;list-style:none}
+  .steps li{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+            padding:12px 16px;flex:1 1 220px}
+  .steps b{color:var(--accent);display:block;font-size:13px;letter-spacing:.06em;text-transform:uppercase}
+  .chip{display:inline-block;background:var(--chip);color:var(--dim);border-radius:999px;
+        padding:2px 10px;font-size:12px;margin:0 6px 0 0}
+  figure{margin:18px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  video{display:block;width:100%;background:#000}
+  figcaption{padding:12px 16px;color:var(--dim);font-size:14px}
+  .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+  .gallery figure{margin:0}
+  .gallery img{display:block;width:100%;height:auto}
+  .meta{font-size:12px;padding:8px 16px 12px;color:var(--dim)}
+  .meta code{color:var(--ink)}
+  details{margin:10px 0 0;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+  summary{cursor:pointer;padding:10px 14px;color:var(--dim)}
+  pre{margin:0;padding:0 14px 14px;overflow-x:auto;color:var(--ink);font-size:13px}
+  .compat{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px;font-size:14px}
+  footer{margin-top:56px;color:var(--dim);font-size:14px;border-top:1px solid var(--line);padding-top:20px}
+  a{color:#4493f8}
+  .hold{border-left:3px solid #d29922;padding:8px 14px;background:var(--panel);border-radius:0 8px 8px 0}
+</style>
+</head>
+<body>
+<main>
+
+<header>
+  <h1>Hermes Workflows 2.0</h1>
+  <p class="tag">A DAG of agents, run as a background process your session never babysits.</p>
+  <ol class="steps">
+    <li><b>1 · write the goal</b>One JSON graph. Nodes, edges, gates.</li>
+    <li><b>2 · start it</b>The door admits it; the runner executes outside your session.</li>
+    <li><b>3 · watch it</b><code>status</code> is the whole watch loop. Wake-first, no polling.</li>
+  </ol>
+</header>
+
+<h2 id="overview">Overview cut <span class="chip">45 s · 1440×810 · silent</span><span class="chip">fixture cut — final capture pends launch-capture</span></h2>
+<figure>
+  <video controls preload="metadata" poster="video-overview/keyframes/OV-01-kf120.png"
+         src="video-overview/overview-full.mp4"></video>
+  <figcaption>The concise cut: three steps, one decision surface, quorum semantics,
+  census honesty, endcard. Every frame is a labeled fixture — chips read
+  <em>offline capture</em> / <em>specimen (future native)</em> / <em>offline re-run, not publication</em>.</figcaption>
+</figure>
+<details><summary>Fallback transcript (silent cut — voiceover text not yet authored)</summary>
+<pre>[00:00–00:08] OV-01 (S01 ttfw-three-step, terminal, offline capture)
+    1. write the goal  2. workflows start  3. workflows status &lt;run_id&gt;
+[00:08–00:18] OV-02 (S02 gate-held-answer, ui, specimen)
+    ONE decision surface — the nudge is deleted, not deprecated
+[00:18–00:26] OV-03 (S03 fanstrip-live, ui, specimen)
+    quorum cancels stragglers — cancelled is neutral, never red
+[00:26–00:34] OV-04 (S04 census-honest, ui, specimen)
+    loaded 100 of 237 (observed at the executed fixture)
+[00:34–00:45] OV-05 (S10 door-and-suite, endcard, offline re-run)
+    endcard + compat box</pre>
+</details>
+
+<h2 id="walkthrough">Operator walkthrough cut <span class="chip">2:15 · 1440×810 · silent</span><span class="chip">fixture cut — final capture pends launch-capture</span></h2>
+<figure>
+  <video controls preload="metadata" poster="video-walk/keyframes/WT-01-kf120.png"
+         src="video-walk/walkthrough-full.mp4"></video>
+  <figcaption>The full gate → inspect → recover operator walkthrough: door validation,
+  durable gate answers, live fan-out, typed failure cards, replay-skip resume.</figcaption>
+</figure>
+<details><summary>Fallback transcript (silent cut — voiceover text not yet authored)</summary>
+<pre>[00:00–00:08] WT-01 (S01 ttfw-three-step, terminal, offline capture)
+[00:08–00:20] WT-02 (S10 door-and-suite, terminal, offline capture)
+    door validate PASS on shipped bytes · gate holds at zero token cost
+[00:20–00:38] WT-03 (S02 gate-held-answer, ui, specimen)
+    ONE decision surface · durable Answer-saved receipt
+[00:38–00:48] WT-04 (S02 gate-held-answer, ui, specimen)
+    View exact gate re-selects — the UI answer path records only
+[00:48–01:02] WT-05 (S03 fanstrip-live, ui, specimen)
+[01:02–01:20] WT-06 (S04 census-honest, ui, specimen)
+[01:20–01:32] WT-07 (S05 card-states, ui, specimen)
+    every node.failed carries error_class + attempts
+[01:32–01:48] WT-08 (S10 door-and-suite, terminal, offline capture)
+    replay-skip by fingerprint — resume is the recovery story
+[01:48–01:58] WT-09 (S10 door-and-suite, terminal, offline capture)
+    no stale lock to clear by hand
+[01:58–02:15] WT-10 (S10 door-and-suite, endcard, offline re-run)</pre>
+</details>
+
+<h2 id="stills">Scene stills <span class="chip">decoded keyframes from the shipped renders</span></h2>
+<section class="gallery">
+  <figure><img src="video-overview/keyframes/OV-01-kf120.png" alt="Overview shot 1: three-step first screen, terminal plate"><div class="meta"><code>OV-01 · S01 ttfw-three-step</code> — terminal · offline capture</div></figure>
+  <figure><img src="video-overview/keyframes/OV-02-kf390.png" alt="Overview shot 2: gate-held answer, single decision surface"><div class="meta"><code>OV-02 · S02 gate-held-answer</code> — ui · specimen (future native)</div></figure>
+  <figure><img src="video-overview/keyframes/OV-03-kf660.png" alt="Overview shot 3: live fan-out strip with neutral cancelled rows"><div class="meta"><code>OV-03 · S03 fanstrip-live</code> — ui · specimen (future native)</div></figure>
+  <figure><img src="video-overview/keyframes/OV-04-kf900.png" alt="Overview shot 4: census panel naming the counted total beside loaded window"><div class="meta"><code>OV-04 · S04 census-honest</code> — ui · specimen (future native)</div></figure>
+  <figure><img src="video-overview/keyframes/OV-05-kf1185.png" alt="Overview shot 5: endcard with repository path"><div class="meta"><code>OV-05 · S10 door-and-suite</code> — endcard · offline re-run, not publication</div></figure>
+  <figure><img src="video-walk/keyframes/WT-01-kf120.png" alt="Walkthrough shot 1: three-step first screen, terminal plate"><div class="meta"><code>WT-01 · S01 ttfw-three-step</code> — terminal · offline capture</div></figure>
+  <figure><img src="video-walk/keyframes/WT-03-kf870.png" alt="Walkthrough shot 3: gate answer receipt"><div class="meta"><code>WT-03 · S02 gate-held-answer</code> — ui · specimen (future native)</div></figure>
+  <figure><img src="video-walk/keyframes/WT-05-kf1650.png" alt="Walkthrough shot 5: live fan-out strip"><div class="meta"><code>WT-05 · S03 fanstrip-live</code> — ui · specimen (future native)</div></figure>
+  <figure><img src="video-walk/keyframes/WT-07-kf2580.png" alt="Walkthrough shot 7: failure card states with typed error class"><div class="meta"><code>WT-07 · S05 card-states</code> — ui · specimen (future native)</div></figure>
+  <figure><img src="video-walk/keyframes/WT-08-kf3000.png" alt="Walkthrough shot 8: replay-skip resume, terminal plate"><div class="meta"><code>WT-08 · S10 door-and-suite</code> — terminal · offline capture</div></figure>
+  <figure><img src="video-walk/keyframes/WT-10-kf3795.png" alt="Walkthrough shot 10: endcard with repository path"><div class="meta"><code>WT-10 · S10 door-and-suite</code> — endcard · offline re-run, not publication</div></figure>
+</section>
+
+<h2 id="compat">Compatibility box (verbatim endcard copy)</h2>
+<p class="compat">Stock Hermes, no patch: core v2026.9.21+ (package ≥0.21.4) is required for the
+measured quiet one-shot contract; older cores may skip plugin admission. The desktop card
+needs core ≥ v2026.7.30 — older shells get the fallback slot. The CI gate lanes run 8 shards
+on ubuntu-latest at this head; macOS proof rides owner hosts, not a separate CI lane (W10
+installs verify per-target). Windows is NOT_RUN pending real-hardware retest.</p>
+
+<h2 id="status">Publication status</h2>
+<p class="hold"><b>Hosted demo is on hold.</b> No static host is authorized by the frozen
+destination table yet; the publish lane adds the host + public path row before these cuts go
+online (see <code>proof/demo-destination.md</code>). The two video cuts, stills, catalog YAML
+and this page are public-ready and reviewable in-tree now.</p>
+
+<footer>
+  Source of record:
+  <a href="https://github.com/jacobhausler/hermes-workflows">github.com/jacobhausler/hermes-workflows</a>
+  · renders carry <code>RENDER-RECEIPT.md</code> + <code>SHA256SUMS</code> beside each cut ·
+  media inputs are sha256-pinned by <code>launch/remotion-source/fixtures-manifest.json</code>.
+</footer>
+
+</main>
+</body>
+</html>

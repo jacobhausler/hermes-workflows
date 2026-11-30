@@ -1,0 +1,48 @@
+# Walkthrough cut — fallback transcript (launch-video-walk)
+# Shot table byte-mirrored from launch/remotion-source/shared/captions.json
+# Silent cut: vo = voiceover text (audio not yet authored); caption = on-screen text.
+
+[00:00.00–00:08.00] WT-01 (S01 ttfw-three-step, terminal, chip: offline capture)
+  caption: 1. write the goal  2. workflows start  3. workflows status <run_id>
+  vo:      Three steps: write the goal, start it, watch it. The first screen is pinned by test to exactly these three.
+
+[00:08.00–00:20.00] WT-02 (S10 door-and-suite, terminal, chip: offline capture)
+  caption: door validate PASS on shipped bytes · gate holds at zero token cost
+  vo:      The door admits the graph and the runner executes it outside your session. Status is the whole watch loop — and a human gate holds at zero token cost.
+
+[00:20.00–00:38.00] WT-03 (S02 gate-held-answer, ui, chip: specimen (future native))
+  caption: ONE decision surface · durable Answer-saved receipt (answer, identity, _ui provenance)
+  vo:      When a gate holds, your agent answers once — from one decision surface, in the chat pane. The receipt is durable: it survives refetch, and it records who answered.
+
+[00:38.00–00:48.00] WT-04 (S02 gate-held-answer, ui, chip: specimen (future native))
+  caption: View exact gate re-selects — the UI answer path records only
+  vo:      The toast's View action re-selects the exact gate on the same run. Answering at the UI never resumes the run — that stays the owning agent's call.
+
+[00:48.00–01:02.00] WT-05 (S03 fanstrip-live, ui, chip: specimen (future native))
+  caption: quorum cancels stragglers — cancelled is neutral, never red
+  vo:      A live fan-out shows its child rows as they land. A straggler cancelled at quorum reads cancelled — neutral, never red.
+
+[01:02.00–01:20.00] WT-06 (S04 census-honest, ui, chip: specimen (future native))
+  caption: loaded 100 of 237 (observed at the executed fixture)
+  vo:      The census is honest at the fetch layer: exact windows of a hundred, the counted total never rewritten down to what loaded, and a refetch that fails keeps cached rows under a stale chip.
+
+[01:20.00–01:32.00] WT-07 (S05 card-states, ui, chip: specimen (future native))
+  caption: every node.failed carries error_class + attempts
+  vo:      The fleet view folds held first — and a partial commits with its answer AND its typed death. You read the class, not the prose.
+
+[01:32.00–01:48.00] WT-08 (S10 door-and-suite, terminal, chip: offline capture)
+  caption: replay-skip by fingerprint — resume is the recovery story
+  vo:      Crash, restart, or change your mind mid-flight: completed work replays from its stored fingerprint. Only what actually changed re-runs — and only what re-runs re-pays.
+
+[01:48.00–01:58.00] WT-09 (S10 door-and-suite, terminal, chip: offline capture)
+  caption: no stale lock to clear by hand · release_lock mutates nothing on a sibling root
+  vo:      The runner is admitted by a kernel flock — a dead holder's lock is released by the kernel itself, and release_lock on a sibling root mutates nothing.
+
+[01:58.00–02:15.00] WT-10 (S10 door-and-suite, endcard, chip: offline re-run, not publication)
+  caption: endcard + L12 compat box
+  vo:      Hermes Workflows 2.0 — stock Hermes, real ledgers. github.com/jacobhausler/hermes-workflows
+
+[endcard] L12 compat box (verbatim):
+Stock Hermes, no patch: core v2026.9.21+ (package ≥0.21.4) is required for the measured quiet one-shot contract; older cores may skip plugin admission. The desktop card needs core ≥ v2026.7.30 — older shells get the fallback slot. The CI gate lanes run 8 shards on ubuntu-latest at this head; macOS proof rides owner hosts, not a separate CI lane (W10 installs verify per-target). Windows is NOT_RUN pending real-hardware retest.
+
+Endcard: {'line1': 'Hermes Workflows 2.0', 'line2': 'github.com/jacobhausler/hermes-workflows'}

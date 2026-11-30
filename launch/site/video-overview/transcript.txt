@@ -1,0 +1,28 @@
+# Overview cut — fallback transcript (launch-video-overview)
+# Shot table byte-mirrored from launch/remotion-source/shared/captions.json
+# Silent cut: vo = voiceover text (audio not yet authored); caption = on-screen text.
+
+[00:00.00–00:08.00] OV-01 (S01 ttfw-three-step, terminal, chip: offline capture)
+  caption: 1. write the goal  2. workflows start  3. workflows status <run_id>
+  vo:      Your agent authors one JSON graph. The door admits it, the runner dispatches it, and status is the whole watch loop.
+
+[00:08.00–00:18.00] OV-02 (S02 gate-held-answer, ui, chip: specimen (future native))
+  caption: ONE decision surface — the nudge is deleted, not deprecated
+  vo:      When a gate holds, your agent answers once, in the chat pane. A durable receipt records the answer and the identity that answered.
+
+[00:18.00–00:26.00] OV-03 (S03 fanstrip-live, ui, chip: specimen (future native))
+  caption: quorum cancels stragglers — cancelled is neutral, never red
+  vo:      A live fan-out shows its child rows as they land. A straggler cancelled at quorum reads cancelled — neutral, never red.
+
+[00:26.00–00:34.00] OV-04 (S04 census-honest, ui, chip: specimen (future native))
+  caption: loaded 100 of 237 (observed at the executed fixture)
+  vo:      The census names its counted total beside what actually loaded — never a truncated page sold as the population.
+
+[00:34.00–00:45.00] OV-05 (S10 door-and-suite, endcard, chip: offline re-run, not publication)
+  caption: endcard + L12 compat box
+  vo:      Hermes Workflows 2.0 — stock Hermes, real ledgers. github.com/jacobhausler/hermes-workflows
+
+[endcard] L12 compat box (verbatim):
+Stock Hermes, no patch: core v2026.9.21+ (package ≥0.21.4) is required for the measured quiet one-shot contract; older cores may skip plugin admission. The desktop card needs core ≥ v2026.7.30 — older shells get the fallback slot. The CI gate lanes run 8 shards on ubuntu-latest at this head; macOS proof rides owner hosts, not a separate CI lane (W10 installs verify per-target). Windows is NOT_RUN pending real-hardware retest.
+
+Endcard: Hermes Workflows 2.0 | github.com/jacobhausler/hermes-workflows

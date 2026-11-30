@@ -276,3 +276,18 @@ tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 tests/proof-harness/fixtures/cli-identity/help.txt:49
 tests/proof-harness/fixtures/cli-identity/help.txt:130
 tests/proof-harness/fixtures/cli-identity/help.txt:214
+
+# s20-launch-site (bd_2026-11-13-s20-launch-site): the vendored launch renders
+# ship with their provenance paperwork. The transcripts and RENDER-RECEIPTs
+# quote the sealed endcard CTA — the canonical repository path frozen by
+# proof/demo-destination.md — and that copy is byte-locked by each cut's
+# SHA256SUMS (any edit to pass an auditor would void the hash pin). GUARD =
+# frozen public CTA identity inside hash-pinned media paperwork, per
+# docs/PUBLISH-SCRUB.md.
+launch/site/video-overview/transcript.txt
+launch/site/video-overview/RENDER-RECEIPT.md
+launch/site/video-walk/transcript.txt
+launch/site/video-walk/RENDER-RECEIPT.md
+# The page's footer pointer is the same frozen CTA; the destination table
+# restricts every endcard pointer to it. GUARD = load-bearing public identity.
+launch/site/index.html
