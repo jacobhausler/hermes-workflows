@@ -24,7 +24,8 @@ VERBS
        never silently consumed. Every other byte of the changelog is untouched.
 
 NAMING  `<PR-number>.md` once the number exists, otherwise `<lane-token>.md`
-        (stem = digits, or a letter followed by [A-Za-z0-9._-]). Ordering: numeric
+        (stem = 2-6 digits, or a letter followed by 1-40 [A-Za-z0-9._-] chars).
+        Ordering: numeric
         keys first, ascending, then the rest by key — so the assembled order is a
         function of the directory alone, never of filesystem walk order.
 
