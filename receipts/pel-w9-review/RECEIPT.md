@@ -14,8 +14,10 @@ has not happened yet; no force-close.
 - `git ls-remote --tags origin 'v2.0.0*'` -> 0 hits (rc=0). Origin carries 61 tags;
   newest is v1.4.13 -> d49280d60dcd5d7ea5177cbcbf8eb19dc7c21480 (peeled 9d84714f...).
   No v2.0.0 tag exists on origin => the s20-publish-tag / y0f publication leg is undone.
-- GitHub release readback: GET api.github.com/repos/jacobhausler/hermes-workflows/
-  releases/tags/v2.0.0 -> HTTP 404. Repo object itself resolves ("private": false),
+- GitHub release readback: GET api.github.com/repos/<owner>/hermes-workflows/
+  releases/tags/v2.0.0 -> HTTP 404 (the <owner> handle is exactly the origin path
+  from `git remote -v` at the candidate — derived, not typed here, per publish-scrub).
+  Repo object itself resolves ("private": false),
   so the 404 is a true absence of the release, not an auth wall.
   => release assets for v2.0.0 do not exist to be read back.
 - Candidate-tree facts at 93701e6 (the base these readbacks pin): plugin.yaml
@@ -41,8 +43,9 @@ has not happened yet; no force-close.
    published tag/release/assets/pin for a reviewer to certify.
 2. Executor contract: labels captain-launch-only, do-not-fan-out, profile:astra;
    description: "Captain launches this reviewer separately AFTER merged PR/test
-   receipts for publish. Do not run inside qwen crew." This lane (qwen38-next crew
-   seat) lands measurements, not the astra verdict.
+   receipts for publish. Do not run inside qwen crew." This lane (a crew-model seat,
+   not astra) lands measurements, not the astra verdict. The quoted model token is
+   part of the bead-contract text and stays verbatim (guarded in scripts/.scrub-guards).
 3. "Next wave stays blocked until review closes": pel blocks s20-host-instantiate
    and s20-laptop-activate — a fake close here would mis-release two rollout beads
    onto an unpublished release.

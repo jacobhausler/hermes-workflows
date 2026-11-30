@@ -276,3 +276,11 @@ tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 tests/proof-harness/fixtures/cli-identity/help.txt:49
 tests/proof-harness/fixtures/cli-identity/help.txt:130
 tests/proof-harness/fixtures/cli-identity/help.txt:214
+
+# ---- bd_2026-11-13-pel (closecrew5-wide crew.11): verbatim bead-contract quote ----
+# The W9 executor description is quoted byte-for-byte as the reason this lane may not
+# render the verdict; the worker-model token inside the QUOTATION is the contract text
+# itself (GUARD class of receipts/gated-publish/peer-clean-run.json — a verbatim peer/
+# contract string, guarded not hidden). Anchored by the quoted phrase, not by file:LINE
+# (est-867 rule): a stray token outside this quote in the receipt still fires.
+regex:Do not run inside qwen crew
