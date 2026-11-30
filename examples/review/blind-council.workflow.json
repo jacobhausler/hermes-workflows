@@ -4,7 +4,7 @@
   "description": "Independent review seats with no shared context, merged by a synthesis seat that must state dissent. run_context seeds (ALL required): 'artifact' = a path or URL pointing at the thing under review; 'question' = the single decision the council must answer; 'focus' = the angle to weigh (pass 'none' to disable). Seat capability slots: seat-a and seat-b pin model names 'council_a' and 'council_b' - CAPABILITY CLASSES, not vendor ids. Bind them in your own config (plugins.entries.hermes-workflows.settings.models: {council_a: <your frontier model>, council_b: <your fast model>}); an unbound class fails the launch closed with the valid list, never a silent downgrade. The third seat is deliberately unpinned (seat default route) so a council is always completable at zero frontier spend. Consensus != verification: synthesis carries a verify-list even when unanimous. Blindness contract lives on the three reviewer seats (per-seat context); defaults.context carries only the shared grounding rules so the synthesis seat is not told to ignore the payloads it must merge.",
   "provenance": {
     "owner": "peer-estate",
-    "source": "hermes-workflows/examples/blind-council.workflow.json"
+    "source": "hermes-workflows/examples/review/blind-council.workflow.json"
   },
   "defaults": {
     "timeout": 1200,

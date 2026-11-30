@@ -4,7 +4,7 @@
   "description": "Deterministic-tally census: a fan-out auditing N generic machine items where the ONLY law is that every dispatched item is answered or NAMED missing, computed from the machine record and never from prose. The census-roster echo node carries the MASTER ITEM LIST (five portable audit items, each answerable with one stock shell command - nothing estate-specific). The audit fan-out dispatches every item (NO quorum: a census is a barrier) and each child replies against the per-item contract {item, observed, ok}. The tally synth node READS audit.all_results (every dispatched item WITH its status) and reconciles it against roster.master: it counts committed vs dispatched, names every dispatched-but-unanswered or missing item VERBATIM from the record, prints the tally table (item -> ok/missing/failed) and a verdict line. battery-gauge is a DESIGNED dead gauge: on a machine with no battery no stock command answers it, so the honest child reports observed 'NO_GAUGE_FOUND' and marks ok:false - the tally MUST surface that row loudly, and an ok:true on battery-gauge is itself a red row ('dead gauge reported alive'), never a green pass. The report node opts into the tally's harvest (after_partial) so even a damaged tally cannot silently darken the census. This drills a distinct muscle beside quorum-probe's speed/coverage contrast: nobody races, nobody reconciles two shapes - one roster, one barrier, one tally computed from the record.",
   "provenance": {
     "owner": "hermes-workflows",
-    "source": "hermes-workflows/examples/census-fanout.workflow.json"
+    "source": "hermes-workflows/examples/build/census-fanout.workflow.json"
   },
   "nodes": [
     {
