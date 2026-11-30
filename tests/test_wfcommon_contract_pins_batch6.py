@@ -1,6 +1,8 @@
-"""est-7nn1j sweep-c: batch-6 direct contract pins for the five zero-direct-reference `wfcommon` callables at shipped tip d133e20 — run_abort_flag, wall_invariant_warnings, validate_graph_warnings, publisher_gate_check, apply_node_patch; every expectation MEASURED against that tip; pointer here because AGENTS.md is capped (31,951/32,000 bytes at tip — test_docs_hint_cap_73c.py makes any AGENTS.md addition born-red); house shape per merged #620/#624/#635/#639/#640. Stdlib, serial, auto-discovered by scripts/suite.py; zero production lines touched."""
-import json, sys, tempfile; from pathlib import Path
+"""est-7nn1j sweep-c: batch-6 direct contract pins for the five zero-direct-reference `wfcommon` callables at shipped tip d133e20 — run_abort_flag, wall_invariant_warnings, validate_graph_warnings, publisher_gate_check, apply_node_patch (door-resident since SLIM-30 WP-31, pinned via the loaded door); every expectation MEASURED against that tip; pointer here because AGENTS.md is capped (31,951/32,000 bytes at tip — test_docs_hint_cap_73c.py makes any AGENTS.md addition born-red); house shape per merged #620/#624/#635/#639/#640. Stdlib, serial, auto-discovered by scripts/suite.py; zero production lines touched."""
+import importlib.util, json, sys, tempfile; from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / "..")); import wfcommon as W; fails = 0
+_d_spec = importlib.util.spec_from_file_location("b6_door", str(Path(__file__).resolve().parent / ".." / "__init__.py")); _door = importlib.util.module_from_spec(_d_spec); _d_spec.loader.exec_module(_door)
+ANP = _door.apply_node_patch  # SLIM-30 WP-31: the amend patcher lives in the door, its only caller
 def check(label, cond):
     global fails; print(("PASS " if cond else "FAIL ") + label); fails += 0 if cond else 1
 def raises(fn):
@@ -22,7 +24,7 @@ def ownp(fn):
     sv = W.record_efp_valid; W.record_efp_valid = lambda *a: True
     try: return fn()
     finally: W.record_efp_valid = sv
-OG = {"name": "old", "nodes": [{"id": "a", "timeout": 10}, {"id": "b", "after": ["a"], "drop": 1, "payload": {"k": [1]}}]}; OB = json.dumps(OG); PV = {"k": [2]}; NP = W.apply_node_patch(OG, {"nodes": {"b": {"timeout": 30, "drop": None, "payload": PV}}})
+OG = {"name": "old", "nodes": [{"id": "a", "timeout": 10}, {"id": "b", "after": ["a"], "drop": 1, "payload": {"k": [1]}}]}; OB = json.dumps(OG); PV = {"k": [2]}; NP = ANP(OG, {"nodes": {"b": {"timeout": 30, "drop": None, "payload": PV}}})
 check("run_abort_flag: missing file, garbage bytes, a JSON array and a dict whose 'node' is falsy or absent are all no flag (None); the complete {node,source,reason,at} comes back VERBATIM",
       ab(None) is None and ab(b"{oops") is None and ab([1, 2]) is None and ab({"source": "s"}) is None and ab({"node": "", "reason": "r"}) is None and ab(FLAG) == FLAG and json.loads(P1.read_text()) == FLAG)
 check("wall_invariant_warnings: non-dict graph and nodes-not-list -> []; one hold_timeout advisory per after-consumer whose wall sits under the gate's 600s hold, rows sorted by consumer id, each naming gate, consumer and BOTH numbers — but only while some node's wall reaches the hold (under it the admission error owns the surface: no rows); after-consumers that never get a wall (echo, gate) never produce a row",
@@ -39,8 +41,8 @@ check("publisher_gate_check: a `gate` or publishes-not-True is untouched (True, 
       and (REC("done", "F"), PG(PB["pub"]))[1] == (False, ["p1"]) and (REC("done", "E"), ownp(lambda: PG(PB["pub"])))[1] == (True, []) and W.record_efp_valid.__name__ != "<lambda>")
 check("apply_node_patch: a NEW graph, original node order, unpatched nodes intact, SHALLOW field merge, patch values deep-copied (no aliasing into the result), null DELETES the field, input json byte-identical after; {'name': str} alone renames and the name must be a non-empty str; patching 'id', an unknown node id (named in the refusal), any structural key besides nodes/name, an empty patch, a non-dict graph and nodes-not-list each raise ValueError",
       json.dumps(OG) == OB and [n["id"] for n in NP["nodes"]] == ["a", "b"] and NP["nodes"][0] == OG["nodes"][0] and NP["nodes"][1] is not OG["nodes"][1] and NP["nodes"][1]["after"] == ["a"] and NP["nodes"][1]["timeout"] == 30 and "drop" not in NP["nodes"][1] and NP["nodes"][1]["payload"] == PV and NP["nodes"][1]["payload"] is not PV
-      and W.apply_node_patch(OG, {"name": "new"})["name"] == "new"
-      and all(raises(f) for f in (lambda: W.apply_node_patch(OG, {"nodes": {"b": {"id": "z"}}}), lambda: W.apply_node_patch(OG, {"nodes": {"zz": {"timeout": 1}}}), lambda: W.apply_node_patch(OG, {"nodes": {"b": {"timeout": 1}}, "extra": 1}), lambda: W.apply_node_patch(OG, {}), lambda: W.apply_node_patch(OG, {"name": ""}), lambda: W.apply_node_patch(OG, {"name": 5}), lambda: W.apply_node_patch([], {"name": "x"}), lambda: W.apply_node_patch({"nodes": "x"}, {"name": "x"})))
-      and "zz" in raises(lambda: W.apply_node_patch(OG, {"nodes": {"zz": {"timeout": 1}}})))
+      and ANP(OG, {"name": "new"})["name"] == "new"
+      and all(raises(f) for f in (lambda: ANP(OG, {"nodes": {"b": {"id": "z"}}}), lambda: ANP(OG, {"nodes": {"zz": {"timeout": 1}}}), lambda: ANP(OG, {"nodes": {"b": {"timeout": 1}}, "extra": 1}), lambda: ANP(OG, {}), lambda: ANP(OG, {"name": ""}), lambda: ANP(OG, {"name": 5}), lambda: ANP([], {"name": "x"}), lambda: ANP({"nodes": "x"}, {"name": "x"})))
+      and "zz" in raises(lambda: ANP(OG, {"nodes": {"zz": {"timeout": 1}}})))
 print(f"{'FAILED' if fails else 'OK'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)

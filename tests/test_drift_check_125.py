@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """#125 slice 3: real offline repositories, digest/exits, and git argv boundary."""
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -10,8 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-import wfcommon as wc
+_dc_spec = importlib.util.spec_from_file_location('drift_125_dc', ROOT / 'scripts' / 'drift_check.py')
+dc = importlib.util.module_from_spec(_dc_spec)
+_dc_spec.loader.exec_module(dc)
 
 
 class DriftCheck(unittest.TestCase):
@@ -40,7 +42,7 @@ class DriftCheck(unittest.TestCase):
         self.git('commit', '-qm', message)
 
     def assert_report(self, verdict, rc, local=0, missing=0, script=None):
-        report = wc.drift_report(self.repo)
+        report = dc.drift_report(self.repo)
         self.assertEqual(report['verdict'], verdict, report)
         if rc != 2:
             self.assertEqual(report['local_only_commits'], local)
@@ -55,8 +57,8 @@ class DriftCheck(unittest.TestCase):
 
     def test_clean_and_allowlist(self):
         real = subprocess.run
-        with patch.object(wc.subprocess, 'run', wraps=real) as spy:
-            self.assertEqual(wc.drift_report(self.repo)['verdict'], 'clean')
+        with patch.object(dc.subprocess, 'run', wraps=real) as spy:
+            self.assertEqual(dc.drift_report(self.repo)['verdict'], 'clean')
         self.assertEqual([c.args[0][1] for c in spy.call_args_list],
                          ['describe', 'rev-list', 'log'])
         for call in spy.call_args_list:
@@ -112,8 +114,8 @@ class DriftCheck(unittest.TestCase):
 
     def test_git_failure_timeout_and_foreign_env(self):
         for error in (FileNotFoundError('git'), subprocess.TimeoutExpired(['git'], 15)):
-            with patch.object(wc.subprocess, 'run', side_effect=error):
-                self.assertEqual(wc.drift_report(self.repo)['verdict'], 'error')
+            with patch.object(dc.subprocess, 'run', side_effect=error):
+                self.assertEqual(dc.drift_report(self.repo)['verdict'], 'error')
         with patch.dict(os.environ, GIT_DIR='/does/not/exist', GIT_WORK_TREE='/wrong'):
             self.assert_report('clean', 0)
 
@@ -127,7 +129,6 @@ class DriftCheck(unittest.TestCase):
     def test_default_repo_is_script_parent(self):
         (self.repo / 'scripts').mkdir()
         shutil.copyfile(ROOT / 'scripts/drift_check.py', self.repo / 'scripts/drift_check.py')
-        shutil.copyfile(ROOT / 'wfcommon.py', self.repo / 'wfcommon.py')
         proc = subprocess.run([sys.executable, str(self.repo / 'scripts/drift_check.py')],
                               cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)

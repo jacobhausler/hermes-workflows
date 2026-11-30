@@ -23,6 +23,7 @@ spec.loader.exec_module(door)
 import wf_test_isolation
 wf_test_isolation.install(door)
 C = door._common
+import wf
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "convoy-wave1.json").read_text())
 
 
@@ -167,7 +168,7 @@ class GoldenFixtureWave1(unittest.TestCase):
         self.assertEqual(C.validate_graph_errors([dict(n, goal="g") for n in self.nodes]), [])
 
     def test_residue_splits_6_data_dead_24_order_dead(self):
-        unconverged, _ = C.blocked_legibility(self.nodes, self.states, self.blocked)
+        unconverged, _ = wf.blocked_legibility(self.nodes, self.states, self.blocked)
         res = C.residue(self.nodes, self.states, self.blocked, unconverged, self.outputs)
         self.assertEqual(res["data_dead"], [f"sys-i2ng1n__{s}" for s in
                                             ("test", "fix", "policy", "merge", "converge", "verify-close")])
@@ -177,7 +178,7 @@ class GoldenFixtureWave1(unittest.TestCase):
         self.assertTrue(all(x.endswith(("__converge", "__verify-close")) for x in res["order_dead"]))
 
     def test_verdicts_not_status_give_the_merge_state_classes(self):
-        unconverged, _ = C.blocked_legibility(self.nodes, self.states, self.blocked)
+        unconverged, _ = wf.blocked_legibility(self.nodes, self.states, self.blocked)
         res = C.residue(self.nodes, self.states, self.blocked, unconverged, self.outputs)
         lanes = sorted({x.split("__")[0] for x in res["order_dead"]})
         classes = {}
