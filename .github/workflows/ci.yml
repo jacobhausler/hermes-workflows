@@ -20,7 +20,9 @@
 #
 # HERMES_PIN = the CI core pin, tag v0.23.3 (current stable; still carries the
 # private-import lint first shipped in v0.22.0, so tests/test_private_core_imports.py
-# RUNS — 12/12 allow-list rows exact — instead of skipping. Re-pin probe
+# RUNS — ALLOW_LIST exact at every row (the probe goes RED on a new or retired
+# row; count is len(ALLOW_LIST) in that file, 13 at this tree) — instead of
+# skipping. Re-pin probe
 # 2026-11-20 (v0.23.1 -> v0.23.3): every consumed symbol exists at the tag and
 # the contract suites pass at it (test_upstream_hook_contract PASS,
 # test_validate_0923 57/57, plus the soft-guard variant); plugins.py refactored
