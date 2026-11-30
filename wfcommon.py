@@ -1177,13 +1177,12 @@ def external_effect_receipts(node, rec):
     return rows
 _HEX64_OK = re.compile(r"^[0-9a-f]{64}$")
 # #485: a bare item token ({FIELD}, {item}, {index}) inside a bead_close id/actor
-# template. Legal ONLY on a fan-out node, where the runner renders it per item
-# with fmt_goal; on a solo/echo commit nothing resolves it, so the door refuses
-# at admission instead of probing literal brace text at the commit edge.
-# THE one definition (est-libks): wf.py re-bound the same pattern beside its
-# commit-edge gate; the two literals drifting apart would let the door admit a
-# template the gate then reads differently. wf.py now binds THIS object off the
-# private instance, so door and commit edge agree by construction.
+# template. The per-item rendering died with the #485 branch (SLIM-30 WP-17:
+# 0 estate graphs carry bead_close) — the runner never resolves these; the door
+# still refuses brace text on a non-fan-out node, where a literal probe of
+# `{FIELD}` could never name a bead. THE one definition: the door is now the
+# pattern's only consumer (the wf.py bind est-libks pinned beside the
+# commit-edge gate died with the gate).
 _RE_BC_ITEM_TOKEN = re.compile(r"\{[A-Za-z0-9_]+\}")
 JOIN_KEYS = {"id", "type", "after", "keys", "wait"}
 # ONE table for node kinds: closed key-set + the schedule hook. `spawns` is True

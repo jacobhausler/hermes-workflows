@@ -1,3 +1,382 @@
+#!/usr/bin/env python3
+"""hermes-workflows engine — replay-skip runner. One process per run, owned by the spawner.
+
+Run dir: $HERMES_HOME/workflows/<run_id>/
+  graph.json     frozen plan          run.json      meta (hermes_bin, name, concurrency...)
+  events.jsonl   append-only log      nodes/<id>.json  finished node results (efp-guarded)
+  gates/<id>.json  human gate answers inbox.jsonl     steering / kill lines dropped by the owner
+  stop.request / restart.request  marker files dropped by the owner      wf.pid  live runner pid
+  reconcile.stamp.json  last reconcile-pass view {ident, rev, vector (total per-node
+                disposition, UNKNOWN explicit), touched_ts, notified_ts} — the full
+                shape note and the stamp law live at RECONCILE_STAMP_FILE below
+  side_effects.jsonl  committed side-effect journal — `wf.py recover <run>`
+                      reads it back as {applied[], torn[], unprovable[], safe_redrive[]} (E16)
+  quarantine/<node>[.<i>].jsonl  durable #61 tree-quarantine rows; finalized
+                      fan item records carry disposition + quarantine target (E17)
+  logs/boundary.log + nodes/<id>/amendment-applied.json  amendment application
+                      evidence, one boundary row per amends revision (E18)
+
+Lifecycle lines on stdout (for the spawning agent's notify patterns):
+  WORKFLOW_HELD <run_id> <gate_id> | WORKFLOW_DONE <run_id> | WORKFLOW_FAILED <run_id> | WORKFLOW_STOPPED <run_id>
+
+Staleness law (wfcommon.efp): each stored result is verified under its stamped rule
+against the current graph (own def + all ancestors' defs). An amend upstream makes
+downstream result stale — downstream nodes re-run or re-hold; unchanged chains replay.
+"""
+import json, os, random, re, shutil, signal, socket, subprocess, sys, threading, time
+import errno
+import fcntl
+import hashlib
+import math
+from contextlib import nullcontext as _nullcontext
+import importlib.util
+import urllib.error
+import urllib.request
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+# Import hygiene (outbound review NousResearch/hermes-agent#133387 ask #1):
+# wfcommon is spec-loaded PRIVATELY under a prefixed module name, bound by path
+# from __file__ — no sys.path mutation, no generic 'wf'/'wfcommon' ever joins a
+# host sys.modules, and the module still runs as `python wf.py run <id>`.
+_COMMON_PATH = Path(__file__).resolve().parent / "wfcommon.py"
+if not _COMMON_PATH.is_file():
+    # A COPY of this runner executed from a directory without the sibling (the
+    # door's baked/patched runner copies, and tests that stage wf.py into a fake
+    # home): the old `sys.path.insert(0, parent); import wfcommon` fell through
+    # to the launch sys.path (PYTHONPATH carries the plugin dir), so the copy
+    # still resolved the plugin's wfcommon. Keep that resolution WITHOUT the
+    # path mutation or the bare-name bind: a spec LOOKUP only — it never
+    # inserts into sys.modules, so the purity contract still holds.
+    try:
+        _sib_spec = importlib.util.find_spec("wfcommon")
+    except (ImportError, ValueError):
+        _sib_spec = None
+    if _sib_spec is not None and _sib_spec.origin and Path(_sib_spec.origin).is_file():
+        _COMMON_PATH = Path(_sib_spec.origin)
+_common_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfcommon_runner", _COMMON_PATH)
+assert _common_spec is not None and _common_spec.loader is not None
+wfcommon = importlib.util.module_from_spec(_common_spec)
+_common_spec.loader.exec_module(wfcommon)
+# est-imp1z (WF-GRAFT-2): the pure output classifier (exit-0-is-not-success) rides
+# the same purity law as wfcommon — spec-loaded PRIVATELY under a prefixed module
+# name, bound by path from __file__; no generic 'outcome' name ever joins a host
+# sys.modules (the import-purity probe pins it).
+_OUTCOME_PATH = Path(__file__).resolve().parent / "outcome.py"
+if not _OUTCOME_PATH.is_file():
+    # A copy of this runner executed beside no sibling (door copies, fake-home
+    # stagings): resolve a sys.path-provided outcome.py the same way the wfcommon
+    # fallback above does — but ONLY one shipped beside a wfcommon.py (a bare
+    # 'outcome' is a common host-module name; the co-located wfcommon.py is the
+    # plugin-dir proof the fallback demands).
+    for _ent in list(sys.path):
+        try:
+            _cand = Path(_ent) / "outcome.py"
+            if _cand.is_file() and (Path(_ent) / "wfcommon.py").is_file():
+                _OUTCOME_PATH = _cand
+                break
+        except Exception:
+            continue
+assert _OUTCOME_PATH.is_file(), f"missing plugin sibling outcome.py (looked at {_OUTCOME_PATH})"
+_outcome_spec = importlib.util.spec_from_file_location("_hermes_workflows_outcome_runner", _OUTCOME_PATH)
+assert _outcome_spec is not None and _outcome_spec.loader is not None
+_outcome = importlib.util.module_from_spec(_outcome_spec)
+_outcome_spec.loader.exec_module(_outcome)
+# SLIM-30 WP-06: the park watchdog kernel is a stdlib-only sibling shipped in
+# every pack (scripts/pack.py) — the old lazy guarded import only degraded a
+# half-install the estate never produces. Same purity law as wfcommon/outcome;
+# the dir resolved above is the plugin-dir proof, so a runner copy executed
+# beside no sibling (door copies, fake-home stagings) binds park_watch from it.
+_pw_spec = importlib.util.spec_from_file_location(
+    "_hermes_workflows_park_watch", _OUTCOME_PATH.parent / "park_watch.py")
+assert _pw_spec is not None and _pw_spec.loader is not None
+park_watch = importlib.util.module_from_spec(_pw_spec)
+_pw_spec.loader.exec_module(park_watch)
+# Bind every name OFF the private instance above. A `from wfcommon import ...`
+# statement is an import of the GENERIC top-level name — it re-executes the
+# sibling into sys.modules as bare 'wfcommon' (the exact leak this module's
+# purity law forbids; the probe in tests/test_import_purity_133387.py pins it).
+efp = wfcommon.efp
+graph_fingerprint = wfcommon.graph_fingerprint
+jload = wfcommon.jload
+validate_graph = wfcommon.validate_graph
+node_rec = wfcommon.node_rec
+disposition_of = wfcommon.disposition_of
+gate_answer_valid = wfcommon.gate_answer_valid
+when_true = wfcommon.when_true
+child_metrics = wfcommon.child_metrics
+budget_tokens = wfcommon.budget_tokens
+prune_states = wfcommon.prune_states
+# (est-7m6wv horde) `dep_satisfied` re-bind deleted: the runner enforces the
+# after-edge law through release_law, never this direct handle (zero call sites).
+active_child = wfcommon.active_child
+# bd_2026-11-13-cj2 (input capture): the shared capture-shape law binds from
+# wfcommon (ONE validator for writer and read model); the writer lives beside
+# skey_for below.
+fanout_inputs_path = wfcommon.fanout_inputs_path
+fanout_inputs_read = wfcommon.fanout_inputs_read
+fanout_input_value = wfcommon.fanout_input_value
+admission_ledger_errors = wfcommon.admission_ledger_errors   # #85: artifact-admission guard at runner re-validation
+FP_RULE_VERSION = wfcommon.FP_RULE_VERSION
+record_efp_valid = wfcommon.record_efp_valid
+seat_forbidden_models = wfcommon.seat_forbidden_models
+seat_max_seats = wfcommon.seat_max_seats
+SeatCapError = wfcommon.SeatCapError
+runs_root = wfcommon.runs_root
+hermes_root = wfcommon.hermes_root
+profile_home = wfcommon.profile_home
+find_run = wfcommon.find_run
+blocked_legibility = wfcommon.blocked_legibility
+residue = wfcommon.residue
+release_law = wfcommon.release_law
+released_partials = wfcommon.released_partials
+publisher_gate_check = wfcommon.publisher_gate_check
+suite_proof_token_path = wfcommon.suite_proof_token_path
+confidence_substrate = wfcommon.confidence_substrate
+strip_engine_disclosure = wfcommon.strip_engine_disclosure
+substrate_disclosure_text = wfcommon.substrate_disclosure_text
+SUBSTRATE_DISCLOSURE_KEY = wfcommon.SUBSTRATE_DISCLOSURE_KEY
+_wfcommon_hermes_home = wfcommon.hermes_home
+kind = wfcommon.kind
+# #24 knob family defaults (PR#580 take-over): bound in main's import-hygiene
+# style — the runner reads them through the private wfcommon module only.
+DEFAULT_CONCURRENCY = wfcommon.DEFAULT_CONCURRENCY
+DEFAULT_ITEM_CONCURRENCY = wfcommon.DEFAULT_ITEM_CONCURRENCY
+DEFAULT_RESUME_FLOOR_S = wfcommon.DEFAULT_RESUME_FLOOR_S
+# est-2ek.1.641 (ask #1, option A): the receipts trio lives in wfcommon (the
+# door bakes through its private copy, never through this runner module); the
+# forgiving validator moved there too (ask #2). Re-bound here so every
+# runner-side call, helper, and test that reaches wf.bake_route_receipts /
+# wf.validate keeps resolving byte-identically.
+ROUTE_RECEPTS_NAME = wfcommon.ROUTE_RECEPTS_NAME
+bake_route_receipts = wfcommon.bake_route_receipts
+_route_receipts_path = wfcommon._route_receipts_path
+_route_receipt_load = wfcommon._route_receipt_load
+validate = wfcommon.validate
+def _route_home(result):
+    """The target owns the child's session DB; absent routing preserves legacy home."""
+    return result.get("profile_home") or hermes_home()
+
+# ---------- est-2ek.1.641: post-admission route substitution is refused BEFORE submit ----------
+# The #25 gate refuses at the admission PING and the commit hold fires AFTER the
+# billing (evidence runs 20261004-070649-zap-night-est-2ek1562 / 071125 / 072517:
+# a proved-alive pinned route whose later spawn billed claude-opus anyway). The
+# additive fail-closed half: the first spawn under a door-baked alive-proof
+# (`route_verified`) records a proved-alive RECEIPT for the lane (run dir
+# route_receipts.json — durable, survives runner respawn); any LATER spawn for
+# that lane whose effective (provider, model) differs from the receipt raises
+# typed route_substitution_denied BEFORE the Popen. require_route enforcement is
+# untouched — this never relaxes, only tightens, and it never fires on a lane
+# with no receipt (absence = no evidence = the legacy path, byte-identical).
+# The #116 confidence_substrate is unaffected at spawn time: its substitution is
+# engine-decided AT SUBMIT (the receipt is written for whatever route the door
+# certified and baked), so a served rung re-pings as its own route.
+
+# (route-receipt path/load/bake live in wfcommon — moved out of this module per
+# the outbound review ask #1; re-bound at the import block above so runner-side
+# uses and `wf.bake_route_receipts` keep resolving byte-identically.)
+
+def _route_receipt_bake(meta, node):
+    """Post-spawn receipt write (the door's proof, executed by the runner): a
+    spawn that carried the door's alive-proof records (node id -> verified
+    'provider/model') so every LATER spawn of this lane is held to it —
+    including spawns by a replacement runner (the file is the lane's, not the
+    process's)."""
+    verified = (node or {}).get("route_verified")
+    if not verified:
+        return
+    route = f"{node.get('provider') or ''}/{node.get('model') or ''}".strip("/")
+    if not route or route == "/":
+        return
+    run = meta.get("_run")
+    if run is None:
+        return
+    p = _route_receipts_path(run)
+    try:
+        rec = _route_receipt_load(run)
+        if rec.get(node["id"]) == str(verified):
+            return
+        rec[node["id"]] = str(verified)
+        tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2))
+        os.replace(tmp, p)
+    except OSError:
+        pass                                   # receipt best-effort WRITE; the HOLD is strict
+
+def _budget_refusal(meta, node, byid, index, spawn_no):
+    """est-3acn: BEFORE submit — the RunBudget pre-dispatch check at the same
+    seam as _route_substitution_refusal (est-2ek.1.641's shape: a refusal that
+    never touches the seat, never bills, logs its typed event, and reads as ONE
+    committed failure). Caps are tokens-only (USD is excluded per the repo
+    cost-trust law, issue #124 scope decision 2026-10-14 — there is no usd key
+    to check and validate_graph_errors refuses anyone who writes one).
+
+    Scopes, narrowest first (the event names the one that broke):
+      node — the node's own `budget:{tokens:N}` def;
+      run  — the door-baked run.json meta.budget.tokens (submit-time truth;
+             like concurrency it does not ride amends).
+    spent   = budget_tokens summed over every metered session row of this run
+              under the scope — node scope keys on the lane prefix
+              `wf:{run}:{node}` for BOTH title forms (covers fan-out items,
+              #attempt suffixes and the bd_2026-11-13-0ukh node-segment alias);
+              run scope walks EVERY agent lane of the graph through its own
+              profile home (cross-profile runs bill their own state.db).
+    needed  = est_next: the measured per-attempt mean of this node's lanes;
+              node has no history => the run-wide mean; no history at all => 0
+              (a cap NEVER blocks the first attempt — refusal is always grounded
+              in measured spend, never a post-hoc tax on work already done).
+    The law is `spent + needed >= cap` refuses: the dispatch must be expected
+    to FIT under the cap, not merely start while the cap reads non-zero.
+    An absent/unreadable state.db reads spend 0 — honest absence can never
+    fire the gate. Returns None to proceed."""
+    caps = []
+    nb = (node or {}).get("budget")
+    if isinstance(nb, dict) and type(nb.get("tokens")) is int and nb["tokens"] > 0:
+        caps.append(("node", nb["tokens"]))
+    rb = meta.get("budget")
+    if isinstance(rb, dict) and type(rb.get("tokens")) is int and rb["tokens"] > 0:
+        caps.append(("run", rb["tokens"]))
+    if not caps:
+        return None                                   # no caps: byte-identical path
+    run = meta["_run"]
+    # ONE child_metrics read per distinct profile home PER CHECK — never cached
+    # across dispatches: the whole point of a pre-dispatch meter is that it
+    # sees spend grow between two spawns in the same wave (a cached snapshot
+    # would mint headroom out of staleness).
+    rows_by_home = {}
+    for n in byid.values():
+        if kind(n).spawns is not True:
+            continue
+        home = _node_route_home(n)
+        if home not in rows_by_home:
+            try:
+                rows_by_home[home] = child_metrics(run.name, home)
+            except Exception:
+                rows_by_home[home] = {}
+    # one pass: node lanes, and every lane of the run (deduped per home — a
+    # row in another profile home is a DIFFERENT billing session, never a
+    # shadow; within one home each skey counts exactly once).
+    # bd_2026-11-13-0ukh: node-scope attribution rides the shared reader —
+    # this node's lanes can carry BOTH title forms (budget-alias flip,
+    # pre-budget history); one hand-built prefix would bill an aliased node
+    # zero and refuse on wrong spend history. Run scope is run-prefixed and
+    # form-agnostic (the alias never touches the run segment).
+    _nb = wfcommon.skey_bases(run.name, node['id'])
+    node_spent = node_attempts = 0
+    run_spent = run_attempts = 0
+    seen = set()
+    for home, rows in rows_by_home.items():
+        for k, m in rows.items():
+            tok = budget_tokens(m)
+            att = int(m.get("attempts") or 0)
+            if k in _nb or any(k.startswith(b + ":") for b in _nb):
+                node_spent += tok
+                node_attempts += att
+            if k.startswith(f"wf:{run.name}:") and (home, k) not in seen:
+                seen.add((home, k))
+                run_spent += tok
+                run_attempts += att
+    est = (node_spent // node_attempts if node_attempts > 0
+           else run_spent // run_attempts if run_attempts > 0
+           else 0)                                    # floor 0: no history, no refusal
+    for scope, cap in caps:
+        spent = node_spent if scope == "node" else run_spent
+        if spent + est >= cap:
+            err = (f"budget_exhausted: {scope}-scope RunBudget cap {cap} tokens has no "
+                   f"headroom for node {node['id']!r} (scope spent {spent}, est_next {est}; "
+                   f"spent+est >= cap refuses BEFORE submit). RunBudget is tokens-only — "
+                   f"USD is excluded per the repo cost-trust law (issue #124); this spawn "
+                   f"never touched the seat (zero attempts). The run finalizes a graceful "
+                   f"partial; budget_ledger.json names what never launched.")
+            ev = {"node": node["id"], "scope": scope, "cap": cap, "spent": spent,
+                  "needed": est, "error_class": "budget_exhausted"}
+            if index is not None:
+                ev["index"] = index                   # {node,index?,scope,cap,spent,needed,...}
+            log(run, "dispatch.refused", **ev)
+            return {"status": "failed", "error": err, "error_class": "budget_exhausted",
+                    "raw": "", "ms": 0, "attempts": 1, "spawn": spawn_no}
+    return None
+
+
+def _route_substitution_refusal(meta, node, spawn_no):
+    """est-2ek.1.641: BEFORE submit — if this lane has a proved-alive receipt
+    and this spawn would bill a different model, refuse typed. Same identity
+    law as the #25 commit hold (full route or bare model name match passes);
+    an absent receipt never fires (fail-open on absence is the whole contract
+    of this gate — the substitution evidence must exist to hold against)."""
+    rec = _route_receipt_load(meta.get("_run")) if meta.get("_run") else {}
+    verified = rec.get((node or {}).get("id"))
+    if not verified:
+        return None
+    ask = f"{node.get('provider') or ''}/{node.get('model') or ''}".strip("/")
+    if not ask:
+        return None                            # seat auto-route: nothing pinned, nothing held
+    v = str(verified).strip().lower()
+    a = ask.strip().lower()
+    v_model = v.rsplit("/", 1)[-1]
+    # Identity is held ONLY against the receipt (full route or bare model name,
+    # plus the seat's alias map for the verified route). The spawn's OWN model
+    # is deliberately NOT a candidate: it is the very thing under suspicion —
+    # a substitution must never self-certify against itself.
+    candidates = {v, v_model}
+    # The NODE's profile home owns the seat aliases (same authority split the #25
+    # commit hold honors via _route_home); the runner's own home only when the
+    # node routes through it. Base read the RUNNER's home always — a
+    # profile-routed node's alias was invisible to the guard, so its re-drive
+    # died terminal on every retry (test leg D).
+    alias_map = dict(_seat_alias_map(_node_route_home(node)))
+    # The door resolved the asked name through seat aliases, tiers AND core's
+    # DIRECT_ALIASES before baking the receipt; the guard consults the SAME
+    # resolver (ONE judgment, wfcommon.alias_provider_pair) so a
+    # resolver-produced alias joins as the verified route seen through the
+    # door's own vocabulary — never a substitution. tiers={}: tier keys bake to
+    # literal targets at the door before graph.json lands, so a re-drive ask is
+    # never a tier name (ponytail: a door that bakes tiers lazily would need the
+    # home's models section passed here). Corner, accepted as benign: the door's
+    # seat-ownership veto covers aliases + seat default + tier targets while the
+    # guard's known_names is only the alias keys — a literal ask equal to the
+    # seat default AND a DIRECT_ALIASES key consults the core table here where
+    # the door would not; the extra candidate can only ACCEPT (it must equal the
+    # receipt), never newly deny (leg E pins the mismatch side).
+    _p, _m = wfcommon.alias_provider_pair(node.get("model"), {}, {}, alias_map)
+    if _m:
+        alias_map.setdefault(str(node.get("model")).strip().lower(),
+                             f"{_p}/{_m}" if _p else _m)
+    for alias, target in alias_map.items():
+        # #318: the bake names the TARGET the ping proved, so the receipt side of
+        # the match may be the alias's TARGET as well as the alias — a same-alias
+        # respawn (retry/resume of an alias-pinned node) is the same route seen
+        # through the seat's alias map, never a substitution.
+        if alias.lower() in (v, v_model) or str(target).lower() in (v, v_model) \
+                or str(target).rsplit("/", 1)[-1].lower() in (v, v_model):
+            candidates |= {alias.lower(), str(target).lower(),
+                           str(target).rsplit("/", 1)[-1].lower()}
+    if a in candidates or a.rsplit("/", 1)[-1] in candidates or any(
+            wfcommon.route_ids_equal(a, c, wfcommon.route_provider(node, verified)) for c in candidates):
+        return None                            # same route: the receipt is not a spawn lock
+    rpath = _route_receipts_path(meta["_run"])
+    try:
+        rmt = datetime.fromtimestamp(rpath.stat().st_mtime,
+                                     timezone.utc).isoformat(timespec="seconds")
+    except OSError:
+        rmt = "unknown"
+    return {"status": "failed",
+            "error": f"route_substitution_denied: node {node['id']!r} has a proved-alive "
+                     f"receipt for {verified!r} (door-baked at admission, receipt row "
+                     f"{node['id']!r} in {rpath}, file armed at {rmt}); this spawn "
+                     f"would bill {ask!r}. A post-admission route substitution is refused "
+                     f"BEFORE submit — never a silent re-billing of another model. "
+                     f"Escape, in order of preference: relaunch the run from a strip-free "
+                     f"launcher (the receipt is the old lane's, not the graph's); or "
+                     f"discard this lane's proof: rm {rpath} and the next spawn "
+                     f"re-admits through the door's ping; or amend the node TO the "
+                     f"receipted route {verified!r} — amending to any other pin "
+                     f"re-dies on this same row.",
+            "error_class": "route_substitution_denied", "raw": "", "ms": 0,
+            "attempts": 1, "spawn": spawn_no}
+
 def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None):
     """#483: BEFORE submit — the spawn-time expression gate for a pinned seat,
     judged on the FINAL argv: the call site has already run the #709 unconditional
@@ -2978,22 +3357,6 @@ def _declares_close_pending(out):
         blob = str(out)
     return bool(_BEAD_PENDING_RE.search(blob))
 
-# #485: a bare item token ({FIELD}) in a bead_close id/actor template. Same
-# token class fmt_goal interpolates for fan-out goals; the door refuses these
-# on non-fan-out nodes (nothing to resolve them against), and the gate below
-# evaluates them PER ITEM on the fan-out aggregate. The pattern itself is
-# bound off the private wfcommon instance at the module header (est-libks:
-# single source — the copies this line once carried are the drift hazard).
-
-def _bc_decl_interpolated(decl):
-    """True when a bead_close declaration's id OR actor carries a bare item
-    token — the per-fan-out-item shape of issue #485."""
-    for k in ("id", "actor"):
-        v = decl.get(k)
-        if isinstance(v, str) and _RE_BC_ITEM_TOKEN.search(v):
-            return True
-    return False
-
 def _bc_row(store, bid, actor):
     """A pristine (never-probed) measured row — closed key set, insertion
     order fixed; ok=True is written ONLY by a read-back that saw status closed."""
@@ -3003,8 +3366,7 @@ def _bc_row(store, bid, actor):
 def _bead_close_readback(store, bid, actor):
     """Run the fixed store read-back for ONE bead id and return
     (row, reason). The row is the measured fact, never a fabrication; reason
-    is the failure sentence ('' when ok). Shared verbatim-identical core for
-    the node-scoped and the per-item (#485) paths."""
+    is the failure sentence ('' when ok)."""
     row = _bc_row(store, bid, actor)
     try:
         # #80 R3 / #61c: the runner's OWN probe goes through _aux_run (registered
@@ -3040,73 +3402,6 @@ def _bead_close_readback(store, bid, actor):
         reason = f"store read-back could not run: {type(e).__name__}"
     return row, reason
 
-def _bead_close_gate_items(decl, rec):
-    """#485: per-item close proof on a fan-out aggregate. The declaration's
-    id/actor are ITEM TEMPLATES — rendered per item with fmt_goal (the exact
-    bare-{FIELD} law fan-out goals pay, so {item} and {index} resolve too) —
-    and EACH committing item is read back from the store at its own rendered
-    id. The measured row rides the item's record inside all_results as
-    `bead_close_receipt` (the same closed row shape the node-scoped path
-    writes), and the node record carries under the PLURAL
-    `bead_close_receipts` a SPARSE, SELF-INDEXED enumeration of the probed
-    rows: only done/partial non-pending items appear, honest-pending rows are
-    absent, and every row carries its own `index` (est-fxh6v). The key is
-    minted ONLY when at least one item was probed — an all-pending aggregate
-    commits key-free, the same pristine shape the token-free node-scoped
-    escape takes. Fail-closed law is item-for-item identical
-    to the node-scoped gate: an item whose honest answer carried
-    `close-pending` is a NON-claim (no probe, no row, record pristine); any
-    other done/partial item that cannot be observed `closed` demotes the whole
-    aggregate to failed error_class "bead_close", naming each offender. A
-    template that renders empty, whitespace-laden, or with braces still
-    standing fails THAT item typed and is never probed — argv law is checked
-    after interpolation, never assumed."""
-    out = rec["output"]
-    store = str(decl.get("store", "")).strip()
-    tmpl_id = str(decl.get("id", "")).strip()
-    new_rows, receipts, failures = [], [], []
-    for i, r in enumerate(out["all_results"]):
-        if not isinstance(r, dict) or r.get("status") not in ("done", "partial") \
-                or _declares_close_pending(r.get("output")):
-            new_rows.append(r)            # non-committing / honest non-claim: untouched
-            continue
-        item = r.get("item")
-        bid = fmt_goal(tmpl_id, item, i).strip()
-        actor = (fmt_goal(str(decl["actor"]), item, i).strip()
-                 if isinstance(decl.get("actor"), str) else None)
-        if not bid:
-            row, reason = _bc_row(store, bid, actor), "rendered bead_close.id is empty"
-        elif _RE_PLACEHOLDER.search(bid):
-            row, reason = _bc_row(store, bid, actor), \
-                "unresolved item token in bead_close.id (the item carries no such field)"
-        elif any(c.isspace() for c in bid):
-            row, reason = _bc_row(store, bid, actor), \
-                "rendered bead_close.id carries whitespace (it rides the store read-back argv)"
-        else:
-            row, reason = _bead_close_readback(store, bid, actor)
-        new_rows.append(dict(r, bead_close_receipt=row))
-        receipts.append(dict(index=i, **row))
-        if not row["ok"]:
-            failures.append(f"[{i}] {bid}: {reason}")
-    merged_out = dict(out, all_results=new_rows)
-    if failures:
-        return {"status": "failed",
-                "error": "bead_close_unproven: " + "; ".join(failures)[:900]
-                         + " — the item's output claims the bead was closed; the runner "
-                           "read the estate store itself per item and it is not closed. "
-                           "Close with --actor matching the assignee, or return "
-                           "'close-pending: <reason>' and never claim closure.",
-                "error_class": "bead_close",
-                "bead_close_receipts": receipts,
-                "output": merged_out, "ms": rec.get("ms")}
-    if not receipts:
-        # est-fxh6v (a): nothing probed — no plural key, matching the
-        # token-free node-scoped escape (which mints no plural key either).
-        # An empty array would mint a "probed: none" claim the gate never
-        # made; the failure path above always carries >= 1 receipt.
-        return dict(rec, output=merged_out)
-    return dict(rec, output=merged_out, bead_close_receipts=receipts)
-
 def _bead_close_gate(run, node, rec):
     decl = node.get("bead_close")
     if not isinstance(decl, dict) or rec.get("status") not in ("done", "partial"):
@@ -3115,59 +3410,20 @@ def _bead_close_gate(run, node, rec):
     # the store ITSELF — whether or not the output claims closure (test_d:
     # closed-without-claim still PASSes from the read-back; the check anchors
     # to the store, never to the prose).
-    out = rec.get("output")
-    # #491 adversary guard: the aggregate shape is only meaningful on a
-    # FAN-OUT node. An agent/echo node whose committed dict happens to carry
-    # an all_results list must NOT reach the item-walk (an empty/list-of-
-    # non-dict rows list returned the record PRISTINE — the 13z1 false-green
-    # class on the two non-fan-out commit edges). Mirrors the grammar.md
-    # sentence, which scopes the per-item escape to a FAN-OUT declaration.
-    _aggregate = bool(node.get("fanout")) and isinstance(out, dict) and isinstance(out.get("all_results"), list)
-    if _aggregate and _bc_decl_interpolated(decl):
-        # #485 fan-out: the pending law is PER ITEM (one lane's honest
-        # close-pending never excuses the aggregate from reading back the
-        # beads the OTHER items claimed closed), so this branch runs ahead of
-        # the node-scoped non-claim check.
-        return _bead_close_gate_items(decl, rec)
-    _fo_pending = 0
-    _committing = []
-    if _aggregate:
-        # est-nbe2y fold: a TOKEN-FREE fan-out decl keeps the node-scoped
-        # single-probe shape, but the honest escape is PER ITEM too — the
-        # whole-blob search let ONE lane's `close-pending` (or the token
-        # appearing in any non-committing row) exempt the whole aggregate
-        # from read-back while sibling done/partial lanes served the very
-        # claim the gate exists to verify: the 13z1 false-green shape at
-        # fan-out scale. A committing (done/partial) item WITHOUT its own
-        # pending token is a claim on the declared id and forces the probe;
-        # only an all-pending aggregate commits pristine with zero probes.
-        _committing = []
-        for r in out["all_results"]:
-            if isinstance(r, dict) and r.get("status") in ("done", "partial"):
-                if _declares_close_pending(r.get("output")):
-                    _fo_pending += 1
-                else:
-                    _committing.append(r)
-        if not _committing:
-            return rec            # all lanes honestly pending: no claim, no read
-    elif _declares_close_pending(rec.get("output")):
+    if _declares_close_pending(rec.get("output")):
         return rec                # honest non-claim: no read, record pristine
     bid = str(decl.get("id", "")).strip()
     store = str(decl.get("store", "")).strip()
     row, reason = _bead_close_readback(store, bid, decl.get("actor"))
     rec = dict(rec, bead_close_receipt=row)
     if not row["ok"]:
-        _fo_note = (f" — {_fo_pending} close-pending lane(s) never excuse the "
-                    f"{len(_committing)} committing lane(s) that served {bid}; "
-                    "the escape is per item (est-nbe2y)."
-                    if _aggregate and _fo_pending else "")
         rec = {"status": "failed",
                "error": f"bead_close_unproven: {bid}: {reason} — the node's output "
                         "claims the bead was closed; the runner read the estate "
                         "store itself and it is not closed (assignee "
                         f"{row['assignee']!r}). Close it with --actor matching the "
                         "assignee, or return 'close-pending: <reason>' and never "
-                        f"claim closure.{_fo_note}",
+                        "claim closure.",
                "error_class": "bead_close",
                "bead_close_receipt": row,
                "output": rec.get("output"), "ms": rec.get("ms")}

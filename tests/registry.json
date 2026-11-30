@@ -112,13 +112,6 @@
     "after": []
   },
   {
-    "case": "test_bead_close_fanout_485.py",
-    "tier": 1,
-    "burn": "est-pending",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_blocked_legibility_100.py",
     "tier": 1,
     "burn": "100",
@@ -1678,13 +1671,6 @@
     "case": "test_silent_death_reaper_8.py",
     "tier": 1,
     "burn": "8",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_single_source_bc_item_token_libks.py",
-    "tier": 1,
-    "burn": "est-libks",
     "order_group": null,
     "after": []
   },
