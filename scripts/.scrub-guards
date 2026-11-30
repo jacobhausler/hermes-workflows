@@ -276,3 +276,19 @@ tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 tests/proof-harness/fixtures/cli-identity/help.txt:49
 tests/proof-harness/fixtures/cli-identity/help.txt:130
 tests/proof-harness/fixtures/cli-identity/help.txt:214
+
+# ---- closecrew6 s20-publish-catalog (bd_2026-11-13-s20-publish-catalog) ----
+# The proof/publish-catalog tree is the ready-to-submit catalog payload and
+# its verification receipts: the repo URL, maintainer handle and screenshot
+# URLs are the payload DATA (identical lines are already file-guarded in
+# docs/catalog/entry.yaml and plugin.yaml), and the receipts quote the exact
+# verified gh search strings verbatim — editing any of it would submit or
+# cite something other than what verify.sh checked upstream. Evidence
+# identity = the receipt names its provenance, same GUARD class as
+# receipts/gated-publish/peer-clean-run.json. File-scoped (not file:LINE per
+# the est-867 rot lesson) because these receipts grow one per sweep lap; a
+# stray hit in a future sibling file still fires until guarded. GUARD per
+# AGENTS.md rule 4.
+proof/publish-catalog/catalog-entry-candidate-pin.yaml
+proof/publish-catalog/RECEIPT-20261129.md
+proof/publish-catalog/RECEIPT-20261130.md
