@@ -105,7 +105,7 @@ def concurrent_failures():
         wf._WAKE_NATIVE_TRIED = False
         threads = [threading.Thread(target=commit, args=(node,)) for node in nodes[:2]]
         sibling = threading.Thread(target=healthy)
-        with patch.object(wf, "_outbound_bridge", return_value=None), patch.object(wf.importlib.util, "spec_from_file_location", side_effect=spec):
+        with patch.object(wf.importlib.util, "spec_from_file_location", side_effect=spec):
             sibling.start()
             try:
                 assert healthy_started.wait(5)
@@ -166,7 +166,6 @@ class ObservedInitLock:
 def optional_loaders():
     for loader, value, tried in (
         (wf._native_wake, "_WAKE_NATIVE", "_WAKE_NATIVE_TRIED"),
-        (wf._outbound_bridge, "_OUTBOUND", "_OUTBOUND_TRIED"),
     ):
         for mode in ("absent", "invalid_spec", "broken_import"):
             setattr(wf, value, None)

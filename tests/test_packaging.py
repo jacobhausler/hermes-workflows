@@ -226,10 +226,6 @@ def main() -> None:
                           "examples/release/release-lifecycle.workflow.json", "examples/release/issue-to-pr.workflow.json",
                           "examples/release/submit-pr.workflow.json",
                           "examples/basics/exchange-run.workflow.json"})
-            # P1 (PR #432): wf.py loads hooks_outbound.py by FILE PATH, so the import-closure
-            # probe below cannot see it — pin the ZIP membership directly.
-            check("hooks_outbound.py ships in the ZIP (wf.py spec-loads it; the shipped bridge test needs it)",
-                  root + "hooks_outbound.py" in members)
             # P3 (#430, est-w86l0 lane): __init__.py spec-loads subagent_accounting.py by
             # FILE PATH when the token is allowed — same est-4vnq finding-4 shape.
             check("subagent_accounting.py ships in the ZIP (__init__.py spec-loads it)",

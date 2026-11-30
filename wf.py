@@ -1978,41 +1978,6 @@ def _wake_identity(run, event, key, graph=None):
     # silent and retries of one decision still dedupe.
     return f"{event}|unmapped:r{rev}"
 
-# ---------- P1: the outbound bridge (default OFF; hooks_outbound.py) ----------
-# ONE seam drives both halves of a lifecycle transition: notify() owns the
-# owner-session wake; the bridge mirrors the SAME instance to the operator's
-# configured endpoint when — and only when — the owner setting enables it.
-# Private spec-load under a prefixed module name (the wfcommon/card_enforcement
-# hygiene: no sys.path mutation, no generic name joining sys.modules). A missing
-# or broken hooks_outbound.py means NO bridge: the run loop is byte-identical.
-_OUTBOUND = None
-_OUTBOUND_TRIED = False
-_OUTBOUND_INIT_LOCK = threading.Lock()
-
-def _outbound_bridge():
-    """Load + bind hooks_outbound once, lazily; None = no bridge (feature off by
-    absence or by a broken file — both the same byte-identical degradation)."""
-    global _OUTBOUND, _OUTBOUND_TRIED
-    with _OUTBOUND_INIT_LOCK:
-        if _OUTBOUND_TRIED:
-            return _OUTBOUND
-        try:
-            _p = Path(__file__).resolve().parent / "hooks_outbound.py"
-            if not _p.is_file():
-                return None
-            _spec = importlib.util.spec_from_file_location("_hermes_workflows_hooks_outbound", _p)
-            if _spec is None or _spec.loader is None:
-                return None
-            _mod = importlib.util.module_from_spec(_spec)
-            _spec.loader.exec_module(_mod)
-            _mod.bind(wfcommon, _wake_identity, log)   # ONE discriminant fn, the runner's own log voice
-            _OUTBOUND = _mod
-        except Exception:
-            _OUTBOUND = None
-        finally:
-            _OUTBOUND_TRIED = True
-        return _OUTBOUND
-
 _NODE_TELEMETRY = None
 _NODE_TELEMETRY_TRIED = False
 
@@ -2020,7 +1985,7 @@ def _node_telemetry():
     """est-wqml6: spec-load node_telemetry.py once, lazily, for the runner-side
     half of the child telemetry channel (the child-side half registers inside
     the child's own plugin load). None = channel absent: the byte-identical
-    degradation, same law as _outbound_bridge."""
+    degradation, same law as _native_wake."""
     global _NODE_TELEMETRY, _NODE_TELEMETRY_TRIED
     if _NODE_TELEMETRY_TRIED:
         return _NODE_TELEMETRY
@@ -2040,13 +2005,9 @@ def _node_telemetry():
     return _NODE_TELEMETRY
 
 def _wake_tid(run_name, event, disc):
-    """The wake/outbound instance id — ONE recipe (sha256(run|event|discriminant)
-    [:32], the B3 identity). With the bridge present the recipe lives in
-    hooks_outbound and is called there; without it the identical formula runs
-    inline, so wake identity never moves whether or not the feature is shipped."""
-    _ob = _outbound_bridge()
-    if _ob is not None:
-        return _ob.instance_id(run_name, event, disc)
+    """The wake instance id — ONE recipe: sha256(run|event|discriminant)[:32]
+    (the B3 identity), riding the wake POST as Idempotency-Key so the endpoint
+    owns retry collapse across transport retries."""
     return hashlib.sha256(f"{run_name}\0{event}\0{disc}".encode()).hexdigest()[:32]
 
 _WAKE_NATIVE = None
@@ -2823,27 +2784,20 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     on run.done, or a node-subject notice under a tier that quiets it — NOTHING
     is POSTed and exactly ONE typed row (`suppressed=<reason>`, delivered=False)
     lands in the probe; a re-drive of the same instance sees that row and writes
-    nothing further, so a suppression is recorded once and never retried. The
-    operator mirror still fires (it is the operator's endpoint, not an owner
-    turn), and a notice with no suppression reason is byte-identical to before
+    nothing further, so a suppression is recorded once and never retried. A
+    notice with no suppression reason is byte-identical to before
     this law. Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
         if not run.is_dir():
             return
-        # est-zmizd: the coalescer gates the WHOLE transition (mirror, ledger,
+        # est-zmizd: the coalescer gates the WHOLE transition (ledger,
         # POST fire, fail, or none): a suppressed wake writes nothing anywhere
         # and a trailing re-check re-drives it once the window closes.
         if event in _WAKE_COALESCE and not _wake_coalesce_check(
                 run, event, key, refire=refire):
             return "coalesced"
 
-        # P1: the operator mirror fires at notify()'s OWN point and fail-opens inside
-        # mirror(). Owner-null runs still mirror — the endpoint is the operator's, not
-        # the session's, and events.jsonl carries the transition either way.
-        _ob = _outbound_bridge()
-        if _ob is not None:
-            _ob.mirror(run, event, key, graph)
         meta = jload(run / "run.json", {}) or {}
         owner = meta.get("owner")
         # Defensive on shape (R10): the wake needs the door's dict stamp

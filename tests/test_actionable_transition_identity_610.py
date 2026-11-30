@@ -32,9 +32,6 @@ class CommittedTransitions(unittest.TestCase):
         self.delivery = patch.object(wf, "_wake_deliver", side_effect=deliver)
         self.delivery.start()
         self.addCleanup(self.delivery.stop)
-        self.mirror = patch.object(wf, "_outbound_bridge", return_value=None)
-        self.mirror.start()
-        self.addCleanup(self.mirror.stop)
 
     def store_graph(self):
         (self.directory / "graph.json").write_text(json.dumps(self.graph))
@@ -57,8 +54,7 @@ class CommittedTransitions(unittest.TestCase):
         sys.modules[spec.name] = restarted
         self.addCleanup(sys.modules.pop, spec.name)
         spec.loader.exec_module(restarted)
-        with patch.object(restarted, "_wake_deliver", side_effect=AssertionError("duplicate delivery")), \
-                patch.object(restarted, "_outbound_bridge", return_value=None):
+        with patch.object(restarted, "_wake_deliver", side_effect=AssertionError("duplicate delivery")):
             restarted._notify_node_failure(self.directory, "worker")
         self.assertEqual(len(wf._wake_ledger_read(self.directory)[0]), 1)
         self.assertEqual(len(self.calls), 1)
