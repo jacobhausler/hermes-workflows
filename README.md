@@ -205,7 +205,7 @@ lands, the branch collapses and that doc deletes itself.
 
 ## Starter set: run something today (`general/`)
 
-You don't have to author a graph first. Six scrubbed, estate-neutral starter
+You don't have to author a graph first. Seven scrubbed, estate-neutral starter
 graphs ship *with the plugin* under `library/general/`, so a fresh install can
 run a real DAG out of the box:
 
@@ -221,6 +221,7 @@ run a real DAG out of the box:
 | `general/fan-out-audit-census` | a tree needs a per-file audit with an honest tally (the 8 KB per-parent input cap, taught by example) |
 | `general/report-and-verify` | a producer will drop a report later and you want zero tokens while waiting (machine `wait` gate exemplar) |
 | `general/queue-executor` | a tracker/file queue has open items to execute in parallel with receipts, not vibes (resume-from-disk + re-run verify exemplar) |
+| `general/decision-park` | one parked decision waits on a human and you want a bounded, self-releasing human atom (the timer-default-is-never-a-decision exemplar) |
 
 Resolution order for `from: general/<name>`: your **runs-root library first**
 (`<runs_root>/library/general/<name>.json`), legacy launch root second, the
@@ -231,8 +232,9 @@ params in `meta.params`.
 **Customize:** copy a packaged JSON to your own shelf (or tune it and
 `save name=general/<name>`); your copy shadows the packaged one at the same
 address, and the door never writes the packaged files.
-**Share back:** tuned graphs are welcome upstream — see the submit flow in
-issue #50 ("share your tuned graph back"): fork, drop the envelope under
+**Share back:** tuned graphs are welcome upstream — the `submit` door action
+quarantines a graph for study (issue #50); the share-back ask ("share your
+tuned graph back") is issue #51: fork, drop the envelope under
 `library/general/`, run the scrub gate, open a PR. Per-graph author notes
 live in [`library/general/README.md`](library/general/README.md).
 
