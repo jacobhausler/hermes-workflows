@@ -85,3 +85,31 @@ Commands run (estate): `git merge-base --is-ancestor db405cf 93701e6` (true);
 `git diff --stat 93701e6...FETCH_HEAD` (37 files +2800/−1414);
 `bd` board reads via crew.18 store export (251 rows, 2026-11-29T20:36 local) —
 shu open/0 new comments since 2026-11-26, l62 in_progress.
+
+## Re-check at 2026-11-30 12:58Z (closecrew5-wide lap; verdict UNCHANGED — still OPEN on l62)
+
+Fresh measurements (estate, 2026-11-30 12:58Z):
+- ah9 receipt re-verified: `git merge-base --is-ancestor db405cf 93701e6` rc=0.
+- Driver unchanged and still unmerged everywhere: tip `1019a368`;
+  `git rev-list --count 93701e6..origin/feat/ui2-proof-driver` = 22;
+  `git diff --stat 93701e6...origin/feat/ui2-proof-driver` = 37 files +2800/−1414
+  (byte-identical to the 08:31Z lap); `--is-ancestor` into origin/main rc=1,
+  driver ahead of main = 22.
+- NEW since last lap: origin/main advanced ec792be→`b40f431` (5 commits: #739 pack
+  dirty-tree guard, #740 dashboard TTL co-size, #741 contract sentence pin, #742 CI
+  re-pin v0.23.5, #744 quorum-default flip = closed 3ia's landing). Candidate and main
+  have diverged: candidate ahead of main = 46, main ahead of candidate = 5. Pin bead
+  (s20-feature-pin, blocked by this review) will need a re-cut or merge decision at
+  sign-off; not this review's gate.
+- Board: l62 `in_progress` (updated 2026-11-29T02:50:30Z, lease expired — no new
+  receipt comment since the 09:31Z recheck), iqf `in_progress`, xow `open`;
+  4gf/4fy reads starved by store lock convoy this lap (5 retries each), last-known
+  in_progress per the 08:31Z lap. No l62 receipt is producible on this estate Linux
+  box — A/B/C captures + retention live receipt + Electron boot witnesses need the
+  owner's Darwin bench running the real desktop app.
+- Candidate carries `tests/proof-harness/` incl. iqf set-1 captures and
+  `tests/test_ui2_proof_driver.mjs` — unit-level driver scaffolding only; l62's own
+  acceptance (green A/B/C + retention + boot witnesses on the merged head) unmet.
+
+No code changes this lap (review artifact only → no suite obligation; prior laps'
+suite-ledger numbers stand). shu stays OPEN: sole pend = l62 driver receipts.
