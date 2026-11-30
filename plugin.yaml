@@ -13,9 +13,12 @@ requires_hermes: ">=0.21.4"  # v2026.9.21: measured stock -Q CLI and quiet turn-
 provides_tools:
   - workflow
 provides_hooks:
-  # Registered by register(); post_api_request below is spawn-env-gated
-  # (runner-spawned workflow children only); nothing is config-gated any more.
-  # env (HERMES_WF_TELEMETRY) — declared per upstream review
+  # Registered by register(); the two telemetry hooks below are spawn-env
+  # gated on BOTH pins the runner sets (HERMES_WF_TELEMETRY +
+  # HERMES_WF_RUN_DIR; runner-spawned workflow children only). No hook needs a
+  # config opt-in; the owner `enabled_hooks` setting can only RESTRICT the
+  # shipped surface (intersect), never widen it.
+  # Declared per upstream review
   # NousResearch/hermes-agent#141665 point 3: hooks registered behind a flag
   # still have to be declared, the validator only sees them when on.
   - post_tool_call         # gated: HERMES_WF_TELEMETRY spawn env (node_telemetry.py, same lane as post_api_request)
