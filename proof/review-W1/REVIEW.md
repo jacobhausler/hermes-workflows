@@ -113,3 +113,37 @@ Fresh measurements (estate, 2026-11-30 12:58Z):
 
 No code changes this lap (review artifact only → no suite obligation; prior laps'
 suite-ledger numbers stand). shu stays OPEN: sole pend = l62 driver receipts.
+
+## Re-check at 2026-11-30 17:12–18:05Z (crew.19 lap3; verdict UNCHANGED — OPEN on l62)
+
+Git-side re-verification (all fresh this lap):
+- `git ls-remote origin` @17:12Z: `feat/ui2-proof-driver` @ `1019a3684` (unchanged);
+  `feat/ui2-proof-driver-slice-b` @ `dcfd7cd6`, `...slice-b-waveb` @ `cf6d7030`
+  (unchanged); `main` @ `b40f431` (unchanged); `ship20/closecrew5/shu` @
+  `93ddc0daae281b1cede353ab33ac1a933cfc8fd0` (published; head of this commit lineage).
+- fetch + `git rev-list --count 93701e6..FETCH_HEAD` = 22;
+  `git diff --stat 93701e6...FETCH_HEAD` = 37 files +2800/−1414 (byte-identical to
+  the 08:31Z/12:58Z laps); `git merge-base --is-ancestor` driver→candidate rc=1
+  (driver not merged anywhere). Candidate vs main: 46 ahead / 5 behind (unchanged).
+
+Store side — lock convoy persists (17:17–18:02Z, closecrew6-tail active on this
+store: crew.12 sweep4 reads, s20-launch-site close loop, ad2 chain reads):
+- 12 `bd show` retries across three invocation shapes (210 s / 240 s
+  `--include-comments --brief-deps`; 150–200 s single-row `--json`) all refused:
+  `failed to load database "bd_2026_11_13": the database is locked by another dolt
+  process`. Intermittent `Issue bd_2026-11-13-l62 not found` is the empty-fallback
+  artifact (`embeddeddolt/beads/` exists beside the real DB; `bd history` errored on
+  database "beads") — NOT a purge. Lock-holder sighting 17:24Z via /proc/fd match:
+  sibling `bd-real show bd_2026-11-13-kve` (PID 309066, 1:02 elapsed).
+- No fresh l62 read this lap; last-known remains `in_progress`
+  (updated 2026-11-29T02:50:30Z, lease expired — 12:58Z lap). Driver tip static for
+  5 consecutive laps is consistent with no new bench receipts on the row.
+- Lap3 gap comment on shu died at 18:02Z in the resolve phase (`locked` before any
+  staging → not committed). The 12:58Z-lap 13:02Z gap stamp remains read-back
+  unverifiable this window; any late-commit duplicates are disclosed here.
+
+Verdict UNCHANGED: shu stays OPEN, sole pend = l62 proof-driver receipts (A/B/C
+captures + retention live receipt + Electron boot witnesses on the merged head —
+owner Darwin bench, not producible on this estate Linux crew). No code changes this
+lap (review artifact only); prior suite-ledger numbers stand (215/484 entries,
+8 convoy-class reds, no done.json).
