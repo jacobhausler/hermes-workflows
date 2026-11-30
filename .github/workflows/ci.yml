@@ -21,7 +21,8 @@
 # HERMES_PIN = the CI core pin, tag v0.23.3 (current stable; still carries the
 # private-import lint first shipped in v0.22.0, so tests/test_private_core_imports.py
 # RUNS — ALLOW_LIST exact at every row (the probe goes RED on a new or retired
-# row; count is len(ALLOW_LIST) in that file, 13 at this tree) — instead of
+# row; count is len(ALLOW_LIST) in that file, never a literal here — and
+# `hermes plugins validate` prints the same set as its import warning) — instead of
 # skipping. Re-pin probe
 # 2026-11-20 (v0.23.1 -> v0.23.3): every consumed symbol exists at the tag and
 # the contract suites pass at it (test_upstream_hook_contract PASS,
@@ -57,8 +58,11 @@
 # hermes_constants — the same import path the plugin uses at runtime).
 #
 # Fork note: this file is the atbrace fork bootstrap (owner-approved first CI).
-# The 'gates' job is the required check promote.sh consumes; the graph-AST job is
-# named 'graph' (never 'gates') so it can never masquerade as the promote gate.
+# The 'gates' job is the required check promote.sh consumes. The graph-AST /
+# diagram-freshness contract rides the suite inside the lanes
+# (tests/test_diagram_law.py), not a separate job; if one is ever split out it
+# must be named 'graph' (never 'gates') so it can never masquerade as the
+# promote gate.
 
 name: ci
 
