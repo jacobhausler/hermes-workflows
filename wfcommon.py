@@ -346,7 +346,7 @@ def profiles_by_session(home=None):
 PLUGIN_ID = "hermes-workflows"
 NO_READER = object()   # a reader answers this when it has no plugin ctx to ask
 _OWNER_SETTING_READER = None
-_RAW_SETTINGS_CACHE = {}  # path -> ((mtime_ns, size), (settings, legacy))
+_RAW_SETTINGS_CACHE = {}  # path -> ((mtime_ns, size), settings)
 
 def set_owner_setting_reader(fn):
     """Install the door's plugin-scoped reader: fn(key) -> value | None | NO_READER."""
@@ -435,35 +435,33 @@ def _no_unresolved_ref(label, raw):
 
 def _raw_owner_settings():
     """`plugins.entries.hermes-workflows` raw read from the resolved home's config.yaml
-    (no core import, no skeleton side effects): returns `(settings, legacy_config)` —
-    two dicts, either empty when absent/unparseable. Values come back EXPANDED with
-    core's `${VAR}` / `${env:VAR}` semantics (`_expand_config_value` mirrors
-    hermes_cli/config.py), so a raw read answers exactly what core's loader hands the
-    door's plugin ctx. Unresolved refs stay verbatim HERE and are refused downstream
-    (`_no_unresolved_ref`), identically on every reader."""
+    (no core import, no skeleton side effects): returns the `settings` dict (empty
+    when absent/unparseable). The pre-rename `config` subtree is NOT read (SLIM-30
+    WP-30): estate configs carry `settings:` only — zero population. Values come
+    back EXPANDED with core's `${VAR}` / `${env:VAR}` semantics
+    (`_expand_config_value` mirrors hermes_cli/config.py). Unresolved refs stay
+    verbatim HERE and are refused downstream (`_no_unresolved_ref`), identically
+    on every reader."""
     p = hermes_home() / "config.yaml"
     try:
         st = p.stat()
         sig = (st.st_mtime_ns, st.st_size)
     except OSError:
-        return {}, {}
+        return {}
     hit = _RAW_SETTINGS_CACHE.get(str(p))
     if hit and hit[0] == sig:
         return hit[1]
-    settings, legacy = {}, {}
+    settings = {}
     try:
         cfg = _yaml_load(p.read_text()) or {}
         entry = ((cfg.get("plugins") or {}).get("entries") or {}).get(PLUGIN_ID) or {}
         found = entry.get("settings")
         settings = found if isinstance(found, dict) else {}
-        conf = entry.get("config")
-        legacy = conf if isinstance(conf, dict) else {}
         settings = _expand_config_values(settings)
-        legacy = _expand_config_values(legacy)
     except Exception:
-        settings, legacy = {}, {}
-    _RAW_SETTINGS_CACHE[str(p)] = (sig, (settings, legacy))
-    return settings, legacy
+        settings = {}
+    _RAW_SETTINGS_CACHE[str(p)] = (sig, settings)
+    return settings
 
 _UNSET = object()   # THE missing-key sentinel — one instance, compared by identity
 
@@ -477,12 +475,11 @@ def _nested(mapping, key):
 
 def owner_setting(key):
     """One owner-settings read: the door's plugin ctx when it has one (its answer is
-    final, unset included), else the raw config file of the resolved home. The raw
-    fallback is PER KEY, mirroring core's `PluginContext.get_config`
-    (hermes_cli/plugins.py): `settings.<key>` wins when present, else the legacy
-    `config.<key>` subtree, else unset — never whole-mapping substitution, or the
-    door (core reader) and the runner/dashboard (raw reader) disagree on WHICH value
-    a key holds and the door creates runs the runner cannot find."""
+    final, unset included), else `settings.<key>` from the resolved home's raw
+    config file. The pre-rename `config` subtree fallback was cut at SLIM-30
+    WP-30: zero population — every estate config carries `settings:` only.
+    Core's ctx reader still knows the subtree; a re-populated deployment re-adds
+    the mirror from git."""
     if _OWNER_SETTING_READER is not None:
         try:
             v = _OWNER_SETTING_READER(key)
@@ -490,10 +487,7 @@ def owner_setting(key):
             v = NO_READER
         if v is not NO_READER:
             return v
-    settings, legacy = _raw_owner_settings()
-    v = _nested(settings, key)
-    if v is _UNSET:
-        v = _nested(legacy, key)
+    v = _nested(_raw_owner_settings(), key)
     return None if v is _UNSET else v
 
 def settings_runs_root(home=None):
@@ -551,8 +545,8 @@ def settings_profile():
     <name>/` must EXIST — a stamped `dispatched_by` nobody can verify poisons the
     consent model (targets list the ghost, team readmodel resolves nothing) and is
     exactly the silent divergence #42 was about. Applies to the RESOLVED value
-    whatever subtree it came from (settings or legacy `config`), identically on every
-    reader, so a typo says 'does not exist' at the door instead of inventing an
+    wherever it came from, identically on every reader, so a typo says 'does
+    not exist' at the door instead of inventing an
     identity. The 'default' fallback (nothing configured) is untouched."""
     raw = owner_setting("profile")
     if raw is None:
@@ -742,27 +736,6 @@ def runs_root():
     if override:
         return Path(override)
     return hermes_home() / "workflows"
-
-def effective_runs_root(environ):
-    """The runs root a process RUNS UNDER, from its environment mapping (str->str, e.g. a
-    parsed /proc/<pid>/environ). `settings.runs_root` (this process's owner setting)
-    first — an owner-pinned root applies to every process of the estate, so a sibling
-    runner's env is judged against the same single root runs_root() answers; else
-    `WF_RUNS_ROOT` if set, else `HERMES_HOME/workflows`, else None (nothing to compare —
-    legacy `if homes:` guard)."""
-    try:
-        configured = settings_runs_root()
-    except ValueError:
-        configured = None   # liveness is a read path: a bad setting is the door's error, not ours
-    if configured is not None:
-        return configured
-    override = environ.get("WF_RUNS_ROOT", "")
-    if override:
-        return Path(override)
-    home = environ.get("HERMES_HOME", "")
-    if home:
-        return Path(home) / "workflows"
-    return None
 
 def hermes_root(home=None):
     """The non-secret Hermes ROOT: `HERMES_HOME.parent.parent` when HERMES_HOME is a
@@ -3056,9 +3029,6 @@ GRAPH_KEY_MIN_VERSION = {
 # (AGENTS 4d; a test gate compares them at HEAD).
 CODE_VERSION = "1.4.13"
 
-def code_version():
-    return CODE_VERSION
-
 def _padded_eq_len(a, b):
     if a is None or b is None:
         return a, b
@@ -4614,21 +4584,6 @@ _LOCK_PROBE_BATCH_CHILD = (
     "        os.close(fd)\n"
     "print(json.dumps(out))\n")
 
-def _lock_probe_children(lock_paths, timeout=8.0):
-    """Batch child-probe: {path: word}. Any batch failure answers 'unknown' for
-    EVERY entry (fail-closed busy, never free)."""
-    paths = [str(p) for p in lock_paths]
-    if not paths:
-        return {}
-    try:
-        p = subprocess.run([sys.executable, "-c", _LOCK_PROBE_BATCH_CHILD,
-                            json.dumps({str(i): q for i, q in enumerate(paths)})],
-                           capture_output=True, text=True, timeout=timeout)
-        raw = json.loads((p.stdout or "").strip().splitlines()[-1])
-    except Exception:
-        return {q: "unknown" for q in paths}
-    return {q: (raw.get(str(i)) or "unknown") for i, q in enumerate(paths)}
-
 def _proc_locks_index():
     """The kernel ledger in ONE read: {dev:ino-hex: [pid, ...]} for advisory
     FLOCK rows, or None when the ledger itself is unreadable (honest unknown —
@@ -4724,16 +4679,13 @@ def _lease_state(r):
         return "live", rec                      # beating right now => alive next door
     return "dead", rec                          # invisible AND silent: proven dead
 
-def _lease_live(r):
-    return _lease_state(r)[0] == "live"
-
 def _classify_lock_word(word, lock, r, ledger):
     """Fold one probe word + kernel ledger + lease into (state, detail).
       free    absent file, or uncontended probe (kernel proved nobody holds it)
       eacces  the path EXISTS but is unreadable — permission proves NOTHING about
               holders (B1): never free, never dead, heal must refuse
       busy    probe says held AND the kernel ledger has a row, or the ledger is
-              unreadable, or a live/fresh lease vouches (cross-ns fleet shape)
+              unreadable, or a live lease vouches (cross-ns fleet shape)
       wedged  probe Errno 11, ZERO ledger rows for the inode, AND the lease is
               proven dead: no live holder can be found anywhere we can look, yet
               the inode will not be granted. The #44 field shape.
@@ -4759,7 +4711,7 @@ def _classify_lock_word(word, lock, r, ledger):
         # (the field shows exactly that). Only the explicit operator verb
         # (release_lock) carries authority over this shape; wait never heals it.
         return "busy", {"probe": word, "ledger": "zero", "lease": "absent-legacy"}
-    if lv in ("live", "fresh"):
+    if lv == "live":
         return "busy", {"probe": word, "ledger": "zero", "lease": lv}
     return "wedged", {"probe": word, "ledger": "zero", "lease": lv,
                       "holder_pid": lease.get("pid")}
@@ -4779,7 +4731,19 @@ def runner_lock_states(runs):
     runs = [Path(x) for x in runs]
     if not runs:
         return {}
-    words = _lock_probe_children([r / "runner.lock" for r in runs])
+    # Batch child-probe (the one caller of the old _lock_probe_children, inlined
+    # at SLIM-30 WP-30): any failure answers 'unknown' for EVERY entry
+    # (fail-closed busy, never free); the empty-batch guard is the caller's
+    # `if not runs` above.
+    paths = [str(r / "runner.lock") for r in runs]
+    try:
+        p = subprocess.run([sys.executable, "-c", _LOCK_PROBE_BATCH_CHILD,
+                            json.dumps({str(i): q for i, q in enumerate(paths)})],
+                           capture_output=True, text=True, timeout=8.0)
+        raw = json.loads((p.stdout or "").strip().splitlines()[-1])
+        words = {q: (raw.get(str(i)) or "unknown") for i, q in enumerate(paths)}
+    except Exception:
+        words = {q: "unknown" for q in paths}
     ledger = _proc_locks_index()
     return {r: _classify_lock_word(words[str(r / "runner.lock")],
                                     r / "runner.lock", r, ledger) for r in runs}
@@ -8353,8 +8317,6 @@ def skey_node_prefixes(run_id, node_id):
 # sessions row carries that key as its title. One read-only query per view returns every
 # row for the run; rows fold per node/item across attempts. Deterministic liveness: a
 # running child's api_call_count / tool_call_count / last_activity_at move while it cooks.
-_METRIC_COLS = ("input_tokens", "output_tokens", "cache_read_tokens", "reasoning_tokens",
-                "api_call_count", "tool_call_count", "estimated_cost_usd")
 
 def child_metrics(run_id, home=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,

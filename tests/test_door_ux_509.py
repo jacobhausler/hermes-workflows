@@ -106,9 +106,9 @@ with patch.object(wfc, "plugin_version", lambda: ""):
 bad = {"name": "x", "nodes": [], "parmas": {}}
 res = door._validation_error(bad)
 check("A1 banner carries [door <code_version>]",
-      f"[door {wfcommon.code_version()}]" in res["error"], res["error"][:200])
-check("A2 machine field door_version",
-      res.get("door_version") == wfcommon.code_version(), str(res.get("door_version")))
+      f"[door {wfcommon.CODE_VERSION}]" in res["error"], res["error"][:200])
+check("A1 machine field door_version matches",
+      res.get("door_version") == wfcommon.CODE_VERSION, str(res.get("door_version")))
 check("A3 banner keeps 'graph invalid:' prefix",
       res["error"].startswith("graph invalid:"), res["error"][:80])
 with patch.object(wfc, "plugin_version", lambda: "9.9.9"):

@@ -337,24 +337,25 @@ def _validation_error(graph, run_dir=None):
     # on the reload boundary (plugin file newer/older than this process) the
     # banner says so — the audit's three round-trips were spent rediscovering
     # exactly this split. Machine field `door_version` rides beside the text.
-    _banner_ver = f" [door {_common.code_version()}]"
+    _banner_ver = f" [door {_common.CODE_VERSION}]"
     _reload_note = _common.door_reload_note()
     if _reload_note:
         _banner_ver += f" ({_reload_note})"
     return {"error": f"graph invalid: {head}{_banner_ver}",
             "error_class": "graph_invalid",
-            "door_version": _common.code_version(),
+            "door_version": _common.CODE_VERSION,
             "errors": errs}
 
 HERE = Path(__file__).resolve().parent
 
 def _owner_setting_read(key):
     """THE owner-settings read (#41/#42 share it with hermes_bin): plugin-scoped
-    ``_CTX.get_config`` -> ``plugins.entries.hermes-workflows.settings.<key>`` (legacy
-    ``config`` fallback inside core). None without a ctx or on any core rejection.
+    ``_CTX.get_config`` -> ``plugins.entries.hermes-workflows.settings.<key>``. None
+    without a ctx or on any core rejection.
     Installed into wfcommon so runs_root()/launcher_profile() read the SAME source at
     CALL time — no restart; a process without a door ctx (runner, dashboard, tests)
-    falls back there to the resolved home's config.yaml, read raw."""
+    falls back there to the resolved home's config.yaml, read raw (the pre-rename
+    ``config`` subtree is not read — cut at SLIM-30 WP-30, zero population)."""
     if not _CTX:
         return _common.NO_READER
     try:
@@ -421,8 +422,9 @@ def _hermes_bin():
     """Operator-controlled launcher; tool arguments never choose a child executable.
 
     get_config is already plugin-scoped — it resolves
-    plugins.entries.<id>.settings.<key> with a legacy ``config`` fallback — so one
-    relative read covers every legal place the launcher lives. Asking for a
+    plugins.entries.<id>.settings.<key> — so one
+    relative read covers every legal place the launcher lives (the pre-rename
+    ``config`` subtree stopped being a legal place at SLIM-30 WP-30). Asking for a
     reserved root (``plugins``, ``model``, ``security``, ``settings``) raises
     ValueError out of core (plugins_state._plugin_relative_segments), which used to
     kill every workflow launch at the door; reads stay guarded regardless.
