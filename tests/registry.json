@@ -84,13 +84,6 @@
     "after": []
   },
   {
-    "case": "test_approval_bridge_p5.py",
-    "tier": 1,
-    "burn": "p5",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_authoring_next_cut.py",
     "tier": 1,
     "burn": "#71",

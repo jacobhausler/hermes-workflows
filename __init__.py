@@ -5547,8 +5547,6 @@ def register(ctx):
     except Exception:
         pass  # fail-open: accounting absent, plugin intact
 
-    # P5 native gate presentation (config-gated, DEFAULT OFF): when settings
-
     # Child telemetry (est-wqml6): DEFAULT OFF BY ENVIRONMENT, not by config.
     # The two stock hooks it consumes (post_api_request, post_tool_call) are
     # registered ONLY where the runner's spawn pins HERMES_WF_TELEMETRY +
@@ -5568,30 +5566,5 @@ def register(ctx):
     except Exception:
         pass  # fail-open: telemetry absent, plugin intact
 
-    # P5 native-approval bridge (config-gated, DEFAULT OFF): when settings
-
-    # hooks_bridge_allow lists 'approval_bridge', held human gates are ALSO
-    # presented into the run owner's OWN session through core's public
-    # injection route (ctx.inject_message) and answered on the door's own
-    # release paths (tool action / desktop card) — no core private
-    # internals, no fallback to another session (upstream review
-    # NousResearch/hermes-agent#141665 point 2). The injected text is the run's
-    # runner-authored wake row verbatim plus a constant protocol footer — the
-    # bridge authors no gate prose. Off = a defs-only module exec + one
-    # in-memory settings read and nothing else: no registration, no thread.
-    # Degrades silently; desktop/tool release untouched.
-    if "_approval_bridge" not in globals():
-        globals()["_approval_bridge"] = None
-        try:
-            _ab_spec = importlib.util.spec_from_file_location(
-                "_hermes_workflows_approval_bridge", HERE / "approval_bridge.py")
-            _ab_mod = importlib.util.module_from_spec(_ab_spec)
-            _ab_spec.loader.exec_module(_ab_mod)
-            globals()["_approval_bridge"] = _ab_mod
-        except Exception:
-            pass
-    if globals()["_approval_bridge"] is not None:
-        globals()["_approval_bridge"].maybe_enable(
-            ctx, {"runs_root": runs_root, "act_release": act_release}, _common)
     ctx.register_command("wf", _wf_command, description="Workflow library: `/wf` lists, `/wf <name> [note]` replays a shelved graph",
                          args_hint="[name] [note]", argument_mode="text")

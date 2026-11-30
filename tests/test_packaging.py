@@ -230,15 +230,9 @@ def main() -> None:
             # FILE PATH when the token is allowed — same est-4vnq finding-4 shape.
             check("subagent_accounting.py ships in the ZIP (__init__.py spec-loads it)",
                   root + "subagent_accounting.py" in members)
-            # P5 (#431, est-431 lane): approval_bridge.py + its switch-board doc — the
-            # same finding-4 shape; an absent bridge armed per docs/native-hooks.md is a
-            # silent no-op on every ZIP install.
-            check("approval_bridge.py ships in the ZIP (__init__.py spec-loads it)",
-                  root + "approval_bridge.py" in members)
-            # #566 debt (est-hf4wq): wf.py spec-loads park_watch.py eagerly at
-            # module top (SLIM-30 WP-06) — absent from the ZIP the parked-hold
-            # watchdog is a hard ImportError at runner start (est-4vnq
-            # finding-4 pack law).
+            # #566 debt (est-hf4wq): wf.py imports park_watch.py at runtime
+            # (_park_watch_mod) — absent from the ZIP the parked-hold watchdog is a
+            # silent no-op on every packaged install (est-4vnq finding-4 pack law).
             check("park_watch.py ships in the ZIP (wf.py imports it at runtime)",
                   root + "park_watch.py" in members)
             check("docs/native-hooks.md ships in the ZIP (the p3/p5 discoverability doc)",
