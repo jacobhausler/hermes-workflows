@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
-import wfcommon
+import wf, wfcommon
 
 FAKE = str(HERE / "fake")
 fails = total = 0
@@ -82,7 +82,7 @@ check("A non-fan `from` refused",
 # ---- D. tally math (pure, deterministic; getattr-gated so a base lacking the
 # helper prints legible FAILs and lets B/C run — never a bare AttributeError) ----
 def _t(*a, **k):
-    fn = getattr(wfcommon, "consolidate_tally", None)
+    fn = getattr(wf, "consolidate_tally", None)
     return fn(*a, **k) if fn else {"verdict": "NO-HELPER", "missing": [], "pending_batch": []}
 t = _t(4, [{"batch": 1, "items": [0, 1], "status": "done"},
            {"batch": 2, "items": [2, 3], "status": "done"}])

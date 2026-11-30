@@ -301,56 +301,6 @@ def hermes_home():
         return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
 
 
-# ---------- originating-bot attribution (agent-first pane, 2026-10-03) ----------
-# run.json owner.session_id names the LAUNCHING session but not WHO it was. Core
-# stores every session in the profile that owns it: the estate root's own state.db
-# (root/default profile) and profiles/<name>/state.db (sessions: id, profile_name).
-# A read-only sweep of those tables resolves session -> bot name for the desktop
-# pane and the drawer; it NEVER writes and never fails a listing (a locked/absent
-# db just contributes no rows). TTL cache so a pane poll doesn't reopen every
-# profile's db; the cache is keyed by the NORMALIZED estate root (est-wk7l): a
-# named-profile home resolves through hermes_root() to the estate root, so sibling
-# profiles and the root's own default db participate, and one root's cached map can
-# never be served for a different root (a stale map is a wrong label, not a cache win).
-_PROFILE_BY_SESSION_TTL = 60.0
-_profile_by_session_cache = {}   # normalized root str -> {"at": ts, "map": {...}}
-
-
-def profiles_by_session(home=None):
-    """{session_id: profile_name} across the estate root's default db and every
-    profile's state.db (read-only). Absent/locked db or missing table contributes
-    nothing; a session absent from every table resolves to nothing — callers fall
-    back honestly, never invent."""
-    import time
-    root = hermes_root(home)          # named profile home -> estate root (normalizer)
-    key = str(root)
-    now = time.time()
-    c = _profile_by_session_cache.get(key)
-    if c is not None and now - c["at"] < _PROFILE_BY_SESSION_TTL:
-        return c["map"]
-    out = {}
-    try:
-        db_files = [root / "state.db", *sorted(profiles_root(home).glob("*/state.db"))]
-    except Exception:
-        db_files = []
-    for db in db_files:
-        try:
-            import sqlite3
-            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=1.5)
-            try:
-                for sid, prof in con.execute(
-                        "SELECT id, profile_name FROM sessions WHERE profile_name IS NOT NULL"):
-                    out[str(sid)] = str(prof)
-            finally:
-                con.close()
-        except Exception:
-            continue  # locked/foreign-schema/absent db: no rows, never an error
-    # every sweep commits its OWN answer for its OWN root (empty included): a
-    # different root never inherits the previous root's labels.
-    _profile_by_session_cache[key] = {"at": now, "map": out}
-    return out
-
-
 # ---------- owner settings (#41/#42: tool-bridge first-class) ----------
 # `plugins.entries.hermes-workflows.settings.{runs_root,profile}` are OWNER vocabulary,
 # read at CALL time (no restart) through the same plugin-scoped helper `_hermes_bin`
@@ -1326,91 +1276,6 @@ FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_
 # node declares which fan-out it serves and how big a batch triggers a child:
 CONSOLIDATE_KEYS = {"from", "batch"}
 
-
-def consolidate_tally(n_items, finals, inflight=0, pending_batch=None):
-    """The machine tally an agent-free consolidate node commits at the wave
-    boundary (census law: every dispatched item is ANSWERED or NAMED missing,
-    counted from records — the partner seat never gets to narrate coverage).
-
-      finals      committed batch-final rows [{batch, items:[i...], status,
-                  error_class?}, ...] read from consolidate/<fan>.jsonl
-      inflight    batch children still running when the tally is taken
-      pending_batch  indices collected for a batch that was never dispatched
-                  (flushed at wave end; it rides the tally as named, honest,
-                  never silently dropped)
-
-    An item is consolidated iff a final with status done/partial covers it.
-    Everything else is NAMED (never counted away). verdict:
-      'consolidated'        all items covered, nothing open
-      'consolidated_partial' some item not covered (named in `missing`)
-    """
-    pending_batch = pending_batch or []
-    covered, batch_rows = set(), []
-    for f in sorted(finals, key=lambda r: r.get("batch", 0)):
-        its = [i for i in f.get("items", []) if isinstance(i, int)]
-        ok = f.get("status") in ("done", "partial")
-        batch_rows.append({"batch": f.get("batch"), "items": its,
-                           "status": f.get("status"),
-                           "error_class": f.get("error_class")})
-        if ok:
-            covered.update(its)
-    missing = [i for i in range(n_items) if i not in covered]
-    return {"dispatched": n_items,
-            "consolidated": n_items - len(missing),
-            "missing": missing,
-            "open_inflight": inflight,
-            "pending_batch": list(pending_batch),
-            "batches": batch_rows,
-            "verdict": ("consolidated" if not missing and not inflight
-                        and not pending_batch else "consolidated_partial")}
-
-# ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
-# Two independent offices measured their run shelves before picking the constant:
-# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
-# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
-# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
-# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
-# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
-# ONLY if a future census shows misfires — added at the census, not pre-hung.
-STRAGGLER_GRACE_S = 180
-
-
-def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
-                      grace_s=STRAGGLER_GRACE_S):
-    """The pure cohort math behind the fanout.stragglers wake — no clock, no
-    filesystem, so the door and tests replay ledgers directly.
-
-      finish_ts   wall-clock finish stamps of COMPLETED items (>=1 or no verdict)
-      launch_ts   {index: spawn wall-clock} for still-open items (unlaunched/queued
-                  items are scheduling, not squirreling — they get no verdict)
-      durations_s completed items' own runtimes (seconds) — a legitimately slow
-                  cohort raises the floor with itself: floor = max(grace, p50)
-      open_idx    indices still open
-
-    t0 is the COHORT MEDIAN finish, never wave start: fast lanes declare sooner and
-    the constant self-calibrates per workflow shape. An item launched after t0 is
-    measured from its launch. Requires >=1 completed and >=2 open — a majority
-    already committed needs no smoke (quorum law); one lone long item is a timer
-    problem, not a cohort-straggler problem. Returns None (silent) or a dict with
-    the named counts the events.jsonl line carries."""
-    import statistics
-    if len(finish_ts) < 1 or len(open_idx) < 2:
-        return None
-    launched = [launch_ts[i] for i in open_idx if launch_ts.get(i) is not None]
-    if not launched:
-        return None                       # every open item is queued behind the cap:
-        #                                    scheduling, not squirreling — no verdict
-    t0 = statistics.median(finish_ts)
-    floor_s = max(grace_s, statistics.median(durations_s) if durations_s else 0)
-    # An item launched AFTER the cohort median is young: age it from its launch,
-    # never from t0 (a late wave-2 item under the cap must not read as a straggler).
-    oldest = max(now_ts - max(t0, lt) for lt in launched)
-    if oldest <= floor_s:
-        return None
-    return {"cohort_median_ts": t0, "floor_s": round(floor_s, 1),
-            "oldest_open_age_s": round(oldest, 1),
-            "open": sorted(open_idx), "done": len(finish_ts),
-            "items": len(finish_ts) + len(open_idx)}
 
 DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "model", "context",
                  "require_route",   # #25: bool — fail-closed pinned routes (see AGENT_KEYS)
@@ -3096,55 +2961,6 @@ def plugin_version():
         return ""
     m = re.search(r"(?m)^version:\s*(\S+)\s*$", text)
     return m.group(1) if m else ""
-
-def drift_report(repo_dir):
-    """Offline #125 probe against the nearest reachable LOCAL release tag.
-
-    Does not claim remote freshness. Reads only; error outranks version_mismatch,
-    then trailers_missing, then local_only. Counts describe tag..HEAD commits.
-    """
-    report: dict = dict(installed_version="unknown", upstream_latest="unknown",
-                  local_only_commits=None, trailers_missing=None, verdict="error")
-    try:
-        repo = Path(repo_dir).resolve()
-        manifest = (repo / "plugin.yaml").read_text()
-        m = re.search(r"(?m)^version:[ \t]*['\"]?(\d+(?:\.\d+)+)['\"]?[ \t]*$", manifest)
-        if not m:
-            raise ValueError("installed_version_missing_or_invalid")
-        report["installed_version"] = m.group(1)
-        changelog = (repo / "CHANGELOG.md").read_text()
-        if not re.search(r"(?m)^##[ \t]+\[?" + re.escape(m.group(1))
-                         + r"(?:\]|[ \t]|$)", changelog):
-            raise ValueError("changelog_heading_missing")
-        # Ignore caller-selected git state and forbid partial-clone lazy fetching.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
-        def git(verb, *args):
-            # The only subprocess boundary: no network verbs, shell, or user argv.
-            if verb not in ("describe", "rev-list", "log"):
-                raise ValueError("git_verb_not_allowed")
-            return subprocess.run(["git", verb, *args], cwd=repo, env=env,
-                                  capture_output=True, text=True, check=True,
-                                  timeout=15).stdout.strip()
-        tag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*",
-                  "--match", "[0-9]*", "HEAD")
-        latest = tag.removeprefix("v")
-        if not re.fullmatch(r"\d+(?:\.\d+)+", latest):
-            raise ValueError("release_tag_invalid")
-        report["upstream_latest"] = latest
-        span = tag + "..HEAD"
-        count = int(git("rev-list", "--count", span, "--"))
-        messages = git("log", "--format=%B%x00", span, "--").split("\0")
-        messages = [msg for msg in messages if msg.strip()]
-        if len(messages) != count:
-            raise ValueError("commit_log_count_mismatch")
-        missing = sum(not re.search(r"\(est-[^)\s]+\)|#\d+\b", msg) for msg in messages)
-        report.update(local_only_commits=count, trailers_missing=missing)
-        report["verdict"] = ("version_mismatch" if m.group(1) != latest else
-                             "trailers_missing" if missing else "local_only" if count else "clean")
-    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
-        report["error"] = f"{type(exc).__name__}: {exc}"
-    return report
 
 
 def version_tuple(v):
@@ -7578,17 +7394,6 @@ def _steer_state(r, nid):
         return None
     return {"queued": addressed, "baked": baked, "consumed": delivered}
 
-def run_executed(r):
-    """Was this run dir actually EXECUTED? A run that ever spawned work has
-    logs under <run>/logs; a zero-log dir is a fixture, not an executed run
-    (the 774-dir production leak was entirely zero-log fixtures — est-2ek.1.762
-    census). Read-only, never raises."""
-    try:
-        logs = r / "logs"
-        return logs.is_dir() and any(logs.iterdir())
-    except OSError:
-        return False
-
 
 def run_summary(runs, executed=None):
     """Counts cover the complete census, even when a caller returns a recent page.
@@ -7613,35 +7418,6 @@ def _downstream(byid):
                 kids[a].append(n["id"])
     return kids
 
-def blocked_legibility(nodes, states, blocked):
-    """Read-only context for run.blocked: finished work that cannot converge and
-    the failed roots upstream of each blocked-pending node. Reuse the same
-    dependency adjacency as amend_preview; preserve graph order in every list."""
-    byid = {n["id"]: n for n in nodes}
-    kids = _downstream(byid)
-    blocked_set = set(blocked)
-    failed = [n["id"] for n in nodes if states[n["id"]] == "failed"]
-    blockers = {nid: [] for nid in blocked}
-    unconverged = []
-    for n in nodes:
-        nid = n["id"]
-        if states[nid] not in ("failed", "done", "partial"):
-            continue
-        seen, stack = set(), list(kids[nid])
-        while stack:
-            child = stack.pop()
-            if child in seen:
-                continue
-            seen.add(child)
-            stack.extend(kids[child])
-        hits = blocked_set & seen
-        if states[nid] in ("done", "partial") and hits:
-            unconverged.append(nid)
-        elif nid in failed:
-            for target in blocked:
-                if target in hits:
-                    blockers[target].append(nid)
-    return unconverged, blockers
 
 def residue(nodes, states, blocked, unconverged, outputs):
     """est-ij0: classify run.blocked residue by CAUSE, not crowd.
@@ -7676,71 +7452,6 @@ def residue(nodes, states, blocked, unconverged, outputs):
         v = out.get("verdict") if isinstance(out, dict) else None
         verdicts[nid] = {"status": states.get(nid), "verdict": v if isinstance(v, str) else None}
     return {"data_dead": data_dead, "order_dead": order_dead, "verdicts": verdicts}
-
-def apply_node_patch(old_graph, patch_obj):
-    """est-2del: per-node patch for amend — change a couple of fields without
-    resubmitting the whole (multi-KB) graph. Pure + fail-closed:
-
-      - patch_obj is {"nodes": {id: {field: value}}, "name": str}? — `nodes` is
-        the ONLY structural key; anything else is refused, so a typo'd patch
-        can never silently drop authoring (adding NEW nodes stays full-graph
-        work: patch edits, it does not author).
-      - a node's patch is a SHALLOW field merge; a field value of null deletes
-        the field; patching `id` or patching an unknown node id is refused by
-        name (no silent no-op, no re-keying).
-      - "name", when present, replaces the graph name.
-    Returns a NEW graph (deep-copied nodes, original order); never mutates.
-    Raises ValueError with a named reason — the door turns it into a typed
-    refusal before anything is written."""
-    import copy as _copy
-    if not isinstance(patch_obj, dict):
-        raise ValueError("patch must be an object")
-    unknown = sorted(set(patch_obj) - {"nodes", "name"})
-    if unknown:
-        raise ValueError(f"patch keys {unknown} not allowed (only 'nodes' and 'name')")
-    nodes = patch_obj.get("nodes")
-    if nodes is None and "name" not in patch_obj:
-        raise ValueError("patch is empty: needs nodes and/or name")
-    if nodes is not None:
-        if not isinstance(nodes, dict) or not nodes:
-            raise ValueError("patch.nodes must be a non-empty object of node id -> field updates")
-    if not isinstance(old_graph, dict) or not isinstance(old_graph.get("nodes"), list):
-        raise ValueError("committed graph has no nodes to patch")
-    byid = {}
-    for n in old_graph["nodes"]:
-        if isinstance(n, dict) and isinstance(n.get("id"), str):
-            byid[n["id"]] = n
-    new_nodes = []
-    seen = set()
-    for n in old_graph["nodes"]:
-        nid = n.get("id") if isinstance(n, dict) else None
-        if isinstance(nid, str) and nodes and nid in nodes:
-            upd = nodes[nid]
-            seen.add(nid)
-            if not isinstance(upd, dict) or not upd:
-                raise ValueError(f"patch.nodes.{nid} must be a non-empty object of field updates")
-            if "id" in upd:
-                raise ValueError(f"patch.nodes.{nid} cannot change the node id")
-            m = _copy.deepcopy(n)
-            for k, v in upd.items():
-                if v is None:
-                    m.pop(k, None)
-                else:
-                    m[k] = _copy.deepcopy(v)
-            new_nodes.append(m)
-        else:
-            new_nodes.append(_copy.deepcopy(n))
-    if nodes:
-        missing = sorted(set(nodes) - seen)
-        if missing:
-            raise ValueError(f"patch names unknown node ids {missing} (patch edits existing nodes only; adding nodes needs the full graph)")
-    out = _copy.deepcopy(old_graph)
-    out["nodes"] = new_nodes
-    if "name" in patch_obj:
-        if not isinstance(patch_obj["name"], str) or not patch_obj["name"]:
-            raise ValueError("patch.name must be a non-empty string")
-        out["name"] = patch_obj["name"]
-    return out
 
 
 def amend_preview(r, new_nodes):

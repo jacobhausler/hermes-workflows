@@ -121,7 +121,6 @@ runs_root = wfcommon.runs_root
 hermes_root = wfcommon.hermes_root
 profile_home = wfcommon.profile_home
 find_run = wfcommon.find_run
-blocked_legibility = wfcommon.blocked_legibility
 residue = wfcommon.residue
 release_law = wfcommon.release_law
 released_partials = wfcommon.released_partials
@@ -10771,6 +10770,55 @@ def capture_fanout_inputs_batch(run, lock, node, byid, items):
     return {i: sk for i, sk, _ in plans if i in published}
 
 
+# ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
+# Two independent offices measured their run shelves before picking the constant:
+# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
+# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
+# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
+# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
+# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
+# ONLY if a future census shows misfires — added at the census, not pre-hung.
+STRAGGLER_GRACE_S = 180
+
+
+def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
+                      grace_s=STRAGGLER_GRACE_S):
+    """The pure cohort math behind the fanout.stragglers wake — no clock, no
+    filesystem, so the door and tests replay ledgers directly.
+
+      finish_ts   wall-clock finish stamps of COMPLETED items (>=1 or no verdict)
+      launch_ts   {index: spawn wall-clock} for still-open items (unlaunched/queued
+                  items are scheduling, not squirreling — they get no verdict)
+      durations_s completed items' own runtimes (seconds) — a legitimately slow
+                  cohort raises the floor with itself: floor = max(grace, p50)
+      open_idx    indices still open
+
+    t0 is the COHORT MEDIAN finish, never wave start: fast lanes declare sooner and
+    the constant self-calibrates per workflow shape. An item launched after t0 is
+    measured from its launch. Requires >=1 completed and >=2 open — a majority
+    already committed needs no smoke (quorum law); one lone long item is a timer
+    problem, not a cohort-straggler problem. Returns None (silent) or a dict with
+    the named counts the events.jsonl line carries."""
+    import statistics
+    if len(finish_ts) < 1 or len(open_idx) < 2:
+        return None
+    launched = [launch_ts[i] for i in open_idx if launch_ts.get(i) is not None]
+    if not launched:
+        return None                       # every open item is queued behind the cap:
+        #                                    scheduling, not squirreling — no verdict
+    t0 = statistics.median(finish_ts)
+    floor_s = max(grace_s, statistics.median(durations_s) if durations_s else 0)
+    # An item launched AFTER the cohort median is young: age it from its launch,
+    # never from t0 (a late wave-2 item under the cap must not read as a straggler).
+    oldest = max(now_ts - max(t0, lt) for lt in launched)
+    if oldest <= floor_s:
+        return None
+    return {"cohort_median_ts": t0, "floor_s": round(floor_s, 1),
+            "oldest_open_age_s": round(oldest, 1),
+            "open": sorted(open_idx), "done": len(finish_ts),
+            "items": len(finish_ts) + len(open_idx)}
+
+
 def run_agent_node(run, meta, byid, node, outputs, steering):
     """NEVER raises: any unexpected error is committed as a node failure so the wave
     boundary and the runner's terminal event always happen (fleet-review F: silent death)."""
@@ -10921,7 +10969,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # TEST/launcher seam on run.json (never a graph key — FANOUT_KEYS omits
             # it, so a graph that writes `straggler_grace_s` fails validation with
             # "unknown key": the author cannot tune the clock they're timed by).
-            grace_s = meta.get("straggler_grace_s") or wfcommon.STRAGGLER_GRACE_S
+            grace_s = meta.get("straggler_grace_s") or STRAGGLER_GRACE_S
             poll_s = meta.get("straggler_poll_s") or 30.0   # same launcher seam
             def _straggler_eval():
                 # Verdict + once-per-driven-wave latch + events.jsonl line + notify,
@@ -10934,7 +10982,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # ever makes the census stricter (>=2 open), never a missed fire.
                 with strag_lock:
                     open_idx = [j for j, x in enumerate(results) if x is None]
-                    v = wfcommon.straggler_verdict(time.time(), census["finish"],
+                    v = straggler_verdict(time.time(), census["finish"],
                                                    launch_ts, census["dur"], open_idx,
                                                    grace_s=grace_s)
                     if v is None:
@@ -11004,7 +11052,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # A batch child is an ordinary agent child (own skey, budget, retry)
             # templated from the PARTNER node and fed the batch's canonical records;
             # verdicts append consolidate/<fan>.batches.jsonl. The partner itself
-            # never spawns: it commits wfcommon.consolidate_tally (machine census:
+            # never spawns: it commits consolidate_tally (machine census:
             # every item answered or NAMED missing) at the wave boundary. batch=1 is
             # "as they finish"; batch=N batches; the open batch always flushes with
             # its tail NAMED at wave end / stop / quorum — never silently dropped.
@@ -12436,6 +12484,80 @@ def arm_tick(async_boot=False):
     return _do()
 
 
+def consolidate_tally(n_items, finals, inflight=0, pending_batch=None):
+    """The machine tally an agent-free consolidate node commits at the wave
+    boundary (census law: every dispatched item is ANSWERED or NAMED missing,
+    counted from records — the partner seat never gets to narrate coverage).
+
+      finals      committed batch-final rows [{batch, items:[i...], status,
+                  error_class?}, ...] read from consolidate/<fan>.jsonl
+      inflight    batch children still running when the tally is taken
+      pending_batch  indices collected for a batch that was never dispatched
+                  (flushed at wave end; it rides the tally as named, honest,
+                  never silently dropped)
+
+    An item is consolidated iff a final with status done/partial covers it.
+    Everything else is NAMED (never counted away). verdict:
+      'consolidated'        all items covered, nothing open
+      'consolidated_partial' some item not covered (named in `missing`)
+    """
+    pending_batch = pending_batch or []
+    covered, batch_rows = set(), []
+    for f in sorted(finals, key=lambda r: r.get("batch", 0)):
+        its = [i for i in f.get("items", []) if isinstance(i, int)]
+        ok = f.get("status") in ("done", "partial")
+        batch_rows.append({"batch": f.get("batch"), "items": its,
+                           "status": f.get("status"),
+                           "error_class": f.get("error_class")})
+        if ok:
+            covered.update(its)
+    missing = [i for i in range(n_items) if i not in covered]
+    return {"dispatched": n_items,
+            "consolidated": n_items - len(missing),
+            "missing": missing,
+            "open_inflight": inflight,
+            "pending_batch": list(pending_batch),
+            "batches": batch_rows,
+            "verdict": ("consolidated" if not missing and not inflight
+                        and not pending_batch else "consolidated_partial")}
+
+
+def blocked_legibility(nodes, states, blocked):
+    """Read-only context for run.blocked: finished work that cannot converge and
+    the failed roots upstream of each blocked-pending node. Builds the same
+    dependency adjacency the read model's amend_preview uses; preserves graph
+    order in every list."""
+    byid = {n["id"]: n for n in nodes}
+    kids = {i: [] for i in byid}
+    for n in nodes:
+        for a in n.get("after", []):
+            if a in kids:
+                kids[a].append(n["id"])
+    blocked_set = set(blocked)
+    failed = [n["id"] for n in nodes if states[n["id"]] == "failed"]
+    blockers = {nid: [] for nid in blocked}
+    unconverged = []
+    for n in nodes:
+        nid = n["id"]
+        if states[nid] not in ("failed", "done", "partial"):
+            continue
+        seen, stack = set(), list(kids[nid])
+        while stack:
+            child = stack.pop()
+            if child in seen:
+                continue
+            seen.add(child)
+            stack.extend(kids[child])
+        hits = blocked_set & seen
+        if states[nid] in ("done", "partial") and hits:
+            unconverged.append(nid)
+        elif nid in failed:
+            for target in blocked:
+                if target in hits:
+                    blockers[target].append(nid)
+    return unconverged, blockers
+
+
 def main(run_id):
     run = find_run(run_id)   # resolved runs_root first; a pre-fix run stays resumable from the launch root
     # #152 T3 provenance read (first reader wins — the key NEVER rides into a
@@ -12946,7 +13068,7 @@ def main(run_id):
         # est-fanout-cell (sys-96dcod): consolidate partners commit at the wave
         # boundary from the machine record — zero spawn of their own (their batch
         # children were streamed DURING the fan's wave), zero prose verdict. The
-        # tally is wfcommon.consolidate_tally over consolidate/<fan>.json +
+        # tally is consolidate_tally over consolidate/<fan>.json +
         # <fan>.batches.jsonl: every dispatched item answered by a done/partial
         # batch final or NAMED missing (failed members, undelivered tails). The
         # fan failed => the partner fails typed (join-parent law, never a hang).
@@ -12974,7 +13096,7 @@ def main(run_id):
                             pass
             except OSError:
                 pass
-            tally = wfcommon.consolidate_tally(
+            tally = consolidate_tally(
                 int(_led.get("dispatched") or 0), finals,
                 inflight=0, pending_batch=_led.get("pending") or [])
             # The partner's boundary done is a COMMIT EDGE like the agent
