@@ -1,0 +1,31 @@
+{
+ "lane": "closecrew5 / bd_2026-11-13-s20-dogfood-linux — lap3 (close-verification sweep)",
+ "candidate": "93701e631ca00b84c73d89bec4f900504c2d320b",
+ "branch": "ship20/closecrew5/s20-dogfood-linux (base tip 07e0268, already on origin)",
+ "date_utc": "2026-11-30",
+ "verdict": "CLOSE (--force: deps bd_2026-11-13-35f OPEN and bd_2026-11-13-s20-final-rc-check IN_PROGRESS are release-go ordering edges, not gaps in this row's evidence)",
+ "gathered_now": {
+  "digest_reproduction": {
+   "command": "git worktree add --detach .../df3-lap3-wt 93701e6 && cd there && python3 scripts/pack.py --output hw.zip",
+   "sha256": "d09b85992fa5ec7eba3b1ebc9a5f28db6a6e521845f9b8d681fe8ae4b13e221e",
+   "matches_lap1_lap2": true,
+   "zip_entries": 577,
+   "inner_sha256sums": "575 OK / 0 FAILED (verified via python zipfile rehash of every manifest row)",
+   "source_files": 575
+  },
+  "manifest_validate": "hermes plugins validate <tree@93701e6> -> 'Validation passed.' rc=0",
+  "ci_admission": "gh run view 46310325032 -> conclusion=success status=completed headSha=e9fd8e6 (full 8-shard suite + gates on this branch's pack receipt commit)",
+  "no_live_footprint_now": "estate plugin.yaml sha256 0d6b905069223694470fea38793dea804bea969b49f9f96dae0153c792df3731 (identical to the before/after stamp in the lap2 receipt); ps: 0 hermes-serve processes on isolated 95xx ports; lap2 iso-home dir removed"
+ },
+ "runtime_legs_per_landed_lap2_receipt": {
+  "gateway_mount": "isolated HOME/HERMES_HOME hermes serve --port 9525 -> 'Mounted plugin API routes: /api/plugins/hermes-workflows/' (gui.log 23:40:30)",
+  "cli": "wf.py validate at the installed address -> VALID rc=0",
+  "tools_door_loop": "run/status/wait/release/stop/doctor_version from installed __init__.py, hermetic park-fake children",
+  "gate": "run 20261129-232942-df-gate held -> release ship -> done (nodes a1,g,a2)",
+  "stop": "run 20261129-234202-df-stop2 -> node.failed error_class=cancelled ms=1757 + run.stopped -> status stopped, child dead",
+  "recovery": "run 20261129-233109-df-recover SIGKILL runner -> interrupted -> wait re-drive -> done, replay-skip spawn count 1",
+  "interrupted_replacement": "20261129-234210-df-repl2: install dir replaced wholesale while interrupted -> door reload -> resumed done; doctor_version source_commit 93701e6 drift=false",
+  "rollback_readback": "swap to v1.4.12 zip (6a5840231d300861fa5c560f6e131c92668d310a04365dcce97f4db94038d99b, commit b0cadbf) -> old door reads new run dir done -> roll-forward -> source_commit 93701e6"
+ },
+ "acceptance_mapping": "digest-bound fresh install (digest_reproduction + isolated_install in lap2 receipt) / CLI+gateway+tools (runtime_legs) / representative gate,Stop,recovery (runtime_legs) / interrupted replacement and rollback readback (runtime_legs) / no live footprint (no_live_footprint_now)"
+}
