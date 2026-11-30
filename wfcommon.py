@@ -8360,53 +8360,69 @@ def child_metrics(run_id, home=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
     model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
     import sqlite3
+    import time
     home = Path(home) if home else hermes_home()
     db = home / "state.db"
     if not db.exists():
         return {}
     out = {}
-    try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+    # bd_2026-11-13-uhag: a read-only connection cannot WAIT out another
+    # process's open write transaction — with the rollback journal present,
+    # sqlite returns SQLITE_BUSY to an ro handle immediately (the busy
+    # timeout never fires; a read-only handle may not roll the journal
+    # back). A fold racing a live child's session-row INSERT therefore read
+    # {} — the low-lie the amended-roster witness caught red at 93701e6:
+    # the re-keyed view lost item_metrics for a fan-out node whose records
+    # and rows exist (tests/test_amended_roster_race_cj2.py, dict leg).
+    # ONE query per attempt, bounded retries, retries-exhausted keeps the
+    # documented {} (genuinely unreadable stays honest absence).
+    rows = None
+    for attempt in range(4):
         try:
-            cols = [r[1] for r in c.execute("pragma table_info(sessions)")]
-            have_bp = "billing_provider" in cols
-            bp_sel = "billing_provider, " if have_bp else ""
-            # bd_2026-11-13-cj2: sessions.id rides the fold (recorded stored
-            # session ids). Minimal historical schemas without an id column
-            # (the parity fixtures) read NULL there — honest absence, the fold
-            # gains no key, and the legacy payload shape stays byte-identical.
-            id_sel = "id, " if "id" in cols else "NULL, "
-            # Wave D (bd_2026-11-13-cj2, captain counterexample): expiry is observable
-            # ONLY at this authoritative lookup — the SDK was inspected at wiring time
-            # (apps/desktop/src/sdk/index.ts): a plain openSession never checks
-            # existence and never rejects a dead destination (only the
-            # awaitHydration/supersede paths reject), so the plugin cannot learn
-            # expiry at click time. The row's own expiry_finalized flag is the fact.
-            # Schemas without the column read never-expired (honest absence — a
-            # historical payload gains no key). rowid rides too: the per-home
-            # chronology stamp the cross-home merge in run_child_metrics sorts by
-            # (sessions is a rowid table — core persistence/sqlite/_schema_ddl.py).
-            exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
-            # Collapse-to-one (AGENTS 4c.12): the sort is TOTAL by (started_at,
-            # rowid). Chronology, not the attempt SUFFIX: titles end `#aN` and
-            # `#a10` sorts lexicographically BEFORE `#a2` (the Wave A review
-            # counterexample — the pane then opened the older attempt).
-            # NULL started_at (an unfinished/legacy row) sorts first: an unknown
-            # time never impersonates the NEWEST attempt. Ties break by rowid =
-            # insertion order, and a re-attempt always inserts later, so the
-            # fresh session wins the last slot — the selector's "last entry =
-            # current attempt" law holds without parsing titles.
-            rows = c.execute(
-                f"select {id_sel}title, model, {bp_sel}input_tokens, output_tokens, cache_read_tokens, reasoning_tokens, "
-                "api_call_count, tool_call_count, estimated_cost_usd, last_activity_at, "
-                "last_activity_description, ended_at, started_at, "
-                f"{exp_sel}rowid from sessions where title like ? "
-                "order by started_at, rowid",
-                (f"wf:{run_id}:%",)).fetchall()
-        finally:
-            c.close()
-    except Exception:
-        return {}
+            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            try:
+                cols = [r[1] for r in c.execute("pragma table_info(sessions)")]
+                have_bp = "billing_provider" in cols
+                bp_sel = "billing_provider, " if have_bp else ""
+                # bd_2026-11-13-cj2: sessions.id rides the fold (recorded stored
+                # session ids). Minimal historical schemas without an id column
+                # (the parity fixtures) read NULL there — honest absence, the fold
+                # gains no key, and the legacy payload shape stays byte-identical.
+                id_sel = "id, " if "id" in cols else "NULL, "
+                # Wave D (bd_2026-11-13-cj2, captain counterexample): expiry is observable
+                # ONLY at this authoritative lookup — the SDK was inspected at wiring time
+                # (apps/desktop/src/sdk/index.ts): a plain openSession never checks
+                # existence and never rejects a dead destination (only the
+                # awaitHydration/supersede paths reject), so the plugin cannot learn
+                # expiry at click time. The row's own expiry_finalized flag is the fact.
+                # Schemas without the column read never-expired (honest absence — a
+                # historical payload gains no key). rowid rides too: the per-home
+                # chronology stamp the cross-home merge in run_child_metrics sorts by
+                # (sessions is a rowid table — core persistence/sqlite/_schema_ddl.py).
+                exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
+                # Collapse-to-one (AGENTS 4c.12): the sort is TOTAL by (started_at,
+                # rowid). Chronology, not the attempt SUFFIX: titles end `#aN` and
+                # `#a10` sorts lexicographically BEFORE `#a2` (the Wave A review
+                # counterexample — the pane then opened the older attempt).
+                # NULL started_at (an unfinished/legacy row) sorts first: an unknown
+                # time never impersonates the NEWEST attempt. Ties break by rowid =
+                # insertion order, and a re-attempt always inserts later, so the
+                # fresh session wins the last slot — the selector's "last entry =
+                # current attempt" law holds without parsing titles.
+                rows = c.execute(
+                    f"select {id_sel}title, model, {bp_sel}input_tokens, output_tokens, cache_read_tokens, reasoning_tokens, "
+                    "api_call_count, tool_call_count, estimated_cost_usd, last_activity_at, "
+                    "last_activity_description, ended_at, started_at, "
+                    f"{exp_sel}rowid from sessions where title like ? "
+                    "order by started_at, rowid",
+                    (f"wf:{run_id}:%",)).fetchall()
+            finally:
+                c.close()
+            break
+        except Exception:
+            if attempt == 3:
+                return {}
+            time.sleep(0.02 * (attempt + 1))
     for _db_row in rows:
         # SELECT tail: started_at, expired, rowid.
         started, expired, rowid = _db_row[-3], _db_row[-2], _db_row[-1]
