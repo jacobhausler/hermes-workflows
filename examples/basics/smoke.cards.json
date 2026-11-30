@@ -14,7 +14,7 @@
       "title": "Contract",
       "items": [
         "{{nodes}} nodes, {{fanouts}} fan-out: seed -> lanes -> final",
-        "No gates, no schemas: pure spawn-and-commit sanity shape",
+        "No gates; minimal {result} schemas make a garbage answer fail the smoke, not pass it",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ]
     }

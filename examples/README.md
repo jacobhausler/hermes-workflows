@@ -37,7 +37,7 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 
 | File | Shape | Teaches |
 |---|---|---|
-| [`smoke.json`](basics/smoke.json) | agent → 2-way fan-out → agent | The provider smoke test: the shortest legal path that proves a route answers before you trust a real graph with it. No seeds, no gates, no schemas. |
+| [`smoke.json`](basics/smoke.json) | agent → 2-way fan-out → agent | The provider smoke test: the shortest legal path that proves a route answers before you trust a real graph with it. No seeds, no gates; the first two nodes carry minimal `{result}` schemas — a route that answers with garbage fails the smoke instead of passing it quietly. |
 | [`approve-publish.json`](basics/approve-publish.json) | draft → human gate → single arm | The two gate laws: a human `gate` holds until released, and complementary `when` + `on_skip: "prune"` branches route exactly one arm. |
 | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | judge → verdict-branch pair | Routing on a *machine* answer instead of a human one. |
 | [`human-atom.json`](basics/human-atom.json) | brief echo → human hold → join | The decision-park starter: a human hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is on a fresh install. |
@@ -52,7 +52,7 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | roster → no-quorum barrier → tally | Deterministic tally over N machines: every item answered or *named missing*, counts computed from the record, a dead gauge prints as a loud red row, never silent loss. |
 | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | raced probe ‖ reconciled barrier | The speed/coverage contrast in one run: `quorum` cancels stragglers (report them honestly); the no-quorum barrier reconciles survivors against a master catalog. |
 | [`rubric-repair.workflow.json`](build/rubric-repair.workflow.json) | author → blind rubric → one repair → re-score → stop rule | The smallest honest admission pipeline: the rubric seat re-reads the record AS COMMITTED, exactly one repair round exists, a second disagreement is the stop rule (never another loop), and the disposition node fires on its one live dependency whichever path the gates took. |
-| [`admission-lap.workflow.json`](build/admission-lap.workflow.json) | typed params + door-time seams | The worked launch contract: `pin`/`tune` slots, a `where` depth-ladder that removes the peer seat at launch time, a `by` verb-family patch on the report's context — and one refusal naming every missing/unknown/undomain binding before any write. |
+| [`admission-lap.workflow.json`](build/admission-lap.workflow.json) | typed params + door-time seams | The worked launch contract: `pin`/`tune` slots, a `where` depth-ladder that removes the audit lane at launch time, a `by` verb-family patch on the work node's goal — and one refusal naming every missing/unknown/undomain binding before any write. |
 | [`crew-shape.workflow.json`](build/crew-shape.workflow.json) | orders → crew barrier → re-run verify → closeout | The canonical crew shape: a barrier fan-out executes one stock command per order, and the verify seat re-runs every command ITSELF — evidence-without-command is a failed lane, an unreproducible `ok:true` outranks the lane's own claim, and every unsaid order is NAMED, never counted out. |
 
 ## review/ — independent judgment
