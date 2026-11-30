@@ -10558,6 +10558,17 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
             return r
     return r
 
+def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
+    """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
+    bounded, #61 quiesce): the fan-out item worker and the solo branch
+    hand-inlined identical copies. `ident` is every rung's ev_kw
+    (read-only there) and feeds the bounded ladder's index (absent on a solo
+    node); `cancel` (wf159c finding 3) rides park/transient only."""
+    r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
+    r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
+    r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
+    return _final_quiesce(meta, r, kind, ident)   # #61: never commit over a live tree
+
 def _harvest_clamp(node, r):
     """est-ggqs clamp policy, per node (`harvest_policy`, agent key; solo nodes —
     a fan-out aggregate already merges harvest credit). Runs at the commit edge
@@ -11484,14 +11495,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             _seat_release(held.pop())
                     return r
                 try:
-                    r = _ratelimit_park(meta, spawn(), spawn, "item",   # est-t0vz
-                                        {"node": nid, "index": i}, node=node,
-                                        cancel=fo_cancel)                  # wf159c finding 3
-                    r = _transient_retry(meta, r, spawn, "item", {"node": nid, "index": i},
-                                         node=node, cancel=fo_cancel)
-                    r = _bounded_retry_tuned(meta, r, spawn, "item", {"node": nid, "index": i},
-                                             node=node, index=i)
-                    r = _final_quiesce(meta, r, "item", {"node": nid, "index": i})   # #61
+                    r = _drive_retry_ladders(meta, spawn, "item", {"node": nid, "index": i},
+                                             node, cancel=fo_cancel)
                 except Exception as e:
                     r = {"status": "failed", "error": f"worker crashed: {type(e).__name__}: {e}",
                          "error_class": "crashed", "ms": 0}
@@ -11777,10 +11782,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return run_child(meta, node, byid, node.get("goal", ""), node.get("context", ""),
                                      node.get("schema"), steering=steering, skey=sk, inputs=inputs_txt,
                                      resume_preamble=resume_preamble, **kw)
-            r = _ratelimit_park(meta, spawn(), spawn, "node", {"node": nid}, node=node)  # est-t0vz
-            r = _transient_retry(meta, r, spawn, "node", {"node": nid}, node=node)
-            r = _bounded_retry_tuned(meta, r, spawn, "node", {"node": nid}, node=node)
-            r = _final_quiesce(meta, r, "node", {"node": nid})   # #61: never commit over a live tree
+            r = _drive_retry_ladders(meta, spawn, "node", {"node": nid}, node)
             r = _stamp_served(meta, r, node)   # dad50be0: seat truth at the commit, never the alias
             r = _lane_gate(run, node, r)   # 64c6772b: a declared lane must be clean at commit
             r = _harvest_clamp(node, r)    # est-ggqs: per-node clamp policy (default strict)
