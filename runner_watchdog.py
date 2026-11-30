@@ -197,6 +197,15 @@ def _wake_native():
 
 
 def _wake_ids(r):
+    """tids of SETTLED wake rows — the same law the runner's ledger applies:
+    a row settles on an explicit delivered that is True-or-None; a
+    delivered:False row is try-later and does NOT dedupe a re-drive
+    (bd_2026-11-13-efps). Pre-fix every id settled, so a reap wake whose
+    delivery failed wrote its row, was 'deduped' on every later tick, and
+    never re-drove — the watchdog had exactly the dead-drop the rail lost.
+    Rows predating the delivered field keep deduping (a legacy row settles
+    nothing new; re-noticing a landed transition costs one idempotent turn,
+    re-noticing a never-attempted one costs a row)."""
     ids = set()
     try:
         for line in (Path(r) / "wake.jsonl").read_text(errors="replace").splitlines():
@@ -204,7 +213,9 @@ def _wake_ids(r):
                 row = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(row, dict) and row.get("id"):
+            if (isinstance(row, dict) and row.get("id")
+                    and (row.get("delivered") is not False
+                         or "delivered" not in row)):
                 ids.add(row["id"])
     except OSError:
         pass

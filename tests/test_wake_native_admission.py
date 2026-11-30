@@ -222,9 +222,10 @@ try:
     })
     nw._connect = fake_connect(client4, [])
     r4 = mk_run("nv-4", "local")
+    os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"   # efps: the pre-fix one-shot shape
     out = wf.notify(r4, "gate.held", key="g1")
     rows = ledger(r4)
-    check("ambiguous transport failure is try-later (false, native_retry)",
+    check("ambiguous transport failure is try-later (false, native_retry) [one-shot shape]",
           out == "undelivered" and rows[0].get("delivered") is False
           and rows[0].get("error_class") == "native_retry", str(rows))
     out = wf.notify(r4, "gate.held", key="g1")
@@ -235,6 +236,84 @@ try:
     check("retry reused the STABLE input_id (both submits, equal to the row id)",
           len(submits) == 2 and submits[0].get("input_id") == submits[1].get("input_id")
           == rows[-1].get("id"), str(submits))
+    os.environ.pop("WF_WAKE_NATIVE_ATTEMPTS", None)
+
+    # efps (bd_2026-11-13-efps): the IN-CALL ladder — a first-try drop lands
+    # inside ONE notify() call under the same tid. A terminal wake has no next
+    # event to piggyback, so waiting for the next boundary to re-drive was the
+    # dead-drop; the ledger stamps the attempt count on the row.
+    attempts2 = {"n": 0}
+
+    def flaky_submit2(method, params):
+        attempts2["n"] += 1
+        if attempts2["n"] == 1:
+            raise FakeRPCError("connection failed; turn outcome is unknown")
+        return {"admission_id": "adm-4b", "status": "queued"}
+    client4b = FakeClient({
+        "session.resume": exact_sid_resume(STORED_SID),
+        "prompt.submit": flaky_submit2,
+        "prompt.receipt": {"admission_id": "adm-4b", "status": "queued", "ref": {"session_id": STORED_SID}},
+    })
+    nw._connect = fake_connect(client4b, [])
+    r4b = mk_run("nv-4b-incall", "local")
+    os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "3"
+    out = wf.notify(r4b, "gate.held", key="g1")
+    rows = ledger(r4b)
+    submits4b = [p for m, p in client4b.calls if m == "prompt.submit"]
+    check("efps in-call redrive: first-try drop lands inside ONE notify",
+          out == "delivered" and len(rows) == 1 and rows[0].get("delivered") is True
+          and rows[0].get("wake_attempts") == 2, str(rows))
+    check("efps in-call redrive reuses the STABLE input_id across internal attempts",
+          len(submits4b) == 2 and submits4b[0].get("input_id") == submits4b[1].get("input_id")
+          == rows[0].get("id"), str(submits4b))
+
+    # efps fidelity: a NAMED refusal code rides its true code — the old
+    # _reason() collapsed every non-REFUSAL exception into transport_error,
+    # so the field census could not tell a busy session from a dead network.
+    for code in ("session_busy", "runtime_coordination_required"):
+        os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"
+        clientF = FakeClient({
+            "session.resume": exact_sid_resume(STORED_SID),
+            "prompt.submit": FakeRPCError(code),
+        })
+        nw._connect = fake_connect(clientF, [])
+        rF = mk_run("nv-16-" + code, "local")
+        out = wf.notify(rF, "gate.held", key="g1")
+        rows = ledger(rF)
+        check(f"efps fidelity: refusal rides its code (error names {code}, not transport_error)",
+              out == "undelivered" and rows[0].get("delivered") is False
+              and code in str(rows[0].get("error", ""))
+              and "transport_error" not in str(rows[0].get("error", ""))
+              and rows[0].get("error_class") == "native_retry", str(rows))
+    os.environ.pop("WF_WAKE_NATIVE_ATTEMPTS", None)
+
+    # efps fidelity: bare PROSE stays the honest transport bucket (no prose
+    # fragment smuggled out as a code, no secret leaked as a reason).
+    os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"
+    clientP = FakeClient({
+        "session.resume": exact_sid_resume(STORED_SID),
+        "prompt.submit": FakeRPCError("Connection refused by peer"),
+    })
+    nw._connect = fake_connect(clientP, [])
+    rP = mk_run("nv-17-prose", "local")
+    out = wf.notify(rP, "gate.held", key="g1")
+    rows = ledger(rP)
+    check("efps fidelity: prose exception stays native retry: transport_error",
+          out == "undelivered"
+          and rows[0].get("error") == "native retry: transport_error"
+          and rows[0].get("error_class") == "native_retry", str(rows))
+    os.environ.pop("WF_WAKE_NATIVE_ATTEMPTS", None)
+
+    # efps refused NEVER re-drives in-call (fail-closed unchanged):
+    os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "3"
+    clientR = FakeClient({"session.resume": FakeRPCError("permission_denied")})
+    nw._connect = fake_connect(clientR, [])
+    rR = mk_run("nv-18-refused-oneshot", "local")
+    out = wf.notify(rR, "gate.held", key="g1")
+    check("efps cadence: a refused wake is attempted ONCE even with the ladder armed",
+          out == "undelivered" and [m for m, _ in clientR.calls] == ["session.resume"],
+          str(clientR.calls))
+    os.environ.pop("WF_WAKE_NATIVE_ATTEMPTS", None)
 
     client5 = FakeClient({
         "session.resume": exact_sid_resume(STORED_SID),
@@ -381,6 +460,38 @@ try:
           broken_result == "undelivered" and len(posts) == before_broken
           and broken_rows[0].get("error_class") == "native_retry", str(broken_rows))
     wf._WAKE_NATIVE = nw
+
+    # efps terminal CADENCE: _notify_terminal re-drives ONLY an undelivered
+    # verdict, bounded by WF_WAKE_TERMINAL_DELAYS — retry-on-next-event is not
+    # a recovery path for a last event, so the runner's last word gets its own
+    # bounded grace instead of a piggyback that never arrives.
+    _real_notify = wf.notify
+    try:
+        def _ladder_notify(*a, **kw):
+            calls.append("run")
+            return script.pop(0) if script else "delivered"
+        wf.notify = _ladder_notify
+        calls, script = [], ["undelivered", "undelivered", "delivered"]
+        os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0.01,0.01,0.01"
+        v = wf._notify_terminal(Path("/nonexistent-run"), "run.done", [])
+        check("efps terminal cadence: undelivered re-drives until it lands (bounded by the ladder)",
+              v == "delivered" and len(calls) == 3, f"{v} {calls}")
+        calls, script = [], ["skipped"]
+        v = wf._notify_terminal(Path("/nonexistent-run"), "run.done", [])
+        check("efps terminal cadence: a suppressed/skipped verdict never re-drives",
+              v == "skipped" and len(calls) == 1, f"{v} {calls}")
+        calls, script = [], ["delivered"]
+        v = wf._notify_terminal(Path("/nonexistent-run"), "run.done", [])
+        check("efps terminal cadence: a delivered first pass costs zero extra attempts",
+              v == "delivered" and len(calls) == 1, f"{v} {calls}")
+        calls, script = [], ["undelivered", "delivered"]
+        os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0"
+        v = wf._notify_terminal(Path("/nonexistent-run"), "run.done", [])
+        check("efps terminal cadence: WF_WAKE_TERMINAL_DELAYS=0 disables the grace (one attempt)",
+              v == "undelivered" and len(calls) == 1, f"{v} {calls}")
+    finally:
+        wf.notify = _real_notify
+        os.environ.pop("WF_WAKE_TERMINAL_DELAYS", None)
 
 finally:
     with contextlib.suppress(Exception):
