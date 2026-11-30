@@ -67,8 +67,10 @@ def main():
         q = c["meta"].get("quality_profile", "standard")
         gates = qa_gates(dia, stem, c)
         rel = os.path.relpath(g, here)
+        png_cell = (f"[{stem}.png]({stem}.png)" if os.path.exists(stem_png)
+                    else f"`{stem}.png` (render pending)")  # no dead link: png not shot yet
         rows.append((f"examples/{os.path.relpath(g, ex)}",
-                     f"[{stem}.png]({stem}.png)",
+                     png_cell,
                      f"`{sha(cand)}`", f"`{sha(stem_png) if os.path.exists(stem_png) else '—'}`",
                      q, gates, rel))
     out = ["# examples/diagrams/ — derived diagram table",
