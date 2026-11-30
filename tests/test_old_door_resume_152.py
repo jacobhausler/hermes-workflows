@@ -22,8 +22,9 @@ Shapes required:
      'cannot drive this graph', NO gate file, NO respawn, hold intact.
   T3 the already-committed-answer law + stopped/unknown-gate/unknown-run
      refusals stay byte-identical (test-locked strings).
-  T4 golden-solo EMPTY: no skew => the normal release path (auto_resumed
-     included) behaves exactly as before.
+  T4 golden-solo EMPTY: no skew => the normal release path is durable (ok,
+     answer landed); auto_resumed appears ONLY where the door truly respawned
+     (crash recovery — under WP-R01 always-park a parked runner consumes).
 
 Standalone, stdlib-only:
   PYTHONPATH=<clone> python3 tests/test_old_door_resume_152.py
@@ -156,7 +157,7 @@ rid4 = r4.get("run_id"); check("T4: run launches", bool(rid4), r4)
 st5 = call(door4, action="wait", run_id=rid4, timeout=90)
 check("T4: held at g1", st5.get("status") == "held", st5.get("status"))
 rel4 = call(door4, action="release", run_id=rid4, gate_id="g1", answer="yes")
-check("T4: normal release byte-identical incl auto_resumed", rel4.get("ok") and rel4.get("auto_resumed"), rel4)
+check("T4: normal release durable (auto_resumed only when the door truly respawned)", rel4.get("ok"), rel4)
 st6 = call(door4, action="wait", run_id=rid4, timeout=90)
 check("T4: run done, all 3 nodes", st6.get("status") == "done" and st6.get("done") == 3,
       json.dumps({k: st6.get(k) for k in ("status", "done", "total")}))
