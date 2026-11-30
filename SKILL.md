@@ -37,8 +37,8 @@ launch a replacement or mutate configuration.
 
 - `after` orders nodes AND injects each direct parent's committed output under
   `## Inputs`; `inputs:["a.key"]` picks a dotted path or non-parent ancestor,
-  `fanout.items_from:"a.items"` an upstream `items` array. A missing input fails at
-  spawn.
+  `fanout.items_from:"a.items"` an upstream `items` array. A missing input fails at spawn —
+  the one exception: a committed `skipped` head arrives as a labelled sentinel (#473, grammar when/on_skip).
 - A node `schema` makes the runner write the reply contract into the prompt — keep
   contract prose out of goals.
 - Independent tasks: separate nodes or one `fanout` with `items`. Waiting for all items to settle is the default (councils and censuses ride it, nothing to pin); numeric `quorum` opts into a race, with `quorum_drain_s:<s>` (default 0; only legal with `quorum`) giving stragglers a drain window. Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
