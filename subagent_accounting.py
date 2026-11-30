@@ -69,16 +69,13 @@ def enabled():
     """Fail-closed allow-list read, RAW (no plugin-ctx get_config): the gate is a
     register-time read and register()'s load-deadline budget is pinned at exactly
     ONE cached config read (test_hook_abandon_safety) — spent by model_tiers. The
-    raw read answers the same ``settings.<key>``-else-legacy value with core's env
-    expansion (same reader the runner/dashboard use), so every process agrees; a
-    host with no YAML loader reads ``({}, {})`` — OFF, fail-closed."""
+    raw read answers ``settings.<key>`` with core's env expansion (same reader the
+    runner/dashboard use), so every process agrees; a host with no YAML loader
+    reads ``{}`` — OFF, fail-closed."""
     if _COMMON is None:
         return False
     try:
-        settings, legacy = _COMMON._raw_owner_settings()
-        v = _COMMON._nested(settings, ALLOW_KEY)
-        if v is _COMMON._UNSET:
-            v = _COMMON._nested(legacy, ALLOW_KEY)
+        v = _COMMON._nested(_COMMON._raw_owner_settings(), ALLOW_KEY)
     except Exception:
         return False
     return isinstance(v, (list, tuple)) and ALLOW_TOKEN in v

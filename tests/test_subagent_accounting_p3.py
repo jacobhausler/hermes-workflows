@@ -81,7 +81,7 @@ try:
                         ("empty-list", "        hooks_allow: []\n")):
         settings_yaml(body); c2 = Ctx(); door.register(c2)
         check(f"fail-closed gate: {label} reads OFF", "subagent_stop" not in c2.hooks,
-              repr(door._common._raw_owner_settings()[0].get("hooks_allow")))
+              repr(door._common._raw_owner_settings().get("hooks_allow")))
     check("fail-closed gate: malformed leaves the #157 card hook on every register",
           "transform_llm_output" in c2.hooks)
 
