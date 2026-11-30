@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Regression: launch a run in the tool's session; the payload carries a
-parser-valid card. O1 (1.1) deleted the auto-card hook (the model's paste became
-the card); #157 re-arms it as the ENFORCEMENT rung (card_enforcement.py) — a
-last-resort shipper behind the paste, not a replacement for the payload card.
-This suite locks the owner record, the `card` fields on the run payload, and the
-register() surface (exactly the transform_llm_output hook, nothing else).
+parser-valid card. O1 (1.1) deleted the auto-card hook; #157 re-armed it as an
+ENFORCEMENT rung (card_enforcement.py); WP-R16 deleted that rung for good —
+a card is presentation convenience, the wake is the delivery contract, and the
+model's paste is the ship. This suite locks the owner record and the `card`
+fields on the run payload, plus the register() surface (the WP-R16 shipper
+trio is gone; the config-gated P3 lane is pinned by its own suite).
 """
 import importlib.util
 import json
@@ -91,7 +92,7 @@ class CardBackend(unittest.TestCase):
         finally:
             clear_session_vars(tokens)
 
-    def test_register_wires_tool_skill_command_and_card_hook(self):
+    def test_register_wires_tool_skill_command_and_surface(self):
         class Context:
             hooks = {}
             def register_hook(self, name, fn): self.hooks[name] = fn
@@ -102,14 +103,12 @@ class CardBackend(unittest.TestCase):
             def get_config(self, _, default): return default
         ctx = Context()
         wf.register(ctx)
-        self.assertEqual(set(ctx.hooks), {"post_tool_call", "pre_llm_call",
-                                          "transform_llm_output",
+        self.assertEqual(set(ctx.hooks), {
                                           "pre_process_notification",
                                           "on_session_end",
                                           "on_session_finalize", "agent_loop_stopped",
                                           "on_session_delete"})
-        self.assertIs(ctx.hooks["transform_llm_output"],
-                      wf._card_enforcement._card_hook)
+        self.assertNotIn("transform_llm_output", ctx.hooks)
         self.assertIs(ctx.hooks["pre_process_notification"],
                       wf._stopped_process_notification)
 

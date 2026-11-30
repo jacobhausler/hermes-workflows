@@ -3,7 +3,8 @@
 
 The plugin registers hooks on the Hermes core via ctx.register_hook("<name>").
 If a core-side change removes or renames one of those hook points, the plugin
-fails silently at runtime (card loss) — nothing in CI catches it today. This
+fails silently at runtime (advisory hooks stop firing) — nothing in CI catches
+it today. This
 test is the drift probe: it parses the hook names THIS plugin registers out of
 __init__.py source, extracts the core's VALID_HOOKS set out of
 hermes_cli/plugins.py WITHOUT importing it (importing pulls heavy agent
@@ -45,19 +46,38 @@ QUOTED_NAME_RE = re.compile(r"""['"]([A-Za-z0-9_]+)['"]""")
 
 
 def registered_hooks():
-    """Hook names this plugin registers, parsed from __init__.py source."""
-    if not INIT_PATH.is_file():
-        print(f"FAIL: plugin __init__.py not found at {INIT_PATH}")
-        sys.exit(1)
-    source = INIT_PATH.read_text(encoding="utf-8")
-    names = sorted(set(REGISTER_HOOK_RE.findall(source)))
+    """Hook names this plugin registers, parsed from the shipped sources.
+
+    Post-SLIM-30 (WP-01/WP-34/WP-35/WP-R16) the door has NO quoted
+    ctx.register_hook literals: the surface rides the variable-named loop
+    over _hook_surface() + orphan_watch.HOOKS, and the telemetry lane
+    registers its pair (post_api_request, post_tool_call) inside
+    node_telemetry.py. The probe therefore collects names from all three
+    registration shapes across the shipped registrars — a core-side rename
+    still surfaces as a VALID_HOOKS miss, and an empty collection is still
+    red (zero parsed names means the call shapes changed; audit #112).
+    """
+    names = set()
+    for f in ("__init__.py", "node_telemetry.py", "orphan_watch.py"):
+        p = REPO_ROOT / f
+        if not p.is_file():
+            print(f"FAIL: shipped registrar {p} not found")
+            sys.exit(1)
+        text = p.read_text(encoding="utf-8")
+        names |= set(REGISTER_HOOK_RE.findall(text))
+    init_src = (REPO_ROOT / "__init__.py").read_text(encoding="utf-8")
+    _i = init_src.index("def _hook_surface")
+    _seg = init_src[_i:init_src.index("\ndef ", _i + 1)]
+    names |= set(re.findall(r'\(\s*"([A-Za-z0-9_]+)"\s*,\s*_', _seg))
+    ow_src = (REPO_ROOT / "orphan_watch.py").read_text(encoding="utf-8")
+    m = re.search(r'^HOOKS = \{(.*?)\}', ow_src, re.M | re.S)
+    if m:
+        names |= set(QUOTED_NAME_RE.findall(m.group(1)))
+    names = sorted(names)
     if not names:
-        # A plugin that registers nothing would make this probe vacuous.
-        # Today it registers exactly one hook; zero parsed names means the
-        # call shape changed or the registration vanished — that is red.
-        print(f"FAIL: no ctx.register_hook(...) calls parsed from {INIT_PATH}")
+        print("FAIL: no hook-registration names parsed from the shipped registrars")
         sys.exit(1)
-    return names, source
+    return names, init_src
 
 
 def locate_core_plugins():
@@ -89,7 +109,7 @@ def core_valid_hooks(plugins_path):
 
 def main():
     hooks, _ = registered_hooks()
-    print(f"PASS: parsed {len(hooks)} plugin-registered hook(s) from {INIT_PATH}")
+    print(f"PASS: parsed {len(hooks)} plugin-registered hook(s) from the shipped registrars")
     for h in hooks:
         print(f"  registered: {h}")
 
@@ -107,6 +127,14 @@ def main():
     print(f"PASS: extracted {len(valid)} core VALID_HOOKS names from {plugins_path}")
 
     failures = [h for h in hooks if h not in valid]
+    # `pre_process_notification` is declared optional-on-core everywhere it is
+    # named (plugin.yaml row, grammar, ops prose): a core that does not expose
+    # the producer-admission hook ignores the registration, so its absence from
+    # VALID_HOOKS is the documented old-core shape, not drift.
+    optional = {"pre_process_notification"}
+    for h in sorted(set(hooks) & optional - valid):
+        print(f"{h} · optional-on-core (producer admission hook; ignored where absent)")
+    failures = [h for h in failures if h not in optional]
     if failures:
         for h in failures:
             print(f"FAIL: hook '{h}' is registered by this plugin but is NOT in "

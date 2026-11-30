@@ -7556,6 +7556,9 @@ def config_lite_lookup(section_want, key_want):
             if key == key_want and scalar.strip():
                 return scalar.strip().strip("'\"")
     return None
+
+
+def seat_max_seats(dotenv_reader=None):
     """The global agent-seat cap, resolved at every use (config is re-read, never baked).
 
     Precedence (est-2ek.1.856): WORKFLOW_MAX_SEATS env > .env files read fresh
