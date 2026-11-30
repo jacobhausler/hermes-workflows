@@ -9714,6 +9714,27 @@ def _park_wait(meta, seconds, cancel=None):
             return True
 
 
+def _merge_attempts(r, attempts_log):
+    """est-ja41 (PR #159): the ONE fold every retry seam ends with (park,
+    transient ladder, fallback ladder) — stamp the merged attempt ledger into
+    the record and recompute lifetime `attempts`. An empty ledger writes
+    nothing: a run that never re-drove keeps its pre-fold shape. Count: the
+    boot `spawn` stamp makes the lifetime-bound formula spawn + 1, else the
+    ledger length plus whatever the record already counted. NEVER-LOWER LAW:
+    the merged ledger IS the lifetime truth — the boot-local (log-floored)
+    spawn domain may only RAISE the count, never re-break it below the ledger
+    this record carries or its own prior total, or est-ja41's record-vs-
+    ledger agreement is reopened. Empty ledger: no-op, pre-fold shape."""
+    if not attempts_log:
+        return
+    r["attempts_log"] = attempts_log
+    prior = r.get("attempts")
+    prior = prior if type(prior) is int else 0
+    spawn = r.get("spawn")
+    cand = spawn + 1 if isinstance(spawn, int) else len(attempts_log) + prior
+    r["attempts"] = max(cand, len(attempts_log), prior)
+
+
 def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
                     prior_attempts_log=None):
     """est-t0vz (issue #54): the bounded credential-window park, run BEFORE
@@ -9812,11 +9833,7 @@ def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
         meta.setdefault("_rl_timeout_cap", {})[key] = park_deadline
         hint = _resume_hint_block(run, node, ev_kw.get("index"), attempts_log)   # #130
         r = respawn(resume_preamble=hint) if hint else respawn()
-    if attempts_log:
-        r["attempts_log"] = attempts_log
-        last_spawn = r.get("spawn")
-        r["attempts"] = last_spawn + 1 if isinstance(last_spawn, int) \
-            else len(attempts_log) + r.get("attempts", 0)
+    _merge_attempts(r, attempts_log)
     if r.get("status") == "failed" and r.get("error_class") == "ratelimit" \
             and not meta["_stop"].is_set():
         # honest give-up: the verbatim banner IS the error text (issue #54). A
@@ -9933,17 +9950,14 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
                                    prior_attempts_log=attempts_log)
             _retry_window_keep(meta, wkey, _ret)   # est-9ceqc: the banner ledger takes over
             return _ret
-    if attempts_log:
-        r["attempts_log"] = attempts_log
-        last_spawn = r.get("spawn")
-        r["attempts"] = last_spawn + 1 if isinstance(last_spawn, int) else len(attempts_log) + r.get("attempts", 0)
-        # est-ja41: transport_exhausted is the LADDER's own verdict — "this
-        # ladder spent its respawns on the same dead model". An inherited park
-        # history proves nothing about this ladder; for no-inherit runs
-        # ladder_attempts>=1 reproduces the pre-fix trigger (own log non-empty)
-        # exactly, including the blocked-append path.
-        if ladder_attempts >= 1 and r.get("error_class") in _RETRYABLE_CLASSES:
-            r["error_class"] = "transport_exhausted"
+    _merge_attempts(r, attempts_log)
+    # est-ja41: transport_exhausted is the LADDER's own verdict — "this
+    # ladder spent its respawns on the same dead model". An inherited park
+    # history proves nothing about this ladder; for no-inherit runs
+    # ladder_attempts>=1 reproduces the pre-fix trigger (own log non-empty)
+    # exactly, including the blocked-append path.
+    if ladder_attempts >= 1 and r.get("error_class") in _RETRYABLE_CLASSES:
+        r["error_class"] = "transport_exhausted"
     _retry_window_keep(meta, wkey, r)   # est-9ceqc: survive only the transient verdict
     return r
 
