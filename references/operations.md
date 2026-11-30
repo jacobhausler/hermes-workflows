@@ -414,8 +414,9 @@ count-then-admit are one cross-process atomic step) and every admission after
 it — nested child runners included, whose inherited env may carry a stale,
 missing or default `WORKFLOW_MAX_SEATS` — counts tickets against that RECORDED
 value, never its own environment. Env/.env files (read fresh, est-gxjh6) seed
-the first acquirer only. A run.json `max_seats` acts as a per-run CEILING under
-the pool cap: the run may hold fewer seats than the pool allows, never more.
+the first acquirer only. A single run never declares a cap of its own — the
+former per-run graph ceiling key duplicated the first-writer-wins law and was
+deleted.
 `WORKFLOW_MAX_SEATS=0` stays a LOCAL disable of the semaphore and never touches
 pool state. Operators change a live pool's cap by removing `<seats>/.cap` while
 the pool is idle (the next first acquirer re-seeds it). A corrupt `.cap` is

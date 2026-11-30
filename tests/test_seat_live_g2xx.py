@@ -12,8 +12,8 @@ Two proven failures (run dirs: lane-shelf/*-rseat-hang-exhausted, 2026-10-06):
 
  (B) under ~13 concurrent agent seats the seat answers some requests and hangs
      others for 30+ min. The runner holds a GLOBAL cross-process agent-seat
-     semaphore: WORKFLOW_MAX_SEATS (env, default 4; run.json meta max_seats
-     overrides), tickets in a shared dir (WF_SEATS_DIR env >
+     semaphore: WORKFLOW_MAX_SEATS (env, default 4; one pool truth,
+     first-writer-wins), tickets in a shared dir (WF_SEATS_DIR env >
      <runs_root>/.seats). A full semaphore BLOCKS the spawn (bounded wait == the
      node timeout, typed seat_wait failure on expiry), logs seat.wait, and
      releases on reap. Stale tickets (owner pid verifiably dead) are pruned at
@@ -204,12 +204,23 @@ check("truly silent child (no bytes, no tool child) still dies early_death",
       recB.get("error_class") == "early_death",
       json.dumps({k: recB.get(k) for k in ("status", "error_class")})[:200])
 
-# (B) engine: two runners, cap 1 — children never run concurrently, and the
-# blocked runner logs seat.wait.
-rC = mk("g2xx-seat-1", {"max_seats": 1})
-rD = mk("g2xx-seat-2", {"max_seats": 1})
+# (B) engine: two runners at the cap-4 floor (the validator's floor — the
+# per-run meta ceiling is deleted, SLIM-30 WP-23): the pool .cap is PRE-RECORDED
+# at 4 (first-writer-wins: section (A)'s runners would otherwise seed it from
+# the host env — a 48-cap estate seat records 48 and the pin below is inert),
+# and three live dummy tickets pre-occupy seats 1-3, so the two real runners
+# serialize on seat 4 and the blocked runner logs seat.wait.
+rC = mk("g2xx-seat-1")
+rD = mk("g2xx-seat-2")
+engine_seats = RUNS / ".seats"
+engine_seats.mkdir(parents=True, exist_ok=True)
+(engine_seats / ".cap").write_text("4")
+for _d in range(3):
+    (engine_seats / f"g2xx-dummy-{_d}.json").write_text(json.dumps(
+        {"pid": os.getpid(), "name": f"g2xx-dummy-{_d}", "ts": round(time.time(), 3)}))
 marker = HOME / "seat_overlap.log"
-common = {"FAKE_MODE": "seat_timing", "SEAT_MARK": str(marker)}
+common = {"FAKE_MODE": "seat_timing", "SEAT_MARK": str(marker),
+          "WORKFLOW_MAX_SEATS": "4"}
 procC = launch(rC, common); procD = launch(rD, common)
 procC.wait(timeout=120); procD.wait(timeout=120)
 recC = wait_node(rC, timeout=30); recD = wait_node(rD, timeout=30)

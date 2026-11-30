@@ -8,10 +8,10 @@ fleet stays silently on SEATS_DEFAULT (the seat_wait mass-death shape) no
 matter what the .env says.
 
 Fix contract (wf.py):
-  * cap precedence run.json max_seats > env WORKFLOW_MAX_SEATS > .env files
+  * cap precedence env WORKFLOW_MAX_SEATS > .env files
     (profile .env then root .env) > SEATS_DEFAULT;
   * the .env is read at EVERY cap decision — editing it between two calls of
-    _max_seats changes the answer without touching the process env;
+    _seat_pool_seed changes the answer without touching the process env;
   * hostile .env lines (garbage, empty, negative, non-numeric, comment) fall
     through to the default chain and never raise.
 
@@ -41,66 +41,60 @@ env = HOME / ".env"
 
 # ---------- (1) no env, no file -> default.
 if env.exists(): env.unlink()
-check("no .env, no env: SEATS_DEFAULT", wf._max_seats({}) == wf.SEATS_DEFAULT,
-      f"got {wf._max_seats({})}")
+check("no .env, no env: SEATS_DEFAULT", wf._seat_pool_seed() == wf.SEATS_DEFAULT,
+      f"got {wf._seat_pool_seed()}")
 
 # ---------- (2) .env lands WITHOUT touching process env (the base failure).
 env.write_text("# comment\nOTHER=1\nWORKFLOW_MAX_SEATS=12\n")
 check(".env sets cap to 12 with os.environ untouched",
-      wf._max_seats({}) == 12 and "WORKFLOW_MAX_SEATS" not in os.environ,
-      f"got {wf._max_seats({})}")
+      wf._seat_pool_seed() == 12 and "WORKFLOW_MAX_SEATS" not in os.environ,
+      f"got {wf._seat_pool_seed()}")
 
 # ---------- (3) fresh read per decision: edit between calls changes the answer.
 env.write_text("WORKFLOW_MAX_SEATS=8\n")
-check("edit lands immediately (fresh read, no restart)", wf._max_seats({}) == 8,
-      f"got {wf._max_seats({})}")
+check("edit lands immediately (fresh read, no restart)", wf._seat_pool_seed() == 8,
+      f"got {wf._seat_pool_seed()}")
 
 # ---------- (4) explicit process env beats the file.
 os.environ["WORKFLOW_MAX_SEATS"] = "6"
-check("exported env beats .env (6)", wf._max_seats({}) == 6, f"got {wf._max_seats({})}")
+check("exported env beats .env (6)", wf._seat_pool_seed() == 6, f"got {wf._seat_pool_seed()}")
 os.environ.pop("WORKFLOW_MAX_SEATS")
 
-# ---------- (5) run.json max_seats beats everything.
-os.environ["WORKFLOW_MAX_SEATS"] = "6"
-check("meta max_seats beats env (2)", wf._max_seats({"max_seats": 2}) == 2,
-      f"got {wf._max_seats({'max_seats': 2})}")
-os.environ.pop("WORKFLOW_MAX_SEATS")
-
-# ---------- (6) export prefix + inline comment + quotes parse.
+# ---------- (5) export prefix + inline comment + quotes parse.
 env.write_text("export WORKFLOW_MAX_SEATS=9 # fleet knob\n")
-check("export prefix + trailing comment -> 9", wf._max_seats({}) == 9,
-      f"got {wf._max_seats({})}")
+check("export prefix + trailing comment -> 9", wf._seat_pool_seed() == 9,
+      f"got {wf._seat_pool_seed()}")
 env.write_text("WORKFLOW_MAX_SEATS=\"14\"\n")
-check("quoted value -> 14", wf._max_seats({}) == 14, f"got {wf._max_seats({})}")
+check("quoted value -> 14", wf._seat_pool_seed() == 14, f"got {wf._seat_pool_seed()}")
 
-# ---------- (7) hostile lines fall through to default, never raise.
+# ---------- (6) hostile lines fall through to default, never raise.
 for junk in ("WORKFLOW_MAX_SEATS=banana", "WORKFLOW_MAX_SEATS=", "WORKFLOW_MAX_SEATS=-3",
              "WORKFLOW_MAX_SEATS", "  # WORKFLOW_MAX_SEATS=7"):
     env.write_text(junk + "\n")
     try:
-        r = wf._max_seats({})
+        r = wf._seat_pool_seed()
     except Exception as e:
         check(f"hostile line {junk!r} raises: {e}", False)
         continue
     check(f"hostile line {junk!r} -> default", r == wf.SEATS_DEFAULT, f"got {r}")
 
-# ---------- (8) profile .env beats root .env.
+# ---------- (7) profile .env beats root .env.
 (HOME / "profiles").mkdir(exist_ok=True)
 (HOME / "profiles" / "probe").mkdir(exist_ok=True)
 (HOME / "profiles" / "probe" / ".env").write_text("WORKFLOW_MAX_SEATS=10\n")
 env.write_text("WORKFLOW_MAX_SEATS=12\n")
 os.environ["HERMES_PROFILE"] = "probe"
 try:
-    check("profile .env wins over root .env (10)", wf._max_seats({}) == 10,
-          f"got {wf._max_seats({})}")
+    check("profile .env wins over root .env (10)", wf._seat_pool_seed() == 10,
+          f"got {wf._seat_pool_seed()}")
 finally:
     os.environ.pop("HERMES_PROFILE", None)
 
-# ---------- (9) unreadable file is absent, not fatal.
+# ---------- (8) unreadable file is absent, not fatal.
 env.write_text("WORKFLOW_MAX_SEATS=11\n")
 try:
     env.chmod(0)
-    check("unreadable .env -> default, no raise", wf._max_seats({}) in (wf.SEATS_DEFAULT, 11) )
+    check("unreadable .env -> default, no raise", wf._seat_pool_seed() in (wf.SEATS_DEFAULT, 11) )
 finally:
     env.chmod(0o644)
 

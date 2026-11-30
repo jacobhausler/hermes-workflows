@@ -13,9 +13,10 @@ both parent suites and still be wrong:
       the band law): freed seats go to the OLDEST waiters, in arrival order,
       and a late arrival never jumps them.
   P2  seed law: the pool seed rides wfcommon.seat_max_seats. An invalid
-      operator knob is NEVER recorded as the pool's global cap — even when an
-      explicit run.json max_seats lets `_max_seats` pass — it fails the node
-      closed as error_class=seat_cap before any ticket, marker or .cap exists.
+      operator knob is NEVER recorded as the pool's global cap — and no
+      run-side channel can veto it (SLIM-30 WP-23 deleted the per-run
+      max_seats key): it fails the node closed as error_class=seat_cap
+      before any ticket, marker or .cap exists.
   P3  seat_wait prints the POOL truth (recorded cap, not the process's own
       resolution) through the typed re-resolve catch (deep review D1).
 
@@ -156,14 +157,14 @@ def make_meta(tag, **extra):
     meta.update(extra)
     return meta, node, tag
 
-# explicit run.json max_seats lets _max_seats PASS (meta wins) while the env
-# seed is garbage: the seed path itself must still fail closed — nothing recorded.
+# the env seed is garbage and the run carries no cap channel of its own: the
+# seed path must fail closed — nothing recorded.
 seats_p2 = BUILD / "seats-p2"
 os.environ["WF_SEATS_DIR"] = str(seats_p2)
 os.environ["WORKFLOW_MAX_SEATS"] = "banana"
-meta, node, tag = make_meta("r-seed", max_seats=8)
+meta, node, tag = make_meta("r-seed")
 res = wf.run_child(meta, node, {"n": node}, "ok", "", None, skey=f"wf:{tag}:n")
-check("P2: explicit meta max_seats + invalid env seed fails the NODE closed as seat_cap, naming the knob",
+check("P2: invalid env seed with no run-side cap channel fails the NODE closed as seat_cap, naming the knob",
       isinstance(res, dict) and res.get("status") == "failed"
       and res.get("error_class") == "seat_cap" and "banana" in str(res.get("error", "")),
       json.dumps(res, default=str)[:300])
