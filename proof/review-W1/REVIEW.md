@@ -135,12 +135,16 @@ store: crew.12 sweep4 reads, s20-launch-site close loop, ad2 chain reads):
   artifact (`embeddeddolt/beads/` exists beside the real DB; `bd history` errored on
   database "beads") — NOT a purge. Lock-holder sighting 17:24Z via /proc/fd match:
   sibling `bd-real show bd_2026-11-13-kve` (PID 309066, 1:02 elapsed).
-- No fresh l62 read this lap; last-known remains `in_progress`
-  (updated 2026-11-29T02:50:30Z, lease expired — 12:58Z lap). Driver tip static for
-  5 consecutive laps is consistent with no new bench receipts on the row.
-- Lap3 gap comment on shu died at 18:02Z in the resolve phase (`locked` before any
-  staging → not committed). The 12:58Z-lap 13:02Z gap stamp remains read-back
-  unverifiable this window; any late-commit duplicates are disclosed here.
+- l62 re-read succeeded at 18:08Z (5552 bytes committed before exit-hang): `status
+  in_progress`, assignee hermes, `updated_at 2026-11-29T02:50:30Z` — byte-identical
+  to the 12:58Z lap, i.e. no new receipt since. Driver tip static for 5 consecutive
+  laps corroborates: no bench receipts have landed.
+- Lap3 gap comment attempt died at 18:02Z in the resolve phase (`locked` before any
+  staging). Follow-up `bd comments bd_2026-11-13-shu --json` at 18:05Z rc=0 read
+  back 8 comments: the 12:58Z-lap gap stamp LANDED as a single copy
+  (2026-11-30T13:17:58Z author hermes, marker 'closecrew5-wide: review stays open')
+  — no late-commit duplicates were minted; trail also carries closecrew6 GAP stamps
+  at 09:15Z/09:31Z (independent lane, same verdict). Disclosure resolved.
 
 Verdict UNCHANGED: shu stays OPEN, sole pend = l62 proof-driver receipts (A/B/C
 captures + retention live receipt + Electron boot witnesses on the merged head —
