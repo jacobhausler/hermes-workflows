@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read-only audit of persisted launch locations (provenance atbrace:hw-cxk).
 
-Scan cron scripts, job stores, workflow gates, and post-exit registrations.
+Scan cron scripts, job stores, and workflow gates.
 Exit 0 means no findings, 1 means findings. --guard uses the same checks and
 exits silently when clean. Dynamic shell paths are unresolved, not certified.
 No mode executes commands, changes a job, or repairs the estate.
@@ -125,16 +125,6 @@ def _findings_for_store(store, roots):
 
 def _findings_for_run(run, roots):
     out = []
-    hook = run / "post_exit_hook.json"
-    if hook.is_file():
-        try:
-            data = json.loads(hook.read_text())
-            script = data.get("script") if isinstance(data, dict) else None
-            if not isinstance(script, str) or not script:
-                raise ValueError("hook registration must name a script")
-            out += _classify(hook, script, roots)
-        except (OSError, ValueError) as exc:
-            out.append(_finding(hook, "-", "invalid", str(exc)))
     graph = run / "graph.json"
     if graph.is_file():
         try:

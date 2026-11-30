@@ -228,10 +228,6 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-boundary-") as tdir:
     r = run_check("--home", home, "--stable-root", T, "--json")
     check("audit: home scan includes persisted wake gates", r.returncode == 1)
     (run / "graph.json").unlink()
-    (run / "post_exit_hook.json").write_text(json.dumps({"script": str(volatile)}))
-    r = run_check("--home", home, "--stable-root", T, "--json")
-    check("audit: home scan includes post-exit registrations", r.returncode == 1)
-    (run / "post_exit_hook.json").unlink()
 
     import wf
     (run / "nodes").mkdir()
