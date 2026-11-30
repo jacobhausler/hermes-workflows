@@ -1,4 +1,4 @@
-# Reading seats (hw-6og; ships in #689, open, layout final)
+# Reading seats (hw-6og; merged #689)
 
 Seat-pool occupancy as a QUERY — the read that retires pgrep and
 log-staleness heuristics. Ask the door:
