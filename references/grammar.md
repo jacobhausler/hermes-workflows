@@ -10,6 +10,22 @@ A graph may set top-level `concurrency` (simultaneous agent nodes) and `item_con
 
 A graph may set top-level `result: "<node id>"` to name the node whose output IS the run verdict. It must be a string naming an existing non-gate node; a missing, non-string or gate target is refused at submit with the `result` key named. Terminal means run status ∈ {`done`, `failed`, `stopped`}: terminal `status`/`wait` reads then carry `result: {node, status, output}` for that node (`output` is null when the node did not commit one); any other status (`running`, `held`, `interrupted`, …) never grows the field. The `result` target names a node id of the EXPANDED graph — a ref to an included node must use the literal `alias__<id>` form, because validation runs post-expansion where the node id is namespaced; an exported public name is refused with the `result` key named (it fails closed, it never silently resolves). A child graph's own top-level `result` is dropped on fusion like `defaults` (no child top-level key is carried) — only the parent's composite key is meaningful. The field is carried by `run_id` reads only: the compact `lane_key` status view never carries node payloads (no outputs at all), so it omits `result` even for a declaring graph. Absent key = no `result` field and unchanged status bytes; the key never enters a node fingerprint.
 
+## Version floor (optional)
+
+A graph may declare a top-level `requires_plugin: "<version>"` — a dot-integer string like
+`"1.3.1"` (any other shape is a named door error; coarse `>=` comparison). The plugin reports
+its own version (the `version:` line of `plugin.yaml`, the single source) on `run.json` and
+`status`; the door AND the runner's boot compare it against the declared floor. Mixed-length
+spellings of the SAME release (`1.2` vs `1.2.0`) compare equal — tuples are padded to equal
+length before the check, so a longer spelling of the plugin's own version never refuses it.
+When the floor exceeds the installed version the launch refuses LOUDLY at both seams, naming
+required and installed and the update command — a graph authored against newer grammar fails
+fast at the door instead of dying mid-run on a shape the stale door never had (the handshake's
+birth: a graph died at 03:00 on a schema an older door didn't carry). An un-readable plugin
+version with a stated requirement refuses too: a runner that cannot prove it is new enough is
+not assumed new enough; with NO declared floor an unknown version never blocks. Absent key =
+no check, byte-identical old behavior.
+
 ## Wake noise: tiers, and the `[SILENT]` verdict (optional)
 
 Two levers decide which lifecycle transitions cost the owner a turn. Both are policy over
