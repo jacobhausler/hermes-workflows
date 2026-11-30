@@ -7,7 +7,7 @@ Your agent authors a JSON graph of agent nodes, fan-outs and gates; a background
 runner executes it outside the caller process tree and hands results back through
 the same `workflow` tool it launched from. Hermes Desktop draws the live DAG.
 
-![Graph lifecycle: the door admits and validates the graph, spawning one kernel-flock'd runner process; agent lanes fan out, a gate holds at zero tokens, amend swaps the rest — typed failures land in the ledger beside the report card](docs/pr-diagrams/showcase-dag-lifecycle.png)
+![Graph lifecycle: the door admits and validates the graph, the runner spawns one kernel-flock'd process, agent lanes fan out, a gate holds at zero tokens, amend swaps the rest — typed failures land in the ledger beside the report card](docs/pr-diagrams/showcase-dag-lifecycle.png)
 
 Four production diagrams, glossed two lines each:
 [docs/showcase.md](docs/showcase.md).
@@ -28,7 +28,7 @@ not re-paid.
 |---|---|
 | **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout`/`run_budget` caps; optional `concurrency`/`item_concurrency` — per graph or as launch-time run args, clamped to owner caps |
 | **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`; per-item liveness; `quorum` cancels stragglers once N commit (they are `cancelled`, never a failure) |
-| **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm |
+| **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm; an optional default-off admission gate answers human releases at zero turns (`docs/admission-gates.md`) |
 | **Fingerprint resume** | Crash, restart, or `amend` the graph mid-flight — nodes whose effective fingerprint still matches replay-skip; only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a no-write preview |
 | **Cooperative steer** | `steer` queues text for a running node; the child pulls it at its next natural seam via the tool's `inbox` action — prompts are never rewritten mid-flight |
 | **Profile delegation** | A node can run *as* another local Hermes profile (its instructions, memory, tools) behind a per-profile consent file — multi-personality graphs on one machine, no isolation claimed |
@@ -44,7 +44,7 @@ not re-paid.
 
 <table><tr>
 <td width="50%"><img src="assets/fanout.png" alt="A fan-out node at 3/3 terminal with its three item rows (host-a, host-b, host-c) expanded, feeding a join node"><br><sub><b>Fan-out.</b> One node, N live children; expanded items each carry their own status and duration, and the join only releases when the quorum is terminal.</sub></td>
-<td width="50%"><img src="assets/branch-gate.png" alt="A held human gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Human gates.</b> A held gate parks the run at zero token cost; the answer (tool or desktop card) releases the waiting arm.</sub></td>
+<td width="50%"><img src="assets/branch-gate.png" alt="A held human gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Human gates.</b> A held gate parks the run at zero token cost; the answer (tool, desktop card, or <code>/wf gates</code>) releases the waiting arm.</sub></td>
 </tr></table>
 
 ## Offline checkout drift probe
@@ -92,7 +92,9 @@ returns the atomic run instruction for that graph, carrying the note as its
 `run_context` seed (the launch itself is the agent's `run` call — the command
 never spawns). `/wf show <name>` (or
 `workflow {"action":"library","name":"<name>"}`) returns required inputs and
-an instantiate command; `/wf orphans` lists
+an instantiate command; `/wf gates` boards held gates (needs the
+`admission_gates` setting; see [docs/admission-gates.md](docs/admission-gates.md));
+`/wf orphans` lists
 orphan-held runs across the fleet. Library-sourced launches require nonempty string bindings
 for every `{run.KEY}` on the shared text surface, including echo output, gate
 options and machine argv; surviving refs refuse before any write. Inline graphs
@@ -138,8 +140,9 @@ Runnable templates in [examples/](examples/), grouped by role —
 (independent judgment), `release/` (issue→PR, release lifecycle, gates and
 watchers), `ops/` (incidents). [examples/README.md](examples/README.md) is the
 map: one line per template, what it teaches, and which arm its receipts proved.
-Every example ships with its rendered diagram under
-[examples/diagrams/](examples/diagrams/).
+Every example carries a diagram derived from its graph bytes under
+[examples/diagrams/](examples/diagrams/) — that table records each diagram's
+render/QA state.
 
 ## What a run leaves behind
 
@@ -149,9 +152,9 @@ results under `nodes/`, prompts and logs under `logs/`, gate answers under
 `gates/`, and a `summary.md`. Resume, `amend`, and the desktop all read the same
 shared state. There is no hidden control plane and no daemon: exactly one runner
 process per run, admitted by a kernel lock, spawned outside the caller's process
-tree. Run states (`running`, `held`, `interrupted`, `done`, `failed`,
-`stopped`), owner wake semantics, silent-runner reaping, and recovery
-procedures:
+tree. Run states (`pending`, `running`, `held`, `interrupted`, `partial`,
+`done`, `failed`, `stopped`), owner wake semantics, silent-runner reaping, and
+recovery procedures:
 [references/operations.md](references/operations.md).
 
 ## Install
@@ -171,9 +174,9 @@ stays active — between runs there is no job and nothing fires.
 Before disabling or removing the plugin, stop live runs: use `workflow {"action":"list"}`
 to find their run IDs, then `workflow {"action":"stop","run_id":"<id>"}` for each.
 Detached runners can outlive a session, gateway restart, or plugin disable until a
-boundary; disabling alone does not stop them. Desktop gate answers use the SDK to
-send a visible resume turn to the run owner's chat; older Desktop builds insert
-text for you to send, or ask you to type `workflow wait` in that owner chat.
+boundary; disabling alone does not stop them. Desktop gate answers POST the same
+answer path the tool uses — the answer records with `_ui` provenance, touches no
+composer, and sends no chat turn; the owning agent's runner continues.
 If Hermes Desktop runs on a **different machine** than the backend, copy
 `desktop/plugin.js` to that machine's `~/.hermes/desktop-plugins/hermes-workflows/plugin.js`
 — the app hot-loads it. Manual/zip install and removal: [INSTALL.md](INSTALL.md).
@@ -221,21 +224,21 @@ run a real DAG out of the box:
 | `general/fan-out-audit-census` | a tree needs a per-file audit with an honest tally (the 8 KB per-parent input cap, taught by example) |
 | `general/report-and-verify` | a producer will drop a report later and you want zero tokens while waiting (machine `wait` gate exemplar) |
 | `general/queue-executor` | a tracker/file queue has open items to execute in parallel with receipts, not vibes (resume-from-disk + re-run verify exemplar) |
-| `general/decision-park` | one parked decision waits on a human and you want a bounded, self-releasing human atom (the timer-default-is-never-a-decision exemplar) |
+| `general/decision-park` | one parked decision waits on a human and you want a bounded, self-releasing human atom with zero authoring (the `hold_timeout` + default-option exemplar) |
 
 Resolution order for `from: general/<name>`: your **runs-root library first**
 (`<runs_root>/library/general/<name>.json`), legacy launch root second, the
 **packaged set last**. Every graph routes agents through model *tiers*
-(`worker`/`manager`) — none names a vendor model — and each declares its seed
-params in `meta.params`.
+(`worker`/`manager`) — none names a vendor model — and every graph that takes
+launch inputs declares them in `meta.params`.
 
 **Customize:** copy a packaged JSON to your own shelf (or tune it and
 `save name=general/<name>`); your copy shadows the packaged one at the same
 address, and the door never writes the packaged files.
-**Share back:** tuned graphs are welcome upstream — the `submit` door action
-quarantines a graph for study (issue #50); the share-back ask ("share your
-tuned graph back") is issue #51: fork, drop the envelope under
-`library/general/`, run the scrub gate, open a PR. Per-graph author notes
+**Share back:** tuned graphs are welcome upstream — send one through
+`workflow submit` (issue #50's study-inbox flow: the receipt-required quarantine
+is how this set grows), or fork, drop the envelope under
+`library/general/`, run the scrub gate, and open a PR. Per-graph author notes
 live in [`library/general/README.md`](library/general/README.md).
 
 ## For agents and contributors
