@@ -4,7 +4,7 @@
   "description": "Same mechanical transformation over a DECLARED roster, applied lane-by-lane and audited against the roster. TEACHES FOUR SURFACES: (1) fan-out with a STATIC items list where each item carries its own goal (no {item} template needed); (2) the barrier (NO quorum) for a coverage job - every lane must answer or the audit names it; (3) an ancestor `inputs:` ref - the audit reads the manifest echo (a grandparent) explicitly, not via auto-injection; (4) deterministic self-verification: every lane must name the command+output that PROVES its transform landed - a claimed change without an observing command is a failed lane. Seed (run_context map): 'work_root' = a directory holding the files to transform (this example normalizes each listed file's name to lowercase and appends a stamped trailer line). The roster echo is the master manifest: the audit reconciles all_results against it and may NEVER claim more than it names.  CONTRACT-vs-COVERAGE reading law: the fan-out header's failed_items counts CONTRACT failures only (lanes that answered their schema), so an honest applied:false is a committed answer and keeps failed_items at 0 - turning that honest negative into a named coverage gap against the manifest is the AUDIT'S job, not an engine signal. A reader who confuses the two will misdiagnose the engine instead of reading the roster. Adapt items + the transform goal to your real fleet (renames, config migrations, format bumps).",
   "provenance": {
     "owner": "author-estate (peer-estate maintained)",
-    "source": "hermes-workflows/examples/bulk-transform.workflow.json"
+    "source": "hermes-workflows/examples/build/bulk-transform.workflow.json"
   },
   "defaults": {
     "timeout": 600,

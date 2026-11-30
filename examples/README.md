@@ -22,12 +22,12 @@ manifest digests BEFORE save, always pass `source=`, absolute `graph_path`, and
 expect machine-baked gate argv to refuse off the owning machine — is
 [Adopting an external pack](../references/operations.md#adopting-an-external-pack).
 
-Every example with a `receipts/<name>/author-run.json` beside it has been **run
-for real** against a live target: the receipt pins the graph digest and the run
-ids of the laps that proved each arm (including the halt arms — a template
-whose failure path has never fired is a decoration). The rows without a receipts
-dir are validated cold (structural tests + `validate`), not smoke-run — treat
-them as blueprints, not proofs.
+Every example with a `receipts/<name>/author-run.json` directory at the repo
+root has been **run for real** against a live target: the receipt pins the
+graph digest and the run ids of the laps that proved each arm (including the
+halt arms — a template whose failure path has never fired is a decoration).
+The rows without a receipts dir are validated cold (structural tests +
+`validate`), not smoke-run — treat them as blueprints, not proofs.
 
 Every example ships with a derived diagram — table, queue, and the
 DIAGRAM LAW v1 layout spec live in [diagrams/README.md](diagrams/README.md) — the
@@ -37,7 +37,7 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 
 | File | Shape | Teaches |
 |---|---|---|
-| [`smoke.json`](basics/smoke.json) | 1 echo node | The smallest legal graph; zero tokens. |
+| [`smoke.json`](basics/smoke.json) | agent → 2-way fan-out → agent | The provider smoke test: the shortest legal path that proves a route answers before you trust a real graph with it. No seeds, no gates, no schemas. |
 | [`approve-publish.json`](basics/approve-publish.json) | draft → human gate → single arm | The two gate laws: a human `gate` holds until released, and complementary `when` + `on_skip: "prune"` branches route exactly one arm. |
 | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | judge → verdict-branch pair | Routing on a *machine* answer instead of a human one. |
 | [`human-atom.json`](basics/human-atom.json) | brief echo → human hold → join | The decision-park starter: a human hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is on a fresh install. |
@@ -102,7 +102,7 @@ For issue-to-pr:
 ```jsonc
 workflow { "action": "run",
            "graph_path": "/abs/path/to/clone/examples/release/issue-to-pr.workflow.json",
-           "run_context": { "repo_dir": "/abs/path/to/clone", "issue_file": "/abs/ISSUE.md", ... } }
+           "run_context": { "project_dir": "/abs/path/to/clone", "issue_source": "/abs/ISSUE.md", ... } }
 ```
 
 `graph_path` is resolved by the door on the machine running it — pass the
