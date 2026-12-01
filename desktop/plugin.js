@@ -1059,7 +1059,7 @@ function DirectiveBody({ id }) {
       // N04 in the expanded card: captured Thinking rows (the read model
       // ships them as data.thinking; absent evidence reads the honest line,
       // never synthesized prose) inside the SAME disclosure law as the dive.
-      jsx(ThinkingDisclosure, { rows: Array.isArray(data.thinking) ? data.thinking : null })
+      jsx(ThinkingDisclosure, { rows: picked ? picked.metrics?.thinking : data.thinking, cap: 240 })
     ]
   })
 }
@@ -2908,6 +2908,7 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
             // <animate> at an unregistered 0.9s is deleted, and calm states
             // mount no animation at all (edgeFlowPolicy enforces it).
             className: policy.flow || policy.shimmer ? 'wf-edge-flow' : undefined,
+            style: policy.shimmer ? { animationIterationCount: 1 } : undefined,
             fill: 'none', stroke: policy.shimmer ? NODE_TONE.running.color : tone, strokeWidth: 1.5,
             strokeDasharray: policy.dash ?? undefined,
             markerEnd: `url(#${mid}-${policy.dead ? 'dead' : 'live'})`,
@@ -3627,7 +3628,7 @@ export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = '
         children: [
           `${HELD_GLYPH} ${labelText} · `,
           list.length ? `${chars} chars` : '— chars',
-          list.length ? '' : ' (no captured Thinking rows)'
+          list.length ? ' · recent recorded summaries' : ' (no captured Thinking rows)'
         ]
       }),
       list.length
@@ -3657,7 +3658,7 @@ export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = '
  *  captured rows from the ONE log route as labelled evidence (logs are logs,
  *  never fabricated chat turns), the thinking disclosure (N04), and
  *  '↑ Return to graph'. Nothing resumes; nothing executes. */
-export function DivePanel({ detail, def, name, storedId, note = 'no recorded ID', focusKey, picked, facts, onClose }) {
+export function DivePanel({ detail, def, name, storedId, thinking, note = 'no recorded ID', focusKey, picked, facts, onClose }) {
   const [refused, setRefused] = useState(null)
   const [copied, setCopied] = useState(false)
   const ref = useRef(null)
@@ -3705,7 +3706,7 @@ export function DivePanel({ detail, def, name, storedId, note = 'no recorded ID'
               })
             ] })
           : jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: `Session unavailable · ${reason}` }),
-        jsx(ThinkingDisclosure, { rows: facts && Array.isArray(facts.thinking) ? facts.thinking : null }),
+        jsx(ThinkingDisclosure, { rows: thinking }),
         jsxs('details', { style: { borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 3 }, children: [
           jsx('summary', { style: { cursor: 'pointer', color: 'var(--ui-text-tertiary)' }, children: 'Child log evidence · original source excerpts' }),
           logQ.isPending
@@ -3949,6 +3950,7 @@ function NodePanel({ detail }) {
           detail, def, name, picked, facts,
           storedId: latestStoredSessionId(vitalsM),
           note: recordedConversationNote(vitalsM),
+          thinking: vitalsM?.thinking,
           focusKey: `${detail.id}:${name}`,
           onClose: () => { $selNode.set(null); $fanItem.set(null) } }))
       : null,

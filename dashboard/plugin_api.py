@@ -4,7 +4,7 @@ State truth lives in wfcommon.run_state (same function the door uses); gate rele
 shares the door's single answer path. Endpoints land under /api/plugins/hermes-workflows.
 The UI does NOT resume runs — the owning agent does (philosophy: agent owns the run).
 """
-import hashlib, importlib.util, json, os, sys, threading, time
+import hashlib, importlib.util, json, os, re, sqlite3, sys, threading, time
 from pathlib import Path
 
 _PLUGIN_ROOT = Path(__file__).resolve().parent.parent
@@ -169,6 +169,55 @@ def run_executed(r):
         return False
 
 
+_STORED_CHAT_ID = re.compile(r"local-[0-9a-f]{64}")
+
+
+def _recorded_thinking(db, metrics):
+    """Recent, explicitly public summary parts, from the bound current chat.
+
+    Do not project raw reasoning columns, tool arguments or opaque replay blobs.
+    Unknown/expired bindings and older stores without this column are absent.
+    """
+    sid = metrics.get("session_current")
+    if (not isinstance(sid, str) or not _STORED_CHAT_ID.fullmatch(sid)
+            or sid in (metrics.get("session_ids_expired") or ())):
+        return []
+    try:
+        conn = sqlite3.connect(db.as_uri() + "?mode=ro", uri=True, timeout=0.01)
+        try:
+            recent = conn.execute(
+                "SELECT id, CASE WHEN length(codex_reasoning_items) <= 16384 "
+                "THEN codex_reasoning_items END FROM messages "
+                "WHERE session_id = ? AND active = 1 AND role = 'assistant' "
+                "ORDER BY id DESC LIMIT 32", (sid,)).fetchall()
+        finally:
+            conn.close()
+    except (OSError, ValueError, sqlite3.Error):
+        return []
+    rows, seen, room = [], set(), 4096
+    for mid, payload in recent:
+        if not payload:
+            continue
+        try:
+            items = json.loads(payload)
+        except ValueError:
+            continue
+        for item in items if isinstance(items, list) else ():
+            if not isinstance(item, dict) or item.get("type") != "reasoning":
+                continue
+            parts = item.get("summary")
+            for part in parts if isinstance(parts, list) else ():
+                text = part.get("text") if isinstance(part, dict) and part.get("type") == "summary_text" else None
+                if not isinstance(text, str) or not text.strip() or text in seen or len(text) > room:
+                    continue
+                rows.append({"messageId": mid, "text": text})
+                seen.add(text)
+                room -= len(text)
+                if len(rows) >= 8:
+                    return rows
+    return rows
+
+
 def _recorded_notice_count(run):
     """Count distinct delivered notices, not attempts or suppressed decisions.
 
@@ -315,6 +364,33 @@ def _view(r, full=False, lock_state=None):
         # rewrites them.
         events = _events(r)
         nodes = {}
+        # Read at most eight exact bindings per detail response; never in the
+        # fleet census. Reuse results for the same run/session, not across views.
+        thinking_cache = {}
+        home = common.hermes_home().resolve()
+        profiles = common.profiles_root(home).resolve()
+
+        def apply_thinking(nid, index, metrics):
+            sid = metrics.get("session_current")
+            if not isinstance(sid, str) or not _STORED_CHAT_ID.fullmatch(sid):
+                return
+            if sid in (metrics.get("session_ids_expired") or ()):
+                return
+            try:
+                child_home = (common.node_child_home(r, nid, index) or home).resolve()
+                if child_home != home and child_home.parent != profiles:
+                    return
+                db = child_home / "state.db"
+                if db.resolve() != db:
+                    return
+                key = (db, sid)
+                if key not in thinking_cache and len(thinking_cache) < 8:
+                    thinking_cache[key] = _recorded_thinking(db, metrics)
+                if thinking_cache.get(key):
+                    metrics["thinking"] = thinking_cache[key]
+            except (OSError, RuntimeError, ValueError):
+                return
+
         for nid, v in st["nodes"].items():
             nodes[nid] = dict(v)
             # O2: ONE node truth — every node WITH a record gets the closed fact set
@@ -382,7 +458,11 @@ def _view(r, full=False, lock_state=None):
                         items, groups, byid=byid_pub,
                         fp_memo=fp_memo, legacy_memo=legacy_memo)
                 if items:
+                    for i, metric in items.items():
+                        apply_thinking(nid, i, metric)
                     nodes[nid]["item_metrics"] = items
+                elif not byid_pub.get(nid, {}).get("fanout"):
+                    apply_thinking(nid, None, nodes[nid]["metrics"])
         active = [s for v in st["nodes"].values() for s in v.get("active_spawns", [])]
         # #114: every level (node line, fanout item, rollup) folds through
         # wfcommon.fold_child_metrics — the ONE numeric/unknown policy; no
@@ -394,6 +474,11 @@ def _view(r, full=False, lock_state=None):
             rollup["scope"] = "cumulative"
         view.update({"graph": st["graph"], "nodes": nodes, "events": events,
                      "gate": dict(st["held_gate"] or {}), "metrics": rollup})
+        # A run-wide summary never borrows a fan-out child or mixes sessions.
+        if len(nodes) == 1:
+            single = next(iter(nodes.values())).get("metrics") or {}
+            if single.get("thinking"):
+                view["thinking"] = single["thinking"]
         # bd_2026-11-13-qri: the durable answer receipt for the gate cell. Every
         # gate whose COMMITTED answer carries an 'answer' field, verbatim minus
         # the efp stamp — gate_answer_valid is the law, so an answer invalidated
