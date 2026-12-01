@@ -3063,12 +3063,7 @@ export function GraphView({ detail }) {
     selected: sel?.runId === detail.id ? sel.nodeId : null,
     attention: nodes.find(n => n.id === 'beadworker')?.id ?? nodes[0]?.id,
     select: nodeId => { $selNode.set({ runId: detail.id, nodeId }); $fanItem.set(null) },
-    open: nodeId => {
-      const id = latestStoredSessionId(states[nodeId]?.metrics)
-      if (!id || typeof host?.openSession !== 'function') return false
-      openRecordedSession(host, id)
-      return true
-    }
+    open: nodeId => openGraphConversation(states[nodeId]?.metrics, `${detail.id}:${nodeId}`)
   })
   const rects = useCardRects(canvasRef, [detail.id, stateKey, nodes.length, cam.scale], scaleRef)
   const picked = nodeId => fanPicked?.runId === detail.id && fanPicked.nodeId === nodeId ? fanPicked.index : undefined
@@ -3478,6 +3473,13 @@ export function navRestore() {
 }
 export function navHandleForState(view, run, node) {
   return navHandleFor({ v: 1, view, run: run || null, node: node || null })
+}
+function openGraphConversation(metrics, focusKey) {
+  const id = latestStoredSessionId(metrics)
+  if (!id || typeof host?.openSession !== 'function') return false
+  markNavFocus(focusKey)
+  openRecordedSession(host, id).then(r => { if (!r.ok) markNavFocus(null) })
+  return true
 }
 export function parseNavHandle(hash) {
   if (typeof hash !== 'string' || !hash.startsWith('#current=') || hash.length > 4096) return null

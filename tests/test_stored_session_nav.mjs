@@ -91,7 +91,7 @@ export const Fragment = 'Fragment'
   const mod = await import(pathToFileURL(modPath).href)
   const {
     storedSessionIds, latestStoredSessionId, ownerStoredSessionId,
-    openRecordedSession, SessionLink, markNavFocus, consumeNavFocus,
+    openRecordedSession, SessionLink, markNavFocus, consumeNavFocus, parseNavHandle, navHandleForState,
     gateViewAction, $selRun, $selNode
   } = mod
 
@@ -245,6 +245,19 @@ export const Fragment = 'Fragment'
     assert.equal((await openRecordedSession({}, A)).reason, 'host session adapter absent')
     assert.equal((await openRecordedSession(null, A)).reason, 'host session adapter absent')
     assert.equal(openCalls().length, 1, 'an absent adapter is fail-closed with zero calls')
+  }
+
+  // Route round trips preserve the complete run + node identity and never open a session.
+  {
+    const run = '20261201-174544-est-qzw4q-overhaul-integ'
+    const node = 'review_fan.3'
+    const before = openCalls().length
+    assert.deepEqual(parseNavHandle(navHandleForState('node', run, node)), { v: 1, view: 'node', run, node })
+    assert.deepEqual(parseNavHandle(navHandleForState('run', run, null)), { v: 1, view: 'run', run, node: null })
+    for (const bad of ['#current=%xy', navHandleForState('node', '../other', node), navHandleForState('session', run, node)]) {
+      assert.equal(parseNavHandle(bad), null)
+    }
+    assert.equal(openCalls().length, before, 'route parsing never calls the recorded-session adapter')
   }
 
   // -- 3. SessionLink: live link, rotation, and the zero-call states ---------
