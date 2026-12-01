@@ -12,7 +12,11 @@
 #     zero jobs of the contract graph execute yet; it still exists for
 #     preflight to machine-check the pin line, the ref (tag), the knobs, and
 #     the artifact prefix — the canary's trick pointed back at this repo.
-# Mirrors the estate-ci canary hw block verbatim (spec (b) hw row).
+# Mirrors the estate-ci canary hw block verbatim (spec (b) hw row), with the
+# python leg moved 3.12 -> 3.14 after this file landed: core >= v0.22.0 gates
+# ALL deps at python>=3.14 and 3.12 installs a bare core (est-i3pro, see the
+# ci.yml pin note) — a tip leg on 3.12 would go red at the P2 flip for exactly
+# that reason.
 name: estate-ci-observe
 
 on:
@@ -29,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      IN_LEGS: '[{"label":"tip","python":"3.12","hermes_pin":"tip"}]'
+      IN_LEGS: '[{"label":"tip","python":"3.14","hermes_pin":"tip"}]'
       IN_COMPONENTS: '["py","pkg","doc"]'
       IN_SHARDS: auto
       IN_LANE_CAP_S: '150'
@@ -58,7 +62,7 @@ jobs:
       statuses: write
     uses: jacobhausler/estate-ci/.github/workflows/estate-ci.yml@v1
     with:
-      legs: '[{"label":"tip","python":"3.12","hermes_pin":"tip"}]'
+      legs: '[{"label":"tip","python":"3.14","hermes_pin":"tip"}]'
       components: '["py","pkg","doc"]'
       shards: auto
       lane_cap_s: 150
