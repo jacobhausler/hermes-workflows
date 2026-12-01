@@ -23,11 +23,10 @@ background process owned by the calling session, plus a desktop DAG view.
   copies it for you; otherwise you copy it by hand.
 
 Children are spawned as `hermes chat --query-file … --oneshot -Q --source workflow` —
-the stock quiet one-shot CLI contract. An authored `-m`/`--provider` pin RIDES the
-launch argv (est-2fdpl transit; the #483 door pre-Popen refuses typed any pin the
-builder could not express); pin truth on a resumed session rides the paired core,
-typed by the route-hold gate on older cores — never a silent lie (operations.md).
-**No patched Hermes is required — the plugin never patches your core.** See
+the stock quiet one-shot CLI contract. An authored `-m`/`--provider` pin RIDES the launch
+argv (est-2fdpl transit; the #483 door refuses inexpressible pins pre-Popen);
+resumed-session pin truth rides the paired core (operations.md).
+**No patched Hermes is required.** See
 [docs/patched-core.md](docs/patched-core.md) for the one optional field.
 
 ---
@@ -189,10 +188,8 @@ publication guards, and crash recovery.
   the cap law — tokens-only, the capped-commit boundary gates (est-ps8i9), and
   `budget_cause=budget_exhausted` on gate-demotes (est-6ig3s) — is in references/operations.md.
   `seat_wait` (est-g2xx): no global agent seat (`WORKFLOW_MAX_SEATS`) freed within the node wall — the spawn never happened.
-  `door_wait` (est-ilnvx): the W0 admission door refused the spawn before Popen — the
-  create-RATE convoy outlived the bounded park (full law: death-table, operations; the seat
-  pool bounds concurrency, the door bounds create rate). `WORKFLOW_DOOR=off` bypasses
-  fail-open.
+  `door_wait`: the W0 admission door refused the spawn before Popen (create
+  RATE bound; `WORKFLOW_DOOR=off` fail-open).
   `seat_unsupported` (est-g255): the semaphore was full and the host exposes no process-ancestry
   channel (neither `/proc` nor `ps`), so a nested runner cannot prove which held seat is its own
   lending ancestor — refused at once instead of deadlocking to `seat_wait`; nested runners on such
@@ -354,8 +351,8 @@ per node and run total (they are in every `status`/`wait` payload). Do not lead 
 | Path | Owns |
 |---|---|
 | `__init__.py` | The tool door: schema, action dispatch (the `ACTIONS` dict in this file is the closed list), model-tier resolution, preflight, compact/full payload shaping |
-| `wf.py` | The background runner: scheduling, child spawn (`-Q` contract), retry gate, typed error classification, steer baking, tier stamping. Also the ONE admission-door gate point (est-ilnvx) |
-| `wfcommon.py` | The read model: run state, fingerprints (`efp`), node records, metrics join, liveness. Read-only over a run directory. Also the ONE grammar: `params`/`where`/`by` and the shared run-contract enumeration live here, and the admission-door ledger + PURE EWMA/storm estimator (est-ilnvx) |
+| `wf.py` | The background runner: scheduling, child spawn (`-Q` contract), retry gate, typed error classification, steer baking, tier stamping, and the ONE admission-door gate point (est-ilnvx) |
+| `wfcommon.py` | The read model: run state, fingerprints (`efp`), node records, metrics join, liveness. Read-only over a run directory. Also the ONE grammar (`params`/`where`/`by`, run-contract enumeration) the admission-door ledger + PURE EWMA/storm estimator |
 | `cron_bridge.py`, `runner_watchdog.py` | Watchdog tick: lifecycle + tick body; revives dead runners, drains. A red admission door defers respawns (`watchdog.respawn_deferred`, est-ilnvx) |
 | `dashboard/plugin_api.py` | Dashboard routes (API-only; the manifest hides the tab) |
 | `desktop/plugin.js` | Desktop half: runs list, DAG canvas, fan-out stacks, timeline, gate hand-off, `::workflow` card |
@@ -440,11 +437,11 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 ```sh
 # DECIDER: python3 scripts/changelog_assemble.py plan — parity, tag uniqueness
 # vs refs/tags+origin (peeled), floor from changelog.d/. Bump to ITS number;
-# never re-issue/force-move a published identity. Bump plugin.yaml /
-# SKILL.md / references/grammar.md; re-pin CODE_VERSION in the SAME commit
-# (#509; tests refuse drift); new graph keys: GRAPH_KEY_MIN_VERSION row +
-# bump: minor fragment; re-pin README.md badge + install fallback ref (L-1: the
-# v2.0.2 cut shipped the badge stale); re-pin docs/catalog/disclosure-check.md cites.
+# never re-issue/force-move a published identity. Bump plugin.yaml / SKILL.md /
+# references/grammar.md; re-pin CODE_VERSION in the SAME commit (#509; tests
+# refuse drift); new graph keys: GRAPH_KEY_MIN_VERSION row +
+# bump: minor fragment; re-pin README.md badge + install fallback ref, and
+# docs/catalog/disclosure-check.md cites.
 python3 scripts/changelog_assemble.py fold
 python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py /tmp/pub
 python3 scripts/pack.py                            # artifacts/hermes-workflows-<v>.zip + .sha256
