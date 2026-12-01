@@ -118,10 +118,11 @@ check("Q1 spawn_cmd: --query-file names the durable prompt file in the run dir",
       and sc[sc.index("--query-file") + 1].endswith(".prompt.md")
       and "--oneshot" in sc and "<prompt>" not in sc and not any("/tmp" in a for a in sc),
       json.dumps(sc)[:220])
-# #709 truth: the declared -m/-t pairs never reach the child (funnel strip).
-# SLIM-30 WP-13: the drop is silent — the spawn_cmd IS the durable observation.
-check("Q1 the declared -m/-t pairs are NOT on the spawn_cmd (funnel strip, #709)",
-      "-m" not in sc and "-t" not in sc and "sol" not in sc and "web" not in sc,
+# est-2fdpl truth: the declared -m pair RIDES the spawn_cmd — the funnel strip
+# is deleted. Toolsets are not argv-carried in this era (no builder append site
+# since the WP-10/#709 line; the spawn_cmd remains the durable observation).
+check("Q1 the declared model pin rides the spawn_cmd (authored argv, est-2fdpl)",
+      "-m" in sc and sc[sc.index("-m") + 1] == "sol" and "-t" not in sc,
       json.dumps(sc)[:220])
 check("Q1 the durable prompt file exists and spawn_cmd leaks no tmp path",
       live and Path(sc[sc.index("--query-file") + 1]).exists()

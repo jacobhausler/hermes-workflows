@@ -57,7 +57,7 @@ STUB.write_text(
     "m = a[a.index('-m') + 1] if '-m' in a else 'seat-default'\n"
     "p = a[a.index('--provider') + 1] if '--provider' in a else ''\n"
     "prof = a[a.index('-p') + 1] if '-p' in a else ''\n"
-    "# #709: -m/--provider strip at the funnel; a profile-routed child bills @<profile>\n"
+    "# est-2fdpl: authored -m/--provider ride the argv; a profile-routed child bills @<profile>\n"
     "with open(os.environ['WFAR_LEDGER'], 'a') as f:\n"
     "    f.write(p + '/' + m + ('@' + prof if prof else '') + '\\n')\n"
     "print('```json\\n{\"result\": \"ok\"}\\n```')\n"
@@ -80,7 +80,7 @@ ALIAS, TARGET = "bigseat", "example-provider/example-model-1"
 
 node = {"id": "work", "type": "agent", "goal": "do the work",
         "model": ALIAS,                              # the house contract: def keeps the alias
-        "require_route": False,                      # #709: the alias pair strips at the funnel;
+        "require_route": False,                      # door never polices a DEF-only ask;
                                                      # the receipt guard polices the DEF
         "route_verified": TARGET}                     # the #318 door bake: the TARGET the ping proved
 (RUN / "graph.json").write_text(json.dumps({"name": "ralias", "nodes": [node]}))
@@ -104,12 +104,12 @@ check("A1 the durable receipt names the TARGET the door proved (#318 bake shape)
       (RUN / "route_receipts.json").is_file()
       and json.loads((RUN / "route_receipts.json").read_text()).get("work") == TARGET,
       (RUN / "route_receipts.json").read_text() if (RUN / "route_receipts.json").exists() else "missing")
-# #709: the alias rides NO child argv on a strip host — the stub bills the seat
-# default it served and the def-side alias/receipt machinery is what this file
-# actually guards (A2/B/C/D). SLIM-30 WP-13: the funnel drop is silent — the
-# ledger below is the truth that the alias never reached the child.
-check("A1 the seat stub billed exactly one spawn (alias stripped off argv — #709)",
-      attempts_for("/seat-default") == 1, LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
+# est-2fdpl: the authored ALIAS rides the child argv (no funnel strip) — the
+# stub bills exactly what the child carried, so the ledger names the alias.
+# SLIM-30 WP-13: the argv is the law; the ledger below is the truth that the
+# alias reached the child.
+check("A1 the seat stub billed exactly one spawn (authored alias rode argv — est-2fdpl)",
+      attempts_for("/bigseat") == 1, LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
 
 # ---- A2: the SAME-alias respawn (ladder retry / resume) is NOT refused ----------
 # RED at cc088db: ask='bigseat' is held against receipt 'example-provider/example-model-1'
@@ -121,7 +121,7 @@ check("A2 same-alias respawn is NOT refused (receipt != alias lock) — RED at h
       r2.get("status") == "done" and r2.get("error_class") != "route_substitution_denied",
       r2)
 check("A2 the same-alias respawn billed again (2 total spawns)",
-      attempts_for("/seat-default") == 2, LEDGER.read_text())
+      attempts_for("/bigseat") == 2, LEDGER.read_text())
 
 # ---- B: alias-to-OTHER-route substitution stays DENIED (widening guard) ---------
 b_node = dict(node, model="otherseat")
@@ -150,9 +150,9 @@ d_node = dict(node, provider="example-provider", model="example-model-1")
 r5 = wf.run_child(meta, d_node, {"work": d_node}, "do the work", "", None,
                   skey="wf:ralias:work#5")
 check("D spawn at the literal verified TARGET: NOT refused (full-route identity; "
-      "#709: the pair strips, the DEF is what the guard compares)",
+      "est-2fdpl: the pair rides argv verbatim, the DEF is what the guard compares)",
       r5.get("status") == "done" and r5.get("error_class") != "route_substitution_denied"
-      and attempts_for("/seat-default") == 1,
+      and attempts_for("example-provider/example-model-1") == 1,
       r5)
 
 shutil.rmtree(HOME, ignore_errors=True)

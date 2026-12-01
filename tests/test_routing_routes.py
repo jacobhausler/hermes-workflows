@@ -129,11 +129,15 @@ with tempfile.TemporaryDirectory(prefix=".routing-test-", dir=HERE) as tmp:
     _kids = [c for c in captured if hasattr(c[1].get("stdout"), "write")]
     assert _kids, captured
     argv = _kids[0][0]
-    # #709 truth: the pairs never ride the child argv (funnel strip, pre-Popen) —
-    # the silent argv IS the whole law (SLIM-30 WP-13 retires the dispatch.warn
-    # journal). The builder still SPLITs route pins into -m and --provider, never
-    # the joined "provider/model" token: pin-identity witnesses are the unit
-    # probes above and the door-side refusals in the routing suite.
-    assert "-m" not in argv and "--provider" not in argv and "gpt-6-luna" not in argv, argv
+    # est-2fdpl truth: authored route pairs RIDE the final child argv — the #709
+    # funnel strip is deleted (SLIM-30 WP-13 retired the dispatch.warn journal;
+    # the silent argv is no longer the whole law). The builder still SPLITs route
+    # pins into -m and --provider, never the joined "provider/model" token:
+    # pin-identity witnesses are the unit probes above and the door-side
+    # refusals in the routing suite.
+    assert ("-m" in argv and argv[argv.index("-m") + 1] == "gpt-6-luna"
+            and "--provider" in argv
+            and argv[argv.index("--provider") + 1] == "openai-codex"), argv
+    assert "openai-codex/gpt-6-luna" not in argv, argv
 
 print("ALL PASS")
