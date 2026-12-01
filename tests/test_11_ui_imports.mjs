@@ -244,10 +244,13 @@ const baseDef = extra => ({ id: 'a', type: 'agent', goal: 'do work', model: 'm',
   // Stacked fan-out ItemCard: title already carries the row error (RATIFY:
   // tooltip shows the error string it already shows for failed nodes).
   assert.ok(/title:\s*row\.error\s*\|\|\s*row\.goal\s*\|\|\s*undefined/.test(src), 'ItemCard title = row.error (failed-node error string already surfaced)')
-  // Behavioral coverage (bd_2026-11-25-cj2 partial-output): the error <pre>
-  // reads the CHOSEN record verbatim — proved by render, not by a source
-  // string. The node's precondition error must survive with no item picked,
-  // and a selected item with no error of its own must NOT inherit it.
+  // NodePanel left column: the error <pre> renders the record's error verbatim
+  // — including `precondition unmet: fix.pr_url`. No new field is needed.
+  // (2.0, bd_2026-11-13-jtf: the expression gained a fan-pick owner guard —
+  // facts.error/shown.error still ride verbatim; the render assert below is the
+  // behavior proof, this pin only named the old spelling.)
+  assert.ok(/pre\('error',/.test(nodePanelSrc) && /ownError|facts\.error\s*!==\s*UNKNOWN/.test(nodePanelSrc),
+    'NodePanel error pre renders the record error verbatim (sentinel-hidden)')
   $selNodeHolder.v = { runId: 'r1', nodeId: 'review' }
   $fanItemHolder.v = null
   panelTab = null
