@@ -5553,13 +5553,43 @@ def _seats_dir():
     d = os.environ.get("WF_SEATS_DIR", "")
     return Path(d) if d else runs_root() / ".seats"
 
+_PROC_ROW_GONE = object()   # _proc_stat_rest sentinel: the /proc row VANISHED
+
+def _proc_stat_rest(pid):
+    """The fields of /proc/<pid>/stat AFTER the closing comm parenthesis — comm
+    may hold spaces/parens, so a naive index into the raw row is never safe.
+    The ONE home of that split for the row-level probes (undecodable bytes are
+    replaced: the state/pid fields of the row are ASCII). Returns the field
+    list, _PROC_ROW_GONE when the row vanished (FileNotFoundError — the
+    caller's #448 re-ask law decides), or None for any other unreadable or
+    malformed row (#61b B2: unknown is never a number and never a proof)."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()
+    except FileNotFoundError:
+        return _PROC_ROW_GONE
+    except (OSError, IndexError, ValueError):
+        return None
+
+def _kill0_exists(pid):
+    """kill(pid, 0) as a boolean: ESRCH → False (gone); EPERM → True (exists,
+    not ours to signal); no error → True."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
 def _ppid_of(pid):
     """Parent pid: /proc first, `ps -o ppid=` where there is no procfs (macOS/
     BSD — the same fallback shape as _proc_alive). None = unknowable."""
-    try:
-        return int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
-    except (OSError, IndexError, ValueError):
-        pass
+    rest = _proc_stat_rest(pid)
+    if rest is not None and rest is not _PROC_ROW_GONE and len(rest) > 1:
+        try:
+            return int(rest[1])
+        except ValueError:
+            pass
     try:
         return int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True,
                                   text=True, timeout=2).stdout.strip())
@@ -5960,6 +5990,18 @@ def _next_spawn_no(meta, node, index):
         meta["_spawn_n"][key] = n
     return n
 
+def _spawn_denial(spawn_no, error, route=None):
+    """The ONE typed spawn-refusal record (error_class=spawn, ms=0,
+    attempts=1 — a spawn that never exec'd billed nothing and is outside both
+    retry ladders): every pre-exec and at-launch refusal inside run_child
+    commits exactly these fields and differs only in the error prose and the
+    baked profile-home evidence. Key order matches the migrated literals."""
+    rec = {"status": "failed", "error": error, "error_class": "spawn",
+           "ms": 0, "spawn": spawn_no, "attempts": 1}
+    if route:
+        rec.update(route)
+    return rec
+
 # ---------- 790c6ad: live-orphan adoption on a respawned runner ----------
 
 class _AdoptedHandle:
@@ -5984,16 +6026,10 @@ def _proc_alive(pid):
     A pid that STILL exists behind an unreadable row keeps the g255 law: unknown
     state is not death — the ps fallback decides, fail-open only when even ps is
     dead."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+    if not _kill0_exists(pid):
         return False
-    except PermissionError:
-        return True
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        return not state.startswith("Z")
-    except FileNotFoundError:
+    rest = _proc_stat_rest(pid)
+    if rest is _PROC_ROW_GONE:
         # Row gone: re-ask the kernel. ESRCH → the process exited in the race
         # window, reaped-class death (#448). Still there → the platform simply
         # has no procfs for us to read (or an instant mid-exit); the ps
@@ -6004,8 +6040,9 @@ def _proc_alive(pid):
             return False
         except PermissionError:
             return True
-    except (OSError, IndexError):
-        pass                      # unreadable row: the ps fallback below decides
+    elif rest:
+        return not rest[0].startswith("Z")
+    # else: unreadable row — the ps fallback below decides
     try:  # macOS/BSD: no procfs (or an unreadable row) — ps is the only channel
         row = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
                              capture_output=True, text=True, timeout=2).stdout.strip()
@@ -6056,19 +6093,15 @@ CHILD_BELT_POLL_S = 0.25
 
 def _pid_really_alive(pid):
     """os.kill 0 + zombie-aware /proc state: a SIGKILLed runner lingering as an
-    unreaped zombie is DEAD for every purpose of the belt. Unreadable state on a
-    live os.kill 0 is not death (fail-open on absence, #61b B2 spirit)."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+    unreaped zombie is DEAD for every purpose of the belt. Unreadable or
+    vanished state on a live os.kill 0 is not death (fail-open on absence,
+    #61b B2 spirit)."""
+    if not _kill0_exists(pid):
         return False
-    except PermissionError:
+    rest = _proc_stat_rest(pid)
+    if not rest or not isinstance(rest, list):   # None/_PROC_ROW_GONE/empty row
         return True
-    try:
-        st = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (OSError, IndexError):
-        return True
-    return not st.startswith("Z")
+    return not rest[0].startswith("Z")
 
 CHILD_BELT_LOCK_CONFIRM_N = 5         # a runner holds runner.lock for its whole life;
 CHILD_BELT_LOCK_CONFIRM_GAP_S = 0.02  # a peer PROBE holds it for microseconds
@@ -6559,19 +6592,21 @@ def _proc_state():
 
 def _proc_boottime(pid):
     """Kernel start tick of a pid: field 22 of /proc/pid/stat (starttime,
-    clock ticks since boot), read as rest[19] after the comm-split — comm may
-    hold spaces/parens, so the naive index is never safe. None when the row
+    clock ticks since boot), read as rest[19] after the comm-split — see
+    _proc_stat_rest for why the naive index is never safe. None when the row
     cannot be read (#61b B2 law: unknown is never a number and never a proof).
     A pid's boottime is monotone across PID reuse: a recycled pid shows a
     STRICTLY LATER tick, so 'row.boottime <= live boottime' is the occupant
     identity test (#80 finding 1) — the kernel's own answer to 'is this still
     the process that registered?'."""
-    try:
-        rest = Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()
-        bt = int(rest[19])
-        return bt if bt >= 0 else None
-    except (OSError, IndexError, ValueError):
+    rest = _proc_stat_rest(pid)
+    if not isinstance(rest, list):      # None (unreadable) or _PROC_ROW_GONE
         return None
+    try:
+        bt = int(rest[19])
+    except (IndexError, ValueError):
+        return None
+    return bt if bt >= 0 else None
 
 def _proc_snapshot():
     """One pass over /proc: {pid: (ppid, pgid)} for LIVE (non-zombie) pids.
@@ -6825,21 +6860,10 @@ def _runner_orphans(meta):
 
 def _subtree_of(pid):
     """Live descendants of `pid` (recursive ppid walk over a fresh snapshot);
-    None when unreadable (#61b B2)."""
-    snap = _proc_snapshot()
-    if snap is None:
-        return None
-    kids = {}
-    for p, (ppid, _pg) in snap.items():
-        kids.setdefault(ppid, []).append(p)
-    found, stack = set(), [pid]
-    while stack:
-        cur = stack.pop()
-        for c in kids.get(cur, ()):
-            if c not in found:
-                found.add(c)
-                stack.append(c)
-    return found
+    None when unreadable (#61b B2). The walk itself is _proc_children_of's —
+    the ONE home; the set shape is what the attribution sites consume."""
+    kids = _proc_children_of(pid)
+    return None if kids is None else set(kids)
 
 def _reap_zombie(pid):
     """best-effort waitpid for a runner-adopted orphan that died (zombie
@@ -7692,54 +7716,69 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
             return "stuck", live
         time.sleep(0.1)
 
-def _isolate_prior(meta, r, ev, ev_kw):
-    """#61 quarantine law, run INSIDE both retry ladders before any respawn:
-    attempt N+1 must NEVER share a worktree/workdir with still-live descendants
-    of ANY prior generation. Proof = the prior spawn's recorded tree + the
-    tracked set + a fresh pgid walk + the #61c survivor registry, held, SIGTERM
-    (grace), SIGKILL, re-walked to dead — and the reap is RECORDED
-    (`respawn_reap`: pids, proof, prior_alive==[] verified). Returns None when
-    safe (dead-or-empty — healthy retries keep their semantics untouched);
-    returns a terminal left_live_descendants record when death cannot be
-    PROVEN — fail closed: no blind re-spawn into a contaminated tree. A tracked
-    pid's process GROUP is re-walked too (#61b B1: membership survives
-    reparenting, so an overlap retry re-adopts escapees instead of
-    under-counting), and an unreadable /proc is unsafe, never empty (#61b B2).
-    The registry (#61c) is what closes reviewer B3: generations the poll watch
-    never sampled (fast double-fork+setsid, PPid=1) are still listed and reaped
-    HERE, so no attempt may start while an earlier generation lives."""
-    run = meta["_run"]
+def _tree_attribution(meta, r, ev_kw):
+    """The ONE #61 liveness re-walk shared by _isolate_prior (before any
+    respawn) and _final_quiesce (at the commit edge): rebuild the known pid
+    set from the dead attempt's record + the tracked set, re-walk the spawn's
+    process group and EVERY tracked pid's group (#61b B1 — group membership
+    survives reparenting, so an overlap retry re-adopts escapees instead of
+    under-counting), merge the #61c survivor registry — prior GENERATIONS:
+    every spawn this (node,index) ever launched is an attribution key, and
+    their registered children join even when no /proc channel ever saw them —
+    and let only /proc judge liveness (_proc_alive). A non-empty live verdict
+    re-adopts into the tracked set. Returns (known, live), `live` sorted, or
+    None when any /proc read failed (#61b B2: unreadable is UNSAFE, the
+    caller turns None into its typed unreadable record); live == [] is
+    dead-or-empty, never an error."""
     pid = r.get("pid")
-    if not isinstance(pid, int):
-        return None
     known = {p for p in (r.get("tree_pids") or []) if isinstance(p, int)}
     tracked = _proctree_tracked(meta).get((ev_kw.get("node"), ev_kw.get("index")))
     if tracked:
         known |= set(tracked)
     members = _proc_pids_by_pgid(pid)
     if members is None:
-        return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
+        return None                                                   # #61b B2
     live = sorted({p for p in known if _proc_alive(p)}
                   | {p for p in members if _proc_alive(p)})
-    for tp in list(known):                          # #61b B1: group re-walk per tracked pid
+    for tp in list(known):                    # #61b B1: group re-walk per tracked pid
         if tp == pid:
             continue
         extra = _proc_pids_by_pgid(tp)
         if extra is None:
-            return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
+            return None
         live = sorted(set(live) | {p for p in extra if _proc_alive(p)})
-    # #61c: prior GENERATIONS — every spawn this (node,index) ever launched is
-    # an attribution key into the survivor registry; their registered children
-    # join the quarantine even when no /proc channel ever saw them.
-    tokens = list(_spawn_tokens(meta, {"id": ev_kw.get("node")}, ev_kw.get("index")))
-    reg = _survivors(meta, tokens)
+    reg = _survivors(meta, list(_spawn_tokens(meta, {"id": ev_kw.get("node")},
+                                              ev_kw.get("index"))))
     if reg is None:
-        return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2 family
+        return None                                                   # #61b B2 family
     live = sorted(set(live) | reg)
+    if live and tracked is not None:
+        tracked |= set(live)
+    return known, live
+
+def _isolate_prior(meta, r, ev, ev_kw):
+    """#61 quarantine law, run INSIDE both retry ladders before any respawn:
+    attempt N+1 must NEVER share a worktree/workdir with still-live descendants
+    of ANY prior generation. The attribution re-walk (record tree + tracked set
+    + per-tracked pgid groups #61b B1 + the #61c survivor registry that closes
+    reviewer B3: generations the poll watch never sampled are still listed and
+    reaped) is _tree_attribution's — the ONE home shared with _final_quiesce.
+    Then the tree is held, SIGTERM (grace), SIGKILL, re-walked to dead — and
+    the reap is RECORDED (`respawn_reap`: pids, proof, prior_alive==[]
+    verified). Returns None when safe (dead-or-empty — healthy retries keep
+    their semantics untouched); returns a terminal left_live_descendants
+    record when death cannot be PROVEN — fail closed: no blind re-spawn into a
+    contaminated tree (an unreadable /proc is unsafe, never empty — #61b B2)."""
+    run = meta["_run"]
+    pid = r.get("pid")
+    if not isinstance(pid, int):
+        return None
+    at = _tree_attribution(meta, r, ev_kw)
+    if at is None:
+        return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
+    known, live = at
     if not live:
         return None
-    if tracked is not None:
-        tracked |= set(live)
     proof, stuck = _tree_quiesce(known | set(live), pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
     if proof == "":
@@ -7794,44 +7833,23 @@ def _final_quiesce(meta, r, ev, ev_kw):
     own exit-judged partial), so an adopted child that outlived its own tree
     cannot commit clean. An already-failed record keeps its honest class.
     A cancelled death during `stop` keeps its honest class. An unreadable
-    /proc fails closed typed (#61b B2). The third attribution channel is the
-    #61c survivor registry: registered survivors of every
-    spawn this (node,index) launched join the known set at the COMMIT instant,
-    so a clean `done` can never ride a commit while a registered pid still
-    lives — the tree proof (kill+reap, tree_proof=dead) rides the SAME commit
-    as the node completion, or the node does not commit clean (reviewer B2:
-    done with live descendants is a FAIL, and mechanically can no longer
-    happen)."""
+    /proc fails closed typed (#61b B2). The attribution re-walk — registry
+    channel included, so a clean `done` can never ride a commit while a
+    registered pid still lives — is _tree_attribution's, the ONE home shared
+    with _isolate_prior; the tree proof (kill+reap, tree_proof=dead) rides the
+    SAME commit as the node completion, or the node does not commit clean
+    (reviewer B2: done with live descendants is a FAIL, and mechanically can
+    no longer happen)."""
     run = meta["_run"]
     pid = r.get("pid")
     if not isinstance(pid, int) or r.get("error_class") == "cancelled":
         return r
-    known = {p for p in (r.get("tree_pids") or []) if isinstance(p, int)}
-    tracked = _proctree_tracked(meta).get((ev_kw.get("node"), ev_kw.get("index")))
-    if tracked:
-        known |= set(tracked)
-    members = _proc_pids_by_pgid(pid)
-    if members is None:
+    at = _tree_attribution(meta, r, ev_kw)
+    if at is None:
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2
-    live = sorted({p for p in known if _proc_alive(p)}
-                  | {p for p in members if _proc_alive(p)})
-    for tp in list(known):                          # #61b B1: group re-walk per tracked pid
-        if tp == pid:
-            continue
-        extra = _proc_pids_by_pgid(tp)
-        if extra is None:
-            return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
-        live = sorted(set(live) | {p for p in extra if _proc_alive(p)})
-    # #61c: registered survivors of ANY generation this (node,index) spawned.
-    tokens = list(_spawn_tokens(meta, {"id": ev_kw.get("node")}, ev_kw.get("index")))
-    reg = _survivors(meta, tokens)
-    if reg is None:
-        return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)  # #61b B2 family
-    live = sorted(set(live) | reg)
+    known, live = at
     if not live:
         return r
-    if tracked is not None:
-        tracked |= set(live)
     proof, stuck = _tree_quiesce(known | set(live), pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof; kw["final"] = True
@@ -8576,12 +8594,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 log(run, "dispatch.fail", node=node["id"], spawn=spawn_no,
                     detail="display-title capability probe died — failing closed "
                            "instead of guessing the child CLI's argv shape")
-                return {"status": "failed",
-                        "error": f"spawn failed ({spawn_no}x): display-title "
-                                 f"capability probe undecidable on launcher "
-                                 f"{meta.get('hermes_bin')!r}; refused the spawn",
-                        "error_class": "spawn", "ms": 0, "spawn": spawn_no,
-                        "attempts": 1}
+                return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title "
+                                       f"capability probe undecidable on launcher "
+                                       f"{meta.get('hermes_bin')!r}; refused the spawn")
             log(run, "dispatch.plan", node=node["id"], spawn=spawn_no,
                 display_title="carried" if cap else "omitted")
             if cap:
@@ -8612,11 +8627,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         log(run, "dispatch.fail", node=node["id"], spawn=spawn_no,
             detail="labelled argv reached Popen under an old-core measurement — "
                    "refusing the spawn (fail closed)")
-        return {"status": "failed",
-                "error": f"spawn failed ({spawn_no}x): display-title pair reached "
-                         "the argv under a not-capable CLI measurement",
-                "error_class": "spawn", "ms": 0, "spawn": spawn_no,
-                "attempts": 1}
+        return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
+                                       "reached the argv under a not-capable CLI measurement")
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox
@@ -8849,10 +8861,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # (the launcher-failure record shape); the old bare raise reached the
         # caller's catcher as an untyped `node crashed` commit with no class.
         _seat_release(seat)
-        return {"status": "failed",
-                "error": f"spawn capture could not open ({lp}): {e}",
-                "error_class": "spawn", "ms": 0, "spawn": spawn_no,
-                "attempts": 1, **route}
+        return _spawn_denial(spawn_no, f"spawn capture could not open ({lp}): {e}", route)
     log_created = time.time()   # the file's own creation stamp: never counts as activity
     launched = False
     try:
@@ -8875,9 +8884,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                             "error_class": "cancelled", "ms": 0, **route}
                 if route and not (Path(route["profile_home"]) / "config.yaml").is_file():
                     logf.close()
-                    return {"status": "failed", "error": f"profile gone: {node['profile']}",
-                            "error_class": "spawn", "ms": 0, "spawn": spawn_no,
-                            "attempts": 1, **route}
+                    return _spawn_denial(spawn_no, f"profile gone: {node['profile']}", route)
                 # #61c spawn guard: attempt N+1 may NOT start while ANY earlier
                 # generation of this (node,index) still has a live registered
                 # survivor — quarantine-reap them (SIGTERM grace -> SIGKILL ->
@@ -8953,10 +8960,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                                        skey, prompt_path=str(pp))
                 except OSError as e:
                     logf.close()
-                    return {"status": "failed",
-                            "error": f"started marker could not be written: {e}",
-                            "error_class": "spawn", "ms": 0, "spawn": spawn_no,
-                            "attempts": 1, **route}
+                    return _spawn_denial(spawn_no, f"started marker could not be written: {e}",
+                                         route)
                 if str(os.environ.get("WF_TEST_KILL_AT_SPAWN_MARKER", "")) == "1":
                     # Test-only deterministic crash hook at the marker instant
                     # (same discipline as WF_TEST_KILL_ITEM_AT_FINALIZE).
@@ -9007,15 +9012,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # operator knobs — on a supervised boot (launchd/systemd units
                 # and Desktop-app launches carry their own PATH/HOME) "which
                 # hermes failed" is unactionable prose without them.
-                return {"status": "failed",
-                        "error": f"launcher spawn failed: {e} "
-                                 f"(launcher={meta.get('hermes_bin')!r}; pin "
-                                 "plugins.entries.hermes-workflows.settings.hermes_bin "
-                                 "or HERMES_WF_HERMES_BIN, or fix the serving "
-                                 "process's PATH/HOME — units and app launches "
-                                 "never inherit your shell's)",
-                        "error_class": "spawn", "ms": 0, "spawn": spawn_no,
-                        "attempts": 1, **route}
+                return _spawn_denial(spawn_no, f"launcher spawn failed: {e} "
+                                       f"(launcher={meta.get('hermes_bin')!r}; pin "
+                                       "plugins.entries.hermes-workflows.settings.hermes_bin "
+                                       "or HERMES_WF_HERMES_BIN, or fix the serving "
+                                       "process's PATH/HOME — units and app launches "
+                                       "never inherit your shell's)", route)
             # est-g255 r2 R3: an OSError at/after the successful Popen (the
             # zap registration-OSError seam) is a post-Popen fault: it never
             # escapes as a typed spawn with a live child and a retained
@@ -9779,6 +9781,20 @@ def _merge_attempts(r, attempts_log):
     r["attempts"] = max(cand, len(attempts_log), prior)
 
 
+def _claim_retry_budget(meta):
+    """ONE claim on the shared per-run retry budget (Q4 cap, meta
+    '_retries_left', seeded at boot from retry-window.json): every ladder —
+    ratelimit park, transient, bounded — draws through this single lock-held
+    test-and-decrement, so no ladder can bill a draw another ladder already
+    spent. True = granted; False = exhausted (the caller then logs
+    <ev>.retry_skipped and ends its ladder — the event stays at each call
+    site because its reason and class differ per ladder)."""
+    with meta["_procs_lock"]:
+        if meta["_retries_left"] <= 0:
+            return False
+        meta["_retries_left"] -= 1
+        return True
+
 def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
                     prior_attempts_log=None):
     """est-t0vz (issue #54): the bounded credential-window park, run BEFORE
@@ -9840,13 +9856,7 @@ def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
         window = max(0.25, 0.15 * wall)
         if time.time() + wait_max + window > park_deadline:
             break
-        with meta["_procs_lock"]:
-            if meta["_retries_left"] <= 0:
-                blocked = True
-            else:
-                meta["_retries_left"] -= 1
-                blocked = False
-        if blocked:
+        if not _claim_retry_budget(meta):
             log(run, ev + ".retry_skipped", reason="retry budget exhausted",
                 error_class="ratelimit", **ev_kw)
             break
@@ -9928,24 +9938,17 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
                  if r.get("profile_home") else _attempt_api_calls(run, r.get("skey")))
         if calls != 0:
             break                       # positive OR unavailable evidence: replay unsafe
-        with meta["_procs_lock"]:
-            if meta["_retries_left"] <= 0:
-                blocked = True
-            else:
-                meta["_retries_left"] -= 1
-                blocked = False
+        blocked = not _claim_retry_budget(meta)
+        attempts_log.append({"attempt": len(attempts_log),
+                             "error_class": r["error_class"], "at": now(),
+                             **_attempt_counts(run, r)})
+        ladder_attempts += 1   # est-ja41: THIS ladder's own attempt counter —
+                               # a spent budget still counts for the demote
+                               # trigger, same as pre-fix
         if blocked:
-            attempts_log.append({"attempt": len(attempts_log),
-                                 "error_class": r["error_class"], "at": now(),
-                                 **_attempt_counts(run, r)})
-            ladder_attempts += 1   # est-ja41: counts for the demote trigger, same as pre-fix
             log(run, ev + ".retry_skipped", reason="retry budget exhausted",
                 error_class=r.get("error_class"), **ev_kw)
             break
-        attempts_log.append({"attempt": len(attempts_log),
-"error_class": r["error_class"], "at": now(),
-                             **_attempt_counts(run, r)})
-        ladder_attempts += 1   # est-ja41: THIS ladder's own attempt counter
         # jam-h22/h30: rate-limited deaths draw full-jitter sleeps (see _retry_sleep);
         # a false-positive-free retry decision is unchanged — only the delay differs.
         rate_limited = _is_rate_limited(r.get("raw"))
@@ -10167,12 +10170,10 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
         log(run, ev + ".retrying", error_class=eclass, backoff_s=delay, **ev_kw)
     if meta["_stop"].wait(delay) or meta["_stop"].is_set():
         return r
-    with meta["_procs_lock"]:
-        if meta["_retries_left"] <= 0:
-            log(run, ev + ".retry_skipped", reason="retry budget exhausted (bounded retry)",
-                error_class=eclass, **ev_kw)
-            return r
-        meta["_retries_left"] -= 1
+    if not _claim_retry_budget(meta):
+        log(run, ev + ".retry_skipped", reason="retry budget exhausted (bounded retry)",
+            error_class=eclass, **ev_kw)
+        return r
     # #61 quarantine law (same as the transient ladder): the bounded re-drive
     # is a fresh spawn into the SAME workdir — the prior tree must be proven
     # dead first, or the node fails typed instead of double-running the work.
