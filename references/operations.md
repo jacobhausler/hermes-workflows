@@ -435,6 +435,45 @@ fairness only, never capacity; the bounded wait + typed `seat_wait` stay the
 outer bound. Every external prune appends a row to `<seats>/.pruned.jsonl`
 (a silent prune was undebuggable in the field report).
 
+## The admission door: create-RATE admission (est-ilnvx)
+
+The seat pool bounds CONCURRENT children; the door bounds the CREATE RATE —
+tonight's convoy deaths (2026-11-30 fleet night, ~300 at <=40/48 live seats)
+happened INSIDE the seat limits, so neither substitutes for the other. Shared
+file state, no daemon, no lock: one append-only ledger, `<seats>/door.jsonl`,
+one fixed-format line (<=256 B, one O_APPEND write below PIPE_BUF) per spawn
+that reached judgment — `accepted` (the gateway absorbed the create),
+`convoy` (the create died: silent past the first-call window, or a fast rc!=0
+with no typed child-side fault), `other`. A PURE estimator over the <=128 KB
+tail (never a whole-file read) yields the signal: `red` = >=3 convoy events in
+the last 180 s (thin data can never arm red); `amber` = >=1; else `green`.
+Future-stamped lines (clock rollback) are ignored, torn lines skipped, and an
+unreadable ledger reads `unknown` — fail-open, blind spawn like today.
+
+At the ONE gate point (before the seat, before Popen — a park never holds a
+global seat): `red` parks wall-clamped (`min(remaining wall x 0.5, 120 s)`,
+one `door.park` event, the ratelimit-park law) and re-reads; still red, or a
+wall that cannot afford the park, dies typed `door_wait` — the spawn never
+happened, outside both retry ladders, and a re-drive re-gates. `amber` is ONE
+bounded 15 s pause then spawn-anyway. A parked broker records nothing new, so
+red ages out at the storm window by itself: no self-starvation by construction.
+
+Self-cleaning is load-bearing: age (1200 s) / count (2000) / size (128 KB)
+caps — any one trips a rename-only trim by the stamping writer itself (never
+truncate-in-place: that strands concurrent appenders on a dying inode and
+grows a sparse hole forever). A failed trim DEGRADES that writer: appends
+skipped (the file can only shrink or stay), reads `unknown`, and two skipped
+stamps in a row re-attempt the trim ONCE; success clears. There is no state
+where the broker grows the file while unable to bound it. The read surface is
+`status` with `seats:true`:
+`door:{signal, ewma_per_min, convoy_recent, ledger_path}` — one canonical
+answer to "is the door open?", retiring the per-minute errors.log greps.
+The watchdog consumes the same signal: a red tick DEFERS every respawn to the
+next tick (`watchdog.respawn_deferred`) instead of re-doing the fleet-night
+shape wholesale — the structural fix for the synchronized-respawn class.
+Escape hatch `WORKFLOW_DOOR=off` is exact fail-open: the ledger is neither
+read nor written and the spawn path is byte-identical to the pre-door one.
+
 ## RunBudget: tokens-only run caps (est-3acn)
 
 The cap is a meter, never the governor's opinion — the dispatch caps doctrine

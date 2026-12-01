@@ -39,6 +39,8 @@ Named data shapes this tick owns (shapes first, logic below):
   events.jsonl     watchdog.redrive_scheduled {at, expires_at, reason}
                     watchdog.redrive_expired  {age_s, reason}
                     watchdog.grant_ledger_reset {grants: {<wkey>: <n>}}
+                    watchdog.respawn_deferred {signal}   (est-ilnvx: a red
+                    admission door defers every respawn to the next tick)
   retry-window.json {<wkey>: {deadline, attempts, log}}  (wf.py's shape; at
                     a reap the tick zeroes ONLY `attempts`: respawn grants
                     die with the runner generation that earned them (P40 —
@@ -380,11 +382,31 @@ def _reset_grant_ledger(r):
     return prev
 
 
+def _door_signal():
+    """The W0 admission-door read at tick time (est-ilnvx): (red?, signal).
+    Red means the create rate is convoying — respawns DEFER to the next tick.
+    This is the structural fix for the synchronized-respawn class
+    (est-7hj8o/est-2o8uo/est-9c5wf): a watchdog that revives every dead runner
+    in one tick re-does to the gateway exactly what the fleet night did. Green,
+    unknown, and the WORKFLOW_DOOR=off hatch all pass — fail-open, every hook
+    in this module."""
+    try:
+        if str(os.environ.get("WORKFLOW_DOOR", "on")).strip().lower() == "off":
+            return False, "off"
+        if _COMMON is None:
+            return False, "unknown"
+        sig = _COMMON.door_view(_COMMON.door_ledger_path()).get("signal")
+        return sig == "red", sig
+    except Exception:
+        return False, "unknown"
+
+
 def tick(door=None):
     """One watchdog tick: census the resolved root, revive dead-runner runs
     (loudly: the owner of a death scene wakes naming pid, lanes, plan), prune
     holders-dead corpses, then keep the job iff the active set is non-empty
-    (self-delete at drain)."""
+    (self-delete at drain). A red admission door (est-ilnvx) defers every
+    respawn to the next tick — the census and the prune still run."""
     if door is None:
         door = _load_door()
     if _COMMON is None:
@@ -392,6 +414,8 @@ def tick(door=None):
     scanned = _COMMON.iter_run_dirs([_COMMON.runs_root()])
     lock_states = _COMMON.runner_lock_states(scanned)
     active, revived, wakes, pruned = 0, [], [], []
+    door_red, door_sig = _door_signal()
+    deferred = 0
     states = {}
     for r in scanned:
         st = door.run_state(r, telemetry=False, lock_state=lock_states.get(r))
@@ -407,6 +431,15 @@ def tick(door=None):
         # raced spawn against a just-booting runner is a WORKFLOW_BUSY loser
         # under the runner's flock admission (the door's own law).
         if st["status"] not in ("pending", "interrupted") or st.get("runner_live"):
+            continue
+        if door_red:
+            # est-ilnvx: red defers the respawn to the next tick. Nothing is
+            # consumed — the redrive continuation stays on disk, the death
+            # scene receipts stand; the run simply remains honest orphaned
+            # work for one more beat. A watchdog that revives everything at
+            # once re-creates the fleet-night shape wholesale at the gateway.
+            deferred += 1
+            _append_event(r, "watchdog.respawn_deferred", signal=door_sig)
             continue
         _expired_redrive(r)                        # the continuation expires itself, receipts enforce
         pid, lanes = _corpse_pid(r), _lost_lanes(r)
@@ -435,6 +468,7 @@ def tick(door=None):
         revived.append(st["run_id"])
     pruned += _prune_lanes(states)
     out = {"active": active, "revived": revived, "wakes": wakes, "pruned": pruned}
+    out["door"] = {"signal": door_sig, "respawns_deferred": deferred}
     out["watchdog"] = ensure_tick() if active else {"removed": teardown_tick()}
     return out
 
