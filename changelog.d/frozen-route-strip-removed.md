@@ -1,3 +1,4 @@
+bump: major
 - est-yq2xq frozen-route funnel strip REMOVED (est-2fdpl): the spawn funnel no longer drops
   `--max-turns`, `--run-budget`, `--reasoning`, `-t`, `-m`, `--provider` — every authored pair
   rides the child argv (flag transit). The strip existed only because the gateway refused creation

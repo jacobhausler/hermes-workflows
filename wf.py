@@ -4346,7 +4346,7 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # #483: a spawn refused BEFORE the child starts because the
                            # node's pinned provider/model cannot be expressed in this
                            # host's launch argv (profile-less AND the -m/--provider
-                           # creation overrides absent or strip-consumed). The legacy
+                           # creation overrides absent from the argv). The legacy
                            # path spawned bare, served the seat default silently, and
                            # died post-work at the _route_hold billing gate. Terminal:
                            # deterministic on argv + host state — outside every retry
