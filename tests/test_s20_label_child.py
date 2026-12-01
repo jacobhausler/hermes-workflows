@@ -23,8 +23,9 @@ owns; no shared board, no live gateway, no listeners):
      first and is NOT counted as a spawn;
   B. no key: byte-identical baseline argv AND no probe subprocess at all
      (unlabelled runs keep the exact old shape, down to subprocess count);
-  C. the pair is not route state: the frozen-route funnel consumes only
-     _FROZEN_ROUTE_FLAGS pairs — the label pair rides alongside -m handling;
+  C. the pair is not route state: the launch argv carries the label pair
+     alongside -m handling (est-2fdpl: the funnel consumes nothing — both
+     pairs ride);
   D. the door ADMITS the key (validate clean) and refuses non-string, blank
      and >100-char values naming the field (the gateway title law caps 100 —
      failing at the door names the node instead of dying at the child's create);
@@ -209,13 +210,15 @@ check(probe_lines(pl) == [],
       probe_lines(pl))
 env_reset()
 
-# C — not route state: the frozen-route funnel consumes only route pairs
+# C — not route state: nothing consumes the label pair; the authored route
+# pair rides beside it (est-2fdpl removed the funnel strip)
 run, cap, meta, pl = setup()
 advertise()
 r = drive(dict(LABELED, model="some-model", require_route=False), cap, meta)
 lines = argv_lines(cap)
-check(len(lines) == 1 and norm(lines[0]) == base() + ["--display-title", LABEL],
-      "C: display pair survives the frozen-route funnel (route pair consumed)",
+check(len(lines) == 1 and norm(lines[0]) == base() + ["--display-title", LABEL,
+                                                      "-m", "some-model"],
+      "C: display pair and authored route pair both ride argv",
       norm(lines[0]) if lines else lines)
 env_reset()
 
