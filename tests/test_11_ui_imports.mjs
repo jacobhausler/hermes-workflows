@@ -116,6 +116,7 @@ const sharedConsts = [
   navBlock,
   constGrab('EDGE_TONE'), constGrab('FACT_TONE'), constGrab('UNKNOWN'), constGrab('TAIL_BYTES'),
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
+  constGrab('idleS'), grab('activityOf'),
   constGrab('CARD_W'), constGrab('modelTag'),
   grab('fmtDur'), grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
@@ -126,7 +127,10 @@ function makeNodeCard(srcCode) {
   return new Function(
     'useTick', 'box', 'label', 'Dot', 'Codicon', 'Vitals', 'GateActions', 'cn',
     'statusLabel', 'fmtDur', 'modelTag', 'fanItems', 'fanCounts', 'fanSummary',
-    'CARD_W', 'Fragment', 'jsx', 'jsxs', 'NODE_TONE',
+    'CARD_W', 'Fragment', 'jsx', 'jsxs', 'NODE_TONE', 'cardMotion', 'activityOf', 'HELD_GLYPH',
+    // 2.1 (D10/D12/P18): the card's motion/glyph deps joined the harness —
+    // the allocator-backed cardMotion and the fresh/quiet activityOf ride as
+    // inert stubs here; the SOLO-EQUALITY and badge laws below are untouched.
     srcCode + '; return NodeCard'
   )(
     () => {},
@@ -140,7 +144,10 @@ function makeNodeCard(srcCode) {
     (def, st, events) => null, // fanItems: no fanout under test
     rows => ({ total: 0, terminal: 0, skipped: 0, stopped: 0, running: 0, failed: 0 }),
     c => '',
-    168, 'Fragment', jsx, jsxs, NODE_TONE
+    168, 'Fragment', jsx, jsxs, NODE_TONE,
+    () => ({ cls: '', delay: undefined }),
+    m => ({ idle: null, ts: undefined, m }),
+    '◇'
   )
 }
 
@@ -150,6 +157,8 @@ function makeNodePanel(srcCode) {
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput',
     'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
+    // 2.1 (N02): DivePanel renders inside the panel — harness plumbing only.
+    'useRef', 'useEffect', 'host',
     sharedConsts.join('\n') + '\n' + srcCode + '; return NodePanel'
   )(
     a => (a === $selNode ? $selNodeHolder.v : a === $fanItem ? $fanItemHolder.v : null),
@@ -165,7 +174,8 @@ function makeNodePanel(srcCode) {
     text => jsx('div', { children: text }),
     s => s || 'unknown',
     o => (o == null ? '' : typeof o === 'string' ? o : JSON.stringify(o, null, 2)),
-    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs
+    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs,
+    () => ({ current: null }), () => {}, { openSession: async () => {} }
   )
 }
 

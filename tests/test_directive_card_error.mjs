@@ -30,6 +30,9 @@ function render(queryState) {
   const fn = new Function(
     'jsx', 'jsxs', 'useQuery', 'useQueryClient', 'useValue', 'useTick', 'useState',
     'Dot', 'pillModel', 'host', '$selRun', 'Q', 'runQuery', '$fanOpen', '$fanItem',
+    // 2.1 (P03): the disclosure mints an aria region id — the harness feeds
+    // the hook and the glyph table; the data-wins/error-retry laws below stand.
+    'useId', 'FOLD_GLYPH', 'activityOf',
     `${src}; return DirectiveBody`
   )(
     jsx,
@@ -46,7 +49,8 @@ function render(queryState) {
     ['hermes-workflows'],
     () => queryState,
     { get: () => false },
-    { get: () => null }
+    { get: () => null },
+    () => 'u1', { closed: '▸', open: '▾' }, m => ({ idle: null, ts: undefined, m })
   )
   const out = fn({ id: 'wf-1' })
   return { out, invalidated }

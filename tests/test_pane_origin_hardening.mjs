@@ -18,7 +18,10 @@ const grab = name => {
   return src.slice(i, j + 1)
 }
 
-const paneModel = new Function(`${grab('paneModel')}\n${grab('originLabel')}\n${grab('safeProfileLabel')}\n${grab('parseTime')}; return paneModel`)()
+const TERMINAL_LAW = `const TERMINAL = new Set(['done', 'failed', 'stopped', 'partial']);\nconst INTERRUPTED_WORDS = new Set(['failed', 'stopped', 'cancelled', 'partial', 'interrupted']);\nconst runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL.has(r?.status)\n`
+// 2.1 (D21): the pane model is fleetModel — the origin-hardening laws ride
+// the new table unchanged (own-property reads, honest fallbacks).
+const paneModel = new Function(`${TERMINAL_LAW}${grab('sortByUpdatedDesc')}\n${grab('fleetModel')}\n${grab('originLabel')}\n${grab('safeProfileLabel')}\n${grab('parseTime')}; return fleetModel`)()
 
 const base = (id, status, session) => ({ id, status, updated: 1000, owner: session ? { session_id: session } : null })
 const map = {}   // ordinary object: prototype members are reachable unless guarded
@@ -31,7 +34,7 @@ const runs = [
   base('r-normal', 'done', 'normal-session'),
 ]
 const model = paneModel(runs, map)
-const originOf = id => (model.rest.find(r => r.id === id) || {}).origin
+const originOf = id => (model.finished.find(r => r.id === id) || {}).origin
 for (const [id, sid] of [['r-toString', 'toString'], ['r-constructor', 'constructor'], ['r-proto', '__proto__']]) {
   const o = originOf(id)
   assert.equal(typeof o, 'string', `${id}: origin must be a string, got ${typeof o}`)
@@ -48,12 +51,12 @@ assert.equal(originOf('r-normal'), 'normal-session')
 // own-property only: a map that DOES carry the session resolves normally
 const owned = { 'toString-x': 'alpha' }
 const m2 = paneModel([base('r-owned', 'done', 'toString-x')], owned)
-assert.equal(m2.rest[0].origin, 'alpha')
+assert.equal(m2.finished[0].origin, 'alpha')
 
 // __proto__ assignment can never poison later rows through the lookup
 const poisoned = {}
 poisoned['__proto__'] = { 'evil-session': 'evil' }
 const m3 = paneModel([base('r-evil', 'done', 'evil-session')], poisoned)
-assert.notEqual(m3.rest[0].origin, 'evil', 'inherited property must not resolve as an origin')
+assert.notEqual(m3.finished[0].origin, 'evil', 'inherited property must not resolve as an origin')
 
 console.log('test_pane_origin_hardening OK')

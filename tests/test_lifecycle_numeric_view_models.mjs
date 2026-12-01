@@ -108,19 +108,26 @@ const texts = n => walk(n).flatMap(x => typeof x === 'string' ? [x] : typeof x.p
 
 // -- 4. real Vitals: counts, costs, heartbeat fresh/quiet/unknown --------------------
 const { Vitals } = new Function('EDGE_TONE', 'METER_TONE', 'jsx', 'jsxs', 'Fragment',
-  `${statusLine[0]}\n${vm[1]}\n${grab('Vitals')}; return { Vitals }`)(
+  `${statusLine[0]}\n${vm[1]}\n${grab('activityOf')}\n${grab('glyphPulse')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n${grab('Vitals')}; return { Vitals }`)(
   EDGE_TONE, { 'on-track': 'R' }, jsx, jsxs, 'Frag')
 {
   const now = () => Date.now() / 1000
   const t = row => texts(Vitals({ m: row, live: true, cost: true }))
+  // 2.1 (D8/G8-075): the heartbeat pulses on the REGISTERED fresh/quiet
+  // classes through the shared allocator — the host animate-pulse literal is
+  // retired; the known/unknown activity law is unchanged (and now enforced).
   const pulses = row => walk(Vitals({ m: row, live: true, cost: true }))
-    .filter(n => typeof n.props?.className === 'string' && n.props.className.includes('animate-pulse')).length
+    .filter(n => /wf-pulse-(fresh|quiet)/.test(String(n.props?.className || ''))).length
+  const pulseClass = row => walk(Vitals({ m: row, live: true, cost: true }))
+    .map(n => String(n.props?.className || '')).filter(c => /wf-pulse-/.test(c))
 
   // fresh: <=5 s activity — the seconds ride and the glyph pulses
   assert.ok(t({ last_activity: now() - 3, api_calls: 4 }).some(x => /^\d?s$/.test(x)), 'fresh heartbeat shows seconds')
   assert.equal(pulses({ last_activity: now() - 3 }), 1, 'fresh (<=5 s) activity pulses')
+  assert.ok(pulseClass({ last_activity: now() - 3 }).some(c => c.includes('wf-pulse-fresh')), 'fresh rides the registered --dur-pulse-fresh class')
   // quiet: >5 s — known alive still pulses (the table admits the quiet pulse)
   assert.equal(pulses({ last_activity: now() - 31 }), 1, 'quiet (>5 s) known activity still pulses')
+  assert.ok(pulseClass({ last_activity: now() - 31 }).some(c => c.includes('wf-pulse-quiet')), 'quiet rides the registered --dur-pulse-quiet class, not the fresh one')
   // unknown: invalid / future stamps — NOTHING pulses, the cell is a dash, never 'live'
   assert.equal(pulses({ last_activity: 'yesterday' }), 0, 'invalid stamp must not pulse')
   assert.equal(pulses({ last_activity: now() + 120 }), 0, 'FUTURE stamp is clock skew: activity unknown, must not fake fresh')
@@ -187,7 +194,7 @@ const resolver = [
   const line = pillModel({ id: 'w', status: 'done', nodes_done: 4, nodes_total: 4,
     started: '2026-01-01T00:00:00Z', updated: '2026-01-01T00:02:00Z' }).collapsedLine
   assert.ok(line.includes('Finished'), `successful done reads the table word: ${line}`)
-  assert.ok(line.includes('4/4 terminal'), `known census stays exact: ${line}`)
+  assert.ok(line.includes('4/4 ended nodes'), `known census stays exact: ${line}`)
   assert.ok(line.includes('run 120s'), `the pill clock is labelled run (WF-06): ${line}`)
   const cancelled = pillModel({ id: 'w', status: 'cancelled' }).collapsedLine
   assert.ok(cancelled.includes('cancelled'), `cancelled keeps its own neutral word: ${cancelled}`)

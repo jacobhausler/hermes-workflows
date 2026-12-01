@@ -53,7 +53,7 @@ for (const {name,view,node,index,allowed} of JSON.parse(readFileSync(cases,'utf8
  target.onClick({stopPropagation(){}})
  assert.deepEqual($fanItem.get(), {runId:view.id,nodeId:node,index}, name)
  const tree=show()
- const link=list(tree).find(p=>p.children==='open recorded chat')
+ const link=list(tree).find(p=>p.children==='Open recorded conversation')
  if (link) await link.onClick()
  const actual={painted,outcome,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}
  console.log(JSON.stringify({name,...actual}))

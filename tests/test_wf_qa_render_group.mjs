@@ -250,26 +250,35 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   const mk = (id, i) => ({ id, name: id, status: 'done', owner: { session_id: 'S1' }, started: `2026-09-26T04:0${i}:00Z`, updated: `2026-09-26T04:0${i}:00Z` })
   const many = [...Array(7)].map((_, i) => mk(`t${i}`, i))
   const s = mod.splitRuns(many)
-  assert.equal(s.terminalTotal, 7, 'the fold label reports the true terminal count')
+  assert.equal(s.cleanTotal, 7, '2.1 (D5): the fold label reports the true CLEAN count')
   sdkMod.host.state.focusedSessionId.set('S1')
   sdkMod.ledger.list = { runs: many, total: 7, counts: { running: 0 } }
+  mod.$trayGate.set(true)
+  mod.$trayOpen.set({ expanded: true, openRun: null })
+  mod.$trayFold.set(null)
+  // 2.1: the fold moved INTO the collection (a child component) — render
+  // function children before reading text/keys (this walker stays pure).
+  const expand = n => Array.isArray(n) ? n.flatMap(expand)
+    : n == null || typeof n !== 'object' ? [n]
+    : typeof n.type === 'function' ? expand(n.type(n.props))
+    : [{ ...n, kids: expand(n.props?.children ?? null) }]
+  const flat = n => Array.isArray(n) ? n.flatMap(flat) : n == null || typeof n !== 'object' ? [] : [...(typeof n.props?.children === 'string' ? [n.props.children] : []), ...flat(n.props?.children)]
   const strip = mod.SessionStrip()
-  const txt = texts(strip).join('|')
-  assert.ok(/▸ 7 finished/.test(txt), `WF-05: collapsed reads ▸ + the true count: ${txt.slice(0, 120)}`)
-  const foldBtn = walk(strip).find(n => n.type === 'button' && texts(n).join('').includes('finished'))
+  void expand; void flat
+  const renderAll = x => Array.isArray(x) ? x.map(renderAll)
+    : x && typeof x === 'object' ? (typeof x.type === 'function' ? renderAll(x.type(x.props)) : { ...x, props: { ...x.props, children: renderAll(x.props?.children ?? null) } }) : x
+  const tree = renderAll(strip)
+  const txt = texts(tree).join('|')
+  assert.ok(/▸ 7 finished/.test(txt), `WF-05 (2.1): the collection fold reads ▸ + the true count: ${txt.slice(0, 160)}`)
+  const foldBtn = walk(tree).find(n => n.type === 'button' && texts(n).join('').includes('finished'))
   assert.ok(foldBtn, 'the fold toggle exists')
-  foldBtn.props.onClick() // $stripFold.set(pairKey) on the writable stub atom
-  const openStrip = mod.SessionStrip()
-  const open = texts(openStrip).join('|')
-  assert.ok(/▾ 7 finished/.test(open), `WF-05: expanded flips the chevron to ▾: ${open.slice(0, 120)}`)
-  const foldRows = walk(openStrip).filter(n => n.type === 'button' && /· (Finished|failed|stopped) ·/.test(texts(n).join('')))
-  const shown = foldRows.length
-  assert.ok(shown > 0 && shown < 7, `the fold lists ${shown} of 7 rows`)
-  const overflow = walk(openStrip).find(n => n.type === 'button' && /\+\s*\d+\s+more/.test(texts(n).join('')))
-  assert.ok(overflow, `WF-04: the missing ${7 - shown} rows keep a "+N more" affordance`)
-  assert.equal(texts(overflow).join(''), `+${7 - shown} more`, 'the affordance counts EXACTLY the hidden rows')
-  overflow.props.onClick()
-  assert.deepEqual(sdkMod.navigations, ['/workflows'], 'the affordance opens the pane where every run is listed')
+  foldBtn.props.onClick() // $trayFold.set(true) on the real in-memory atom
+  const openTree = renderAll(mod.SessionStrip())
+  const open = texts(openTree).join('|')
+  assert.ok(/▾ 7 finished/.test(open), `WF-05: expanded flips the chevron to ▾: ${open.slice(0, 160)}`)
+  const shown = walk(openTree).filter(n => typeof n.key === 'string' && n.key.startsWith('rr-t')).length
+  assert.equal(shown, 7, 'WF-04 (2.1, D5): opening reveals the ENTIRE counted set — no five-row slice, no +N remainder affordance')
+  assert.ok(!/\+\d+ more finished/.test(open), 'the old "+K more" affordance for the fold is deleted, not parked')
 }
 
 // ============================ WF-06 labeled clocks ==============================
@@ -301,10 +310,13 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   }
   const tree = mod.WorkflowsPane()
   const t = texts(tree).join('|')
-  const line = t.split('|').find(x => x.startsWith('runs '))
-  assert.ok(line, 'the census row exists')
-  assert.equal(line, 'runs 38 · running 2 · held 0 · failed 8',
-    'WF-07: the census reads the payload top-level total (never ? when the payload answers)')
+  // 2.1 (D16, P25): the census sentence is the FLEET ROW — Live/Done/
+  // Unowned/Asks, run-derived; the whole-census total keeps its honest job in
+  // the coverage rider (shortfall pins: test_census_full_fetch_yjp).
+  const line = t.split('|').find(x => x.startsWith('Live '))
+  assert.ok(line, 'the fleet census row exists')
+  assert.equal(line, 'Live 1 · Done 0 · Unowned 0',
+    'P25: the census answers the fleet row from records, never a "?" when the payload speaks')
 }
 
 // ============================ WF-09 no COST $0.0000 =============================
@@ -317,10 +329,13 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
     metrics: { api_calls: 3, tokens_in: 1200, tokens_out: 80, cost: 0, live: 1 } }, null)
   assert.ok(!second.some(x => /\$0\.0000/.test(x)), `WF-09: no zero-dollar literal: ${second}`)
   assert.ok(second.some(x => x === 'COST included'), `WF-09: seat-billed activity reads included: ${second}`)
-  // zero cost with NO activity is nothing to say at all
+  // 2.1 (P04 absence law): an unpriced primary cell STATES its absence —
+  // zero cost with no activity reads 'COST —', never silence (silence let a
+  // metering gap and a no-spend run wear the same face). No zero-DOLLAR
+  // literal ever prints; that WF-09 law stands above.
   const [, secondIdle] = inlineHeader({ id: 'x', name: 'x', status: 'pending', nodes_done: 0, nodes_total: 2,
     metrics: { cost: 0 } }, null)
-  assert.ok(!secondIdle.some(x => x.startsWith('COST')), 'WF-09: a fresh run with zero cost prints no COST segment')
+  assert.ok(secondIdle.includes('COST —'), `P04: the unpriced cell reads the em-dash: ${secondIdle}`)
   // a real cost still renders
   const [, secondPaid] = inlineHeader({ id: 'x', name: 'x', status: 'done', nodes_done: 2, nodes_total: 2,
     metrics: { cost: 0.25 } }, null)

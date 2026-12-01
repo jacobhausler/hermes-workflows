@@ -125,6 +125,11 @@ with sqlite3.connect(home / 'state.db') as db:
                'output_tokens int, cache_read_tokens int, reasoning_tokens int, '
                'api_call_count int, tool_call_count int, estimated_cost_usd real, started_at real, '
                'last_activity_at real, last_activity_description text, ended_at real, expiry_finalized int)')
+    db.execute('create table messages(id integer primary key, session_id text, role text, '
+               'active int, codex_reasoning_items text)')
+    db.execute('create index messages_session on messages(session_id, id)')
+    part = [{'type': 'reasoning', 'summary': [{'type': 'summary_text', 'text': 'Amber summary'}]}]
+    db.execute('insert into messages values (?, ?, ?, ?, ?)', (1, sid('dyn', 0), 'assistant', 1, json.dumps(part)))
 api = load('ownership_api', 'dashboard/plugin_api.py')
 wc = api._workflow_common()
 failures = []
@@ -202,6 +207,9 @@ check('item' not in rec0 and roster0 == ['Amber', 'Quartz'],
       'LEG A: the atomic item commit keeps the FROZEN record shape — the resolved item '
       'is the head\'s committed roster, joined at the record\'s canonical index')
 im = mixed['nodes']['review']['item_metrics']
+check(im[0].get('thinking') == [{'messageId': 1, 'text': 'Amber summary'}]
+      and 'thinking' not in im[1] and 'thinking' not in mixed,
+      'Thinking: exact current-item summary, never copied to a sibling or run aggregate')
 check('all_results' not in (mixed['nodes']['review'].get('output') or {}),
       'LEG A: the witness really is a pre-aggregate read')
 check(im[0].get('item') == 'Amber' and im[0].get('session_display') == {'status': 'done'}

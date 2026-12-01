@@ -167,14 +167,23 @@ assert.equal(mod.STYLE_HREF, 'hermes-workflows.' + mod.styleHrefFor(mod.MOTION_C
 // 5. Reduced-motion containment — keyframes live INSIDE the guard.
 // =================================================================================
 const mediaAt = golden.indexOf('@media (prefers-reduced-motion: no-preference) {')
-const gateAt = golden.indexOf('@keyframes wf-gate-nag')
-const breatheAt = golden.indexOf('@keyframes wf-breathe')
-assert.ok(mediaAt >= 0 && gateAt > mediaAt && breatheAt > mediaAt,
-  'both keyframes are hoisted and sit INSIDE the no-preference media block')
+// 2.1 (D10/D11, P18/N06/G8-075…077): the retired 1600ms gate-nag and the
+// pending breathe are GONE from the sheet with their tone-table columns; the
+// admitted keyframe set replaces them, every animation citing ONLY the
+// registered --dur-*/--ease-* vocabulary.
+for (const name of ['@keyframes wf-pulse', '@keyframes wf-attention', '@keyframes wf-march',
+  '@keyframes wf-settle-failed', '@keyframes wf-settle-done']) {
+  assert.ok(golden.indexOf(name) > mediaAt, `${name} is hoisted and sits INSIDE the no-preference media block`)
+}
+assert.ok(!/keyframes wf-gate-nag|wf-breathe/.test(golden),
+  'the retired 1600ms whole-border nag and the breathing pending state are deleted, not shimmed (the luminance-floor TOKEN keeps its name by design)')
+assert.ok(!/animation[^;]*\d+m?s/.test(golden.slice(mediaAt)),
+  'no raw duration literal inside any animation — admitted effects ride registered tokens only')
 assert.ok(golden.slice(0, mediaAt).trimEnd().endsWith('}'),
   'the token block closes before the media guard opens (the :root vocabulary is not motion-guarded, the animations are)')
-// The hoisted keyframes are the SAME animation names the cards reference.
-assert.ok(golden.includes(mod.NODE_TONE.held.gate.name) && golden.includes(mod.NODE_TONE.waiting.breathe.name),
-  'the hoisted keyframes are the same animation names the tone table references (no forked vocabulary)')
+// The :root block also carries the 2.1 state tokens (wave 1a) — non-timing,
+// so the 15-token timing census above stays exact.
+for (const t of ['--wf-fold-min-clean: 6', '--wf-tray-row-h: 24px', '--wf-held-glyph'])
+  assert.ok(golden.includes(t), `${t} is registered in the ONE sheet`)
 
-console.log('ALL PASS: emitted motion stylesheet identifies its full content (15 tokens, golden bytes, full-byte identity, single sheet, no shim)')
+console.log('ALL PASS: emitted motion stylesheet identifies its full content (15 tokens + 2.1 state rows, golden bytes, full-byte identity, single sheet, admitted keyframes, no shim)')

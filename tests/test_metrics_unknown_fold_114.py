@@ -112,7 +112,15 @@ class MetricsUnknownFold114(unittest.TestCase):
             # the forged seam agrees, and asserts the call is not this test.
             bind_current_item_claims=lambda *a, **k: 0,
             resolve_item_chat=lambda *a, **k: 0,
-            fold_child_metrics=lambda rows: WFC.fold_child_metrics(rows))
+            fold_child_metrics=lambda rows: WFC.fold_child_metrics(rows),
+            # est-2ek.1.762+ thinking join: _view resolves the estate home and
+            # the profiles root on EVERY full view (the per-node child-home walk
+            # stays behind the stored-shaped-session guard, which these metric
+            # rows never pass — no session_current). The forged seam rides the
+            # same ignore-it pattern as the other reads above.
+            hermes_home=lambda: tmp / "home",
+            profiles_root=lambda home: Path(home) / "profiles",
+            node_child_home=lambda r, nid, index=None: None)
         with patch.object(door, "_resolve_read_run", lambda rid: (tmp, dict(st), None)), \
              patch.object(door._common, "run_child_metrics", lambda r: dict(cm)), \
              patch.object(api, "_workflow_common", lambda: fake_common), \

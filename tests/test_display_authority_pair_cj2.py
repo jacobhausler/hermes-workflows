@@ -137,7 +137,7 @@ PROBE = r"""
         : (tones[chips[0].children[0].props.tone] === 'pending' && neutral
            && o.cancelled_title != null && chips[0].title === o.cancelled_title) ? 'cancelled'
         : tones[chips[0].children[0].props.tone]
-      const link = buttons(tree2).find(x => x.children === 'open recorded chat')
+      const link = buttons(tree2).find(x => x.children === 'Open recorded conversation')
       if (link) await link.onClick({ preventDefault() {}, stopPropagation() {}, currentTarget: {} })
       const result = { painted, outcome, unavailable: textOf(tree2).includes('Session unavailable'),
                        calls: [...globalThis.__calls] }

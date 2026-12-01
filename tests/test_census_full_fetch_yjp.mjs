@@ -268,7 +268,9 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // really re-walks: the fetcher has no memo, offset 0 is re-requested).
 {
   const tree = mount({ data: { runs: FLEET100, total: 100, loaded: 100, counts: { running: 0 } }, error: new Error('401') })
-  assert.match(texts(tree), /runs 100 · running 0/, 'the census line renders from the cached payload')
+  // 2.1 (D16, P25): the run-status sentence is replaced by the fleet census
+  // row — Live/Done/Unowned/Asks, run-derived, decisions first-class.
+  assert.match(texts(tree), /Live 0 · Done 100 · Unowned 0/, 'the fleet census renders from the cached payload')
   const stale = buttons(tree).find(b => String(b.props.children).includes('stale'))
   assert.ok(stale, 'a refetch failure shows the stale chip, it does not evict the rows')
   stale.props.onClick({})
@@ -280,14 +282,18 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // loaded rows are DISTINCT facts on one honest line.
 {
   const tree = mount({ data: { runs: FLEET100, total: 237, loaded: 100, counts: { running: 0 } } })
-  assert.match(texts(tree), /runs 237 · running 0 · held 0 · failed 0 · loaded 100 of 237/,
-    'counted total stays 237 while loaded reports 100')
+  assert.match(texts(tree), /Live 0 · Done 100 · Unowned 0/)
+  assert.match(texts(tree), /loaded 100 of 237/,
+    'counted total stays 237 while loaded reports 100 (F4 honesty rides the coverage rider)')
 }
 
 // (7c) unknown totals remain unavailable.
 {
   const tree = mount({ data: { runs: FLEET100 } })
-  assert.match(texts(tree), /runs unknown/)
+  // 2.1: with data in hand the census reads the LOADED rows; an unknown
+  // TOTAL stays unavailable — no 'of M' may be fabricated.
+  assert.match(texts(tree), /Live 0 · Done 100/)
+  assert.doesNotMatch(texts(tree), /loaded \d+ of \d+/, 'unknown totals stay unavailable — never fabricated')
 }
 
 // (7d) never-loaded error: a RETRY BUTTON, never a false 'No runs'.
@@ -333,17 +339,17 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // total it discloses the cap WITHOUT asserting unread rows (see (9)).
 {
   const tree = mount({ data: CAPPED })
-  assert.match(texts(tree), /runs unknown.*first 3000 loaded — more unknown \(page cap\)/,
+  assert.match(texts(tree), /first 3000 loaded — more unknown \(page cap\)/,
     'an unknown-total cap clip is VISIBLE, without claiming unread rows')
   assert.doesNotMatch(texts(tree), /more exist/,
     'a reached page cap is not an existence proof (recover-the-four review HOLD)')
-  assert.match(texts(tree), /THE REST · 3000/, 'the loaded rows stay rendered — truncation hides them neither')
+  assert.match(texts(tree), /FINISHED · 3000/, 'the loaded rows stay rendered — truncation hides them neither')
 }
 {
   // The cap under a lying total: ONE honest disclosure (loaded of total), no
   // doubled suffix — the cap fact is already carried by the shortfall reading.
   const tree = mount({ data: CAPPED_TOTAL })
-  assert.match(texts(tree), /runs 99999 · running 0 · held 0 · failed 0 · loaded 3000 of 99999/)
+  assert.match(texts(tree), /loaded 3000 of 99999/)
   assert.doesNotMatch(texts(tree), /page cap/, 'no double disclosure when loaded-of-total already says it')
 }
 
@@ -354,7 +360,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   assert.ok(!emptyStates(tree).includes('No runs'),
     'loaded 0 of 237 must not simultaneously say No runs (the reviewer probe produced both at once)')
   assert.ok(emptyStates(tree).includes('Runs pending…'), 'the pending state names the real state')
-  assert.match(texts(tree), /runs 237 · running 0 · held 0 · failed 0 · loaded 0 of 237/,
+  assert.match(texts(tree), /loaded 0 of 237/,
     'the census line stays honest about the shortfall')
   assert.match(texts(tree), /237 counted · 0 loaded/, 'the frame carries the counted-vs-loaded facts')
   const walk = buttons(tree).find(b => String(b.props.children).includes('re-walk'))
@@ -546,7 +552,7 @@ function makeCachedServer(rows0, { ttl = 2.0 } = {}) {
   assert.equal(data.loaded, 3000, 'the walk still stops at the cap')
   assert.equal(data.truncated, true, 'the clip is recorded whatever the total claims')
   const line = texts(mount({ data }))
-  assert.match(line, /runs 3001 · running 0 · held 0 · failed 0 · loaded 3000 of 3001/,
+  assert.match(line, /loaded 3000 of 3001/,
     'a confirmed total keeps the numeric shortfall reading')
   assert.doesNotMatch(line, /more unknown/, 'no unknown-cap hedge when the total confirms the shortfall')
 }

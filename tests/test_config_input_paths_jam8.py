@@ -41,6 +41,14 @@ FAKE = str(HERE / "fake")
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")  # est-2ek.1.762 pin: HERMES_HOME alone is not a sandbox
 os.environ.pop("WF_RUNS_ROOT", None)   # hermetic: runs land under HOME/workflows
+# est-qzw4q load-harden: the loaded spawn floor (see the est-f6a4i comment in T9:
+# ~3.0s on a busy box) can push a fast rc=2 death PAST the default 3.5s window,
+# so T8's fenced death commits partial/unknown instead of config_input (observed
+# red in a serial shard while eight concurrent suite shards shared the box).
+# Retime the window for this process — wf.py reads WF_CONFIG_INPUT_WINDOW_MS at
+# import time, and the runners inherit this env — and T9 follows automatically:
+# it is window-relative, so its control keeps dying outside the widened window.
+os.environ["WF_CONFIG_INPUT_WINDOW_MS"] = "15000"
 sys.path.insert(0, str(BUILD))
 import wf  # noqa: E402
 import wfcommon  # noqa: E402

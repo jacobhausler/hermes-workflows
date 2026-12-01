@@ -94,11 +94,14 @@ assert.equal(s.active.length, 3, 'active capped at 3')
 assert.equal(s.active[0].id, 'h1', 'held run sorts first')
 assert.deepEqual(s.active.slice(1).map(r => r.id), ['r2', 'r3'], 'then running/pending by started desc')
 assert.equal(s.overflow, 2, 'overflow counts the active runs beyond 3')
-assert.equal(s.terminalFold.length, 5, 'terminal fold shows at most 5')
-assert.equal(s.terminalFold[0].id, 't7', 'fold is most-recently-updated first')
-assert.equal(s.terminalTotal, 7, 'fold reports the true terminal count')
+// 2.1 (D5): the capped-5 ALL-terminal fold is dead — clean-finished-only
+// membership, every counted row reachable, failures partitioned to the
+// tray's INTERRUPTED arm (they never fold away).
+assert.deepEqual(s.cleanFold.map(r => r.id), ['t6', 't4', 't2'], 'the fold carries ONLY clean-finished rows, updated desc')
+assert.equal(s.cleanTotal, 3, 'the fold label counts its own clean membership exactly')
+assert.deepEqual(s.failedArm.map(r => r.id), ['t7', 't5', 't3', 't1'], 'failed work is partitioned out FIRST and stays explicit')
 const empty = splitRuns([])
-assert.deepEqual([empty.active, empty.overflow, empty.terminalFold, empty.terminalTotal], [[], 0, [], 0])
+assert.deepEqual([empty.active, empty.overflow, empty.cleanFold, empty.cleanTotal, empty.failedArm], [[], 0, [], 0, []])
 
 // -- 3. pillModel: collapsed by default, one line ---------------------------------
 const pm = pillModel(runs[0])
@@ -117,7 +120,7 @@ assert.ok(!/role:\s*'link'/.test(src.slice(src.indexOf('function DirectiveBody')
 // pairs with host.state.focusedSessionId ($focusedRuntimeId, sdk index.ts:668);
 // owner.ui_session_id pairs with host.state.focusedStoredSessionId. A swapped pair
 // renders nothing forever — assert the source wires them same-shape.
-const stripSrc = src.slice(src.indexOf('export function SessionStrip'), src.indexOf('export function SessionStrip') + 1200)
+const stripSrc = src.slice(src.indexOf('export function SessionStrip'), src.indexOf('export function SessionStrip') + 2600)
 assert.ok(/const runtimeSid = useValue\(focusAtom\(host\?\.state\?\.focusedSessionId\)\)/.test(stripSrc),
   'owner.session_id (runtime shape) must pair with host.state.focusedSessionId (feature-detected)')
 assert.ok(/ownedRuns\(data\?\.runs \|\| \[\], runtimeSid \|\| ''\, storedSid \|\| ''\)/.test(stripSrc),

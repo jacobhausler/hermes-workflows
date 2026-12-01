@@ -26,7 +26,7 @@ const $fanItem = { set() {} }
 const EDGE_TONE = { done: 'D', failed: 'F', running: 'R', held: 'H', skipped: 'S', pending: 'P' }
 const idleS = m => (m && m.last_activity ? 5 : null)
 const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE', 'idleTone', 'idleS', 'kfmt', 'countCell',
-  `${grab('ItemChips')}; return { ItemChips }`)(jsx, jsxs, $fanItem, 'Dot', EDGE_TONE, () => 'TONE', idleS, String,
+  `const activityOf = m => ({ idle: m && m.last_activity ? 5 : null, ts: undefined })\n${grab('ItemChips')}; return { ItemChips }`)(jsx, jsxs, $fanItem, 'Dot', EDGE_TONE, () => 'TONE', idleS, String,
   (n, fb) => Number.isSafeInteger(n) && n >= 0 ? String(n) : fb)
 {
   let reads = 0
@@ -66,7 +66,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
     // RC ch4: MiniGraph consults the run-keyed fan selectors before laying
     // out; the harness supplies the REAL selector/projection code (none of
     // which needs fanCounts — the rows are inputs, not derived here).
-    `${grab('fanOpenFor')}\n${grab('fanProjection')}\n${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\n${grab('MiniGraph')}; return { MiniGraph }`)(
+    `${grab('fanOpenFor')}\n${grab('fanProjection')}\n${grab('fanItems')}\n${grab('itemLabel')}\n${grab('renderGoal')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\nconst activityOf = m => ({ idle: m && m.last_activity ? 5 : null, ts: undefined })\n${grab('admitEdgeFlow')}\n${grab('MiniGraph')}; return { MiniGraph }`)(
     jsx, jsxs, () => null, () => null, {}, 'Dot', EDGE_TONE,
     Object.fromEntries(Object.entries(EDGE_TONE).map(([k, v]) => [k, { color: v, borderColor: v, shadow: null, shadowHover: null, pulseMs: null, calm: true, ui: 'muted', gate: null, breathe: null }])),
     (def, states) => states[def.id]?.status || 'pending',
@@ -140,7 +140,7 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   const navBlock = src.match(/\/\/ BEGIN stored-session-nav\n([\s\S]*?)\/\/ END stored-session-nav/)[0].replace(/^export /gm, '')
   const { WorkflowsPage } = new Function('useQuery', 'useValue', '$selRun', 'listQuery', 'runQuery', 'box', 'Dot', 'statusLabel',
     'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline', 'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', 'jsx', 'jsxs', 'runHeaderModel', 'PolishStyles', 'originLabel', 'runStatusLabel',
-    `${l8iResolver}\n${navBlock}\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
+    `${l8iResolver}\n${navBlock}\nconst $selNode = {}, useEffect = () => {}, useRef = () => ({ current: null })\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
     q => (q.queryKey?.[2] === 'run' ? { data: detail } : { data: { runs: [{ id: 'r1', status: 'running' }] } }),
     () => null, { get() { return null }, set() {} }, () => ({ queryKey: ['x', 'runs'] }), id => ({ queryKey: ['x', 'run', id] }),
     (t, ...k) => jsx('div', { children: k }), 'Dot', s => s, 'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline',

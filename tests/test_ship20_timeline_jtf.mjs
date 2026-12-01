@@ -32,7 +32,7 @@ const walk = node => Array.isArray(node)
   : node && typeof node === 'object' ? [node, ...Object.values(node.props || {}).flatMap(walk)] : []
 
 const code = [
-  constGrab('EDGE_TONE'), constGrab('BREATHE'), constGrab('GATE_PULSE'), constGrab('NODE_TONE'), constGrab('timelineTone'),
+  constGrab('EDGE_TONE'), constGrab('NODE_TONE'), constGrab('timelineTone'),
   grab('fmtDur'), grab('parseTime'), grab('Timeline')
 ].join('\n')
 
@@ -57,8 +57,6 @@ function render(detail, sel = null) {
 }
 const TONES = new Function(`
 ${constGrab('EDGE_TONE')}
-${constGrab('BREATHE')}
-${constGrab('GATE_PULSE')}
 ${constGrab('NODE_TONE')}; return NODE_TONE`)()
 const tones = tree => walk(tree).flatMap(n => Object.values(n.props?.style || {})).filter(v => typeof v === 'string' && Object.values(TONES).some(x => x.color === v))
 const titles = tree => walk(tree).map(n => n.props?.title).filter(x => typeof x === 'string')

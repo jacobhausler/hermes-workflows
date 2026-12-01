@@ -39,7 +39,7 @@ import { pathToFileURL } from 'node:url'
 
 const here = dirname(new URL(import.meta.url).pathname)
 const src = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
-const mirror = readFileSync(join(here, '..', 'desktop', 'src', 'components', 'runtray.mjs'), 'utf8')
+const mirror = readFileSync(join(here, '..', 'desktop', 'plugin.js'), 'utf8')
 
 const stubSdk = `
 export const atom = v => { let x = v; return { get: () => x, set: n => { x = n } } }
@@ -100,15 +100,26 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   assert.deepEqual(trayLiveModel(rows).map(r => r.id), ['b1'], 'trayLiveModel agrees: partial is not live')
   const s = splitRuns(rows)
   assert.deepEqual(s.active.map(r => r.id), ['b1'], 'splitRuns active excludes the terminal partial')
-  assert.deepEqual(s.terminalFold.map(r => r.id), ['p1', 'd1'],
-    'the terminal fold receives the partial run (most recently updated first) — the vocabulary is one law')
-  assert.deepEqual(railModel(rows).pills.map(p => p.id), ['b1'], 'railModel never pills a terminal partial')
+  assert.deepEqual(s.cleanFold.map(r => r.id), ['d1'],
+    '2.1 (D5): the CLEAN fold owns done only — the terminal partial never folds away')
+  assert.deepEqual(s.failedArm.map(r => r.id), ['p1'],
+    'the terminal partial rides the INTERRUPTED arm, explicit, most recently updated first')
+  // 2.1 (N05/INCHAT §3): failure is never hidden — the terminal partial
+  // rides the rail EXPLICIT (attention order: held, failed, then active).
+  assert.deepEqual(railModel(rows).pills.map(p => p.id), ['p1', 'b1'],
+    'railModel keeps the terminal partial visible on the rail (a cap may not swallow failure)')
   // RunTray's sid-blank branch filters the live set itself; a partial-only
   // ledger must render NOTHING (zero live rows).
   const tree = RunTray({ runs: [{ id: 'p1', status: 'partial' }], sid: '', trayOpen: null,
     trayRef: { current: null }, onToggleHeader: () => {}, onToggleRow: () => {},
     onOpenPane: () => {}, trayEnabled: true })
-  assert.equal(tree, null, 'RunTray with a partial-only ledger renders nothing (terminal runs LEAVE outright)')
+  // 2.1 (N05): the bucketed collection keeps failed work ALIVE in the tray —
+  // a partial-only ledger renders the collapsed affordance (0 live) instead
+  // of vanishing; silence was the bug class (a failed run hidden by fold).
+  assert.notEqual(tree, null, 'RunTray with a partial-only ledger stays present — failure never leaves silently')
+  const collapsedEl = tree?.props?.children?.[0]
+  const rendered = collapsedEl && typeof collapsedEl.type === 'function' ? collapsedEl.type(collapsedEl.props) : collapsedEl
+  assert.ok(JSON.stringify(rendered).includes('0 running workflows'), 'the collapsed count stays exact (0 live, partial is interrupted-bucket)')
 }
 
 // -- (2) ELAPSED FREEZE law -----------------------------------------------------
@@ -157,7 +168,12 @@ for (const [name, f] of Object.entries({ trayRunModel, trayLiveModel, splitRuns,
   const jsxOnly = join(dirname(modPath), 'jsx-stub2.mjs')
   writeFileSync(jsxOnly, stubJsx)
   const rmirrorPath = join(dirname(modPath), 'runtray-under-test.mjs')
-  writeFileSync(rmirrorPath, mirror.replaceAll("'react/jsx-runtime'", JSON.stringify(pathToFileURL(jsxOnly).href)))
+  // 2.1 (D22): the mirror IS plugin.js now — same triple rewire as the main
+  // module load; there is no second scaffold file left to drift.
+  writeFileSync(rmirrorPath, mirror
+    .replaceAll("'@hermes/plugin-sdk'", JSON.stringify(pathToFileURL(sdkPath).href))
+    .replaceAll("'react/jsx-runtime'", JSON.stringify(pathToFileURL(jsxOnly).href))
+    .replaceAll("'react'", JSON.stringify(pathToFileURL(reactPath).href)))
   const rt = await import(pathToFileURL(rmirrorPath).href)
   const rows = [
     { id: 'b1', status: 'running', started: '2026-10-05T04:03:00Z' },

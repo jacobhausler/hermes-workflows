@@ -60,6 +60,7 @@ const code = [
   navBlock,
   constGrab('EDGE_TONE'), constGrab('FACT_TONE'), constGrab('UNKNOWN'), constGrab('TAIL_BYTES'),
   constGrab('defaultTabFor'), constGrab('unk'), constGrab('factText'), constGrab('logBase'), constGrab('attemptNo'),
+  constGrab('idleS'), grab('activityOf'),
   grab('fanItems'), grab('itemLabel'), grab('renderGoal'),
   constGrab('fanCounts'), constGrab('fanSummary'),
   grab('useNodeLogTail'), grab('NodePanel')
@@ -76,6 +77,9 @@ function render({ detail, sel, fanItem = null, tab = null, running }) {
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput',
     'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
+    // 2.1 (N02): the dive is rendered INSIDE the panel now — the harness
+    // feeds the hook/adapter identifiers the DivePanel body resolves.
+    'useRef', 'useEffect', 'host',
     code + '; return NodePanel'
   )(
     a => (a === $selNode ? $selNode.get() : $fanItem.get()),
@@ -93,7 +97,8 @@ function render({ detail, sel, fanItem = null, tab = null, running }) {
     o => (o == null ? '' : typeof o === 'string' ? o : JSON.stringify(o, null, 2)),
     'Dot', 'Badge', 'Button',
     VitalsStub,
-    'Fragment', jsx, jsxs
+    'Fragment', jsx, jsxs,
+    () => ({ current: null }), () => {}, { openSession: async () => {} }
   )
   return NodePanel({ detail })
 }
@@ -339,7 +344,9 @@ const activeTabOf = tree => {
   const pickTab = (index, status, tab) => render({ detail, sel,
     fanItem: { runId: 'partial-panel', nodeId: 'review', index }, tab: [`review·${index}:${status}`, tab] })
   const linkStoredId = tree => {
-    const n = walk(tree).find(x => typeof x.type === 'function' && x.type.name === 'SessionLink')
+    // 2.1 (N02/D19): the recorded-ID bind moved from the SessionLink row to
+    // the DIVE — same law, same prop, deeper mount.
+    const n = walk(tree).find(x => typeof x.type === 'function' && x.type.name === 'DivePanel')
     return n ? n.props.storedId : null
   }
 

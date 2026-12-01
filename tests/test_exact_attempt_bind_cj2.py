@@ -108,7 +108,7 @@ PROBE = r"""
       const tree2 = mat(mod.NodePanel({ detail: o.view }))
       const painted = textOf(chips[0].children).trim().split(/\s+/)[0]
       const outcome = tones[chips[0].children[0].props.tone]
-      const link = buttons(tree2).find(x => x.children === 'open recorded chat')
+      const link = buttons(tree2).find(x => x.children === 'Open recorded conversation')
       if (link) await link.onClick({ preventDefault() {}, stopPropagation() {}, currentTarget: {} })
       const result = { painted, outcome, unavailable: textOf(tree2).includes('Session unavailable'),
                        calls: [...globalThis.__calls] }
