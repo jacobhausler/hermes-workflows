@@ -10,9 +10,11 @@ point at. The run-dir map and read-model reference follow the walkthrough.
 ## Before you start: a fresh, isolated home
 
 `$HERMES_HOME` is the root; a run's whole world is
-`$HERMES_HOME/workflows/<run_id>/` (`WF_RUNS_ROOT` overrides the workflows
-root; install is AGENTS.md §2). For a first try, point `HERMES_HOME` at a
-scratch directory so the run cannot touch your real profile's state:
+`$HERMES_HOME/workflows/<run_id>/`. The ONE resolver is `wfcommon.runs_root`:
+an owner `runs_root` setting beats `WF_RUNS_ROOT`, which beats the default
+`<hermes home>/workflows` (install is AGENTS.md §2). For a first try, point
+`HERMES_HOME` at a scratch directory so the run cannot touch your real
+profile's state:
 
 ```text
 export HERMES_HOME="$PWD/first-home"
@@ -198,10 +200,11 @@ Three surfaces, distinct effects:
   settings read — and it stays optional while the native tray area lands
   upstream. The rail is untouched by that gate.
 
-The records page folds the fleet into the same sections the list uses —
-Held, Interrupted, Running, Finished (held first; All is the union,
-uncapped). Every row is a read-model row; nothing on that page resumes a
-run.
+The records page folds the fleet into two tables — RUNNING on top, THE
+REST below: every other status (held and finished rows included, sorted by
+last action, interleaved as history, uncapped; pending husks — dead runner,
+no events.jsonl — never render). Every row is a read-model row; nothing on
+that page resumes a run.
 
 For a council or census that must hear from every lane, the waiting policy is
 the default: leave numeric `quorum` unset on that fan-out:
@@ -220,7 +223,8 @@ full coverage from the parent verdict. See the [fan-out grammar](../../reference
 
 Root: `$HERMES_HOME/workflows/<run_id>/` (the resolved runs root; `WF_RUNS_ROOT`
 overrides). The layout below is the shipped surface — every path here exists on
-a run that saw the event it names (the signature law from wf.py's module head).
+a run that saw the event it names (the layout block at the top of `wf.py`
+names this same surface).
 
 | Path | What writes it | When |
 |---|---|---|
@@ -231,7 +235,7 @@ a run that saw the event it names (the signature law from wf.py's module head).
 | `nodes/<id>.json` | runner | committed node records (efp-guarded). A gate's commit carries the answer. Failed/partial records carry `node_facts` (`error_class`, `final`, `log_path`, `prompt_path`, attempts) and, on a wall death, the `wall_account` ([03-incidents.md](03-incidents.md)) |
 | `nodes/<id>.<i>.json` | runner | fan-out item records; finalized records carry `disposition` and, once quarantined, `quarantine: {rows_path, rows}` ([02-disposition.md](02-disposition.md), [03-incidents.md](03-incidents.md)) |
 | `nodes/<id>/amendment-applied.json` + `logs/boundary.log` | runner | amendment APPLICATION evidence — the per-node efp movement and one boundary row per amends revision ([04-amendments.md](04-amendments.md)); shipped in 1.4.12, layout final |
-| `inbox.jsonl` | owner (via `steer`) | steering / kill lines dropped by the owner — the ONE steer channel ([05-steering.md](05-steering.md)) |
+| `inbox.jsonl` | owner (via `steer`) | steering lines dropped by the owner — the ONE steer channel; a lane kill is a separate artifact (`kill/<node>.json`, written by `kill`/`steer cmd=kill`, consumed by the runner), and bake skips stale kill-shaped inbox lines ([05-steering.md](05-steering.md)) |
 | `steer/<node>[.<i>].a<n>.jsonl` + `.cursor` | runner at spawn | the per-spawn bake of addressed steering lines + its read cursor |
 | `quarantine/<node>[.<i>].jsonl` | runner | durable #61 tree-quarantine rows, one per kill/reap/fail-closed instant; shipped in 1.4.12, layout final |
 | `gates/<id>.held.json` | runner at the hold | the efp-stamped hold marker — the fact the gate is parked, before any answer |
@@ -253,8 +257,11 @@ quarantine, see [03-incidents.md](03-incidents.md) §"three quarantines"), and
 `status` returns the derived read model: run `status`, per-node `status` +
 `disposition` (never guess from the raw state —
 [02-disposition.md](02-disposition.md)), `next`, `failed_nodes`
-(`[{id, error, error_class}]`), `run.blocked` with `residue` and `dead_letter`,
-and — opt-in — the `seats` block ([06-seats.md](06-seats.md)). Every typed
+(`[{id, error, error_class}]`). A blocked finish lands the `run.blocked`
+event in `events.jsonl` carrying the `residue` cause-classes and the
+`dead_letter` ledger (the event anatomy is in `references/operations.md`).
+The seat pool rides no status block — its query view was cut; read the ledger
+files directly ([06-seats.md](06-seats.md)). Every typed
 death and its one sanctioned repair is in `references/death-table.md`.
 
 ## Citations

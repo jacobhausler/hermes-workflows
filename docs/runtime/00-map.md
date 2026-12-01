@@ -16,7 +16,7 @@ The six questions, answered once, with the file that carries the full story:
 | How is a wall death accounted? | Every timeout death record carries a structured `wall_account` (declared / baked / clamps / grants / effective) and its prose twin in the `error` text; the author never sees a wall the author didn't write. | [03-incidents.md](03-incidents.md) |
 | Where are quarantine rows written? | Durable rows at `runs/<run>/quarantine/<node>[.<index>].jsonl`; the event twins ride `events.jsonl`; finalized item records stamp `quarantine: {rows_path, rows}`. | [03-incidents.md](03-incidents.md) |
 | Which steer mechanism is live? | Bake-at-spawn is the ONE guaranteed channel (`steer.baked` receipts carry `mechanism: "bake-at-spawn"`); the live pull is an OPT-IN child seam recorded only by `steer.consumed` + a cursor advance. | [05-steering.md](05-steering.md) |
-| How do I read seats? | `status` with `seats: true` attaches a read-only `seats` block (cap, live, free, holders, queue) derived from the admission ledger files in the seats dir. | [06-seats.md](06-seats.md) |
+| How do I read seats? | The query view was cut (SLIM-30 WP-21): no status block exists — the admission ledger files are the truth and are read directly (`.cap` with its `.cap.src` provenance, the `<name>.<pid>.<uuid>.json` tickets and `queue/` markers). | [06-seats.md](06-seats.md) |
 
 ## Conventions
 
