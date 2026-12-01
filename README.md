@@ -26,7 +26,7 @@ not re-paid.
 
 | Capability | In one line |
 |---|---|
-| **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout`/`run_budget` caps; optional graph-level `concurrency`/`item_concurrency`, baked once at launch (`amend` never re-bakes) and clamped to owner caps |
+| **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout` caps plus the optional per-node `budget` token cap; optional graph-level `concurrency`/`item_concurrency`, baked once at launch (`amend` never re-bakes) and clamped to owner caps |
 | **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`; per-item liveness; `quorum` cancels stragglers once N commit (they are `cancelled`, never a failure) |
 | **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm |
 | **Fingerprint resume** | Crash, restart, or `amend` the graph mid-flight — nodes whose effective fingerprint still matches replay-skip; only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a no-write preview |

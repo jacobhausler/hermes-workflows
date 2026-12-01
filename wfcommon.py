@@ -64,11 +64,13 @@ def append_event(run_dir, event, **fields):
     append_event_lines(run_dir, [{"ts": now_iso(), "event": event, **fields}])
 
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
-# work — exactly like its wall-seconds sibling run_budget: raising a cap must
-# NEVER un-freeze committed nodes (that would re-drive finished work to buy
-# headroom the author already paid for). Nodes without the key hash
-# byte-identically (no legacy drift, same law as every budget key).
-_BUDGET_KEYS = ("max_turns", "timeout", "run_budget", "shape", "budget")
+# work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
+# finished work to buy headroom the author already paid for). Nodes without the
+# key hash byte-identically (no legacy drift, same law as every budget key).
+# W3 flip (v2.0.2 campaign): the wall-seconds sibling run_budget is RETIRED —
+# the #709 frozen strip deleted its argv face, so the key was a cap no engine
+# could honor (the node's `timeout` is the honored wall).
+_BUDGET_KEYS = ("max_turns", "timeout", "shape", "budget")
 # #100: scheduling limits are policy, not a change to committed node work.
 _CONCURRENCY_KEYS = ("concurrency", "item_concurrency")
 # #24/#25 (A3): route POLICY (require_route) and the door's proof ANNOTATION
@@ -950,8 +952,8 @@ ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 # `tier` is in the agent set because _resolve_models stamps it at run/amend (test_tiers
 # locks it) and the runner re-validates saved graphs — the door must never reject a
 # graph it baked itself. `reasoning` is validated per node (Q5).
-AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "provider", "toolsets",
-              "max_turns", "timeout", "run_budget", "inputs", "fanout", "reasoning",
+AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "provider",
+              "max_turns", "timeout", "inputs", "fanout", "reasoning",
               # HW-CEIL (fix/node-call-ceilings): per-node call/token ceilings,
               # validated like the other numeric budget knobs (non-negative int).
               # The runner samples the telemetry sidecar at its existing poll seam
@@ -959,9 +961,12 @@ AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "prov
               # declared; terminal, like budget_exhausted.
               "max_api_calls", "max_input_tokens",
               # est-3acn: per-node RunBudget — budget:{"tokens": N}, a token cap
-              # checked pre-dispatch at the child_metrics join seam. Distinct
-              # currency from run_budget (wall-seconds); USD excluded per the
-              # repo cost-trust law (issue #124 scope decision 2026-10-14).
+              # checked pre-dispatch at the child_metrics join seam; USD excluded
+              # per the repo cost-trust law (issue #124 scope decision 2026-10-14).
+              # The wall-seconds sibling run_budget retired with the W3 closed-set
+              # flip (inert since the #709 frozen strip; `timeout` is the honored
+              # wall). The toolsets node key retired with it — its argv face (-t)
+              # died at the same strip, so every accepted value was unread.
               "budget",
               # est-fanout-cell (sys-96dcod): this agent is a fan-out's CONSOLIDATE
               # partner — the engine streams its batch children as the fan's items
@@ -2062,39 +2067,6 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         _near = f"; nearest node id(s): {_close} — possible typo"
                 E(nid, "after", f"references unknown 'after': {a}{_near}",
                   example=_door_example("unknown_after_ref"))
-        if "toolsets" in n:
-            # spool key c258f0730346b426 (from est-2ek.1.142): the field passed
-            # the closed-set validator with NO shape check, so a dict/int/nested
-            # element survived to spawn and detonated inside the runner's spawn-time filter
-            # (the reported PathLike/TypeError death). Refuse every non-List[str]
-            # / comma-string shape at the door, naming node+key+value; the
-            # honored shapes stay exactly the runner's (list of strings,
-            # comma-string). #427 amends the tail: a declared-EMPTY selection
-            # is now REFUSED too — -t cannot express zero toolsets (the core
-            # collapses an empty flag value to "use config defaults") and an
-            # omitted -t BROADENS to the seat's defaults, so honoring [] failed
-            # the author's minimisation silently OPEN (boundary probe: 4
-            # declared tools -> 41 defaults).
-            ts = n["toolsets"]
-            shape_ok = (isinstance(ts, str)
-                        or (isinstance(ts, list)
-                            and all(isinstance(x, str) and x.strip() for x in ts)))
-            if not shape_ok:
-                E(nid, "toolsets", f"toolsets {ts!r} invalid: must be a list of "
-                                    "non-empty toolset-name strings (or a comma-"
-                                    "separated string)")
-            elif (isinstance(ts, list) and not ts) or (
-                    isinstance(ts, str) and not any(
-                        s.strip() for s in ts.split(","))):
-                # issue #427: declared but EMPTY ([] / empty/whitespace/comma-
-                # only string) means "no tools" — inexpressible at -t, and the
-                # only available spelling (omission) silently broadens.
-                E(nid, "toolsets", f"toolsets {ts!r} declares an EMPTY selection "
-                                    "the runner cannot honor: an omitted -t "
-                                    "BROADENS to the seat's default toolsets. "
-                                    "Name at least one toolset, or use "
-                                    'toolsets "none" to opt out explicitly '
-                                    "(flag omitted, seat defaults apply).")
         if "after_partial" in n:
             # e68544a37be37657: agent/gate-only key; bool only — an unvalidated
             # truthy is never enough to open a harvest edge. Echo rejects it
@@ -2299,7 +2271,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                                          "({FIELD}) requires a fan-out node — nothing "
                                          "resolves the token on a solo/echo commit "
                                          "(drop the braces or fan the node out)")
-        for k, hi in (("timeout", 86400), ("max_turns", 200), ("run_budget", 86400)):
+        for k, hi in (("timeout", 86400), ("max_turns", 200)):
             v = n.get(k)
             if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
                 # fb-validator-duo (2026-09-26): value AND cap in every numeric-bound
@@ -2307,7 +2279,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, k, f"{k} {v!r} exceeds cap {hi} (must be a number in (0, {hi}])")
         for k in ("max_api_calls", "max_input_tokens"):
             # HW-CEIL: the ceiling knobs — non-negative ints (0 = any recorded
-            # event kills); same door law as the run_budget family above.
+            # event kills); same door law as the numeric-knob family above.
             v = n.get(k)
             if v is not None and (type(v) is not int or v < 0):
                 E(nid, k, f"{k} {v!r} invalid (must be a non-negative int)")

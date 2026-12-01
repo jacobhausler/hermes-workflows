@@ -75,7 +75,7 @@ check("M2 ceiling_exceeded is terminal: outside the bounded retry whitelist",
       "ceiling_exceeded" not in wf._BOUNDED_RETRY_CLASSES)
 
 
-# ---------- D: the door validates the knobs like the run_budget family --------
+# ---------- D: the door validates the knobs like the timeout/max_turns family --
 def door_errors(graph):
     res = door._validation_error(graph)
     if res is None:
