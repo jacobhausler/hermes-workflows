@@ -193,14 +193,18 @@ INCLUDE_FILES = (
     # the door's `_packaged_general_root()` resolves next to __init__.py, and
     # tests/test_door_general_51.py (shipped via the tests glob) asserts the
     # set loads from that address. Unshipped = every fresh install loses the
-    # cold-shelf `from: general/<name>` fallback AND the suite dies (the exact
-    # est-4vnq finding-4 shape). Explicit listing, per pack.py's no-wholesale law.
+    # cold-shelf `from: general/<name>` fallback — and the load test rides the
+    # SOURCE tree, so it cannot see a missing-from-ZIP row (queue-executor
+    # #514 and decision-park #631 shipped for months that way). Adding a
+    # starter means adding its line HERE, per pack.py's no-wholesale law.
     "library/general/README.md",
     "library/general/pr-review-light.json",
     "library/general/issue-triage.json",
     "library/general/test-first-feature-slice.json",
     "library/general/fan-out-audit-census.json",
     "library/general/report-and-verify.json",
+    "library/general/queue-executor.json",
+    "library/general/decision-park.json",
     "docs/orphan-held.md",
     "examples/basics/approve-publish.json",
     "examples/review/blind-council.workflow.json",
