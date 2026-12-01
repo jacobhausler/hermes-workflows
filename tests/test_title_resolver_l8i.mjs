@@ -114,8 +114,16 @@ assert.equal(pill.template, 'estate-bead-crew', 'the template rides the model as
 
 // -- 4. tray accordion row: label title + muted template badge + lane chip ----
 const tree = RunTrayRunRow({ run: { ...proof, status: 'running' }, open: false })
+// 2.1 (N05): the row grew two baselines — walk the tree for the keyed parts
+// instead of indexing the old flat children.
 const byKey = {}
-for (const child of tree.props.children) if (child && child.key) byKey[child.key] = child
+;(function w(n) {
+  if (!n || typeof n !== 'object') return
+  if (Array.isArray(n)) return n.forEach(w)
+  if (typeof n.key === 'string') byKey[n.key] = n
+  const c = n.props?.children
+  if (Array.isArray(c)) c.forEach(w); else if (c && typeof c === 'object') w(c)
+})(tree)
 assert.equal(byKey.name.props.children, 'ship20W2c', 'tray row titles with the label')
 assert.equal(byKey.tmpl.props.children, 'estate-bead-crew', 'tray row carries the muted template badge')
 assert.equal(byKey.tmpl.props.title, 'template estate-bead-crew', 'badge names what it is')
@@ -126,12 +134,17 @@ assert.ok(!bare.props.children.some(c => c && c.key === 'tmpl'),
 
 // -- 5. fleet landing row: template COLUMN beside the label -------------------
 const row = PaneRow({ run: { ...proof, status: 'done', updated: '2026-11-24T00:00:00Z' }, thisChat: false })
+// 2.1 (P26): two baselines — identity on line 1, the unabridged fact on 13px
+// line 2; the template COLUMN lives in the identity baseline.
 const titleChildren = row.props.title.props.children
-assert.equal(titleChildren[0].props.children, 'ship20W2c', 'fleet row titles with the label')
-const col = titleChildren.find(c => c && c.props && c.props.title === 'template')
+const identityChildren = titleChildren[0].props.children
+assert.equal(identityChildren[0].props.children, 'ship20W2c', 'fleet row titles with the label')
+assert.ok(typeof titleChildren[1].props.children === 'string' || Array.isArray(titleChildren[1].props.children),
+  'fleet row carries the line-2 fact baseline unabridged')
+const col = identityChildren.find(c => c && c.props && c.props.title === 'template')
 assert.ok(col && col.props.children === 'estate-bead-crew', 'fleet row keeps the template COLUMN')
 const bareRow = PaneRow({ run: { id: 'r', name: 'tpl', status: 'done' }, thisChat: false })
-assert.ok(!bareRow.props.title.props.children.some(c => c && c.props && c.props.title === 'template'),
+assert.ok(!bareRow.props.title.props.children[0].props.children.some(c => c && c.props && c.props.title === 'template'),
   'unlabeled fleet row prints its name once (no duplicate column)')
 
 // -- 6. rail model: pills carry the resolved label ----------------------------

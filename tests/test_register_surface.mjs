@@ -202,10 +202,12 @@ const runs = [
   mk('r1', 'running', 4), mk('p1', 'pending', 5),
   mk('d1', 'done', 6), mk('s1', 'stopped', 7)
 ]
-const g = mod.paneModel(runs, {})
+const g = mod.fleetModel(runs, {})
 assert.deepEqual(g.running.map(r => r.id), ['r1'], 'RUNNING is runner-backed only; pending husk excluded')
-assert.deepEqual(g.rest.map(r => r.id), ['s1', 'd1', 'i1', 'f1', 'h1'],
-  'The Rest = held+done+failed+stopped+interrupted together, updated desc — held is not a section')
+assert.deepEqual(g.held.map(r => r.id), ['h1'], '2.1 (D21): held is a first-class section (the pills name the sections 1:1)')
+assert.deepEqual(g.interrupted.map(r => r.id), ['s1', 'i1', 'f1'],
+  'Interrupted = failed+stopped+interrupted together, updated desc')
+assert.deepEqual(g.finished.map(r => r.id), ['d1'], 'Finished owns the clean group only')
 
 // -- 4. SMIL candy: <animate> ONLY on paths leaving running nodes ----------------
 const grab = name => {

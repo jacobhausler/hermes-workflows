@@ -509,7 +509,9 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.equal((src.match(/window\.addEventListener/g) || []).length, 1,
     'no NEW window listeners (only the pre-existing SessionStrip click-away)')
   // bracket-digit Tailwind: ONLY the #48-approved pre-existing allow-list
-  const ALLOWED_BRACKET = ['text-[0.6875rem]', 'max-w-[8rem]']
+  // 2.1 (D18): max-w-[8rem] dies with the truncated fact column; the 13px
+  // fact baseline rides an inline style, not a novel bracket class.
+  const ALLOWED_BRACKET = ['text-[0.6875rem]']
   const seen = new Set()
   for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)/g)) {
     const body = (m[1] || m[2] || '')

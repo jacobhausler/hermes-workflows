@@ -444,7 +444,7 @@ export const WF_STATE_TOKENS = Object.freeze({
 // JS-side mirrors of the registered rows — one source, so a deck reading the
 // CSS var and the renderer can never disagree.
 const HELD_GLYPH = JSON.parse(WF_STATE_TOKENS['--wf-held-glyph'])
-const FOLD_MIN_CLEAN = Number(WF_STATE_TOKENS['--wf-fold-min-clean'])
+export const FOLD_MIN_CLEAN = Number(WF_STATE_TOKENS['--wf-fold-min-clean'])
 const FOLD_GLYPH = { closed: '▸', open: '▾' }
 
 // The shipped motion allocator, finally CALLED (N06 / G8-084: it shipped with
@@ -1230,7 +1230,12 @@ export function MiniGraph({ detail }) {
 // the rail; terminal runs keep the fold. Fold/rail state is an in-memory
 // plugin atom — never localStorage.
 
-const $stripFold = atom(null) // focused sid while its terminal fold is expanded
+// 2.1 (D5/D4): the terminal fold became the collection's clean-finished fold
+// ($trayFold) and the '+N more → Workflows' nav became an IN-PLACE full-index
+// expansion ($railAllExpanded) — both in-memory plugin atoms, never
+// localStorage, cleared on session switch exactly like $railOpen.
+export const $trayFold = atom(null) // collection clean-fold open while its sid owns the tray
+export const $railAllExpanded = atom(null) // focused sid while the full run index is open in place
 // Which pill is expanded into the mini node-strip ABOVE the rail (#22 item 4):
 // {sid, runId} or null. In-memory plugin atom — never persisted, so a reload
 // never resurrects an expanded panel.
@@ -1310,18 +1315,109 @@ function liveSplit(runs) {
 }
 
 /** Model split of one chat's runs: the liveSplit order capped at 3 with the
- *  rest as an overflow count; terminal runs fold into at most 5 lines (most
- *  recently updated first). */
+ *  rest as an overflow count. 2.1 (Wave 3, D5): the capped-5 terminal fold is
+ *  GONE — the collection carries clean-finished membership only (fold strictly
+ *  greater than --wf-fold-min-clean), every counted row reachable; failed work
+ *  rides the tray ledger, never folded away. Pure, node-testable. */
 export function splitRuns(runs) {
   const { live, terminal } = liveSplit(runs)
-
+  const fold = trayCleanFoldModel(terminal)
   return {
     active: live.slice(0, 3),
     overflow: Math.max(0, live.length - 3),
-    terminalFold: terminal
-      .sort((a, b) => parseTime(b.updated) - parseTime(a.updated))
-      .slice(0, 5),
-    terminalTotal: terminal.length
+    // The ENTIRE counted clean set (rendered on open, scrolled locally) — a
+    // label of N may never cover fewer than N.
+    cleanFold: fold.fold.all.map(rec => rec.run),
+    cleanTotal: fold.total,
+    failedArm: fold.failed
+  }
+}
+
+/** THE collection comparator, exported as ONE law (bd_2026-11-13-tray-order):
+ *  held rows keep INPUT order on top; the rest sort started DESC with
+ *  unparseable starts in a fixed bottom bucket (total order, stable under
+ *  re-feed — a fixed point on its own output). */
+export function trayOrder(runs) {
+  return liveSplit(runs).live
+}
+
+/** Sort on one time axis, DESC, with the comparator's own total-order laws:
+ *  known stamps first (desc), unparseable below every known in input order. */
+function sortByUpdatedDesc(rows) {
+  return rows.map((r, i) => [r, i]).sort(([a, ia], [b, ib]) => {
+    const ta = parseTime(a.updated), tb = parseTime(b.updated)
+    if (!ta && !tb) return ia - ib
+    if (!ta) return 1
+    if (!tb) return -1
+    return tb - ta || ia - ib
+  }).map(([r]) => r)
+}
+
+// The statuses the INTERRUPTED bucket owns (fleet-landing consolidation):
+// everything that ended without finishing clean — failed, budget-closed
+// (stopped/partial), stale (interrupted) and cancelled. Each row keeps its
+// exact status word inside the bucket; the bucket never renames its rows.
+const INTERRUPTED_WORDS = new Set(['failed', 'stopped', 'cancelled', 'partial', 'interrupted'])
+
+/** THE collection table (N05, INCHAT.md §3): needs-you attention (held gates)
+ *  first, failed work next, other active runs next, clean finished last.
+ *  Failure is NEVER hidden by the clean fold or an active-item cap; clean
+ *  membership is `done` alone. Every bucket is total-ordered within itself.
+ *  Pure, node-testable — the sole table every collection surface reads. */
+export function collectionModel(runs) {
+  const attention = [], failed = [], running = [], finished = []
+  for (const r of runs || []) {
+    if (!r) continue
+    if (r.status === 'held') attention.push(r)
+    else if (INTERRUPTED_WORDS.has(r.status) || (runIsTerminal(r) && r.status !== 'done' && r.status !== 'pending')) failed.push(r)
+    else if (runIsTerminal(r)) finished.push(r)
+    else running.push(r)
+  }
+  return {
+    attention, // held first = input order (the trayOrder law)
+    failed: sortByUpdatedDesc(failed),
+    running: sortByUpdatedDesc(running),
+    finished: sortByUpdatedDesc(finished)
+  }
+}
+
+/** The clean-finished fold model (D5, FINAL frame 06-09 law): membership is
+ *  clean-done ONLY; ≤ FOLD_MIN_CLEAN shows every row with NO disclosure;
+ *  > FOLD_MIN_CLEAN renders one initially-closed disclosure whose open state
+ *  reveals the ENTIRE counted set (never five rows plus a silent loss).
+ *  Pure; `{ fold: { rows, disclosure, total } }` is the mirror's shape. */
+export function trayCleanFoldModel(runs, open = false) {
+  const done = [], failed = []
+  for (const r of runs || []) {
+    if (!r) continue
+    // OUTSIDE is TERMINAL-not-clean under the read model's own stamp law —
+    // an unstamped `cancelled` keeps its re-drivable LIVE partition (stop is
+    // not failure, the #7 law); `done` alone is clean.
+    if (r.status === 'done') done.push(r)
+    else if (runIsTerminal(r)) failed.push(r)
+  }
+  const rows = sortByUpdatedDesc(done)
+  const outside = sortByUpdatedDesc(failed)
+  const folds = rows.length > FOLD_MIN_CLEAN
+  const isOpen = folds ? !!open : true
+  return {
+    total: rows.length,
+    failed: outside,
+    // Raw failed/stopped work stays OUTSIDE the fold, explicit, never renamed
+    // (the mirror's outside arm; the sole comparator owns the live rows).
+    outside,
+    live: trayOrder(runs),
+    fold: (() => {
+      // A closed fold renders NO rows behind the disclosure; opening renders
+      // the ENTIRE counted set (+K honesty — the whole 'all' array, no slice).
+      // Rows are {id, status, run} records — the raw run rides UN-renamed.
+      const recs = rows.map(r => ({ id: r.id, status: r.status, run: r }))
+      return {
+        rows: isOpen ? recs : [], all: recs, count: rows.length,
+        folds, open: isOpen,
+        label: folds ? `${FOLD_GLYPH[open ? 'open' : 'closed']} ${rows.length} finished` : null
+      }
+    })()
   }
 }
 
@@ -1338,16 +1434,15 @@ export function originLabel(owner, resolvedProfile) {
   return 'unknown'
 }
 
-/** Agent-first pane model (owner directive 2026-10-03): the pane is an INDEX
- *  for a human viewer — they never launch runs, so there is no "mine" split.
- *  RUNNING on top (any owner), every other status in THE REST descending by
- *  last action (`updated`) — held/done/failed interleaved as history, never as
- *  a queue addressed to the reader ('NEEDS YOU' stays dead). No caps: a human
- *  explores every agent run like any other row. Husks (pending = runner dead +
- *  no events.jsonl) stay unrendered. Each row gains `origin` via originLabel
- *  over the census-wide session->profile map. Pure, node-testable. */
-export function paneModel(runs, profilesBySession) {
-  const byUpdated = (a, b) => parseTime(b.updated) - parseTime(a.updated)
+/** Fleet-landing pane model (2.1 consolidation, replaces RUNNING/THE REST):
+ *  the pills All/Held/Interrupted/Running/Finished correspond 1:1 to
+ *  identically named list sections; All is their union. The index stays
+ *  UNCAPPED and held-first attention ordering is the bucket order. Interrupted
+ *  includes failed, budget, stale, partial and cancelled work; each row keeps
+ *  its exact status. Husks (pending = runner dead + no events.jsonl) stay
+ *  unrendered. Each row gains `origin` via originLabel over the census-wide
+ *  session->profile map. Pure, node-testable. */
+export function fleetModel(runs, profilesBySession) {
   const list = (runs || []).filter(r => r && r.status !== 'pending')
     .map(r => ({
       ...r,
@@ -1355,8 +1450,10 @@ export function paneModel(runs, profilesBySession) {
         r.owner_profile || safeProfileLabel(profilesBySession, r.owner?.session_id))
     }))
   return {
-    running: list.filter(r => r.status === 'running').sort(byUpdated),
-    rest: list.filter(r => r.status !== 'running').sort(byUpdated)
+    held: sortByUpdatedDesc(list.filter(r => r.status === 'held')),
+    interrupted: sortByUpdatedDesc(list.filter(r => INTERRUPTED_WORDS.has(r.status))),
+    running: sortByUpdatedDesc(list.filter(r => r.status === 'running')),
+    finished: sortByUpdatedDesc(list.filter(r => runIsTerminal(r) && r.status === 'done'))
   }
 }
 
@@ -1373,11 +1470,6 @@ export function safeProfileLabel(map, sessionId) {
   return typeof v === 'string' && v ? v : null
 }
 
-// O4 (owner 2026-10-02) had RUNNING + WAITING-ON-AGENT + RECENTLY FINISHED; the
-// agent-first revision (owner 2026-10-03) collapsed held into The Rest — a held
-// row is history between actions, not a section nagging the reader. groupRuns
-// is DELETED, paneModel is the one table (husk law rides unchanged).
-
 // Compact progress for the rail/tray/pane rows: the BARE `${nodes_done}/${nodes_total}`
 // fraction (the row fact 'interrupted · 4/9' rides this, never the census
 // word); '?' whenever either count is absent — the same honest sentinel as
@@ -1385,13 +1477,64 @@ export function safeProfileLabel(map, sessionId) {
 const pillProgress = r =>
   (r?.nodes_done != null && r?.nodes_total != null) ? `${countCell(r.nodes_done, '?')}/${countCell(r.nodes_total, '?')}` : '?'
 
-/** Rail model over one chat's owned runs: the liveSplit live set folded into
- *  pills, capped at 3. Pure, so node can test it without a DOM. */
-export function railModel(ownedRunsList) {
-  const { live } = liveSplit(ownedRunsList)
+/** Progress ring (P13, tray row): the ratio speaks as stroke fill ONLY when
+ *  KNOWN — an absent ratio renders the word 'unavailable', never an invented
+ *  0% fill (the deleted trayBarPct stub). 2sf/measure laws ride the words
+ *  beside it; the ring is decoration over the exact x/y text, never instead. */
+function ProgressRing({ done, total, size = 14, color }) {
+  if (!(Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(done) && done >= 0))
+    return box('text-[0.6875rem] text-(--ui-text-tertiary)', 'unavailable')
+  const r = (size - 2) / 2
+  const C = 2 * Math.PI * r
+  const frac = Math.min(1, done / total)
+  return jsx('svg', {
+    'aria-hidden': true,
+    width: size, height: size, viewBox: `0 0 ${size} ${size}`,
+    style: { flexShrink: 0 },
+    children: jsxs(Fragment, { children: [
+      jsx('circle', { cx: size / 2, cy: size / 2, r, fill: 'none', stroke: 'var(--ui-stroke-secondary)', strokeWidth: 2 }),
+      jsx('circle', { cx: size / 2, cy: size / 2, r, fill: 'none', stroke: color || 'var(--ui-accent)', strokeWidth: 2,
+        strokeDasharray: `${(C * frac).toFixed(2)} ${C.toFixed(2)}`, strokeLinecap: 'butt',
+        transform: `rotate(-90 ${size / 2} ${size / 2})` })
+    ] })
+  })
+}
 
+// The pill census baseline (INCHAT §1): exact node fraction, an EXPLICIT
+// failure count when nonzero, run wall time under ◷, and the notice census —
+// '— notices' when the evidence is absent (never a fabricated 0, never a
+// reassuring fraction hiding a failure).
+function pillCensusBits(run) {
+  const bits = [pillProgress(run)]
+  const f = Number.isSafeInteger(run?.nodes_failed) && run.nodes_failed > 0 ? run.nodes_failed : null
+  if (f != null) bits.push(`${f} failed`)
+  const clk = runClock(run)
+  if (clk.label) bits.push(`◷ run ${clk.label}`)
+  bits.push(typeof run?.notices === 'number' ? `${run.notices} notices` : '— notices')
+  return bits
+}
+
+/** Rail model over one chat's owned runs. 2.1 (P08/INCHAT §3): attention
+ *  (held) renders UNCAPPED — a three-pill cap may never silently remove a
+ *  needs-you row; failed work rides explicit; the running bucket previews at
+ *  three with the remainder counted, and '+N' opens the full index IN PLACE
+ *  (the '+N more → Workflows' navigation is deleted, D4). Pure, node-testable. */
+export function railModel(ownedRunsList, expanded = false) {
+  const { failed } = collectionModel(ownedRunsList)
+  // The preview order IS the ONE comparator (trayOrder): held input order,
+  // then started desc — attention (held) and explicit failures never consume
+  // the preview budget beyond their own presence; the running arm fills what
+  // the three-pill preview leaves, and the remainder is COUNTED, never lost.
+  const live = trayOrder(ownedRunsList)
+  const attention = live.filter(r => r.status === 'held')
+  const running = live.filter(r => r.status !== 'held')
+  const budget = Math.max(0, 3 - attention.length - failed.length)
+  const overflow = Math.max(0, running.length - budget)
+  const shown = expanded
+    ? [...attention, ...failed, ...running]
+    : [...attention, ...failed, ...running.slice(0, budget)]
   return {
-    pills: live.slice(0, 3).map(r => ({
+    pills: shown.map(r => ({
       id: r.id,
       // Instance label first — same resolver as the directive pill.
       label: displayTitle(r),
@@ -1399,19 +1542,20 @@ export function railModel(ownedRunsList) {
       progress: pillProgress(r),
       held: r.status === 'held',
     })),
-    overflow: Math.max(0, live.length - 3)
+    overflow
   }
 }
 
-export function Pill({ run, sid, open, onToggle, suppressGates }) {
-  // The ACTUAL Pill (not just pillModel) borders itself from the ONE tone
-  // table — border colour and the open ring both read the run's NODE_TONE
-  // entry at render time.
+/** The two-baseline run pill (N05, INCHAT §1): baseline 1 = identity (status
+ *  glyph, full name, status word); baseline 2 = census (exact node fraction,
+ *  failures, ◷ run wall, notices). Native sibling controls: the disclosure
+ *  announces aria-expanded/aria-controls, the full-view button is separate,
+ *  the container is not an ambiguous click surface (D2 law at rail scale).
+ *  P08/D3: pill-embedded GateActions are DELETED — gate release lives on the
+ *  expanded tray row (one release surface), never a second one here. */
+export function Pill({ run, sid, open, onToggle }) {
   const tone = NODE_TONE[run?.status] || NODE_TONE.pending
-  // A div, not a <button>: held pills embed GateActions whose option buttons
-  // are SDK Buttons — button-in-button is invalid DOM nesting and every gate
-  // click would bubble into the pill's toggle (review #28 F6). The label span
-  // carries the toggle; GateActions sit beside it, not inside the clickable.
+  const act = run?.metrics ? { ...activityOf(run.metrics), id: `rail:${run.id}` } : null
   return jsxs('div', {
     role: 'group',
     // Instance label in the tooltip headline; the demoted template rides
@@ -1419,12 +1563,8 @@ export function Pill({ run, sid, open, onToggle, suppressGates }) {
     title: templateTag(run)
       ? `${displayTitle(run)} (template ${run.name}) — node strip above the rail`
       : `${displayTitle(run)} — node strip above the rail`,
-    // Toggle the mini node-strip (item 4), do NOT navigate: the rail is the
-    // glanceable view; the +N overflow and the terminal rows still deep-link.
-    // The open state rides as a PROP (no module-global read at render — repo
-    // precedent test_node_click_expand: "no atom .get, toggle from prop").
     style: {
-      display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 260,
+      display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 280,
       fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999,
       background: 'var(--ui-sidebar-surface-background, var(--card))',
       // A box-shadow inside the `border` shorthand is an invalid declaration
@@ -1437,42 +1577,40 @@ export function Pill({ run, sid, open, onToggle, suppressGates }) {
     },
     children: [
       jsxs('span', {
-        role: 'button',
-        // role=button WITHOUT tabIndex is not focusable — the advertised
-        // Esc-collapse would be dead. Focusable label + keyboard activation
-        // = the a11y contract of role=button.
-        // Focusable label + keyboard activation = the a11y contract of role=button.
-        tabIndex: 0,
-        onClick: e => { e?.stopPropagation?.(); onToggle?.() },
-        onKeyDown: e => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onToggle?.() }
-        },
-        style: {
-          display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-          overflow: 'hidden', maxWidth: 220,
-        },
+        style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, textAlign: 'left' },
         children: [
-          jsx(Dot, { status: run.status }),
-          jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: displayTitle(run) }),
-          jsx('span', { style: { fontVariantNumeric: 'tabular-nums', opacity: 0.7 }, children: pillProgress(run) }),
-        ],
-      }, 'label'),
-      // Gate-held pills keep GateActions (question + option buttons inline),
-      // OUTSIDE the toggle span so a gate answer never bubbles into the toggle.
-      // The #22 tray takes over the release surface inside SessionStrip
-      // (suppressGates) so a held run never shows two release surfaces.
-      run.status === 'held' && run.held_gate && !suppressGates
-        ? jsx(GateActions, { runId: run.id, gate: run.held_gate, owner: run.owner || {} }, 'gate')
-        : null,
+          jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
+            jsx(Dot, { status: run.status, act }),
+            jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }, children: displayTitle(run) }),
+            jsx('span', { style: { opacity: 0.75 }, children: statusLabel(run.status) })
+          ] }),
+          jsx('span', {
+            style: { display: 'inline-flex', gap: 6, fontSize: 10, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)' },
+            children: pillCensusBits(run).map((text, i) => jsx('span', { children: text }, i))
+          })
+        ]
+      }, 'identity'),
+      // Native disclosure, sibling of the identity block (button-in-button
+      // law: the pill is a group, the controls are real buttons).
+      jsx('button', {
+        type: 'button',
+        'aria-expanded': !!open,
+        'aria-label': open ? 'Collapse the node strip' : 'Expand the node strip',
+        title: 'Toggle the mini node strip',
+        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+        onClick: e => { e?.stopPropagation?.(); onToggle?.() },
+        children: FOLD_GLYPH[open ? 'open' : 'closed']
+      }, 'disclose'),
     ]
   }, run.id)
 }
 
-/** One horizontal row of compact pills for the session's live runs, plus the
- *  +N overflow affordance beyond the cap. Renders nothing for an empty set —
- *  never an empty bordered box. */
-export function PillRail({ runs, sid, railOpen, onPill, suppressGates }) {
-  const { pills, overflow } = railModel(runs)
+/** One horizontal row of two-baseline pills for the session's runs, plus the
+ *  in-place full-index expander (D4: '+N more' OPENS here — the navigate-away
+ *  link was the second release surface the design removes). Renders nothing
+ *  for an empty set — never an empty bordered box. */
+export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpanded }) {
+  const { pills, overflow } = railModel(runs, expanded)
   if (!pills.length) return null
   const byId = Object.fromEntries((runs || []).map(r => [r.id, r]))
   return jsxs('div', {
@@ -1484,17 +1622,24 @@ export function PillRail({ runs, sid, railOpen, onPill, suppressGates }) {
       ...pills.map(p => jsx(Pill, {
         run: byId[p.id] || { id: p.id, name: p.label, status: p.status }, sid,
         open: !!(railOpen && railOpen.sid === sid && railOpen.runId === p.id),
-        suppressGates,
         onToggle: () => onPill?.(p.id),
       }, p.id)),
-      overflow > 0
+      expanded
         ? jsx('button', {
-            type: 'button',
-            style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '0.6875rem' },
-            onClick: () => host.navigate('/workflows'),
-            children: `+${overflow} more → Workflows`
+            type: 'button', 'aria-expanded': true,
+            style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+            onClick: () => onToggleExpanded?.(),
+            children: `${FOLD_GLYPH.open} fewer`
           }, 'overflow')
-        : null,
+        : overflow > 0
+          ? jsx('button', {
+              type: 'button', 'aria-expanded': false,
+              title: 'Open the full index in place',
+              style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '0.6875rem' },
+              onClick: () => onToggleExpanded?.(),
+              children: `+${overflow} more`
+            }, 'overflow')
+          : null,
     ]
   })
 }
@@ -1517,30 +1662,16 @@ function RailPanel({ runId }) {
   }, 'rail-panel')
 }
 
-/** ---- Live-run tray (#22, design contract on issue #22) -----------------
- *  Collapsible situational tray stacked as a sibling of the native
- *  task-list/subagents/queued-messages family directly above the chat window.
- *  The pure models (trayScoping/trayRunModel/trayShouldShow/toggleTray) live
- *  HERE because test_11_ui_imports freezes plugin.js imports at exactly the
- *  three SDK sources — the scaffold mirror in
- *  desktop/src/components/runtray.mjs is design documentation only.
- *  #230 RUNNING-ONLY LAW: rows = runs whose status ∉ TERMINAL — terminal
- *  runs LEAVE the tray (the #22 ack-away ledger and the 60 s recap were
- *  deleted with their exports); zero rows hides the tray entirely.
+/** ---- The composer-underside collection (#22 → 2.1 N05) ----------------------
  *  Mount law: SessionStrip stays the mount owner; the collapsed RunTrayRow
  *  stacks as a sibling tray row (same composer registration as PillRail).
  *  SCOPING: trayScoping keys on the owner.session_id VALUE — dispatch/cron-
  *  shaped launches whose owner.session_id matches the focused chat belong in
  *  the tray (closes the auto-cards half of #22); blank-owner cron launches
- *  stay honest-absent, pane-only (the ownedRuns law). */
-
-/** Tray scoping (pure): every run whose owner.session_id === sid, INCLUDING
- *  dispatch/cron-shaped launches (launched_by is irrelevant — the owner VALUE
- *  is the contract). A run owned by ANOTHER session, or with a blank owner,
- *  never appears: the pane is its only home (the ownedRuns law). A
- *  cron-shaped owner id ('cron_...') is the one design-carved inclusion: a
- *  schedule-launched run has no chat of its own, and the tray of the session
- *  that surfaced it is its glanceable home (the auto-cards half of #22). */
+ *  stay honest-absent, pane-only (the ownedRuns law).
+ *  2.1 (N05, INCHAT §3): the ledger is the BUCKETED collection — attention
+ *  (held) → failed → running → clean-finished(>6 fold). A failed run never
+ *  leaves silently; the clean fold counts its whole set. */
 export function trayScoping(runs, sid) {
   if (!sid) return []
   return (runs || []).filter(r => {
@@ -1552,15 +1683,13 @@ export function trayScoping(runs, sid) {
 
 const runStatusOf = r => (r && r.status) || 'pending'
 
-/** ---- Running-only ledger ---------------------------------------------------
- *  The tray's ledger is the live set ONLY (liveSplit's live arm): a terminal
- *  run LEAVES the tray outright — no ack-away ledger, no 60 s recap. Uncapped:
- *  the tray lists every live run, the rail caps at 3; same comparator by
- *  construction. Rows carry the raw status word (`pending` for an absent one).
+/** ---- Live ledger -------------------------------------------------------------
+ *  The LIVE arm (attention+running) of the collection, uncapped, on the ONE
+ *  comparator (trayOrder). Kept as the named model the collapse/count laws
+ *  read; the bucketed collection adds failed+finished around it (2.1).
  *  Pure, node-testable. */
 export function trayRunModel(runs) {
-  return { rows: liveSplit(runs).live.map(r => ({ id: r.id, status: runStatusOf(r), run: r })) }
-
+  return { rows: trayOrder(runs).map(r => ({ id: r.id, status: runStatusOf(r), run: r })) }
 }
 
 /** The live set as a PLAIN run array — the same rows, unwrapped. */
@@ -1581,17 +1710,18 @@ export function flipChevron(current) {
   return current ? '▴' : '▾'
 }
 
-/** Pure visibility rule: zero rows hides the tray entirely (an empty ledger,
- *  a null ledger, a bare {rows:[]} model, or only-terminal runs all produce
- *  zero rows) — the collapsed row renders nothing. Accepts the trayRunModel
- *  model or a plain live-set array. SETTINGS GATE (2nd arg): the tray renders
- *  ONLY under the owner's explicit opt-in — `gate === true`, the answer of
- *  GET /settings (owner_setting('tray')). Anything else — absent, null,
- *  false, a truthy non-boolean — stays HIDDEN: default OFF while the native
- *  tray SDK area is unlanded; when it lands, default-on rides that mount. */
+/** Pure visibility rule (2.1): the collection hides when the ledger is EMPTY
+ *  (zero rows across every bucket — an empty ledger, a null ledger, or a bare
+ *  {rows:[]}). A terminal-only ledger is NO LONGER an empty one: failed work
+ *  keeps its attention row and clean work its fold (N05 supersedes the #230
+ *  running-only ledger; the 'no empty bordered box' law stands). SETTINGS GATE
+ *  (2nd arg) is UNTOUCHED — renders ONLY under `gate === true`, the answer of
+ *  GET /settings; absent/null/false/truthy-non-boolean stay HIDDEN (default
+ *  OFF while the native tray SDK area is unlanded). */
 export function trayShouldShow(model, gate) {
   if (gate !== true) return false
-  const rows = Array.isArray(model) ? model : ((model && model.rows) || [])
+  const rows = Array.isArray(model) ? model : ((model && (model.rows || model.total != null)) ? (model.rows || []) : [])
+  if (model && typeof model === 'object' && !Array.isArray(model) && model.total != null) return model.total > 0
   return !!rows.length
 }
 
@@ -1606,27 +1736,19 @@ export function toggleTray(state, runId) {
   return { expanded: true, openRun: state.openRun === runId ? null : runId }
 }
 
-/** Collapsed affordance (#230 items 1+2, design truth = the native collapsed
- *  background-task tray): ONE slim single-line row `[chevron] N running
- *  workflows` — numeral + label, muted secondary text via a CSS var, 1px
- *  low-contrast border. The #22 shape (pulse glyph, `N runs · X building ·
- *  Y held` segments, micro sparkline) is retired with its exports: a count of
- *  RUNNING workflows is the whole glance, per-band colour belongs on the
- *  expanded rows. Theme-safe: inline styles ride CSS vars only, never a
- *  forked palette. Click / Enter / Space expands (the row click also clears
- *  the accordion row via the owner's handler). `count` is ALWAYS the
- *  running-only count — terminal runs are already out of the model. */
+/** Collapsed affordance (#230 items 1+2; P12 INTEGRATED — unchanged law):
+ *  ONE slim single-line row `[chevron] N running workflows` — numeral +
+ *  label, muted secondary text via a CSS var, 1px low-contrast border, the
+ *  registered 24px desktop row height. Click / Enter / Space expands.
+ *  `count` is the live-set count (held + running). */
 export function RunTrayRow({ runs, count, expanded, onExpand }) {
-  // #230 spec shape: pass the scoped ledger via `runs` and the row computes
-  // its own count over the live set (never fabricates: empty reads 0). The
-  // legacy {count} call shape stays accepted (test_run_tray precedent).
   const n = runs !== undefined ? trayRunningLabel(runs).count
     : (Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0)
-  // Chevron is the PURE transition fn's answer for the current state.
   const chev = flipChevron(!!expanded)
   return jsxs('div', {
     role: 'button',
     tabIndex: 0,
+    'aria-expanded': !!expanded,
     title: 'Toggle the running-workflow tray',
     onClick: e => { e?.stopPropagation?.(); onExpand?.() },
     onKeyDown: e => {
@@ -1635,6 +1757,7 @@ export function RunTrayRow({ runs, count, expanded, onExpand }) {
     style: {
       display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
       fontSize: '0.6875rem', lineHeight: '1.2', padding: '3px 8px', borderRadius: 8,
+      minHeight: WF_STATE_TOKENS['--wf-tray-row-h'],
       // Slim + quiet: one low-contrast hairline, muted secondary text — the
       // row is an affordance, not an alert (CSS vars only, theme-safe).
       color: 'var(--ui-text-secondary)',
@@ -1655,19 +1778,14 @@ export function RunTrayRow({ runs, count, expanded, onExpand }) {
   }, 'tray-row')
 }
 
-const trayBarPct = r => (r?.nodes_done != null && r?.nodes_total != null && r.nodes_total > 0)
-  ? `${Math.floor((r.nodes_done / r.nodes_total) * 100)}%` : '0%'
-
-/** Per-run chip (design row anatomy). Title is the ONE title resolver
- *  (instance label first — lane_key's human segment, else description, else
- *  name); the demoted template rides a muted badge beside it. lane_key and
- *  token totals have NO read-model surface on rows predating the recorded-session read
- *  (the door's lane ledger and per-run token rollup are not exposed on
- *  /runs): the chips render ONLY when the run record carries the field — an
- *  absent fact is never fabricated (the rail's '?' law). The current-node
- *  label derives from the nodes map when present.
- *  #230: rows are RUNNING-ONLY — no finished band, no ack × (terminal runs
- *  leave the tray; there is nothing to dismiss). */
+/** Per-run row — 2.1 two-baseline anatomy (P13/N05): baseline 1 = identity
+ *  (status word + glyph, instance label, demoted template, lane chip);
+ *  baseline 2 = census (exact x/y fraction beside the PROGRESS RING, the
+ *  current step, the run clock, tokens). An absent ratio reads 'unavailable'
+ *  at the ring slot — the invented 0% bar stub is deleted (D6). The 34px
+ *  expanded-row token applies. Gate release for a held row rides HERE (P08:
+ *  the only release surface); the full-view escalation stays a separate
+ *  affordance ('open ↗'). */
 export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
   const r = run || {}
   const tone = NODE_TONE[runStatusOf(r)] || NODE_TONE.pending
@@ -1677,50 +1795,65 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
     || nodeIds.find(n => nodes[n]?.status === 'held') || null
   const ti = r.tokens_in, to = r.tokens_out
   const gate = r.status === 'held' && r.held_gate ? r.held_gate : null
+  const ratioKnown = r.nodes_done != null && r.nodes_total != null
+  const act = r.metrics ? { ...activityOf(r.metrics), id: `tray:${r.id}` } : null
   // div (never <button>): GateActions carries SDK Buttons (F6 law).
   // Key 'rr-<id>' rides the ROOT div (the RunTray call-site keys the
-  // component element 'rrc-<id>'): the acceptance spec locates the clickable
-  // thick row by key and calls its onClick directly.
+  // component element 'rrc-<id>').
   return jsxs('div', {
     style: {
       display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.6875rem',
       padding: '3px 8px', cursor: 'pointer', borderRadius: 6,
+      minHeight: WF_STATE_TOKENS['--wf-tray-row-h-expanded'],
       // Every row reads its own NODE_TONE border — the colour lives HERE,
       // not on the slim collapsed row.
       border: `1px solid ${tone.borderColor}`
     },
     onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
     children: [
-      jsx('span', { style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
-      jsx('span', { style: { fontWeight: 600 }, children: displayTitle(r) }, 'name'),
-      // The template word is secondary metadata — muted, after the
-      // (also-secondary) lane chip; the full lane_key chip stays so a
-      // team-prefixed key reads whole next to its short title segment.
-      templateTag(r)
-        ? jsx('span', { style: { opacity: 0.55 }, title: `template ${templateTag(r)}`, children: templateTag(r) }, 'tmpl')
-        : null,
-      r.lane_key ? jsx('span', { style: { opacity: 0.7 }, children: r.lane_key }, 'lane') : null,
-      // Node dots are MiniGraph's visual language at row density; the x/y
-      // count rides the read model's counts, '?' when absent — never 0/N.
-      // The mini bar (key 'bar') beside it SPEAKS the ratio as its width.
-      jsx('span', { style: { fontVariantNumeric: 'tabular-nums', opacity: 0.8 }, children: pillProgress(r) }, 'xy'),
-      jsx('span', {
-        'aria-hidden': true,
-        style: { width: trayBarPct(r), minWidth: 24, height: 4, borderRadius: 2, background: tone.color, opacity: 0.6 }
-      }, 'bar'),
-      current ? jsx('span', { style: { opacity: 0.7 }, children: `→ ${current}` }, 'current') : null,
-      // runClock: a held row's elapsed keeps counting to now (updated is a
-      // node commit time, not "now"), and useTick re-renders every second.
-      runClock(r).label ? jsx('span', { style: { opacity: 0.6 }, children: runClock(r).label }, 'elapsed') : null,
-      (ti != null || to != null)
-        ? jsx('span', { title: 'tokens in ▸ out', style: { opacity: 0.7 }, children: `${kfmt(ti ?? 0)}▸${kfmt(to ?? 0)}` }, 'tokens')
-        : null,
+      jsx(ProgressRing, { done: ratioKnown ? r.nodes_done : null, total: ratioKnown ? r.nodes_total : null, color: tone.color }),
+      jsxs('span', {
+        style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto' },
+        children: [
+          jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
+            jsx(Dot, { status: r.status, act }),
+            jsx('span', { style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
+            jsx('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: displayTitle(r) }, 'name'),
+            // The template word is secondary metadata — muted, after the
+            // (also-secondary) status word; the full lane_key chip stays so a
+            // team-prefixed key reads whole next to its short title segment.
+            templateTag(r)
+              ? jsx('span', { style: { opacity: 0.55 }, title: `template ${templateTag(r)}`, children: templateTag(r) }, 'tmpl')
+              : null,
+            r.lane_key ? jsx('span', { style: { opacity: 0.7 }, children: r.lane_key }, 'lane') : null
+          ] }),
+          jsxs('span', {
+            // Line 2: the census baseline (10-11px secondary, tabular).
+            style: { display: 'inline-flex', gap: 6, fontSize: 10, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+            children: [
+              jsx('span', { children: pillProgress(r) }, 'xy'),
+              current ? jsx('span', { children: `→ ${current}` }, 'current') : null,
+              runClock(r).label ? jsx('span', { children: `◷ run ${runClock(r).label}` }, 'elapsed') : null,
+              (ti != null || to != null)
+                ? jsx('span', { title: 'tokens in ▸ out', children: `${tokenMag(ti ?? 0)}▸${tokenMag(to ?? 0)}` }, 'tokens')
+                : null
+            ]
+          })
+        ]
+      }, 'body'),
       gate
         ? jsx('div', {
             onClick: e => e?.stopPropagation?.(),
             children: jsx(GateActions, { runId: r.id, gate, owner: r.owner || {} }, 'gate')
           }, 'gate')
         : null,
+      jsx('button', {
+        type: 'button', title: 'Open in the Workflows pane', 'aria-expanded': !!open,
+        'aria-controls': `wf-tray-panel-${r.id}`,
+        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem' },
+        onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
+        children: FOLD_GLYPH[open ? 'open' : 'closed']
+      }, 'fold'),
       jsx('button', {
         type: 'button', title: 'Open in the Workflows pane',
         style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem' },
@@ -1738,6 +1871,7 @@ function TrayPanel({ runId }) {
   const { data } = useQuery(runQuery(runId))
   if (!data) return null
   return jsx('div', {
+    id: `wf-tray-panel-${runId}`,
     style: {
       maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
       border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8,
@@ -1748,32 +1882,42 @@ function TrayPanel({ runId }) {
   }, 'tray-panel')
 }
 
-/** The tray family root — collapsed RunTrayRow + drop-down RunTrayRunRow
- *  list (max ~40% viewport, internal scroll). #230 RUNNING-ONLY: the ledger
- *  is trayRunModel (status ∉ TERMINAL), so zero live rows renders NOTHING
- *  (terminal-only ledgers included — no recap linger, no ack ledger). Hooks
- *  run UNCONDITIONALLY (the parent SessionStrip owns the hook order; this
- *  component's hooks never sit behind a return). The collapse affordances
- *  ride SessionStrip's wiring (Esc onKeyDown, click-away via trayRef); row
- *  handlers stopPropagation so tray clicks never look like click-away. */
+/** The tray family root (2.1 N05): collapsed RunTrayRow + the BUCKETED
+ *  collection drop-down — attention (held) → failed → running rows, then the
+ *  clean-finished fold (disclosure only above six; opening reveals the
+ *  ENTIRE counted set with local scroll, capped at 360px). Failure never
+ *  disappears because the total crossed the fold threshold. Zero-row ledger
+ *  renders NOTHING (no empty bordered box). Hooks run UNCONDITIONALLY. */
 export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggleRow, onOpenPane, trayEnabled }) {
   // sid blank = the mount owner pre-scoped under the focus-degraded law
-  // (SessionStrip): trust the given live set (running-only still applies).
+  // (SessionStrip): trust the given ledger (bucket laws still apply).
   const scoped = sid
     ? trayScoping(runs, sid)
-    : (runs || []).filter(r => r && !runIsTerminal(r))
-  const model = trayRunModel(scoped)
-  // The settings gate rides as a PROP from the mount owner (the
-  // $trayGate atom value resolved by SessionStrip via useValue — F2 law,
-  // never an atom .get inside a component). Default OFF: only literal true
-  // shows the tray; the PillRail below is never gated.
-  const show = trayShouldShow(model, trayEnabled)
-  useTick(show)
+    : (runs || []).filter(Boolean)
+  const col = collectionModel(scoped)
+  const liveRows = trayOrder(scoped)
+  // Settings gate rides as a PROP (F2 law — never an atom .get in a
+  // component): literal true only; the PillRail above is never gated.
+  const show = trayShouldShow({ total: scoped.length }, trayEnabled)
+  useTick(show && liveRows.length > 0)
   if (!show) return null
-  // The accordion only ever renders while the TRAY itself is expanded — a
-  // stale openRun from a collapsed tray never leaks a MiniGraph into the
-  // collapsed state.
   const openRun = trayOpen && trayOpen.expanded && trayOpen.openRun ? trayOpen.openRun : null
+  const foldModel = trayCleanFoldModel(scoped, !!(trayOpen && trayOpen.foldOpen))
+  const fold = foldModel.fold
+  const rowNode = r => [
+    jsx(RunTrayRunRow, {
+      run: r, open: openRun === r.id,
+      onToggleRow, onOpenPane
+    }, `rrc-${r.id}`),
+    openRun === r.id ? jsx(TrayPanel, { runId: r.id }, `tp-${r.id}`) : null
+  ]
+  const bucket = (title, list) => [
+    title ? jsx('span', {
+      style: { fontSize: 10, letterSpacing: '0.04em', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
+      children: `${title} · ${list.length}`
+    }, `bucket-${title}`) : null,
+    ...list.flatMap(rowNode)
+  ]
   return jsxs('div', {
     ref: trayRef,
     style: { display: 'flex', flexDirection: 'column', gap: 2 },
@@ -1788,13 +1932,24 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
             className: 'min-h-0',
             children: jsxs('div', {
               style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: '40vh', overflowY: 'auto' },
-              children: model.rows.map(r => [
-                jsx(RunTrayRunRow, {
-                  run: r.run, open: openRun === r.id,
-                  onToggleRow, onOpenPane
-                }, `rrc-${r.id}`),
-                openRun === r.id ? jsx(TrayPanel, { runId: r.id }, `tp-${r.id}`) : null
-              ])
+              children: [
+                ...bucket('ATTENTION', col.attention),
+                ...bucket('INTERRUPTED', col.failed),
+                ...bucket('RUNNING', col.running),
+                fold.folds
+                  ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 }, children: [
+                      jsx('button', {
+                        type: 'button', 'aria-expanded': !!fold.open,
+                        style: { cursor: 'pointer', background: 'none', border: 'none', padding: '2px 8px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)', textAlign: 'left' },
+                        onClick: () => $trayFold.set(!trayOpen?.foldOpen),
+                        children: fold.label
+                      }, 'fold-toggle'),
+                      fold.open
+                        ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 360, overflowY: 'auto' }, children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
+                        : null
+                    ] }, 'fold')
+                  : bucket('FINISHED', fold.rows.map(rec => rec.run))
+              ]
             })
           }, 'drop')
         : null
@@ -1815,9 +1970,10 @@ export function SessionStrip() {
   const runtimeSid = useValue(focusAtom(host?.state?.focusedSessionId))
   const storedSid = useValue(focusAtom(host?.state?.focusedStoredSessionId))
   const { data } = useQuery(listQuery())
-  const foldOpen = useValue($stripFold)
   const railOpen = useValue($railOpen)
   const trayState = useValue($trayOpen)
+  const railAll = useValue($railAllExpanded)
+  const foldOpen = useValue($trayFold)
   const owned0 = ownedRuns(data?.runs || [], runtimeSid || '', storedSid || '')
   // #230 focus-degradation law: the tray accumulates by the run's OWN
   // ownership stamp. On packaged apps / SDK shapes where neither focused-chat
@@ -1845,8 +2001,10 @@ export function SessionStrip() {
   // themselves. Switching focused chat collapses the expanded panel.
   useEffect(() => { $railOpen.set(null) }, [pairKey])
   // Switching chat likewise collapses the tray to hidden state (in-memory
-  // atom law: a session switch never resurrects an expanded tray).
+  // atom law: a session switch never resurrects an expanded tray) — and the
+  // in-place full-index expansion with it (transient collection state).
   useEffect(() => { $trayOpen.set(null) }, [pairKey])
+  useEffect(() => { $railAllExpanded.set(null) }, [pairKey])
   // Click-away collapse (item 4 + #22 tray), armed while EITHER the rail
   // panel or the tray is expanded. ONE window-level listener (the plugin's
   // listener budget is 1 — test_tab_polish_48); clicks landing inside the
@@ -1865,9 +2023,7 @@ export function SessionStrip() {
     return () => window.removeEventListener('click', onDocClick)
   }, [expanded, trayExpanded])
   if (!pairKey || !owned.length) return null
-  const { active, terminalFold, terminalTotal } = splitRuns(owned)
   const openRun = id => { $selRun.set(id); host.navigate('/workflows') }
-  const folded = foldOpen !== pairKey
   return jsxs('div', {
     ref: railRef,
     className: 'flex flex-col gap-0.5 border-b border-(--ui-stroke-secondary) px-3 py-1',
@@ -1882,69 +2038,23 @@ export function SessionStrip() {
       // Expanded panel sits ABOVE the pills: the strip stacks bottom-anchored
       // (composer.underside grows upward over the thread).
       expanded ? jsx(RailPanel, { runId: expanded }, expanded) : null,
-      // Live set: one horizontal pill rail. Pass the UNCAPPED owned set —
-      // railModel filters TERMINAL and caps at 3 itself, so the +N overflow
-      // stays visible (passing splitRuns' capped `active` pinned overflow to 0
-      // and silently lost the affordance — review #28 F1).
-      // #230 running-only tray: the collapsed RunTrayRow is the slim
-      // '[chevron] N running workflows' row stacking as the SIBLING tray row
-      // above the chat window (same composer registration, native tray family
-      // — task-list/subagents/queued-messages). The tray takes over the
-      // live-run glance + gate-release surface from PillRail, so the rail
-      // renders below it WITHOUT duplicating GateActions (suppressGates — one
-      // release surface per held run; test_run_tray locks exactly one
-      // GateActions in the strip). Handlers close over this render's
-      // trayState (F2 law: no atom .get in handlers, open state rides props).
+      // The bucketed collection: attention → failed → running → clean fold,
+      // collapsed row first. The tray is the expanded collection home; the
+      // pill rail stays the always-on glance (2.1: the rail carries
+      // attention + explicit failure + running previews; the terminal fold
+      // moved INTO the collection with the D5 delete).
       jsx(RunTray, {
-        runs: owned, sid: pairKey, trayOpen: trayState, trayRef, trayEnabled: trayGate,
+        runs: owned, sid: pairKey, trayOpen: trayState && trayState.expanded ? { ...trayState, foldOpen: !!foldOpen } : trayState, trayRef, trayEnabled: trayGate,
         onToggleHeader: () => $trayOpen.set(trayState && trayState.expanded ? null : toggleTray(trayState, null)),
         onToggleRow: id => $trayOpen.set(toggleTray(trayState, id)),
         onOpenPane: openRun
       }, 'run-tray'),
       jsx(PillRail, {
-        // The rail yields its gate controls ONLY while the tray actually
-        // renders them (enabled + expanded with live rows); disabled,
-        // unanswered settings, or a collapsed tray keep the rail release.
         runs: owned, sid: pairKey, railOpen,
-        suppressGates: trayExpanded && trayShouldShow(trayRunModel(trayScoping(owned, pairKey)), trayGate),
+        expanded: !!railAll,
+        onToggleExpanded: () => $railAllExpanded.set(railAll ? null : pairKey),
         onPill: id => $railOpen.set(toggleRail(railOpen, pairKey, id)),
       }),
-      terminalTotal
-        ? jsxs('button', {
-            type: 'button', className: 'text-[0.6875rem] text-(--ui-text-tertiary)',
-            style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, textAlign: 'left' },
-            onClick: () => $stripFold.set(folded ? pairKey : null),
-            // The chevron answers the CURRENT state —
-            // ▸ points right while collapsed, ▾ opens downward when expanded
-            // (the fold's own disclosure vocabulary, one glyph one truth).
-            children: [`${folded ? '▸' : '▾'} ${terminalTotal} finished`]
-          })
-        : null,
-      !folded
-        ? box(
-            'flex flex-col gap-0.5 pl-3',
-            ...terminalFold.map(r => jsx('button', {
-              type: 'button', className: 'text-left text-[0.6875rem] text-(--ui-text-tertiary)',
-              style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
-              onClick: () => openRun(r.id),
-              // The fold's row leads with the instance label, same law.
-              children: `${displayTitle(r)} · ${runStatusLabel(r)} · ${ago(r.updated) || 'unknown'}`
-            }, r.id)),
-            // The fold lists at most 5 but the label
-            // counts ALL N — the hidden rows keep an explicit affordance to
-            // the pane that lists every one (label N, rendered K used to
-            // silently lose N−K finished runs).
-            terminalTotal > terminalFold.length
-              ? jsx('button', {
-                  type: 'button', className: 'text-left text-[0.6875rem] text-(--ui-text-tertiary)',
-                  title: 'Open the Workflows pane — every finished run is listed there',
-                  style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
-                  onClick: () => host.navigate('/workflows'),
-                  children: `+${terminalTotal - terminalFold.length} more`
-                }, 'fold-more')
-              : null
-          )
-        : null
     ]
   })
 }
@@ -3542,95 +3652,93 @@ export function WorkflowsPage() {
 // The pane is the index; the /workflows route is the record. One global live
 // count (the tab title); no statusbar chip, no second count anywhere.
 
-// ==== @scope window-ownership (bd_2026-11-13-s20-fleet-window) ====
-// The hygiene census counts WINDOWS, separately from run counts — never a
-// duplicate run count. The surveyed SDK surface (apps/desktop/src/sdk/
-// index.ts) exposes no window enumeration and no window close verb
-// (host.sessions is pin/reorder/reorderPinned/setColour only; the
-// session-window door resolves to Promise<void> — a handle-less open
-// cannot seed an owned set). A plugin-side registry would therefore be
-// bookkeeping, not ownership, so window ownership is UNAVAILABLE and the
-// census says exactly that in words — no number is fabricated. With no
-// close handle the plugin cannot instruct a Desktop window to close and,
-// with no enumeration, cannot observe one closed: a Close would restate
-// bookkeeping, not close anything, so the
-// close verb below touches nothing. When a real ownership surface
-// ships, this region revises.
-export const WINDOW_CENSUS_LABELS = ['Live', 'Done', 'Unowned']
-export const WINDOW_CENSUS_STATE = 'unavailable'
-export const WINDOW_CLOSE_STATE = 'unavailable'
-export const WINDOW_CLOSE_PREDICATE = 'unprovable'
-
-/** Zero-arity by law: the census sentence takes no data argument, so it is
- *  structurally incapable of re-reading the run rows or run counts it must
- *  stay independent of the tab-count law. */
-export function windowCensusLine() {
-  return `${WINDOW_CENSUS_LABELS.join(' · ')} · ${WINDOW_CENSUS_STATE}`
-}
-
-/** The close verb under unavailable ownership: closes nothing, claims
- *  nothing, calls no door, writes no state. */
-export function closeOwnedWindows() {
-  return { closed: 0, closeState: WINDOW_CLOSE_STATE, predicate: WINDOW_CLOSE_PREDICATE }
+// ==== @scope fleet-census (2.1, replaces the window-ownership stub — D17) ====
+// The designed census row is Live/Done/Unowned/Asks (FINAL.md:66/117). The
+// Desktop SDK still exposes NO window enumeration and NO close verb, so the
+// honest fallback ships as RUN-DERIVED counts, labelled for what they are:
+//   Live   = running + held (the attention+active set)
+//   Done   = clean-finished (done only)
+//   Unowned = launches with no owner session id (cron/dispatch — pane-only work)
+//   Asks   = unresolved decisions (held gates) — the Asks cell IS the jump
+// The unavailable-stub bookkeeping sentence ('Live · Done · Unowned ·
+// unavailable', a permanent word with no door behind it) is deleted: ships or
+// is deleted. When a real window-ownership surface lands, this region revises
+// to window counts and the label narrows.
+export function fleetCensus(runs) {
+  let live = 0, done = 0, unowned = 0, asks = 0
+  for (const r of runs || []) {
+    if (!r) continue
+    const s = r.status
+    if (s === 'running') live++
+    else if (s === 'held') { live++; asks++ }
+    else if (s === 'done') done++
+    if (!r.owner || !r.owner.session_id) unowned++
+  }
+  return { live, done, unowned, asks }
 }
 
 export function PaneTabTitle() {
   const { data } = useQuery(listQuery())
-  // The ONE global run count stays the title; the window census rides beside
-  // it as an explicit unavailable reading — a mounted control with nothing
-  // injected behind it, and no Close affordance while closing is unprovable
-  // (e7h law: unavailable stays explicit, a census is never fabricated).
-  return jsxs('span', { children: [
-    `WORKFLOWS · ${runningCount(data)}`,
-    jsx('span', {
-      'aria-label': 'window census',
-      title: 'Desktop SDK exposes no window ownership or close handle — Close window is unavailable and no census is fabricated',
-      children: ` · ${windowCensusLine()}`
-    })
-  ] })
+  // The ONE global run count stays the title (P25 integrated cell); the
+  // window-census rider is deleted with its unavailable stub (D17) — the pane
+  // body carries the Live/Done/Unowned/Asks row instead.
+  return jsx('span', { children: `WORKFLOWS · ${runningCount(data)}` })
 }
 
+/** The fleet row — 2.1 two-baseline re-cut (P26, D18): baseline 1 = identity
+ *  (glyph, instance label, demoted template COLUMN, @origin, this-chat);
+ *  baseline 2 = the ONE fact to act on at 13px UNABRIDGED — the held question
+ *  is not truncated behind an 8rem meta column (deleted), interrupted keeps
+ *  its exact 'interrupted · x/y' bare fraction, a failed reason stays
+ *  readable. Line-2 rides the row body; 11px stays attribution/census only. */
 export function PaneRow({ run, thisChat }) {
-  // The fleet landing row has WIDTH, so it is
-  // the one surface that keeps a template COLUMN — run.name (the template)
-  // renders as a muted column beside the instance label, never as the title.
   const t = templateTag(run)
   const open = () => {
     $selRun.set(run.id)
     $selNode.set(null)
     host.navigate('/workflows')
   }
-  // Line 2 is the ONE fact to act on, never a decoration. A held run waits on
-  // its ORIGINATING AGENT (owner directive 2026-10-02): the pane is an index,
-  // not a queue addressed to its reader — say who the run waits on.
   let fact
   if (run.status === 'held') fact = run.held_gate?.question || `gate · ${run.held_gate?.id || 'unknown'}`
   else if (run.status === 'failed') fact = run.runner_exit?.reason || 'failed'
-  else if (run.status === 'interrupted') fact = `interrupted · ${nodesCount(run)}`
+  else if (run.status === 'interrupted') fact = `interrupted · ${pillProgress(run)}`
   else if (run.status === 'running') {
     const idle = run.metrics ? idleS(run.metrics) : null
-    fact = [`${nodesCount(run)}`, runClock(run).label, idleCell(idle)].filter(Boolean).join(' · ')
-  } else fact = ago(run.updated)
+    fact = [`${pillProgress(run)} ended nodes`, runClock(run).label && `run ${runClock(run).label}`, idleCell(idle)].filter(Boolean).join(' · ')
+  } else fact = ago(run.updated) || '—'
   return jsx(PanelListRow, {
     active: false,
-    lead: jsx(Dot, { status: run.status }),
+    lead: jsx(Dot, { status: run.status, act: run.metrics ? { ...activityOf(run.metrics), id: `pane:${run.id}` } : null }),
     title: jsxs('span', {
-      className: 'inline-flex min-w-0 items-center gap-1',
+      style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 },
       children: [
-        jsx('span', { className: 'truncate', children: displayTitle(run) }),
-        // The template COLUMN (the fleet view has the width for it).
-        // Unlabeled runs resolve to name, so the column prints only when it
-        // is a genuinely SECOND fact (templateTag nulls the duplicate).
-        t ? jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: 'template', children: t }) : null,
-        // Agent-first (2026-10-03): who launched it, on EVERY row — including
-        // the honest word 'unknown' when the read model cannot attribute it
-        // ('originator on every row' is the law; silence
-        // was a contrary contract). Never a fabricated name.
-        jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: `launched by @${run.origin || 'unknown'}`, children: `@${run.origin || 'unknown'}` }),
-        thisChat ? jsx(PanelPill, { tone: 'muted', children: 'this chat' }) : null
+        jsxs('span', {
+          className: 'inline-flex min-w-0 items-center gap-1',
+          children: [
+            jsx('span', { className: 'truncate', children: displayTitle(run) }),
+            // The template COLUMN (the fleet view has the width for it).
+            // Unlabeled runs resolve to name, so the column prints only when it
+            // is a genuinely SECOND fact (templateTag nulls the duplicate).
+            t ? jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: 'template', children: t }) : null,
+            // Agent-first: who launched it, on EVERY row — including the honest
+            // word 'unknown'. Never a fabricated name.
+            jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: `launched by @${run.origin || 'unknown'}`, children: `@${run.origin || 'unknown'}` }),
+            thisChat ? jsx(PanelPill, { tone: 'muted', children: 'this chat' }) : null
+          ]
+        }),
+        // Baseline 2: the ONE fact to act on — 13px, unabridged, wrapping.
+        jsx('span', {
+          className: 'leading-snug text-(--ui-text-secondary)',
+          // P26 fact baseline is 13px (two-baseline body law) — an inline
+          // style, not a novel bracket class on a purged host build.
+          style: { whiteSpace: 'normal', fontSize: '0.8125rem' },
+          children: fact
+        })
       ]
     }),
-    meta: jsx('span', { className: 'max-w-[8rem] truncate', children: fact }),
+    // 44px open-arrow (fleet anatomy): the meta slot carries the arrow, not a
+    // truncated fact column (the 8rem truncate is deleted, D18).
+    meta: jsx('span', { 'aria-hidden': true, className: 'shrink-0', children: '↗' }),
     onSelect: open,
     rowKey: run.id
   }, run.id)
@@ -3639,6 +3747,7 @@ export function PaneRow({ run, thisChat }) {
 export function WorkflowsPane() {
   const { data, error } = useQuery(listQuery())
   const qc = useQueryClient()
+  const [filter, setFilter] = useState('All')
   // Same law as the directive card (test_directive_card_error): data WINS over
   // error. A failed refetch keeps the last good index on screen and says so —
   // the stale chip is a clickable RETRY, and invalidating the runs key re-runs
@@ -3659,68 +3768,83 @@ export function WorkflowsPane() {
   const storedSid = useValue(focusAtom(host?.state?.focusedStoredSessionId))
   const runs = data?.runs || []
   const owned = new Set(ownedRuns(runs, runtimeSid, storedSid).map(r => r.id))
-  // Agent-first index (owner 2026-10-03): a human viewer never launches runs,
-  // so there is no 'mine' ordering — RUNNING on top, The Rest by last action,
-  // every row labelled with its originating bot. The 'this chat' chip stays:
-  // it's a fact about the row, not an ownership gate.
-  const { running, rest } = paneModel(runs, null)
+  // Fleet landing (2.1 consolidation): pills All/Held/Interrupted/Running/
+  // Finished correspond 1:1 to identically named sections; All is their
+  // union. Uncapped index; held-first attention ordering; every row keeps
+  // its exact status.
+  const fleet = fleetModel(runs, null)
+  const census = fleetCensus(runs)
+  const firstHeld = fleet.held[0]
+  const jumpToAsk = () => {
+    if (!firstHeld) return
+    $selRun.set(firstHeld.id)
+    $selNode.set(null)
+    host.navigate('/workflows')
+  }
   // The census counts are the backend's full-census numbers (wfcommon
-  // run_summary); absent means unknown, never a fabricated zero.
-  // run_summary answers the full-census count at the TOP LEVEL
-  // ({total, counts}) — the census reads data.total first
-  // (counts.total stays the fallback for legacy payloads).
-  // The summary stays GLOBAL and distinct from the loaded
-  // rows — when the bounded walk could not cover the counted census (a page
-  // flaked mid-walk, or the hard page cap was hit) the line says
-  // `loaded N of M` instead of implying every counted run is on screen.
+  // run_summary); absent means unknown, never a fabricated zero. When the
+  // bounded walk could not cover the counted census (a page flaked mid-walk,
+  // or the hard page cap was hit) the line says `loaded N of M` /
+  // `more unknown (page cap)` instead of implying every counted run is on
+  // screen (F1/F4 honesty — the numbers, not the cap, are the evidence).
   const counts = data?.counts
   const total = data?.total ?? counts?.total
   const loaded = data ? (typeof data.loaded === 'number' ? data.loaded : runs.length) : null
-  // F1 (ASTRA REVIEW-2): the fetcher records `truncated` when the hard page cap
-  // clipped the walk — a measured fact independent of any total. The census
-  // line discloses the clip even when no numeric total implies it.
-  // The cap proves the scan STOPPED, not that an unread row EXISTS — an
-  // exactly-3000 census and a 3001-row one answer page 30 identically
-  // when the total is omitted: the unknown-total disclosure says
-  // `more unknown (page cap)`, never 'more exist'. Only a CONFIRMED total
-  // carries a shortfall claim (`loaded N of M`) — the number, not the
-  // cap, is the evidence.
   const truncated = data?.truncated === true
-  let census
-  if (!counts) census = 'runs unknown'
-  else {
-    census = `runs ${data?.total ?? counts.total ?? '?'} · running ${counts.running ?? 0} · held ${counts.held ?? 0} · failed ${counts.failed ?? 0}`
-    if (typeof total === 'number' && typeof loaded === 'number' && loaded < total)
-      census += ` · loaded ${loaded} of ${total}`
-  }
-  if (truncated && !(typeof total === 'number' && typeof loaded === 'number' && loaded < total))
-    census += ` · first ${loaded} loaded — more unknown (page cap)`
-  // Agent-first pane law: THE REST renders EVERY row —
-  // no pane-level cap, no fold. paneModel is uncapped and the consumer must
-  // not re-introduce one (the old slice(0,10)+show-all fold made the PR body's
-  // "no caps on foreign runs" a lie; the render pin mounts the pane with >10
-  // foreign rows to keep them welded together).
+  let coverage = ''
+  if (typeof total === 'number' && typeof loaded === 'number' && loaded < total)
+    coverage = ` · loaded ${loaded} of ${total}`
+  else if (truncated)
+    coverage = ` · first ${loaded} loaded — more unknown (page cap)`
+  const asksBtn = jsx('button', {
+    type: 'button', disabled: !firstHeld,
+    title: firstHeld ? 'Jump to the first held decision' : 'No unresolved decisions',
+    style: { cursor: firstHeld ? 'pointer' : 'default', font: 'inherit', color: 'inherit', background: 'none', border: 0, padding: 0 },
+    onClick: jumpToAsk,
+    children: `Asks ${countCell(census.asks, '?')}`
+  }, 'asks')
+  const pill = (name, key, n) => jsx('button', {
+    type: 'button', 'aria-pressed': (key || 'All') === filter,
+    onClick: () => setFilter(key || 'All'),
+    style: {
+      cursor: 'pointer', fontSize: 11, padding: '2px 8px', borderRadius: 999, fontVariantNumeric: 'tabular-nums',
+      border: `1px solid ${filter === name ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
+      background: filter === name ? 'var(--ui-bg-secondary, transparent)' : 'transparent',
+      color: 'var(--ui-text-secondary)'
+    },
+    children: `${name} ${n}`
+  }, name)
+  const sections = [
+    ['Held', 'held', fleet.held],
+    ['Interrupted', 'interrupted', fleet.interrupted],
+    ['Running', 'running', fleet.running],
+    ['Finished', 'finished', fleet.finished]
+  ]
   const group = (title, list) => (list.length
     ? [
-        jsx(PanelSectionLabel, { children: `${title} · ${list.length}` }, title),
+        jsx(PanelSectionLabel, { children: `${title.toUpperCase()} · ${list.length}` }, title),
         ...list.map(r => jsx(PaneRow, { run: r, thisChat: owned.has(r.id) }, r.id))
       ]
     : [])
-  const body = running.length || rest.length
+  const anyRows = fleet.held.length + fleet.interrupted.length + fleet.running.length + fleet.finished.length
+  const body = anyRows
     ? [
-        ...group('RUNNING', running),
-        ...group('THE REST', rest)
+        jsxs('span', {
+          style: { display: 'inline-flex', gap: 4, flexWrap: 'wrap', padding: '2px 0' },
+          children: [
+            pill('All', null, fleet.held.length + fleet.interrupted.length + fleet.running.length + fleet.finished.length),
+            ...sections.map(([name, key, list]) => pill(name, key, list.length))
+          ]
+        }, 'fleet-pills'),
+        ...sections
+          .filter(([, key]) => filter === 'All' || filter === key)
+          .flatMap(([title, , list]) => group(title, list))
       ]
     : data
       // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
-      // A POSITIVE counted census with ZERO loaded rows ({runs:[], total:237,
-      // loaded:0}) must never wear the 'No runs' costume — the count says runs
-      // exist while the walk loaded none. That renders as an honest PENDING
-      // frame with a real re-walk affordance. 'No runs' stays the only-owner
-      // answer for a census that measured zero (numeric total === 0, or a
-      // legacy payload whose first page itself answered empty — the backend
-      // names the scanned roots, turning 'nothing found' into 'nothing found
-      // WHERE').
+      // A POSITIVE counted census with ZERO loaded rows renders an honest
+      // PENDING frame with a real re-walk affordance; 'No runs' stays the only
+      // answer for a census that measured zero (roots named when carried).
       ? (typeof total === 'number' && total > 0
         ? [
             jsx(EmptyState, { title: 'Runs pending…', description: `${total} counted · ${loaded ?? 0} loaded — the rows have not come through.` }, 'pending'),
@@ -3745,7 +3869,11 @@ export function WorkflowsPane() {
         : jsx(EmptyState, { title: 'Loading…' }, 'loading')
   return box(
     'flex h-full min-h-0 flex-col',
-    box('px-2 py-1.5 text-[0.6875rem] text-(--ui-text-tertiary)', census, staleChip),
+    box('flex flex-wrap items-center gap-x-2 px-2 py-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
+      jsx('span', { 'aria-label': 'fleet census — run-derived window/decision counts', title: 'Window ownership is not exposed by the Desktop SDK — these are run-derived counts: Live = running+held, Done = clean-finished, Unowned = launches with no owner session', children: data ? `Live ${countCell(census.live, '?')} · Done ${countCell(census.done, '?')} · Unowned ${countCell(census.unowned, '?')}` : 'runs unknown' }, 'census-text'),
+      asksBtn,
+      coverage ? jsx('span', { children: coverage }, 'coverage') : null),
+    staleChip,
     jsx(ScrollArea, {
       className: 'min-h-0 flex-1',
       children: box(

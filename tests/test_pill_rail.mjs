@@ -183,12 +183,12 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   const dots = pills.flatMap(p => findBy(render(p), n => typeof n.type === 'function' && /Dot$/.test(n.type.name)))
   assert.equal(dots.length, 2, 'every pill leads with a Dot ([Dot][short name][done/total])')
 
-  // the gate-held pill keeps GateActions — and it still renders question + options
+  // 2.1 (P08/D3): the pill-embedded GateActions is DELETED — the pill is a
+  // glance surface; gate RELEASE lives on the expanded tray row (pinned in
+  // tests/test_run_tray.mjs). A second release surface is the bug class the
+  // design names; the question still reads on the tray row and the record.
   const ga = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'GateActions')
-  assert.equal(ga.length, 1, 'gate-held pill keeps GateActions')
-  const gaText = textOf(render(ga[0]))
-  assert.ok(gaText.includes('Ship?') && gaText.includes('ship') && gaText.includes('hold'),
-    'GateActions keeps the question and its option buttons')
+  assert.equal(ga.length, 0, 'no GateActions inside the pill rail — one release surface (the expanded tray row)')
 
   // overflow surfaces as a +N count, never silently dropped pills
   const many = [held, live, mk('r3', 'running'), mk('r4', 'running'), mk('r5', 'pending')]
@@ -234,8 +234,10 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
     assert.ok(/\+2\s*more/.test(textOf(strip5)),
       'strip with 5 live runs keeps the +N more → Workflows affordance (F1)')
   }
-  // terminal fold unchanged: the finished line is still the strip's own
-  assert.ok(textOf(strip).includes('1 finished'), 'terminal fold unchanged in the strip')
+  // 2.1 (D5/D21): the strip-level terminal line is GONE — the clean-finished
+  // fold moved INTO the collection (expanded tray), where its disclosure and
+  // full set live together.
+  assert.ok(!textOf(strip).includes('1 finished'), 'no strip-level fold leftover — one collection, one fold')
   // and no live rows duplicated outside the rail
   assert.equal(findBy(strip, n => typeof n.type === 'function' && n.type.name === 'PillRail').length, 1)
 }
@@ -274,30 +276,30 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   let toggled = 0
   const pillEl = mod.Pill({ run: held, sid: 'S1', open: false, onToggle: () => { toggled++ } })
   assert.equal(pillEl?.type, 'div', 'Pill renders a div, not a button (F6)')
-  // gate answer never toggles: the toggle handler lives on the label span only
-  const label = pillEl?.props?.children?.[0]
-  assert.equal(typeof label?.props?.onClick, 'function', 'label span carries the toggle')
+  // 2.1 (P03 at rail scale): the toggle lives on the NATIVE disclosure
+  // button, a sibling of the identity block — focus and Enter/Space activation
+  // are native (the F7 role=button trap is structurally impossible now), and
+  // the gate answer never toggles because the pill carries no GateActions.
+  const disclose = (pillEl?.props?.children || []).find(c => c && c.type === 'button' && typeof c.props?.onClick === 'function')
+  assert.ok(disclose, 'the pill carries a native disclosure button')
+  assert.equal(disclose.props['aria-expanded'], false, 'the disclosure speaks its state (aria-expanded=false)')
   let stopped = 0
-  label.props.onClick({ stopPropagation: () => { stopped++ } })
-  assert.equal(toggled, 1, 'label click calls onToggle prop (open state rides as prop, F2)')
-  assert.equal(stopped, 1, 'label click stops propagation (gate clicks never bubble, F6)')
+  disclose.props.onClick({ stopPropagation: () => { stopped++ } })
+  assert.equal(toggled, 1, 'disclosure click calls onToggle prop (open state rides as prop, F2)')
+  assert.equal(stopped, 1, 'disclosure click stops propagation (gate clicks never bubble, F6)')
 }
 
 // -- 7b. F7/F8 (deep review): focusable label + keyboard toggle + real boxShadow --
 {
   const heldP = mk('gate-run-7b', 'held', { held_gate: { id: 'g1', question: 'Ship?', options: ['yes', 'no'] } })
   const pillEl = mod.Pill({ run: heldP, sid: 'S1', open: true, onToggle: () => {} })
-  const label = pillEl?.props?.children?.[0]
-  assert.equal(label?.props?.tabIndex, 0, 'pill label is focusable (F7: Esc-collapse needs focus to land in the strip)')
-  let fired = 0
-  label.props.onKeyDown({ key: 'Enter', preventDefault: () => {}, stopPropagation: () => { fired++ } })
-  assert.ok(fired >= 1, 'Enter on the focused label toggles (role=button keyboard contract, F7)')
-  let fired2 = 0
-  label.props.onKeyDown({ key: ' ', preventDefault: () => {}, stopPropagation: () => { fired2++ } })
-  assert.ok(fired2 >= 1, 'Space toggles too')
-  // Esc-collapse reachability: with the label focusable, keydown from it bubbles
-  // to the rail div's onKeyDown (source-grep cannot see the focus contract —
-  // tabIndex is the mechanism, asserted here).
+  // 2.1 (F7 at native law): a real <button> is focusable and Enter/Space
+  // activate it for free — the keyboard contract the role=button span needed
+  // tabIndex+onKeyDown to fake is now structural.
+  const disclose7b = (pillEl?.props?.children || []).find(c => c && c.type === 'button')
+  assert.ok(disclose7b, 'pill disclosure is a native button (focusable, Esc-collapse can land in the strip)')
+  assert.equal(disclose7b.props['aria-expanded'], true, 'the open pill\'s disclosure says so')
+  assert.ok(!('tabIndex' in disclose7b.props), 'no tabIndex ceremony — native focusability, no ARIA cosplay')
   // F8: open pill must NOT concatenate box-shadow into border (invalid decl →
   // browser drops the WHOLE border). border is a plain stroke; ring rides boxShadow.
   const openEl = mod.Pill({ run: heldP, sid: 'S1', open: true, onToggle: () => {} })

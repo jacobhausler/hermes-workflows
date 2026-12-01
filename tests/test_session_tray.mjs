@@ -76,7 +76,7 @@ const load = async (file, subst) => {
   return import(pathToFileURL(modPath).href)
 }
 const mod = await load(join(here, '..', 'desktop', 'plugin.js'), 'plugin-under-test.mjs')
-const mirror = await load(join(here, '..', 'desktop', 'src', 'components', 'runtray.mjs'), 'mirror-under-test.mjs')
+const mirror = await load(join(here, '..', 'desktop', 'plugin.js'), 'plugin-under-test-2.mjs')
 
 // -- helpers (test_run_tray idiom) -------------------------------------------------
 const mk = (id, status, sid, extra = {}) => ({
@@ -211,16 +211,17 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
   assert.ok(txt.includes('→ c'), 'thick row shows the CURRENT running node id')
   assert.ok(txt.includes('Ship the cut'), 'held row shows the gate-question snippet')
   assert.ok(/\d+m( \d+s)?/.test(txt), 'thick row shows elapsed time')
-  // Mini progress bar: a bar element whose width speaks the ratio, beside x/y.
+  // 2.1 (P13/D6): the invented 0% bar stub is replaced by the PROGRESS RING —
+  // stroke fill speaks the ratio ONLY when known, beside the exact x/y text.
   const byKey = key => findBy(open, n => n.key === key)
-  assert.equal(byKey('bar').length, 2, 'every thick row carries a mini progress bar (2 live rows)')
-  const widths = byKey('bar').map(n => String(n.props?.style?.width ?? ''))
-  assert.ok(widths.includes('40%') && widths.includes('33%'),
-    `bar widths speak the ratio (2/5 -> 40%, 1/3 -> 33%), got: ${JSON.stringify(widths)}`)
-  // The terminal run left the tray — no 'open ↗' row, no recap line.
+  const rings = findBy(open, n => n.type === 'svg')
+  assert.ok(rings.length >= 2, `every thick row carries a progress ring (2 live rows) — saw ${rings.length}`)
+  const arcs = findBy(open, n => n.type === 'circle' && String(n.props?.strokeDasharray || '').includes(' '))
+  assert.equal(arcs.length, 3, 'one measured arc per KNOWN ratio — the visible clean row counts too (d1: 3/3)')
+  // The clean run stays counted: ≤6 clean rows render directly (N05 bucket).
   assert.ok(!txt.includes('last run done'), 'NO 60 s recap window on the tray')
   const doneRows = findBy(open, n => n.key === 'rr-d1')
-  assert.equal(doneRows.length, 0, 'terminal runs leave the expanded tray (running-only accumulator)')
+  assert.equal(doneRows.length, 1, '2.1 (N05): clean work within the fold limit renders — never silently gone')
   // Click 2: the row click opens the EXISTING shared MiniGraph for THAT run —
   // the runQuery key equals the clicked id (stub records it).
   const rowClick = keyed(open, 'rr-b1')[0]
@@ -251,7 +252,9 @@ assert.equal(typeof flipChevron, 'function', 'flipChevron is the pure chevron tr
     assert.equal(ga.length, 2, 'exactly ONE GateActions per held run (2 held runs -> 2 release surfaces, no dupes)')
     const rail = findBy(tree, n => typeof n.type === 'function' && n.type.name === 'PillRail')
     assert.equal(rail.length, 1, 'the pill rail stays mounted, untouched, beside the tray')
-    assert.equal(rail[0].props.suppressGates, true, 'the rail never re-adds a second gate release surface')
+    // 2.1 (D3): the suppressGates PLUMBING is deleted — the pill simply owns
+    // no release surface anymore; one GateActions per held run, on the tray.
+    assert.ok(!('suppressGates' in rail[0].props), 'the second-surface suppressor is deleted, not left inert')
     assert.equal(findBy(tree, n => typeof n.type === 'function' && n.type.name === 'DirectiveCard').length, 0,
       'SessionStrip renders no DirectiveCard (the in-transcript card stays transcript-side, untouched)')
     assert.match(src, /TRANSCRIPT_DIRECTIVE_AREA/, 'DirectiveCard registration untouched (transcript directives area)')
@@ -286,8 +289,10 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   // plugin.js may NEVER import the mirror (test_11_ui_imports freezes its
   // imports at the three SDK sources): assert the freeze from here too.
   assert.doesNotMatch(src, /import\s[^\n]*runtray/, 'plugin.js never imports runtray.mjs')
-  for (const name of ['trayScoping', 'trayModel', 'trayLiveModel', 'trayRunningLabel',
-    'trayAggregateLabel', 'trayRecap', 'ackFinished', 'toggleTray', 'flipChevron',
+  for (const name of ['trayScoping', 'trayRunModel', 'trayLiveModel', 'trayRunningLabel',
+    // 2.1 (D22): the doc mirror is gone; its laws live as plugin exports —
+    // the retired aggregate/recap/ack names stay dead (test_run_tray pins).
+    'trayOrder', 'trayCleanFoldModel', 'collectionModel', 'toggleTray', 'flipChevron',
     'RunTrayRow', 'RunTrayRunRow', 'RunTray']) {
     assert.equal(typeof mirror[name], 'function', `mirror exports ${name} as a real body (never a throwing shell)`)
   }
@@ -361,13 +366,17 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
   ]) {
     globalThis.__stubOverrides = overrides
     const tree = SessionStrip()
-    assert.equal(railOf(tree).props.suppressGates, false, `${label}: rail keeps its gate controls`)
-    assert.equal(gaOf(tree), 1, `${label}: exactly one inline release action for the held run`)
+    // 2.1 (D3/P08): the rail carries NO release surface at all — the
+    // suppressor prop is dead plumbing; gate release lives on the expanded
+    // tray row and on the record page's gate card.
+    assert.ok(!('suppressGates' in railOf(tree).props), `${label}: no suppressor prop — nothing to suppress`)
+    assert.equal(gaOf(tree), 0, `${label}: the collapsed strip shows no inline release (it is not a second surface)`)
   }
   globalThis.__stubOverrides = new Map([[mod.$trayGate, true], [mod.$trayOpen, { expanded: true, openRun: null }]])
   const exp = SessionStrip()
-  assert.equal(railOf(exp).props.suppressGates, true, 'gate on + expanded: tray owns the release, rail suppresses')
-  assert.equal(gaOf(exp), 1, 'gate on + expanded: still exactly one release action (no duplicate)')
+  // 2.1 (D3): expanded — the tray row IS the release; the rail never had one.
+  assert.ok(!('suppressGates' in railOf(exp).props), 'gate on + expanded: no suppressor prop exists')
+  assert.equal(gaOf(exp), 1, 'gate on + expanded: exactly one release action (the held tray row, no duplicate)')
   globalThis.__stubOverrides = null
 }
 

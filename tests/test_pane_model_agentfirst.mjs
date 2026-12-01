@@ -50,7 +50,7 @@ writeFileSync(modPath, src
   .replaceAll("'react'", JSON.stringify(pathToFileURL(reactPath).href))
   .replaceAll("'react/jsx-runtime'", JSON.stringify(pathToFileURL(jsxPath).href)))
 const mod = await import(pathToFileURL(modPath).href)
-const { paneModel, originLabel } = mod
+const { fleetModel, originLabel } = mod
 
 const run = (id, status, updated, owner = null, extra = {}) =>
   ({ id, status, updated, owner, name: id, ...extra })
@@ -66,9 +66,14 @@ assert.equal(originLabel({ platform: 'discord' }, null), 'discord',
   'platform run')
 assert.equal(originLabel(null, null), 'unknown', 'absent owner is never fabricated')
 
-// paneModel: RUNNING first regardless of owner; everyone else by updated desc.
-const now = Date.now()
-const iso = min => new Date(now - min * 60000).toISOString()
+// 2.1 (D21, FLEET consolidation): the pane is a fleet landing — pills
+// All/Held/Interrupted/Running/Finished correspond 1:1 to identically named
+// sections; All is their union. Held work leads as its own section; The Rest
+// is DEAD as a category (no queue framing was ever its point — attention
+// ordering is by section, then last action within it).
+// (the file's own run() helper above builds the same rows)
+const _now = Date.now()
+const iso = min => new Date(_now - min * 60000).toISOString()
 const rows = [
   run('old-done', 'done', iso(5), { session_id: 's1' }),
   run('slow-run', 'running', iso(50), { session_id: 's2' }),
@@ -77,24 +82,26 @@ const rows = [
   run('husk', 'pending', iso(3), { session_id: 's1' }),
   run('dead', 'failed', iso(10), { session_id: 's4' })
 ]
-const m = paneModel(rows, { 's1': 'beta-bot', 's3': 'alpha-bot' })
-assert.deepEqual(m.running.map(r => r.id), ['fast-run', 'slow-run'], 'running on top, newest action first')
-assert.deepEqual(m.rest.map(r => r.id), ['held-gate', 'old-done', 'dead'],
-  'The Rest descend by last action — held/done/failed interleaved by updated, no queue framing')
-assert.deepEqual(Object.fromEntries([...m.running, ...m.rest].map(r => [r.id, r.origin])),
+const m = fleetModel(rows, { 's1': 'beta-bot', 's3': 'alpha-bot' })
+assert.deepEqual(m.running.map(r => r.id), ['fast-run', 'slow-run'], 'running section, newest action first')
+assert.deepEqual(m.held.map(r => r.id), ['held-gate'], 'held is a first-class section (the pills name it)')
+assert.deepEqual(m.interrupted.map(r => r.id), ['dead'],
+  'Interrupted owns failed work (and budget/stale/partial/cancelled), each row keeping its exact status')
+assert.deepEqual(m.finished.map(r => r.id), ['old-done'], 'Finished labels ONLY the clean group')
+assert.deepEqual(Object.fromEntries([...m.running, ...m.held, ...m.interrupted, ...m.finished].map(r => [r.id, r.origin])),
   { 'fast-run': 'alpha-bot', 'slow-run': 's2', 'held-gate': 'beta-bot', 'old-done': 'beta-bot', 'dead': 's4' },
   'every row carries its resolved-or-fallback origin')
-assert.equal(m.running.find(r => r.id === 'husk'), undefined, 'never-started husks stay unrendered')
-assert.equal(m.rest.find(r => r.id === 'husk'), undefined, 'husks are absent from The Rest too')
+for (const bucket of [m.running, m.held, m.interrupted, m.finished])
+  assert.equal(bucket.find(r => r.id === 'husk'), undefined, 'never-started husks stay unrendered in EVERY section')
 
 // Absent profiles map entirely: every row falls back honestly, nothing thrown.
-const bare = paneModel(rows, null)
+const bare = fleetModel(rows, null)
 assert.equal(bare.running.length, 2)
 assert.equal(bare.running[0].origin, 's3', 'unknown profile -> raw session id')
-assert.equal(bare.rest.find(r => r.id === 'held-gate').origin, 's1',
+assert.equal(bare.held.find(r => r.id === 'held-gate').origin, 's1',
   'unresolved sessions fall back to the raw id, never a guess')
 
 // Empty input is not a crash and not a lie.
-const none = paneModel([], {})
-assert.deepEqual([none.running.length, none.rest.length], [0, 0])
+const none = fleetModel([], {})
+assert.deepEqual([none.held.length, none.interrupted.length, none.running.length, none.finished.length], [0, 0, 0, 0])
 console.log('pane model pins: OK')

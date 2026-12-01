@@ -66,7 +66,10 @@ const load = async (file, subst) => {
   return import(pathToFileURL(modPath).href)
 }
 const mod = await load(join(here, '..', 'desktop', 'plugin.js'), 'plugin-under-test.mjs')
-const mirror = await load(join(here, '..', 'desktop', 'src', 'components', 'runtray.mjs'), 'mirror-under-test.mjs')
+// 2.1 (D22): the doc-only mirror file is DELETED — the comparator laws it
+// documented are the plugin's OWN exports now, so mirror == mod (one source,
+// no second file to drift).
+const mirror = mod
 
 // -- helpers (test_run_tray idiom) ---------------------------------------------------
 const mk = (id, status, extra = {}) => ({
@@ -307,7 +310,9 @@ for (const [raw, word] of chipRows) {
   assert.deepEqual(chipOf(tree), [word], `raw status '${raw}' renders the '${word}' chip (no folding of words)`)
 }
 assert.deepEqual(chipOf(mirror.RunTrayRunRow({ run: { id: 'c-none', owner: { session_id: 'S1' } } })),
-  ['unknown'], 'absent status reads the ratified unknown sentinel, never a fabricated word')
+  // 2.1: the absent-status word is the shared view model's em-dash law
+  // ('—', never a fabricated word); 'unknown' belongs to the tab bodies.
+  ['—'], 'absent status reads the em-dash sentinel of the public-label law, never a fabricated word')
 const mCan = trayCleanFoldModel([mk('cX', 'cancelled'), ...Array.from({ length: 7 }, (_, i) => mk(`g${i}`, 'done'))])
 assert.deepEqual(mCan.live.map(r => r.id), ['cX'], 'cancelled stays a LIVE row — never folded into finished')
 assert.equal(mCan.fold.count, 7, 'a cancelled row is never counted clean-finished')
