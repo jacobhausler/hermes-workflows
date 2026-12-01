@@ -1,6 +1,57 @@
 # Changelog
 
-## Unreleased
+## 2.1.1 — 2026-12-01
+
+- est-yq2xq frozen-route funnel strip REMOVED (est-2fdpl): the spawn funnel no longer drops or
+  rewrites anything — authored `-m`/`--provider` pairs ride the child argv (flag transit). The
+  other once-frozen flags (`--max-turns`, `--reasoning`) are author metadata the door validates;
+  the runner enforces caps with its own wall/cap law and never builds those pairs (SLIM-30 WP-10).
+  The strip existed only because the gateway refused creation
+  overrides on the `--continue <skey> --create-if-missing` shape; core now freezes the launch policy
+  at `session.create`, so a same-route resume accepts the flags and a changed-route resume dies the
+  typed `resume_policy` class. The #483 spawn-time door (`route_inexpressible`) is RETAINED and now
+  judges the true final argv: a pin with no `-p` profile face and no carried `-m`/`--provider` pair
+  still refuses before the child starts. Dead with it: `dispatch.warn kind=frozen_route_strip`,
+  the `frozen_strip` status/read-model key, the run_explain stripped clause, and the
+  `WF_OMIT_POLICY_FLAGS`/marker prose. Pins are plain everywhere: profiles or creation flags, never
+  a silent rewrite of what the author asked the child to ride.
+
+- The W0 admission door (est-ilnvx): spawn create-rate admission beside the seat pool. One append-only ledger `<seats>/door.jsonl` (age/count/size caps, rename-only trim, fail-open on every failure), one PURE EWMA + storm-window estimator in the shared read model, ONE gate point before Popen: `red` parks the spawn wall-clamped (`door.park` event) and refuses typed `door_wait` if the convoy storm has not cleared, `amber` pauses once 15 s and spawns anyway, `green`/`unknown` pass blind. The runner_watchdog tick consumes the same signal and defers every revival while red (`watchdog.respawn_deferred`) — the structural fix for the synchronized-respawn class. `status` with `seats:true` answers "is the door open?" with `door:{signal, ewma_per_min, convoy_recent, ledger_path}`; the escape hatch `WORKFLOW_DOOR=off` is exact fail-open. The seat pool bounds concurrency; the door bounds create rate — tonight's convoy deaths (2026-11-30, ~300 at <=40/48 live seats) happened INSIDE the seat limits, so neither substitutes for the other.
+
+- docs(readme): front page rewritten in plain language for the 2.0 line — the
+  intro, capability table and tool-action table now state each feature without
+  estate vocabulary, and the deep rules link to `references/` instead of
+  paraphrasing inline. The version badge and the git-install fallback pin move to
+  v2.0.2 (the release cut re-pinned plugin.yaml/SKILL/grammar/CODE_VERSION but
+  missed the README, leaving a stale stamp on the front door), and the fan-out
+  row now states the shipped zero-loss majority default rather than the pre-flip
+  straggler-cancel law.
+
+- refactor: dead-parameter harvest across the door, runner, and read model (W1.02).
+  Sixteen function signatures lost never-read parameters, proven by an AST never-loaded
+  sweep plus a repo-wide caller sweep: `model_preflight.tiers`,
+  `_gw_restart_window_match.r`, `_wait_foreign.r`, `_respawn_effects_preamble.{run,byid}`,
+  `_notice_failed_ancestors.run`, `_cascade_drain.force`, `_bead_close_gate.run`,
+  `_retry_window_key.ev`, `_window_spent_record.{meta,node_id,index}`,
+  `_tool_progress.out`, `_adopt_child.byid`, `_route_hold.meta`, `park_gate.run_id`,
+  `arm_tick.async_boot`, `_verify_spawn_rec.r`, `heartbeat.now`. Call sites (production
+  and tests) were re-pinned in the same commit; no assertion weakened; no behaviour, no
+  tool-schema key, and no wire format moved.
+
+- Consolidate duplicate workflow invariants around runner admission, watchdog lifecycle, wakes, and shared resolution helpers. No runtime behavior changes.
+
+- W3 closed-set flip: the `toolsets` and `run_budget` agent keys are retired — the door now refuses them as unknown node keys instead of accepting values no engine could honor. Both lost their argv face at the #709 frozen-route strip (`-t`, `--run-budget` are stripped from every child launch), so a node carrying them already ran seat-default: the `toolsets` shape/empty validator arm (33 lines) drew a distinction with no observable side, and a per-node `run_budget` number was rendered as a cap chip on the desktop node panel while the runner never read it — worse than refusing it (a cap the author believes is on). The honored knobs are unchanged: `timeout` is the wall, `budget:{"tokens": N}` the cap. Historical ledgers keep the retired keys as opaque strings (receipt-reading contract); the estate shelf row carrying them (design-contest.json, 10 nodes) is migrated in the same wave, before any relaunch. Companion witnesses deleted: `tests/test_plugin_asks_toolsets_d.py`, `tests/test_toolsets_empty_427.py`; `test_validator_caps` re-pinned to pin the refusal, `test_run_budget_3acn` re-pinned to pin the hash consequence (a retired key JOINS the node fingerprint).
+
+- refactor(w401): one events.jsonl writer (wfcommon.append_event / append_event_lines /
+  now_iso); all seven ad-hoc emitters (door steer/amend/redrive/reaper, runner log,
+  watchdog _append_event, wfcommon lock-heal) migrate to it. Event names and payload
+  fields unchanged; line shape byte-compatible (json.dumps defaults, ensure_ascii=False
+  now applies to the two sites that previously escaped, values round-trip identical).
+
+- fix(desktop): the census page-cap clip is disclosed and a positive-counted, zero-loaded census wears an honest PENDING state — ASTRA REVIEW-2 F1/F4 on the merged full-census fetch (#717, 909ec7a), closing bd_2026-11-13-yjp. The fetcher records `truncated: true` when the hard page cap clips a not-yet-covered walk — a measured fact independent of any total, never fabricated on a natural short/empty-page stop. The pane census line renders the clip exactly when no `loaded N of M` shortfall already says it, with the landed wording `first N loaded — more unknown (page cap)`: the cap proves the scan STOPPED, not that an unread row EXISTS, so only a CONFIRMED total carries a shortfall claim (the two-worlds pin in `tests/test_census_full_fetch_yjp.mjs` mounts an exactly-3000 and a 3001-row unknown-total census and refuses any `more exist` claim). The empty costume shrinks to its honest owners: a census that measured zero (numeric total 0, or a legacy payload whose first page itself answered empty) says `No runs`; a positive counted census with zero loaded rows (`{runs: [], total: 237, loaded: 0}`) renders `Runs pending…` with counted-vs-loaded facts and a working re-walk button (invalidates `['hermes-workflows','runs']`), never the empty costume. Provenance: the behavior landed on this line through the ship20 carrier (b74c331c, wording refined from the PR's `more exist` after review) and the proof frames 09 cap-truncation / 10 pending / 11 pending-recovery were carried onto the fork/marker transport edge at 4ea3d187; this fragment is the changelog record the v2.0.2 fold never carried. Pinned by `tests/test_census_full_fetch_yjp.mjs` (fetcher + mounted pane, cap, lying-total, legacy-empty, two-worlds and pending-recovery arms).
+
+
+## 2.0.2 — 2026-12-01
 
 - fix(pack): `pack.py` refuses dirty-tree builds and verifies shipped bytes against the stamped rev.
   `collect_sources()` ships working-tree bytes while `install.json` stamped

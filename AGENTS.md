@@ -23,9 +23,14 @@ background process owned by the calling session, plus a desktop DAG view.
   copies it for you; otherwise you copy it by hand.
 
 Children are spawned as `hermes chat --query-file … --oneshot -Q --source workflow` —
-the stock quiet one-shot CLI contract. Creation-override pairs never ride the
-launch argv (unconditionally stripped, #709): a pinned route reaches the child
-through `-p` alone. **No patched Hermes is required.** See
+the stock quiet one-shot CLI contract. An authored `-m`/`--provider` pin RIDES the
+launch argv (est-2fdpl flag transit; the #483 door refuses typed, before the child
+starts, any pin the builder could not express): a pinned route reaches the child
+through the creation pair or the `-p` profile face. Pin truth on a resumed session
+rides the paired hermes-agent core (workflow-create-policy: creation overrides
+freeze at `session.create`); on an older core a pinned child serves the seat route
+and the route-hold gate says so typed — never a silent lie. **No patched Hermes is
+required, and the plugin never patches your core.** See
 [docs/patched-core.md](docs/patched-core.md) for the one optional field.
 
 ---
@@ -442,7 +447,9 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 # never re-issue/force-move a published identity. Bump plugin.yaml /
 # SKILL.md / references/grammar.md; re-pin CODE_VERSION in the SAME commit
 # (#509; tests refuse drift); new graph keys: GRAPH_KEY_MIN_VERSION row +
-# bump: minor fragment; re-pin docs/catalog/disclosure-check.md cites.
+# bump: minor fragment; re-pin README.md badge + install fallback ref (the v2.0.2
+# cut shipped the front-door badge at 2.0.1 — L-1 names the re-pin row); re-pin
+# docs/catalog/disclosure-check.md cites.
 python3 scripts/changelog_assemble.py fold
 python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py /tmp/pub
 python3 scripts/pack.py                            # artifacts/hermes-workflows-<v>.zip + .sha256

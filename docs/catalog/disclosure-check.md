@@ -52,9 +52,13 @@ No other clause needed correction.
 > the runner environment plus workflow IPC variables."
 
 - Verified: base argv `[…, "chat", "--query-file", <prompt>, "--oneshot",
-  "-Q", "--source", "workflow"]` at `wf.py:851`; conditional
-  `--continue/--create-if-missing`, `-m`, `--provider`, `--reasoning`, `-t`,
-  `--max-turns`, `--run-budget` at `wf.py:855-865`.
+  "-Q", "--source", "workflow"]` at `wf.py:8633` (with a leading `-p <profile>`
+  when the node names a teammate); conditional
+  `--continue/--create-if-missing` at `wf.py:8639`, `--display-title` at
+  `wf.py:8663`, `-m`/`--provider` at `wf.py:8669-8670`. Since the est-2fdpl
+  port (v2.1.1) the creation pairs are NEVER stripped on the resume shape;
+  `--max-turns`/`--reasoning` are never built (runner-side caps, SLIM-30 WP-10);
+  the retired `run_budget`/`toolsets` keys have no argv face at all.
 - Environment: `dict(os.environ, HERMES_HOME=…, HERMES_QUIET_TURN_REPORT_FILE=…,
   HERMES_WF_STEER_* IPC, HERMES_WF_RUN_ID)` at `wf.py:875-882`; optional
   `HERMES_WRITE_SAFE_ROOT` extension at `wf.py:886-889`; spawn with
