@@ -55,9 +55,16 @@ def mk(run_id):
     # quorum. Base code checks neither fo_cancel inside the acquire loop nor
     # at the pre-Popen guard -> the parked item takes the freed ticket and
     # spawns; that is the violation, whichever item parked.
+    # bd_2026-11-13-oaro re-pin: the straggler sleeps are STAGGERED (3/6/9/12)
+    # so every in-flight straggler is provably ALIVE for >= 3 s after ANY legal
+    # winner settles. Four same-instant QSLEEP 3 lanes let a straggler's own
+    # reap race the quorum kill once the scheduler pump shifted worker start
+    # order (born red ~2/3 at head, 3/3 green at base); the law this test pins
+    # is unchanged — a parked straggler never late-spawns, and in-flight
+    # stragglers settle cancelled, not done.
     node = {"id": "w", "type": "agent",
             "fanout": {"goal": "{item.goal}", "quorum": 1,
-                       "items": [{"goal": "QSLEEP 3 slow lane %d" % i} for i in range(4)]
+                       "items": [{"goal": "QSLEEP %d slow lane %d" % (3 * (i + 1), i)} for i in range(4)]
                                  + [{"goal": "PLAIN quick lane"}]}}
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": [node]}))
     (r / "run.json").write_text(json.dumps(

@@ -146,7 +146,7 @@ if rid:
 
 # #580 B1 (launch-frozen law — grammar.md line 7's promise made code): an amend
 # NEVER re-bakes the knob family. The runner's hot-reload seam re-reads only
-# graph.json at the wave boundary, so a re-baked run.json would disagree with
+# graph.json at every pass head, so a re-baked run.json would disagree with
 # the live scheduler until respawn; the launch-time bake STANDS, and the amend
 # response names the frozen values (knobs_frozen).
 nodes_v1 = NARROW["nodes"]

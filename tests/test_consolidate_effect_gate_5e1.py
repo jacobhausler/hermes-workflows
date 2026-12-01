@@ -4,7 +4,7 @@
 The incident class (ledger audits): a run's terminal WORKFLOW_DONE fired over a
 write-gated lane that wrote nothing — the lane declared `effects` postconditions
 and the record carried no proof. The commit-edge gate (#56) covers the agent
-solo, fan-out aggregate and echo paths; the consolidate partner's wave-boundary
+solo, fan-out aggregate and echo paths; the consolidate partner's pass-head
 tally commit was the fourth done path and it bypassed the gate: a partner
 declaring `effects` committed done with zero measured rows, and the run closed
 run.done over the empty lane.

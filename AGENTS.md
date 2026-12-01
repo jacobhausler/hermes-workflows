@@ -220,8 +220,9 @@ publication guards, and crash recovery.
   the Popen instant AFTER an amend moved its effective fingerprint is refused typed —
   the queued definition never launches. The comparison is the replay-skip efp law
   itself (budgets are not work: a timeout/max_turns-only amend never refuses), so a
-  reload would re-drive exactly the nodes the guard refuses. The wave boundary then
-  consumes `restart.request`, reloads, and re-drives the node under the CURRENT
+  reload would re-drive exactly the nodes the guard refuses. The scheduler then
+  consumes `restart.request` within one tick (bd_2026-11-13-oaro: the wave is
+  deleted), reloads, and re-drives the node under the CURRENT
   definition; the refusal releases its seat ticket and is outside both retry ladders.
   An unreadable `graph.json` at the check fails OPEN (the guard catches detected
   staleness, never invents a death).
@@ -330,7 +331,7 @@ publication guards, and crash recovery.
   [references/example-tour.md](references/example-tour.md) §Lane hygiene.
 - Steering: `steer` queues text; a running child pulls it via `inbox` at its next
   seam. It does not interrupt a child mid-turn.
-- Unhandled node failures wake before sibling drain. Live-wave steer and amend timing: [operations](references/operations.md).
+- Unhandled node failures wake before sibling drain. Live-run steer and amend timing (continuous scheduler, bd_2026-11-13-oaro): [operations](references/operations.md).
 
 ### 3e. Reporting a finished run
 
