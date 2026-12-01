@@ -3,10 +3,12 @@
 
 Data shapes: the est-yq2xq flag-strip SWITCH — `WF_OMIT_POLICY_FLAGS` env + the
 `<hermes_home>/workflows/omit-policy-flags.on` marker — was retired: the spawn
-funnel's creation-override drop is UNCONDITIONAL since #709 and the marker is
-dead (owner order 2026-11-22; the wf.py block comment states "the marker is
-dead"). Three references/ sites still taught the switch as live, so the doc's
-remedy greps true for a mechanism with no code behind it.
+funnel's creation-override drop was UNCONDITIONAL since #709, and est-2fdpl
+deleted the whole drop with the gateway's session.create flag-freeze. Two eras
+of doc lies: three references/ sites taught the switch as live after it died,
+then the drop itself stayed taught after IT died. C3 tracks the current era:
+operations.md must teach the argv face truthfully — authored pairs ride, the
+drop is history, and no switch promise survives.
 
 Contracts:
   C1 no shipped doc (top-level *.md except CHANGELOG.md, docs/, examples/,
@@ -15,8 +17,9 @@ Contracts:
      both channels are out of the teaching surface the ban guards.
   C2 the shipped code names the dead env token nowhere (no reader, no live
      teaching): root modules + dashboard/.
-  C3 references/operations.md states the drop as unconditional AND names the
-     former arms dead/inert — the positive form of the migrated sentence.
+  C3 (est-2fdpl era) references/operations.md teaches the SPAWN ARGV FACE:
+     authored -m/--provider ride, the est-yq2xq drop is named DELETED, and
+     the section carries no live-switch promise (no token, no marker path).
 """
 import sys
 from pathlib import Path
@@ -56,16 +59,17 @@ check("C2 shipped code names the dead env nowhere (zero readers)",
       not code_hits, ", ".join(code_hits))
 
 ops = (ROOT / "references" / "operations.md").read_text(encoding="utf-8")
-anchor = ops.find("Frozen-route flag strip")
+anchor = ops.find("Spawn argv face")
 seg = ops[anchor:] if anchor != -1 else ""
 cut = seg.find("\n## ")
 if cut != -1:
     seg = seg[:cut]
 low = seg.lower()
-check("C3 operations.md teaches the drop as unconditional",
-      "unconditional" in low and anchor != -1, seg[:120])
-check("C3 the former arms are stated dead and inert in the same section",
-      "dead" in low and "inert" in low, seg[:200])
+check("C3 (est-2fdpl era) operations.md teaches the argv face as the law",
+      anchor != -1 and "ride" in low and "route_inexpressible" in low, seg[:120])
+check("C3 the drop is named deleted history, not a live mechanism",
+      "deleted" in low and "history" in low and not any(t in seg for t in TOKENS),
+      seg[:200])
 
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)

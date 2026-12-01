@@ -55,7 +55,7 @@ STUB.write_text(
     "m = a[a.index('-m') + 1] if '-m' in a else 'seat-default'\n"
     "p = a[a.index('--provider') + 1] if '--provider' in a else ''\n"
     "prof = a[a.index('-p') + 1] if '-p' in a else ''\n"
-    "# #709: -m/--provider strip at the funnel; a profile-routed child bills @<profile>\n"
+    "# est-2fdpl: authored pairs ride the funnel; a profile-routed child also bills @<profile>\n"
     "with open(os.environ['WF641_LEDGER'], 'a') as f:\n"
     "    f.write(p + '/' + m + ('@' + prof if prof else '') + '\\n')\n"
     "print('```json\\n{\"result\": \"ok\"}\\n```')\n"
@@ -67,7 +67,7 @@ PIN_P, PIN_M, SUB_P, SUB_M = "openai", "m-pinned", "other-seat", "claude-opus"
 
 node = {"id": "work", "type": "agent", "goal": "do the work",
         "provider": PIN_P, "model": PIN_M,
-        "require_route": False,                   # #709: creation overrides strip at the funnel;
+        "require_route": False,                   # opt-out governs the admission ping;
                                                   # the receipt guard polices the DEF, not argv
         "route_verified": f"{PIN_P}/{PIN_M}"}     # the door's proved-alive bake
 (RUN / "graph.json").write_text(json.dumps({"name": "r641", "nodes": [node]}))
@@ -90,12 +90,11 @@ r1 = wf.run_child(meta, node, {"work": node}, "do the work", "", None,
                   skey="wf:r641:work")
 check("B1 pinned spawn under the receipt: runs normally",
       r1.get("status") == "done", r1)
-# #709: on a strip host the pin never rides the child argv — the stub bills the
-# seat default; the PIN rides no argv at all (#709, silent since SLIM-30 WP-13)
-# and is policed by the receipt guard on the DEF (B2/B3/B6 below). Exactly one
-# spawn happened.
-check("B1 the seat stub billed exactly one spawn (pin stripped, journaled — #709)",
-      attempts_for("/seat-default") == 1 and attempts_for(f"{SUB_P}/{SUB_M}") == 0,
+# est-2fdpl: the authored pair RIDES the child argv — the stub bills the PIN
+# (the strip-era ledger truth inverted); exactly one spawn happened and the
+# receipt guard still polices the DEF (B2/B3/B6 below).
+check("B1 the seat stub billed exactly one spawn (authored pin rides argv — est-2fdpl)",
+      attempts_for(f"{PIN_P}/{PIN_M}") == 1 and attempts_for(f"{SUB_P}/{SUB_M}") == 0,
       LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
 check("B1 the proved-alive receipt is durable in the run dir (route_receipts.json)",
       (RUN / "route_receipts.json").is_file()
@@ -124,7 +123,7 @@ check("B2 the refusal is loud in events.jsonl",
 r3 = wf.run_child(meta, node, {"work": node}, "do the work", "", None,
                   skey="wf:r641:work#2")
 check("B3 same-route respawn is NOT denied (receipt != spawn lock)",
-      r3.get("status") == "done" and attempts_for("/seat-default") == 2,
+      r3.get("status") == "done" and attempts_for(f"{PIN_P}/{PIN_M}") == 2,
       r3)
 
 # ---- B4: no receipt, no new gate (byte-identical legacy behavior) ------------
@@ -138,7 +137,7 @@ meta2 = dict(meta, _run=RUN2, _spawn_n={}, _procs={}, _procs_lock=threading.Lock
 LEDGER.write_text("")                      # fresh ledger: this run bills in isolation
 r4 = wf.run_child(meta2, free_node, {"work": free_node}, "do the work", "", None)
 check("B4 lane with no proved-alive receipt: first spawn is never held (fail-open on absence)",
-      r4.get("status") == "done" and attempts_for("/seat-default") == 1,
+      r4.get("status") == "done" and attempts_for(f"{SUB_P}/{SUB_M}") == 1,
       r4)
 
 # ---- B5: typed class in the closed set ---------------------------------------
@@ -152,7 +151,7 @@ r5 = wf.run_child(meta, rc_node, {"work": rc_node}, "do the work", "", None,
 check("B6 require_route:false + substitution under a live receipt: still DENIED",
       r5.get("status") == "failed"
       and r5.get("error_class") == "route_substitution_denied"
-      and attempts_for("/seat-default") == 1,   # still only B4's, never this one
+      and attempts_for(f"{SUB_P}/{SUB_M}") == 1,   # still only B4's, never this one
       r5)
 
 shutil.rmtree(HOME, ignore_errors=True)

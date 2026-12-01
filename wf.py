@@ -357,8 +357,8 @@ def _route_substitution_refusal(meta, node, spawn_no):
                      f"{node['id']!r} in {rpath}, file armed at {rmt}); this spawn "
                      f"would bill {ask!r}. A post-admission route substitution is refused "
                      f"BEFORE submit — never a silent re-billing of another model. "
-                     f"Escape, in order of preference: relaunch the run from a strip-free "
-                     f"launcher (the receipt is the old lane's, not the graph's); or "
+                     f"Escape, in order of preference: relaunch the run with the "
+                     f"new pin (the receipt is the old lane's, not the graph's); or "
                      f"discard this lane's proof: rm {rpath} and the next spawn "
                      f"re-admits through the door's ping; or amend the node TO the "
                      f"receipted route {verified!r} — amending to any other pin "
@@ -367,28 +367,56 @@ def _route_substitution_refusal(meta, node, spawn_no):
             "attempts": 1, "spawn": spawn_no}
 
 def _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=None):
-    """#483: BEFORE submit — the spawn-time expression gate for a pinned seat,
-    judged on the FINAL argv: the call site has already run the #709 unconditional
-    funnel strip, which kills every creation override, so the profile face is the
-    ONLY expressible route (the builder rides `-p` whenever the node declares one;
-    the served-route truth stays policed downstream by _profile_evidence and the
-    route billing hold). A pin that does not ride `-p` would bill the seat default
-    while the door believes the pin — refuse typed, zero attempts, dispatch.refused
-    beside the budget gate. The author who accepted fallback (require_route: false;
-    wfcommon.require_route_effective verbatim: node key > graph `defaults` > True
-    only on an authored model pin) rides the seat default UNREFUSED."""
+    """#483: BEFORE submit — the spawn-time expression gate for a pinned seat.
+    The door's liveness ping probes RAW credentials; the child routes through
+    the spawn argv. When neither argv face can carry the node's pin — no
+    profile evidence (no `-p`), and the creation overrides `-m`/`--provider`
+    are absent from the launch argv — the legacy path spawned BARE, silently
+    served the seat default, and died post-work at the `_route_hold` billing
+    gate after 10-25 tool calls on the wrong model. Refuse typed here instead:
+    same posture as that hold, moved to before the child starts. Effective
+    require_route follows the #25 precedence verbatim (node key > graph
+    `defaults` > True only on an authored model pin) — an author who accepted
+    fallback (require_route: false) rides the seat default UNREFUSED; a node
+    that pins nothing is auto-route by contract. The truth is read off the
+    FINAL argv as built, so every
+    expressible pin — profile-carried or override-surfacing — is behavior-
+    preserved byte-identically. The refusal never touches the seat (zero
+    attempts) and logs dispatch.refused like the budget gate beside it."""
+    # The truth is the FINAL argv: an author-declared flag the builder did not
+    # carry onto the child argv is inexpressible, and nothing else removes it
+    # (the est-yq2xq funnel strip is deleted with the gateway's
+    # session.create flag-freeze, est-2fdpl).
     run = meta.get("_run")
     pin_p = str(node.get("provider") or "")
     pin_m = str(node.get("model") or "")
     if not (pin_p or pin_m):
         return None                             # nothing pinned: auto-route is the ask
-    if not wfcommon.require_route_effective(node) or (node.get("profile") and "-p" in cmd):
-        return None                             # fallback accepted, or the -p face carries it
+    if not wfcommon.require_route_effective(node):
+        return None                             # the author accepted fallback: legacy path
+    if node.get("profile") and "-p" in cmd:
+        # The profile face is a supported expressible route (the builder rides
+        # -p whenever the node declares one). A profile-carried pin is
+        # EXPRESSIBLE; the served-route truth stays policed downstream
+        # by _profile_evidence + the route billing hold, exactly as designed.
+        return None
+    def carried(flag, want):                    # does the LAUNCH argv actually bear the pin?
+        if flag not in cmd:
+            return False
+        k = cmd.index(flag)
+        return k + 1 < len(cmd) and str(cmd[k + 1]) == want
+    gaps = []
+    if pin_m and not carried("-m", pin_m):
+        gaps.append(f"model {pin_m!r} (-m)")
+    if pin_p and not carried("--provider", pin_p):
+        gaps.append(f"provider {pin_p!r} (--provider)")
+    if not gaps:
+        return None                             # expressible: launch byte-identical
     patch_snip = json.dumps({"patch": {"nodes": {node["id"]: {"require_route": False}}}})
-    gaps = " and ".join(t for t in (f"model {pin_m!r} (-m)" if pin_m else "", f"provider {pin_p!r} (--provider)" if pin_p else "") if t)
+    gaps_j = " and ".join(gaps)
     pin = f"{pin_p}/{pin_m}".strip("/")
     err = (f"route_inexpressible: node {node['id']!r} pins {pin!r} but this host's spawn "
-           f"argv CANNOT EXPRESS it: {gaps} — the node declares no profile (no -p route "
+           f"argv CANNOT EXPRESS it: {gaps_j} — the node declares no profile (no -p route "
            f"evidence) and the launch argv carries no creation override for the pin. The "
            f"child would serve the seat's default model while the door believes the pin. "
            f"Refused BEFORE the child started (zero attempts) — same posture as the route "
@@ -8365,38 +8393,6 @@ def _stale_spawn_refusal(run, node, byid):
             "ms": 0}
 
 
-# est-yq2xq, unconditional since #709: the gateway's frozen-route resume policy
-# (hermes_cli/gateway_chat.py::check_resume_policy) refuses creation overrides on
-# the --continue <skey> --create-if-missing shape, EVEN on brand-new skeys
-# (Oct 24 nightly forensics; repro exhibit hermes-agent#28). While the gateway
-# ships no session.create flag-freeze, the spawn CANNOT express these flags: the
-# builder drops each pair below. Profiles (-p) are not creation overrides and
-# survive — that is the supported route mechanism. A leftover
-# omit-policy-flags.on marker file is inert; the marker is dead (owner order
-# 2026-11-22).
-_FROZEN_ROUTE_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
-                       "-t", "-m", "--provider")
-
-
-def _strip_frozen_route_flags(cmd):
-    """Drop creation-override PAIRS from an agent-child argv (always on; see
-    the block comment). Each flag consumes exactly its own value token, which
-    is how the argv builder above materializes them. SLIM-30 WP-13 retires the
-    per-attempt journal (the dropped-pair collector + dispatch.warn
-    {kind: frozen_route_strip}): the funnel invariant is the strip itself, and
-    the strip can only fire if a future builder re-adds a frozen pair — the
-    launch-time door advisory is the author-facing channel for inexpressible
-    keys, not one event per spawn."""
-    out, i = [], 0
-    while i < len(cmd):
-        if cmd[i] in _FROZEN_ROUTE_FLAGS:
-            i += 2
-            continue
-        out.append(cmd[i])
-        i += 1
-    return out
-
-
 # ---- E24 (bd_2026-11-13-42t): wall truth -----------------------------------
 # NAMED DATA SHAPES:
 #   wall_account = {"declared_s": author's node timeout (or run default),
@@ -8593,15 +8589,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                            "omitted (argv identical to pre-label shape)")
     if node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
-    # est-yq2xq: on seats whose gateway freezes the route at session create, the
-    # creation-override pairs above make every child die rc=2. #709: the strip
-    # below is unconditional, so the launch argv can only carry a node's pinned
-    # route on the profile face (-p, the supported mechanism); a pin that does
-    # not ride -p would silently serve the seat default and die post-work at the
-    # _route_hold billing gate. #483: the guard after the strip refuses typed
-    # BEFORE the child starts; every expressible pin returns None and spawns
-    # byte-identical.
-    cmd = _strip_frozen_route_flags(cmd)   # #709: the funnel truth, pre-door, pre-Popen
+    # est-3acn #483 (the est-yq2xq funnel strip is DELETED — the gateway ships
+    # the session.create flag-freeze, est-2fdpl): can the launch argv carry this
+    # node's pinned route at all? If neither face can (no profile evidence AND
+    # the builder did not carry -m/--provider), the spawn would silently serve
+    # the seat default and die post-work at the _route_hold billing gate;
+    # refuse typed BEFORE the child starts instead. Every expressible pin
+    # returns None here and spawns byte-identical.
     _rx = _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=index)
     if _rx is not None:
         return _rx

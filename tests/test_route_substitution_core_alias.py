@@ -145,8 +145,8 @@ check("A2 core-direct-alias respawn runs to done, no typed denial",
 # #709: the alias never rides the child argv on a strip host — the stub bills
 # the seat default it served; the alias-resolution contract lives in the door's
 # guard (A1/D1/B/C/E judge the DEF, never argv).
-check("A2 the alias spawn billed again (seat-default served; door still resolves the DEF)",
-      attempts_for("/seat-default") == 1,
+check("A2 the alias spawn billed again (resolved pin served; the pair rides — est-2fdpl)",
+      attempts_for("example-provider/bigseat") == 1,
       LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
 
 # ---- D (RED on base): profile-routed node, alias lives in the PROFILE seat ---
@@ -161,9 +161,9 @@ r4 = wf.run_child(meta, d_node, {"workp": d_node}, "do the work", "", None,
 check("D2 profile-routed respawn runs to done — RED on base",
       r4.get("status") == "done" and r4.get("error_class") != "route_substitution_denied",
       r4)
-check("D2 the profile-routed spawn billed with the PROFILE riding argv "
-      "(the -p face is the expressible route under #709)",
-      attempts_for("/seat-default@alt") == 1,
+check("D2 the profile-routed spawn billed with BOTH faces riding argv "
+      "(-p and the creation pair coexist since est-2fdpl)",
+      attempts_for("/bigseat@alt") == 1,   # provider-less node: -m rides, -p rides, no p pair
       LEDGER.read_text() if LEDGER.exists() else "<no ledger>")
 
 # ---- B (green before AND after): a genuinely different model stays DENIED ---

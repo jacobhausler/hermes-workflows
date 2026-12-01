@@ -8130,19 +8130,8 @@ def run_explain(out):
     nothing to explain — None, never an empty slogan."""
     status = out.get("status")
     nodes = out.get("nodes") or {}
-    # #709 loud strip: one clause naming every node whose declared creation
-    # overrides the spawn funnel dropped (frozen_strip rides the payload from
-    # run_state — composed ONLY from fields already present, #127 law).
-    # Terminal runs NOW explain the strip: a done run that silently dropped the
-    # author's cap is the exact landmine this clause retires. No strips, no
-    # key — nothing changes for every run that never declared a frozen flag.
-    stripped = [(nid, v["frozen_strip"]) for nid, v in sorted(nodes.items())
-                if v.get("frozen_strip")]
-    stripped_note = ("stripped " + ", ".join(
-        f"{nid} ({', '.join(str(p[0]) for p in pairs)})" for nid, pairs in stripped)
-        if stripped else None)
     if run_is_terminal(status):
-        return stripped_note
+        return None
 
     running, stalled, pending, parked, blocked_names = 0, [], 0, 0, []
     for nid, v in nodes.items():
