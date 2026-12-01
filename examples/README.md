@@ -83,7 +83,6 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 |---|---|---|
 | [`incident-response.json`](ops/incident-response.json) | alert → sweep → verdict-branch → recovery probe → close | Full incident lifecycle: verdict-branch gate pair, machine recovery probe with human escalation, merge-gated close. Adapt the lanes to your stack; one state root per incident — path-bind `IR_STATE_ROOT`, never a shared global scratch. |
 | [`bead-to-prod.json`](ops/bead-to-prod.json) | intake → plan → lane → verify → arm pair → owner gate → publish | The carrier-scale reference: the first bead-to-shipped lifecycle at carrier size — suite proof gates publication, a when-guarded pair lands a red verify on a halt arm, and a person sits between green and ship. |
-| [`bead-to-prod.workflow.json`](ops/bead-to-prod.workflow.json) | premise pair → build → test → tiered review join → PR \| stand-down → machine check | Carrier-class BLUEPRINT (validated cold — no author-run receipt yet): law lives in `defaults.context`, a dead premise ends at a labeled stand-down terminal, judges ride `after_partial`, and a fail-closed machine `exit-check` refuses to end the run greener than the snapshot it found at intake. |
 
 ## Running one
 
