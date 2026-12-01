@@ -292,3 +292,9 @@ tests/proof-harness/fixtures/cli-identity/help.txt:214
 proof/publish-catalog/catalog-entry-candidate-pin.yaml
 proof/publish-catalog/RECEIPT-20261129.md
 proof/publish-catalog/RECEIPT-20261130.md
+
+# 2.0.0 re-pin payload: byte-exact copy of submitted PR head 2b52576
+# (NousResearch/hermes-agent#161979); the handle/URLs ARE the submitted data —
+# same evidence-identity class as the lines above (AGENTS.md rule 4, est-867
+# file-scoped). Measured 0 other new hits (RECEIPT-20261201.md clean).
+proof/publish-catalog/catalog-entry-2.0.0.yaml
