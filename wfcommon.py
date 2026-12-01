@@ -5806,9 +5806,23 @@ def _verify_spawn_rec(r, n, byid, rec):
     is the PID-reuse guard and is NEVER relaxed: unknown identity is not proof
     of an active child. Shared by _active_spawns (display path) and
     active_child (runner adoption) so runner and read model can never disagree.
+    The law is layered: record_efp_valid is the CURRENT-DEF half (adoption and
+    replay need it); _spawn_rec_identity is the LIVE-CHILD half (the kill/steer
+    doors need only this — bd_2026-11-13-oaro).
     """
     if not isinstance(rec, dict) or rec.get("status") != "running" \
             or not record_efp_valid(rec, byid, n):
+        return None
+    return _spawn_rec_identity(rec)
+
+
+def _spawn_rec_identity(rec):
+    """The live-child half of the ONE spawn-record verification law (see
+    _verify_spawn_rec — this is that same code, split, not a second copy):
+    status=running + a live non-zombie pid + the recorded skey title present in
+    the process's argv (the PID-reuse guard, NEVER relaxed here either).
+    Returns the identity dict or None."""
+    if not isinstance(rec, dict) or rec.get("status") != "running":
         return None
     pid, skey = rec.get("pid"), rec.get("skey")
     if not isinstance(pid, int) or pid <= 0 or not isinstance(skey, str) or not skey:
@@ -5830,6 +5844,36 @@ def _verify_spawn_rec(r, n, byid, rec):
         return None  # unknown identity is not proof of an active child
     return {**{k: rec[k] for k in ("pid", "started", "attempt", "log_path") if k in rec},
             "skey": title}
+
+
+def spawn_record_live(r, nid):
+    """bd_2026-11-13-oaro (overwatch O-9): the KILL/STEER handle for a lane is
+    keyed by the SPAWN RECORD, not by current graph membership. An amendment
+    may drop a node's graph entry while its child is still running; the
+    runner's _lane_kill_sweep already matches registry keys ("<node_id>:...")
+    and the spawn's own driver commits the killed record, so the door must not
+    refuse a handle the runner can still act on (run 20261201-174544 stranded
+    an amend 25 minutes behind exactly such an unkillable sibling). Returns the
+    live identities (possibly empty): every nodes/<id>[.<i>].json with
+    status=running and a live child identity. NO efp law here — a removed node
+    has no current def to match; the identity half is the same
+    _spawn_rec_identity code the adoption law uses. A pre-Popen marker (pid not
+    yet stamped) counts as live: the kill is then refused at the child's own
+    launch seam, and the kill marker keeps it refused — a killed lane stays
+    killed."""
+    out = []
+    nd = Path(r) / "nodes"
+    for path in [nd / f"{nid}.json"] + sorted(nd.glob(f"{nid}.[0-9]*.json")):
+        rec = jload(path)
+        if not isinstance(rec, dict) or rec.get("status") != "running":
+            continue
+        if rec.get("pid") is None and rec.get("skey"):
+            out.append({"pid": None, "skey": rec.get("skey")})
+            continue
+        v = _spawn_rec_identity(rec)
+        if v:
+            out.append(v)
+    return out
 
 def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
     """est-2ek.1.818: a child the reader cannot see in its own /proc (the runner's

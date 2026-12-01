@@ -13,21 +13,22 @@ one row to `runs/<run>/amends.jsonl`: the resolved whole graph, old and new.
 The row's PHYSICAL LINE ORDINAL (1-based) IS the amendment revision — the same
 identity as the door's `graph_revision` CAS token, so "revision 3" means the
 same thing in the ledger and in a stale-token refusal. Admission never
-interrupts a live wave: the runner consumes `restart.request` and reloads at
-the next wave boundary. `diff` (or `dry_run:true`) is the confirm surface —
+interrupts a live lane: the runner consumes `restart.request` and reloads at
+its next scheduler pass (bd_2026-11-13-oaro: the wave is deleted — within one
+tick). `diff` (or `dry_run:true`) is the confirm surface —
 same door, writes nothing, returns the preview plus a unified `graph_diff`.
 
 ## Application: the promised paths (E18; merged #691)
 
 The doc map promised, and the runner now ships, application evidence AT
 APPLICATION TIME — at boot (an amendment applied while the runner was down)
-and at the wave boundary (restart.request consumed). Both artifacts are keyed
+and at each scheduler pass that consumes restart.request. Both artifacts are keyed
 by the amends revision:
 
 - `runs/<run>/nodes/<node>/amendment-applied.json` — the latest application
   for each node the amendment moved:
   `{node, from_efp (null on an honest add), to_efp, amendment_rev,
-  trigger: "boot" | "wave-boundary", applied_at}`.
+  trigger: "boot" | "node-fire", applied_at}`.
 - `runs/<run>/logs/boundary.log` — one JSON line per revision:
   `{ts, event: "amendment.applied", rev, trigger, added: [ids],
   removed: [ids], changed: [{id, from_efp, to_efp}], unchanged: [ids]}`.

@@ -4534,11 +4534,22 @@ def act_steer(args):
     graph = jload(r / "graph.json")
     byid = {n["id"]: n for n in graph["nodes"]}
     node = byid.get(args.get("node"))
-    if not node:
-        return {"error": "no such node"}
     st = run_state(r)
     run_status = st["status"]
-    node_status = (st.get("nodes", {}).get(node["id"]) or {}).get("status")
+    if not node:
+        # bd_2026-11-13-oaro (overwatch O-9): the STEER handle rides the spawn
+        # record exactly like the kill door — an amendment may remove the
+        # node's graph entry while its child is still live, and appending to
+        # the run's inbox is a spawn-keyed act, not a graph act. A live child
+        # accepts the line; the delivery note below is honest that no next
+        # spawn is scheduled for an amended-away node (bake-at-spawn is the one
+        # guaranteed channel).
+        if not _common.spawn_record_live(r, str(args.get("node") or "")):
+            return {"error": "no such node"}
+        node = {"id": args.get("node"), "type": "agent"}
+        node_status = "running"
+    else:
+        node_status = (st.get("nodes", {}).get(node["id"]) or {}).get("status")
     if kind(node).spawns is not True:
         return {"ok": False, "error": "gate nodes do not accept steering; use release for a held gate"}
     live_failure = (run_status == "failed" and st.get("runner_live")
@@ -4579,6 +4590,13 @@ def act_steer(args):
         delivery = (f"queued; the running child will pull it at its next inbox call "
                     f"— no delivery guarantee; anything it does not pull is baked "
                     f"into the next spawn of {node['id']}")
+        if node["id"] not in byid:
+            # bd_2026-11-13-oaro (O-9): an amended-away node has no scheduled
+            # next spawn — the live child's pull is the only channel, and the
+            # caller must hear that, not the generic promise.
+            delivery += (f" — note: {node['id']}'s graph entry was amended away; no next "
+                         f"spawn is scheduled, so the live child's inbox pull is the only "
+                         f"delivery channel for this line")
     elif run_status == "held":
         delivery = f"queued; baked into the next spawn of {node['id']} when the held gate releases"
     elif runner_alive(r):
@@ -4888,11 +4906,16 @@ def act_amend(args):
     # node_rec), computed on the RESOLVED defs (what lands in graph.json), read-only.
     # dry_run returns here WITHOUT touching graph.json, amends.jsonl, or the runner.
     preview = amend_preview(r, new["nodes"])
-    # A live wave drains before reload. If recovery needs a fresh runner instead,
-    # the preview's live records identify work that may need a new spawn.
+    # A live lane is NOT killed by the reload: amendments are consumed every
+    # scheduler pass (bd_2026-11-13-oaro — the wave boundary is deleted), so the
+    # amend applies at node-fire, within one tick. If recovery needs a fresh
+    # runner instead, the preview's live records identify work that may need a
+    # new spawn.
     _rz = preview.get("will_reset_running") or []
     _rz_note = (f" — {len(_rz)} RUNNING node(s) at admission: {', '.join(_rz)}. "
-                "A live wave drains before reload; unchanged commits replay-skip. "
+                "The amend applies at node-fire (≤1 scheduler tick); unchanged commits replay-skip; "
+                "a moved def re-drives the node (the live child's record is efp-invalid — the "
+                "respawn seam kills prior-generation survivors with proof). "
                 "Recovery with a fresh runner may reset live work.") if _rz else ""
     if args.get("dry_run"):
         return {"ok": True, "dry_run": True, "models": _models, "routes": _routes, **preview,
@@ -4990,7 +5013,7 @@ def act_amend(args):
         applies = ("amend durable; live-runner consume NOT observed inside the handoff window"
                    if mode == "live" else
                    "amend durable; the run reached a terminal verdict without consuming the restart marker (it stays as residue)")
-        hint = ("the live runner may still hot-reload at its next wave boundary — expected, not observed: "
+        hint = ("the live runner may still hot-reload on its next scheduler pass (≤1 tick) — expected, not observed: "
                 "verify at the next status read; if the run stalls, re-drive by resubmitting this amend once it reads interrupted"
                 if mode == "live" else
                 "nothing will consume this marker for this run: the graph swap is on disk but inert for a terminal run; no re-drive exists")
@@ -5049,7 +5072,16 @@ def act_kill(args):
         return bad
     graph = jload(r / "graph.json", {}) or {}
     if nid not in {n.get("id") for n in graph.get("nodes") or []}:
-        return {"error": f"unknown node {nid!r} in run {run_id}"}
+        # bd_2026-11-13-oaro (overwatch O-9): an amendment may drop a node's
+        # graph entry while its child is still running. The kill handle is
+        # keyed by the SPAWN RECORD, not by current graph membership — the
+        # runner's _lane_kill_sweep matches registry keys and the spawn's own
+        # driver commits the killed record; a door that validates only against
+        # the NEW graph strands a live child the kill could still reach (run
+        # 20261201-174544: an amend stranded 25 minutes behind exactly such an
+        # unkillable sibling).
+        if not _common.spawn_record_live(r, nid):
+            return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
 

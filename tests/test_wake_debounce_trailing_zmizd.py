@@ -8,7 +8,7 @@ DROPS every suppressed event: the last wake of a burst can be the only wake
 that names a state the owner has not yet seen, so a dropped tail is a lost
 transition. This port fixes the flaw: a suppressed wake records a PENDING
 TRAILING RE-CHECK due one window after the burst's leading wake; the runner
-drains due re-checks at the wave boundary and finalize() flushes them before
+drains due re-checks at the scheduler pass head and finalize() flushes them before
 the terminal wake, so the final event always lands. Ledger dedupe keeps the
 re-check free when the leading wake already delivered.
 

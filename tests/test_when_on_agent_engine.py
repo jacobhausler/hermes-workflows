@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """est-xd3b (issue #132 slice 1, runner): agent nodes honor when + on_skip.
 
-The runner law pinned here — evaluated at the wave boundary, AFTER the
+The runner law pinned here — evaluated at the scheduler pass head, AFTER the
 requires-unmet precondition, BEFORE Popen (same order as the gate-skip law at
 the gate block):
 

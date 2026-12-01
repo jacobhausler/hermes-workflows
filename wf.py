@@ -29,7 +29,7 @@ import importlib.util
 import urllib.error
 import urllib.request
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait as _cf_wait
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -896,7 +896,8 @@ _WAKE_TEMPLATES = {
     "node.action_required": "A workflow node has a committed unhandled failure. "
                             "The run is not necessarily finished; independent siblings may still be running. "
                             "Inspect status once, then act under your existing mandate; steering remains "
-                            "cooperative and amendments may wait for the wave boundary. This notice grants "
+                            "cooperative and amendments apply at node-fire (within one scheduler "
+                            "tick). This notice grants "
                             "no new scope and revokes no existing authority.",
     "gate.held": "The workflow is HELD at a human gate. Status contains the question "
                  "and options; release requires the human's decision. Your other work under "
@@ -1314,7 +1315,7 @@ def recovery_state(run, byid):
 # same identity as the door's _graph_revision seq):
 #   nodes/<id>/amendment-applied.json — latest application per applied node:
 #     {node, from_efp (null when the node was added), to_efp, amendment_rev,
-#      trigger (boot | wave-boundary), applied_at}. The amends row, the
+#      trigger (boot | node-fire), applied_at}. The amends row, the
 #      graph.amended / graph.reloaded event pair, and the named efp movement
 #      together ARE the proof.
 #   logs/boundary.log — one JSON line per amendment revision:
@@ -2004,7 +2005,7 @@ def _wake_deliver(rec, sid, text, tid, owner=None):
 # this port never drops: a suppressed wake records a PENDING TRAILING RE-CHECK
 # due one window after the burst's leading wake, and the re-check re-enters
 # notify(); ledger dedupe then makes it cost zero POSTs when the leading wake
-# already delivered. Due re-checks drain at the wave boundary, and finalize()
+# already delivered. Due re-checks drain at the scheduler pass head, and finalize()
 # flushes them before the terminal wake, so the final event of any burst
 # always lands. Fail-open law (theirs, adopted): any marker-store error fires
 # the wake: a double wake is harmless, a lost transition is not.
@@ -2113,8 +2114,8 @@ def _wake_refire_pending(run, graph=None, now=None, force=False):
 #                         "first_at": <epoch>, "members": [<folded ids>],
 #                         "notified": <bool>, "key": <wake key str>}
 #                        The leading notice of a cascade is HELD here until
-#                        the next drain point (wave boundary, terminal flush,
-#                        runner boot — the same boundary law as the trailing
+#                        the next drain point (scheduler pass head, terminal flush,
+#                        runner boot — the same pass-head law as the trailing
 #                        re-checks), so the one notice names the root AND
 #                        the members folded so far.
 #   NoticeDropRow      — notice_drop.json {"rows": [{"event", "class",
@@ -2338,7 +2339,7 @@ def _notice_cascade(run, node_id, rec, byid, key):
     """One committed node failure meets the cascade record (E10 fan net).
     Returns True = NO notice for this commit — it folded under an open
     cascade root (its audit row names the root) — or it is the silent
-    redrive of an already-accounted commit (the wave-top observation loop
+    redrive of an already-accounted commit (the pass-head observation loop
     re-notices every failed node every tick). Returns False = this commit
     leads its own cascade: the caller notices it IMMEDIATELY (the 610
     actionable-transition law: a committed failure wakes the owner while
@@ -2410,7 +2411,7 @@ def _notice_cascade_state(run, node_id):
 
 def _notice_cascade_reopen(run, node_id):
     """A leading notice that came back UNDELIVERED leaves its record open
-    (notified=False): the wave-top redrive and the drain net re-notice it
+    (notified=False): the pass-head redrive and the drain net re-notice it
     under the same instance id until the tri-state row settles."""
     try:
         p = _notice_path(run, "cascade.json")
@@ -2425,7 +2426,7 @@ def _notice_cascade_reopen(run, node_id):
 def _cascade_drain(run, graph=None, force=False):
     """Retry net for cascade records whose leading notice never settled (a
     record opened notified=False by a crashed first pass, or an undelivered
-    attempt held open by the tri-state law). Drains at the wave boundary and
+    attempt held open by the tri-state law). Drains at the scheduler pass head and
     the terminal flush — the same points the trailing re-checks use."""
     try:
         p = _notice_path(run, "cascade.json")
@@ -4028,7 +4029,7 @@ def _retry_sleep(backoff, i, raw):
 # its first spawn for that node instead of re-driving into the provider blip
 # that motivated the backoff, and (2) seeding the ladder's attempt counter from
 # the persisted count so restarts cannot amplify attempts past the node's cap.
-# The wait is polled and stop-aware, lives in the owning node's own wave
+# The wait is polled and stop-aware, lives in the owning node's own lane
 # thread, and never serializes a sibling — the deadline is checked, never
 # slept past a shutdown.
 RETRY_WINDOW_FILE = "retry-window.json"
@@ -4244,7 +4245,7 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "bead_close",
                            # est-byft8: a queued spawn refused at the Popen instant
                            # because an amend/delete moved its effective fingerprint
-                           # while it waited for a seat; the wave reloads and re-drives.
+                           # while it waited for a seat; the scheduler reloads and re-drives.
                            "stale_graph",
                            # est-3acn: a spawn refused at the run_child seam BEFORE
                            # submit because the run/node RunBudget (tokens-only cap;
@@ -8360,7 +8361,7 @@ def _stale_spawn_refusal(run, node, byid):
         why = f"deleted from the graph since this spawn was queued (queued efp {queued})"
     return {"status": "failed", "error_class": "stale_graph",
             "error": (f"stale_graph: node {nid} was {why}; the queued spawn refuses to launch "
-                      f"old work — the wave boundary reloads the graph and re-drives the node "
+                      f"old work — the next scheduler pass reloads the graph and re-drives the node "
                       f"under the current definition"),
             "ms": 0}
 
@@ -8929,7 +8930,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # est-byft8: launch-instant STALENESS recheck — a queued spawn that
                 # waited on the seat across an amend must never launch its old
                 # prompt. Refuse typed (seat freed by the finally), never Popen; the
-                # wave boundary consumes restart.request, reloads, and the replay-skip
+                # scheduler pass head consumes restart.request, reloads, and the replay-skip
                 # efp law re-drives the node under the CURRENT definition. Same lock
                 # as the cancel recheck: stop wins over stale; an amend landing after
                 # this instant is a live-child event, unchanged law for everyone.
@@ -10933,9 +10934,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # templated from the PARTNER node and fed the batch's canonical records;
             # verdicts append consolidate/<fan>.batches.jsonl. The partner itself
             # never spawns: it commits consolidate_tally (machine census:
-            # every item answered or NAMED missing) at the wave boundary. batch=1 is
-            # "as they finish"; batch=N batches; the open batch always flushes with
-            # its tail NAMED at wave end / stop / quorum — never silently dropped.
+            # every item answered or NAMED missing) at the fan's pass-head settle.
+            # batch=1 is "as they finish"; batch=N batches; the open batch always
+            # flushes with its tail NAMED at fan settle / stop / quorum — never
+            # silently dropped.
             # est-1n7gx (collapse-to-one law): byid.values() iteration = graph
             # declaration order (byid is built in node-list order), so a fan with
             # (validator-legal) multiple partners picks the first DECLARED one —
@@ -11635,7 +11637,7 @@ def _unmet_partial(node, states, released=()):
     Returns the blocking ancestor ids ([]) — the opt-in (`after_partial: true`)
     consumes the harvest instead, and so does a producer-declared release
     (hw-sq1 ruling 2: `released` from wfcommon.released_partials). A TYPED
-    verdict at the wave boundary: the descendant never spawns and never hangs
+    verdict at the pass head: the descendant never spawns and never hangs
     (fb-fix-2dd8de73: a dead impl's `partial` released verify+suite onto an
     uncommitted candidate)."""
     if node.get("after_partial"):
@@ -11683,7 +11685,7 @@ def _fail_precondition(run, node, byid, missing, why="precondition unmet: "):
 # side effects from prose, so the contract is EXPLICIT: `publishes: true` on an
 # agent/echo declares side effects; `suite_proof: true` on an agent/gate declares
 # a recognized proof producer whose done-commit mints the durable token below.
-# A declared publisher is REFUSED TYPED at the wave boundary — pre-execution,
+# A declared publisher is REFUSED TYPED at the pass head — pre-execution,
 # like the shelf guard — until every proof-producing after-ancestor has a valid
 # token (wfcommon.publisher_gate_check; fail-closed verification there).
 
@@ -11729,7 +11731,7 @@ _abort_flag = wfcommon.run_abort_flag   # ONE read of the flag, shared with the 
 def _on_fail_catch(run, rs, states):
     """jam-h23 on_fail: a caught agent death becomes the join-tolerant `skipped`
     terminal commit instead of blocking the run. ONE interception point at the
-    wave boundary covers every failure kind (inputs, quorum, precondition,
+    pass head covers every failure kind (inputs, quorum, precondition,
     crashed) uniformly; `cancelled` never lands here (node_rec demotes it to
     pending). 'skip' catches the node alone; '<fallback-id>' additionally lets
     that agent run (its dep on the now-skipped node satisfies). Runtime guard:
@@ -11899,9 +11901,9 @@ def build_inputs(run, node, outputs):
 
 def _prune_cascade_commit(run, byid, nodes, states):
     """Commit the derived prune-skips as efp-stamped facts (replay-skip law) and
-    return the ids. ONE copy of the cascade commit: the top-of-loop pass and the
-    hw-p2g wave-boundary gate drain must never diverge on what a pruned node
-    looks like on disk."""
+    return the ids. ONE copy of the cascade commit: the launch-scan pass and the
+    gate-drain pass ARE the same pass head and can never diverge on what a
+    pruned node looks like on disk."""
     did = []
     for nid in prune_states(nodes, states):
         save_node(run, byid[nid], byid,
@@ -11928,15 +11930,16 @@ def _settle_park_hold(run, gate, byid, hm, reason):
 
 
 def _gate_release_commit(run, gate, byid, ans):
-    """hw-p2g: the release commit, shared by the runner pass and the wave-boundary
-    drain so the two decisions can never diverge."""
+    """hw-p2g (re-homed by bd_2026-11-13-oaro): the release commit, shared by the
+    scheduler pass head and the pump pass inside a park so the two decisions
+    can never diverge."""
     save_node(run, gate, byid, {"status": "done", "output": ans})
     log(run, "gate.released", node=gate["id"])
 
 
 def _gate_skip_commit(run, gate, byid):
     """hw-p2g: the when-false skip commit (the exact pre-existing shape), shared
-    by the wait-gate path, the plain-gate path and the wave-boundary drain."""
+    by the wait-gate path, the plain-gate path and the pass-head when-false arm."""
     rec = wfcommon.gate_skip_output(gate.get("when"), efp(byid, gate))
     (run / "gates").mkdir(exist_ok=True)   # 5c37b19: a deleted gates/ degrades
     (run / "gates" / f"{gate['id']}.json").write_text(json.dumps(rec))   # to a recreate, not a runner kill
@@ -11945,13 +11948,17 @@ def _gate_skip_commit(run, gate, byid):
     return rec
 
 
-def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
+def park_gate(run, run_id, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the human hold (kind="hold" — sprint101 #14):
     hold_timeout expiry, default_option auto-release, gate.expired ONCE, the
     keep-holding wait under the park-watchdog floor. Zero tokens. Returns
     'released' | 'failed' | 'stopped' | 'reloaded' | 'held' (an exiting hold
-    — no hold_timeout — after the PR#97 pre-exit marker/answer checks). The
+    — no hold_timeout — after the PR#97 pre-exit marker/answer checks) or a
+    pump verdict (bd_2026-11-13-oaro). pump: a zero-arg callable run once per
+    poll — the continuous-scheduler pass that keeps sibling work flowing while
+    this gate parks; a pump-consumed marker or an out-of-band settle unwinds
+    the park instead of freezing the run. The
     answer lands in gates/<id>.json exactly like a human answer (a human
     `release` pre-empts any park), efp-stamped so amend invalidates it. The
     wait mirror is gates/<id>.parked.json; the hold's mirror IS its read face,
@@ -12019,9 +12026,28 @@ def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
             watch["strikes"] = 0
         if hold:
             hm["watch"] = watch; hm["_def"], hm["fp_rule_version"] = hdef, FP_RULE_VERSION
+    _repark = False
     if not hold:
-        log(run, "gate.parked", node=gate["id"], kind=kind, wait_s=w.get("wait_s"),
-            every_s=every if kind == "check" else None, timeout_s=deadline - t0)
+        # bd_2026-11-13-oaro: a re-park anchors to the FIRST park. A pump-driven
+        # scheduler pass re-enters this gate while the run keeps working; so does
+        # a restarted runner. With a persisted, efp-valid mirror of the SAME kind
+        # the timer window, the timeout wall, the attempt count and the probe
+        # schedule all carry over — re-parking never buys a fresh window (a gate
+        # that keeps re-parking could otherwise starve its own deadline) and
+        # never re-logs the park event.
+        _pm = jload(pk_path, {}) or {}
+        _repark = bool(record_efp_valid(_pm, byid, gate, "_def")
+                       and _pm.get("kind") == kind
+                       and isinstance(_pm.get("started"), (int, float)))
+        if _repark:
+            t0 = min(t0, float(_pm["started"]))
+            wait_until = t0 + float(w.get("wait_s", 0))
+            attempt = int(_pm.get("attempt") or 0)
+            if isinstance(_pm.get("deadline"), (int, float)):
+                deadline = float(_pm["deadline"])
+        else:
+            log(run, "gate.parked", node=gate["id"], kind=kind, wait_s=w.get("wait_s"),
+                every_s=every if kind == "check" else None, timeout_s=deadline - t0)
         mirror()
     def settle_watchdog(reason):
         if hold:
@@ -12050,6 +12076,8 @@ def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
             mirror()
         return settle_watchdog(_r) if _r else None
     next_check = wait_until
+    if _repark and isinstance(_pm.get("next_at"), (int, float)):
+        next_check = float(_pm["next_at"])
     # #561 law: a suppressed wake (hold) or undispatchable probe (check, exit
     # None) is one dispatcher strike; probe exit != 0 is a legitimate park.
     if (x := pw_tick(time.time(), dispatch_failed=(hold and _wv in ("undelivered", "skipped")))):
@@ -12060,10 +12088,28 @@ def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
             return m
         if gate_answer_valid(run, gate, byid) is not None:   # a human pre-empted the park
             return "released"
-        if hold and ht is None:
+        if pump is not None:
+            # bd_2026-11-13-oaro: a parked gate does not freeze the run. The
+            # pump is one continuous-scheduler pass (adopt settled lanes,
+            # commit pass-head decisions, fire newly-ready spawns under the
+            # concurrency budget). A park holds only its DESCENDANTS; a sibling
+            # branch keeps flowing while this gate waits for its own deadline —
+            # a machine gate commits AT its deadline mid-run, never at a shared
+            # drain boundary (the potwide2 / closecrew-1129 convoy defect).
+            # A pump-consumed marker or an out-of-band settle (prune cascade,
+            # typed pass) unwinds the park to the loop, which owns every
+            # terminal verdict.
+            _pv = pump()
+            if _pv in ("stopped", "reloaded", "budget_exhausted"):
+                return _pv
+            if node_rec(run, gate, byid)[0] != "pending":
+                return "released"   # settled out-of-band; top of loop re-derives
+        if hold and ht is None and pump is None:
             # PR#97 lost-handoff fix: the owner turn runs synchronously inside
             # notify(), so a release/stop/amend can land while this runner still
             # owns runner.lock — the checks above consume it before exiting.
+            # (With a pump the caller DEFERS the hold while work is live, so
+            # this exit is reached quiescently and the law is unchanged.)
             return "held"
         now = time.time()
         if deadline is not None and now >= deadline:
@@ -12718,10 +12764,12 @@ def main(run_id):
         return st
 
     def consume_markers():
-        """restart hot-reloads the graph; stop kills the wave and exits. Returns
-        'stopped' | 'reloaded' | None — a reload ALWAYS forces a states recompute
-        at the top of the loop, so rs.nodes and states can never disagree (F10).
-        Stop is re-checked after the wave and before every terminal decision."""
+        """restart hot-reloads the graph; stop kills live lanes and exits.
+        Returns 'stopped' | 'reloaded' | None — a reload ALWAYS forces a states
+        recompute at the top of the pass, so rs.nodes and states can never
+        disagree (F10). Stop is re-checked before every terminal decision
+        (bd_2026-11-13-oaro: the wave is deleted; markers are consumed at the
+        pass head, so an amend applies at node-fire, within one tick)."""
         if (run / "restart.request").exists():
             g2 = jload(run / "graph.json")
             ok = (g2 and g2.get("nodes") and not validate_graph(g2["nodes"])
@@ -12732,10 +12780,13 @@ def main(run_id):
             except OSError: pass
             if ok:
                 rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded")
-                # E18: the amendment just consumed at this wave boundary ships
+                # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
-                # evidence (idempotent per amends revision).
-                _evidence_amendments(run, "wave-boundary")
+                # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
+                # the wave boundary is deleted — amendments are consumed at
+                # node-fire (the reload lands here, one pass, before any spawn
+                # on the next), so the trigger names the instant it is applied.
+                _evidence_amendments(run, "node-fire")
                 return "reloaded"
         if (run / "stop.request").exists():
             with meta["_procs_lock"]:
@@ -12773,17 +12824,93 @@ def main(run_id):
             return "stopped"
         return None
 
-    def loop():
+    # ---- bd_2026-11-13-oaro: THE WAVE IS DELETED AS THE SCHEDULING UNIT ----
+    # The wave was the batching artifact of the barrier that ended it:
+    # `with ThreadPoolExecutor(...) as ex: list(ex.map(spawnable))` joined on
+    # EVERY lane, so every pass-head commit — gate decisions included —
+    # waited for the slowest sibling and N staggered timers collapsed onto one
+    # drain boundary (potwide2; closecrew-1129: nine 60s-spaced timers, one
+    # boundary). The continuous scheduler keeps the boundary-commit code
+    # verbatim and re-runs it whenever ANY settle lands: one long-lived
+    # executor whose max_workers IS the `concurrency` budget (the budget
+    # arbitrates width; the admission broker at the Popen seam stays the SOLE
+    # session-create gate), nodes fire when their ancestors COMMIT, and the
+    # ready-queue is ordered deterministically by (pass first-seen-ready,
+    # node id) — the est-1n7gx pick law generalized from gates to every kind.
+    # Committed bytes remain the only recovery state (replay-skip law intact:
+    # a fresh runner re-derives this schedule from nodes/*.json).
+    _sched_ex = ThreadPoolExecutor(
+        max_workers=max(1, int(meta.get("concurrency") or DEFAULT_CONCURRENCY)))
+    _live_futs = set()
+    _live_ids = {}             # node id -> count of live lanes for that id (the
+                               # whole retry ladder is ONE lane; the counter is
+                               # refcounted so one settle can never un-hide a
+                               # sibling ladder still running the same id)
+    _ready_rank = {}
+    _pass_no = [0]
+    _announced_holds = set()
+    _deferred_holds = set()    # plain holds announced while lanes live
+    _POLL_S = 0.25
+
+    def _retire():
+        for _f in [f for f in _live_futs if f.done()]:
+            _live_futs.discard(_f)
+            try:
+                _f.result()          # a lane reports its own typed failure
+            except Exception:
+                pass
+
+    def _live():
+        _retire()
+        return bool(_live_futs)
+
+    def _await_any():
+        _retire()
+        if _live_futs:
+            _cf_wait(list(_live_futs), timeout=_POLL_S, return_when=FIRST_COMPLETED)
+            _retire()
+
+    def _rank(nid):
+        _ready_rank.setdefault(nid, (_pass_no[0], nid))
+        return _ready_rank[nid]
+
+    def _launch(n, outs):
+        _live_ids[n["id"]] = _live_ids.get(n["id"], 0) + 1
+        def _drive(_n=n):
+            try:
+                run_agent_node(run, meta, rs.byid, _n, outs,
+                               steering.pop(_n["id"], None) or [])
+            finally:
+                _c = _live_ids.get(_n["id"], 0) - 1
+                if _c > 0:
+                    _live_ids[_n["id"]] = _c
+                else:
+                    _live_ids.pop(_n["id"], None)
+        _live_futs.add(_sched_ex.submit(_drive))
+
+    def _pump():
+        return _sched_tick(pump_mode=True)
+
+    def _sched_tick(pump_mode=False):
+      """One continuous scheduler pass (bd_2026-11-13-oaro — the wave is
+      deleted). ‘pass’ means ‘keep pumping’: something spawned, a park
+      deferred, or a decision landed and the next pass re-derives from the
+      committed bytes. A verdict string ends the run; None means the terminal
+      checks ran without one (only reachable on the pump path)."""
+      _pass_no[0] += 1
       while True:
         m = consume_markers()
         if m == "stopped": return "stopped"
-        if m == "reloaded": continue  # fresh rs.nodes → fresh states, no stale map
+        if m == "reloaded": return "reloaded"  # fresh rs.nodes at the next pass
+        # (bd_2026-11-13-oaro: forwarded as a string so a pump pass inside a
+        # gate park UNWINDS the park — the park holds a pre-reload byid and
+        # must never stamp an answer against a stale definition)
 
         for nid, texts in drain_inbox(run, consumed).items():
             steering.setdefault(nid, []).extend(texts)
 
         # est-zmizd: due trailing re-checks of a coalesced wake burst land at the
-        # wave boundary; finalize() flushes whatever is still pending before the
+        # scheduler pass head; finalize() flushes whatever is still pending before the
         # terminal wake, so the final event of a burst always reaches the owner.
         _wake_refire_pending(run, graph=rs.graph)
         # est-mnd (E10): deferred cascade leading notices drain at the same
@@ -12795,6 +12922,18 @@ def main(run_id):
         _capped = []   # est-3acn: nodes whose COMMITTED record carries the RunBudget death
         for n in rs.nodes:
             st, rec = node_rec(run, n, rs.byid)
+            if st in ("partial", "failed") and _live_ids.get(n["id"]):
+                # bd_2026-11-13-oaro: a lane whose retry ladder is still live
+                # carries PROVISIONAL records — the harvest-on-death partial is
+                # the retry seam, not a verdict, and a mid-ladder failed is a
+                # death the ladder itself may still re-drive. The wave barrier
+                # hid these transients from the pass head by construction (it
+                # only ever observed settled waves); the live-id ledger hides
+                # them by law: while the lane lives, its record reads 'running'
+                # to every decision the pass head takes (typed partial pass,
+                # gate decisions, consolidate partner, terminal closes). At
+                # retire the record is FINAL and the next pass sees the truth.
+                st = "running"
             states[n["id"]] = st
             if st == "failed":
                 _notify_node_failure(run, n["id"])
@@ -12827,7 +12966,12 @@ def main(run_id):
         # run.partial fact; the runner_exit verdict `budget_exhausted` rides
         # main()'s write at exit — run_state reads both and reports
         # status=partial + the derived budget view.
-        if _capped:
+        if _capped and not _live():
+            # bd_2026-11-13-oaro: the RunBudget close stays QUIESCENT (the old
+            # wave barrier used to guarantee it by draining first): a cap death
+            # while siblings run defers the graceful close to the pass where
+            # nothing is live — states re-derives the cap every pass, so the
+            # verdict cannot be missed.
             never = [n["id"] for n in rs.nodes if states[n["id"]] == "pending"]
             close_budget_ledger(run, meta, _capped, never)
             log(run, "run.budget_exhausted", nodes=_capped, never_launched=never)
@@ -12873,7 +13017,7 @@ def main(run_id):
                     log(run, "node.spliced", node=n["id"], past=past)
 
         # #13 echo nodes: an agent whose result is `output` verbatim — commit at the
-        # wave boundary, no spawn, no metrics row. Replay-skip by fingerprint comes
+        # pass head, no spawn, no metrics row. Replay-skip by fingerprint comes
         # free: state() == pending only when the stored efp matches (node_rec law).
         for n in rs.nodes:
             if kind(n).spawns is None and states[n["id"]] == "pending" and deps_ok(n) and deps_res(n):
@@ -12903,7 +13047,7 @@ def main(run_id):
                 states[n["id"]] = "done"; outputs[n["id"]] = n.get("output")
 
         # join nodes (jam-h25, est-6ksu): commit a deterministic json object of named
-        # parent outputs at the wave boundary — zero spawn, zero tokens, same replay-skip
+        # parent outputs at the scheduler pass head — zero spawn, zero tokens, same replay-skip
         # law as echo (state() == pending only when the stored efp matches). The fourth
         # boundary-commit kind with a dedicated block: kind(n) for a join is the
         # non-spawning fallback (spawns matches none of the True/False/None branches),
@@ -13005,14 +13149,131 @@ def main(run_id):
                 log(run, "node.failed", node=n["id"], error=_crec["error"],
                     error_class=_crec.get("error_class", "effect_receipt"), attempts=1)
 
+        m = consume_markers()
+        if m == "stopped": return "stopped"
+        if m == "reloaded": continue
+
+        # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
+        # when several gates are simultaneously ready (branch twins), the pick is the
+        # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
+        # or dict luck. This is scheduling over the declared DAG, not a data collapse.
+        gate = next((n for n in rs.nodes if kind(n).spawns is False and states[n["id"]] == "pending"
+                     and deps_ok(n) and (not n.get("requires") or deps_res(n))
+                     and n["id"] not in _deferred_holds), None)
+        if gate:
+            missing = _unmet_requires(gate, outputs, prov) if gate.get("requires") else []
+            if missing:
+                _fail_precondition(run, gate, rs.byid, missing)
+                continue
+            ans = gate_answer_valid(run, gate, rs.byid)
+            if ans is not None:
+                _gate_release_commit(run, gate, rs.byid, ans)
+                continue
+            # ONE when-evaluation for both gate shapes: `when` still applies
+            # first — a false `when` skips a wait-gate too (the two branches
+            # used to decide this one job twice).
+            try:
+                cond = when_true(gate, outputs)
+            except Exception as e:  # broken 'when' FAILS SAFE: hold for the human
+                cond = True
+                log(run, "gate.when_error", node=gate["id"], error=str(e))
+            if not cond:
+                _gate_skip_commit(run, gate, rs.byid)
+                continue
+            # "Can work still move?" is the ONE predicate both park-deferral
+            # arms read: a lane live now, or a node this run can launch below
+            # (a park entered while work is movable MUST pump — otherwise the
+            # gate would freeze spawns the wave never blocked).
+            _maybe = [n for n in rs.nodes if kind(n).spawns is True
+                      and states[n["id"]] == "pending"
+                      and not _live_ids.get(n["id"])
+                      and not n.get("consolidate")
+                      and deps_ok(n) and deps_res(n)]
+            if gate.get("wait"):
+                # bd_2026-11-13-oaro: the park is not a freeze. While work can
+                # move the park runs WITH THE PUMP — every poll does one
+                # scheduler pass (adopt settles, commit pass-head decisions,
+                # fire newly-ready spawns under the budget) and the gate
+                # commits AT ITS OWN DEADLINE mid-run, never at a shared drain
+                # boundary. Inside a pump pass the park must not nest: the
+                # outer park owns the poll tick; this gate's decision lands on
+                # that park's next pump pass.
+                if pump_mode:
+                    return "pass"
+                res = park_gate(run, run_id, gate, rs.byid, consume_markers,
+                                pump=(_pump if (_live() or _maybe) else None))
+                if res == "stopped": return "stopped"
+                if res == "budget_exhausted": return res
+                continue   # released/failed/reloaded: top of loop recomputes states
+            # bd_2026-11-13-oaro ruling 3: a hold binds its DESCENDANTS, never
+            # a sibling. Announce the hold the moment it is ready — once per
+            # (id, efp): log, emit, seed the held read-face (dwell reader),
+            # wake the owner — then DEFER the park while lanes are live or we
+            # sit inside a pump pass. The run parks/exits `held` only once the
+            # rest of the graph can no longer progress; a release that lands
+            # meanwhile reads exactly like an answer (pass-head commit).
+            _akey = (gate["id"], efp(rs.byid, gate))
+            if _akey not in _announced_holds:
+                _announced_holds.add(_akey)
+                log(run, "gate.held", node=gate["id"], question=gate.get("question"),
+                    options=gate.get("options"), context=gate.get("context"))
+                emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
+                (run / "gates").mkdir(exist_ok=True)
+                _hpath = run / "gates" / f"{gate['id']}.held.json"
+                _htmp = _hpath.with_suffix(".tmp")
+                _htmp.write_text(json.dumps(
+                    {"since": time.time(), "_def": _akey[1],
+                     "fp_rule_version": FP_RULE_VERSION}))
+                os.replace(_htmp, _hpath)
+                notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}", node=gate["id"])
+            if pump_mode:
+                return "pass"
+            if _live() or _maybe:
+                # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
+                # parked; the id leaves the pick rotation so a second ready
+                # gate is not starved behind it, and the hold re-enters its
+                # park point below the moment the run goes quiescent. The
+                # predicate is "anything can still move", not "anything is
+                # moving": work this very pass is about to launch counts
+                # (parking before it would strand siblings the hold must not
+                # touch).
+                _deferred_holds.add(gate["id"])
+            else:
+                # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
+                # the automatic owner wake is RUNNER-AUTHORED protocol text only —
+                # this call site passes no text. The gate's question/options/context
+                # no longer force the operator to poll status (E13: 28/28 cold seats
+                # missed the question): notify() re-reads them AT THE NOTIFY POINT
+                # from the run's committed graph.json and rides them as inert
+                # JSON-quoted pointer fields (gate_id, gate_hold_diff first, dwell,
+                # then the rendered question) — attributed, quoted data that can
+                # never speak outside its field. A graph
+                # author therefore cannot speak as the owner's master.
+                # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
+                # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
+                # the read face; expiry auto-releases or logs gate.expired once.
+                res = park_gate(run, run_id, gate, rs.byid, consume_markers, kind="hold")
+                if res == "stopped": return "stopped"
+                if res == "held": return f"held at {gate['id']}"
+                continue   # top of loop: the answer reads exactly like a human release
+
+        # bd_2026-11-13-oaro: the live-lane exclusion is the continuous
+        # scheduler's own anti-double-spawn law — a node whose retry ladder is
+        # mid-flight may hold no record at the observation instant (pre-exec
+        # window), and a pass that re-derived readiness without the ledger
+        # would launch it a second time. The wave never needed the check; the
+        # barrier WAS the check.
         ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
-                 and not n.get("consolidate")          # est-fanout-cell: boundary commit above
+                 and not _live_ids.get(n["id"])        # lane already live: never re-launch
+                 and not n.get("consolidate")          # est-fanout-cell: pass-head commit above
                  and deps_ok(n) and deps_res(n)]
         if ready and _abort_flag(run):
-            # WF-GRAFT-4 precedence: a flagged run spawns NOTHING NEW. This point
-            # is post-wave at every iteration, so in-flight work has drained (we
-            # never kill a live wave); the abort verdict below names the flagged
-            # node and closes the run typed.
+            # WF-GRAFT-4 precedence: a flagged run spawns NOTHING NEW. The
+            # abort verdict is taken only at a QUIESCENT pass (the live-lane
+            # guard below holds it until every in-flight driver has settled —
+            # the wave barrier used to provide that by construction); we
+            # never kill a live lane for the flag; the abort verdict names the
+            # flagged node and closes the run typed.
             log(run, "run.spawn_refused", nodes=[n["id"] for n in ready],
                 error_class="aborted", flag=_abort_flag(run))
             ready = []
@@ -13028,7 +13289,7 @@ def main(run_id):
                         nid=n["id"], missing=", ".join(missing) if missing
                         else "no suite_proof node in this node's after-ancestry")
                     _fail_precondition(run, n, rs.byid, [why])
-                    states[n["id"]] = "failed"   # the wave's own view sees the verdict
+                    states[n["id"]] = "failed"   # this pass's own view sees the verdict
                     continue
                 missing = _unmet_requires(n, outputs, prov) if n.get("requires") else []
                 if missing:
@@ -13099,65 +13360,43 @@ def main(run_id):
                         continue
                 spawnable.append(n)
             if spawnable:
-                with ThreadPoolExecutor(max_workers=meta.get("concurrency", DEFAULT_CONCURRENCY)) as ex:
-                    list(ex.map(lambda n: run_agent_node(run, meta, rs.byid, n, outputs,
-                                                         steering.pop(n["id"], None) or []), spawnable))
-            continue  # top of loop: consume markers, recompute states
+                for n in sorted(spawnable, key=lambda x: _rank(x["id"])):
+                    _launch(n, outputs)
+            # bd_2026-11-13-oaro: NO BARRIER. Submitted lanes run on the
+            # long-lived executor (max_workers == the `concurrency` budget —
+            # the budget arbitrates width; the admission broker at the Popen
+            # seam stays the SOLE session-create gate). The pass ends here;
+            # loop() pumps and every settle, marker, or park poll re-enters
+            # at the top with fresh states — nodes fire when their ancestors
+            # COMMIT, not when a wave happens to drain.
+            return "pass"
 
-        m = consume_markers()
-        if m == "stopped": return "stopped"
-        if m == "reloaded": continue
-
-        # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
-        # when several gates are simultaneously ready (branch twins), the pick is the
-        # GRAPH's own node enumeration (deterministic in graph.json bytes), never fs
-        # or dict luck. This is scheduling over the declared DAG, not a data collapse.
-        gate = next((n for n in rs.nodes if kind(n).spawns is False and states[n["id"]] == "pending"
-                     and deps_ok(n) and (not n.get("requires") or deps_res(n))), None)
-        if gate:
-            missing = _unmet_requires(gate, outputs, prov) if gate.get("requires") else []
-            if missing:
-                _fail_precondition(run, gate, rs.byid, missing)
+        if _live():
+            # bd_2026-11-13-oaro: terminal quiescence is now EXPLICIT, not a
+            # wave artifact. A lane is still live, so nothing closes here —
+            # no abort verdict, no fail-close, no finalize. The settle that
+            # frees the slot re-enters this pass and the verdict is taken
+            # with the fuller picture.
+            return "pass"
+        if _deferred_holds:
+            # A hold that deferred for live lanes re-enters its park point the
+            # moment the run goes quiescent — SAME park, SAME laws: an answer
+            # that landed meanwhile commits like any release; the efp-seeded
+            # held marker carries the dwell clock; the owner wake folds on its
+            # dedup key. (Machine gates never defer: they park inline with the
+            # pump.)
+            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+                        and states.get(n["id"]) == "pending"), None)
+            if _dh is not None:
+                _deferred_holds.discard(_dh["id"])
+                _ans = gate_answer_valid(run, _dh, rs.byid)
+                if _ans is not None:
+                    _gate_release_commit(run, _dh, rs.byid, _ans)
+                    continue
+                _r = park_gate(run, run_id, _dh, rs.byid, consume_markers, kind="hold")
+                if _r == "stopped": return "stopped"
+                if _r == "held": return f"held at {_dh['id']}"
                 continue
-            ans = gate_answer_valid(run, gate, rs.byid)
-            if ans is not None:
-                _gate_release_commit(run, gate, rs.byid, ans)
-                continue
-            # ONE when-evaluation for both gate shapes: `when` still applies
-            # first — a false `when` skips a wait-gate too (the two branches
-            # used to decide this one job twice).
-            try:
-                cond = when_true(gate, outputs)
-            except Exception as e:  # broken 'when' FAILS SAFE: hold for the human
-                cond = True
-                log(run, "gate.when_error", node=gate["id"], error=str(e))
-            if not cond:
-                _gate_skip_commit(run, gate, rs.byid)
-                continue
-            if gate.get("wait"):
-                res = park_gate(run, run_id, gate, rs.byid, consume_markers)
-                if res == "stopped": return "stopped"
-                continue   # released/failed/reloaded: top of loop recomputes states
-            log(run, "gate.held", node=gate["id"], question=gate.get("question"),
-                options=gate.get("options"), context=gate.get("context"))
-            emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
-            # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
-            # the automatic owner wake is RUNNER-AUTHORED protocol text only —
-            # this call site passes no text. The gate's question/options/context
-            # no longer force the operator to poll status (E13: 28/28 cold seats
-            # missed the question): notify() re-reads them AT THE NOTIFY POINT
-            # from the run's committed graph.json and rides them as inert
-            # JSON-quoted pointer fields (gate_id, gate_hold_diff first, dwell,
-            # then the rendered question) — attributed, quoted data that can
-            # never speak outside its field. A graph
-            # author therefore cannot speak as the owner's master.
-            # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
-            # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
-            # the read face; expiry auto-releases or logs gate.expired once.
-            res = park_gate(run, run_id, gate, rs.byid, consume_markers, kind="hold")
-            if res == "stopped": return "stopped"
-            if res == "held": return f"held at {gate['id']}"
-            continue   # top of loop: the answer reads exactly like a human release
         _ab = _abort_flag(run)
         if _ab:
             # WF-GRAFT-4: the persisted abort flag is checked FIRST at this
@@ -13248,6 +13487,22 @@ def main(run_id):
         if m == "reloaded": continue
         return "graph stuck"
 
+    def loop():
+      # bd_2026-11-13-oaro: THE PUMP. One scheduler pass per iteration;
+      # 'pass' means keep pumping. _await_any() makes the wheel EVENT-driven
+      # (wake on the first lane settle, bounded by one poll slice — a marker
+      # or a gate deadline is picked up by the next pass head within one
+      # slice), never a hot spin. Verdicts return exactly like the wave-era
+      # verdicts; the terminal-handoff fence downstream is untouched.
+      while True:
+        v = _sched_tick(pump_mode=False)
+        if v == "stopped":
+            return "stopped"
+        if v in ("pass", "reloaded") or v is None:
+            _await_any()
+            continue
+        return v
+
     def terminal_action_pending():
         if (run / "restart.request").exists() or (run / "stop.request").exists():
             return True
@@ -13325,6 +13580,15 @@ def main(run_id):
         # it. /proc-proven; the sweep logs runner.orphan_sweep when it kills.
         try: _sweep_orphans(meta, "runner_exit")
         except Exception: pass
+        # bd_2026-11-13-oaro: join the continuous-scheduler pump AFTER the orphan
+        # net (killed stragglers let their drivers finalize on the way out).
+        # Terminal verdicts are only taken quiescent (_live() guards), and the
+        # stop path killed every live lane before returning, so this join waits
+        # on drivers settling, not on new work.
+        try:
+            _sched_ex.shutdown(wait=True)
+        except Exception:
+            pass
     if reason is not None:
         write_runner_exit(run, reason, graph=exit_graph[0])
         status = _terminal_status(reason)
