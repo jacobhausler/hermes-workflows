@@ -2,6 +2,85 @@
 
 ## Unreleased
 
+- fix(pack): `pack.py` refuses dirty-tree builds and verifies shipped bytes against the stamped rev.
+  `collect_sources()` ships working-tree bytes while `install.json` stamped
+  HEAD, with no clean-tree check and no ZIP-vs-blob comparison — the provenance
+  sidecar could lie about its own archive. The builder now refuses when any
+  tracked path deviates from HEAD or an include-pattern path is untracked
+  (escape hatch `HERMES_WF_PACK_ALLOW_DIRTY=1` for non-git dist paths), stamps
+  the sidecar from one resolved rev, and self-verifies the written ZIP: every
+  member must match its `SHA256SUMS` row and its git blob at the stamped rev.
+  A new `--verify` verb re-checks any existing archive and the CI `gates` job
+  runs pack + verify on every PR, so a release artifact cannot ship with
+  provenance that failed to check.
+
+- fix(dashboard): co-size the runs-census cache TTL to the measured scan and
+  the desktop's live refetch cadence (est-fj629, gauntlet-1 line 9).
+  The shipped pair was intent, not a measured operating point: `RUNS_CACHE_TTL`
+  (2.0 s) sat BELOW the 4000 ms live refetch, so every active-mode poll
+  cache-missed and the snapshot collapse — which only ever helps CONCURRENT
+  pollers — bought nothing at the tuned cadence. The est-ey31s capture behind
+  it (~1.2 s over ~560 dirs) was an in-file comment with no artifact and had
+  never been carried to the census bound the desktop defines for itself
+  (`RUNS_MAX_PAGES` x `RUNS_PAGE_SIZE` = 3000 rows).
+  This adds the missing measurement as a rerunnable bench
+  (`scripts/bench_census_latency.py`, source-only) and its committed artifact
+  (`docs/measurements/census-scan-latency.json`, schema
+  `wf-census-scan-latency/v1`): linear ~0.5 ms/dir, warm median 1.50 s / max
+  1.63 s at the 3000-dir bound, 3.36 s at 2x, measured on the loaded serve
+  host. The TTL co-sizes to poll + measured bound max, rounded up: 6.0 s
+  (live-mode scan duty <=27% of one worker thread at the bound), and the cache
+  window now starts at the scan's START, not its end, so scan duration can
+  never pad the freshness claim. New pins (S1)-(S4) in
+  `tests/test_runs_offloop_ey31s.py` hold the pair and the start-stamp.
+
+- chore(ci): roll HERMES_PIN v0.23.3 -> v0.23.5 (measured re-pin, est-425y5,
+  nightly sweep(a)). Upstream stable moved (v0.23.4, v0.23.5) while the pin sat
+  on v0.23.3; the gates must ride the stable line. Measured at a full tag
+  checkout of v0.23.5 (a428f5344f): hook contract additive-only (VALID_HOOKS
+  +on_session_prompt/on_session_prompt_settled, REMOVED none), private-import
+  probe 12/12 exact, softguard ALL PASS, test_validate_0923 57/57, Pillow
+  override unchanged; pin_delta_check v0.23.3..v0.23.5 fail-closed-clean with
+  all 69 findings allowlisted in docs/pin-delta-v0.23.5-allowlist.txt (core
+  test/fixture strings, scanner regexes, and the gateway backend-migration
+  mechanism — explicit operator verbs with paired teardown legs). No plugin
+  consumption changed; requires_hermes floor unchanged.
+
+- ### Changed — fan-out quorum: the 2.0 default flips to a zero-loss majority race (bd_2026-11-13-eh1, owner ruling on bd_2026-11-13-3ia)
+  An unkeyed fan-out used to wait for every item, and the moment a wave had an early majority the extra wall-time was pure loss: production shelf ledgers replayed counterfactually (bd_2026-11-13-8gx, W3, 16 waves / 81 items, independently re-emitted byte-identical by ASTRA REVIEW 2) show the measured shape cancelling zero landed receipts, 6914 s saved, 6 waves faster (median 1166 s, max 2642 s) — and 6 late_done items the clamped-median drain window would still have dropped. The owner ruled FLIP AS RECOMMENDED on 3ia, then gated this bead on zero loss (2026-11-25): a default may not silently throw away answers already computed — "Keep eh1 open for the zero-loss default flip." The default now: waves of n>=3 RACE at the implicit majority (`n//2+1` — the commit bar that always decided the verdict, so the commit threshold is unchanged everywhere and a 1-of-6 death still commits with partial credit), and at the quorum moment the runner cancels the UN-STARTED lanes (work that never spawned: `error_class:cancelled`, zero tokens spent, excluded from failure math) while a lane already RUNNING always gets to land its answer — the default drops ZERO completed answers on the pinned history, and the wave never finishes slower than under wait-all (the race can only end it sooner). The bounded kill stays authored, never defaulted: `quorum_drain_s` on a racing wave arms one drain window at the quorum moment — anything still running at its deadline dies with the established quorum-moment evidence (the shape est-06xk shipped); `0` restores the full immediate cancel. Waves of n<=2 wait for every item (majority equals all at 1-of-1; a 2-item wave must not strand half its work for one early winner). The pre-flip default survives as the AUTHORED OPT-OUT, one key away — `quorum_mode:"all"` — so the flip strands no dissenting author (the 8gx caveat); council, census, crew and ledger archetypes in the examples now pin it explicitly, teaching both post-flip modes instead of the old silent default. An explicit numeric `quorum` keeps its exact pre-flip behavior (`test_quorum_drain_deadline_06xk.py` passes verbatim at this head). Validation refuses `quorum_drain_s` as dead config where nothing can cancel (`quorum_mode:"all"`, or a literal wave of n<=2 without `quorum`) and accepts it on `items_from` waves whose size the door cannot see — if the settled wave never races, the runner logs `fanout.drain_inert` naming the key rather than swallowing it. The straggler-wake copy, door schema copy, grammar, quickstart and the diagram cards all state the flipped law in the same breath; the replay's aggregate (with both cancel-after-landing definitions kept separately labeled, and the owner's gate as arithmetic) ships as `tests/fixtures/replay/eh1_quorum_flip.json`, and `tests/test_quorum_flip_replay_eh1.py` pins the shipped floor and the gate against the measured law while `tests/test_quorum_default_flip_eh1.py` pins the behavior both directions (A1 queued-lane cancel, A2 running lane never auto-cancelled, C/C2 the authored bounded kill, B the opt-out).
+
+- feat(desktop): the NodePanel/Timeline enter the 2.0 state grammar — a
+  cancelled death keeps every word and loses the red everywhere (panel identity
+  reads its OWN neutral `cancelled` via the ONE tone table's alias, the error and
+  Final pres ride the neutral FACT_TONE, and the Timeline renders both
+  `node.failed{error_class:cancelled}` and `node.cancelled` spine rows neutral —
+  the committed record outranks an event line that aged out of the tail); a fan
+  pick now reads the ITEM's record end-to-end (dashboard `_view` merges
+  per-child `nodes/<nid>.<i>.json` files as `item_metrics`-sibling
+  `item_records[i]` over the same closed fact set, Output/Final/error never
+  borrow the fan aggregate, and header vitals follow `item_metrics[i]` — no row,
+  no line); the ONE 16 KiB tail grows bounds without gaining a path: a picked
+  item fetches `?kind=…&tail=16384&index=N&attempt=N` and the server resolves
+  the sibling log from the RECORD, contained to `<run>/logs`; FACTS gains the
+  honest `attempts 0` of a zero-spawn death (sentinel sections keep hiding);
+  opt/@profile/model badges are preserved and photographed; and the Timeline
+  keeps its two named clocks (run wall on the axis, child wall per row) while
+  row clicks carry the selection contract. The `ui2-proof` driver gains the
+  `inspection` case (`--case inspection`, surfaces `nodepanel`+`timeline`,
+  forwarder `scripts/ui2-proof/capture.mjs`): a live door-seeded run that holds
+  a human gate and parks on a machine timer gate at once, plus isolated
+  zero-spawn/refusal/cancelled/interrupted fixtures materialized through the
+  repo's own read model (`seed_inspect.py`, real efp, real log bytes — a >16 KiB
+  spawn log whose HEAD-MARKER ages out of the window while the TAIL-MARKER
+  rides). (bd_2026-11-13-jtf)
+
+- test(workflows): pin `derived_contract`'s reply-contract sentence.
+  Sprint101 #9 made the runner state the JSON reply contract itself whenever a
+  node carries a `schema`, but no test referenced the function. The new battery
+  pins the guards (only a non-empty dict with at least one usable required key
+  speaks; properties alone stay silent), the fixed opener, schema-order key
+  listing, and type annotation that degrades to `any` for absent, non-dict, or
+  type-less property entries without ever crashing on garbage schema input.
 ## 2.0.1 — 2026-12-01
 
 Release line note: v2.0.0 was issued 2026-11-30T17:02Z at interim candidate 93701e6
