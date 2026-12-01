@@ -260,7 +260,7 @@ def shelf_lines(pack_dir: Path, skills_dir: str) -> list:
                                   "graph_path": str(path.resolve())}, sort_keys=True)
             lines.append(f"# {uid}: import to the library, then launch it")
             lines.append(f"hermes chat --query 'workflow {payload}' -Q || true")
-            lines.append(f"# or in any session: {{\"action\": \"run\", \"name\": \"{uid}\"}}")
+            lines.append(f"# or in any session: {{\"action\": \"run\", \"from\": \"{uid}\"}}")
         elif disp in ("skill", "rule"):
             lines.append(f"mkdir -p {skills_dir}/{uid}")
             lines.append(f"cp {path.resolve()} {skills_dir}/{uid}/")
