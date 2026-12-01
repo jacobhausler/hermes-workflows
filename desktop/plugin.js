@@ -751,7 +751,15 @@ export function listQuery() {
     // docs/measurements/census-scan-latency.json), not one per poll. A
     // cadence at or above the TTL would re-scan every poll and make the
     // cache pure overhead. 30000ms is the all-terminal idle cadence.
-    refetchInterval: q => ((q.state.data?.runs || []).some(r => !TERMINAL.has(r.status)) ? 4000 : 30000)
+    refetchInterval: q => {
+      const { counts, runs } = q.state.data || {}
+      const known = n => Number.isSafeInteger(n) && n >= 0
+      const active = ['running', 'held', 'pending']
+      const hot = known(counts?.live) ? counts.live > 0
+        : active.some(s => known(counts?.[s])) ? active.some(s => counts[s] > 0)
+          : (runs || []).some(r => r.runner_live === true || (r.runner_live == null && !runIsTerminal(r)))
+      return hot ? 4000 : 30000
+    }
   }
 }
 
