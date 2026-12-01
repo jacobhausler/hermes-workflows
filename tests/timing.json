@@ -925,11 +925,6 @@
     "timeout_s": 9
   },
   {
-    "case": "test_plugin_asks_toolsets_d.py",
-    "wall_s": 1.2,
-    "timeout_s": 4
-  },
-  {
     "case": "test_pool_seat_cap_fifo_mg5o2.py",
     "wall_s": 5.9,
     "timeout_s": 18
@@ -1508,11 +1503,6 @@
     "case": "test_tool_call_text_6st.py",
     "wall_s": 0.1,
     "timeout_s": 1
-  },
-  {
-    "case": "test_toolsets_empty_427.py",
-    "wall_s": 0.9,
-    "timeout_s": 3
   },
   {
     "case": "test_tree_quiesce_reap.py",

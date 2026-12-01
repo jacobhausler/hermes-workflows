@@ -71,7 +71,7 @@ HOME.mkdir(parents=True); RUNS.mkdir()
 # FAKE_MODE=early prints one line, flushes, then keeps cooking — the record and
 # the log must be observable mid-run.
 r = mk("q1-live", [{"id": "live", "type": "agent", "goal": "LIVE q1-live",
-                    "model": "sol", "require_route": False, "toolsets": "web"}])
+                    "model": "sol", "require_route": False}])
 argv_log = HOME / "argv_q1.log"; pid_log = HOME / "pid_q1.log"
 env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS), FAKE_LOG=str(HOME / "fake.log"),
            FAKE_MODE="early", FAKE_EARLY_SLEEP="4",

@@ -1031,13 +1031,6 @@
     "after": []
   },
   {
-    "case": "test_plugin_asks_toolsets_d.py",
-    "tier": 1,
-    "burn": "est-2ek.1.142",
-    "order_group": null,
-    "after": []
-  },
-  {
     "case": "test_pool_seat_cap_fifo_mg5o2.py",
     "tier": 1,
     "burn": "est-mg5o2",
@@ -1813,13 +1806,6 @@
     "case": "test_tool_call_text_6st.py",
     "tier": 1,
     "burn": "est-6st",
-    "order_group": null,
-    "after": []
-  },
-  {
-    "case": "test_toolsets_empty_427.py",
-    "tier": 1,
-    "burn": "427",
     "order_group": null,
     "after": []
   },

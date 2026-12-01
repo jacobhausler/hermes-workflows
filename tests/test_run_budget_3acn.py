@@ -23,7 +23,7 @@ author believes is on). Five pinned legs:
   D  NO-CAP BYTE STABILITY — a graph/run with no budget validates clean, the
      run_state payload carries NO budget/error keys and its key set is the
      pre-budget golden set verbatim, `budget` never enters the node efp
-     (policy keys are excluded from def-hash, same law as run_budget), and the
+     (policy keys are excluded from def-hash), and the
      door bakes meta.budget only when the graph declared one.
   E  TWO-CAP CLOSURES (est-y938s) — the terminal budget hook is
      MERGE-ON-WRITE: a run capped first at a fan-out and re-expressed at a
@@ -229,13 +229,15 @@ check("D2 budget.tokens must be a POSITIVE INTEGER (0 and 1.5 refused)",
 check("D2 budget and its STRUCTURAL/GRAPH key gates are wired",
       "budget" in wfcommon.STRUCTURAL_GRAPH_KEYS
       and "budget" in wfcommon.AGENT_KEYS)
-# efp law: budget is policy, not work — excluded from def-hash like run_budget,
-# so raising a cap NEVER un-freezes committed nodes (byte-identical work).
+# efp law: budget is policy, not work — excluded from def-hash, so raising a cap
+# NEVER un-freezes committed nodes (byte-identical work). W3 flip: the wall-seconds
+# sibling case retired with the key — a now-unknown run_budget JOINs the hash.
 e1 = wfcommon.efp(byidD, nodePlain)
 e2 = wfcommon.efp(byidD, dict(nodePlain, budget={"tokens": 999}))
 e3 = wfcommon.efp(byidD, dict(nodePlain, run_budget={"seconds": 999}))
-check("D3 node efp ignores the budget key (policy key, same law as run_budget)",
-      e1 == e2 == e3, (e1, e2, e3))
+check("D3 node efp ignores the budget key (policy key)", e1 == e2, (e1, e2))
+check("D3 retired run_budget is no longer an inertness member (unknown key rides the hash)",
+      e1 != e3, (e1, e3))
 # Door: bake + terminal-set + read-view absence, via the plugin module itself.
 spec = importlib.util.spec_from_file_location("wf_door_3acn", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)

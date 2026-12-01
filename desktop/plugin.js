@@ -3079,7 +3079,7 @@ function NodePanel({ detail }) {
   const inputChips = box('flex flex-wrap gap-1',
     ...(def.after || []).map(a => chip(a, () => { $selNode.set({ runId: detail.id, nodeId: a }); $fanItem.set(null) }, false)),
     ...(Array.isArray(def.inputs) ? def.inputs : []).map(s => chip(String(s), undefined, false)))
-  const budgetBits = [['max_turns', def.max_turns], ['timeout', def.timeout], ['run_budget', def.run_budget], ['shape', def.shape]]
+  const budgetBits = [['max_turns', def.max_turns], ['timeout', def.timeout], ['shape', def.shape]]
     .filter(([, v]) => factKnown(v))
   // WF-02: a cancelled class keeps the error text but loses the red tone.
   // 2.0 (bd_2026-11-13-jtf): on a fan pick the FACTS owner is the ITEM —

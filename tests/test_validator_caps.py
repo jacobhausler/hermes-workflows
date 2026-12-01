@@ -59,18 +59,21 @@ check("240" in m and "200" in m, "rejection names value 240 AND cap 200", m)
 check(m == "max_turns 240 exceeds cap 200 (must be a number in (0, 200])",
       "exact exceeds-cap wording with parenthetical kept", m)
 
-# --- (2) node timeout / run_budget: same shape ------------------------------
+# --- (2) node timeout: same shape; retired run_budget refuses as unknown -----
+# W3 closed-set flip: run_budget lost its AGENT_KEYS member (the #709 frozen
+# strip had long since deleted its argv face), so the cap row is gone — the key
+# must refuse with the unknown-key grammar, NEVER land back in a cap row.
 g2 = {"name": "caps2", "nodes": [{"id": "a", "type": "agent", "goal": "g",
                                   "timeout": 999999, "run_budget": 99999999}]}
 res2 = door._validation_error(g2)
 t = err_text(res2)
-check("999999" in t and "86400" in t, "timeout/run_budget rows name value AND cap", t)
+check("999999" in t and "86400" in t, "timeout row names value AND cap", t)
 tm = [e["msg"] for e in res2["errors"] if e["field"] == "timeout"][0]
-bm = [e["msg"] for e in res2["errors"] if e["field"] == "run_budget"][0]
 check(tm == "timeout 999999 exceeds cap 86400 (must be a number in (0, 86400])",
       "node timeout exact exceeds-cap wording", tm)
-check(bm == "run_budget 99999999 exceeds cap 86400 (must be a number in (0, 86400])",
-      "node run_budget exact exceeds-cap wording", bm)
+rb = [e for e in res2["errors"] if e["field"] == "run_budget"]
+check(len(rb) == 1 and "unknown key" in rb[0]["msg"],
+      "retired run_budget refuses as an unknown node key, not a cap row", json.dumps(rb))
 
 # --- (3) defaults.*: same shape ----------------------------------------------
 g3 = {"name": "caps3", "defaults": {"max_turns": 240, "timeout": 999999},
