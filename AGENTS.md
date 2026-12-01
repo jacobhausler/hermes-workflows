@@ -22,8 +22,10 @@ background process owned by the calling session, plus a desktop DAG view.
   machine that runs the **app**. When app and backend are the same machine, Hermes
   copies it for you; otherwise you copy it by hand.
 
-Children are spawned as `hermes chat --query-file … -Q --max-turns N` — the stock
-quiet one-shot CLI contract. **No patched Hermes is required.** See
+Children are spawned as `hermes chat --query-file … --oneshot -Q --source workflow` —
+the stock quiet one-shot CLI contract. Creation-override pairs never ride the
+launch argv (unconditionally stripped, #709): a pinned route reaches the child
+through `-p` alone. **No patched Hermes is required.** See
 [docs/patched-core.md](docs/patched-core.md) for the one optional field.
 
 ---
@@ -133,7 +135,7 @@ Rules that bite:
 
 
 - **Shared settings go in `defaults`, once.** `defaults:{schema, timeout, max_turns,
-  reasoning, provider, model, context}` at graph level; `shape:recon|build|review|publish`
+  reasoning, provider, model, context, retry, require_route}` at graph level; `shape:recon|build|review|publish`
   sizes budgets from measured presets. A `schema` makes the runner write the reply
   contract itself — no contract prose in goals.
 - **Leave budgets unset and name a `shape`; see [references/budgets.md](references/budgets.md).**
@@ -191,7 +193,8 @@ publication guards, and crash recovery.
   a host are unsupported (set `WORKFLOW_MAX_SEATS=0` there). A fan-out item waiting on a seat when
   `quorum` is met ends `cancelled` and never spawns.
   `seat_cap` (est-2ek.1.856): the seat-cap knob (`WORKFLOW_MAX_SEATS` env or config
-  `workflows.max_seats`) named a non-integer or a value outside [4, 64]. The door refuses the
+  `workflows.max_seats`) named a non-integer, or a value outside [4, 64] that is not the
+  explicit `0` off-sentinel. The door refuses the
   whole launch before any write or spawn; an already-running runner fails the node. Never
   retried, never silently defaulted to `SEATS_DEFAULT`.
   `left_live_descendants` (#61): the runner is process-tree aware — an exit-0 spawn is
@@ -222,8 +225,8 @@ publication guards, and crash recovery.
   definition; the refusal releases its seat ticket and is outside both retry ladders.
   An unreadable `graph.json` at the check fails OPEN (the guard catches detected
   staleness, never invents a death).
-  `config_input` (est-tmuu, operator-verified 2026-10-02): a child that dies rc!=0 within
-  ~1 s of spawn AND whose capture carries a provider/alias config-error marker (`Unknown
+  `config_input` (est-tmuu, window retimed by est-f6a4i): a child that dies rc!=0
+  within ~3.5 s of spawn (`WF_CONFIG_INPUT_WINDOW_MS` retimes the window) AND whose capture carries a provider/alias config-error marker (`Unknown
   provider '<alias>' …`) is a deterministic INPUT error, not transient transport — the node
   fails on the FIRST attempt (the class is outside both retry ladders, the respawn budget is
   never burned) and the error names the fix: the node's provider pin or the seat config.
@@ -288,7 +291,7 @@ publication guards, and crash recovery.
   a SIGKILL-wave child that banked nothing), the re-drive spawns as a FRESH session seeded
   instead with a harvest preamble (banked work-dir files + cleaned log tail); the
   `node.retry` event and the `attempts_log` entry stamp `fresh_session: true`.
-- est-9ceqc: transient retry window persists to `retry-window.json`; boot waits it out; default exp 2 s/30 s. Spent-cap refusal (est-9qhpf): persisted attempts >= the node's transient cap refuses the boot's spawn — `transport_exhausted` is final, and the `fallback_models` ladder does not walk rungs over it (est-ja41 refusal-is-final).
+- est-9ceqc: transient retry window persists to `retry-window.json`; boot waits it out; default exp 2 s/30 s. Spent-cap refusal (est-9qhpf): persisted attempts >= the node's transient cap refuses the boot's spawn — `transport_exhausted` is final: no retry ladder respawns over it and no substitution ladder walks rungs over it (est-ja41 refusal-is-final; the SLIM-30 candidate removed the `fallback_models` author key).
 - A child silent for 120 s after spawn is killed as `early_death`; a child still writing its
   log when the wall fires gets one 50 % extension (`node.extended`), then dies.
 - A wall-killed child's corpse is banked (#131): `nodes/<id>[.<i>].corpus/` holds `work/`
@@ -333,8 +336,8 @@ publication guards, and crash recovery.
 
 Quote the read model's vanity numbers: `tokens in ▸ out | api_calls | tool_calls`,
 per node and run total (they are in every `status`/`wait` payload). Do not lead with
-`estimated_cost_usd` — it is a price-table estimate and reads as spend on
-subscription routes.
+`cost_usd` — it is a price-table estimate (the state.db column is
+`estimated_cost_usd`) and reads as spend on subscription routes.
 
 ---
 
