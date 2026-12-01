@@ -174,3 +174,34 @@ captures + retention live receipt + Electron boot witnesses on the merged head �
 owner Darwin bench, not producible on this estate Linux crew). No code changes
 this lap (review artifact only); nothing code-side shippable while the pend is
 bench captures. Gap stamp re-posted on bd_2026-11-13-shu this lap.
+
+
+## Lap 4b — 2026-12-01T06:31:14Z c5-skinny-harvest REDRIVE (crew.13, run 20261201-034411-c5-skinny-harvest)
+
+This session (redrive after this item's prior attempts died at session_create_contention;
+lap 4 itself was banked by an earlier session of the same run at 0ccf5fc) independently
+re-measured everything before judging. Ground truth beats orders.
+
+Git side — at candidate 93701e6 after `git fetch origin`:
+- `git merge-base --is-ancestor db405cf 93701e6` rc=0 — ah9 PR#714 merge stands in
+  candidate; ah9/5mc/8gx read `✓ CLOSED` in the live store.
+- `git merge-base --is-ancestor 1019a368 93701e6` rc=1 and `... 1019a368 origin/main`
+  rc=1 — driver tip still unmerged anywhere, static 7th consecutive lap.
+- `git rev-list --left-right --count 93701e6...origin/main` → 46 ahead / 5 behind (unchanged).
+
+Store side — all reads succeeded this lap:
+- `bd show bd_2026-11-13-l62`: ◐ IN_PROGRESS, lease expired (heartbeat 2 days ago),
+  updated 2026-11-29, last comment 2026-11-29 12:39Z — no new receipt.
+- gate beads: iqf ◐, 4gf ◐, 4fy ◐, xow ○ — none carries an exact-green A/B/C or
+  retention receipt; l62 close law ("close only on exact green A/B/C and retention
+  receipts") unmet.
+- shu comment trail: lap-4 gap stamp present as a single copy (2026-12-01 04:40Z,
+  author hermes, marker 'c5-skinny-harvest: shu stays OPEN'); per the closecrew6
+  re-drive precedent (2026-11-30 09:31Z) this re-drive does NOT re-post a duplicate
+  stamp — this ledger append is the re-drive's artifact.
+
+Verdict UNCHANGED: shu stays OPEN; sole pend = l62 proof-driver receipts (A/B/C
+captures + retention live receipt + Electron boot witnesses on the merged head —
+owner Darwin bench, not producible on this estate Linux crew). No code shipped
+(write scope is proof/review-W1; nothing code-side is shippable while the pend is
+bench captures).
