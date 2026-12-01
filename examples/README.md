@@ -36,7 +36,33 @@ Every example ships with a derived diagram — table, queue, and the
 DIAGRAM LAW v1 layout spec live in [diagrams/README.md](diagrams/README.md) — the
 repo docs tree; the runtime zip ships maps and graphs, not art.
 
-## basics/ — one idea each, read these first
+## Primitives first
+
+The graph vocabulary is small: every example either teaches ONE primitive
+minimally, or composes several. Start from the primitive you need — the
+minimal teacher shows it alone; the compositions show it working against the
+others.
+
+| Primitive | Minimal teacher | Composed in |
+|---|---|---|
+| agent + schema + shape | [`smoke.json`](basics/smoke.json) | everything below |
+| parent-output injection (`after` orders AND injects) | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | [`incident-response.json`](ops/incident-response.json) (probe records into the verdict seat) |
+| human gate (holds until released) | [`human-atom.json`](basics/human-atom.json) | [`approve-publish.json`](basics/approve-publish.json), [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json), [`submit-pr.workflow.json`](release/submit-pr.workflow.json) |
+| complementary `when` + `on_skip: "prune"` pair | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json), [`issue-to-pr.workflow.json`](release/issue-to-pr.workflow.json), [`incident-response.json`](ops/incident-response.json) |
+| fan-out — default race (zero-loss at majority) | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json) (`batch-run`) |
+| fan-out — wait-all barrier (`quorum_mode: "all"`, every lane answered or named missing) | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | [`crew-shape.workflow.json`](build/crew-shape.workflow.json), [`incident-response.json`](ops/incident-response.json) (per-member live probes via `items_from`) |
+| machine gate — bare timer (`wait_s`) | [`incident-response.json`](ops/incident-response.json) (`confirm-live` debounce) | — |
+| machine gate — polling probe (`until_argv`, zero tokens while parked) | [`machine-watch.workflow.json`](release/machine-watch.workflow.json) | [`incident-response.json`](ops/incident-response.json) (`recovery-probe`), [`release-lifecycle.workflow.json`](release/release-lifecycle.workflow.json) (`await-ci`) |
+| typed launch seams (`params` pins/tune, `where`, `by`) | [`admission-lap.workflow.json`](build/admission-lap.workflow.json) | — |
+| `after_partial` (a partially-dead producer must not darken the packet) | [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json) (`land_gate`, `escalate`) | most join/barrier tails: [`census-fanout.workflow.json`](build/census-fanout.workflow.json), [`crew-shape.workflow.json`](build/crew-shape.workflow.json), [`council-shape.workflow.json`](review/council-shape.workflow.json), [`issue-to-pr.workflow.json`](release/issue-to-pr.workflow.json) |
+
+**The flagship composition is [`incident-response.json`](ops/incident-response.json)**:
+alert triage -> debounce timer -> fan-out live-probe barrier (one lane per
+cluster member, wait-all so every silent probe is named) -> three-way verdict ->
+complementary branch pair -> mitigation -> polling recovery probe -> merge-gated
+close. Read it after the teachers: it is the catalog's pieces, assembled.
+
+ — one idea each, read these first
 
 | File | Shape | Teaches |
 |---|---|---|
@@ -81,7 +107,7 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 
 | File | Shape | Teaches |
 |---|---|---|
-| [`incident-response.json`](ops/incident-response.json) | alert → sweep → verdict-branch → recovery probe → close | Full incident lifecycle: verdict-branch gate pair, machine recovery probe with human escalation, merge-gated close. Adapt the lanes to your stack; one state root per incident — path-bind `IR_STATE_ROOT`, never a shared global scratch. |
+| [`incident-response.json`](ops/incident-response.json) | alert → debounce → fan-out probe barrier → verdict-branch → recovery probe → close | The flagship: every primitive class in one lifecycle — verdict-branch gate pair, wait-all live-probe fan-out (`items_from` the triage cluster), machine recovery probe with sticky-zero flapping law, merge-gated close. Adapt the lanes to your stack; one state root per incident — path-bind `IR_STATE_ROOT`, never a shared global scratch. |
 | [`bead-to-prod.json`](ops/bead-to-prod.json) | intake → plan → lane → verify → arm pair → owner gate → publish | The carrier-scale reference: the first bead-to-shipped lifecycle at carrier size — suite proof gates publication, a when-guarded pair lands a red verify on a halt arm, and a person sits between green and ship. |
 
 ## Running one
