@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 2.0.1 — 2026-12-01
+
+Release line note: v2.0.0 was issued 2026-11-30T17:02Z at interim candidate 93701e6
+(peeled 5bc96d8) on a changelog-fork of this line; its 12 folded fragments shipped the
+major surface (omit-policy-flags) and the cj2 display-authority series. This
+line supersedes that candidate with the QUALIFIED composition (suite 523/523 at
+5786948f, docs sweep merged at fd218c03) and re-adds nothing from that fold —
+the eleven entries below are the delta the interim tag never carried.
+
 - docs(sweep): library/ + scripts/ docstrings and the starter-set README rows made truthful (bd_2026-11-13-h8bl). Text-only drift: root README counted "Six" packaged starter graphs after decision-park landed (Seven is the census; the table now carries the decision-park row) and quoted "share your tuned graph back" against issue #50 when the phrase is the ask of #51 (#50 is the submit-for-study door action); decision-park.json's meta said "hold it a week" while the gate holds at the #475 day cap (hold_timeout=86400, capture.timeout=86400); scripts/pin_delta_check.py cited scripts/graph_path_ban.py, retired at #319 — now marked retired; scripts/graph_diagram.py's LAYOUT RULE spec omitted the join->"room" lane mapping its code implements (join is a first-class kind since jam-h25); scripts/changelog_assemble.py's NAMING grammar loosened "2-6 digits | letter + 1-40 [A-Za-z0-9._-]" into "digits"; scripts/retention.py's env list omitted WF_RETENTION_CACHE_PATTERNS and WF_JANITOR_RECEIPT and named a phantom WF_RECEIPT_DIR no code reads. All other library/README lines, graph claims and script docstrings verified against the shipped code (see the bead close note). No behavior change; no gate moved.
 
 - docs(examples): the derived diagram table reproduces its own census, the smoke
