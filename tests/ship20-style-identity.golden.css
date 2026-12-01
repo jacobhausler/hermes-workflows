@@ -14,14 +14,38 @@
   --ease-settle: cubic-bezier(.16,1,.3,1);
   --ease-step: steps(1,end);
   --ease-expand: linear;
+  --wf-fold-min-clean: 6;
+  --wf-tray-row-h: 24px;
+  --wf-tray-row-h-expanded: 34px;
+  --wf-held-glyph: "◇";
+  --wf-fold-disclosure-glyph: . / .;
+  --wf-gate-nag-luminance: 30%;
 }
 @media (prefers-reduced-motion: no-preference) {
-@keyframes wf-gate-nag {
-  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }
-  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) 30%, transparent); }
-}
-@keyframes wf-breathe {
+@keyframes wf-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
+.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-breathe) infinite; }
+.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-breathe) infinite; }
+@keyframes wf-attention {
+  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }
+  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }
+}
+.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }
+@keyframes wf-march {
+  from { stroke-dashoffset: 10; }
+  to { stroke-dashoffset: 0; }
+}
+.wf-edge-flow { animation: wf-march var(--dur-flow) var(--ease-flow) infinite; }
+@keyframes wf-settle-failed {
+  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }
+  to { box-shadow: 0 0 0 0 transparent; }
+}
+.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }
+@keyframes wf-settle-done {
+  from { filter: brightness(1.25); }
+  to { filter: brightness(1); }
+}
+.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }
 }

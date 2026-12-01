@@ -56,15 +56,18 @@ const realModelTag = new Function(`${constGrab('modelTag')}; return modelTag`)()
 const { NodeCard: RealNodeCard } = new Function(
   'jsx', 'jsxs', 'box', 'cn', 'Dot', 'Codicon', 'Vitals', 'GateActions', 'useTick',
   'fanItems', 'fanCounts', 'fanSummary', 'modelTag', 'statusLabel', 'fmtDur',
-  '$selNode', 'CARD_W', 'NODE_TONE',
+  '$selNode', 'CARD_W', 'NODE_TONE', 'cardMotion', 'activityOf', 'HELD_GLYPH',
+  // 2.1 (D10/D12): the card's admitted-motion + activity deps ride as inert
+  // stubs; the selection/keyboard laws below are untouched.
   `${grab('NodeCard')}\nreturn { NodeCard }`
 )(jsx, jsxs, box, (...a) => a.filter(Boolean).join(' '), 'Dot', 'Codicon', 'Vitals', 'GateActions', () => {},
    fanItemsFn.fanItems, fanItemsFn.fanCounts, realFanSummary, realModelTag, s => s || 'unknown',
    ms => (ms ? `${Math.round(ms / 1000)}s` : ''), $selNode, 168,
    Object.fromEntries(['pending', 'running', 'held', 'done', 'failed', 'stopped', 'skipped'].map(s =>
      [s, { color: s, borderColor: s, shadow: s === 'running' ? 'glow' : null, shadowHover: null,
-           pulseMs: s === 'running' ? 900 : null, calm: s === 'done' || s === 'failed' || s === 'stopped',
-           ui: 'muted', gate: null, breathe: null }])))
+           calm: s === 'done' || s === 'failed' || s === 'stopped',
+           ui: 'muted' }])),
+   () => ({ cls: '', delay: undefined }), m => ({ idle: null, ts: undefined, m }), '◇')
 
 const def = { id: 'plain', after: [] }
 const headButton = props => {

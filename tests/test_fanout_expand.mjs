@@ -56,7 +56,8 @@ const { GraphView } = new Function(
   'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy',
   `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection'].map(grab).join('\n')}
    ${grab('fanPageProjection')}
-   ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
+   const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n   ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\n
+${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
 )(jsx, jsxs, box, cn, 'Dot', 'Vitals', s => s || 'unknown', ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
    useValue, () => ({ current: null }), () => [null, () => {}], () => ({}), 'Edges', 'EmptyState',
    props => jsx('div', { 'data-node-stub': props.def.id }),

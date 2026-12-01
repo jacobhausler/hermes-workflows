@@ -222,6 +222,7 @@ const texts = node => walk(node).flatMap(x => {
   return one(c)
 })
 
+const MB_SHIM = 'const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }'
 const calls = []
 const atom = name => ({ set: v => calls.push([name, v]) })
 const $selNode = atom('selNode'), $fanItem = atom('fanItem'), $fanExpanded = atom('fanExpanded')
@@ -238,7 +239,8 @@ const { MiniGraph } = new Function(
   `${[grab('fanItems'), grab('itemLabel'), grab('renderGoal'), constGrab('fanCounts'),
     grab('fanRowPartition'), grab('fanProjection'), grab('fanOpenFor'), grab('nodeState'),
     grab('depthMap'), grab('columnGroups'), grab('bandRows'),
-    constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph')].join('\n')}
+    constGrab('ATTEMPT_TICK'), grab('attemptTicks'), grab('FanStack'), grab('MiniGraph'),
+    grab('admitEdgeFlow'), grab('activityOf'), constGrab('idleS'), MB_SHIM].join('\n')}
    return { MiniGraph }`
 )(jsx, jsxs, () => ({ current: null }), () => null, { set: () => {} }, 'Dot', NODE_TONE,
   { pillW: 84, pillH: 20, colGap: 34, rowGap: 6, pad: 4 }, () => 4000,
@@ -390,6 +392,7 @@ const { FanStack, attemptTicks } = new Function(
     'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy', 'gateAnswerFor',
     `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection'].map(grab).join('\n')}
      ${grab('fanPageProjection')}
+     ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n
      ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
   )(jsx, jsxs, box, (...xs) => xs.filter(Boolean).join(' '), 'Dot', 'Vitals', s => s || 'unknown',
     ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,

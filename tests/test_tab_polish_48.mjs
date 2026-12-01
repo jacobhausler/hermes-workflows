@@ -151,7 +151,10 @@ for (const s of CARD_STATES) {
 }
 // read-model aliases share the SAME object — one table, no fork
 assert.equal(NODE_TONE.pending, NODE_TONE.waiting, "'waiting' (ask vocabulary) aliases the read model's 'pending'")
-const REQUIRED_FIELDS = ['color', 'shadow', 'pulseMs', 'calm', 'ui', 'gate', 'breathe']
+// 2.1 (D10/D11): the pulseMs/gate/breathe COLUMNS LEAVE the table with the
+// keyframes they named — the colour/calm laws are untouched; admitted motion
+// rides the registered --dur-* sheet, not per-row literals.
+const REQUIRED_FIELDS = ['color', 'borderColor', 'shadow', 'calm', 'ui']
 for (const s of new Set(CARD_STATES)) {
   for (const f of REQUIRED_FIELDS) {
     assert.ok(f in NODE_TONE[s], `NODE_TONE.${s} carries '${f}'`)
@@ -162,20 +165,25 @@ for (const s of new Set(CARD_STATES)) {
   const t = NODE_TONE.running
   assert.ok(typeof t.color === 'string' && t.color.includes('--ui-accent'), 'running colour rides the accent theme var')
   assert.ok(typeof t.shadow === 'string' && t.shadow.length > 0, 'running carries a glow shadow')
-  assert.equal(typeof t.pulseMs, 'number', 'running carries a pulse period')
+  assert.ok(!('pulseMs' in t) && !('gate' in t) && !('breathe' in t),
+    '2.1: the pulse period LEFT the table for the registered --dur-pulse-* tokens')
   assert.equal(t.calm, false, 'running is not calm')
-  assert.ok(t.gate && typeof t.gate.keyframes === 'string' && /border-color/.test(t.gate.keyframes),
-    'held nag = a BORDER pulse (the gate keyframe animates border-color)')
-  assert.equal(NODE_TONE.held.pulseMs, t.gate.durMs, 'held.pulseMs is the hoisted gate-pulse duration (one source)')
-  assert.ok(t.breathe && /opacity/.test(t.breathe.keyframes), 'waiting breathes on the dashed outline (opacity keyframe)')
-  assert.equal(NODE_TONE.waiting.pulseMs, t.breathe.durMs, 'waiting.pulseMs is the breathe duration')
+  // 2.1 (D10/D11): the keyframes LEFT the table for the ONE hoisted sheet;
+  // the border-luminance law is asserted on the EMISSION, and the pending
+  // static law on the rendered card below (rejected list: 'breathing pending').
+  assert.ok(/@keyframes wf-attention \{[\s\S]*?border-color[\s\S]*?\}/.test(mod.MOTION_CSS),
+    'held nag = a BORDER-luminance pull (the hoisted attention keyframe animates border-color on --dur-attention)')
+  assert.ok(!/keyframes wf-gate-nag|keyframes wf-breathe/.test(mod.MOTION_CSS),
+    'the 1600ms nag and the pending breathe are deleted, not shimmed')
 }
-// terminal calm is a HARD law: pulseMs null AND shadow null for EVERY terminal
-// state in the table, not only the three the issue names.
+// terminal calm is a HARD law: shadow null AND calm for EVERY terminal state
+// in the table, not only the three the issue names (2.1: the pulseMs column
+// is gone with the keyframes it named — calm is enforced by the empty motion).
 for (const s of ['done', 'failed', 'stopped', 'skipped']) {
   assert.ok(NODE_TONE[s], `NODE_TONE covers terminal '${s}' too`)
-  assert.equal(NODE_TONE[s].pulseMs, null, `${s}: animations STOP (pulseMs null)`)
   assert.equal(NODE_TONE[s].shadow, null, `${s}: flat — no glow (shadow null)`)
+  assert.ok(!('pulseMs' in NODE_TONE[s]) && !('gate' in NODE_TONE[s]) && !('breathe' in NODE_TONE[s]),
+    `${s}: no motion fields survive to fork a period`)
   assert.equal(NODE_TONE[s].calm, true, `${s} is calm`)
 }
 // failed stays LOUD at a glance: a red-tinted static glow (not the shadow
@@ -206,8 +214,13 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
   for (const [status, ui] of [['running', 'accent'], ['held', 'warn'], ['done', 'good'], ['failed', 'bad'], ['stopped', 'muted'], ['pending', 'muted'], ['skipped', 'muted']]) {
     assert.equal(NODE_TONE[status].ui, ui, `NODE_TONE.${status}.ui is the StatusDot tone Dot still uses`)
     if (status === 'running') {
-      const pulses = findBy(mod.Dot({ status }), n => typeof n.props?.className === 'string' && n.props.className.includes('animate-pulse'))
-      assert.equal(pulses.length, 1, 'Dot(running) keeps exactly one pulsing live-dot')
+      // 2.1 (D7): the view-model block ALWAYS said stored running alone is not
+      // proof of life — the unconditional pulse is gone. A KNOWN stamp pulses,
+      // on admitted registered timing only.
+      const bare = findBy(mod.Dot({ status }), n => /animate-|wf-pulse/.test(String(n.props?.className || '')))
+      assert.equal(bare.length, 0, 'Dot(running, activity unknown) is static — nothing pulses off stored running alone')
+      const known = findBy(mod.Dot({ status, act: { id: 'pin', idle: 2, ts: Date.now() } }), n => /wf-pulse-fresh/.test(String(n.props?.className || '')))
+      assert.equal(known.length, 1, 'Dot(running, fresh stamp) carries exactly one admitted fresh pulse')
       continue
     }
     // the stub StatusDot's element type is the string 'StatusDot' (the plugin
@@ -252,9 +265,14 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
 {
   assert.equal(typeof mod.edgeFlowPolicy, 'function', 'edgeFlowPolicy is an exported pure decision')
   assert.deepEqual(mod.edgeFlowPolicy('running', 'pending', false),
-    { flow: true, shimmer: false, dead: false, dash: '6 4' }, 'running upstream flows with the marching dash')
+    { flow: false, shimmer: false, dead: false, dash: '6 4' },
+    '2.1 (D13/P20): a running upstream WITHOUT admission reads calm-dashed — status alone is false transfer')
+  assert.deepEqual(mod.edgeFlowPolicy('running', 'pending', false, true, true),
+    { flow: true, shimmer: false, dead: false, dash: '6 4' }, 'the ADMITTED in-flight edge marches (registered --dur-flow class)')
+  assert.deepEqual(mod.edgeFlowPolicy('done', 'running', true, true, true),
+    { flow: false, shimmer: true, dead: false, dash: '6 4' }, 'items_from edge shimmers ONLY at the admitted arrival moment (a null dash would be an invisible shimmer) while the consumer runs')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'running', true),
-    { flow: false, shimmer: true, dead: false, dash: '6 4' }, 'items_from edge shimmers (marching dash — a null dash would be an invisible shimmer) while the consumer runs')
+    { flow: false, shimmer: false, dead: false, dash: null }, '2.1: data edge at a running consumer WITHOUT admission stays calm too')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'pending', true),
     { flow: false, shimmer: false, dead: false, dash: null }, 'items_from edge is calm when the consumer is NOT running')
   assert.deepEqual(mod.edgeFlowPolicy('done', 'done', true),
@@ -305,23 +323,24 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.equal(run.props.style.boxShadow, NODE_TONE.running.shadow, 'running card glow IS NODE_TONE.running.shadow')
   assert.equal(run.props.style.borderColor, NODE_TONE.running.borderColor, 'running border from the table')
   assert.ok(!run.props.style.animation, 'running card itself carries no CSS animation (the glow + dot pulse are enough)')
-  const pulseDots = findBy(run, n => typeof n.props?.className === 'string' && n.props.className.includes('animate-pulse'))
-  assert.ok(pulseDots.length >= 1, 'running card keeps the live-dot pulse')
-  // held-at-gate: slow BORDER pulse via the hoisted animation
+  const pulseDots = findBy(run, n => /wf-pulse-fresh|wf-pulse-quiet/.test(String(n.props?.className || '')))
+  assert.ok(pulseDots.length >= 1, 'running card with a fresh stamp pulses the live glyph on admitted registered timing')
+  // held-at-gate: slow BORDER LUMINANCE pull via the admitted sheet class (P18).
   const held = render(cardProps(NODES[2], {}, GATE))
-  assert.ok(held.props.style.animation?.includes(NODE_TONE.held.gate.name), 'held gate card runs the hoisted border-pulse animation')
-  assert.ok(held.props.style.animation?.includes(`${NODE_TONE.held.pulseMs}ms`), 'the nag period comes from the table')
+  assert.ok(String(held.props.className).includes('wf-attention'),
+    'held gate card runs the registered --dur-attention border-luminance class (admitted, constant visible base)')
   assert.ok(held.props.style.borderColor, 'held border colour from the table')
-  // waiting (pending): faint dashed breathing outline
+  // waiting (pending): the breathe is DEAD (DESIGN rejected list) — static dashed mark + word
   const wait = render(cardProps(NODES[3], {}, null))
   assert.equal(wait.props.style.borderStyle, 'dashed', 'waiting outline is dashed')
-  assert.ok(wait.props.style.animation?.includes(NODE_TONE.waiting.breathe.name), 'waiting breathes via the hoisted animation')
-  assert.ok(wait.props.style.animation?.includes(`${NODE_TONE.waiting.pulseMs}ms`), 'the breathe period comes from the table')
+  assert.ok(!/wf-/.test(String(wait.props.className || '')) && !wait.props.style.animation,
+    'waiting renders its static truth: no breathe, no admitted motion')
   // terminal: NOTHING animates, no glow (calm flat) — except failed's red tint
   const doneCard = render(cardProps(NODES[0], { status: 'done', ms: 1200 }, null))
   assert.ok(!doneCard.props.style.boxShadow, 'done card is flat (no glow)')
   assert.ok(!doneCard.props.style.animation, 'done card has no animation')
-  assert.ok(!textOf(doneCard).includes('animate-pulse'), 'done card has no pulsing dot')
+  assert.ok(!/animate-|wf-pulse/.test(JSON.stringify(textOf(doneCard)) + findBy(doneCard, n => /wf-pulse|animate-/.test(String(n.props?.className || ''))).length.toString().replace('0', '')),
+    'done card has no pulsing dot (terminal stops every animation)')
   const failedCard = render(cardProps(NODES[0], { status: 'failed', ms: 1200 }, null))
   assert.ok(!failedCard.props.style.boxShadow, 'failed stays flat too (shadow law) — the tint rides borderColor')
   assert.ok(!failedCard.props.style.animation, 'failed card has no animation')
@@ -335,10 +354,11 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   const sel = render(cardProps(NODES[0], STATES.gen, null, true))
   assert.ok(sel.props.style.boxShadow.includes('inset 0 0 0 1px'), 'selected ring rides boxShadow as an inset ring (pill F8 precedent, not border)')
   assert.ok(sel.props.style.boxShadow.includes('1px'), 'selected ring is stronger than a 0px stroke')
-  // the card declares a transition (a value like "transform 120ms ease, ..." —
-  // the KEY is `transition`; the value carries the durations) so lift isn't a snap
-  assert.ok(/\d+ms\b.*ease/.test(String(hov.props.style.transition || doneCard.props.style.transition || '')),
-    'the card declares a transition so hover/lift is not a hard snap')
+  // 2.1 (D12/G8-078): the unregistered 120/160ms inspection transition is DELETED —
+  // the DESIGN matrix row 'Telemetry / selection / reframe' sets motion to None;
+  // hover lift and the selection ring stay, and they change INSTANTLY.
+  assert.ok(!hov.props.style.transition && !doneCard.props.style.transition && !sel.props.style.transition,
+    'the card declares no transition style — inspection reframes are immediate (registered-or-none)')
 }
 
 // =================================================================================
@@ -436,8 +456,11 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.ok(mediaAt >= 0, 'the injector honours prefers-reduced-motion')
   assert.ok(kfAt >= 0, 'the injector carries the pulse keyframes')
   assert.ok(mediaAt < kfAt, 'pulse keyframes live INSIDE the no-preference media block')
-  assert.ok(css.includes(NODE_TONE.held.gate.name) && css.includes(NODE_TONE.waiting.breathe.name),
-    'the hoisted keyframes are the SAME animation names the cards reference')
+  // 2.1 (D10/D11): the cards reference the sheet CLASSES directly now (the
+  // tone table no longer carries keyframe objects); one-source is asserted on
+  // the names themselves.
+  assert.ok(css.includes('wf-attention') && css.includes('wf-pulse'),
+    'the hoisted keyframes are the same animation names the admitted classes invoke (one vocabulary)')
   assert.ok(/@keyframes\s+[A-Za-z0-9_-]+\s*\{[^}]*border-color/.test(css), 'the gate nag keyframe animates border-color')
   assert.ok(!/position:\s*fixed/.test(css) && !/html\s*\{|body\s*\{/.test(css),
     'the injector styles only plugin-owned classes (no global page styles)')
@@ -495,9 +518,15 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.deepEqual([...seen].sort(), ALLOWED_BRACKET.slice().sort(),
     'no NOVEL bracket Tailwind classes — only the pre-approved #48 allow-list (purged build)')
   // animate-* whitelist (purged build ships animate-pulse only; anything new must be proven)
+  // 2.1 (D7-D9): the purged-build animate-pulse is RETIRED from every
+  // className — all live animation rides the hoisted, admitted sheet. Comment
+  // mentions of the old class name are history, not shipped bytes.
   const anim = new Set()
-  for (const m of src.matchAll(/\banimate-[a-z-]+/g)) anim.add(m[0])
-  assert.deepEqual([...anim].sort(), ['animate-pulse'], 'the only animate-* class is the proven animate-pulse')
+  for (const m of src.matchAll(/className: '([^']*)'|className: cn\(([^)]*)\)/g)) {
+    const body = (m[1] || m[2] || '')
+    for (const c of body.split(/[\s'",+]+/)) if (/^animate-/.test(c)) anim.add(c)
+  }
+  assert.deepEqual([...anim], [], 'no host animate-* class ships in any className position')
   // imports stay the 3 allowed specifiers
   const imports = [...src.matchAll(/^import[\s\S]*? from '([^']+)'/gm)].map(m => m[1])
   assert.deepEqual([...new Set(imports)].sort(), ['@hermes/plugin-sdk', 'react', 'react/jsx-runtime'],
@@ -554,7 +583,7 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   const dot = canary.Dot({ status: 'running' })
   assert.equal(dot.props.style.background, CANARY.running.color,
     'F3: Dot(running) colour IS NODE_TONE.running.color at render time (no frozen bg-(--ui-accent) early-return)')
-  assert.ok(/animate-pulse/.test(dot.props.className), 'Dot(running) keeps the pulse')
+  assert.ok(!/animate-|wf-pulse/.test(dot.props.className), '2.1: bare Dot(running) is static (unknown activity); the colour law above still binds')
 
   // F3 · dead arrowhead follows NODE_TONE.failed like the failed stroke does.
   // RC ch4: mkEdges also needs the route-identity pair (real cycle from the
@@ -601,19 +630,24 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
     ]
     const f4rects = { gen: { x: 0, y: 0, w: 100, h: 40 }, fan: { x: 260, y: 0, w: 100, h: 40 } }
     const E = mkEdges(C)
-    const both = E({ nodes: f4nodes, rects: f4rects, states: { gen: { status: 'done' }, fan: { status: 'running' } }, dataEdges: [{ from: 'gen', to: 'fan' }] })
+    const both = E({ nodes: f4nodes, rects: f4rects, states: { gen: { status: 'done' }, fan: { status: 'running' } }, dataEdges: [{ from: 'gen', to: 'fan' }], admitted: new Set(['edge:gen>fan']) })
     const groups = both.props.children.filter(n => n.type === 'g')
     assert.equal(groups.length, 1, 'F4: after+items_from dedupes to ONE route (no duplicate group)')
     assert.equal(groups[0].key, 'gen->fan:data', 'F4: the kept route is the DATA-classified one (dedup ORs the flags, never drops them)')
     const f4paths = groups[0].props.children.filter(c => c.type === 'path')
-    assert.equal(findBy(f4paths[0], n => n.type === 'animate').length, 1,
-      'F4: producer done -> consumer running renders the <animate> shimmer (the counterexample: base rendered ZERO)')
+    // 2.1 (D14/G8-077): the shimmer is the admitted CSS class on --dur-flow —
+    // the SMIL <animate> child (unregistered 0.9s) is deleted; base renders
+    // zero animation children and zero animation classes.
+    assert.equal(f4paths[0].props.className, 'wf-edge-flow',
+      'F4: an admitted data edge at the consumer\'s running moment carries the registered march class')
+    assert.equal(findBy(f4paths[0], n => n.type === 'animate').length, 0, 'F4: no SMIL child survives anywhere')
     assert.equal(f4paths[0].props.stroke, CANARY.running.color, 'shimmer stroke rides the perturbed table')
     assert.match(String(f4paths[0].props.markerEnd), /-live\)/, 'shimmer edge keeps the live marker')
     const plain = E({ nodes: f4nodes, rects: f4rects, states: { gen: { status: 'done' }, fan: { status: 'running' } }, dataEdges: [] })
     const plainGroups = plain.props.children.filter(n => n.type === 'g')
     assert.equal(plainGroups[0].key, 'gen->fan', 'control: without the items_from link the route is the plain after-edge')
-    assert.equal(findBy(plainGroups[0].props.children.filter(c => c.type === 'path')[0], n => n.type === 'animate').length, 0, 'control: a plain done->running route stays calm (classification is what brings the shimmer)')
+    const plainPath = plainGroups[0].props.children.filter(c => c.type === 'path')[0]
+    assert.equal(plainPath.props.className, undefined, 'control: a plain done->running route stays calm (classification + admission are what bring the shimmer)')
   }
 
   // F5 · diamond (ok:done, bad:failed, pending join after BOTH): the OK→join

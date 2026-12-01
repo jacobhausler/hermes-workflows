@@ -61,11 +61,6 @@ const box = (className, ...kids) =>
 
 const label = text => jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: text })
 
-function Labeled({ name, text, pre }) {
-  if (!text) return null
-  return box('', label(name), box('text-xs text-(--ui-text-secondary)' + (pre ? ' whitespace-pre-wrap' : ''), text))
-}
-
 function parseTime(v) {
   if (v == null) return 0
   if (typeof v === 'number') return v < 1e12 ? v * 1000 : v
@@ -106,8 +101,11 @@ const runningCount = data => data?.counts?.running ?? (data?.runs || []).filter(
 // every raw status keeps its exact word; only done is relabelled Finished.
 const statusLabel = s => !s ? '—' : s === 'done' ? 'Finished' : s
 // Census: an absent count keeps the '?' sentinel — painting absence as
-// zero is the bug class.
-const nodesCount = r => `${countCell(r?.nodes_done, '?')}/${countCell(r?.nodes_total, '?')} terminal`
+// zero is the bug class. Copy law (2.1 overhaul, FINAL.md:365 / G8-067): the
+// census word is 'ended nodes' — 'terminal' folds failures/stops into a word
+// that reads like success; only the fan-out badge keeps 'terminal', and it
+// explains itself adjacent to the count.
+const nodesCount = r => `${countCell(r?.nodes_done, '?')}/${countCell(r?.nodes_total, '?')} ended nodes`
 
 // Fan-out expansion state: which fan-out node is fanned open, and which item is
 // picked. Keyed per run so cards for different runs never share an open state.
@@ -430,13 +428,125 @@ function runClock(run) {
 }
 // END shared-view-model
 
+// -- 2.1 overhaul state tokens + motion admission ------------------------------
+// Wave 1a (VERDICTS §3): the missing state tokens are REGISTERED here and ride
+// the ONE emitted sheet (they are --wf-* rows, never a second --dur/--ease
+// vocabulary). --wf-fold-disclosure-glyph carries the literal proposed value
+// '. / .' (preserved verbatim, documentary); the rendered pair remains ▸ / ▾.
+export const WF_STATE_TOKENS = Object.freeze({
+  '--wf-fold-min-clean': '6',
+  '--wf-tray-row-h': '24px',
+  '--wf-tray-row-h-expanded': '34px',
+  '--wf-held-glyph': '"◇"',
+  '--wf-fold-disclosure-glyph': '. / .',
+  '--wf-gate-nag-luminance': '30%'
+})
+// JS-side mirrors of the registered rows — one source, so a deck reading the
+// CSS var and the renderer can never disagree.
+const HELD_GLYPH = JSON.parse(WF_STATE_TOKENS['--wf-held-glyph'])
+const FOLD_MIN_CLEAN = Number(WF_STATE_TOKENS['--wf-fold-min-clean'])
+const FOLD_GLYPH = { closed: '▸', open: '▾' }
+
+// The shipped motion allocator, finally CALLED (N06 / G8-084: it shipped with
+// zero call sites and every live effect bypassed it). One shared instance —
+// FINAL ch.3: "Production must supply a single shared allocator … do not
+// instantiate one allocator per lane." Render passes submit their candidates;
+// a component's pass owns its id-set, so effects that left the render get
+// their slot cancelled and the N=12 budget never leaks. Reduced preference
+// cancels existing effects (setReduced drain) and the keyframes sit inside the
+// sheet's reduced guard, so no animation class resolves.
+const motionBridge = (() => {
+  // LAZY: the allocator region's MOTION_CAP/MOTION_CLASSES consts sit below
+  // this block (TDZ), so the instance is built on first render-pass use, not
+  // at module-eval. One instance for the whole file — no per-lane allocator.
+  let alloc = null
+  const ensure = () => alloc || (alloc = createMotionAllocator({ clock: () => Date.now() }))
+  const owners = new Map()
+  let reduced = null
+  const readReduced = () => {
+    try { return !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches) } catch { return false }
+  }
+  function pass (owner, candidates) {
+    const a = ensure()
+    const want = readReduced()
+    if (want !== reduced) { reduced = want; a.setReduced(want) }
+    a.advance(Date.now())
+    const ids = new Set()
+    const admitted = new Set()
+    for (const c of candidates) {
+      ids.add(c.id)
+      const v = a.request(c)
+      if (v.verdict === 'active') admitted.add(c.id)
+    }
+    const prev = owners.get(owner)
+    if (prev) for (const id of prev) if (!ids.has(id)) a.cancel(id)
+    owners.set(owner, ids)
+    return admitted
+  }
+  // Phase alignment (G8-075): the pulse continues from the ORIGINAL activity
+  // anchor across redraws and remounts — a negative delay starts the CSS
+  // animation mid-period at the shared phase.
+  function phaseDelay (id) {
+    const p = alloc && alloc.phaseOf(id, Date.now())
+    return p == null || !(p > 0) ? undefined : `-${Math.round(p)}ms`
+  }
+  return { pass, phaseDelay, alloc: () => alloc }
+})()
+
+/** Admit one running-glyph pulse under the registered fresh/quiet gate
+ *  (<=5 s fresh, >5 s quiet, unknown never pulses — the view-model block's
+ *  activity law). Returns the class + phase delay; a refused (over budget),
+ *  reduced or unknown-activity glyph renders STATIC with its words. */
+function glyphPulse(id, idle, activityTsMs) {
+  if (idle == null) return { cls: '', delay: undefined }
+  const gid = `glyph:${id}`
+  const token = idle <= FRESH_ACTIVITY_S ? '--dur-pulse-fresh' : '--dur-pulse-quiet'
+  const admitted = motionBridge.pass(gid, [{ id: gid, cls: 'glyph', token, ts: activityTsMs }]).has(gid)
+  if (!admitted) return { cls: '', delay: undefined }
+  return { cls: idle <= FRESH_ACTIVITY_S ? 'wf-pulse-fresh' : 'wf-pulse-quiet', delay: motionBridge.phaseDelay(gid) }
+}
+
+/** A wall-stamp (ms) -> the activity pair {idle, ts} every pulsing reader
+ *  feeds glyphPulse — future/invalid stamps read unknown (the dash, never a
+ *  fabricated fresh; the view-model block's idleS law at ms precision). */
+function activityOf(m) {
+  const idle = idleS(m)
+  const la = m && m.last_activity
+  return { idle, ts: typeof la === 'number' && Number.isFinite(la) && la > 0 ? la * 1000 : undefined, m }
+}
+
+/** P18 (Wave 1d): the ONE node-card motion decision, admitted through the
+ *  shared allocator on REGISTERED timing —
+ *  held  = slow border-luminance pull (constant visible base, static glyph),
+ *  done/failed entry = one 240ms dim-settle / one 320ms accent settle,
+ *  everything else still. A refused or reduced card renders its static truth;
+ *  the incumbent 1600ms whole-border nag and the pending breathe are gone. */
+export function cardMotion(runId, def, status, st, gate) {
+  const id = `card:${runId}:${def.id}`
+  const cands = []
+  if (status === 'held') {
+    const heldTs = gate && gate.id === def.id && gate.held_at ? parseTime(gate.held_at) : undefined
+    cands.push({ id, cls: 'attention', token: '--dur-attention', ts: heldTs })
+  } else if (status === 'done' || status === 'failed') {
+    cands.push({ id, cls: 'transition', token: status === 'failed' ? '--dur-failed' : '--dur-done',
+      oneShot: true, key: `settle:${runId}:${def.id}:${status}:${st?.updated ?? st?.ms ?? 'x'}` })
+  }
+  const admitted = motionBridge.pass(id, cands).has(id)
+  return {
+    cls: admitted
+      ? (status === 'held' ? 'wf-attention' : status === 'failed' ? 'wf-settle-failed' : 'wf-settle-done')
+      : '',
+    delay: admitted ? motionBridge.phaseDelay(id) : undefined
+  }
+}
+
 /** One dense line: `1.2k▸86 · 3⚡ · 4🔧 [· $0.012]`; live adds a heartbeat
  *  `● 4s`. The heartbeat pulses on KNOWN activity (the view-model block's
  *  laws): a running child with no valid activity stamp reads an em-dash with
  *  nothing pulsing. A running node also carries the wall meter word —
  *  `● 4s · near-wall` — the read model's {elapsed_s, wall_s, p95_s, meter}
  *  verbatim; absent stays absent, never invented. */
-function Vitals({ m, live, size, cost, wall }) {
+function Vitals({ m, live, size, cost, wall, mid }) {
   if (!m) return null
   const fs = size === 'xs' ? 10 : 11
   const sep = jsx('span', { style: { opacity: 0.45 }, children: '·' })
@@ -449,14 +559,19 @@ function Vitals({ m, live, size, cost, wall }) {
     else if (m.cost === 0 && hasRecordedActivity(m)) parts.push(jsx('span', { title: 'zero cost with recorded activity — seat-billed', children: 'COST included' }))
   }
   if (m.attempts > 1) parts.push(jsx('span', { title: 'schema/parse retry', children: `↻${exactCount(m.attempts)}` }))
-  const s = live ? idleS(m) : null
+  const act = live ? activityOf(m) : { idle: null, ts: undefined }
+  // 2.1 (D8/G8-075): the heartbeat rides the REGISTERED fresh/quiet pulse
+  // through the shared allocator — no host animate-pulse literal. Unknown
+  // activity and over-budget glyphs stay static; the IDLE seconds word speaks
+  // either way.
+  const pulse = live ? glyphPulse(`vitals:${mid || 'm'}`, act.idle, act.ts) : { cls: '', delay: undefined }
   const beat = live
     ? jsxs('span', {
         title: m.last_desc ? `last: ${m.last_desc}` : 'seconds since the child last did something',
-        style: { display: 'inline-flex', alignItems: 'center', gap: 3, color: idleTone(s), fontVariantNumeric: 'tabular-nums' },
+        style: { display: 'inline-flex', alignItems: 'center', gap: 3, color: idleTone(act.idle), fontVariantNumeric: 'tabular-nums' },
         children: [
-          jsx('span', { className: s != null ? 'animate-pulse' : '', style: { display: 'inline-block', width: 6, height: 6, borderRadius: 999, background: idleTone(s) } }),
-          jsx('span', { children: s == null ? '—' : `${s}s` })
+          jsx('span', { className: pulse.cls, style: { display: 'inline-block', width: 6, height: 6, borderRadius: 999, background: idleTone(act.idle), animationDelay: pulse.delay } }),
+          jsx('span', { children: act.idle == null ? '—' : `${act.idle}s` })
         ]
       })
     : null
@@ -494,7 +609,7 @@ function useTick(on) {
 
 /** Per-item peek for the transcript card's FanStrip ONLY. The page's node truth
  *  lives in NodePanel (O2); the tail pre is gone — the log route is the one tail. */
-function ItemDetail({ row, compact }) {
+function ItemDetail({ row, compact, runId, nodeId }) {
   const pre = (name, text, tone) => text
     ? box('', label(name), jsx('pre', {
         style: { maxHeight: compact ? 160 : '35vh', color: tone || 'var(--ui-text-secondary)' },
@@ -508,12 +623,12 @@ function ItemDetail({ row, compact }) {
   return box(
     'flex flex-col gap-2',
     box('flex items-center gap-2 text-xs',
-      jsx(Dot, { status: row.status }),
+      jsx(Dot, { status: row.status, act: m ? { ...activityOf(m), id: `item:${runId || 'x'}:${nodeId || 'x'}:${row.index}` } : null }),
       jsx('span', { className: 'font-medium', children: `item ${row.index}` }),
       jsx('span', { className: 'text-(--ui-text-tertiary)', children: row.label }),
       jsx(Badge, { variant: 'outline', children: row.status }),
       row.ms ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: fmtDur(row.ms) }) : null,
-      m ? jsx(Vitals, { m, live: row.status === 'running', cost: true }) : null),
+      m ? jsx(Vitals, { m, live: row.status === 'running', cost: true, mid: `${runId || 'x'}:${nodeId || 'x'}.${row.index}` }) : null),
     lastDesc ? box('text-[0.6875rem] text-(--ui-text-tertiary)', `last: ${lastDesc}`) : null,
     pre('goal', row.goal),
     // A cancelled child is not a failure — its reason line rides the
@@ -550,7 +665,7 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
           color: r.status === 'pending' || r.status === 'skipped' || r.status === 'stopped' || r.status === 'cancelled' ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
           textDecoration: r.status === 'skipped' ? 'line-through' : 'none'
         },
-        children: [jsx(Dot, { status: r.status }), jsx('span', { children: r.label }),
+        children: [jsx(Dot, { status: r.status, act: r.status === 'running' && m ? { ...activityOf(m), id: `chip:${runId}:${nodeId}:${r.index}` } : null }), jsx('span', { children: r.label }),
           r.status === 'running' && m
             ? jsx('span', { style: { color: idleTone(idle), opacity: 0.9 }, children: `${countCell(calls, '?')}⚡${idle != null ? ` ${idle}s` : ''}` })
             : outTok != null ? jsx('span', { style: { opacity: 0.6 }, children: kfmt(outTok) }) : null]
@@ -699,15 +814,20 @@ function bandRows(cols, availW, widthOf, colGap) {
   return bands
 }
 
-export function Dot({ status }) {
+export function Dot({ status, act }) {
   if (status === 'running') {
     // The running branch consults the ONE table BEFORE its early return:
     // the accent rides an inline style read from NODE_TONE.running.color at
     // render time, so perturbing the table moves this dot too.
+    // 2.1 (D7/G8-075, P18 fresh/quiet gate): the pulse is ADMITTED through the
+    // shared allocator on registered timing — only KNOWN activity pulses
+    // (<=5 s fresh, >5 s quiet), stored `running` alone never does, and the
+    // words beside the glyph carry the state without the motion.
+    const p = glyphPulse((act && act.id) || 'anon', act && act.idle, act && act.ts)
     return jsx('span', {
       'aria-hidden': true,
-      className: 'inline-block size-1.5 shrink-0 animate-pulse rounded-full',
-      style: { background: (NODE_TONE.running || NODE_TONE.pending).color }
+      className: `inline-block size-1.5 shrink-0 rounded-full${p.cls ? ' ' + p.cls : ''}`,
+      style: { background: (NODE_TONE.running || NODE_TONE.pending).color, animationDelay: p.delay }
     })
   }
   // #48: the ui tone column of the ONE table is the single source (the old
@@ -953,7 +1073,7 @@ function FanStrip({ runId, def, rows, picked }) {
         ]
       }) : null,
       jsx(ItemChips, { runId, nodeId: def.id, rows, picked: picked?.index, size: 'sm' }),
-      picked ? jsx(ItemDetail, { row: picked, compact: true }) : null
+      picked ? jsx(ItemDetail, { row: picked, compact: true, runId, nodeId: def.id }) : null
     ]
   })
 }
@@ -996,7 +1116,10 @@ export function MiniGraph({ detail }) {
     const nstate = states[def.id] || null
     const out = nstate?.output
     // read-once: the guard and the interpolation below share this binding
-    const apiCalls = nstate ? nstate.metrics?.api_calls : null
+    // read-once (metrics_missing law): one binding serves the ⚡ cell AND the
+    // fresh/quiet pulse gate — a torn re-read can't split the two views.
+    const nmetrics = nstate ? nstate.metrics : null
+    const apiCalls = nmetrics ? nmetrics.api_calls : null
     // SHARED set-size law: the pill counts the membership the caller
     // carries (def._fanMembers, computed once per render from fanItems —
     // committed records, declared items, finished AND started indices; the
@@ -1025,7 +1148,7 @@ export function MiniGraph({ detail }) {
         cursor: fo ? 'pointer' : undefined
       },
       children: [
-        jsx(Dot, { status: st }),
+        jsx(Dot, { status: st, act: nmetrics ? { ...activityOf(nmetrics), id: `mini:${detail.id}:${def.id}` } : null }),
         jsx('span', { children: def.id }),
         st === 'running' && apiCalls != null
           ? jsx('span', { title: 'api calls', style: { fontSize: 9, color: EDGE_TONE.running }, children: `${apiCalls}⚡` })
@@ -1052,7 +1175,7 @@ export function MiniGraph({ detail }) {
     ref,
     style: { position: 'relative', display: 'block', maxWidth: '100%', padding: MINI.pad },
     children: [
-      jsx(Edges, { nodes, rects, states, gate }),
+      jsx(Edges, { nodes, rects, states, gate, admitted: admitEdgeFlow(detail.id, nodes, states, gate, []) }),
       ...bands.map((row, bi) =>
         jsxs('span', {
           style: { position: 'relative', display: 'flex', alignItems: 'flex-start', gap: MINI.colGap, minWidth: 0 },
@@ -1230,9 +1353,9 @@ export function safeProfileLabel(map, sessionId) {
 // row is history between actions, not a section nagging the reader. groupRuns
 // is DELETED, paneModel is the one table (husk law rides unchanged).
 
-// Compact progress for the rail pills: `${nodes_done}/${nodes_total}`, and
-// '?' whenever either count is absent — an absent count is never fabricated
-// as '?' when either count is absent — the same honest sentinel as
+// Compact progress for the rail/tray/pane rows: the BARE `${nodes_done}/${nodes_total}`
+// fraction (the row fact 'interrupted · 4/9' rides this, never the census
+// word); '?' whenever either count is absent — the same honest sentinel as
 // nodesCount(); a known zero still reads 0 (no-fabrication law).
 const pillProgress = r =>
   (r?.nodes_done != null && r?.nodes_total != null) ? `${countCell(r.nodes_done, '?')}/${countCell(r.nodes_total, '?')}` : '?'
@@ -1963,24 +2086,26 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   const fc = rows && rows.length ? fanCounts(rows) : null
   const dur = st?.ms ? fmtDur(st.ms) : ''
   const m = st?.metrics || null
-  // #48: every visual decision reads the ONE tone table. Running glows (soft
-  // accent shadow + the live-dot pulse from Dot); held-at-gate nags with a
-  // slow border pulse; waiting breathes on the dashed outline; terminal
-  // states are calm and FLAT (no shadow, no animation — the calm law), with
-  // failed keeping a loud static red tint on its border.
+  // #48: every visual decision reads the ONE tone table. 2.1 (P18/N06): the
+  // running card carries the fresh/quiet ADMITTED glyph pulse (known activity
+  // only); held nags with the slow registered border-luminance pull when
+  // admitted, plus the static ◇ + word; pending is a calm dashed mark with
+  // its word — the breathe is dead. Terminal states are FLAT (no shadow, no
+  // animation), failed keeping a loud static red tint, entered by exactly one
+  // settled animation. Inspection reframes are immediate (no 120/160ms
+  // literals, no transition-colors classes): hover is a static lift.
   const tone = NODE_TONE[status] || NODE_TONE.pending
-  const animation = tone.calm || status === 'running'
-    ? undefined
-    : status === 'held' && tone.gate
-      ? `${tone.gate.name} ${tone.pulseMs}ms ease-in-out infinite`
-      : tone.breathe
-        ? `${tone.breathe.name} ${tone.pulseMs}ms ease-in-out infinite`
-        : undefined
+  const motion = cardMotion(runId, def, status, st, liveGate)
+  const act = m ? { ...activityOf(m), id: `card:${runId}:${def.id}` } : null
+  // Attempt scars (DESIGN.md:178, "attempt ticks on the card footer"): a
+  // retry leaves up to three static 3px ticks PLUS the exact count — scars
+  // persist after a successful retry; they never multiply the card.
+  const scars = m && m.attempts > 1 ? Math.min(Math.max((m.attempts | 0) - 1, 0), 3) : 0
   const glow = hovered ? (tone.shadowHover || tone.shadow) : tone.shadow
   return jsxs(
     'div',
     {
-      className: 'shrink-0 rounded-md border bg-transparent',
+      className: cn('shrink-0 rounded-md border bg-transparent', motion.cls),
       style: {
         width: CARD_W,
         background: 'var(--ui-sidebar-surface-background, var(--card))',
@@ -1994,8 +2119,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
           ? [glow, `inset 0 0 0 1px color-mix(in srgb, ${tone.color} 55%, transparent)`].filter(Boolean).join(', ')
           : glow || undefined,
         transform: hovered && !tone.calm ? 'translateY(-1px)' : undefined,
-        transition: 'transform 120ms ease, box-shadow 160ms ease, border-color 160ms ease',
-        animation
+        animationDelay: motion.delay
       },
       children: [
         jsxs(
@@ -2007,17 +2131,17 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             // the handler and the click dies silently (non-stack nodes never
             // opened the panel). Never call .get() on an atom.
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
-            className: 'w-full cursor-pointer px-2 py-1.5 text-left transition-colors hover:text-foreground',
+            className: 'w-full cursor-pointer px-2 py-1.5 text-left hover:text-foreground',
             children: [
               box(
                 'flex items-center gap-1.5',
-                jsx(Dot, { status }),
+                jsx(Dot, { status, act }),
                 jsx(Codicon, { name: isGate ? 'eye' : 'robot', size: '0.8em', className: 'text-(--ui-text-tertiary)' }),
                 box('min-w-0 flex-1 truncate text-xs font-medium', def.id)
               ),
               box(
                 'mt-1 flex items-center gap-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
-                jsx('span', { children: statusLabel(status) }),
+                jsx('span', { children: status === 'held' ? `${HELD_GLYPH} ${statusLabel(status)}` : statusLabel(status) }),
                 fc ? jsx('span', { children: fanSummary(fc) }) : null,
                 // The card's elapsed is the NODE clock
                 // (record ms — the child wall this node billed), a different
@@ -2030,7 +2154,19 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 def.profile ? jsx('span', { title: `as @${def.profile}`, children: `as @${def.profile}` }) : null,
                 modelTag(def) ? jsx('span', { title: def.model, style: { marginLeft: 'auto', opacity: 0.85 }, children: modelTag(def) }) : null
               ),
-              m ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs' })) : null
+              m ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', mid: `${runId}:${def.id}` })) : null,
+              // Footer attempt scars: static ticks, exact count in the title;
+              // never an animation, never a ghost card.
+              scars
+                ? jsx('span', {
+                    'aria-hidden': true,
+                    title: `${m.attempts} attempts — ${scars} scar${scars === 1 ? '' : 's'} kept after success (footer attempt ticks)`,
+                    style: { display: 'inline-flex', gap: 2, marginTop: 3 },
+                    children: Array.from({ length: scars }, (_, i) => jsx('span', {
+                      style: { display: 'inline-block', width: 3, height: 3, background: (NODE_TONE.skipped || NODE_TONE.pending).color }
+                    }, `scar-${i}`))
+                  }, 'scars')
+                : null
             ]
           },
           'head'
@@ -2076,28 +2212,23 @@ const METER_TONE = { 'on-track': EDGE_TONE.running, 'near-wall': EDGE_TONE.held,
 // the canvas NodeCard, the mini-DAG pill, the edges and the timeline all read
 // this table — colours come from EDGE_TONE (the single literal palette), so a
 // forked palette is impossible by construction. state x intensity ->
-// {color, borderColor, shadow, pulseMs, calm, ui, gate, breathe}.
-// Laws: running/held glow (shadow) and carry a pulse period; EVERY terminal
-// state (done/failed/stopped/skipped) is calm: pulseMs null && shadow null —
-// terminal states stop every animation. failed stays LOUD through its static
-// red borderColor tint, not a glow.
-const GATE_PULSE = {
-  name: 'wf-gate-nag', durMs: 1600,
-  keyframes: '@keyframes wf-gate-nag {\n  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }\n  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) 30%, transparent); }\n}'
-}
-const BREATHE = {
-  name: 'wf-breathe', durMs: 2600,
-  keyframes: '@keyframes wf-breathe {\n  0%, 100% { opacity: 1; }\n  50% { opacity: 0.45; }\n}'
-}
-
+// {color, borderColor, shadow, calm, ui}.
+// Laws: running/held glow (shadow); EVERY terminal state (done/failed/stopped/
+// skipped) is calm: shadow null — terminal states stop every animation. failed
+// stays LOUD through its static red borderColor tint, not a glow.
+// 2.1 (D10/D11, P18/N06): the pulseMs/gate/breathe columns and the GATE_PULSE
+// 1600ms / BREATHE 2600ms keyframes are DELETED — held/running motion is now
+// admitted through the shared allocator and rides the registered
+// --dur-attention / --dur-pulse-* sheet; pending is a static neutral dashed
+// mark plus its word (DESIGN rejected list: "breathing pending state").
 export const NODE_TONE = {
-  pending: { color: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, shadow: null, pulseMs: BREATHE.durMs, calm: false, ui: 'muted', gate: null, breathe: BREATHE },
-  running: { color: EDGE_TONE.running, borderColor: EDGE_TONE.running, shadow: '0 0 10px 0 color-mix(in srgb, var(--ui-accent) 30%, transparent)', shadowHover: '0 2px 14px 1px color-mix(in srgb, var(--ui-accent) 45%, transparent)', pulseMs: 900, calm: false, ui: 'accent', gate: GATE_PULSE, breathe: BREATHE },
-  held: { color: EDGE_TONE.held, borderColor: EDGE_TONE.held, shadow: '0 0 10px 0 color-mix(in srgb, var(--ui-warning, var(--ui-accent)) 26%, transparent)', pulseMs: GATE_PULSE.durMs, calm: false, ui: 'warn', gate: GATE_PULSE, breathe: null },
-  done: { color: EDGE_TONE.done, borderColor: EDGE_TONE.done, shadow: null, pulseMs: null, calm: true, ui: 'good', gate: null, breathe: null },
-  failed: { color: EDGE_TONE.failed, borderColor: 'color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 70%, transparent)', shadow: null, pulseMs: null, calm: true, ui: 'bad', gate: null, breathe: null },
-  stopped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, shadow: null, pulseMs: null, calm: true, ui: 'muted', gate: null, breathe: null },
-  skipped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, shadow: null, pulseMs: null, calm: true, ui: 'muted', gate: null, breathe: null }
+  pending: { color: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, shadow: null, calm: false, ui: 'muted' },
+  running: { color: EDGE_TONE.running, borderColor: EDGE_TONE.running, shadow: '0 0 10px 0 color-mix(in srgb, var(--ui-accent) 30%, transparent)', shadowHover: '0 2px 14px 1px color-mix(in srgb, var(--ui-accent) 45%, transparent)', calm: false, ui: 'accent' },
+  held: { color: EDGE_TONE.held, borderColor: EDGE_TONE.held, shadow: '0 0 10px 0 color-mix(in srgb, var(--ui-warning, var(--ui-accent)) 26%, transparent)', calm: false, ui: 'warn' },
+  done: { color: EDGE_TONE.done, borderColor: EDGE_TONE.done, shadow: null, calm: true, ui: 'good' },
+  failed: { color: EDGE_TONE.failed, borderColor: 'color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 70%, transparent)', shadow: null, calm: true, ui: 'bad' },
+  stopped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, shadow: null, calm: true, ui: 'muted' },
+  skipped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, shadow: null, calm: true, ui: 'muted' }
 }
 // The ask vocabulary says 'waiting', the read model says 'pending' — the SAME
 // entry, not a twin: one table, one voice.
@@ -2162,11 +2293,20 @@ function fnv1a64 (text) {
   return h.toString(10)
 }
 export function styleHrefFor (css) { return `hermes-workflows.${fnv1a64(css)}.css` }
-// The consolidated sheet: the fifteen registered tokens first, then the two
-// hoisted keyframes inside the reduced-motion guard. This is the ONE emitted
-// stylesheet — the golden bytes live in tests/ship20-style-identity.golden.css.
-const MOTION_TOKEN_CSS = `:root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n}`
-export const MOTION_CSS = `${MOTION_TOKEN_CSS}\n@media (prefers-reduced-motion: no-preference) {\n${GATE_PULSE.keyframes}\n${BREATHE.keyframes}\n}`
+// The consolidated sheet: the fifteen registered timing tokens and the 2.1
+// state tokens first, then the hoisted keyframes + admitted classes inside the
+// reduced-motion guard. This is the ONE emitted stylesheet — the golden bytes
+// live in tests/ship20-style-identity.golden.css (regenerated by
+// `node tests/ship20-style-identity.mjs --rewrite` after a CSS edit; the
+// content digest in STYLE_HREF re-versions the emission automatically).
+const MOTION_TOKEN_CSS = `:root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n${Object.keys(WF_STATE_TOKENS).map(k => `  ${k}: ${WF_STATE_TOKENS[k]};`).join('\n')}\n}`
+// 2.1 (Wave 1c): the admitted effect vocabulary. Every live animation names a
+// REGISTERED duration/easing token — running glyphs on the fresh/quiet pulses,
+// the held attention pull (constant visible base via --wf-gate-nag-luminance,
+// never a blink to transparent), the admitted edge march at --dur-flow, and
+// the one-shot 320ms/240ms entry settles.
+const WF_KEYFRAME_CSS = '@keyframes wf-pulse {\n  0%, 100% { opacity: 1; }\n  50% { opacity: 0.45; }\n}\n.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-breathe) infinite; }\n.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-breathe) infinite; }\n@keyframes wf-attention {\n  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }\n  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }\n}\n.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }\n@keyframes wf-march {\n  from { stroke-dashoffset: 10; }\n  to { stroke-dashoffset: 0; }\n}\n.wf-edge-flow { animation: wf-march var(--dur-flow) var(--ease-flow) infinite; }\n@keyframes wf-settle-failed {\n  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }\n  to { box-shadow: 0 0 0 0 transparent; }\n}\n.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }\n@keyframes wf-settle-done {\n  from { filter: brightness(1.25); }\n  to { filter: brightness(1); }\n}\n.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }'
+export const MOTION_CSS = `${MOTION_TOKEN_CSS}\n@media (prefers-reduced-motion: no-preference) {\n${WF_KEYFRAME_CSS}\n}`
 export const STYLE_HREF = styleHrefFor(MOTION_CSS)
 
 // The single hoisted style injector (the ONLY style-element call in the file).
@@ -2178,15 +2318,18 @@ export function PolishStyles() {
 }
 // @scope stylesheet-identity end
 
-/** Pure edge-flow decision (exported so node can pin the truth table):
- *  running upstream => march; items_from data edge => shimmer ONLY while the
- *  consumer runs (data arriving is the live moment, calm after); dead dashed,
- *  never animated, when the upstream failed OR the downstream can no longer
- *  run (`canRun === false`, the readiness the read model derives from
- *  dependencies + blocked_by) and its upstream is settled:
- *  done | failed | blocked. Pending => faint dots;
+/** Pure edge-flow decision (exported so node can pin the truth table).
+ *  2.1 (D13/P20/G8-077): a running upstream ALONE no longer marches — false
+ *  transfer. Motion (march or data-arrival shimmer) is admitted explicitly
+ *  through the shared allocator (`admitted`), rendered as the CSS class
+ *  .wf-edge-flow on registered --dur-flow/--ease-flow timing (the SMIL
+ *  0.9s literal and its unconditional mount are deleted). Dead-dash and
+ *  pending-dot laws are unchanged: dead dashed, never animated, when the
+ *  upstream failed OR the downstream can no longer run (`canRun === false`,
+ *  the readiness the read model derives from dependencies + blocked_by) and
+ *  its upstream is settled: done | failed | blocked. Pending => faint dots;
  *  everything else calm. */
-export function edgeFlowPolicy(upState, downState, dataFlow = false, canRun = true) {
+export function edgeFlowPolicy(upState, downState, dataFlow = false, canRun = true, admitted = false) {
   if (upState === 'failed') return { flow: false, shimmer: false, dead: true, dash: '3 3' }
   // Readiness-aware dead-dash: a join whose deps are no longer all satisfiable
   // (a failed sibling makes dep_satisfied false / blocked_by non-empty for the
@@ -2195,10 +2338,12 @@ export function edgeFlowPolicy(upState, downState, dataFlow = false, canRun = tr
   if (downState === 'pending' && canRun === false && (upState === 'done' || upState === 'failed' || upState === 'blocked')) {
     return { flow: false, shimmer: false, dead: true, dash: '3 3' }
   }
-  if (dataFlow) return downState === 'running'
+  if (dataFlow) return downState === 'running' && admitted
     ? { flow: false, shimmer: true, dead: false, dash: '6 4' }
     : { flow: false, shimmer: false, dead: false, dash: null }
-  if (upState === 'running') return { flow: true, shimmer: false, dead: false, dash: '6 4' }
+  if (upState === 'running') return admitted
+    ? { flow: true, shimmer: false, dead: false, dash: '6 4' }
+    : { flow: false, shimmer: false, dead: false, dash: '6 4' }
   if (upState === 'pending') return { flow: false, shimmer: false, dead: false, dash: '2 4' }
   return { flow: false, shimmer: false, dead: false, dash: null }
 }
@@ -2391,7 +2536,7 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
   return `M ${x1} ${y1} C ${x1 + cx * 0.6} ${c1y}, ${x2 - cx * 0.6} ${c2y}, ${x2} ${y2}`
 }
 
-function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
+function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
   // Marker ids are document-global in SVG; several graphs on one page (page
   // canvas + N transcript cards) must not share them or arrowheads cross-wire.
   const mid = `wf-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
@@ -2452,7 +2597,7 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
     // policy gets the readiness input (canRun) derived above, so a join a
     // failed sibling doomed reads dead on EVERY feeding edge, not just the
     // one leaving the failure.
-    const policy = edgeFlowPolicy(up, down, e.data, canRunNow(nodes.find(n => n.id === e.to)))
+    const policy = edgeFlowPolicy(up, down, e.data, canRunNow(nodes.find(n => n.id === e.to)), !!admitted?.has(`edge:${e.from}>${e.to}`))
     const d = routeEdge(x1, y1, x2, y2, rects, [e.from, e.to])
     // One deterministic tint per route, cycling by
     // dependency order. The identity stroke rides the SAME routed d as a
@@ -2468,16 +2613,16 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
           }, 't'),
           jsx('path', {
             d,
+            // 2.1 (D14/G8-077): the march is a CSS animation on the admitted
+            // in-flight edge only (class below), riding --dur-flow /
+            // --ease-flow inside the sheet's reduced guard — the inline SMIL
+            // <animate> at an unregistered 0.9s is deleted, and calm states
+            // mount no animation at all (edgeFlowPolicy enforces it).
+            className: policy.flow || policy.shimmer ? 'wf-edge-flow' : undefined,
             fill: 'none', stroke: policy.shimmer ? NODE_TONE.running.color : tone, strokeWidth: 1.5,
             strokeDasharray: policy.dash ?? undefined,
             markerEnd: `url(#${mid}-${policy.dead ? 'dead' : 'live'})`,
-            opacity: up === 'pending' && !e.data ? 0.55 : 0.95,
-            // SMIL candy: flowing while live (inline <animate>, no Tailwind
-            // animate-*); terminal states never get an <animate> child — the calm
-            // law is enforced inside edgeFlowPolicy (flow/shimmer false once calm).
-            children: policy.flow || policy.shimmer
-              ? jsx('animate', { attributeName: 'stroke-dashoffset', from: 10, to: 0, dur: '0.9s', repeatCount: 'indefinite' })
-              : undefined
+            opacity: up === 'pending' && !e.data ? 0.55 : 0.95
           }, 'state'),
           jsx('path', {
             d, fill: 'none', stroke: tint, strokeWidth: 0.8, strokeDasharray: '2 3', opacity: 0.85
@@ -2506,6 +2651,29 @@ function Edges({ nodes, rects, states, gate, dataEdges = [] }) {
       ...paths
     ]
   })
+}
+
+/** Collect this render's edge-motion candidates and submit them to the shared
+ *  allocator (P20/G8-077): motion rides ONLY explicit admission — a dependency
+ *  edge whose upstream runs, or a data edge at its consumer's arrival moment.
+ *  Returns the admitted id-set the Edges render consults. */
+function admitEdgeFlow(runId, nodes, states, gate, dataEdges = []) {
+  const cands = []
+  const seen = new Set()
+  const push = (from, to) => {
+    const k = `edge:${from}>${to}`
+    if (seen.has(k)) return
+    seen.add(k)
+    cands.push({ id: k, cls: 'edge', token: '--dur-flow' })
+  }
+  for (const n of nodes) for (const a of n.after || []) {
+    if ((states[a]?.status || 'pending') === 'running') push(a, n.id)
+  }
+  for (const e of dataEdges) {
+    const down = nodes.find(x => x.id === e.to)
+    if (down && nodeState(down, states, gate) === 'running') push(e.from, e.to)
+  }
+  return motionBridge.pass(`edges:${runId}`, cands)
 }
 
 /** Fan-out: the real card in front + the numeric items badge.
@@ -2582,21 +2750,21 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
       if (!on && !nodeSelected) $selNode.set({ runId, nodeId: def.id })
     },
     className: cn(
-      'shrink-0 rounded-md border bg-transparent text-left transition-colors hover:text-foreground',
+      'shrink-0 rounded-md border bg-transparent text-left hover:text-foreground',
       picked === row.index ? 'border-(--ui-accent)' : 'border-(--ui-stroke-secondary)'
     ),
     style: { width: 168, background: 'var(--ui-sidebar-surface-background, var(--card))', opacity: row.status === 'pending' ? 0.6 : 1 },
     children: [
       box(
         'flex items-center gap-1.5',
-        jsx(Dot, { status: row.status }),
+        jsx(Dot, { status: row.status, act: row.metrics ? { ...activityOf(row.metrics), id: `item:${runId}:${def.id}:${row.index}` } : null }),
         jsx('span', { className: 'min-w-0 flex-1 truncate text-xs font-medium', children: `#${row.index} ${row.label}` }),
         jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', children: statusLabel(row.status) })
       ),
       box(
         'mt-1 flex items-center gap-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
         ms ? jsx('span', { children: ms }) : null,
-        row.metrics ? jsx(Vitals, { m: row.metrics, live: row.status === 'running', size: 'xs' }) : null
+        row.metrics ? jsx(Vitals, { m: row.metrics, live: row.status === 'running', size: 'xs', mid: `${runId}:${def.id}.${row.index}` }) : null
       )
     ]
   }, row.index)
@@ -2708,7 +2876,7 @@ export function GraphView({ detail }) {
     className: 'relative flex items-start flex-col',
     style: { gap: 112, padding: '20px 48px 48px' },
     children: [
-      jsx(Edges, { nodes, rects, states, gate: detail.gate, dataEdges }),
+      jsx(Edges, { nodes, rects, states, gate: detail.gate, dataEdges, admitted: admitEdgeFlow(detail.id, nodes, states, detail.gate, dataEdges) }),
       ...bands.map((row, bi) =>
         jsx('div', {
           className: 'flex w-full shrink-0 items-start',
@@ -2798,9 +2966,12 @@ function Timeline({ detail }) {
             // (node.started → node.finished on the event spine).
             jsx('span', { className: 'shrink-0 text-(--ui-text-tertiary)', title: 'child wall (node.started → node.finished)', children: fmtDur(end - sp.start) })),
           jsx('div', {
+            // 2.1 (D9/G8-075): an open live bar is STATIC + the words — the
+            // unregistered animate-pulse is gone; the child wall duration and
+            // (on a running node) the wall-meter word speak liveness.
             className: 'relative h-2 w-full rounded-sm bg-(--ui-stroke-secondary)/40',
             children: jsx('div', {
-              className: cn('absolute top-0 h-2 rounded-sm', !sp.end && live && 'animate-pulse'),
+              className: 'absolute top-0 h-2 rounded-sm',
               style: { left: pct(sp.start), width: `calc(${pct(end)} - ${pct(sp.start)})`, minWidth: 2, background: tone, opacity: sp.kind === 'gate' ? 0.7 : 0.9 }
             })
           }),
@@ -3231,7 +3402,7 @@ function NodePanel({ detail }) {
     'flex flex-col gap-3 border-t border-(--ui-stroke-secondary) p-4',
     box(
       'flex items-center gap-2',
-      jsx(Dot, { status: hdrStatus }),
+      jsx(Dot, { status: hdrStatus, act: shown.metrics ? { ...activityOf(shown.metrics), id: `panel:${detail.id}:${def.id}` } : null }),
       box('min-w-0 flex-1 truncate text-sm font-medium', name),
       jsx(Badge, { variant: 'outline', children: statusLabel(hdrStatus) }),
       // F2 desktop (RATIFY): delegation badge — ONLY when the def carries

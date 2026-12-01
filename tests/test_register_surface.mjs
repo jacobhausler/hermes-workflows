@@ -235,23 +235,26 @@ function rectsFor(defs) {
   return rects
 }
 {
+  // 2.1 (D13/D14/G8-077): a running source ALONE no longer marches (false
+  // transfer); the SMIL <animate> at an unregistered 0.9s is deleted. Motion
+  // rides only the admitted set, as a CSS class on registered --dur-flow
+  // timing inside the sheet's reduced guard.
   const states = { a: { status: 'running' }, b: { status: 'pending' }, c: { status: 'failed' }, d: { status: 'pending' } }
   const svg = Edges({ nodes, rects: rectsFor(nodes), states, gate: null })
-  // RC ch4: one <g> per route; the <animate> law is checked on the STATE path.
   const groups = svg.props.children.filter(x => x && x.type === 'g')
   assert.equal(groups.length, 4, 'every edge renders')
   for (const g of groups) {
     const p = g.props.children.filter(c => c && c.type === 'path')[0]
-    const from = g.key.split('->')[0]
+    assert.equal(p.props.className, undefined, `${g.key}: no admission, no march — running alone never animates`)
     const kids = (Array.isArray(p.props.children) ? p.props.children : [p.props.children]).filter(Boolean)
-    const anims = kids.filter(k => k && k.type === 'animate')
-    if (states[from].status === 'running') {
-      assert.equal(anims.length, 1, `${g.key}: running source gets exactly one <animate>`)
-      assert.equal(anims[0].props.attributeName, 'stroke-dashoffset')
-    } else {
-      assert.equal(anims.length, 0, `${g.key}: non-running source gets NO <animate>`)
-    }
+    assert.equal(kids.filter(k => k && k.type === 'animate').length, 0, `${g.key}: SMIL is dead (the 0.9s literal is gone)`)
   }
+  const svg1 = Edges({ nodes, rects: rectsFor(nodes), states, gate: null, admitted: new Set(['edge:a>b']) })
+  const gb = svg1.props.children.filter(x => x && x.type === 'g').find(g => g.key === 'a->b')
+  const pb = gb.props.children.filter(c => c && c.type === 'path')[0]
+  assert.equal(pb.props.className, 'wf-edge-flow', 'the admitted in-flight route marches via the registered class')
+  for (const g of svg1.props.children.filter(x => x && x.type === 'g' && x.key !== 'a->b'))
+    assert.equal(g.props.children.filter(c => c && c.type === 'path')[0].props.className, undefined, `${g.key}: only the admitted route animates`)
 }
 {
   // all-terminal graph: zero animate children anywhere.
