@@ -2,6 +2,155 @@
 
 ## Unreleased
 
+- docs(sweep): library/ + scripts/ docstrings and the starter-set README rows made truthful (bd_2026-11-13-h8bl). Text-only drift: root README counted "Six" packaged starter graphs after decision-park landed (Seven is the census; the table now carries the decision-park row) and quoted "share your tuned graph back" against issue #50 when the phrase is the ask of #51 (#50 is the submit-for-study door action); decision-park.json's meta said "hold it a week" while the gate holds at the #475 day cap (hold_timeout=86400, capture.timeout=86400); scripts/pin_delta_check.py cited scripts/graph_path_ban.py, retired at #319 — now marked retired; scripts/graph_diagram.py's LAYOUT RULE spec omitted the join->"room" lane mapping its code implements (join is a first-class kind since jam-h25); scripts/changelog_assemble.py's NAMING grammar loosened "2-6 digits | letter + 1-40 [A-Za-z0-9._-]" into "digits"; scripts/retention.py's env list omitted WF_RETENTION_CACHE_PATTERNS and WF_JANITOR_RECEIPT and named a phantom WF_RECEIPT_DIR no code reads. All other library/README lines, graph claims and script docstrings verified against the shipped code (see the bead close note). No behavior change; no gate moved.
+
+- docs(examples): the derived diagram table reproduces its own census, the smoke
+  map row and card match the shipped bytes (bd_2026-11-13-q3s4, surface
+  examples/**). scripts/diagram_readme.py lost the `| grep '^examples/'` scoping
+  when a colliding docs-sweep rebuilt examples/diagrams/README.md from the
+  unfixed generator (3f3d7a18 fixed the shipped file; 997d37f5 regenerated it
+  back to the unscoped command, whose output is 83 paths, not the printed
+  receipt's 24). The generator line is fixed and the table rebuilt through it,
+  so the L5 byte-stable derived contract holds and the census command
+  re-reproduces its receipt (examples/ 24 = 24 table + 0 queue). The map row and
+  the smoke cards claimed "no schemas"; examples/basics/smoke.json has carried
+  two minimal `{result}` schemas since #169, and the schemas are load-bearing
+  for a provider smoke (a route that answers with garbage must FAIL, not pass
+  quietly) — both texts now say so, and the smoke png was re-shot through the
+  vendored archify renderer with local chrome-headless-shell (Google Chrome for
+  Testing 158.0.8127.88, viewer chrome hidden by injected style) with the qa
+  receipt restamped at the new bytes. The admission-lap map row said the `where`
+  ladder removes "the peer seat" and the `by` patch rides "the report's
+  context"; the shipped bytes put the `where` seam on the audit lane and the
+  `by` verb-family patch on the work node's goal (no report node exists), and
+  the row now matches them. Verified by running, not reading: all 24 example
+  graphs pass `wf.py validate` (the two capability-class pins, blind-council and
+  rubric-repair, refuse on a clean seat BY NAME with the valid list exactly as
+  their descriptions and tests/test_examples_hw_gft.py declare, and validate
+  ok:true once `settings.models` binds them — proven live); `graph_diagram.py
+  --check --all` green; every diagrams/README sha256 (24 candidate + 21 png)
+  and qa expected_nodes count recomputed and matching; the receipts digest-pin
+  claim holds for all 14 author-run receipts (drift disclosed in receipt prose or
+  attribution-only per portable law 10); tests/test_diagram_law.py (26),
+  test_examples.py (6), test_door_examples_z79.py (30),
+  test_examples_bundle_ypx.py (16), test_examples_hw_gft.py (29),
+  test_example_blind_council.py (9) and the per-example pins all green;
+  make_public audit: 0 scrub hits.
+  A second lap on the same bead closed the two clean-seat wording lies this
+  surfaced: the map's blueprint clause now says `validate` holds only on a seat
+  with the pinned capability classes bound (rubric-repair has no receipts dir, so
+  the old bare "+ `validate`" asserted a clean-seat pass that the tested
+  refusal-by-name contract explicitly denies), the rubric-repair map row
+  discloses its `council_a` pin the way blind-council's row already did, and
+  human-atom's run-as-is sentence moved from "a fresh install" to "a fresh
+  clone" — test_packaging pins the zip's examples set and human-atom is not in
+  it, so a catalog-installed box never has the file. human-atom's description
+  edit sits past the 110-char subtitle window, so no candidate, png, or table
+  sha rotated (regenerated + `--check --all` exit 0; diagram table UNCHANGED;
+  diagram_law, examples, hw_gft, bundle_ypx, packaging green).
+
+- fix(seats): the pool .cap mint records its provenance in <seats>/.cap.src — the record is the audit surface — and a seed that cannot be recorded prints a WORKFLOW_SEAT_POOL_WARN instead of dissolving silently.
+  The pool's estate-wide truth is minted first-writer-wins by whichever admission
+  hits the door first, and the env > fresh-.env short-circuit means a
+  VALID-but-wrong seed lives forever (owner incident 2026-11-27: a serve-proc
+  env of 16 beat the .env 48; the documented delete-and-reseed repair re-minted
+  the poison silently while the poisoning env lived). Every mint now records
+  "<knob> <pid> <iso-ts>" — the knob that spoke (env/.env/config/default, or
+  unknown for a bare seed) — beside the cap via atomic replacement; the record
+  is read directly (the seats:true view was cut at SLIM-30 A6), and operations.md teaches the repair
+  that follows from it: read the provenance before re-seeding, and an `env`
+  source means the seeding serving process must be restarted or the knob moved,
+  or the delete re-seeds the same value. The seed write's OSError branch (a
+  transient FS failure that left the in-process cap forked from the pool's, to
+  be re-minted differently by the next writer) is no longer silent: it warns
+  once and still degrades honestly. Provenance is recorded at mint; a pool
+  seeded before this change has no sidecar until its next re-seed. Re-seeding retires the
+  previous writer before publishing the new cap, so a failed sidecar write also
+  reads null rather than attributing the new cap to the previous writer.
+  Pinned by tests/test_seat_cap_provenance_w2n14.py (knob-attribution through
+  the real admission seam, first-writer-wins provenance stability, band-invalid
+  re-seed refreshing attribution, the loud unrecordable branch, unknown and
+  absent provenance). (The e2e lines this row first shipped in
+  tests/test_seats_status_read_6og.py went with that surface's SLIM-30 A6
+  deletion; the file-direct reads above carry those legs.)
+
+- fix(launcher): the child-launcher resolution is ONE law for the door, the runner's boot re-resolve, and every tick/watchdog-driven door respawn; the candidate set gains /opt/homebrew/bin (stock Apple-Silicon location); both launcher spawn-failure texts name the launcher they tried; INSTALL.md states the serving-process PATH/HOME precondition.
+  Pre-fix there were two laws: the door resolved owner setting > env > serving
+  PATH > four curated candidates > bare 'hermes', and the runner, at boot,
+  re-resolved a missing pin under a second, weaker law (PATH which + bare
+  fallback only) that could not reach the operator knobs or any install
+  location. On the default fresh macOS install the candidate set was blind to
+  the brew CLI at /opt/homebrew/bin/hermes while launchd/Finder-launched
+  backends carry a PATH that does not include it — a root-owned systemd unit on
+  Linux with a user install is the same silent miss, since Path.home() consults
+  the unit's HOME. Every node then died typed 'launcher spawn failed' naming
+  neither the launcher nor the serving process, and the death-table's advice
+  (per-run run.json surgery) re-derived the miss on the next run. Now: one
+  resolver in wfcommon (the door seam and the runner boot both call it; the
+  weaker law is collapsed, not extended), the Apple-Silicon location in the
+  shipped candidates, the launcher named in the node-spawn death and the
+  display-title probe refusal, an INSTALL.md Requirements bullet teaching that
+  the serving process must resolve `hermes` on its own PATH — units and app
+  launches carry their own — and a death-table fork that distinguishes fixing
+  the BOOT (pin settings.hermes_bin / HERMES_WF_HERMES_BIN, or give the unit
+  the PATH) from repairing a moved absolute pin. Pinned by
+  tests/test_launcher_resolution_w2n15.py (knob order, candidate discovery,
+  the shipped set's contents, door/runner law identity, and a real runner boot
+  where a missing pin resolves through the operator env — the shape the weaker
+  law died on), with tests/test_launcher_recovery_851.py's fails-closed leg
+  pinned hermetically under the unified law.
+
+- fix(door): gate heads now lint `when` refs against the runner's closed committed-answer field set (w1-10, landed pre-fold at c7dc3a4) — a typo'd field after `out.<gate>.` used to sail validate green because the class-(1) advisory only consulted the head's schema and a gate has none; `gate_committed_fields` mirrors the wf.py park kind law (human/timer/check kinds), the advisory row is phrased as provably dead, and a statically-unknown kind (malformed wait) stays silent. The after-ref error row also gained difflib near-miss candidates (n=2, cutoff=0.6, same shape as `unknown_graph_key_msg`) and a banked accepting example (`RULE_EXAMPLES[unknown_after_ref]`); no-near-miss keeps the legacy message byte-identical (w1-19). Pinned at the fix by `tests/test_door_typo_lints_w1_10_w1_19.py` (23 checks: per-kind warnings, shipped-example negative controls, advisory-not-fatal via the CLI envelope, candidate cap, table immutability).
+
+- fix(desktop): the Runs list refetch cadence derives liveness from the WHOLE-CENSUS histogram, not the loaded window (w1-01, landed pre-fold at 65ea251 + 93701e6) — the pane previously decided hot/cold from `!TERMINAL` over the rows it had already fetched, so a visible page of terminal rows cold-pollled at 30 s while active runs lived outside the window. `listQuery()` now reads the `counts` every page carries (wfcommon.run_summary: counts cover the complete census) and goes hot on running|held|pending > 0; a payload with no counts key keeps the window predicate as the honest legacy-server fallback, and no data at all is cold, never hot. Pinned at the fix by `tests/test_poll_census_wide_w1.mjs`, which drives the real fetcher and the real `listQuery().refetchInterval` over paged worlds: hot-by-census, cold/stop, truncated, explicit unknown.
+
+- feat(release): changelog_assemble.py is now the machine-checkable version law (gauntlet-2 w2N-01/-02/-03) — fragments may carry a first-line `bump: patch|minor|major` header (default patch; minor for any new feature or new top-level graph key, major for removal/rename of a published contract), a new `plan` verb decides each cut on three separate lines (plugin.yaml-vs-CODE_VERSION parity; tag uniqueness of both the declared version and the computed floor against refs/tags AND origin with annotated tags peeled to their target commit; the minimum next version computed from pending classes — highest class wins), and a non-empty `fold` refuses before writing when `v<floor>` already exists. The release number is a fold output, not an opinion: the candidate that re-issued the published v1.4.13 tag (ancestor 9d84714f) with six undocumented behavior commits and recovered the push refusal by `git tag -f` is now impossible to fold — the collision is caught at the gate, not at the optional push, and the owner gate (never self-grant a major) stays on the release ACT. Pinned by `tests/test_release_identity_crew2a.py`; `changelog.d/README.md` and AGENTS 4d teach the law at the same commit.
+
+- chore(ci): ignore the `p01-home-*/` temp-home prefix at the repo root.
+  `tests/test_agent_experience_p01.py` builds its fake HERMES_HOME with
+  `tempfile.TemporaryDirectory(dir=ROOT)` so the runner path guard accepts it.
+  The ignore family covered `tests/home*` and root `home-*/` but not this
+  prefix, so any crash between create and cleanup leaves an unignored
+  directory in an otherwise clean tree — enough to trip every porcelain-
+  gated lane boot check and the publish scrub. One-line ignore rule; no
+  runtime surface.
+
+- pack provenance is derived from a clean pack surface, not asserted (w2N-05):
+  `scripts/pack.py build()` now refuses before writing any byte unless
+  `git status --porcelain` over the declared pack surface (every INCLUDE_FILES
+  path and INCLUDE_PATTERNS glob, including untracked files the globs would
+  swallow) is empty — so the `source_commit` stamped into `install.json` is the
+  commit whose tree was actually packed. Dirt elsewhere cannot change a ZIP
+  byte and does not gate. `HERMES_WF_PACK_ALLOW_DIRTY=1` (any value but `0`)
+  waives the gate and the stamp is then ASSERTED, said so in the refusal text
+  and the header law; byte-identical repeated builds are determinism evidence,
+  never provenance — two identically dirtied clones build identical, equally
+  mis-stamped zips, which is why the twice-built inventory claim no longer
+  counts as a cleanliness record. Pinned by
+  tests/test_pack_provenance_w2n05.py.
+
+- docs(sweep): every relative link and #anchor in the tree now resolves at
+  candidate 93701e6 (bd_2026-11-13-t1ae). The derived diagram table no longer
+  links unshot pngs: scripts/diagram_readme.py emits an unlinked `render
+  pending` marker when <name>.png is absent (crew-shape, bead-to-prod.workflow
+  and council-shape rows carried a live link while their png sha256 column
+  already said —), and examples/diagrams/README.md was rebuilt through the
+  generator so the L5 byte-stable derived contract holds. The vendored archify
+  schemas README linked two upstream files that are not in the vendored subset
+  (../renderers/lifecycle/README.md and ../references/delivery-contract.md);
+  both became plain-text pointers and the vendored-text deviation is recorded in
+  ARCHIFY_VERSION. The remaining 186 links and 12 fragments across all 67 *.md
+  files verified resolving; tests/test_diagram_law.py (26 contracts) and
+  tests/test_skill_docs.py green.
+
+- Doc-surface corrections (gauntlet-2 w2N-11/12/13): the examples/ first-run quickstart now teaches the REAL verb surface —
+  `workflow{action:"start"}` / `workflow{action:"status"}` — instead of a `workflows start|status` CLI the pack never shipped
+  (the shipped pin resolves step verbs against the door's ACTIONS table, not literal prose); the frozen-route flag-strip docs
+  state the drop as UNCONDITIONAL (since #709) and no shipped doc teaches the retired env/marker arms as live anymore (the
+  arms are dead, a leftover marker file is inert — delete on sight); and launch_runs_root's "legacy" docstring is retired
+  honestly: on a shared host it is the PRIMARY estate root — the shared library shelf, the lane registry and the default
+  seat's current runs live there and every profile-scoped seat reaches them through the dual-read paths, now pinned by a
+  shipped test so a future dead-code deletion cannot strand the shelf.
 ## 1.4.13 — 2026-11-25
 
 Patch release: 28 merged commits over v1.4.12 (oldest 927f67c2,
