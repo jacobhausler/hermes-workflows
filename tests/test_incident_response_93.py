@@ -105,7 +105,7 @@ def engine_case(root, name, sequence, deadline):
                     "exit " + str(sequence[min(attempt, len(sequence) - 1)]))
         return None
 
-    result = wf.park_gate(run, run.name, gate,
+    result = wf.park_gate(run, gate,
                           {n["id"]: n for n in graph["nodes"]}, consume)
     mirror = json.loads((run / "gates" / "recovery-probe.parked.json").read_text())
     diag = run / "incident-diagnostic.json"

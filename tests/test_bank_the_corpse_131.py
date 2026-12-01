@@ -225,7 +225,7 @@ try:
     started = (datetime.now(timezone.utc) - timedelta(seconds=100)).isoformat()
     child = {"pid": kid.pid, "log_path": str(lp), "started": started, "attempt": 0, "skey": "s#a0"}
     threading.Thread(target=kid.wait, daemon=True).start()   # reap: zombie = dead
-    res = wf._adopt_child(meta, node, {"f": node}, 0, child, None)
+    res = wf._adopt_child(meta, node, 0, child, None)
     corpus = r / "nodes" / "f.0.corpus"
     man = json.loads((corpus / "manifest.json").read_text()) if corpus.is_dir() else {}
     bk = banked(r)

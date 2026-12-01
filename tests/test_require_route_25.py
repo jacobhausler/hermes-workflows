@@ -194,23 +194,23 @@ PROOF = {"model": "gpt-6-sol-900k", "provider": "openai-codex",
          "route_verified": "openai-codex/gpt-6-sol-900k"}
 # mismatch: door proved openai/m-1, row says the fallback served it
 r = {"status": "done", "served_model": "qwen38-next"}
-out2 = wfmod._route_hold(meta, dict(r), PROOF)
+out2 = wfmod._route_hold(dict(r), PROOF)
 check("commit hold: fallback served despite alive-proof -> route_unavailable",
       out2.get("status") == "failed" and out2.get("error_class") == "route_unavailable", out2)
 check("commit hold: the record NEVER carries node_def (golden-solo leak guard)",
       "node_def" not in out2, out2)
 # match (literal)
 check("commit hold: matching served_model passes",
-      wfmod._route_hold(meta, {"status": "done", "served_model": "gpt-6-sol-900k"}, PROOF)["status"] == "done")
+      wfmod._route_hold({"status": "done", "served_model": "gpt-6-sol-900k"}, PROOF)["status"] == "done")
 # match (provider/model form recorded by core)
 check("commit hold: provider-qualified served matches",
-      wfmod._route_hold(meta, {"status": "done", "served_model": "openai-codex/gpt-6-sol-900k"}, PROOF)["status"] == "done")
+      wfmod._route_hold({"status": "done", "served_model": "openai-codex/gpt-6-sol-900k"}, PROOF)["status"] == "done")
 # unknown served (no row): never counted
 check("commit hold: unknown served passes (never invents known)",
-      wfmod._route_hold(meta, {"status": "done", "served_model": None}, PROOF)["status"] == "done")
+      wfmod._route_hold({"status": "done", "served_model": None}, PROOF)["status"] == "done")
 # no proof key: legacy runs byte-behave (no hold)
 check("commit hold: no route_verified -> no hold (legacy identity)",
-      wfmod._route_hold(meta, {"status": "done", "served_model": "whatever"},
+      wfmod._route_hold({"status": "done", "served_model": "whatever"},
                         {"model": "m-1"})["status"] == "done")
 # alias match via seat config
 seat = Path(tmp_dir.name) / "seatA"; seat.mkdir(exist_ok=True)
@@ -218,7 +218,7 @@ seat = Path(tmp_dir.name) / "seatA"; seat.mkdir(exist_ok=True)
 class FRResult(dict):
     def get(self, k, d=None):
         return str(seat) if k == "profile_home" else dict.get(self, k, d)
-out5 = wfmod._route_hold(meta, FRResult({"status": "done", "served_model": "sol"}),
+out5 = wfmod._route_hold(FRResult({"status": "done", "served_model": "sol"}),
                          {"model": "sol", "route_verified": "openai-codex/gpt-6-sol-900k"})
 check("commit hold: alias that resolves to the verified route passes",
       out5.get("status") == "done", out5)

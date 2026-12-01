@@ -157,7 +157,7 @@ try:
           "wait": {"until_argv": PROBE_FAIL, "every_s": 0.2, "timeout_s": 600}}
     r1 = mk("pw-gate", {"name": "pw-gate", "nodes": [g1]})
     started = time.time()
-    res = wf.park_gate(r1, "pw-gate", g1, {"await-ci": g1}, lambda: "stopped")
+    res = wf.park_gate(r1, g1, {"await-ci": g1}, lambda: "stopped")
     took = time.time() - started
     check(res == "stopped" and took < 30,
           "park_gate: an exit-1 probe keeps the park legitimate (no early settle)", f"{res} in {took:.1f}s")
@@ -168,7 +168,7 @@ try:
           "park_gate: an exit-1 probe is not a dispatcher strike (strikes stayed 0)")
 
     # restart replay: a fresh park on the SAME run dir keeps the clock
-    res = wf.park_gate(r1, "pw-gate", g1, {"await-ci": g1}, lambda: "stopped")
+    res = wf.park_gate(r1, g1, {"await-ci": g1}, lambda: "stopped")
     check(res == "stopped",
           "park_gate: re-park inside the still-live persisted box keeps waiting")
     pk1b = json.loads((r1 / "gates" / "await-ci.parked.json").read_text())
@@ -177,7 +177,7 @@ try:
     pk1b["watch"]["blocked_since"] = time.time() - 21601   # past the default 6 h box
     (r1 / "gates" / "await-ci.parked.json").write_text(json.dumps(pk1b))
     started = time.time()
-    res = wf.park_gate(r1, "pw-gate", g1, {"await-ci": g1}, lambda: None)
+    res = wf.park_gate(r1, g1, {"await-ci": g1}, lambda: None)
     check(res == "failed" and time.time() - started < 2,
           "park_gate: an aged persisted clock fails fast on the first tick after restart")
     nrec = json.loads((r1 / "nodes" / "await-ci.json").read_text())
@@ -193,7 +193,7 @@ try:
           "wait": {"until_argv": PROBE_GONE, "every_s": 0.2, "timeout_s": 600}}
     r3 = mk("pw-strike", {"name": "pw-strike", "nodes": [g3]})
     started = time.time()
-    res = wf.park_gate(r3, "pw-strike", g3, {"await-x": g3}, lambda: None)
+    res = wf.park_gate(r3, g3, {"await-x": g3}, lambda: None)
     check(res == "failed" and time.time() - started < 30,
           "park_gate: an undispatchable probe strikes and settles failed before the author bound")
     we = watchdog_evs(r3)
@@ -203,14 +203,14 @@ try:
     # clean wake: a released park clears the persisted clock
     g4 = {"id": "timer", "type": "gate", "after": [], "wait": {"wait_s": 1}}
     r4 = mk("pw-timer", {"name": "pw-timer", "nodes": [g4]})
-    res = wf.park_gate(r4, "pw-timer", g4, {"timer": g4}, lambda: None)
+    res = wf.park_gate(r4, g4, {"timer": g4}, lambda: None)
     pk4 = json.loads((r4 / "gates" / "timer.parked.json").read_text())
     check(res == "released" and "watch" not in pk4,
           "park_gate: a clean wake clears the persisted watchdog clock", str(pk4))
 
     # disabled: the aged file is left alone, the park holds as before
     os.environ["WF_PARK_WATCHDOG"] = "0"
-    res = wf.park_gate(r1, "pw-gate", g1, {"await-ci": g1}, lambda: "stopped")
+    res = wf.park_gate(r1, g1, {"await-ci": g1}, lambda: "stopped")
     check(res == "stopped",
           "park_gate: WF_PARK_WATCHDOG=0 disables the watchdog (aged clock ignored)")
     os.environ["WF_PARK_WATCHDOG"] = "1"

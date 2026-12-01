@@ -237,7 +237,7 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-boundary-") as tdir:
         check("wake: resident probe admits before removal", not wfcommon.wait_spec_ok(gate["wait"]))
         good.unlink()
         with patch.object(wf, "_aux_run", side_effect=RuntimeError("must not spawn")) as spawn:
-            result = wf.park_gate(run, run.name, gate, {gate["id"]: gate}, lambda: None)
+            result = wf.park_gate(run, gate, {gate["id"]: gate}, lambda: None)
         record = json.loads((run / "nodes" / "probe.json").read_text())
         check("wake: missing entrypoint fails before any subprocess",
               result == "failed" and not spawn.called

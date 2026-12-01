@@ -372,7 +372,7 @@ def adopt_probe(tag, log_text, stop_set=False):
     child = {"pid": kid.pid, "log_path": str(lp), "skey": "sk-a0", "attempt": 0,
              "started": datetime.fromtimestamp(started_ns / NS).isoformat(timespec="microseconds"),
              "started_ns": started_ns}
-    return wf._adopt_child(meta, node, {"ad": node}, None, child,
+    return wf._adopt_child(meta, node, None, child,
                             {"type": "object", "required": ["result"]})
 
 CHATTER = json.dumps({"note": "progress only"})        # unfenced: a coercion, not an answer

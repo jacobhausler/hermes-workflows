@@ -70,7 +70,7 @@ print("job finished", flush=True)
             while time.monotonic() < end:
                 job = wfcommon.jload(r / "jobs/work.json")
                 rec = wfcommon.jload(r / "nodes/work.json") or {}
-                if job and not wfcommon._verify_spawn_rec(r, node, {"work": node}, rec):
+                if job and not wfcommon._verify_spawn_rec(node, {"work": node}, rec):
                     break
                 if p.poll() is not None:
                     raise AssertionError("runner exited before registration: " + p.communicate()[0].decode()

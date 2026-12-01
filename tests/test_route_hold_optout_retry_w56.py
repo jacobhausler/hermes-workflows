@@ -69,7 +69,7 @@ meta = {"_run": RUN, "_spawn_n": {}, "_procs_lock": threading.Lock(), "_procs": 
 
 # ---- H1: require_route:false + mismatched served -> PASS (escape hatch is live)
 n1 = dict(BASE_NODE, require_route=False)
-r1 = wf._route_hold(meta, {"status": "done", "served_model": "model-elsewhere"}, n1)
+r1 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"}, n1)
 check("H1 require_route:false: mismatched served PASSES the commit hold (opt-out is live code)",
       r1.get("status") == "done" and r1.get("error_class") != "route_unavailable", r1)
 check("H1 the contradicted proof is dropped from the node def at hold time",
@@ -78,25 +78,25 @@ check("H1 the contradicted proof is dropped from the node def at hold time",
 # ---- H2: defaults.require_route:false resolves the opt-out (door precedence)
 RUN_D = mkrun("rh-defs", BASE_NODE)
 meta_d = dict(meta, _run=RUN_D)
-r2 = wf._route_hold(meta_d, {"status": "done", "served_model": "model-elsewhere"},
+r2 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
                     dict(BASE_NODE))
 # door write path: apply_graph_defaults bakes the fill BEFORE graph.json lands —
 # the ONE precedence resolves on the def, no per-spawn graph re-read.
 _gd = wf.wfcommon.apply_graph_defaults({"name": "rh-defs",
     "defaults": {"require_route": False}, "nodes": [dict(BASE_NODE)]})
 (RUN_D / "graph.json").write_text(json.dumps(_gd))
-r2b = wf._route_hold(meta_d, {"status": "done", "served_model": "model-elsewhere"},
+r2b = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
                      dict(_gd["nodes"][0]))
 check("H2 graph defaults.require_route:false also skips the hold",
       r2b.get("status") == "done", r2b)
 
 # ---- H3: no opt-out -> #25 byte-identical
-r3 = wf._route_hold(meta, {"status": "done", "served_model": "model-elsewhere"},
+r3 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
                     dict(BASE_NODE))
 check("H3 no opt-out: mismatch still fails typed route_unavailable",
       r3.get("status") == "failed" and r3.get("error_class") == "route_unavailable", r3)
-r4 = wf._route_hold(meta, {"status": "done", "served_model": PIN}, dict(BASE_NODE))
-r5 = wf._route_hold(meta, {"status": "done", "served_model": None}, dict(BASE_NODE))
+r4 = wf._route_hold({"status": "done", "served_model": PIN}, dict(BASE_NODE))
+r5 = wf._route_hold({"status": "done", "served_model": None}, dict(BASE_NODE))
 check("H3 matching served passes; unknown (None) still never counted",
       r4.get("status") == "done" and r5.get("status") == "done")
 

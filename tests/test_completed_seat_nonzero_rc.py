@@ -200,7 +200,7 @@ def _adopt(tag, cap, schema):
     child = {'pid': 424242, 'skey': 'wf:' + tag + ':fan:0:t.dead', 'log_path': str(lp),
              'started': started, 'attempt': 0}
     node = {'id': 'fan', 'type': 'agent', 'goal': 'g'}
-    return wfmod._adopt_child(_adopt_meta(r), node, {'fan': node}, 0, child, schema)
+    return wfmod._adopt_child(_adopt_meta(r), node, 0, child, schema)
 
 # ---- E: adopted malformed_turn, banner + markup, no schema (wf.py:6801 cure) ----
 recE = _adopt('fjac6-e', BANNER + MARKUP, None)

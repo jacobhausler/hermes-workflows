@@ -45,7 +45,7 @@ for capture in ("", '```json\n{"result":"answer before stop"}\n```\n'):
 
         try:
             with patch.object(wf, "_proc_alive", side_effect=stopped_during_probe):
-                result = wf._adopt_child(meta, node, {"fan": node}, 0, rec,
+                result = wf._adopt_child(meta, node, 0, rec,
                                         {"type": "object", "required": ["result"]})
             passed = (result.get("status") == "failed"
                       and result.get("error_class") == "cancelled"

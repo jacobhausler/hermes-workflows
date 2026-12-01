@@ -384,7 +384,7 @@ try:
     # est-gzmm: wait for the PARSEABLE pid, not mere file existence — existence
     # fires at open() and the grandchild may not be resident yet when adoption walks.
     gc_b4 = read_pid_marker(marker, timeout=15)[0]
-    rec = wf._adopt_child(ameta, {"id": "fan"}, {"fan": {"id": "fan"}}, 0,
+    rec = wf._adopt_child(ameta, {"id": "fan"}, 0,
                           {"pid": ap.pid, "log_path": str(log), "skey": "wf:adopt-fixture",
                            "started": wf.now(), "attempt": 0}, None)
     try:

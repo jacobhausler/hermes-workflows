@@ -437,7 +437,7 @@ def _hermes_bin():
 
 runner_alive = _common.runner_alive
 
-def _gw_restart_window_match(r, anchor_iso):
+def _gw_restart_window_match(anchor_iso):
     """#8 (P0, remaining half): observed gw-restart reason. The incident shape
     is the gateway itself being SIGTERMed for a restart while the sweep takes
     the runner down — the death window then shows a `Received SIGTERM` line in
@@ -558,7 +558,7 @@ def _reap_silent_death(r):
         # host gateway log within +/-120 s of the last event ts / wf.pid mtime),
         # the event says so. Never fatal: an absent/unreadable log keeps the
         # bare reason byte-identical (S2-S4 pins in tests/test_reaper_reason_8).
-        if _gw_restart_window_match(r, _death_anchor(r)) and \
+        if _gw_restart_window_match(_death_anchor(r)) and \
                 "; gw-restart window match" not in reason:
             reason = reason + "; gw-restart window match"
         events = [{"ts": now_iso, "event": "runner.reaped", "prev_pid": pid, "reason": reason}]
@@ -577,7 +577,7 @@ def _reap_silent_death(r):
                 # loaded — NOT active_child(r, n, byid), which always probes the
                 # BASE file and would call a live fan-out item's pid a ghost
                 # (PR #82 review, F1). A verifiably-live child is adopted.
-                if _common._verify_spawn_rec(r, n, byid, rec):
+                if _common._verify_spawn_rec(n, byid, rec):
                     continue   # live child: adoption owns it
                 ev = {"ts": now_iso, "event": "node.interrupted", "node": n["id"],
                       "pid": rec.get("pid"), "skey": rec.get("skey"),
@@ -993,7 +993,7 @@ def _alias_provider_pair(requested, seat_raw, tiers, known_names=()):
     so both gates speak one alias vocabulary; semantics byte-identical)."""
     return _common.alias_provider_pair(requested, seat_raw, tiers, known_names)
 
-def model_preflight(requests, tiers, seat_raw):
+def model_preflight(requests, seat_raw):
     """Pure (no I/O): the FEEDBACK #43 model preflight, run at run/amend submit time
     after the route table is computed and before the first wave (spawn).
 
@@ -1202,7 +1202,7 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         # route for the PER-ROUTE reasoning check (same target id as the route table).
         requests.append((n["id"], requested_model, provider, n,
                          eff_provider, route_model))
-    pf_err = model_preflight(requests, tiers, _seat_model_cfg())
+    pf_err = model_preflight(requests, _seat_model_cfg())
     if pf_err:
         return pf_err, None, None
     return None, table, routes
@@ -4243,7 +4243,7 @@ def act_status(args):
         pass
     return out
 
-def _wait_foreign(args, r, st, resolved_via):
+def _wait_foreign(args, st, resolved_via):
     """#58: wait on a run resolved OUTSIDE the caller's resolved root. Read-only
     watch: follow to a terminal/attention state, never spawn (the runner belongs to
     the owner's root; _spawn_runner from here would stamp the wrong HERMES_HOME and
@@ -4274,7 +4274,7 @@ def act_wait(args):
     if not st:
         return {"error": "unknown run_id"}
     if resolved_via:   # #58: read convenience only — never spawn a runner from a foreign root
-        return _wait_foreign(args, r, st, resolved_via)
+        return _wait_foreign(args, st, resolved_via)
     top_alive = None
     if st["status"] in ("running", "pending", "interrupted"):
         top_alive = bool(st.get("runner_live"))   # A2 one-read law: THE ONE read
