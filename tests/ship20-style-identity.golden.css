@@ -48,4 +48,9 @@
   to { filter: brightness(1); }
 }
 .wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }
+@keyframes wf-collection-fold {
+  from { transform: translateY(0.3em); }
+  to { transform: none; }
+}
+.wf-collection-fold { animation: wf-collection-fold var(--dur-collapse) var(--ease-settle) 1; }
 }
