@@ -5571,8 +5571,10 @@ DOOR_ENV = "WORKFLOW_DOOR"
 _DOOR_AMBER_PAUSE_S = 15.0      # amber: ONE bounded pause, spawn-anyway after
 _DOOR_PARK_MAX_S = 120.0        # red: park = min(remaining wall * 0.5, this)
 _DOOR_FAST_DEATH_MS = 60_000    # a rc!=0 death at/inside this is convoy-shaped
-_DOOR_CHILD_FAULT_TCLASSES = frozenset({"config_input"})  # typed child-side fast
-# deaths: the create was absorbed, the CHILD's config was wrong — never convoy.
+_DOOR_UNOWNED_TCLASSES = frozenset({"crashed"})  # deaths NO child turn owns —
+#  the ONLY convoy candidates (empty capture / external signal / on_exit
+#  crash). A typed child-side death (config_input, cap_exhausted, ratelimit,
+#  an untyped report the harvest classed) proves the create was absorbed.
 
 def _door_enabled():
     """The one knob (spec §6): anything but `off` is on. Off == the ledger is
@@ -9405,16 +9407,18 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     sk = {"skey": skey, "attempts": attempt + 1} if skey else {}
     # est-ilnvx: stamp the outcome the death ALREADY KNOWS — one ledger line
     # per spawn that reached judgment, at the seam where the first-death facts
-    # are settled (early_death / timed_out / rc). convoy = the create was
-    # dropped (silent past the first-call window, or a fast rc!=0 with no
-    # typed child-side fault and no lane kill); accepted = the gateway
-    # absorbed the create (rc 0, or the wall ate a live child); other = the
-    # rest. Never raises, never costs the verdict: the ledger observes.
+    # are settled (early_death / timed_out / rc). convoy = the create never
+    # stuck at the gateway (silent past the first-call window, or a FAST rc!=0
+    # no child turn owned — the `crashed` shape — and not our lane kill);
+    # accepted = the gateway absorbed the create (rc 0, or the wall ate a live
+    # child); other = the rest (a typed child-side death is the child's, not
+    # the gateway's; a slow death proves the create was alive whatever it
+    # died of). Never raises, never costs the verdict: the ledger observes.
     if _door_enabled():
         _dout = ("convoy" if early_death else
                  "accepted" if (timed_out or rc == 0) else
                  "other" if (rc is None or ms > _DOOR_FAST_DEATH_MS
-                             or tclass in _DOOR_CHILD_FAULT_TCLASSES
+                             or tclass not in _DOOR_UNOWNED_TCLASSES
                              or _lane_killed(run, node["id"])) else
                  "convoy")
         wfcommon.door_stamp(_seats_dir() / wfcommon.DOOR_FILE_NAME,

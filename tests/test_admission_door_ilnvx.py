@@ -316,6 +316,18 @@ rec, evs, led_lines, spawns = mk_run("d3", {})
 check("D3 green launch stamps ONE accepted outcome at the judgment seam",
       rec["status"] == "done" and len(led_lines) == 1
       and led_lines[0]["outcome"] == "accepted" and led_lines[0]["ms"] >= 0)
+
+# D4 (renumbered D6): the ship-blocker regression (est-ilnvx lane, found by
+# test_stop_reason_status_95): a FAST typed child-side death (cap_exhausted
+# via FAKE_MODE) must stamp `other` — the create was ABSORBED, the child's
+# own verdict killed it. Stamping it convoy armed a false red and the next
+# launch died door_wait. Convoy is for deaths NO child turn owns.
+rec, evs, led_lines, spawns = mk_run("d6", {"FAKE_MODE": "typed_maxturns"})
+check("D6 fast typed child-side death stamps other, not convoy (door stays green)",
+      rec["status"] == "failed" and rec["error_class"] == "cap_exhausted"
+      and len(led_lines) == 1 and led_lines[0]["outcome"] == "other"
+      and wfc.door_view(SEATS / "d6" / wfc.DOOR_FILE_NAME)["signal"] == "green",
+      json.dumps({"rec": rec.get("error_class"), "led": led_lines}))
 spec = importlib.util.spec_from_file_location("hw_door_ilnvx", BUILD / "__init__.py")
 door_mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door_mod)

@@ -444,7 +444,9 @@ file state, no daemon, no lock: one append-only ledger, `<seats>/door.jsonl`,
 one fixed-format line (<=256 B, one O_APPEND write below PIPE_BUF) per spawn
 that reached judgment — `accepted` (the gateway absorbed the create),
 `convoy` (the create died: silent past the first-call window, or a fast rc!=0
-with no typed child-side fault), `other`. A PURE estimator over the <=128 KB
+that NO child turn owned — the `crashed` shape; a typed child-side death is
+the child's verdict, not the gateway's, and a death past 60 s proves the
+create lived), `other`. A PURE estimator over the <=128 KB
 tail (never a whole-file read) yields the signal: `red` = >=3 convoy events in
 the last 180 s (thin data can never arm red); `amber` = >=1; else `green`.
 Future-stamped lines (clock rollback) are ignored, torn lines skipped, and an
