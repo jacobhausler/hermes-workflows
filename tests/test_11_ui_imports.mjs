@@ -157,6 +157,8 @@ function makeNodePanel(srcCode) {
     'useValue', 'useState', 'useTick', 'useQuery', 'api', 'ID_OK', 'Q', '$selNode', '$fanItem',
     'ItemChips', 'box', 'label', 'statusLabel', 'fmtOutput',
     'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', 'jsx', 'jsxs',
+    // 2.1 (N02): DivePanel renders inside the panel — harness plumbing only.
+    'useRef', 'useEffect', 'host',
     sharedConsts.join('\n') + '\n' + srcCode + '; return NodePanel'
   )(
     a => (a === $selNode ? $selNodeHolder.v : a === $fanItem ? $fanItemHolder.v : null),
@@ -172,7 +174,8 @@ function makeNodePanel(srcCode) {
     text => jsx('div', { children: text }),
     s => s || 'unknown',
     o => (o == null ? '' : typeof o === 'string' ? o : JSON.stringify(o, null, 2)),
-    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs
+    'Dot', 'Badge', 'Button', 'Vitals', 'Fragment', jsx, jsxs,
+    () => ({ current: null }), () => {}, { openSession: async () => {} }
   )
 }
 

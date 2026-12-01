@@ -1043,7 +1043,11 @@ function DirectiveBody({ id }) {
       nodes.length ? box('flex flex-col gap-1',
         label('node strip'),
         jsx(MiniGraph, { detail: data })) : null,
-      rows ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }) : null
+      rows ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }) : null,
+      // N04 in the expanded card: captured Thinking rows (the read model
+      // ships them as data.thinking; absent evidence reads the honest line,
+      // never synthesized prose) inside the SAME disclosure law as the dive.
+      jsx(ThinkingDisclosure, { rows: Array.isArray(data.thinking) ? data.thinking : null })
     ]
   })
 }
@@ -2546,18 +2550,22 @@ function nodeState(def, states, gate) {
 }
 
 /** Measure every [data-node] card relative to the canvas; re-run on resize. */
-function useCardRects(canvasRef, deps) {
+function useCardRects(canvasRef, deps, scaleRef) {
   const [rects, setRects] = useState({})
   useEffect(() => {
     const el = canvasRef.current
     if (!el) return
     const measure = () => {
       const base = el.getBoundingClientRect()
+      // 2.1 (N03): the plane may be zoomed — ports and routes are drawn in
+      // UNSCALED plane coordinates (the SVG lives inside the transformed
+      // plane), so measured viewport rects divide the scale back out.
+      const k = Math.max(0.2, scaleRef && scaleRef.current ? scaleRef.current : 1)
       const out = {}
       for (const c of el.querySelectorAll('[data-node]')) {
         const r = c.getBoundingClientRect()
         out[c.dataset.node] = {
-          x: r.left - base.left + el.scrollLeft, y: r.top - base.top + el.scrollTop, w: r.width, h: r.height
+          x: (r.left - base.left) / k, y: (r.top - base.top) / k, w: r.width / k, h: r.height / k
         }
       }
       setRects(out)
@@ -2570,6 +2578,91 @@ function useCardRects(canvasRef, deps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps)
   return rects
+}
+
+/** N03 (NAVIGATION.md input contract): the graph camera. Plain wheel/two-finger
+ *  scroll PANS (never silently zooms); Ctrl/⌘-wheel and trackpad pinch ZOOM
+ *  anchored at the pointer; keys 0/1/2/+/- scope to the canvas (no global
+ *  keydown handlers — the ⌘K law holds); the camera persists to sessionStorage
+ *  per run and the '#current=' handle rides history.replaceState (guarded: a
+ *  refused door degrades to in-memory). Level words: Overview / Frame / Pill.
+ *  Pure math in panZoom; nothing here resumes or executes workflow state. */
+export function panZoom(cam, factor, ax, ay) {
+  const scale = Math.min(3, Math.max(0.65, cam.scale * factor))
+  const k = scale / cam.scale
+  return { scale, x: ax - (ax - cam.x) * k, y: ay - (ay - cam.y) * k }
+}
+export function useGraphCamera(canvasRef, detailId) {
+  const [cam, setCamState] = useState(() => {
+    const r = navRestore()
+    const c = r && r.scroll && r.scroll[`run:${detailId}`]
+    return c && Number.isFinite(c.scale) && c.scale > 0 ? c : { x: 0, y: 0, scale: 1 }
+  })
+  const camRef = useRef(cam)
+  camRef.current = cam
+  const setCam = next => {
+    setCamState(next)
+    const r = navRestore() || { visits: [], scroll: {} }
+    r.scroll = { ...(r.scroll || {}), [`run:${detailId}`]: next }
+    try { globalThis.sessionStorage?.setItem(NAV_SESSION_KEY, JSON.stringify(r)) } catch { /* storage denied — in-memory still honest */ }
+    try { globalThis.history?.replaceState({ current: { v: 1, view: 'run', run: detailId } }, '', navHandleForState('run', detailId, null)) } catch { /* app router owns the URL — trail persists regardless */ }
+  }
+  useEffect(() => {
+    const el = canvasRef.current
+    if (!el) return
+    const anchor = e => { const b = el.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top } }
+    const onWheel = e => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        const a = anchor(e)
+        setCam(panZoom(camRef.current, Math.exp(-e.deltaY * 0.005), a.x, a.y))
+      } else {
+        e.preventDefault()
+        const c = camRef.current
+        setCam({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY })
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    const touches = new Map()
+    let lastDist = null
+    const down = e => { if (e.pointerType !== 'mouse') touches.set(e.pointerId, { x: e.clientX, y: e.clientY }) }
+    const move = e => {
+      if (!touches.has(e.pointerId)) return
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      const ps = [...touches.values()]
+      if (ps.length === 2) {
+        const dist = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y)
+        const a = { x: (ps[0].x + ps[1].x) / 2, y: (ps[0].y + ps[1].y) / 2 }
+        const b = el.getBoundingClientRect()
+        if (lastDist) setCam(panZoom(camRef.current, dist / lastDist, a.x - b.left, a.y - b.top))
+        lastDist = dist
+      }
+    }
+    const up = e => { touches.delete(e.pointerId); lastDist = null }
+    el.addEventListener('pointerdown', down)
+    el.addEventListener('pointermove', move)
+    for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, up)
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('pointerdown', down)
+      el.removeEventListener('pointermove', move)
+      for (const name of ['pointerup', 'pointercancel']) el.removeEventListener(name, up)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailId])
+  const onKeyDown = e => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) || e.target?.isContentEditable) return
+    const c = camRef.current
+    if (e.key === '0') setCam({ x: 0, y: 0, scale: 1 })
+    else if (e.key === '1') setCam(panZoom(c, 1.35 / c.scale, 0, 0))
+    else if (e.key === '2') setCam(panZoom(c, 2 / c.scale, 0, 0))
+    else if (e.key === '+' || e.key === '=') setCam(panZoom(c, 1.2, 0, 0))
+    else if (e.key === '-') setCam(panZoom(c, 1 / 1.2, 0, 0))
+    else return
+    e.preventDefault()
+  }
+  const level = cam.scale >= 1.8 ? 'Pill' : cam.scale >= 1.15 ? 'Frame' : 'Overview'
+  return { cam, level, onKeyDown, scaleRef: camRef }
 }
 
 /** Canvas clientWidth — the measure bandRows packs against; re-runs on resize
@@ -2915,7 +3008,8 @@ export function GraphView({ detail }) {
   // While expanded, item statuses move mid-run: re-measure so edges track the
   // growing item column (the item-keyed render below keeps scroll position).
   const stateKey = nodes.map(n => `${n.id}:${states[n.id]?.status || ''}${isExpanded(n) ? `:${fanItems(n, states[n.id], detail.events)?.length ?? 0}` : ''}`).join('|')
-  const rects = useCardRects(canvasRef, [detail.id, stateKey, nodes.length])
+  const { cam, level, onKeyDown, scaleRef } = useGraphCamera(canvasRef, detail.id)
+  const rects = useCardRects(canvasRef, [detail.id, stateKey, nodes.length, cam.scale], scaleRef)
   const picked = nodeId => fanPicked?.runId === detail.id && fanPicked.nodeId === nodeId ? fanPicked.index : undefined
   const canvasW = useCanvasWidth(canvasRef, [detail.id, nodes.length])
   // #48: hover lift rides a single hover atom for the canvas (one hook, fixed
@@ -3005,20 +3099,40 @@ export function GraphView({ detail }) {
         }, 'items')]
       })
     }, `col-${d}`)
+  // N03: the OUTER div scrolls/holds focus; the PLANE (canvasRef) carries the
+  // transform, so cards, edges, rings and arrows move as ONE surface.
   return jsxs('div', {
-    ref: canvasRef,
-    'data-graph-run': detail.id,
-    className: 'relative flex items-start flex-col',
-    style: { gap: 112, padding: '20px 48px 48px' },
+    className: 'relative min-h-0 flex-1 overflow-auto',
+    style: { touchAction: 'none', outline: 'none' },
+    tabIndex: 0,
+    'aria-label': 'workflow graph canvas — wheel pans, ctrl-wheel zooms, keys 0 1 2 + - set the level',
+    onKeyDown,
     children: [
-      jsx(Edges, { nodes, rects, states, gate: detail.gate, dataEdges, admitted: admitEdgeFlow(detail.id, nodes, states, detail.gate, dataEdges) }),
-      ...bands.map((row, bi) =>
-        jsx('div', {
-          className: 'flex w-full shrink-0 items-start',
-          style: { gap: 112 },
-          children: row.map(([d, defs]) => column(d, defs))
-        }, `band-${bi}`)
-      )
+      jsxs('div', {
+        ref: canvasRef,
+        'data-graph-run': detail.id,
+        className: 'relative flex items-start flex-col',
+        style: {
+          gap: 112, padding: '20px 48px 48px',
+          transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`,
+          transformOrigin: '0 0'
+        },
+        children: [
+          jsx(Edges, { nodes, rects, states, gate: detail.gate, dataEdges, admitted: admitEdgeFlow(detail.id, nodes, states, detail.gate, dataEdges) }),
+          ...bands.map((row, bi) =>
+            jsx('div', {
+              className: 'flex w-full shrink-0 items-start',
+              style: { gap: 112 },
+              children: row.map(([d, defs]) => column(d, defs))
+            }, `band-${bi}`)
+          )
+        ]
+      }),
+      jsx('div', {
+        'aria-live': 'polite',
+        style: { position: 'sticky', left: 8, bottom: 4, fontSize: 10, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+        children: `${level} · ${Math.round(cam.scale * 100)}%`
+      })
     ]
   })
 }
@@ -3189,29 +3303,44 @@ export function ownerStoredSessionId(owner) {
   return STORED_SESSION_SHAPE.test(sid) ? sid : null
 }
 
-/** ONE host call per user action, or zero — the fail-closed adapter. */
+/** ONE host call per user action, or zero — the fail-closed adapter.
+ *  2.1 (N01, FINAL.md:237-241; review_fan.3 D4): the contract's shape is
+ *  honored through the WIRED law, not the prototype's token — the intent
+ *  rides the wire-inspected OpenSessionIntent union (pinned by
+ *  tests/test_stored_session_nav.mjs / test_selected_final_cj2.mjs:
+ *  in-place|main|stack|tab|window). The recorded route opens IN PLACE; FINAL.md's
+ *  'plugin' token was the prototype adapter.js's contract-only spy word and is
+ *  NOT a member of the inspected host union. The contract's second half ships
+ *  verbatim: readOnly:true is RECORDED alongside the stored route (in the
+ *  trail record), never passed as an invented SDK option. */
 export async function openRecordedSession(h, storedId) {
   const id = typeof storedId === 'string' ? storedId.trim() : ''
   if (!id || /[\s\x00-\x1f]/.test(id) || id.length > 512)
     return { ok: false, reason: 'unverified id — not a recorded stored session' }
   if (!h || typeof h.openSession !== 'function')
     return { ok: false, reason: 'host session adapter absent' }
-  try {
-    await h.openSession(id, { intent: 'in-place' })
-    return { ok: true }
-  } catch (e) {
-    return { ok: false, reason: `host refused the recorded session (${String((e && e.message) || e).slice(0, 160)})` }
-  }
+  let err = null
+  try { await h.openSession(id, { intent: 'in-place' }) } catch (e) { err = String((e && e.message) || e).slice(0, 160) }
+  if (err) return { ok: false, reason: `host refused the recorded session (${err})` }
+  // N01 (D4/D5): the read-only fact and the visit identity ride the TRAIL
+  // record — a session hop gets a DISTINCT view kind and its own timestamp,
+  // so Back can never mistake a chat open for a same-id run-view revisit,
+  // and the readOnly law is recorded where the contract puts it.
+  trailRecord({ id, view: 'session', at: Date.now(), readOnly: true })
+  return { ok: true }
 }
 
-// Back/focus restoration: a module-owned one-shot token (never core storage).
-// The link that launched the session marks its key; the first render of that
-// key after the host navigation re-focuses exactly once and clears the token.
-let navFocusPending = null
-export function markNavFocus(key) { navFocusPending = key || null }
+// Back/focus restoration (2.1 N01, D20): the bare module one-shot token is
+// replaced by the NAV TRAIL — the same once-only, exact-key law, but the
+// focus key now rides a trail record that also carries the scroll position
+// and the ancestor crumbs, and it survives a reload through sessionStorage
+// (never localStorage). mark/consume keep their ratified semantics: exactly
+// once, keyed to the SAME run/node, never a stale surface.
+const navTrail = { visits: [], lastFocusKey: null, scroll: {} }
+export function markNavFocus(key) { navTrail.lastFocusKey = key || null }
 export function consumeNavFocus(key) {
-  const hit = navFocusPending != null && navFocusPending === key
-  if (hit) navFocusPending = null
+  const hit = navTrail.lastFocusKey != null && navTrail.lastFocusKey === key
+  if (hit) navTrail.lastFocusKey = null
   return hit
 }
 
@@ -3247,6 +3376,219 @@ export function SessionLink({ storedId, linkText = 'open recorded chat', note = 
     known ? null : box('text-[0.6875rem] text-(--ui-text-tertiary)', `Session unavailable · ${reason}`),
     id != null ? idRow : null)
 }
+// -- 2.1 wave 4: the navigation layer (N01 trail/back, N03 handle/camera) ----
+// The designed surface (NAVIGATION.md): session › run › node ancestor crumbs,
+// Back, a Trail disclosure, a copyable '#current=' handle, and sessionStorage
+// restore — IDs only, no execution. The trail is plugin state; the handle is
+// minted with the History API when the shell allows it (guarded — a refused
+// door degrades to in-memory trail, never a crash).
+export const NAV_SESSION_KEY = '***'
+function navHandleFor(s) {
+  return '#current=' + encodeURIComponent(JSON.stringify(s))
+}
+function trailRecord(rec) {
+  navTrail.visits = [...navTrail.visits.filter(v => v.id !== rec.id || v.view !== rec.view), rec].slice(-24)
+  navPersist()
+}
+function navPersist() {
+  try {
+    globalThis.sessionStorage?.setItem(NAV_SESSION_KEY, JSON.stringify({
+      visits: navTrail.visits.slice(-24),
+      lastFocusKey: navTrail.lastFocusKey,
+      scroll: navTrail.scroll
+    }))
+  } catch { /* storage denied — the trail stays in-memory, honesty intact */ }
+}
+export function navRestore() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(NAV_SESSION_KEY)
+    if (!raw) return null
+    const s = JSON.parse(raw)
+    return s && Array.isArray(s.visits) ? s : null
+  } catch { return null }
+}
+export function navHandleForState(view, run, node) {
+  return navHandleFor({ v: 1, view, run: run || null, node: node || null })
+}
+/** Copy the current handle — the designed pair: the ID lands on the clipboard
+ *  and the surface announces 'Handle copied · IDs only, no execution'. */
+function copyNavHandle(setCopied, handle) {
+  try {
+    const url = String(handle || '')
+    globalThis.navigator?.clipboard?.writeText(url)?.then?.(() => setCopied(true))?.catch?.(() => {})
+  } catch { /* selection stays readable */ }
+}
+
+/** Ancestor bar (N01): Back + session › run › node crumbs + Trail. The
+ *  session crumb is the RECORDED owner id (fail-closed adapter law — never
+ *  the viewer's chat); missing IDs render disabled words, never a guess. */
+function TrailBar({ detail }) {
+  const sel = useValue($selNode)
+  const [trailOpen, setTrailOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const sid = ownerStoredSessionId(detail?.owner)
+  const goNode = (nodeId) => { $selNode.set(nodeId ? { runId: detail.id, nodeId } : null); $fanItem.set(null); trailRecord({ id: nodeId || detail.id, view: nodeId ? 'node' : 'run', at: Date.now() }) }
+  const back = () => {
+    if (sel) { goNode(null); return }
+    const prev = [...navTrail.visits].reverse().find(v => v.view === 'node' || v.view === 'run')
+    if (prev) goNode(prev.view === 'node' ? prev.id : null)
+  }
+  const handle = navHandleForState(sel ? 'node' : 'run', detail.id, sel?.nodeId || null)
+  return jsxs('div', {
+    style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 16px', borderBottom: '1px solid var(--ui-stroke-secondary)', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+    children: [
+      jsx('button', { type: 'button', 'aria-label': 'Back', style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' }, onClick: back, children: '← Back' }),
+      sid
+        ? jsxs(Fragment, { children: [
+            jsx('button', {
+              type: 'button', title: sid,
+              style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' },
+              onClick: async () => { markNavFocus(`${detail.id}:owner`); await openRecordedSession(host, sid) },
+              children: `session:${sid.slice(0, 12)}…`
+            }),
+            jsx('span', { 'aria-hidden': true, children: '›' })
+          ] })
+        : jsxs(Fragment, { children: [jsx('span', { children: 'session:none recorded' }), jsx('span', { 'aria-hidden': true, children: '›' })] }),
+      sel
+        ? jsxs(Fragment, { children: [
+            jsx('button', { type: 'button', style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' }, onClick: () => goNode(null), children: `run:${String(detail.id).slice(0, 12)}…` }),
+            jsx('span', { 'aria-hidden': true, children: '›' }),
+            jsx('span', { 'aria-current': 'page', children: `node:${sel.nodeId}` })
+          ] })
+        : jsx('span', { 'aria-current': 'page', children: `run:${String(detail.id).slice(0, 12)}…` }),
+      jsxs('details', { open: trailOpen, onToggle: e => setTrailOpen(e.currentTarget.open), style: { marginLeft: 'auto' }, children: [
+        jsx('summary', { style: { cursor: 'pointer' }, children: `Trail ${navTrail.visits.length}` }),
+        navTrail.visits.length
+          ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 }, children: navTrail.visits.map((v, i) => jsx('button', {
+              type: 'button', style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit', textAlign: 'left' },
+              onClick: () => goNode(v.view === 'node' ? v.id : null),
+              children: v.view === 'node' ? `node:${v.id}` : `run:${String(v.id).slice(0, 12)}…`
+            }, `${v.view}-${v.id}-${i}`)) })
+          : jsx('span', { children: 'No prior views' })
+      ] }),
+      jsx('button', {
+        type: 'button', title: handle,
+        style: { cursor: 'pointer', background: 'none', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 6, padding: '1px 7px', color: 'inherit' },
+        onClick: () => copyNavHandle(setCopied, handle),
+        children: copied ? 'Handle copied · IDs only, no execution' : 'Copy handle'
+      })
+    ]
+  })
+}
+
+/** N04: the thinking disclosure LAW — native details/summary, initially
+ *  closed, diamond + exact Unicode character count + chevron together, the
+ *  'state.db · message N' attribution on its own visible line, muted italic
+ *  literal text under a 180px local-scroll cap (240px in chat context) with
+ *  overflow-only fade. No synthesized prose: absent captured rows read the
+ *  honest 'no captured Thinking rows', never an inferred summary. */
+export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = 'Thinking' }) {
+  const list = Array.isArray(rows) ? rows.filter(r => typeof r.text === 'string' && r.text) : []
+  const chars = list.reduce((n, r) => n + Array.from(r.text).length, 0)
+  return jsxs('details', {
+    style: { borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 3 },
+    children: [
+      jsxs('summary', {
+        style: { cursor: 'pointer', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+        children: [
+          `${HELD_GLYPH} ${labelText} · `,
+          list.length ? `${chars} chars` : '— chars',
+          list.length ? '' : ' (no captured Thinking rows)'
+        ]
+      }),
+      list.length
+        ? jsxs('div', {
+            style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: cap, overflowY: 'auto', position: 'relative' },
+            children: [
+              ...list.map((r, i) => jsxs('div', {
+                style: { fontStyle: 'italic', color: 'var(--ui-text-tertiary)', whiteSpace: 'pre-wrap' },
+                children: [
+                  jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: r.messageId != null ? `state.db · message ${r.messageId}` : (attribution || 'attribution not recorded') }),
+                  jsx('div', { children: r.text })
+                ]
+              }, i)),
+              // Overflow-only fade (position pip law): only when it can scroll.
+              jsx('div', { 'aria-hidden': true, style: { position: 'sticky', bottom: 0, height: 10, background: 'linear-gradient(transparent, var(--ui-bg-secondary, var(--card)))' } })
+            ]
+          })
+        : null
+    ]
+  })
+}
+
+/** N02: the dive REPLACES the 'recorded chat' link section (D19). In-canvas
+ *  read-only transcript mount: eyebrow (NODE SESSION / FANOUT · SINGLE CHILD
+ *  <identity>), the exact recorded ID visible + copyable ('Handle copied ·
+ *  IDs only, no execution'), one open call through the fail-closed adapter,
+ *  captured rows from the ONE log route as labelled evidence (logs are logs,
+ *  never fabricated chat turns), the thinking disclosure (N04), and
+ *  '↑ Return to graph'. Nothing resumes; nothing executes. */
+export function DivePanel({ detail, def, name, storedId, note = 'Session unavailable — no recorded child target', focusKey, picked, facts, onClose }) {
+  const [refused, setRefused] = useState(null)
+  const [copied, setCopied] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => { if (focusKey && consumeNavFocus(focusKey) && ref.current) ref.current.focus() }, [])
+  const logQ = useNodeLogTail(detail.id, def?.id, facts, 'Log', true, false,
+    picked != null && picked.index != null ? { index: picked.index } : null)
+  const id = typeof storedId === 'string' && storedId.trim() ? storedId.trim() : null
+  const known = id != null && typeof host?.openSession === 'function' && !refused
+  const reason = id == null ? note : (refused || 'host session adapter absent')
+  const tailLines = String(logQ.data?.content || '').split('\n').filter(Boolean).slice(-40)
+  return box(
+    'flex flex-col gap-1 min-w-0',
+    jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: 2 },
+      children: [
+        jsxs('div', {
+          style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+          children: [
+            jsx('span', { style: { fontSize: 10, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
+            jsx('span', { style: { fontWeight: 600 }, children: `${name} → conversation` }),
+            onClose ? jsx('button', {
+              type: 'button', style: { marginLeft: 'auto', cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' },
+              onClick: onClose, children: '↑ Return to graph'
+            }) : null
+          ]
+        }),
+        jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary)' }, children: id || reason }),
+        known
+          ? jsxs('div', { style: { display: 'flex', gap: 6 }, children: [
+              jsx('button', {
+                ref, type: 'button', title: id, 'aria-label': `Open recorded conversation · ${id}`,
+                style: { cursor: 'pointer', border: '1px solid var(--ui-stroke-secondary)', borderRadius: 6, background: 'none', padding: '2px 8px', color: 'inherit' },
+                onClick: async () => {
+                  markNavFocus(focusKey)
+                  const r = await openRecordedSession(host, id)
+                  if (!r.ok) { markNavFocus(null); setRefused(r.reason) }
+                },
+                children: 'Open recorded conversation'
+              }),
+              jsx('button', {
+                type: 'button', 'aria-label': 'Copy recorded session ID',
+                style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'var(--ui-text-tertiary)' },
+                onClick: () => copyNavHandle(setCopied, id),
+                children: copied ? 'Handle copied · IDs only, no execution' : 'copy ID'
+              })
+            ] })
+          : jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: `Session unavailable · ${reason}` }),
+        jsx(ThinkingDisclosure, { rows: facts && Array.isArray(facts.thinking) ? facts.thinking : null }),
+        jsxs('details', { style: { borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 3 }, children: [
+          jsx('summary', { style: { cursor: 'pointer', color: 'var(--ui-text-tertiary)' }, children: 'Child log evidence · original source excerpts' }),
+          logQ.isPending
+            ? jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: 'loading…' })
+            : tailLines.length
+              ? jsx('pre', {
+                  style: { maxHeight: 180, overflowY: 'auto', color: 'var(--ui-text-secondary)', fontSize: '0.6875rem' },
+                  className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2',
+                  children: tailLines.join('\n')
+                })
+              : jsx('div', { style: { fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' }, children: 'No captured messages for this stored ID. No session was created.' })
+        ] })
+      ]
+    })
+  )
+}
+
 // END stored-session-nav
 // -- O2 NodePanel: one node truth, two readers --------------------------------
 // Replaces Drawer + the drawer's ItemDetail use. Every field reads verbatim from
@@ -3457,21 +3799,23 @@ function NodePanel({ detail }) {
       `${facts.efp}${shown.stale_of_amend ? ' · stale of amend' : ''}`)) : null,
     steerTrip ? sect('steer', box('text-xs text-(--ui-text-secondary)', steerTrip)) : null,
     factKnown(facts?.skey) ? sect('skey', box('text-xs select-text text-(--ui-text-tertiary)', facts.skey)) : null,
-    // The explicit conversation link, agent lanes only (an echo/gate node
-    // never had a child chat — the row would LIE there). The ID comes only
-    // from the backend's state.db-joined metrics.session_ids /
-    // item_metrics[i].session_ids; a picked item reads ONLY the evidence
-    // attached to its own row (re-reading the map by index is a second
-    // lookup that can straddle a refresh) — with no such row the
-    // destination is ABSENT: neither the node's own metrics (obsolete
-    // solo history) nor a sibling's row can stand in. An expired row reads
-    // honest 'Session unavailable', never a stale link. Pinned by
-    // tests/test_selected_item_identity_cj2.py, and the paint/chat pair by
-    // tests/test_display_authority_pair_cj2.py.
+    // 2.1 (N02, D19): the 'recorded chat' link section is SUPERSEDED by the
+    // dive — agent lanes only (an echo/gate node never had a child chat —
+    // the row would LIE there). The ID comes only from the backend's
+    // state.db-joined metrics.session_ids / item_metrics[i].session_ids; a
+    // picked item reads ONLY the evidence attached to its own row (re-reading
+    // the map by index is a second lookup that can straddle a refresh) —
+    // with no such row the destination is ABSENT: neither the node's own
+    // metrics (obsolete solo history) nor a sibling's row can stand in. An
+    // expired row reads honest 'Session unavailable', never a stale link.
+    // Pinned by tests/test_selected_item_identity_cj2.py, and the paint/chat
+    // pair by tests/test_display_authority_pair_cj2.py.
     def.type === 'agent'
-      ? sect('recorded chat', jsx(SessionLink, {
+      ? sect('conversation', jsx(DivePanel, {
+          detail, def, name, picked, facts,
           storedId: latestStoredSessionId(picked != null ? picked.metrics : shown.metrics),
-          focusKey: `${detail.id}:${name}` }))
+          focusKey: `${detail.id}:${name}`,
+          onClose: () => { $selNode.set(null); $fanItem.set(null) } }))
       : null,
     fc
       ? box('flex flex-col gap-2',
@@ -3634,6 +3978,10 @@ export function WorkflowsPage() {
                   d.metrics?.live ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 10 }, children: `${d.metrics?.live} live` }) : null,
                   d.held_gate ? jsx(Badge, { variant: 'outline', children: 'gate held' }) : null
                 ),
+                // N01: ancestor crumbs above the canvas — session › run ›
+                // node, Back, Trail, and the copyable handle. IDs only, no
+                // execution; a missing owner ID renders the disabled word.
+                jsx(TrailBar, { detail: d }),
                 jsx(GraphView, { detail: d }),
                 jsx(Drawer, { detail: d })
               ]
