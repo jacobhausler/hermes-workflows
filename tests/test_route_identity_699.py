@@ -113,29 +113,29 @@ if callable(getattr(wc, "canonical_model_id", None)):
 # hyphenated spelling for a node that completed.
 meta = {"_run": Path(tmp_dir.name)}
 PROOF = {"model": DOT, "provider": "anthropic", "route_verified": f"anthropic/{DOT}"}
-out = wfmod._route_hold(meta, {"status": "done", "served_model": HY}, PROOF)
+out = wfmod._route_hold({"status": "done", "served_model": HY}, PROOF)
 check("commit hold: proven-and-run alias pair (5.1 proved, 5-1 billed) -> NOT route_unavailable",
       out.get("status") == "done", out)
 # reverse spelling: proved hyphenated, billed dotted
-out = wfmod._route_hold(meta, {"status": "done", "served_model": DOT},
+out = wfmod._route_hold({"status": "done", "served_model": DOT},
                         {"model": HY, "provider": "anthropic",
                          "route_verified": f"anthropic/{HY}"})
 check("commit hold: reverse spelling (5-1 proved, 5.1 billed) -> NOT route_unavailable",
       out.get("status") == "done", out)
 # provider-qualified served row
-out = wfmod._route_hold(meta, {"status": "done", "served_model": f"anthropic/{HY}"}, PROOF)
+out = wfmod._route_hold({"status": "done", "served_model": f"anthropic/{HY}"}, PROOF)
 check("commit hold: provider-qualified billed alias passes", out.get("status") == "done", out)
 # require_route NOT weakened: a genuinely different billed model still fails
-out = wfmod._route_hold(meta, {"status": "done", "served_model": OTHER}, PROOF)
+out = wfmod._route_hold({"status": "done", "served_model": OTHER}, PROOF)
 check("commit hold: different model billed despite alive proof -> still route_unavailable",
       out.get("status") == "failed" and out.get("error_class") == "route_unavailable", out)
-out = wfmod._route_hold(meta, {"status": "done", "served_model": FALLBACK}, PROOF)
+out = wfmod._route_hold({"status": "done", "served_model": FALLBACK}, PROOF)
 check("commit hold: seat fallback still route_unavailable", out.get("status") == "failed", out)
 # unknown served / no proof: legacy laws byte-identical
 check("commit hold: unknown served passes (never invents known)",
-      wfmod._route_hold(meta, {"status": "done", "served_model": None}, PROOF)["status"] == "done")
+      wfmod._route_hold({"status": "done", "served_model": None}, PROOF)["status"] == "done")
 check("commit hold: no route_verified -> no hold (legacy identity)",
-      wfmod._route_hold(meta, {"status": "done", "served_model": "whatever"},
+      wfmod._route_hold({"status": "done", "served_model": "whatever"},
                         {"model": DOT})["status"] == "done")
 # seat alias map still honored under the normalizer
 seat = Path(tmp_dir.name) / "seat699"; seat.mkdir(exist_ok=True)
@@ -143,7 +143,7 @@ seat = Path(tmp_dir.name) / "seat699"; seat.mkdir(exist_ok=True)
 class FRResult(dict):
     def get(self, k, d=None):
         return str(seat) if k == "profile_home" else dict.get(self, k, d)
-out = wfmod._route_hold(meta, FRResult({"status": "done", "served_model": HY}),
+out = wfmod._route_hold(FRResult({"status": "done", "served_model": HY}),
                         {"model": HY, "route_verified": f"anthropic/{HY}"})
 check("commit hold: seat alias spelling passes", out.get("status") == "done", out)
 
@@ -268,7 +268,7 @@ out = door.act_run({"graph": {"name": "p699b", "nodes": [{"id": "plans", "type":
                                                          "provider": OAI, "model": OAI_DOT}]}})
 check("door: openai-codex dotted pin answered by a hyphenated route is refused at submit, nothing spawned",
       "error" in out and "FALLBACK LADDER" in out.get("error", "").upper() and len(_spawned) == before, out)
-out = wfmod._route_hold(meta, {"status": "done", "served_model": OAI_HY},
+out = wfmod._route_hold({"status": "done", "served_model": OAI_HY},
                         {"model": OAI_DOT, "provider": OAI, "route_verified": f"{OAI}/{OAI_DOT}"})
 check("commit hold: openai-codex hyphenated billed vs dotted proof -> still route_unavailable",
       out.get("status") == "failed" and out.get("error_class") == "route_unavailable", out)
@@ -285,11 +285,11 @@ check("receipt hold (durable file): openai-codex hyphenated re-spawn under a dot
 
 # ---- 5. review of #296: the overbroad-fold counterexamples die at the commit hold ----
 for served, pin in ((UNDER, HY), ("m..1", "m-1"), ("model-5.4", "model-5-4"), (BEDROCK_DOT, BEDROCK_HY)):
-    out = wfmod._route_hold(meta, {"status": "done", "served_model": served},
+    out = wfmod._route_hold({"status": "done", "served_model": served},
                             {"model": "pin-x", "provider": "anthropic", "route_verified": f"anthropic/{pin}"})
     check(f"commit hold: {served!r} billed vs {pin!r} proved -> route_unavailable",
           out.get("status") == "failed" and out.get("error_class") == "route_unavailable", out)
-out = wfmod._route_hold(meta, {"status": "done", "served_model": OTHER}, PROOF)
+out = wfmod._route_hold({"status": "done", "served_model": OTHER}, PROOF)
 check("commit hold: cross-model control still route_unavailable",
       out.get("status") == "failed" and out.get("error_class") == "route_unavailable", out)
 
@@ -321,7 +321,7 @@ check("P1 submit end-to-end: suffixed ping answer for a bare pin is REFUSED, not
 for served, pin, prov in ((SUF_ON, SUF_OFF, OAI_PRE),
                           (SUF_OFF, SUF_ON, OAI_PRE),
                           (DOT + "(extra)", HY, "anthropic")):
-    out = wfmod._route_hold(meta, {"status": "done", "served_model": served},
+    out = wfmod._route_hold({"status": "done", "served_model": served},
                             {"model": pin, "provider": prov,
                              "route_verified": f"{prov}/{pin}"})
     check(f"P1 commit hold: {served!r} billed vs {pin!r} proved -> route_unavailable",

@@ -67,14 +67,14 @@ def test():
         assert c.node_rec(r, plain, ids)[0] == "pending"
         # Spawn identity is rejected on a mismatch before any PID lookup.
         running = {"status": "running", "efp": c.efp(ids, plain), "fp_rule_version": 999}
-        assert c._verify_spawn_rec(r, plain, ids, running) is None
+        assert c._verify_spawn_rec(plain, ids, running) is None
         # Writer paths stamp their own commits, even in a run armed by another version.
         wf.save_node(r, plain, ids, {"status": "done", "output": "x"})
         assert c.jload(r / "nodes/plain.json")["fp_rule_version"] == new
         wf.write_spawn_record(r, plain, ids, None, 0, ["fake"], r / "log", 987654, "fake")
         spawn = c.jload(r / "nodes/plain.json")
         assert spawn["fp_rule_version"] == new
-        assert c._verify_spawn_rec(r, plain, ids, spawn) is None  # dead PID is not an active child
+        assert c._verify_spawn_rec(plain, ids, spawn) is None  # dead PID is not an active child
         wf._EXIT_WRITTEN[0] = False
         wf.write_runner_exit(r, "done", graph={"nodes": [plain]})
         assert c.jload(r / "runner_exit.json")["fp_rule_version"] == new

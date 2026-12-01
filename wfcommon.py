@@ -4986,7 +4986,7 @@ def node_rec(r, n, byid, memo=None, legacy_memo=None):
         interruption = jload(r / "interruptions" / f"{n['id']}.json") or {}
         claim = {k: rec.get(k) for k in ("pid", "skey", "attempt", "efp", "fp_rule_version")}
         if interruption.get("claim") == claim and record_efp_valid(rec, byid, n, memo=memo) \
-                and not _verify_spawn_rec(r, n, byid, rec):
+                and not _verify_spawn_rec(n, byid, rec):
             rec = {**rec, "status": "interrupted", "error_class": "crashed",
                    "disposition": disposition_of("interrupted"),
                    "interruption": {k: v for k, v in interruption.items() if k != "claim"}}
@@ -5798,7 +5798,7 @@ def release_law(nodes, states, released=()):
         return [a for a in (n.get("order_only") or ()) if a in dead and order_ok(a)]
     return deps_ok, deps_res, spliced
 
-def _verify_spawn_rec(r, n, byid, rec):
+def _verify_spawn_rec(n, byid, rec):
     """ONE verification law for a spawn record (790c6ad): status=running + efp
     match + pid alive (non-zombie) + the recorded skey title present in the
     process's argv. Returns the verified identity
@@ -5893,7 +5893,7 @@ def _active_spawns(r, n, byid):
     active = []
     for path in records:
         rec = jload(path)
-        v = _verify_spawn_rec(r, n, byid, rec) or _foreign_ns_spawn(r, n, byid, rec)
+        v = _verify_spawn_rec(n, byid, rec) or _foreign_ns_spawn(r, n, byid, rec)
         if v and isinstance(rec, dict):
             # Keep the verified attempt title for liveness/session joins, and
             # the exact stored key for the ledger's distinct representation.
@@ -5990,7 +5990,7 @@ def active_child(r, n, byid, index=None):
     the same law through _verify_spawn_rec. Returns {pid, skey, started,
     attempt, log_path} or None."""
     fname = f"{n['id']}" + (f".{index}" if index is not None else "")
-    return _verify_spawn_rec(r, n, byid, jload(r / "nodes" / f"{fname}.json"))
+    return _verify_spawn_rec(n, byid, jload(r / "nodes" / f"{fname}.json"))
 
 
 # est-2ek.1.833: the runner logs `seat.wait` when the GLOBAL agent-seat semaphore
@@ -8239,7 +8239,7 @@ def child_metrics(run_id, home=None):
 
 STALL_IDLE_S = 600   # #127 (jam-h1): the query-time stall threshold, tunable per call
 
-def heartbeat(metrics, progress=None, now=None, stall_s=STALL_IDLE_S):
+def heartbeat(metrics, progress=None, stall_s=STALL_IDLE_S):
     """#127 (est-zsws): the ONE per-running-node heartbeat verdict, derived at query
     time from evidence the read model ALREADY has — no new writes, no child
     cooperation, no persisted surface (the caller splices the returned dict into

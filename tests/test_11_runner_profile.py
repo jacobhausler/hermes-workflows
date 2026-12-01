@@ -54,14 +54,14 @@ with tempfile.TemporaryDirectory() as td:
 
     # A target with no readable DB is UNKNOWN, not zero/retry permission.
     assert wf._attempt_api_calls(run, "wf:r1:review", target) is None
-    assert not wf._tool_progress(run, "wf:r1:review", "", target)
+    assert not wf._tool_progress(run, "wf:r1:review", target)
     db = target / "state.db"
     con = sqlite3.connect(db)
     con.execute("create table sessions (title text, model text, billing_provider text, input_tokens int, output_tokens int, cache_read_tokens int, reasoning_tokens int, api_call_count int, tool_call_count int, estimated_cost_usd real, last_activity_at real, last_activity_description text, ended_at real, started_at real)")
     con.execute("insert into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", ("wf:r1:review#a0", "target-model", "target-billing", 1,2,0,0,3,1,0,0,"",0,0))
     con.commit(); con.close()
     assert wf._attempt_api_calls(run, "wf:r1:review", target) == 3
-    assert wf._tool_progress(run, "wf:r1:review", "", target)
+    assert wf._tool_progress(run, "wf:r1:review", target)
     stamped = wf._stamp_served({"_run": run}, {"skey": "wf:r1:review", "profile_home": str(target)})
     assert stamped["served_model"] == "target-model" and stamped["served_billing_provider"] == "target-billing", stamped
 print("PASS Lane A routed spawn / whitelist / race / metrics")

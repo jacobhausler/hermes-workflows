@@ -722,7 +722,7 @@ def _stamp_served(meta, result, node=None):
                       error_class="forbidden_model")
         return result
     if node:   # #25: the committed node def, never stored in a child record.
-        result = _route_hold(meta, result, node)
+        result = _route_hold(result, node)
         # #116: the substituted node's served substrate is the engine's declared
         # fallback, not a false mismatch: the hold passed above because route_verified
         # was re-baked to the served rung at submit. Loud, never silent — the node
@@ -750,7 +750,7 @@ def _stamp_served(meta, result, node=None):
             if rows:   # est-2ek.1.774: the record names every main-loop model billed
                 result["billed_models"] = [str(m) for (m,) in rows if m]
             for (observed,) in rows:
-                probe = _route_hold(meta, dict(result, served_model=observed), node,
+                probe = _route_hold(dict(result, served_model=observed), node,
                                     final_served=result.get("served_model"))
                 if probe.get("error_class") == "route_unavailable":
                     result.update(status="failed", error_class="route_unavailable",
@@ -1441,7 +1441,7 @@ def _evidence_amendments(run, trigger):
               file=sys.stderr)
 
 
-def _respawn_effects_preamble(run, meta, byid, node):
+def _respawn_effects_preamble(meta, node):
     """#8 item 3 (c): the machine preamble naming the VALID committed side
     effects of THIS node (kind/key/evidence), so a re-driven child reconciles
     instead of redoing them. Prompt-side only — never record bytes (the
@@ -2337,7 +2337,7 @@ def _notice_audit_row(run, event, reason, key=None, node=None, graph=None):
     except Exception:
         pass
 
-def _notice_failed_ancestors(run, node_id, byid):
+def _notice_failed_ancestors(node_id, byid):
     """Transitive `after`-ancestors of a node (cycle-safe walk)."""
     seen, stack = set(), list((byid.get(node_id) or {}).get("after") or [])
     while stack:
@@ -2354,10 +2354,10 @@ def _notice_causal_root(run, node_id, byid):
     several incomparable failed ancestors exist the smallest node id is the
     deterministic root (rule 6: one derivation, no wall-clock, no pid)."""
     try:
-        anc = _notice_failed_ancestors(run, node_id, byid)
+        anc = _notice_failed_ancestors(node_id, byid)
         failed = {a for a in anc if node_rec(run, byid[a], byid)[0] == "failed"}
         roots = [a for a in failed
-                 if not (failed & _notice_failed_ancestors(run, a, byid))]
+                 if not (failed & _notice_failed_ancestors(a, byid))]
         return min(roots) if roots else None
     except Exception:
         return None
@@ -2450,7 +2450,7 @@ def _notice_cascade_reopen(run, node_id):
     except Exception:
         pass
 
-def _cascade_drain(run, graph=None, force=False):
+def _cascade_drain(run, graph=None):
     """Retry net for cascade records whose leading notice never settled (a
     record opened notified=False by a crashed first pass, or an undelivered
     attempt held open by the tri-state law). Drains at the wave boundary and
@@ -3247,7 +3247,7 @@ def _bead_close_readback(store, bid, actor):
         reason = f"store read-back could not run: {type(e).__name__}"
     return row, reason
 
-def _bead_close_gate(run, node, rec):
+def _bead_close_gate(node, rec):
     decl = node.get("bead_close")
     if not isinstance(decl, dict) or rec.get("status") not in ("done", "partial"):
         return rec                        # undeclared / non-committing: untouched
@@ -4062,7 +4062,7 @@ def _retry_sleep(backoff, i, raw):
 RETRY_WINDOW_FILE = "retry-window.json"
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
-def _retry_window_key(ev, ev_kw):
+def _retry_window_key(ev_kw):
     """Window key for a transient-ladder site: solo node -> <id>, fan-out item
     -> <id>#<index>. The consolidate.batch site (partner-keyed, batch-varying)
     has no key and keeps the pre-graft restart behavior."""
@@ -4157,7 +4157,7 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         time.sleep(min(0.1, max(0.0, deadline - time.time())))
     return None
 
-def _window_spent_record(meta, node, node_id, index, spent):
+def _window_spent_record(node, spent):
     """est-9qhpf (B1): the committed shape of a refused spawn — the exhausted
     verdict carrying the SEEDED lifetime count and the persisted attempt
     ledger (est-ja41 record-vs-ledger agreement across the restart seam).
@@ -4930,13 +4930,13 @@ def _harvest_cancelled(out, schema, run, nid, index):
             declared_status=(hv.get("harvest") or {}).get("declared_status"))
     return hv
 
-def _tool_progress(run, skey, out, home=None):
+def _tool_progress(run, skey, home=None):
     """Tool-progress evidence for the #5 bounded retry: True only when the
     dead attempt's state.db row EXPLICITLY carried tool_call_count > 0 — the
     same join the Q4 gate uses; missing db / missing row / null counter is
     honest 'no evidence', never permission to re-drive a possibly side-
-    effecting child. `out` (the attempt's merged capture) is the fall-through
-    evidence channel reserved for log-shaped proof; prose is never grepped."""
+    effecting child. The read is the state.db join ONLY: the attempt's merged
+    capture rides no leg here — prose is never grepped."""
     if not skey:
         return False
     try:
@@ -8127,7 +8127,7 @@ def _poll_registered_job(meta, node, byid):
         return failure(f"registered job receipt unreadable: {type(e).__name__}: {e}", "crashed")
 
 
-def _adopt_child(meta, node, byid, index, child, schema, fo_cancel=None):
+def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     """790c6ad: ADOPT a verified live orphan instead of re-spawning it (the
     respawned-runner token-loss bug: waveA3 re-ran 8 live children from zero
     because the fanout branch re-spawned unconditionally). Contract mirrors
@@ -8606,7 +8606,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # Both are prompt-side artifacts (logs/*.prompt.md) — never record bytes.
     preamble = "\n\n".join(p for p in (_lane_hygiene_preamble(node),
                                         _outcome_token_preamble(node),
-                                        _respawn_effects_preamble(run, meta, byid, node),
+                                        _respawn_effects_preamble(meta, node),
                                         resume_preamble) if p)
     # est-13z1: the BEAD LAW rides as a GOAL SUFFIX, never a prefix — the goal
     # keeps line 1 (spawn-counting/first-line tools and item identity rely on
@@ -10035,7 +10035,7 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     # est-9ceqc: seed the ladder's own counter from the persisted per-node count —
     # a boot that finds a spent cap re-spawns zero, so restarts cannot amplify
     # attempts past the node's bound.
-    wkey = _retry_window_key(ev, ev_kw)
+    wkey = _retry_window_key(ev_kw)
     _seed = _retry_window_load(run).get(wkey) if wkey else None
     if isinstance(_seed, dict) and type(_seed.get("attempts")) is int \
             and _seed["attempts"] > 0:
@@ -10165,7 +10165,7 @@ def _seat_alias_map(home):
                 amap[k.strip()] = v.strip().strip("'\"")
     return amap
 
-def _route_hold(meta, result, node=None, final_served=None):
+def _route_hold(result, node=None, final_served=None):
     """#25: commit-time fail-closed hold (field report fb-fix-9c575645: pinned
     billed the seat's fallback model for 3 whole nodes while the submit ping had
     ALREADY reported the fallback-ladder surprise). When the door proved this node's
@@ -10266,8 +10266,8 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
     if eclass not in _BOUNDED_RETRY_CLASSES:
         return r
     lease = (eclass == "lease_busy")
-    progress = (_tool_progress(run, r.get("skey"), r.get("raw"), r["profile_home"])
-                if r.get("profile_home") else _tool_progress(run, r.get("skey"), r.get("raw")))
+    progress = (_tool_progress(run, r.get("skey"), r["profile_home"])
+                if r.get("profile_home") else _tool_progress(run, r.get("skey")))
     if meta["_stop"].is_set() or not (progress or lease):
         return r          # no positive progress evidence: fail closed (lease: the death
                          # fact itself is the evidence — the message was never processed)
@@ -11348,7 +11348,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         memo = (meta.get("_adopt_result") or {}).get(memo_key)
                         if memo is not None:
                             return {**memo, **_profile_evidence(node)}   # this pid's answer was already harvested
-                        adopted = _adopt_child(meta, node, byid, i, child,
+                        adopted = _adopt_child(meta, node, i, child,
                                                fo.get("schema") or node.get("schema"),
                                                fo_cancel=fo_cancel)
                         return {**adopted, **_profile_evidence(node)}
@@ -11358,7 +11358,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         # live child above is not a spawn and stays valid);
                         # commit the exhausted verdict with the seeded count
                         # and the persisted ledger.
-                        return _window_spent_record(meta, node, nid, i, spent)
+                        return _window_spent_record(node, spent)
                     slot = planned_slots.pop(i, None)
                     if slot is not None:
                         # bd_2026-11-13-cj2 (input capture): this wave's batch
@@ -11587,7 +11587,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                              "output": {"items": merged, "all_results": results}}
                     _prec = _lane_gate(run, node, _prec)          # 64c6772b: a declared lane must be clean at commit
                     _prec = _effect_gate(run, node, _prec)        # #56: receipts proven at commit
-                    _prec = _bead_close_gate(run, node, _prec)    # est-13z1: a claimed close in ANY item output is read back from the store at commit
+                    _prec = _bead_close_gate(node, _prec)    # est-13z1: a claimed close in ANY item output is read back from the store at commit
                     save_node(run, node, byid, _prec)
                     if _prec["status"] == "partial":
                         log(run, "node.finished", node=nid, harvested=True,
@@ -11664,7 +11664,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                       "record_problems": problems,
                                       "output": {"items": merged, "all_results": results}}
                 merged_rec = _effect_gate(run, node, merged_rec)  # #56: receipts proven at commit
-                merged_rec = _bead_close_gate(run, node, merged_rec)  # est-13z1: a claimed close in ANY item output is read back from the store at commit
+                merged_rec = _bead_close_gate(node, merged_rec)  # est-13z1: a claimed close in ANY item output is read back from the store at commit
                 save_node(run, node, byid, merged_rec)
                 if merged_rec["status"] == "done":
                     log(run, "node.finished", node=nid, done=len(merged), failed=len(failed),
@@ -11688,7 +11688,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # est-9qhpf (B1): persisted lifetime attempts already at
                     # the cap — NEVER spawn; commit the exhausted verdict with
                     # the seeded count and the persisted ledger.
-                    return _window_spent_record(meta, node, nid, None, spent)
+                    return _window_spent_record(node, spent)
                 return run_child(meta, node, byid, node.get("goal", ""), node.get("context", ""),
                                  node.get("schema"), steering=steering, skey=sk, inputs=inputs_txt,
                                  resume_preamble=resume_preamble, **kw)
@@ -11697,7 +11697,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             r = _lane_gate(run, node, r)   # 64c6772b: a declared lane must be clean at commit
             r = _harvest_clamp(node, r)    # est-ggqs: per-node clamp policy (default strict)
             r = _effect_gate(run, node, r)  # #56: declared effect receipts must be PROVEN at commit
-            r = _bead_close_gate(run, node, r)  # est-13z1: a claimed bead close must be READ BACK from the store at commit
+            r = _bead_close_gate(node, r)  # est-13z1: a claimed bead close must be READ BACK from the store at commit
             save_node(run, node, byid, r)
             if r["status"] in ("done", "partial"):   # #4: a harvested partial IS committed output
                 # #61b B3: when the tracked tree set was non-empty, the solo
@@ -12065,7 +12065,7 @@ def _gate_skip_commit(run, gate, byid):
     return rec
 
 
-def park_gate(run, run_id, gate, byid, consume_markers, kind=None):
+def park_gate(run, gate, byid, consume_markers, kind=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the human hold (kind="hold" — sprint101 #14):
     hold_timeout expiry, default_option auto-release, gate.expired ONCE, the
@@ -12442,7 +12442,7 @@ def _run_on_exit(run, graph, meta, status):
             if raw.get("status") in ("done", "partial", "failed") and record_efp_valid(raw, byid, node):
                 rec = raw
             elif raw.get("pid") and record_efp_valid(raw, byid, node):
-                rec = _adopt_child(child_meta, node, byid, None, raw, node.get("schema"))
+                rec = _adopt_child(child_meta, node, None, raw, node.get("schema"))
             else:
                 raise RuntimeError("on_exit attempt interrupted before a committed spawn/output")
         else:
@@ -12465,7 +12465,7 @@ def _run_on_exit(run, graph, meta, status):
         # is untouched either way: write_runner_exit stamps it BEFORE
         # _run_on_exit runs (#129), so the demote lands on the node record and
         # on_exit_receipt.md. Undeclaring nodes never touch the store.
-        rec = _bead_close_gate(run, node, rec)
+        rec = _bead_close_gate(node, rec)
     except Exception as exc:
         rec = {"status": "failed", "error_class": "crashed",
                "error": f"on_exit: {type(exc).__name__}: {exc}"}
@@ -12507,19 +12507,16 @@ def _load_watchdog():
     return mod
 
 
-def arm_tick(async_boot=False):
+def arm_tick():
     """est-ip975 PR-2: arm the watchdog tick (the door's post-flock launch tail
     is the live seam - see _arm_from_launch in __init__.py). Kept as the sync
     arm for the `arm` verb and tests: delegates through the ONE watchdog
-    loader; every failure mode degrades to a no-op.
-
-    async_boot=True was the runner-boot fork shape - POISONED at both ends:
-    cold-cron latency inside the door's lane flock broke claim dedupe, and a
-    runner-spawned child (Popen or double-fork) is re-adopted by the runner's
-    own #61b census, so an external SIGTERM settles it and attributes the
-    death to the claimed node (gateway_sigterm_detach_6226 C, CI red on the
-    pinned core). The fork is refused: async_boot now arms inline, never
-    forks."""
+    loader; every failure mode degrades to a no-op. Arms inline, never forks:
+    the once-offered async_boot fork was POISONED at both ends (cold-cron
+    latency inside the door's lane flock broke claim dedupe; a runner-spawned
+    child is re-adopted by the runner's own #61b census, so an external
+    SIGTERM settles it and attributes the death to the claimed node —
+    gateway_sigterm_detach_6226 C, CI red on the pinned core)."""
     try:
         wd = _load_watchdog()
         if wd is not None:
@@ -13012,7 +13009,7 @@ def main(run_id):
                 # (same boundary-commit law as the publisher gate above).
                 _erec = _effect_gate(run, n, {"status": "done", "output": n.get("output"),
                                               "ms": 0})
-                _erec = _bead_close_gate(run, n, _erec)   # est-13z1: an echo's close claim is read back too
+                _erec = _bead_close_gate(n, _erec)   # est-13z1: an echo's close claim is read back too
                 save_node(run, n, rs.byid, _erec)
                 if _erec["status"] != "done":
                     log(run, "node.failed", node=n["id"], error=_erec["error"],
@@ -13113,7 +13110,7 @@ def main(run_id):
             # bytes here or the commit demotes (the #56 law; the tally is honest
             # about the wave, it is not proof of a publication postcondition).
             _crec = _effect_gate(run, n, {"status": "done", "output": tally, "ms": 0})
-            _crec = _bead_close_gate(run, n, _crec)   # est-13z1: the partner is a commit edge too — a consolidate node's close claim is read back from the store (the fourth-path gap)
+            _crec = _bead_close_gate(n, _crec)   # est-13z1: the partner is a commit edge too — a consolidate node's close claim is read back from the store (the fourth-path gap)
             save_node(run, n, rs.byid, _crec)
             states[n["id"]] = _crec["status"]
             if _crec["status"] == "done":
@@ -13200,7 +13197,7 @@ def main(run_id):
                             _srec = _effect_gate(run, n, {"status": "done",
                                                          "output": {"agent": "skipped"},
                                                          "ms": 0})
-                            _srec = _bead_close_gate(run, n, _srec)
+                            _srec = _bead_close_gate(n, _srec)
                             save_node(run, n, rs.byid, _srec)
                             if _srec["status"] != "done":
                                 log(run, "node.failed", node=n["id"],
@@ -13255,7 +13252,7 @@ def main(run_id):
                 _gate_skip_commit(run, gate, rs.byid)
                 continue
             if gate.get("wait"):
-                res = park_gate(run, run_id, gate, rs.byid, consume_markers)
+                res = park_gate(run, gate, rs.byid, consume_markers)
                 if res == "stopped": return "stopped"
                 continue   # released/failed/reloaded: top of loop recomputes states
             log(run, "gate.held", node=gate["id"], question=gate.get("question"),
@@ -13274,7 +13271,7 @@ def main(run_id):
             # sprint101 #14 (WP-04 fold): the hold is ONE park — park_gate
             # (kind="hold") serves timer/until_argv/hold_timeout; held.json is
             # the read face; expiry auto-releases or logs gate.expired once.
-            res = park_gate(run, run_id, gate, rs.byid, consume_markers, kind="hold")
+            res = park_gate(run, gate, rs.byid, consume_markers, kind="hold")
             if res == "stopped": return "stopped"
             if res == "held": return f"held at {gate['id']}"
             continue   # top of loop: the answer reads exactly like a human release

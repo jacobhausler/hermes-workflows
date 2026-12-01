@@ -126,7 +126,7 @@ try:
 
     # I: the strict law itself is untouched (adoption/reaper share it)
     rec = wfcommon.jload(rB / "nodes" / "carry.json")
-    check(wfcommon._verify_spawn_rec(rB, NODE, BYID, rec) is None,
+    check(wfcommon._verify_spawn_rec(NODE, BYID, rec) is None,
           "I: _verify_spawn_rec still refuses the unverifiable pid (adoption stays strict)")
     check(wfcommon.active_child(rB, NODE, BYID) is None, "I: active_child (runner adoption) still None")
 finally:

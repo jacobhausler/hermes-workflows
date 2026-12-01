@@ -125,7 +125,7 @@ def drive(mode):
         progress = False
         deadline = time.time() + 10
         while time.time() < deadline:
-            progress = wfmod._tool_progress(run, skey, log.read_text())
+            progress = wfmod._tool_progress(run, skey)
             if progress:
                 break
             time.sleep(0.1)

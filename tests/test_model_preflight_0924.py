@@ -37,18 +37,18 @@ door._seat_model_cfg = lambda: {"default": "seat-default", "aliases": {
 
 # 1. pure function: dead alias rejected, sharing nodes listed; literal passes through
 err = door.model_preflight([("a", "dead", None), ("b", "dead", None), ("c", "sol", None)],
-                           {"worker": "qwen38-next"}, door._seat_model_cfg())
+                           door._seat_model_cfg())
 check("pure fn rejects dead alias", err is not None and "'dead'" in err
       and "nodes: a, b" in err and "sol" not in str(err).split(" —")[0], err)
 check("error says resolution-not-liveness", err is not None
       and "RESOLUTION, not liveness" in err and "reachability" in err, err)
 check("pure fn: literal id passes", door.model_preflight([("a", "some/literal-id", None),
-      ("b", "bare-literal", None)], {}, door._seat_model_cfg()) is None)
+      ("b", "bare-literal", None)], door._seat_model_cfg()) is None)
 check("pure fn: tier + known alias + unset pass", door.model_preflight(
       [("a", "worker", None), ("b", "sol", None), ("c", None, None)],
-      {"worker": "qwen38-next"}, door._seat_model_cfg()) is None)
+      door._seat_model_cfg()) is None)
 check("pure fn: blank-target alias rejected", door.model_preflight(
-      [("z", "blank", None)], {}, door._seat_model_cfg()) is not None)
+      [("z", "blank", None)], door._seat_model_cfg()) is not None)
 
 # 2. known alias accepted (no spawn: _resolve_models directly)
 nodes = [{"id": "a", "type": "agent", "goal": "x", "model": "sol"}]

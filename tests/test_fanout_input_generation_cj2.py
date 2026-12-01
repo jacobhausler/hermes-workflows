@@ -185,7 +185,7 @@ if len(sys.argv) > 3 and sys.argv[2] == 'engine':
                         'log_path': rec.get('log_path', str(run / 'x.log'))}
             return None
 
-        def adopt(meta, node, byid, i, child, schema, fo_cancel=None):
+        def adopt(meta, node, i, child, schema, fo_cancel=None):
             return dict(status='done', output={'result': 'adopted harvest'},
                         skey=child['skey'].split('#a', 1)[0], spawn=0, attempts=1,
                         ms=1, adopted=True, harvested=True)

@@ -149,7 +149,7 @@ for label, schema in (("T10 adopted config death (prose capture)", None),
     # inside the window for the classifier to speak (honest to the probe's 334ms)
     recd = wf._adopt_child(meta, {"id": "fan", "type": "agent", "provider": "nope",
                                   "fanout": {"items": ["x"], "goal": "cfg"}},
-                           {"fan": {"id": "fan"}}, index, child, schema)
+                           index, child, schema)
     check(label + " -> failed/config_input (rc unobservable is no license for done)",
           recd.get("status") == "failed" and recd.get("error_class") == "config_input",
           json.dumps({k: recd.get(k) for k in ("status", "error_class")}))
