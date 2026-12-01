@@ -267,7 +267,7 @@ const fanCounts = rows => {
   return counts
 }
 
-const fanSummary = c => `${c.terminal}/${c.total} terminal${c.skipped ? ` ·${c.skipped} skipped` : ''}${c.stopped ? ` ·${c.stopped} stopped` : ''}${c.cancelled ? ` ·${c.cancelled} cancelled` : ''}${c.partial ? ` ·${c.partial} partial` : ''}${c.running ? ` ·${c.running}▶` : ''}${c.failed ? `, ${c.failed} failed` : ''}`
+const fanSummary = c => `${c.terminal}/${c.total} ended nodes${c.skipped ? ` ·${c.skipped} skipped` : ''}${c.stopped ? ` ·${c.stopped} stopped` : ''}${c.cancelled ? ` ·${c.cancelled} cancelled` : ''}${c.partial ? ` ·${c.partial} partial` : ''}${c.running ? ` ·${c.running}>` : ''}${c.failed ? `, ${c.failed} failed` : ''}`
 
 // The quorum progress model — pure, exported, no
 // DOM. `results` counts COMMITTED DONE results (a cancelled straggler or a
@@ -1015,7 +1015,7 @@ function DirectiveBody({ id }) {
   const picked = fanPickedRow(data, openDef, fanItem, rows)
   const headerRows = inlineHeader(data, runClock(data).ms)
   return jsxs('span', {
-    style: frame,
+    style: { ...frame, display: 'flex', width: '100%', boxSizing: 'border-box' },
     id: bodyId,
     children: [
       jsxs('span', {
@@ -1064,7 +1064,7 @@ function FanStrip({ runId, def, rows, picked }) {
   const known = t.total && t.threshold != null
   return jsxs('span', {
     onClick: e => e.stopPropagation(),
-    style: { display: 'flex', flexDirection: 'column', gap: 6, cursor: 'default', borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 6, maxWidth: 520 },
+    style: { display: 'flex', flexDirection: 'column', gap: 6, cursor: 'default', borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 6, width: '100%', minWidth: 0 },
     children: [
       jsxs('span', {
         className: 'flex items-center gap-2 text-[0.6875rem] text-(--ui-text-tertiary)',
@@ -1599,6 +1599,7 @@ export function Pill({ run, sid, open, onToggle }) {
       jsx('button', {
         type: 'button',
         'aria-expanded': !!open,
+        'aria-controls': `wf-rail-panel-${sid}-${run.id}`,
         'aria-label': open ? 'Collapse the node strip' : 'Expand the node strip',
         title: 'Toggle the mini node strip',
         style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
@@ -1652,17 +1653,17 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
  *  the run's existing MiniGraph fed by runQuery. Its own component so the
  *  runQuery hook runs only while expanded (rendering a component conditionally
  *  is legal; hooks behind an early return would not be). */
-function RailPanel({ runId }) {
+function RailPanel({ runId, sid }) {
   const { data } = useQuery(runQuery(runId))
-  if (!data) return null
   return jsx('div', {
+    id: `wf-rail-panel-${sid}-${runId}`, hidden: !data,
     style: {
       maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
       border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8,
       background: 'var(--ui-sidebar-surface-background, var(--card))',
       padding: '4px 6px'
     },
-    children: jsx(MiniGraph, { detail: data })
+    children: data ? jsx(MiniGraph, { detail: data }) : null
   }, 'rail-panel')
 }
 
@@ -1745,7 +1746,7 @@ export function toggleTray(state, runId) {
  *  label, muted secondary text via a CSS var, 1px low-contrast border, the
  *  registered 24px desktop row height. Click / Enter / Space expands.
  *  `count` is the live-set count (held + running). */
-export function RunTrayRow({ runs, count, expanded, onExpand }) {
+export function RunTrayRow({ runs, count, expanded, onExpand, panelId }) {
   const n = runs !== undefined ? trayRunningLabel(runs).count
     : (Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0)
   const chev = flipChevron(!!expanded)
@@ -1753,6 +1754,7 @@ export function RunTrayRow({ runs, count, expanded, onExpand }) {
     role: 'button',
     tabIndex: 0,
     'aria-expanded': !!expanded,
+    'aria-controls': panelId,
     title: 'Toggle the running-workflow tray',
     onClick: e => { e?.stopPropagation?.(); onExpand?.() },
     onKeyDown: e => {
@@ -1852,7 +1854,8 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           }, 'gate')
         : null,
       jsx('button', {
-        type: 'button', title: 'Open in the Workflows pane', 'aria-expanded': !!open,
+        type: 'button', 'aria-expanded': !!open,
+        'aria-label': `${open ? 'Collapse' : 'Expand'} the node strip for ${displayTitle(r)}`,
         'aria-controls': `wf-tray-panel-${r.id}`,
         style: { cursor: 'pointer', background: 'none', border: 'none', padding: '0 2px', fontSize: '0.6875rem' },
         onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
@@ -1908,6 +1911,8 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
   const openRun = trayOpen && trayOpen.expanded && trayOpen.openRun ? trayOpen.openRun : null
   const foldModel = trayCleanFoldModel(scoped, !!(trayOpen && trayOpen.foldOpen))
   const fold = foldModel.fold
+  const panelId = `wf-tray-${sid || 'focused'}`
+  const foldId = `${panelId}-finished`
   const rowNode = r => [
     jsx(RunTrayRunRow, {
       run: r, open: openRun === r.id,
@@ -1927,7 +1932,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
     style: { display: 'flex', flexDirection: 'column', gap: 2 },
     children: [
       jsx(RunTrayRow, {
-        runs: scoped,
+        runs: scoped, panelId,
         expanded: !!(trayOpen && trayOpen.expanded),
         onExpand: () => onToggleHeader?.()
       }, 'row'),
@@ -1935,6 +1940,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
         ? jsx(ScrollArea, {
             className: 'min-h-0',
             children: jsxs('div', {
+              id: panelId,
               style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: '40vh', overflowY: 'auto' },
               children: [
                 ...bucket('ATTENTION', col.attention),
@@ -1943,13 +1949,13 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
                 fold.folds
                   ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 }, children: [
                       jsx('button', {
-                        type: 'button', 'aria-expanded': !!fold.open,
+                        type: 'button', 'aria-expanded': !!fold.open, 'aria-controls': foldId,
                         style: { cursor: 'pointer', background: 'none', border: 'none', padding: '2px 8px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)', textAlign: 'left' },
                         onClick: () => $trayFold.set(!trayOpen?.foldOpen),
                         children: fold.label
                       }, 'fold-toggle'),
                       fold.open
-                        ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 360, overflowY: 'auto' }, children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
+                        ? jsxs('div', { id: foldId, style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 360, overflowY: 'auto' }, children: fold.rows.map(rec => rowNode(rec.run)) }, 'fold-rows')
                         : null
                     ] }, 'fold')
                   : bucket('FINISHED', fold.rows.map(rec => rec.run))
@@ -2041,7 +2047,7 @@ export function SessionStrip() {
     children: [
       // Expanded panel sits ABOVE the pills: the strip stacks bottom-anchored
       // (composer.underside grows upward over the thread).
-      expanded ? jsx(RailPanel, { runId: expanded }, expanded) : null,
+      expanded ? jsx(RailPanel, { runId: expanded, sid }, expanded) : null,
       // The bucketed collection: attention → failed → running → clean fold,
       // collapsed row first. The tray is the expanded collection home; the
       // pill rail stays the always-on glance (2.1: the rail carries
