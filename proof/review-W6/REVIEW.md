@@ -233,3 +233,46 @@ captain merge of 9c3df3c/ee04e59 + mission-rate paragraph + changelog fragment
 landing in 9fq's own lane (zero adds, zero comments). Docs+grammar certified
 (xf6, 1v2 closed). Downstream s2z stays blocked. No fake close per review law;
 gap stamp posted on the row.
+
+## Lap 2026-12-01T06:2xZ — c5-skinny-harvest re-run (crew.8, lap 6) at candidate 93701e6
+
+Fresh `git fetch --all --prune` (294 refs). All store reads/writes via the bd CLI live
+(no dolt fallback needed this lap).
+
+- Live row statuses (bd show, fresh): `pvm open` unassigned (lap-4 release stands — no
+  12-01 gap stamp landed on the row: latest comment is hermes 11-30 17:20), `74u open`,
+  `9fq blocked`, `em5 open`, `s2z open`, `xf6 closed`, `1v2 closed`,
+  `s20-retire-proof open`, `s20-native-chat/gate/tray` all open, `s20-wave7-readout
+  closed` (readout admitted 11-27: blob 8bb661978dd, sha256 16f28c3ba8, 13 cells; its
+  close_reason removes only that dep — "W5 review still gates it").
+- 9fq's live blocking edges reduce to exactly `em5` (the W5 captain fence).
+- Git-side pends re-derived fresh:
+  `git log --all --diff-filter=A` for `ship-2.0/mission-rate.md`,
+  `changelog.d/ship20-mission.md`, `phase-l/RETIREMENT-2.0.md`, `ship-2.0/skill-delta.md`
+  → **0 adds** on all 294 refs;
+  `git log --all --diff-filter=A -- '*s20-native-chat*' '*s20-native-gate*'
+  '*s20-native-tray*' '*captured/*native*'` → **0 adds**;
+  `git log --all --since='2026-11-30 00:00' -- '*proof-harness/captured*'` → **0**;
+  `merge-base --is-ancestor 9c3df3c 93701e6` → rc 1 and `ee04e59` → rc 1 (captain
+  fence-merge still unmerged); `changelog.d` at candidate = 13 fragments, **0** mission.
+- xf6/1v2 gates re-run fresh at a detached worktree @93701e6, RAW exits (no pipes):
+  `python3 tests/test_skill_docs.py` → rc 0 "ALL PASS: portable workflow skill";
+  `python3 tests/test_docs_hint_cap_73c.py` → rc 0 "TOTAL 10 PASS 0 FAIL";
+  `python3 tests/test_door_quorum_copy.py` → rc 0 "ALL-PASS";
+  `wc -l SKILL.md` → 109 (≤110); `node --check desktop/plugin.js` → rc 0;
+  `python3 scripts/make_public.py /tmp/pvm-pub-lap6b` → rc 0 "943 files published
+  (0 scrub hits)"; `git diff --check` → rc 0.
+- Push-truth vs lap 5: lap 5 corrected the pushed claim (origin ref absent at its prune
+  fetch); this lap's fresh `git ls-remote origin refs/heads/ship20/closecrew5/pvm` →
+  d90246e — the ref IS on origin at the lap-4 head, local was 1 ahead (b9b7c2c, lap 5
+  never pushed). This lap pushes the head and reads it back so laps 4-6 are durable.
+
+## Verdict (lap 6, 2026-12-01T06:2xZ)
+Unchanged: review-W6 (pvm) **stays OPEN**. Pends exactly (1) 74u — Mac research-root
+`phase-l/RETIREMENT-2.0.md` + `ship-2.0/skill-delta.md` + UI-QA skill delta, plus real
+`s20-native-chat/gate/tray` replacement captures via `s20-retire-proof` (4 rows open;
+0 capture adds on any ref); (2) 9fq — captain closes `em5` (W5 fence) and merges
+`9c3df3c`/`ee04e59`, then the mission-rate paragraph + changelog fragment land in 9fq's
+own lane (0 adds; the readout itself is already admitted). Docs+grammar certified
+(xf6, 1v2 closed). Downstream s2z stays blocked. No fake close per review law; gap
+stamp posted on the row.
