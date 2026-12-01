@@ -202,7 +202,8 @@ check("D7 schema description documents include",
       "`include:[{as, use, seeds?, exports?}]`" in desc
       and "alias__<id>" in desc and "include_notes" in desc, desc[:150])
 check("D7 the caps-pin closer is kept verbatim",
-      desc.endswith("Any key outside these closed sets is rejected at run/amend with "
+      desc.endswith("Any key outside these closed sets is rejected at every "
+                    "graph-carrying door verb with "
                     "errors:[{node, field, msg, example}] for EVERY defect — `example` "
                     "is the rule's minimal accepting fragment (null when not yet "
                     "banked), so a refusal is fixable without reading the grammar source."))
