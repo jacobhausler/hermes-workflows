@@ -193,7 +193,8 @@ publication guards, and crash recovery.
   a host are unsupported (set `WORKFLOW_MAX_SEATS=0` there). A fan-out item waiting on a seat when
   `quorum` is met ends `cancelled` and never spawns.
   `seat_cap` (est-2ek.1.856): the seat-cap knob (`WORKFLOW_MAX_SEATS` env or config
-  `workflows.max_seats`) named a non-integer or a value outside [4, 64]. The door refuses the
+  `workflows.max_seats`) named a non-integer, or a value outside [4, 64] that is not the
+  explicit `0` off-sentinel. The door refuses the
   whole launch before any write or spawn; an already-running runner fails the node. Never
   retried, never silently defaulted to `SEATS_DEFAULT`.
   `left_live_descendants` (#61): the runner is process-tree aware — an exit-0 spawn is
@@ -290,7 +291,7 @@ publication guards, and crash recovery.
   a SIGKILL-wave child that banked nothing), the re-drive spawns as a FRESH session seeded
   instead with a harvest preamble (banked work-dir files + cleaned log tail); the
   `node.retry` event and the `attempts_log` entry stamp `fresh_session: true`.
-- est-9ceqc: transient retry window persists to `retry-window.json`; boot waits it out; default exp 2 s/30 s. Spent-cap refusal (est-9qhpf): persisted attempts >= the node's transient cap refuses the boot's spawn — `transport_exhausted` is final, and the `fallback_models` ladder does not walk rungs over it (est-ja41 refusal-is-final).
+- est-9ceqc: transient retry window persists to `retry-window.json`; boot waits it out; default exp 2 s/30 s. Spent-cap refusal (est-9qhpf): persisted attempts >= the node's transient cap refuses the boot's spawn — `transport_exhausted` is final: no retry ladder respawns over it and no substitution ladder walks rungs over it (est-ja41 refusal-is-final; the SLIM-30 candidate removed the `fallback_models` author key).
 - A child silent for 120 s after spawn is killed as `early_death`; a child still writing its
   log when the wall fires gets one 50 % extension (`node.extended`), then dies.
 - A wall-killed child's corpse is banked (#131): `nodes/<id>[.<i>].corpus/` holds `work/`
