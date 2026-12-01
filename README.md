@@ -26,7 +26,7 @@ not re-paid.
 
 | Capability | In one line |
 |---|---|
-| **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout`/`run_budget` caps; optional `concurrency`/`item_concurrency` — per graph or as launch-time run args, clamped to owner caps |
+| **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout`/`run_budget` caps; optional graph-level `concurrency`/`item_concurrency`, baked once at launch (`amend` never re-bakes) and clamped to owner caps |
 | **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`; per-item liveness; `quorum` cancels stragglers once N commit (they are `cancelled`, never a failure) |
 | **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm |
 | **Fingerprint resume** | Crash, restart, or `amend` the graph mid-flight — nodes whose effective fingerprint still matches replay-skip; only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a no-write preview |
@@ -36,7 +36,7 @@ not re-paid.
 | **Route integrity** | A node that pins a `model` is fail-closed (`require_route`, on by default): a proven-dead pin refuses to launch rather than silently bill another model; with an owner-configured `confidence_substrate` ladder (#116) the substitution is engine-stamped and disclosed in the node's result contract — never silent |
 | **Process-tree honesty** | An exit-0 child is believed only when its whole process tree is dead; a backgrounded worker is typed, never mistaken for done, and a fenced answer over a live tree commits `partial` with proof |
 | **Compact status** | Mid-run `status`/`wait` return output *pointers* and per-node metrics (missing evidence reads unknown, never a false zero); `detail:"full"` opts into everything |
-| **Wedged-lock recovery** | The runner is admitted by a kernel flock on `runner.lock` held for the process's whole life — a dead holder's lock is released by the kernel itself, the next spawn contends cleanly, and there is no stale lock to clear by hand |
+| **Wedged-lock recovery** | The runner is admitted by a kernel flock on `runner.lock` held for the process's whole life — a dead holder's lock is released by the kernel itself and the next spawn contends cleanly; the residue case (a lock inode stranded on an inherited fd after every holder is gone) is what `release_lock` heals, and only with zero live holders proven |
 | **Desktop DAG view** | Live graph, fan-out stacks, timeline, and a `::workflow{id="…"}` inline card in any reply; RUNNING / THE REST agent-first panes (every row carries its originating agent), and a session strip under the composer showing this chat's runs (core ≥ v2026.7.30; older shells get the fallback slot) |
 | **Library** | `save` a proven graph (description + tags — flat or `facet:value`, e.g. `use_case:code-review`), `library` lists it richly and filters by tags (with a `tag_vocab` echo so agents reuse the live taxonomy), `run from:"<name>"` replays it; optional study-only `submit` takes a `why_not_library` receipt and is quarantined for study, never auto-saved; `inbox kind:"submissions"` lists these submissions. Ordinary one-off `run` executes without lookup or curation |
 | **Composite graphs** | A graph-level `include` expands shelved library graphs into a run at launch — namespace-isolated ids, cycle/depth/size guards, model policy unions in and never relaxes |
@@ -120,9 +120,13 @@ silently ignored). The smallest useful graph:
 ```
 
 ```
-workflow { "action": "run",  "graph": <the object above> }   → run_id
-workflow { "action": "wait", "run_id": "<run_id>" }          → repeat until terminal
+workflow { "action": "run",  "graph": <the object above> }   → run_id — then end your turn
+workflow { "action": "wait", "run_id": "<run_id>" }          → optional, not the loop
 ```
+
+`run` does not need a poll loop: the lifecycle wakes (`gate.held`, `run.done`,
+`run.failed`, `run.partial`) return you to the run's state. `wait` is the verb
+that revives an idle runner with work pending and blocks to the next boundary.
 
 Fan-out with `quorum`, gates with `when`/`on_skip`/`wait`, `requires` output
 preconditions, `after_partial` harvest release, `inputs` selection from upstream
