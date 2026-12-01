@@ -55,9 +55,16 @@ def mk(run_id):
     # quorum. Base code checks neither fo_cancel inside the acquire loop nor
     # at the pre-Popen guard -> the parked item takes the freed ticket and
     # spawns; that is the violation, whichever item parked.
+    # (est-qzw4q load-harden) stragglers are STAGGERED (3/5/7/9 s), not equal:
+    # with four equal QSLEEP-3 lanes the winner's commit->kill must outrun the
+    # siblings' own 0.03 s sleep-finish skew — a millisecond race the estate
+    # box loses under concurrent suite load (observed red as 4x done + parked
+    # cancelled in a serial cert shard). Staggered ends give the quorum cancel
+    # a 2 s window against a first lane that still finishes first: the shape
+    # pinned (one done, four cancelled, never a fifth spawn) is unchanged.
     node = {"id": "w", "type": "agent",
             "fanout": {"goal": "{item.goal}", "quorum": 1,
-                       "items": [{"goal": "QSLEEP 3 slow lane %d" % i} for i in range(4)]
+                       "items": [{"goal": "QSLEEP %d slow lane %d" % (3 + 2 * i, i)} for i in range(4)]
                                  + [{"goal": "PLAIN quick lane"}]}}
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": [node]}))
     (r / "run.json").write_text(json.dumps(
