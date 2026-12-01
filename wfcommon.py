@@ -42,6 +42,27 @@ def jload(p, default=None, *, object_pairs_hook=None):
     except Exception:
         return default
 
+def now_iso():
+    """ONE event/wake timestamp shape: UTC, ISO-8601, second precision."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+def append_event_lines(run_dir, events):
+    """The ONE append shape of <run>/events.jsonl: one json.dumps line (default
+    separators, ensure_ascii=False, UTF-8) per event dict. Bulk form for
+    pre-stamped scenes (the door's silent-death reaper); single emissions funnel
+    through append_event."""
+    with open(Path(run_dir) / "events.jsonl", "a", encoding="utf-8") as f:
+        for ev in events:
+            f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+
+def append_event(run_dir, event, **fields):
+    """The ONE events.jsonl writer: appends one line
+    {"ts": <UTC iso-seconds>, "event": <name>, **fields}. Door (steer/amend/
+    redrive/reaper), runner (wf.log) and watchdog all emit through here — the
+    run's event surface has exactly one writer shape. The helper never swallows:
+    callers that treat an event as diagnostics keep their own OSError guard."""
+    append_event_lines(run_dir, [{"ts": now_iso(), "event": event, **fields}])
+
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work — exactly like its wall-seconds sibling run_budget: raising a cap must
 # NEVER un-freeze committed nodes (that would re-drive finished work to buy
@@ -4698,11 +4719,9 @@ def heal_wedged_runner_lock(r, between_check_and_commit=None):
                 except OSError: pass
             return {"ok": False, "reason": f"recreate-errno{e.errno}", "detail": detail2}
         try:
-            with open(r / "events.jsonl", "a") as f:
-                f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(
-                    timespec="seconds"), "event": "run.lock_healed",
-                    "stranded": str(strand) if strand else None,
-                    "detail": {k: v for k, v in detail2.items() if k != "probe"}}) + "\n")
+            append_event(r, "run.lock_healed",
+                         stranded=str(strand) if strand else None,
+                         detail={k: v for k, v in detail2.items() if k != "probe"})
         except OSError:
             pass                                     # event legibility, never fatal
         return {"ok": True, "reason": "healed", "stranded": str(strand) if strand else None,
