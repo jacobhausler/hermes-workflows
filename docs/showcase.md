@@ -6,7 +6,11 @@ Each picture is derived from a checked-in archify spec JSON (same name,
 `.workflow.json`, beside the PNG under `docs/pr-diagrams/`): the JSON is the
 re-derivable truth, the PNG is the human face. Re-render with
 `node <archify>/bin/archify.mjs finalize workflow <spec>.json <out>.html
---quality standard`. What each picture asserts, in two lines:
+--quality standard` from an upstream archify checkout — the repo's vendored
+subset at `scripts/vendor/archify/` ships the workflow RENDER step (no `bin/`)
+and is the oven for the examples/diagrams pictures; its keep ruling and
+consumer census are in that tree's README. What each picture asserts, in two
+lines:
 
 ## 1. The graph lifecycle — what one run does
 

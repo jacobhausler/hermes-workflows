@@ -3,7 +3,8 @@
     {
       "dot": "cyan",
       "items": [
-        "Full incident lifecycle: alert -> verdict branch -> machine recovery probe -> merge-gated close",
+        "Full incident lifecycle: alert -> live-probe barrier -> verdict branch -> machine recovery probe -> merge-gated close",
+        "Every cluster member is probed live by its own lane; the wait-all barrier names silent probes",
         "Human escalation carries the whole packet; machine probes poll, humans decide",
         "Close is gated on the merge \u2014 no self-declared resolution"
       ],
@@ -12,7 +13,7 @@
     {
       "dot": "rose",
       "items": [
-        "12 nodes across 4 gates, 2 branches \u2014 adapt the run_context seeds and sweep-adapter to your stack",
+        "13 nodes across 4 gates, 2 branches \u2014 adapt the run_context seeds and sweep-adapter to your stack",
         "Validates but is not smoke-run: real lanes need your stack",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ],
@@ -28,8 +29,20 @@
       "variant": "default"
     },
     {
+      "from": "triage",
+      "id": "triage-live-probes",
+      "to": "live-probes",
+      "variant": "default"
+    },
+    {
       "from": "confirm-live",
-      "id": "confirm-live-correlate",
+      "id": "confirm-live-live-probes",
+      "to": "live-probes",
+      "variant": "default"
+    },
+    {
+      "from": "live-probes",
+      "id": "live-probes-correlate",
       "to": "correlate",
       "variant": "default"
     },
@@ -128,6 +141,15 @@
     },
     {
       "col": 2,
+      "id": "live-probes",
+      "label": "Live Probes",
+      "lane": "work",
+      "tag": "fan-out N",
+      "type": "backend",
+      "width": 104
+    },
+    {
+      "col": 3,
       "id": "correlate",
       "label": "Correlate",
       "lane": "work",
@@ -136,7 +158,7 @@
       "width": 104
     },
     {
-      "col": 3,
+      "col": 4,
       "id": "gate-false-alarm",
       "label": "Gate False\u2026",
       "lane": "gates",
@@ -146,32 +168,13 @@
       "width": 104
     },
     {
-      "col": 3,
+      "col": 4,
       "id": "gate-incident",
       "label": "Gate Incident",
       "lane": "gates",
       "sublabel": "every s",
       "tag": "branch",
       "type": "security",
-      "width": 104,
-      "yOffset": 92
-    },
-    {
-      "col": 4,
-      "id": "mitigate",
-      "label": "Mitigate",
-      "lane": "work",
-      "sublabel": "incident arm",
-      "type": "backend",
-      "width": 104
-    },
-    {
-      "col": 4,
-      "id": "tune-alert",
-      "label": "Tune Alert",
-      "lane": "work",
-      "sublabel": "false alarm arm tune",
-      "type": "backend",
       "width": 104,
       "yOffset": 92
     },
@@ -196,6 +199,16 @@
     },
     {
       "col": 5,
+      "id": "mitigate",
+      "label": "Mitigate",
+      "lane": "work",
+      "sublabel": "incident arm",
+      "type": "backend",
+      "width": 104,
+      "yOffset": 184
+    },
+    {
+      "col": 5,
       "id": "recovery-probe",
       "label": "Recovery Probe",
       "lane": "gates",
@@ -212,7 +225,7 @@
       "sublabel": "false alarm closeout",
       "type": "backend",
       "width": 104,
-      "yOffset": 184
+      "yOffset": 276
     },
     {
       "col": 5,
@@ -222,7 +235,17 @@
       "sublabel": "recovery confirmed",
       "type": "backend",
       "width": 104,
-      "yOffset": 276
+      "yOffset": 368
+    },
+    {
+      "col": 5,
+      "id": "tune-alert",
+      "label": "Tune Alert",
+      "lane": "work",
+      "sublabel": "false alarm arm tune",
+      "type": "backend",
+      "width": 104,
+      "yOffset": 460
     }
   ],
   "phases": [

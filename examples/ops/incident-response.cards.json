@@ -4,7 +4,8 @@
       "dot": "cyan",
       "title": "Why it works",
       "items": [
-        "Full incident lifecycle: alert -> verdict branch -> machine recovery probe -> merge-gated close",
+        "Full incident lifecycle: alert -> live-probe barrier -> verdict branch -> machine recovery probe -> merge-gated close",
+        "Every cluster member is probed live by its own lane; the wait-all barrier names silent probes",
         "Human escalation carries the whole packet; machine probes poll, humans decide",
         "Close is gated on the merge \u2014 no self-declared resolution"
       ]
