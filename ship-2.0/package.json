@@ -1,0 +1,41 @@
+{
+  "schema": "ship-2.0/package.json",
+  "bead": "bd_2026-11-13-35f",
+  "lap": "closecrew5-skinny-harvest crew.16, 2026-12-01",
+  "source_commit": "5bc96d8dbae391e7be69dd5337253c4b0ff74092",
+  "source_repo": "jacobhausler/hermes-workflows",
+  "tag": {"name": "v2.0.0", "tag_object": "338868c242f448fb225a12565c5ffb825b7bcd45", "peeled_commit": "5bc96d8dbae391e7be69dd5337253c4b0ff74092", "parent": "93701e631ca00b84c73d89bec4f900504c2d320b", "on_origin": true},
+  "packaged_at": "2026-11-30T17:02:02+00:00",
+  "packaged_at_rule": "pack.py determinism: HEAD committer date (no wall-clock bytes; SOURCE_DATE_EPOCH unset)",
+  "double_build": {
+    "command": "python3 scripts/pack.py --output <dir>/hermes-workflows-2.0.0.zip (x2, separate output dirs)",
+    "a": {"path": "/home/hermes/.hermes/workflows/20261201-034411-c5-skinny-harvest/work/crew.16/pack-a/hermes-workflows-2.0.0.zip", "sha256": "81c920006da140c7f030b47aee95d22e43239985763460d7c3f588bee243df08"},
+    "b": {"path": "/home/hermes/.hermes/workflows/20261201-034411-c5-skinny-harvest/work/crew.16/pack-b/hermes-workflows-2.0.0.zip", "sha256": "81c920006da140c7f030b47aee95d22e43239985763460d7c3f588bee243df08"},
+    "byte_identical": true,
+    "zip_size_bytes": 2896532,
+    "source_files": 575,
+    "members": 577,
+    "exec_bit_members": ["hermes-workflows-2.0.0/scripts/pack.py", "hermes-workflows-2.0.0/tests/fake", "hermes-workflows-2.0.0/tests/fake-b1", "hermes-workflows-2.0.0/wf.py"],
+    "sha256sums_rows": 575,
+    "install_json_listed_in_sha256sums": false,
+    "install_json_provenance": {"version": "2.0.0", "source_commit": "5bc96d8dbae391e7be69dd5337253c4b0ff74092", "packaged_at": "2026-11-30T17:02:02+00:00", "source_repo": "jacobhausler/hermes-workflows"}
+  },
+  "published_asset_crosscheck": {
+    "asset_sha256": "f94b9214913665afc22a7c2fb5db30f61955ca964a9a21d4e2d6bc8078c3b562",
+    "asset_size_bytes": 2896530,
+    "sidecar_matches_download": true,
+    "members_compared": 577,
+    "content_diff_members": ["hermes-workflows-2.0.0/install.json"],
+    "finding": "All 575 source blobs, SHA256SUMS and 4/4 exec bits are byte-identical between the published GitHub-release asset and a clean double-build at the release commit. The published install.json mis-pins source_commit to the candidate 93701e631ca00b84c73d89bec4f900504c2d320b with packaged_at 2026-11-28T08:14:47+00:00: the pack was taken against a HEAD still at the candidate (stale dirty-tree pin, the exact class 35f guards against). The shipped BYTES are the reviewed release tree; only the provenance sidecar is stale."
+  },
+  "gates": {
+    "tests/test_packaging.py": "rc=0 ALL PASS",
+    "tests/test_release_zip_1nkx.py": "rc=0 ALL PASS",
+    "tests/test_version_truth_159.py": "rc=0 ALL PASS",
+    "hermes_plugins_validate_package_dir": "rc=0 Validation passed.",
+    "scripts/make_public.py": "rc=0 931 files, 0 scrub hits",
+    "source_suite": "scripts/suite.py at 5bc96d8 via 8 shards + --merge: TOTAL 514, FAIL 7. Attribution: 6 reds (test_budget_cue_bbfy exit124 timeout + test_concurrency_retry_knobs_24, test_fakeb1_gitpin_954r, test_model_law_dad50be0, test_suite_runs_root_762, test_suite_tempdir_cleanup_7ps8) re-ran rc=0 serially — convoy-load flakes; sole standing red test_11_integration_team.py::test_env_whitelist_plain_and_profiled is IN-BASE: reproduces rc=1 at candidate 93701e6 with the identical assertion (seat-injected env keys HERMES_QUIET_TURN_REPORT_FILE/HERMES_HOME not in the test's whitelist); the release diff (20 files, version surfaces + changelog.d fold only) is disjoint from that code path. Green-at-exact-SHA claim: 507/514 as-merged, 513/514 on serial re-run, sole red pre-existing at base — same shape as the W7 bc3bea0 ledger triage."
+  },
+  "moved_out_of_35f_scope": "unpacked-suite + installed-behavior proof live on bd_2026-11-13-s20-package-unpack (in_progress) and bd_2026-11-13-s20-final-rc-check (in_progress); packaged-suite leg not re-run on this lap",
+  "artifact_paths_durable": "/home/hermes/.hermes/workflows/20261201-034411-c5-skinny-harvest/work/crew.16/ (pack-a, pack-b, unpack-a, unpack-pub, pubtree, shard-0..7, suite-merged, rerun-*.log, zipmodes.py, this receipt at ship-2.0/package.json on branch ship20/closecrew5/35f)"
+}
