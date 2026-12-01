@@ -40,7 +40,7 @@ type as `seat_wait` (queue starved past the node wall — zero tokens spent,
 - `wfcommon.py` — `seat_max_seats(dotenv_reader=None, with_source=False)` (the
   ONE knob precedence: env > fresh `.env` > config > default; `with_source=True`
   names the decider), `seat_cap_error`, `config_lite_lookup`.
-- `references/operations.md` — "Seat-pool truth and provenance".
+- `references/operations.md` — §"Global agent-seat admission (pool-level)".
 - `references/grammar.md` / `references/death-table.md` — cap knob law,
   `seat_cap` / `seat_unsupported` / `seat_wait` rows (merged trunk).
 - Pinned by `tests/test_seat_cap_provenance_w2n14.py` (knob attribution through
