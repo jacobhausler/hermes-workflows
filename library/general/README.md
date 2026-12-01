@@ -3,9 +3,11 @@
 Seven scrubbed, estate-neutral graphs that ship with the plugin. The door
 resolves `from: general/<name>` against them whenever your private library
 (``<runs_root>/library/general/``) misses, so a fresh install can run a real
-DAG without authoring anything first. Precedence is
-**runs_root library > legacy launch root > this packaged set**: shelve a
-tuned copy under the same address (`workflow save name=general/<name>`) and
+DAG without authoring anything first. Precedence at a `general/<name>`
+address is **your runs-root library first, this packaged set last** — the
+legacy launch-root library shadows only bare, un-prefixed names (`_lib_read`
+checks packaged for the `general/` prefix, legacy for the bare form): shelve
+a tuned copy under the same address (`workflow save name=general/<name>`) and
 your copy shadows the packaged one; the packaged files are never written by
 the door.
 
