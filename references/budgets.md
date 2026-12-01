@@ -23,8 +23,10 @@ still block plain downstream edges.
 
 ## Turn accounting — `api_calls` is the counter that kills
 
-`max_turns` is billed **per API call**. The child runs
-`hermes chat --max-turns N` and the core loop consumes one turn for every
+`max_turns` is billed **per API call**. The cap does NOT ride the child CLI
+argv (`--max-turns` is never on the spawn command line — the frozen-route
+strip, operations.md): the runner's cap-side action is the budget cue below,
+and the core loop consumes one turn for every
 provider request it makes, whatever triggered that request — so today
 `api_calls == turns`: ONE counter, no distinction between productive turns and
 retry turns, and no reservation seam. You cannot ring-fence "the last two turns
@@ -84,7 +86,7 @@ descendant that can use the harvest deliberately. Full law: [grammar.md](grammar
 § Nodes and data.
 
 This contract is pinned by `tests/test_turn_accounting_contract_lw1eh.py`
-(spawn carries `--max-turns <cap>`; the capped lane's recorded `api_calls`
-reach the cap and the death is typed with the `turn_cap` clock reason and
-exactly one bounded re-drive; the twin lane that answers below the cap ends
-`done` with no cap evidence).
+(the cap pair is NEVER on the spawn argv; the capped lane's recorded
+`api_calls` reach the cap and the death is typed with the `turn_cap` clock
+reason and exactly one bounded re-drive; the twin lane that answers below the
+cap ends `done` with no cap evidence).
