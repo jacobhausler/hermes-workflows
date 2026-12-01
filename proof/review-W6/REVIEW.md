@@ -186,3 +186,50 @@ captures via s20-retire-proof + the phase-L retirement doc/skill-delta in
 74u's own lane; (2) em5 W5-fence closure + captain merges 9c3df3c/ee04e59 +
 mission-rate paragraph + changelog fragment landing in 9fq's own lane.
 Claim released; downstream s2z (changelog fold) stays blocked.
+
+## Lap 2026-12-01T04:2xZ — c5-skinny-harvest crew.8 re-run at candidate 93701e6
+
+Fresh `git fetch --all --prune` (291 refs). Store convoy clear this lap — all
+reads/went through the bd CLI live (no dolt fallback needed).
+
+- Live row statuses (bd show, fresh): `pvm open` (unassigned — lap-4 release
+  stands), `74u open`, `9fq blocked`, `em5 open`, `xf6 closed`, `1v2 closed`.
+- Git-side pends re-derived fresh:
+  `git log --all --diff-filter=A -- 'ship-2.0/mission-rate.md'
+  'changelog.d/ship20-mission.md' 'phase-l/RETIREMENT-2.0.md'
+  'ship-2.0/skill-delta.md'` → **0 adds** on all 291 refs;
+  `git log --all --diff-filter=A -- '*s20-native-chat*' '*s20-native-gate*'
+  '*s20-native-tray*' '*captured/*native*'` → **0 adds**;
+  `git log --all --since='2026-11-30 00:00' -- '*proof-harness/captured*'` →
+  **0 changes**; candidate `tests/proof-harness/captured/` holds only the
+  iqf/qri sets. `merge-base --is-ancestor 9c3df3c 93701e6` → rc 1,
+  `ee04e59` → rc 1 (captain fence-merge still unmerged).
+  `changelog.d` at candidate = 13 fragments, **0** mission (one non-mission
+  fragment landed since lap 4).
+- Row-comment corroboration (fresh reads): 74u's own comment records that its
+  repo-side halves ARE landed at 93701e6 (disclosure-check.md §6 RETIRED note,
+  nudgeOwner zero-shim deleted + test_composer_owner.mjs; runtray.mjs
+  MIRROR/design-truth header) — what remains is the Mac research-root
+  deliverables (phase-l/RETIREMENT-2.0.md, ship-2.0/skill-delta.md, UI-QA
+  skill source) and real replacement captures behind the open s20-native-*
+  workers. 9fq has zero comments — captain readout/fence action still absent.
+- xf6/1v2 gates re-run fresh at this proof head:
+  `python3 tests/test_skill_docs.py` → rc 0 "ALL PASS: portable workflow skill";
+  `python3 tests/test_docs_hint_cap_73c.py` → rc 0 "TOTAL 10 PASS 0 FAIL";
+  `python3 tests/test_door_quorum_copy.py` → rc 0 "ALL-PASS";
+  `wc -l SKILL.md` → 109 (≤110); `node --check desktop/plugin.js` → rc 0;
+  `python3 scripts/make_public.py /tmp/pvm-pub-lap5` → rc 0 "944 files
+  published (0 scrub hits)"; `git diff --check` → rc 0.
+- Push-truth correction: lap 4 claimed the branch "pushed; local==origin";
+  after this lap's `--prune` fetch, origin carries no
+  ship20/closecrew5/pvm ref (origin has only closecrew5/684e + ifn). The proof
+  branch is local-only on this seat; treat the earlier pushed claim as stale.
+
+## Verdict (lap 5, 2026-12-01T04:2xZ)
+Unchanged: review-W6 (pvm) **stays OPEN**. Pends exactly (1) 74u — Mac-side
+retirement doc + skill-delta + real s20-native-chat/gate/tray captures via
+s20-retire-proof (zero adds on any ref); (2) 9fq — em5 W5 fence closure +
+captain merge of 9c3df3c/ee04e59 + mission-rate paragraph + changelog fragment
+landing in 9fq's own lane (zero adds, zero comments). Docs+grammar certified
+(xf6, 1v2 closed). Downstream s2z stays blocked. No fake close per review law;
+gap stamp posted on the row.
