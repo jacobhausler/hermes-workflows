@@ -1,13 +1,14 @@
 # Hermes Workflows
 
-![Version](https://img.shields.io/badge/version-2.0.1-blue)
+![Version](https://img.shields.io/badge/version-2.0.2-blue)
 
 **Agent-owned workflow graphs for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
-Your agent authors a JSON graph of agent nodes, fan-outs and gates; a background
-runner executes it outside the caller process tree and hands results back through
-the same `workflow` tool it launched from. Hermes Desktop draws the live DAG.
+Your agent describes a job as a small JSON graph — tasks for agent sessions, what
+runs after what, and where a human decides — and a background process executes
+it and hands results back through the same `workflow` tool the job was launched
+from. Hermes Desktop draws the graph live while it runs.
 
-![Graph lifecycle: the door admits and validates the graph, the runner spawns one kernel-flock'd process, agent lanes fan out, a gate holds at zero tokens, amend swaps the rest — typed failures land in the ledger beside the report card](docs/pr-diagrams/showcase-dag-lifecycle.png)
+![Graph lifecycle: the launch check admits and validates the graph, the runner starts one guarded process, the agent tasks fan out, a gate holds at zero cost, amend swaps the rest — every failure lands in the ledger beside the report](docs/pr-diagrams/showcase-dag-lifecycle.png)
 
 Four production diagrams, glossed two lines each:
 [docs/showcase.md](docs/showcase.md).
@@ -16,102 +17,87 @@ Four production diagrams, glossed two lines each:
 
 A single agent turn is one long, fragile thread of work: one context, one
 timeout, no resumable checkpoints. A **graph** splits the job into nodes with
-explicit dependencies — parallel recon lanes, a synthesis join, an adversarial
-review gate — each node a separate child session with its own model, budget, and
-typed failure. When something dies or you change your mind mid-flight, only the
-affected nodes re-run: completed work is replayed from its stored fingerprint,
-not re-paid.
+explicit dependencies — parallel recon tasks, a synthesis join, an adversarial
+review gate — and each node becomes its own child session with its own model,
+budget, and typed failure. When something dies, or you change your mind
+mid-flight, only the affected nodes re-run: completed work is reused, not
+re-paid.
 
 ## What you get
 
 | Capability | In one line |
 |---|---|
-| **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout`/`run_budget` caps; optional graph-level `concurrency`/`item_concurrency`, baked once at launch (`amend` never re-bakes) and clamped to owner caps |
-| **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`; per-item liveness; `quorum` cancels stragglers once N commit (they are `cancelled`, never a failure) |
-| **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm |
-| **Fingerprint resume** | Crash, restart, or `amend` the graph mid-flight — nodes whose effective fingerprint still matches replay-skip; only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a no-write preview |
-| **Cooperative steer** | `steer` queues text for a running node; the child pulls it at its next natural seam via the tool's `inbox` action — prompts are never rewritten mid-flight |
-| **Profile delegation** | A node can run *as* another local Hermes profile (its instructions, memory, tools) behind a per-profile consent file — multi-personality graphs on one machine, no isolation claimed |
-| **Typed failures** | Every `node.failed` carries `error_class` + `attempts` from a closed set (`timeout`, `cap_exhausted`, `provider_400`, `schema`, `precondition`, `cancelled`, `fatal_quota`, `route_unavailable`, …) — you never infer a cause from prose; failed nodes ship `node_facts` (class, attempts log, final words, log path) |
-| **Route integrity** | A node that pins a `model` is fail-closed (`require_route`, on by default): a proven-dead pin refuses to launch rather than silently bill another model; with an owner-configured `confidence_substrate` ladder (#116) the substitution is engine-stamped and disclosed in the node's result contract — never silent |
-| **Process-tree honesty** | An exit-0 child is believed only when its whole process tree is dead; a backgrounded worker is typed, never mistaken for done, and a fenced answer over a live tree commits `partial` with proof |
-| **Compact status** | Mid-run `status`/`wait` return output *pointers* and per-node metrics (missing evidence reads unknown, never a false zero); `detail:"full"` opts into everything |
-| **Wedged-lock recovery** | The runner is admitted by a kernel flock on `runner.lock` held for the process's whole life — a dead holder's lock is released by the kernel itself and the next spawn contends cleanly; the residue case (a lock inode stranded on an inherited fd after every holder is gone) is what `release_lock` heals, and only with zero live holders proven |
-| **Desktop DAG view** | Live graph, fan-out stacks, timeline, and a `::workflow{id="…"}` inline card in any reply; RUNNING / THE REST agent-first panes (every row carries its originating agent), and a session strip under the composer showing this chat's runs (core ≥ v2026.7.30; older shells get the fallback slot) |
-| **Library** | `save` a proven graph (description + tags — flat or `facet:value`, e.g. `use_case:code-review`), `library` lists it richly and filters by tags (with a `tag_vocab` echo so agents reuse the live taxonomy), `run from:"<name>"` replays it; optional study-only `submit` takes a `why_not_library` receipt and is quarantined for study, never auto-saved; `inbox kind:"submissions"` lists these submissions. Ordinary one-off `run` executes without lookup or curation |
-| **Composite graphs** | A graph-level `include` expands shelved library graphs into a run at launch — namespace-isolated ids, cycle/depth/size guards, model policy unions in and never relaxes |
-| **Authoring skill** | Bundled `workflow` skill: grammar, operations, and **measured** per-shape budget presets (`recon`/`build`/`review`/`publish`) |
+| **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout` caps; graph-level `concurrency`/`item_concurrency` are set once at launch (`amend` never changes them) and clamped to owner caps |
+| **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`. From three items up the default is a zero-loss race: the node is decided once a majority answers, lanes that never started are cancelled, and a running lane always gets to finish; `quorum` names your own threshold, `quorum_mode:"all"` waits for every item |
+| **Human + machine gates** | A `gate` holds on a question until you `release` it, at zero token cost; a machine gate holds on a timer or a probe command; `when` conditions branch on an upstream answer and `on_skip:"prune"` retires the losing arm |
+| **Resume, not restart** | Crash, restart, or edit the graph mid-flight: nodes whose definitions still match keep their results and only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a preview that writes nothing |
+| **Cooperative steer** | `steer` queues a message for a running node; the child picks it up at its next natural break — a prompt is never rewritten mid-flight |
+| **Profile delegation** | A node can run *as* another local Hermes profile (its instructions, memory, tools) when that profile has consented in its own file — multi-personality graphs on one machine, no isolation claimed |
+| **Typed failures** | Every `node.failed` carries `error_class` + `attempts` from a closed set (`timeout`, `cap_exhausted`, `provider_400`, `schema`, `precondition`, `cancelled`, `route_unavailable`, …) — you never infer a cause from prose; failed nodes ship their facts: class, attempts log, final words, log path |
+| **Route integrity** | A node that pins a `model` is fail-closed (`require_route`, on by default): a proven-dead pin refuses to launch rather than quietly bill another model, and any substitution from an owner-configured fallback ladder is stamped and disclosed in the result — never silent |
+| **Process-tree honesty** | An exit-0 child is believed only when its whole process tree is dead; a worker it left running in the background is typed, never mistaken for done |
+| **Compact status** | Mid-run `status`/`wait` return output pointers and per-node metrics; missing evidence reads `unknown`, never a false zero; `detail:"full"` opts into everything |
+| **Wedged-lock recovery** | One runner process per run, admitted by an OS file lock held for the process's whole life — the kernel itself releases a dead holder's lock, and a lock stranded with no live holder is healed by one action (`release_lock`) that refuses unless zero live holders are proven |
+| **Desktop DAG view** | Live graph, fan-out rows, timeline, and a `::workflow{id="…"}` card in any reply; a strip under the composer lists this chat's runs (core ≥ v2026.7.30; older shells get the fallback slot) |
+| **Library** | `save` a proven graph with a description and tags (flat or `facet:value`), `library` lists and filters it, `run from:"<name>"` replays it; `submit` quarantines a hand-rolled graph for study with a required `why_not_library` reason; ordinary one-off runs never touch the shelf |
+| **Composite graphs** | A graph-level `include` expands shelved graphs into a run at launch — namespaced ids, cycle/depth/size guards, and model policies that union inward, never looser |
+| **Authoring skill** | A bundled `workflow` skill: the grammar, the operating loop, and measured per-shape budget presets (`recon`/`build`/`review`/`publish`) |
 
 <table><tr>
-<td width="50%"><img src="assets/fanout.png" alt="A fan-out node at 3/3 terminal with its three item rows (host-a, host-b, host-c) expanded, feeding a join node"><br><sub><b>Fan-out.</b> One node, N live children; expanded items each carry their own status and duration, and the join only releases when the quorum is terminal.</sub></td>
+<td width="50%"><img src="assets/fanout.png" alt="A fan-out node at 3/3 terminal with its three item rows (host-a, host-b, host-c) expanded, feeding a join node"><br><sub><b>Fan-out.</b> One node, N live children; expanded items each carry their own status and duration, and the join releases when the quorum is terminal.</sub></td>
 <td width="50%"><img src="assets/branch-gate.png" alt="A held human gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Human gates.</b> A held gate parks the run at zero token cost; the answer (tool or desktop card) releases the waiting arm.</sub></td>
 </tr></table>
 
-## Offline checkout drift probe
-
-`python3 scripts/drift_check.py --repo <checkout>` (default: this checkout).
-On demand only — the probe itself fetches nothing, starts no daemon and registers no
-cron (the runner's watchdog tick is disclosed under Install). Final stdout line:
-`installed_version`, `upstream_latest` (nearest local release tag by
-`git describe --tags`, not the remote's newest), `local_only_commits`,
-`trailers_missing`, `verdict`. Exit 0 = `clean`; exit 1 = drift
-(`version_mismatch`, `trailers_missing`, then `local_only`, in that precedence —
-commits after the tag need `(est-…)` or `#NN` references in their messages);
-exit 2 = `error` (absent installed-version changelog heading, missing tag,
-unreadable git state). Reads only plugin.yaml, CHANGELOG.md, and git
-describe/rev-list/log.
-
 ## The `workflow` tool
 
-One tool, action-routed — the complete surface, with the flags that matter:
+One tool, routed by `action` — the complete surface, with the options that
+matter:
 
 | Action | What it does |
 |---|---|
-| `run` | Launch a graph from `graph` (inline), `graph_path` (≤1 MiB local file), or `from` (library name). Optional `name`, `run_context` (seed string, or a binding map replacing `{run.KEY}` refs — malformed input is refused before anything is written; values land in prompts, so no secrets), `team`, `lane_key` (dedupe: a second run on an unfinished incumbent returns it instead of spawning; an `orphaned` incumbent — its run dir gone — is superseded by the fresh run, reported as `superseded_orphan`), `dry_run:true` (full validation, zero writes). |
-| `start` | Prose or five-line yaml in, dispatched run out: `goal` is one plain-language sentence (synthesizes a single agent node) or a spec `{name?, goal \| nodes:[{id, goal, items_from?, after?, shape?}]}` (fixed fan-out: `items_from` lands verbatim as `fanout.items_from`). Smart defaults: model unset (rides the seat's own route), `shape` names the measured-p95 census preset for timeout/turn budgets, lane-key `<team>/start-<slug>` (a double-start dedupes like `run`). The synthesized graph goes through the full run door (no second validator); the response carries `run_id` and the one `watch` status command. Misuse refusals carry the accepting `example`. v1 synthesizes single-node and fixed-fanout-from-a-json-path shapes; plural prose is not inferred. |
-| `status` | Read-only read model: per-node state, metrics, held gate, `node_facts` on failures, derived `next` steps — never spawns a runner. `lane_key` reads the incumbent instead; a lane entry whose claimed run dir no longer exists on disk reports `state: "orphaned"` (a claimed-then-lost run, not a forever-`pending` ghost). |
-| `wait` | The resume-and-watch verb: the only read action that respawns an idle runner; blocks to the next boundary (default 600 s, ceiling 1800 s), self-yielding before the host's tool deadline with a "call wait again" note. |
-| `release` | Answer a held human gate (`gate_id`, `answer`); respawns the runner when idle. A human release pre-empts a machine `wait` park. |
-| `release_lock` | Operator escape hatch for a wedged `runner.lock`: renames the stranded inode aside under the admission heal-barrier and hands the lane a fresh lock path. REFUSES unless zero live holders are proven (kernel ledger + dead lease) — never heals on EACCES or a live holder. |
-| `steer` | Queue steering text for a running node (refused on gates and terminal nodes; delivery is cooperative via the child's `inbox` pull — never a mid-prompt injection). `cmd:"kill"` (with `node`) is the lane-kill form, identical to `kill`; it never queues text. NOTE: the runner's pre-cap budget cue rides this same channel (see [references/budgets.md](references/budgets.md)), so NodePanel steer counts can show `queued 1 · baked 1` on a run the owner never steered — `queued >= 1` does not imply owner steering; the tell is `budget_cue: true` on the inbox line. |
-| `inbox` | Child-side pull of steering lines baked for this spawn — exactly-once per spawn. Parent-side `kind:"submissions"` lists `submit` items newest-first. Lines may carry `budget_cue: true`: a runner-injected pre-cap cue, not owner text (see the `steer` row). |
-| `amend` | Replace the graph mid-run with the whole new graph (`dry_run:true` previews `will_rerun` without writing). Fingerprint-valid unchanged nodes replay-skip. A `patch` edits a few node fields without resubmitting the whole graph. |
-| `diff` | Confirm an amend before applying it: the amend door with `dry_run` FORCED — accepts `patch` or a full graph and returns the preview plus a unified `graph_diff`; touches nothing. |
-| `stop` | Request a stop at the next boundary; in-flight children are killed; stop ≠ failure — cancelled work re-drives on resume, and a `lane_key` is freed for the next dispatch. |
-| `kill` | Node-targeted lane kill (`run_id` + `node`): SIGKILLs that node's in-flight children and finishes the node `failed` with `error_class=killed`. Siblings and the run keep going (no `stop.request`). The kill marker stays for the run — a killed lane stays killed. |
-| `redrive` | The engine retry-failed-run (#692 slice 1; `run_id`, optional `mode` — omitted mode DEFAULTS to `same-fingerprint-resume`; the token-spending `new-fingerprint-rerun` stays explicit): drops the failed lanes' committed records and the runner verdict, relaunches the runner detached, and resumes from the preserved completed receipts — replacing hand-run `setsid` + record deletion. `mode:"same-fingerprint-resume"` refuses with `redrive_fingerprint_drift` (naming the nodes, writing nothing) when a completed receipt's effective fingerprint has drifted; `mode:"new-fingerprint-rerun"` re-drives the drifted lanes under the efp override rule. The response enumerates `re_drive` and `preserved` receipts, and a pending watchdog `redrive.request` is consumed here (the tick schedules, the verb consumes). The response echoes the applied `mode` and stamps `mode_defaulted` when the key was absent. CLI: `wf.py redrive <run_id> [--mode=<mode>]`. |
-| `list` | All runs (capped page + full-census counts, per-run provenance rollup when present). |
-| `save` | Shelve a graph in the library under a name (overwrite = current best): `description`, `tags` (1–10, flat or `facet:value`; reuse `library`'s `tag_vocab` verbatim), optional `source` attribution writes provenance (owner, digest, timestamp) — attribution, never access control. |
-| `submit` | Quarantine a hand-rolled graph the library didn't cover for human-gated study — requires a `why_not_library` receipt (≥80 chars); never joins the library. |
-| `library` | List shelved graphs richly (nodes, gates, fan-outs, description, tags, provenance), filterable by ALL-match tags; an empty filtered result says which tag starved. `name:"<name>"` returns required inputs and an instantiate command. |
-| `validate` | Dry-run the door's validation pipeline (defaults fill, defect collection, model/route policy) with no ping and no writes — `{ok, errors:[{node,field,msg}], resolved_routes}`. Same pipeline on argv, for heads that have no tool in reach (CI, pre-commit, plain shells): `python3 wf.py validate [--json] <graph.json>` — exit 0 ok, 1 red (the `errors[]` rows print), 2 usage/IO fault. No `--plugin-dir`: `wf.py` binds its own siblings. |
-| `doctor_version` | Read-only version truth for THIS install: `{live_version, newest_packaged, source_commit, source_repo, drift}` — plugin.yaml vs the one sidecar schema `pack.py` stamps at build time (`install.json`: `version`, `source_commit`, `packaged_at`, `source_repo`); one read, no network. A sidecar predating `source_repo` loads with that field null — never an invented origin. |
+| `run` | Launch a graph from `graph` (inline), `graph_path` (a local file, max 1 MiB), or `from` (a library name). `dry_run:true` validates fully and writes nothing. `lane_key` dedupes: a second run on an unfinished key returns the existing run instead of spawning (a key whose run directory is gone is reported `superseded_orphan` and replaced). `run_context` fills the graph's `{run.KEY}` placeholders at launch — values land in prompts, so put no secrets in them. `team` is a display label for `list`. |
+| `start` | One plain sentence in, a launched run out: a `goal` synthesizes a single agent node, or a small spec `{name?, goal \| nodes:[{id, goal, items_from?, after?, shape?}]}` synthesizes a fixed fan-out. Model unset means the seat's own route; a `shape` sets the measured time/turn budgets; a second `start` on the same lane dedupes like `run`. It goes through the same validation as `run`, and a misuse refusal carries an example of the accepted shape. |
+| `status` | Read-only view: per-node state, metrics, the held gate, failure facts, and suggested `next` steps — never starts a runner. Pass `lane_key` instead of `run_id` to read a lane; a lane whose run directory is gone reports `orphaned`. |
+| `wait` | The resume-and-watch verb: the only read action that restarts an idle runner. Blocks to the next boundary (default 600 s, capped 1800 s), yielding early with a "call wait again" note so it can never hit your harness's own deadline. |
+| `release` | Answer a held gate (`gate_id`, `answer`); restarts the runner when idle. A human answer pre-empts a machine gate's timer. |
+| `release_lock` | Operator escape hatch for a wedged runner lock: moves the stranded file aside and gives the lane a fresh lock. REFUSES unless zero live holders are proven — never heals over a live holder. |
+| `steer` | Queue steering text for a running node (refused on gates and finished nodes; the child pulls it via `inbox` — never injected mid-prompt). `cmd:"kill"` with `node` is shorthand for `kill`. The runner also queues its own pre-cap budget warning on this channel, so a steer count of one does not mean the owner steered — a runner-written line is flagged `budget_cue: true` ([references/budgets.md](references/budgets.md)). |
+| `inbox` | A running child pulls the steering lines addressed to it — once per spawn. From the parent side, `kind:"submissions"` lists `submit` items, newest first. |
+| `amend` | Replace the graph mid-run with the whole new graph, or edit a few node fields with a `patch`; nodes whose fingerprint still matches keep their results. `dry_run:true` previews which nodes would re-run, writing nothing. |
+| `diff` | Preview an `amend` before applying it: same door with the preview forced, returning a unified `graph_diff`. Touches nothing. |
+| `stop` | Stop at the next boundary; in-flight children are killed. Stop is not failure: cancelled work re-drives on resume and the lane key frees for the next dispatch. |
+| `kill` | Kill one lane (`run_id` + `node`): SIGKILLs that node's children and finishes the node `failed` (`error_class=killed`) while siblings and the run keep going. The kill is permanent for that lane. |
+| `redrive` | Retry a failed run without redoing finished work: drops the failed lanes' records, relaunches the runner, and reuses the committed results. Omitting `mode` resumes lanes whose definitions are unchanged; `mode:"new-fingerprint-rerun"` re-drives lanes whose definitions moved, and a drifted receipt under the default mode refuses with the node names instead of spending tokens. CLI: `wf.py redrive <run_id> [--mode=<mode>]`. |
+| `list` | All runs, with full counts and per-run provenance rollup when present. |
+| `save` | Shelve a graph in the library under a name (overwriting = making it the current best). `description` and 1–10 `tags` (flat or `facet:value`; reuse `library`'s live vocabulary) make it findable; optional `source` attribution records provenance, never access control. |
+| `submit` | Quarantine a hand-rolled graph that the library didn't cover, for human-gated study — requires a `why_not_library` reason of at least 80 characters; it never joins the library. |
+| `library` | List shelved graphs (nodes, gates, fan-outs, description, tags, provenance), filtered by ALL-match tags — an empty filtered result names which tag starved. `name:"<name>"` returns the graph's required inputs and a ready launch command. |
+| `validate` | Run the door's validation without pinging providers or writing anything: `{ok, errors:[{node,field,msg}], resolved_routes}`. The same pipeline from the shell — for CI, pre-commit, or any caller without the tool: `python3 wf.py validate [--json] <graph.json>` (exit 0 ok, 1 refused, 2 usage/IO). |
+| `doctor_version` | Read-only version truth for THIS install: `{live_version, newest_packaged, source_commit, source_repo, drift}` — plugin.yaml compared against the `install.json` sidecar the packer stamped at build time. One read, no network; a sidecar older than the `source_repo` field reports it null rather than inventing an origin. |
 
 Plus a `/wf` slash command: bare `/wf` lists the library; `/wf <name> [note]`
-returns the atomic run instruction for that graph, carrying the note as its
-`run_context` seed (the launch itself is the agent's `run` call — the command
-never spawns). `/wf show <name>` (or
-`workflow {"action":"library","name":"<name>"}`) returns required inputs and
-an instantiate command; `/wf orphans` lists
-orphan-held runs across the fleet. Library-sourced launches require nonempty string bindings
-for every `{run.KEY}` on the shared text surface, including echo output, gate
-options and machine argv; surviving refs refuse before any write. Inline graphs
-retain their existing behavior, including refusing unbound machine argv.
+returns the exact run instruction for that graph, carrying the note as its
+`run_context` seed (the command never launches — the agent's `run` call does).
+`/wf show <name>` (same as `workflow {"action":"library","name":"<name>"}`)
+returns required inputs and an instantiate command; `/wf orphans` lists runs
+whose owner session died while they held at a gate. A library-sourced launch
+requires a nonempty string binding for every `{run.KEY}` in its text — gate
+options and machine argv included — and unbound refs refuse before anything is
+written; inline graphs keep their existing behavior.
 
-A shelf row can declare its launch contract. The typed top-level `params` block
-(`pin`/`tune` kinds) plus the `where`/`by` door-time seams bind presence and
-patched goals at launch — every violation lands in ONE refusal, and the run
-records the reproducibility triple (`meta.binding`). The lighter
-`save params:{KEY:{desc,default}}` envelope stores display hints only: `/wf show`
-renders them, required keys always derive from graph refs, and defaults are
-suggestions — never automatic bindings. See
-[references/grammar.md](references/grammar.md).
+A shelved graph can also declare its launch contract: a top-level `params`
+block (`pin`/`tune` kinds) with `where`/`by` seams checks the bindings and
+patches the goals at launch — every violation reported in one refusal — and the
+run records what was bound. The lighter `save params:{KEY:{desc,default}}`
+envelope is display hints only: `/wf show` renders them, required keys always
+derive from the graph's own refs, and defaults are suggestions, never automatic
+bindings. See [references/grammar.md](references/grammar.md).
 
 ## Graph grammar in 30 seconds
 
-Four node types — `agent`, `gate`, `echo`, `join` — and a closed key set per type
-(anything outside it is refused at submit with a per-defect error list, never
-silently ignored). The smallest useful graph:
+Four node types — `agent`, `gate`, `echo`, `join` — and a closed key set per
+type: a key outside the set is refused at submit with a list of every defect,
+never silently ignored. The smallest useful graph:
 
 ```json
 { "name": "check",
@@ -128,60 +114,64 @@ workflow { "action": "wait", "run_id": "<run_id>" }          → optional, not t
 `run.failed`, `run.partial`) return you to the run's state. `wait` is the verb
 that revives an idle runner with work pending and blocks to the next boundary.
 
-Fan-out with `quorum`, gates with `when`/`on_skip`/`wait`, `requires` output
-preconditions, `after_partial` harvest release, `inputs` selection from upstream
-output, per-domain (`string`/`boolean`/`integer`) `enum`s, answer-schema bounds
-`minItems`/`maxItems` (on `type:"array"`)
-and `minLength` (on `type:"string"`, counted on stripped chars — a whitespace-only
-string is too short), graph-level `defaults` (precedence: explicit node
-key > `shape` preset > `defaults`) and `model_policy` — the authoritative
-vocabulary is [references/grammar.md](references/grammar.md); the bundled
-authoring skill keeps a compressed working copy in [SKILL.md](SKILL.md).
-Runnable templates in [examples/](examples/), grouped by role —
-`basics/` (one idea each), `build/` (fan-out and ledgers), `review/`
-(independent judgment), `release/` (issue→PR, release lifecycle, gates and
-watchers), `ops/` (incidents). [examples/README.md](examples/README.md) is the
-map: one line per template, what it teaches, and which arm its receipts proved.
-Every example carries a diagram derived from its graph bytes under
-[examples/diagrams/](examples/diagrams/) — that table records each diagram's
-render/QA state.
+Fan-out with `quorum`, gates with `when`/`on_skip`/`wait`, output
+preconditions (`requires`), input selection (`inputs`), answer-schema bounds,
+graph-level `defaults` (precedence: explicit node key > `shape` preset >
+`defaults`), and `model_policy` — the authoritative vocabulary is
+[references/grammar.md](references/grammar.md); the bundled authoring skill
+keeps a compressed working copy in [SKILL.md](SKILL.md). Runnable templates
+live in [examples/](examples/), grouped by role — `basics/` (one idea each),
+`build/` (fan-out and ledgers), `review/` (independent judgment), `release/`
+(issue→PR, release lifecycle, gates and watchers), `ops/` (incidents).
+[examples/README.md](examples/README.md) is the map: one line per template,
+what it teaches, and which arm its receipts proved. Every example carries a
+diagram derived from its graph bytes under [examples/diagrams/](examples/diagrams/).
 
 ## What a run leaves behind
 
 Each run is a directory (`~/.hermes/workflows/<run-id>/` by default): the
-committed `graph.json`, an append-only `events.jsonl` typed event log, per-node
+committed `graph.json`, an append-only `events.jsonl` event log, per-node
 results under `nodes/`, prompts and logs under `logs/`, gate answers under
-`gates/`, and a `summary.md`. Resume, `amend`, and the desktop all read the same
-shared state. There is no hidden control plane and no daemon: exactly one runner
-process per run, admitted by a kernel lock, spawned outside the caller's process
-tree. Run states (`pending`, `running`, `held`, `interrupted`, `partial`,
-`done`, `failed`, `stopped`), owner wake semantics, silent-runner reaping, and
-recovery procedures:
+`gates/`, and a `summary.md`. Resume, `amend`, and the desktop all read the
+same shared state — there is no hidden control plane and no daemon: exactly one
+runner process per run, admitted by an OS file lock, started outside the
+caller's process tree. Run states (`pending`, `running`, `held`, `interrupted`,
+`partial`, `done`, `failed`, `stopped`) and recovery procedures:
 [references/operations.md](references/operations.md).
 
 ## Install
 
 ```sh
 hermes plugins install hermes-workflows      # from the catalog (pinned SHA)
-hermes plugins install <git-url>@v2.0.1      # fallback until the catalog entry merges (see INSTALL.md for the zip)
+hermes plugins install <git-url>@v2.0.2      # fallback until the catalog entry merges (see INSTALL.md for the zip)
 hermes plugins enable hermes-workflows
 ```
 
-Restart the backend (`hermes serve`) so the tool and dashboard routes mount.
-Every accepted launch arms one self-terminating core cron watchdog,
-`hermes-workflows-tick` (`no_agent` — it wakes no agent; default cadence
-`every 2m`, tunable via `WF_TICK_SCHEDULE` or config `workflows.tick_schedule`);
-it revives runners whose process died mid-run and deletes itself once no run
-stays active — between runs there is no job and nothing fires.
-Before disabling or removing the plugin, stop live runs: use `workflow {"action":"list"}`
-to find their run IDs, then `workflow {"action":"stop","run_id":"<id>"}` for each.
-Detached runners can outlive a session, gateway restart, or plugin disable until a
-boundary; disabling alone does not stop them. Desktop gate answers POST the same
-answer path the tool uses — the answer records with `_ui` provenance, touches no
-composer, and sends no chat turn; the owning agent's runner continues.
-If Hermes Desktop runs on a **different machine** than the backend, copy
+Restart the process that serves the plugin API (`hermes serve`) — the tool and
+dashboard routes mount only at startup. Every accepted launch arms one
+self-terminating core cron watchdog, `hermes-workflows-tick` (it wakes no
+agent; default cadence `every 2m`, tunable via `WF_TICK_SCHEDULE` or config
+`workflows.tick_schedule`): it restarts runners whose process died mid-run and
+deletes itself once no run stays active — between runs there is no job and
+nothing fires. Before disabling or removing the plugin, stop live runs:
+`workflow {"action":"list"}` to find them, then `workflow {"action":"stop","run_id":"<id>"}`
+for each — detached runners outlive a session or a plugin disable until a
+boundary. Desktop gate answers POST the same answer path the tool uses: the
+answer is recorded with its provenance, touches no composer, and sends no chat
+turn. If Hermes Desktop runs on a **different machine** than the backend, copy
 `desktop/plugin.js` to that machine's `~/.hermes/desktop-plugins/hermes-workflows/plugin.js`
 — the app hot-loads it. Manual/zip install and removal: [INSTALL.md](INSTALL.md).
+
+### Checking an offline checkout for drift
+
+`python3 scripts/drift_check.py --repo <checkout>` (default: this checkout), on
+demand only: it fetches nothing, starts no daemon, and reads just plugin.yaml,
+CHANGELOG.md, and git describe/rev-list/log. The final stdout line reports
+`installed_version`, `upstream_latest` (the nearest *local* release tag, not the
+remote's newest), `local_only_commits`, `trailers_missing`, and `verdict`.
+Exit 0 is `clean`; exit 1 is drift — a version mismatch, or commits after the
+tag without `(est-…)` or `#NN` references in their messages; exit 2 means the
+probe itself could not read the checkout.
 
 ## Two builds, one codebase
 
@@ -195,24 +185,25 @@ differs, and it is optional:
 | a child that dies on its `max_turns` cap | `error_class: unknown` + preserved partial/log | typed `error_class: cap_exhausted` + reason |
 | how | nothing to do | one sha-stamped patch — [docs/patched-core.md](docs/patched-core.md) |
 
-The tier is self-reported: after a failed child, `status` shows
-`turn_report: typed` or `untyped`, so you always know which build you're on.
-When upstream [PR #121041](https://github.com/NousResearch/hermes-agent/pull/121041)
-lands, the branch collapses and that doc deletes itself.
+The build tells on itself: after a failed child, `status` shows
+`turn_report: typed` or `untyped`. When upstream
+[PR #121041](https://github.com/NousResearch/hermes-agent/pull/121041) lands,
+the branch collapses and that doc deletes itself.
 
 ## Requirements
 
 - Hermes Agent **≥ v2026.9.21 (package version 0.21.4)** — measured stock `-Q`
   CLI and quiet turn-report contract; see [docs/catalog/pr-body.md](docs/catalog/pr-body.md).
-  Older 0.21.3 deployments are below this declared floor and will skip plugin admission.
+  Deployments on 0.21.3 fall below this declared floor and are skipped at plugin
+  admission.
 - Python 3 (stdlib only — the plugin imports nothing outside Hermes)
 - Node for the desktop half's tests only; the app loads `plugin.js` uncompiled
 
 ## Starter set: run something today (`general/`)
 
-You don't have to author a graph first. Seven scrubbed, estate-neutral starter
-graphs ship *with the plugin* under `library/general/`, so a fresh install can
-run a real DAG out of the box:
+You don't have to author a graph first. Seven starter graphs ship *with the
+plugin* under `library/general/`, scrubbed of machine-specific detail, so a
+fresh install can run a real DAG out of the box:
 
 ```jsonc
 { "action": "run", "from": "general/report-and-verify" }
@@ -236,12 +227,11 @@ launch inputs declares them in `meta.params`.
 
 **Customize:** copy a packaged JSON to your own shelf (or tune it and
 `save name=general/<name>`); your copy shadows the packaged one at the same
-address, and the door never writes the packaged files.
-**Share back:** tuned graphs are welcome upstream — send one through
-`workflow submit` (issue #50's study-inbox flow: the receipt-required quarantine
-is how this set grows), or fork, drop the envelope under
-`library/general/`, run the scrub gate, and open a PR. Per-graph author notes
-live in [`library/general/README.md`](library/general/README.md).
+address, and the door never writes the packaged files. **Share back:** tuned
+graphs are welcome upstream — send one through `workflow submit` (the
+receipt-required quarantine is how this set grows), or fork, drop the graph
+under `library/general/`, run the scrub gate, and open a PR. Per-graph author
+notes live in [`library/general/README.md`](library/general/README.md).
 
 ## For agents and contributors
 
