@@ -9,7 +9,7 @@ module. What lands here is the body that shim reaches:
   * TICK   census the door's resolved runs root and re-drive every dead-runner
            run (act_wait's scope: pending/interrupted, runner not verified
            alive) through the door's ONE respawn bridge (`_respawn_runner`;
-           flock admission makes a raced spawn a harmless loser).
+           flock admission makes a raced spawn a harmless WORKFLOW_BUSY loser).
   * RE-ARM keep the job while any run stays active - a manually deleted job
            comes back on the next tick while work is live.
   * DRAIN  the tick body ITSELF tears the job down once the active set is
@@ -51,8 +51,8 @@ Named data shapes this tick owns (shapes first, logic below):
 
 Laws: stdlib-only; core cron stays behind cron_bridge's guarded seam - a
 core-less host degrades to `{"armed": false, "reason": ...}` and never a
-failed launch; siblings load eagerly at import (pack.py ships the full
-tree: an absent sibling is a broken install, not a degrade mode). The
+failed launch. Siblings load eagerly by path; pack.py and SHA256SUMS cover
+the full tree, so an absent sibling is a broken install, not a degrade mode. The
 census and revival are scoped to the door's resolved runs root only (the #58
 write-verb law: a run found solely under a foreign root is read-only from
 here, exactly as `wait` refuses to respawn it). Revival mirrors act_wait's
@@ -79,11 +79,7 @@ NOTICE = "This notice grants no new scope and revokes no existing authority."
 
 _COMMON = None
 
-# Siblings bound by path, eager at import - the module-top by-path law every
-# sibling binding here follows. pack.py + SHA256SUMS ship the full tree: an
-# absent sibling is a broken install, not a degrade mode. The core-less host
-# still degrades honestly through cron_bridge's guarded `_jobs()` seam
-# (armed:false in ensure_tick).
+# Eager sibling binding follows the module's install/degradation law.
 _CB_SPEC = importlib.util.spec_from_file_location(
     "_hw_cron_bridge", Path(__file__).resolve().parent / "cron_bridge.py")
 _BRIDGE = importlib.util.module_from_spec(_CB_SPEC)
@@ -426,10 +422,7 @@ def tick(door=None):
             pruned += _prune_run_corpses(r, st)
             continue
         active += 1
-        # Revival mirrors act_wait's scope: a run whose runner never verified
-        # alive (pending, or interrupted after a boot) is orphaned work; a
-        # raced spawn against a just-booting runner is a WORKFLOW_BUSY loser
-        # under the runner's flock admission (the door's own law).
+        # Revival follows the module's TICK scope (the same as act_wait).
         if st["status"] not in ("pending", "interrupted") or st.get("runner_live"):
             continue
         if door_red:
