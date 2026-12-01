@@ -114,7 +114,7 @@ const council = childStatuses => ({
   check('mf1 page mount: partial is terminal in its OWN bucket',
     c.terminal === 6 && c.partial === 1 && c.done === 5 && c.failed === 0, JSON.stringify(c))
   check('mf1 page mount: the exact ended census spells the partial out',
-    fanSummary(c) === '6/6 terminal ·1 partial', fanSummary(c))
+    fanSummary(c) === '6/6 ended nodes ·1 partial', fanSummary(c))
 }
 
 // 4. unchanged historical files: the frozen shelf fixture is pinned by SHA and
@@ -204,7 +204,7 @@ const council = childStatuses => ({
   const stoppedRows = fanItems(def, { status: 'stopped', output: { all_results:
     [{ status: 'done' }, { status: 'done' }, { status: 'failed', error_class: 'cancelled', error: 'cancelled: stop' }] } }, [])
   check('ladder honesty: the ended census stays a separate sentence',
-    fanSummary(fanCounts(stoppedRows)) === '3/3 terminal ·1 cancelled', fanSummary(fanCounts(stoppedRows)))
+    fanSummary(fanCounts(stoppedRows)) === '3/3 ended nodes ·1 cancelled', fanSummary(fanCounts(stoppedRows)))
 }
 
 // ---- stub-JSX DOM section -----------------------------------------------------
@@ -391,12 +391,14 @@ const { FanStack, attemptTicks } = new Function(
     'fanItems', 'fanCounts', 'fanRowPartition', 'depthMap', '$selNode', '$fanItem', '$fanExpanded',
     'useCanvasWidth', 'columnGroups', 'bandRows', 'CARD_W', 'NODE_TONE', 'edgeFlowPolicy', 'gateAnswerFor',
     `${['depthMap', 'columnGroups', 'bandRows', 'GraphView', 'ItemCard', 'fanProjection'].map(grab).join('\n')}
+    const useEffect = () => {}, navRestore = () => null
+    ${grab('useGraphCamera')}
      ${grab('fanPageProjection')}
      ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\nconst motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n
      ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
   )(jsx, jsxs, box, (...xs) => xs.filter(Boolean).join(' '), 'Dot', 'Vitals', s => s || 'unknown',
     ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
-    useValue, () => ({ current: null }), () => [null, () => {}], () => ({}), 'Edges', 'EmptyState',
+    useValue, () => ({ current: null }), init => [typeof init === 'function' ? init() : init, () => {}], () => ({}), 'Edges', 'EmptyState',
     props => jsx('div', { 'data-node-stub': props.def.id }),
     fanItemsFn.fanItems, fanCounts,
     rows => ({ committed: (rows || []).filter(r => r.recorded), live: (rows || []).filter(r => !r.recorded) }),

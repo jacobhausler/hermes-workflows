@@ -1354,10 +1354,10 @@ export function trayOrder(runs) {
 function sortByUpdatedDesc(rows) {
   return rows.map((r, i) => [r, i]).sort(([a, ia], [b, ib]) => {
     const ta = parseTime(a.updated), tb = parseTime(b.updated)
-    if (!ta && !tb) return ia - ib
+    if (!ta && !tb) return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : ia - ib
     if (!ta) return 1
     if (!tb) return -1
-    return tb - ta || ia - ib
+    return tb - ta || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : ia - ib)
   }).map(([r]) => r)
 }
 
@@ -2182,8 +2182,15 @@ export function GateActions({ runId, gate, owner, answered, events }) {
       receiptRef.current.focus()
     }
   }, [saved !== undefined])
+  const questionRef = useRef(null)
+  useEffect(() => {
+    if (!questionRef.current || !consumeNavFocus(`ask:${runId}:${gate.id}`)) return
+    questionRef.current.focus()
+    questionRef.current.scrollIntoView?.({ block: 'nearest' })
+  })
   const head = [
-    gate.question ? box('text-[0.6875rem] leading-snug text-(--ui-text-secondary)', gate.question) : null,
+    gate.question ? jsx('div', { ref: questionRef, tabIndex: -1,
+      className: 'text-[0.6875rem] leading-snug text-(--ui-text-secondary)', children: gate.question }) : null,
     box('text-[0.6875rem] text-(--ui-text-tertiary)', `requester: ${gateRequester(gate, owner)}`)
   ]
   if (saved !== undefined) {
@@ -2620,10 +2627,16 @@ export function useGraphCamera(canvasRef, detailId) {
   camRef.current = cam
   const setCam = next => {
     setCamState(next)
-    const r = navRestore() || { visits: [], scroll: {} }
-    r.scroll = { ...(r.scroll || {}), [`run:${detailId}`]: next }
-    try { globalThis.sessionStorage?.setItem(NAV_SESSION_KEY, JSON.stringify(r)) } catch { /* storage denied — in-memory still honest */ }
-    try { globalThis.history?.replaceState({ current: { v: 1, view: 'run', run: detailId } }, '', navHandleForState('run', detailId, null)) } catch { /* app router owns the URL — trail persists regardless */ }
+    const scroll = { ...navRestore()?.scroll, ...navTrail.scroll }
+    const key = `run:${detailId}`
+    delete scroll[key]
+    navTrail.scroll = Object.fromEntries([...Object.entries(scroll), [key, next]].slice(-24))
+    navPersist()
+    try {
+      const history = globalThis.history
+      const current = parseNavHandle(globalThis.location?.hash)
+      if (history && current?.run === detailId) history.replaceState({ ...history.state, workflowCamera: next }, '')
+    } catch { /* app router owns the URL — trail persists regardless */ }
   }
   useEffect(() => {
     const el = canvasRef.current
@@ -3307,6 +3320,11 @@ export function latestStoredSessionId(metrics) {
   if (exp.some(s => typeof s === 'string' && s.trim() === id)) return null
   return id
 }
+function recordedConversationNote(metrics) {
+  const id = metrics && 'session_current' in metrics ? metrics.session_current : metrics?.session_ids?.at(-1)
+  return typeof id === 'string' && STORED_SESSION_SHAPE.test(id) && metrics.session_ids_expired?.includes(id)
+    ? 'recorded ID expired' : 'no recorded ID'
+}
 /** The run's recorded owner session: the designated ui_session_id stamp wins;
  *  otherwise the launch session_id ONLY when it already IS stored-session
  *  shaped (measured live: desktop-launched runs stamp owner.session_id as the
@@ -3337,7 +3355,7 @@ export async function openRecordedSession(h, storedId) {
     return { ok: false, reason: 'host session adapter absent' }
   let err = null
   try { await h.openSession(id, { intent: 'in-place' }) } catch (e) { err = String((e && e.message) || e).slice(0, 160) }
-  if (err) return { ok: false, reason: `host refused the recorded session (${err})` }
+  if (err !== null) return { ok: false, reason: `host refused the recorded session (${err})` }
   // N01 (D4/D5): the read-only fact and the visit identity ride the TRAIL
   // record — a session hop gets a DISTINCT view kind and its own timestamp,
   // so Back can never mistake a chat open for a same-id run-view revisit,
@@ -3366,7 +3384,7 @@ export function SessionLink({ storedId, linkText = 'open recorded chat', note = 
   const [refused, setRefused] = useState(null)
   const [copied, setCopied] = useState(false)
   const ref = useRef(null)
-  useEffect(() => { if (focusKey && consumeNavFocus(focusKey) && ref.current) ref.current.focus() }, [])
+  useEffect(() => { if (focusKey && ref.current && consumeNavFocus(focusKey)) ref.current.focus() }, [])
   const id = typeof storedId === 'string' && storedId.trim() ? storedId.trim() : null
   const copy = () => {
     try { navigator.clipboard?.writeText(id).then(() => setCopied(true)).catch(() => {}) } catch { /* selection stays readable */ }
@@ -3403,7 +3421,7 @@ function navHandleFor(s) {
   return '#current=' + encodeURIComponent(JSON.stringify(s))
 }
 function trailRecord(rec) {
-  navTrail.visits = [...navTrail.visits.filter(v => v.id !== rec.id || v.view !== rec.view), rec].slice(-24)
+  navTrail.visits = [...navTrail.visits.filter(v => v.id !== rec.id || v.view !== rec.view || v.run !== rec.run), rec].slice(-24)
   navPersist()
 }
 function navPersist() {
@@ -3411,7 +3429,7 @@ function navPersist() {
     globalThis.sessionStorage?.setItem(NAV_SESSION_KEY, JSON.stringify({
       visits: navTrail.visits.slice(-24),
       lastFocusKey: navTrail.lastFocusKey,
-      scroll: navTrail.scroll
+      scroll: { ...navRestore()?.scroll, ...navTrail.scroll }
     }))
   } catch { /* storage denied — the trail stays in-memory, honesty intact */ }
 }
@@ -3426,6 +3444,51 @@ export function navRestore() {
 export function navHandleForState(view, run, node) {
   return navHandleFor({ v: 1, view, run: run || null, node: node || null })
 }
+export function parseNavHandle(hash) {
+  if (typeof hash !== 'string' || !hash.startsWith('#current=') || hash.length > 4096) return null
+  try {
+    const x = JSON.parse(decodeURIComponent(hash.slice(9)))
+    const validId = id => typeof id === 'string' && id.length <= 512 && ID_OK.test(id) && !/\s/.test(id)
+    if (x?.v !== 1 || !validId(x.run)) return null
+    if (!(x.view === 'run' && x.node === null) && !(x.view === 'node' && validId(x.node))) return null
+    return { v: 1, view: x.view, run: x.run, node: x.node }
+  } catch { return null }
+}
+function applyNavVisit(run, node) {
+  $selRun.set(run)
+  $selNode.set(node ? { runId: run, nodeId: node } : null)
+  $fanItem.set(null)
+  $fanExpanded.set(null)
+}
+function useWorkflowRoute(detail) {
+  const sel = useValue($selNode)
+  const incoming = useRef(null)
+  useEffect(() => {
+    const restore = () => {
+      const route = parseNavHandle(globalThis.location?.hash)
+      if (!route) return
+      incoming.current = route
+      applyNavVisit(route.run, route.node)
+    }
+    restore()
+    for (const ev of ['popstate', 'hashchange']) globalThis.addEventListener?.(ev, restore)
+    return () => { for (const ev of ['popstate', 'hashchange']) globalThis.removeEventListener?.(ev, restore) }
+  }, [])
+  useEffect(() => {
+    if (!detail || (incoming.current && incoming.current.run !== detail.id)) return
+    const target = sel?.runId === detail.id ? sel.nodeId : null
+    if (incoming.current && incoming.current.node !== target) return
+    const node = detail.graph?.nodes?.some(n => n.id === target) ? target : null
+    const replay = !!incoming.current
+    incoming.current = null
+    const view = node ? 'node' : 'run'
+    trailRecord({ id: node || detail.id, run: detail.id, view, at: Date.now() })
+    if (replay) return
+    const hash = navHandleForState(view, detail.id, node)
+    if (globalThis.location?.hash === hash) return
+    try { globalThis.history?.pushState({ ...globalThis.history.state, workflowCamera: null, workflowEntry: true }, '', hash) } catch { /* host owns the URL */ }
+  }, [detail?.id, detail?.graph, sel?.runId, sel?.nodeId])
+}
 /** Copy the current handle — the designed pair: the ID lands on the clipboard
  *  and the surface announces 'Handle copied · IDs only, no execution'. */
 function copyNavHandle(setCopied, handle) {
@@ -3439,15 +3502,16 @@ function copyNavHandle(setCopied, handle) {
  *  session crumb is the RECORDED owner id (fail-closed adapter law — never
  *  the viewer's chat); missing IDs render disabled words, never a guess. */
 function TrailBar({ detail }) {
-  const sel = useValue($selNode)
+  const selection = useValue($selNode)
+  const sel = selection?.runId === detail.id ? selection : null
   const [trailOpen, setTrailOpen] = useState(false)
   const [copied, setCopied] = useState(false)
   const sid = ownerStoredSessionId(detail?.owner)
-  const goNode = (nodeId) => { $selNode.set(nodeId ? { runId: detail.id, nodeId } : null); $fanItem.set(null); trailRecord({ id: nodeId || detail.id, view: nodeId ? 'node' : 'run', at: Date.now() }) }
+  const goNode = nodeId => applyNavVisit(detail.id, nodeId)
   const back = () => {
-    if (sel) { goNode(null); return }
-    const prev = [...navTrail.visits].reverse().find(v => v.view === 'node' || v.view === 'run')
-    if (prev) goNode(prev.view === 'node' ? prev.id : null)
+    const prior = navTrail.visits.filter(v => v.run && v.view !== 'session').slice(0, -1).at(-1)
+    if (prior) applyNavVisit(prior.run, prior.view === 'node' ? prior.id : null)
+    else if (sel) goNode(null)
   }
   const handle = navHandleForState(sel ? 'node' : 'run', detail.id, sel?.nodeId || null)
   return jsxs('div', {
@@ -3477,8 +3541,11 @@ function TrailBar({ detail }) {
         navTrail.visits.length
           ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 }, children: navTrail.visits.map((v, i) => jsx('button', {
               type: 'button', style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit', textAlign: 'left' },
-              onClick: () => goNode(v.view === 'node' ? v.id : null),
-              children: v.view === 'node' ? `node:${v.id}` : `run:${String(v.id).slice(0, 12)}…`
+              disabled: v.view === 'session' && typeof host?.openSession !== 'function',
+              title: v.id,
+              onClick: () => v.view === 'session' ? openRecordedSession(host, v.id)
+                : applyNavVisit(v.run || v.id, v.view === 'node' ? v.id : null),
+              children: `${v.view}:${v.view === 'node' ? v.id : `${String(v.id).slice(0, 12)}…`}`
             }, `${v.view}-${v.id}-${i}`)) })
           : jsx('span', { children: 'No prior views' })
       ] }),
@@ -3499,7 +3566,12 @@ function TrailBar({ detail }) {
  *  overflow-only fade. No synthesized prose: absent captured rows read the
  *  honest 'no captured Thinking rows', never an inferred summary. */
 export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = 'Thinking' }) {
-  const list = Array.isArray(rows) ? rows.filter(r => typeof r.text === 'string' && r.text) : []
+  const seen = new Set()
+  const list = Array.isArray(rows) ? rows.filter(r => {
+    if (typeof r?.text !== 'string' || !r.text || seen.has(r.text)) return false
+    seen.add(r.text)
+    return true
+  }) : []
   const chars = list.reduce((n, r) => n + Array.from(r.text).length, 0)
   return jsxs('details', {
     style: { borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 3 },
@@ -3539,11 +3611,11 @@ export function ThinkingDisclosure({ rows, attribution, cap = 180, labelText = '
  *  captured rows from the ONE log route as labelled evidence (logs are logs,
  *  never fabricated chat turns), the thinking disclosure (N04), and
  *  '↑ Return to graph'. Nothing resumes; nothing executes. */
-export function DivePanel({ detail, def, name, storedId, note = 'Session unavailable — no recorded child target', focusKey, picked, facts, onClose }) {
+export function DivePanel({ detail, def, name, storedId, note = 'no recorded ID', focusKey, picked, facts, onClose }) {
   const [refused, setRefused] = useState(null)
   const [copied, setCopied] = useState(false)
   const ref = useRef(null)
-  useEffect(() => { if (focusKey && consumeNavFocus(focusKey) && ref.current) ref.current.focus() }, [])
+  useEffect(() => { if (focusKey && ref.current && consumeNavFocus(focusKey)) ref.current.focus() }, [])
   const logQ = useNodeLogTail(detail.id, def?.id, facts, 'Log', true, false,
     picked != null && picked.index != null ? { index: picked.index } : null)
   const id = typeof storedId === 'string' && storedId.trim() ? storedId.trim() : null
@@ -3829,7 +3901,8 @@ function NodePanel({ detail }) {
     def.type === 'agent'
       ? sect('conversation', jsx(DivePanel, {
           detail, def, name, picked, facts,
-          storedId: latestStoredSessionId(picked != null ? picked.metrics : shown.metrics),
+          storedId: latestStoredSessionId(vitalsM),
+          note: recordedConversationNote(vitalsM),
           focusKey: `${detail.id}:${name}`,
           onClose: () => { $selNode.set(null); $fanItem.set(null) } }))
       : null,
@@ -3938,13 +4011,15 @@ export function WorkflowsPage() {
   const selId = useValue($selRun)
   const runs = list.data?.runs || []
   const active = runs.find(r => r.id === selId) || runs[0]
-  const detail = useQuery(runQuery(active?.id || '', !!active))
+  const requested = typeof selId === 'string' && ID_OK.test(selId) ? selId : active?.id
+  const detail = useQuery(runQuery(requested || '', !!requested))
   const d = detail.data
+  useWorkflowRoute(d)
   return box(
     'flex h-full min-h-0',
     box(
       'min-w-0 flex-1 overflow-y-auto',
-      !active
+      !requested
         ? jsx(EmptyState, list.isPending ? { title: 'Runs pending…' }
           : list.error ? { title: 'Workflows unavailable' }
           : (list.data?.total ?? list.data?.counts?.total) > 0
@@ -4004,7 +4079,7 @@ export function WorkflowsPage() {
                 // node, Back, Trail, and the copyable handle. IDs only, no
                 // execution; a missing owner ID renders the disabled word.
                 jsx(TrailBar, { detail: d }),
-                jsx(GraphView, { detail: d }),
+                jsx(GraphView, { detail: d }, d.id),
                 jsx(Drawer, { detail: d })
               ]
             })
@@ -4147,9 +4222,15 @@ export function WorkflowsPane() {
   const firstHeld = fleet.held[0]
   const jumpToAsk = () => {
     if (!firstHeld) return
-    $selRun.set(firstHeld.id)
-    $selNode.set(null)
-    host.navigate('/workflows')
+    const gateId = firstHeld.held_gate?.id
+    if (gateId) {
+      markNavFocus(`ask:${firstHeld.id}:${gateId}`)
+      gateViewAction(firstHeld.id, gateId).onClick()
+    } else {
+      $selRun.set(firstHeld.id)
+      $selNode.set(null)
+      host.navigate('/workflows')
+    }
   }
   // The census counts are the backend's full-census numbers (wfcommon
   // run_summary); absent means unknown, never a fabricated zero. When the

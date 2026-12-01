@@ -113,7 +113,7 @@ async function witness(view, nodeId, index) {
   }
   const tree = show(view)
   const badges = [...walk(tree.props.children[0])].filter(x => x.type === 'Badge').map(text)
-  const chat = buttons(tree).find(p => p.children === 'open recorded chat')
+  const chat = buttons(tree).find(p => p.children === 'Open recorded conversation')
   if (chat) await chat.onClick()
   return { tabs, badges, title, finalTone, calls: [...calls] }
 }
