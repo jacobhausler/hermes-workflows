@@ -8381,7 +8381,6 @@ def child_metrics(run_id, home=None):
     # (exponential 20ms..500ms, worst-case ~1.3s), retries-exhausted keeps
     # the documented {} (genuinely unreadable stays honest absence, never a
     # hang). The happy path pays nothing.
-    import time
     rows = None
     for attempt in range(8):
         try:
