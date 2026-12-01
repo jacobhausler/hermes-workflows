@@ -27,9 +27,10 @@ root has been **run for real** against a live target: the receipt pins the
 graph digest and the run ids of the laps that proved each arm (including the
 halt arms — a template whose failure path has never fired is a decoration).
 The rows without a receipts dir are validated cold (structural tests +
-`validate` — on a seat with any capability classes the row pins bound; on a
-clean seat those rows refuse the launch BY NAME until you bind them, as their
-descriptions state), not smoke-run — treat them as blueprints, not proofs.
+`validate`, run on a seat with whatever capability classes the row pins
+bound — on a clean seat those class-pinned rows refuse the launch BY NAME
+until you bind them, as their descriptions state), not smoke-run — treat
+them as blueprints, not proofs.
 
 Every example ships with a derived diagram — table, queue, and the
 DIAGRAM LAW v1 layout spec live in [diagrams/README.md](diagrams/README.md) — the
