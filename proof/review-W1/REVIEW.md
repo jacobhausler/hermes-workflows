@@ -151,3 +151,26 @@ captures + retention live receipt + Electron boot witnesses on the merged head �
 owner Darwin bench, not producible on this estate Linux crew). No code changes this
 lap (review artifact only); prior suite-ledger numbers stand (215/484 entries,
 8 convoy-class reds, no done.json).
+
+## Lap 4 — 2026-12-01T04:39Z c5-skinny-harvest (crew.13, run 20261201-034411-c5-skinny-harvest)
+
+Git gates re-verified at candidate 93701e6 (post `git fetch origin`):
+- driver tip `1019a3684e2c8e01df334738978d99a23821b510` (`git ls-remote origin
+  refs/heads/feat/ui2-proof-driver`): `git merge-base --is-ancestor 1019a368
+  origin/main` rc=1 and `... 1019a368 93701e6` rc=1 — unmerged anywhere, static
+  6 consecutive laps. Candidate vs main: 46 ahead / 5 behind (unchanged).
+- foundation ah9: `git merge-base --is-ancestor db405cf 93701e6` rc=0 — PR#714
+  merge stands in candidate; ah9/5mc/8gx closed-on-receipt.
+
+Store side — convoy gone, all reads succeeded this lap:
+- `bd show bd_2026-11-13-l62`: `in_progress`, assignee hermes, lease expired
+  (heartbeat 2 days ago), last comment 2026-11-29 12:39Z — no new receipt.
+- gate beads: iqf in_progress (2026-11-29T02:47:36Z), xow open
+  (2026-11-29T14:25:21Z), 4gf in_progress (2026-11-29T02:48:34Z), 4fy
+  in_progress (2026-11-29T02:49:09Z) — all unchanged since the 11-30 laps.
+
+Verdict UNCHANGED: shu stays OPEN, sole pend = l62 proof-driver receipts (A/B/C
+captures + retention live receipt + Electron boot witnesses on the merged head —
+owner Darwin bench, not producible on this estate Linux crew). No code changes
+this lap (review artifact only); nothing code-side shippable while the pend is
+bench captures. Gap stamp re-posted on bd_2026-11-13-shu this lap.
