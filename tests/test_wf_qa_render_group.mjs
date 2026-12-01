@@ -317,10 +317,13 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
     metrics: { api_calls: 3, tokens_in: 1200, tokens_out: 80, cost: 0, live: 1 } }, null)
   assert.ok(!second.some(x => /\$0\.0000/.test(x)), `WF-09: no zero-dollar literal: ${second}`)
   assert.ok(second.some(x => x === 'COST included'), `WF-09: seat-billed activity reads included: ${second}`)
-  // zero cost with NO activity is nothing to say at all
+  // 2.1 (P04 absence law): an unpriced primary cell STATES its absence —
+  // zero cost with no activity reads 'COST —', never silence (silence let a
+  // metering gap and a no-spend run wear the same face). No zero-DOLLAR
+  // literal ever prints; that WF-09 law stands above.
   const [, secondIdle] = inlineHeader({ id: 'x', name: 'x', status: 'pending', nodes_done: 0, nodes_total: 2,
     metrics: { cost: 0 } }, null)
-  assert.ok(!secondIdle.some(x => x.startsWith('COST')), 'WF-09: a fresh run with zero cost prints no COST segment')
+  assert.ok(secondIdle.includes('COST —'), `P04: the unpriced cell reads the em-dash: ${secondIdle}`)
   // a real cost still renders
   const [, secondPaid] = inlineHeader({ id: 'x', name: 'x', status: 'done', nodes_done: 2, nodes_total: 2,
     metrics: { cost: 0.25 } }, null)

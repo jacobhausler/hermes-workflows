@@ -906,6 +906,11 @@ const inlineHeader = (data, elapsed) => {
     if (m.tool_calls != null) second.push(`TOOL ${exactCount(m.tool_calls)}`)
     if (m.cost > 0) second.push(`COST ${usd(m.cost)}`)
     else if (m.cost === 0 && hasRecordedActivity(m)) second.push('COST included')
+    // P04 (absence law, FINAL.md:336/357): with metrics present the primary
+    // COST cell ALWAYS reads — an unpriced run shows 'COST —', the absence is
+    // the fact; omitting the cell let a zero-spend run and a metering gap
+    // wear the same face.
+    else second.push('COST —')
     // Running-with-live always answers both cells: an unknown activity stamp
     // reads IDLE —, never silence and never 0 (the running-unknown row:
     // LIVE — / IDLE —).
@@ -943,6 +948,10 @@ function DirectiveBody({ id }) {
   const fanOpen = useValue($fanOpen)
   const fanItem = useValue($fanItem)
   const [open, setOpen] = useState(false)
+  // Stable region id for the disclosure's aria-controls (P03): minted once
+  // per card instance, never derived from tracked agent output.
+  const uid = useId()
+  const bodyId = `wf-directive-body-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`
   // idle seconds on live chips / item vitals move between the 4 s refetches
   useTick(!!data && data.status === 'running')
   const frame = {
@@ -974,16 +983,24 @@ function DirectiveBody({ id }) {
   // /workflows explicitly. One click cannot both, so the whole-card navigate
   // onClick is gone — no role=link, the card body is inert chrome.
   if (!open) {
+    // 2.1 (D2, P03 native-sibling law): NO whole-card role='button' and no
+    // decorative chevron span — the disclosure is a native <button> that
+    // announces aria-expanded/aria-controls, and the full-view control is its
+    // sibling. One click, one effect; the card body is inert chrome.
     return jsxs('span', {
-      style: { ...frame, flexDirection: 'row', alignItems: 'center', gap: 6, cursor: 'pointer' },
-      role: 'button',
-      // Hover is where the demoted template rides on the compact pill.
-      title: pill.template ? `template ${pill.template} — Expand` : 'Expand',
-      onClick: () => setOpen(true),
+      style: { ...frame, flexDirection: 'row', alignItems: 'center', gap: 6 },
       children: [
-        jsx(Dot, { status: data.status }),
+        jsx(Dot, { status: data.status, act: data.metrics ? { ...activityOf(data.metrics), id: `directive:${id}` } : null }),
         jsx('span', { className: 'text-xs text-(--ui-text-secondary)', children: pill.collapsedLine }),
-        jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: '▾' }),
+        jsx('button', {
+          type: 'button', 'aria-expanded': false, 'aria-controls': bodyId,
+          // Hover is where the demoted template rides on the compact pill.
+          title: pill.template ? `template ${pill.template} — Expand` : 'Expand',
+          'aria-label': 'Expand workflow card',
+          style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0 },
+          className: 'text-xs text-(--ui-text-tertiary)',
+          onClick: () => setOpen(true), children: FOLD_GLYPH.closed
+        }),
         jsx('button', { type: 'button', title: 'Open in Workflows', className: 'text-xs text-(--ui-text-tertiary)',
           style: { cursor: 'pointer' }, onClick: openRun, children: '↗' })
       ]
@@ -999,17 +1016,21 @@ function DirectiveBody({ id }) {
   const headerRows = inlineHeader(data, runClock(data).ms)
   return jsxs('span', {
     style: frame,
+    id: bodyId,
     children: [
       jsxs('span', {
         style: { display: 'flex', flexDirection: 'column', gap: 2, maxWidth: '100%' },
         children: [
           jsxs('span', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 8px' },
             className: 'text-xs text-(--ui-text-secondary)',
-            children: [jsx(Dot, { status: data.status }), ...headerRows[0].map((text, i) => jsx('span', {
+            children: [jsx(Dot, { status: data.status, act: data.metrics ? { ...activityOf(data.metrics), id: `directive:${id}` } : null }), ...headerRows[0].map((text, i) => jsx('span', {
               className: i === 0 ? 'font-medium' : 'text-(--ui-text-tertiary)', children: text
             }, i)),
+            // P04: the disclosure pair speaks its state — native buttons with
+            // aria-expanded + aria-controls, never icon-only affordances.
             jsx('button', { type: 'button', title: 'Collapse', 'aria-label': 'Collapse',
-              style: { marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: '▾' }),
+              'aria-expanded': true, 'aria-controls': bodyId,
+              style: { marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: FOLD_GLYPH.open }),
             jsx('button', { type: 'button', title: 'Open in Workflows', 'aria-label': 'Open in Workflows',
               style: { cursor: 'pointer', opacity: 0.8 }, onClick: openRun, children: '↗' })] }),
           headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 10, fontVariantNumeric: 'tabular-nums' },
@@ -1017,7 +1038,11 @@ function DirectiveBody({ id }) {
             children: headerRows[1].map((text, i) => jsx('span', { children: text }, i)) }) : null
         ]
       }),
-      nodes.length ? jsx(MiniGraph, { detail: data }) : null,
+      // P04 (FINAL.md:363): the schematic slot is VISIBLY labelled — the graph
+      // card is a node strip, and the caption says so above it.
+      nodes.length ? box('flex flex-col gap-1',
+        label('node strip'),
+        jsx(MiniGraph, { detail: data })) : null,
       rows ? jsx(FanStrip, { runId: data.id, def: openDef, rows, picked }) : null
     ]
   })

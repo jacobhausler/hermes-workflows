@@ -37,7 +37,7 @@ assert.match(second[6], /^IDLE \d+s$/, 'a live running row always answers the ID
 assert.deepEqual(header({ id: 'unknown', status: 'pending', nodes_done: 0, nodes_total: 1 }, null)[1], [])
 // LIVE without an activity stamp: the IDLE cell answers the honest dash, never silence.
 assert.deepEqual(header({ id: 'unknown', status: 'running', nodes_done: 0, nodes_total: 1,
-  metrics: { live: 1 } }, null)[1], ['LIVE 1', 'IDLE —'])
+  metrics: { live: 1 } }, null)[1], ['COST —', 'LIVE 1', 'IDLE —'])
 // Count law: API/TOOL ride exactCount — 10001 calls stay 10001, never 10.0k.
 assert.ok(header({ id: 'x', status: 'done', nodes_done: 1, nodes_total: 1,
   metrics: { api_calls: 10001, tool_calls: 154 } }, null)[1].includes('API 10001'))
