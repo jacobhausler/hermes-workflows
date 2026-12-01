@@ -41,7 +41,7 @@ launch a replacement or mutate configuration.
   the one exception: a committed `skipped` head arrives as a labelled sentinel (#473, grammar when/on_skip).
 - A node `schema` makes the runner write the reply contract into the prompt — keep
   contract prose out of goals.
-- Independent tasks: separate nodes or one `fanout` with `items`. Waiting for all items to settle is the default (councils and censuses ride it, nothing to pin); numeric `quorum` opts into a race, with `quorum_drain_s:<s>` (default 0; only legal with `quorum`) giving stragglers a drain window. Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
+- Independent tasks: separate nodes or one `fanout` with `items`. A wave of n>=3 defaults to a race at the implicit majority: un-started lanes cancel at the quorum moment, running lanes always land (zero completed answers dropped); n<=2 waits for all. Pin `quorum_mode:"all"` for coverage or dissent: wait for every item to settle. Numeric `quorum` races a fixed N, `quorum_drain_s:<s>` authors the bounded kill (0 = immediate full cancel). Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
 - Shared settings go in a graph-level `defaults` once. Leave node budgets unset and
   name a `shape`; see [budgets](references/budgets.md). A constant travels as an
   `echo` node, never an agent spawn.

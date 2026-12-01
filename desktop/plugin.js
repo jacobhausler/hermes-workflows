@@ -582,7 +582,10 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
 //     fact — unknown without a total, and the pane must not claim otherwise.
 // Pure over an injected request fn so node behavior tests drive a fake server.
 const RUNS_PAGE_SIZE = 100   // the server's own page size — no bespoke cap
-const RUNS_MAX_PAGES = 30    // bounded walk: a >3000-row census shows a partial, never hangs
+// bounded walk: a >3000-row census shows a partial, never hangs. 3000 is
+// also the LATENCY bound the server caches its census against — see
+// docs/measurements/census-scan-latency.json (est-fj629).
+const RUNS_MAX_PAGES = 30
 
 export function runsIndexFetcher(request) {
   return async ({ signal } = {}) => {
@@ -622,16 +625,15 @@ export function listQuery() {
   return {
     queryKey: [...Q, 'runs'],
     queryFn: runsIndexFetcher(api),
-    // Measured runner liveness covers the entire census, including unloaded
-    // pages. Zero is conclusive; only older/incomplete payloads use proxies.
-    refetchInterval: q => {
-      const d = q.state.data
-      const c = d?.counts
-      if (c && Number.isInteger(c.live)) return c.live > 0 ? 4000 : 30000
-      if (c && Number.isInteger(c.running))
-        return (c.running || 0) + (c.held || 0) + (c.pending || 0) > 0 ? 4000 : 30000
-      return (d?.runs || []).some(r => !runIsTerminal(r)) ? 4000 : 30000
-    }
+    // est-fj629 co-sizing: the 4000ms live cadence sits BELOW the server's
+    // census cache TTL (RUNS_CACHE_TTL = 6.0, dashboard/plugin_api.py) by
+    // design — polls inside the window are served from the snapshot, so a
+    // live census costs the serve host ONE walk per TTL (measured 1.63 s
+    // worst-case at the 3000-dir bound,
+    // docs/measurements/census-scan-latency.json), not one per poll. A
+    // cadence at or above the TTL would re-scan every poll and make the
+    // cache pure overhead. 30000ms is the all-terminal idle cadence.
+    refetchInterval: q => ((q.state.data?.runs || []).some(r => !TERMINAL.has(r.status)) ? 4000 : 30000)
   }
 }
 

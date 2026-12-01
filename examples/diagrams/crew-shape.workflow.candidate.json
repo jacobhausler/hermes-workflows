@@ -4,7 +4,7 @@
       "dot": "cyan",
       "items": [
         "Verify re-runs every roster command itself - a lane's ok:true is a claim, not a fact",
-        "Barrier fan-out, no quorum: an unsaid order is NAMED missing, never counted out of existence",
+        "Barrier fan-out pinned to wait for every lane: an unsaid order is NAMED missing, never counted out of existence",
         "Closeout rides after_partial: the crew closes no greener than the record verify found"
       ],
       "title": "Why it works"

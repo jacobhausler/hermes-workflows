@@ -1311,7 +1311,8 @@ def grammar_errors(graph):
                         + json.dumps(list(GRAMMAR_SUPPORTED))
                         + f" (absent = {GRAMMAR_DEFAULT!r})"}]
     return []
-FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_s", "ledger"}
+FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_s", "ledger",
+               "precheck_argv", "quorum_mode"}
 # ---------- est-fanout-cell (sys-96dcod): the [fan + consolidate] cell ----------
 # Owner directive (2026-10-10): a standard unit pairing WITH the fan so operators
 # get wave-consolidation — finished members flow into consolidation while the
@@ -1321,8 +1322,111 @@ FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_
 CONSOLIDATE_KEYS = {"from", "batch"}
 
 
+def consolidate_tally(n_items, finals, inflight=0, pending_batch=None):
+    """The machine tally an agent-free consolidate node commits at the wave
+    boundary (census law: every dispatched item is ANSWERED or NAMED missing,
+    counted from records — the partner seat never gets to narrate coverage).
+
+      finals      committed batch-final rows [{batch, items:[i...], status,
+                  error_class?}, ...] read from consolidate/<fan>.jsonl
+      inflight    batch children still running when the tally is taken
+      pending_batch  indices collected for a batch that was never dispatched
+                  (flushed at wave end; it rides the tally as named, honest,
+                  never silently dropped)
+
+    An item is consolidated iff a final with status done/partial covers it.
+    Everything else is NAMED (never counted away). verdict:
+      'consolidated'        all items covered, nothing open
+      'consolidated_partial' some item not covered (named in `missing`)
+    """
+    pending_batch = pending_batch or []
+    covered, batch_rows = set(), []
+    for f in sorted(finals, key=lambda r: r.get("batch", 0)):
+        its = [i for i in f.get("items", []) if isinstance(i, int)]
+        ok = f.get("status") in ("done", "partial")
+        batch_rows.append({"batch": f.get("batch"), "items": its,
+                           "status": f.get("status"),
+                           "error_class": f.get("error_class")})
+        if ok:
+            covered.update(its)
+    missing = [i for i in range(n_items) if i not in covered]
+    return {"dispatched": n_items,
+            "consolidated": n_items - len(missing),
+            "missing": missing,
+            "open_inflight": inflight,
+            "pending_batch": list(pending_batch),
+            "batches": batch_rows,
+            "verdict": ("consolidated" if not missing and not inflight
+                        and not pending_batch else "consolidated_partial")}
+
+# ---------- est-fanout-straggler (sys-nxrhxo): the census-earned cohort floor ----------
+# Two independent offices measured their run shelves before picking the constant:
+# 36 cohorts (tail-past-cohort-median: median 153s, p90 5,693s; 16/36 >5min) and
+# 34 cohorts / 808 children at the >=10-item cut (p90 max/median 4.0, worst drag
+# 3,183s). GRACE_S=180 sits above the healthy-median tail of BOTH censuses. It is
+# an ENGINE CONSTANT, not an author knob (peer ruling: a threshold the timed party
+# can tune is culture, not a sign); a `fanout.straggler_grace_s` key is promoted
+# ONLY if a future census shows misfires — added at the census, not pre-hung.
+STRAGGLER_GRACE_S = 180
+
+# ---------- bd_2026-11-13-eh1: the flipped fan-out default (2.0) ----------
+# The 8gx counterfactual replay (bead bd_2026-11-13-8gx, closed on receipt) and
+# the owner ruling on bd_2026-11-13-3ia ("FLIP AS RECOMMENDED") set the law, and
+# the owner's zero-loss gate recorded on bd_2026-11-13-eh1 (2026-11-25: a
+# clamped-median drain would drop 6/81 COMPLETED answers) fixes its shape:
+# with no authored policy a wave of n>=3 races at the implicit majority,
+# cancelling UN-STARTED lanes at the quorum moment while a lane already RUNNING
+# always gets to land its answer (the bounded kill is authored, not defaulted:
+# `quorum_drain_s`); n<=2 waits for every item; the pre-flip wait-all default
+# survives as the authored opt-out `quorum_mode:"all"`
+# (grammar: references/grammar.md#fan-out). Only the wave-size floor is an
+# ENGINE CONSTANT — the default needs no window constant because it has no
+# default deadline.
+FANOUT_DEFAULT_RACE_MIN_ITEMS = 3
+
+
+def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
+                      grace_s=STRAGGLER_GRACE_S):
+    """The pure cohort math behind the fanout.stragglers wake — no clock, no
+    filesystem, so the door and tests replay ledgers directly.
+
+      finish_ts   wall-clock finish stamps of COMPLETED items (>=1 or no verdict)
+      launch_ts   {index: spawn wall-clock} for still-open items (unlaunched/queued
+                  items are scheduling, not squirreling — they get no verdict)
+      durations_s completed items' own runtimes (seconds) — a legitimately slow
+                  cohort raises the floor with itself: floor = max(grace, p50)
+      open_idx    indices still open
+
+    t0 is the COHORT MEDIAN finish, never wave start: fast lanes declare sooner and
+    the constant self-calibrates per workflow shape. An item launched after t0 is
+    measured from its launch. Requires >=1 completed and >=2 open — a majority
+    already committed needs no smoke (quorum law); one lone long item is a timer
+    problem, not a cohort-straggler problem. Returns None (silent) or a dict with
+    the named counts the events.jsonl line carries."""
+    import statistics
+    if len(finish_ts) < 1 or len(open_idx) < 2:
+        return None
+    launched = [launch_ts[i] for i in open_idx if launch_ts.get(i) is not None]
+    if not launched:
+        return None                       # every open item is queued behind the cap:
+        #                                    scheduling, not squirreling — no verdict
+    t0 = statistics.median(finish_ts)
+    floor_s = max(grace_s, statistics.median(durations_s) if durations_s else 0)
+    # An item launched AFTER the cohort median is young: age it from its launch,
+    # never from t0 (a late wave-2 item under the cap must not read as a straggler).
+    oldest = max(now_ts - max(t0, lt) for lt in launched)
+    if oldest <= floor_s:
+        return None
+    return {"cohort_median_ts": t0, "floor_s": round(floor_s, 1),
+            "oldest_open_age_s": round(oldest, 1),
+            "open": sorted(open_idx), "done": len(finish_ts),
+            "items": len(finish_ts) + len(open_idx)}
+
 DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "model", "context",
                  "require_route",   # #25: bool — fail-closed pinned routes (see AGENT_KEYS)
+                 # est-2ek.1.164: the transport fallback rungs fill from graph
+                 # defaults like any defaults key (per-node key wins).
+                 "fallback_models",
                  "retry"}   # hw-23c: the retry block rides defaults too (per-node key wins)
 # Shape presets (sprint101 #11): max_turns/timeout per rough node shape = the p95 of
 # SUCCESSFUL agent nodes per shape, measured 2026-09-25 over the run dirs behind
@@ -2335,21 +2439,42 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     q = fo.get("quorum")
                     if q is not None and (not isinstance(q, int) or isinstance(q, bool) or q < 1):
                         E(nid, "fanout.quorum", "fanout.quorum must be a positive int")
-                    # est-06xk (#123): drain-with-deadline is an OPT-IN modifier of
-                    # the quorum race — a number of seconds >= 0 (0 = today's
-                    # immediate SIGKILL at the quorum moment). bool is not a number
-                    # here (True would silently mean 1s); without an explicit quorum
-                    # there is no race and nothing to drain — refuse, never ignore.
+                    if "quorum_mode" in fo:
+                        if fo["quorum_mode"] != "all":
+                            E(nid, "fanout.quorum_mode", 'fanout.quorum_mode must be "all"')
+                        elif q is not None:
+                            E(nid, "fanout.quorum_mode",
+                              'fanout.quorum_mode "all" cannot be combined with fanout.quorum')
+                    # est-06xk (#123), flipped by bd_2026-11-13-eh1: drain-window
+                    # seconds >= 0 (0 = immediate SIGKILL at the quorum moment).
+                    # Legal on ANY racing wave: with an explicit numeric quorum
+                    # (defers the authored cancel; unset/0 = the verbatim
+                    # pre-flip immediate kill), or ALONE on the flipped default
+                    # (replaces the cohort-median window; 0 = bare-majority
+                    # immediate). bool is not a number here (True would silently
+                    # mean 1s). With quorum_mode "all" the wave never cancels —
+                    # a drain there is a conflicting policy; on a literal wave
+                    # of fewer than FANOUT_DEFAULT_RACE_MIN_ITEMS items the wave
+                    # waits for every item — no quorum moment to drain until.
+                    # An items_from wave (n unknown at admission) is accepted:
+                    # the runner logs `fanout.drain_inert` if the settled wave
+                    # turns out not to race. Never silent, never ignored.
                     ds = fo.get("quorum_drain_s")
                     if ds is not None:
                         if isinstance(ds, bool) or not isinstance(ds, (int, float)) or not ds >= 0:
                             E(nid, "fanout.quorum_drain_s",
                               "fanout.quorum_drain_s must be a number >= 0 (drain-window "
                               "seconds; 0 = cancel stragglers immediately at the quorum moment)")
-                        elif q is None:
+                        elif fo.get("quorum_mode") == "all":
                             E(nid, "fanout.quorum_drain_s",
-                              "fanout.quorum_drain_s is only meaningful with an explicit "
-                              "fanout.quorum (without quorum the fan-out waits for every item)")
+                              'fanout.quorum_drain_s cannot be combined with fanout.quorum_mode "all" '
+                              "(wait-all cancels nothing to drain)")
+                        elif q is None and isinstance(fo.get("items"), list) \
+                                and len(fo["items"]) < FANOUT_DEFAULT_RACE_MIN_ITEMS:
+                            E(nid, "fanout.quorum_drain_s",
+                              "fanout.quorum_drain_s without fanout.quorum needs at least "
+                              f"{FANOUT_DEFAULT_RACE_MIN_ITEMS} items (a smaller wave waits for "
+                              "every item — there is no quorum moment to drain until)")
                     # #85: the input LEDGER is a list of per-item declarations; row
                     # CONTENT (source/artifact shape) is measured by the admission
                     # guard below the door — here only the container shape is a

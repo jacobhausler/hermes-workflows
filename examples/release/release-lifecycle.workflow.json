@@ -338,6 +338,7 @@
       "shape": "recon",
       "goal": "Verify publication on ONE channel by running ITS OWN check - the pipeline going green does not prove a specific channel received the artifact.\nChannel: {channel}\nCheck command: {check}\nRun it. live=true ONLY on exit 0 with output that actually names the expected version; a check that cannot run is live=false with the error, never a guess. Work only this channel.",
       "fanout": {
+        "quorum_mode": "all",
         "items_from": "channel-intake.items"
       }
     },

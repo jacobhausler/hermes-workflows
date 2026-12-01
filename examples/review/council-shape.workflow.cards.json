@@ -13,7 +13,7 @@
       "dot": "rose",
       "title": "Contract",
       "items": [
-        "{{nodes}} nodes, {{echoes}} echo, {{fanouts}} fan-out: docket -> blind review barrier (no quorum) -> adjudicate -> report",
+        "{{nodes}} nodes, {{echoes}} echo, {{fanouts}} fan-out: docket -> blind review barrier (wait-all pinned) -> adjudicate -> report",
         "No seeds needed: the claims under review ride inside the docket, so the shape runs as-is on a fresh install",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ]

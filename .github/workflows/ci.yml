@@ -18,15 +18,25 @@
 # audit, `hermes plugins validate` against the pinned core. Concurrency cancels
 # superseded pushes instead of queueing a second full pass.
 #
-# HERMES_PIN = the CI core pin, tag v0.23.3 (current stable; still carries the
+# HERMES_PIN = the CI core pin, tag v0.23.5 (current stable; still carries the
 # private-import lint first shipped in v0.22.0, so tests/test_private_core_imports.py
-# RUNS — ALLOW_LIST exact at every row (the probe goes RED on a new or retired
-# row; count is len(ALLOW_LIST) in that file, never a literal here — and
-# `hermes plugins validate` prints the same set as its import warning) — instead of
-# skipping. Re-pin probe
-# 2026-11-20 (v0.23.1 -> v0.23.3): every consumed symbol exists at the tag and
+# RUNS — 12/12 allow-list rows exact — instead of skipping. Re-pin probe
+# 2026-11-29 (v0.23.3 -> v0.23.5): every consumed symbol exists at the tag and
 # the contract suites pass at it (test_upstream_hook_contract PASS,
-# test_validate_0923 57/57, plus the soft-guard variant); plugins.py refactored
+# test_validate_0923 57/57, plus the soft-guard variant); VALID_HOOKS gained
+# only additive entries (on_session_prompt, on_session_prompt_settled; REMOVED
+# none); plugins.py grew owner-home profile tracking (owner_home,
+# PluginHomeMoved) and reworked the private-import lint's import-site
+# collector — the finding set at our sites is unchanged (12/12 re-measured on
+# a FULL tag checkout; a sparse worktree omitting cron/ and toolsets/ fakes
+# 10/12 because _core_module_exists judges against the checkout's
+# filesystem); _parser.py folded its profile regex into
+# hermes_constants.PROFILE_ID_RE (core-internal); the delta's gateway
+# backend-migration mechanism (systemd/launchd units) runs only under
+# explicit operator verbs with paired teardown legs. pin_delta_check
+# v0.23.3..v0.23.5 ran fail-closed-clean with every finding allowlisted via
+# docs/pin-delta-v0.23.5-allowlist.txt. Prior re-pin probe 2026-11-20
+# (v0.23.1 -> v0.23.3): plugins.py refactored
 # its nowait registry probes (hook_unused_nowait kept, new
 # plugin_command_absent_nowait) and force-reload now refreshes provider
 # plugins; VALID_HOOKS gained only additive entries, so the on_session_delete
@@ -36,7 +46,7 @@
 # try/except-guarded). v0.23.3 promoted agent.retry_utils:parse_retry_after_seconds
 # and hermes_yaml:safe_load into the published plugin API
 # (hermes_cli/data/plugin_api.json), so the lint no longer reports them — the
-# two matching allow-list rows retired with this roll. pin_delta_check
+# two matching allow-list rows retired with that roll. pin_delta_check
 # v0.23.1..v0.23.3 ran fail-closed-clean with every finding allowlisted via
 # docs/pin-delta-v0.23.3-allowlist.txt. v0.22.6 promoted
 # `gateway.session_context:get_session_env` to the public surface
@@ -80,7 +90,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HERMES_PIN: caafe5389ae585ef77387a962aee05b1bcf17029   # v0.23.3 (peeled commit of tag v0.23.3)
+  HERMES_PIN: a428f5344f777ccafe389c79d5b09384abef1437   # v0.23.5 (peeled commit of tag v0.23.5)
   SHARDS: 8
 
 jobs:
@@ -172,6 +182,16 @@ jobs:
             dirs="$dirs shards/ci-out-shard-$i"
           done
           python3 scripts/suite.py . ci-out --merge $dirs
+
+      - name: Release ZIP provenance (pack + ZIP-vs-blob at the stamped rev)
+        # est-wd1zu (gauntlet-1 provenance): rebuild the release ZIP from this
+        # checkout — the dirty-tree guard refuses shipped bytes that differ
+        # from the stamped rev — then demand every shipped member equal its
+        # git blob at the rev install.json itself stamps. Fails closed: an
+        # artifact whose provenance cannot be checked here cannot ship.
+        run: |
+          python3 scripts/pack.py --output /tmp/release-ship.zip
+          python3 scripts/pack.py --verify /tmp/release-ship.zip
 
       - name: Runtime docs dead-reference lint (docs/runtime)
         # bd_2026-11-13-7m0: extract every shell command, door action, run-dir
