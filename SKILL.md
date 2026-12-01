@@ -19,10 +19,10 @@ metadata:
 
 Start in 3: (1) `validate` the graph; (2) `run` it and end your turn; (3) act on the wake (`wake.jsonl` is the ledger). Smallest graph: `{ "name": "check", "nodes": [{"id":"inspect","type":"agent","goal":"Inspect the specified target. Return one fenced JSON object."}] }`.
 
-Requires Hermes Agent v2026.9.21 or newer (package >=0.21.4). A Desktop gate answer
-reaches the run owner's chat via the composer SDK; on older builds it may only insert
-draft text — type the resume line in the owner chat yourself. Before disabling the
-plugin, list runs and stop each live run with `workflow{action:"stop",run_id:<id>}`.
+Requires Hermes Agent v2026.9.21 or newer (package >=0.21.4). A Desktop gate answer is
+recorded durably (`_ui` provenance on the gate receipt) and never touches a composer or
+itself resumes — the parked runner commits it at the gate, else re-drive `wait`/`release`. Before disabling
+the plugin, list runs and stop each live run with `workflow{action:"stop",run_id:<id>}`.
 
 Use the `workflow` tool when a task needs independent lanes, a human gate, or a
 resumable graph; for one or two independent calls, delegate instead. The authoring
@@ -37,11 +37,11 @@ launch a replacement or mutate configuration.
 
 - `after` orders nodes AND injects each direct parent's committed output under
   `## Inputs`; `inputs:["a.key"]` picks a dotted path or non-parent ancestor,
-  `fanout.items_from:"a.items"` an upstream `items` array. A missing input fails at
-  spawn.
+  `fanout.items_from:"a.items"` an upstream `items` array. A missing input fails at spawn —
+  the one exception: a committed `skipped` head arrives as a labelled sentinel (#473, grammar when/on_skip).
 - A node `schema` makes the runner write the reply contract into the prompt — keep
   contract prose out of goals.
-- Independent tasks: separate nodes or one `fanout` with `items`. Pin `quorum_mode:"all"` for coverage or dissent: wait for all items to settle. Otherwise waiting for all is still the default; numeric `quorum` opts into a race, with `quorum_drain_s:<s>` (default 0) giving stragglers a drain window. Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
+- Independent tasks: separate nodes or one `fanout` with `items`. Waiting for all items to settle is the default (councils and censuses ride it, nothing to pin); numeric `quorum` opts into a race, with `quorum_drain_s:<s>` (default 0; only legal with `quorum`) giving stragglers a drain window. Pair every fan-out with a `consolidate` partner (`{"from":"<fan>","batch":1}`) — left-open items past the cohort clock fire one `fanout.stragglers` wake, never poll.
 - Shared settings go in a graph-level `defaults` once. Leave node budgets unset and
   name a `shape`; see [budgets](references/budgets.md). A constant travels as an
   `echo` node, never an agent spawn.
@@ -84,7 +84,7 @@ launch a replacement or mutate configuration.
   `run`/`amend` `dry_run:true` preview without launching/replacing graphs, but can ping routes and check quota.
   `stop` is terminal; a runner verdict is graph-bound — its `graph_fingerprint` rides `runner_exit.json`, not `run.json`. `redrive` re-drives a `failed` run from its preserved receipts: omit `mode` and you get `same-fingerprint-resume` — drifted receipts answer a typed `redrive_fingerprint_drift` refusal that writes nothing and names the other mode; the token-spending `new-fingerprint-rerun` stays explicit-only ([grammar](references/grammar.md#redrive-the-retry-failed-run-verb)). Details: [operations](references/operations.md).
 - Optional recipes: `library` lists; `run` with `from:<name>` replays; `save` explicitly shelves reusable graphs and always stamps provenance.
-  The save source shapes the row: `save(run_id)` shelves the run's baked `graph.json` — defaults/shape budgets concrete, arg-channel launch widths stripped (`knobs_stripped` names them; author-written widths stay), `source: null` unless passed —
+  The save source shapes the row: `save(run_id)` shelves the run's baked `graph.json` — defaults/shape budgets concrete, `source: null` unless passed —
   so its `source_digest` (sha256 over the canonical `nodes`, budgets included) never equals the author file's digest; a `graph`/`graph_path` save
   shelves author bytes and the digests match. A `run_context:{required?,defaults?}` contract refuses a launch missing a key, pre-write. One-off `run` needs no library lookup, tags, save or `why_not_library`. Explicit study-only `submit` retains its receipt requirement. A composite run refuses `save(run_id)` — shelf the author form. [grammar](references/grammar.md).
 - Optional typed `params` contract (pin/tune) with node `where`/`by` door-time seams: the door materializes, refuses every violation in one answer, and stamps the reproducibility triple. [grammar](references/grammar.md#params--the-typed-contract-and-the-door-time-seam-optional).
