@@ -182,7 +182,7 @@ const load = run => {
   check('mf1: child metrics stay null while the parent has vitals', rows.every(r => r.metrics === null), JSON.stringify(rows.map(r => r.metrics)))
   const c = fanCounts(rows)
   check('mf1: partial is terminal in its OWN bucket', c.terminal === 2 && c.partial === 1 && c.done === 1 && c.failed === 0, JSON.stringify(c))
-  check('mf1: the ended census is 2/2 terminal with the partial spelled out', fanSummary(c) === '2/2 terminal ·1 partial', fanSummary(c))
+  check('mf1: the ended census is 2/2 ended nodes with the partial spelled out', fanSummary(c) === '2/2 ended nodes ·1 partial', fanSummary(c))
   const proj = fanProjection({ id: 'runMF', graph: { nodes: [def] }, nodes: { synthmf1: st } }, { synthmf1: rows })
   check('mf1 projection: child identity carries the RAW status', proj.states['synthmf1.1']?.status === 'partial', JSON.stringify(proj.states))
   check('mf1 projection: the parent keeps the aggregate, not the reverse', proj.states.synthmf1?.status === 'done' && proj.nodes.some(n => n.id === 'synthmf1'))
@@ -206,7 +206,7 @@ const load = run => {
   check('census: cancelled rides its own neutral bucket', c.cancelled === 1 && c.failed === 1, JSON.stringify(c))
   const summed = c.done + c.failed + (c.cancelled || 0) + c.skipped + c.stopped + (c.partial || 0) + c.running + c.pending
   check('census: every row lands in exactly one bucket; terminal is exact', summed === c.total && c.terminal === 4, JSON.stringify(c))
-  check('census: fanSummary is the exact census sentence', fanSummary(c) === '4/4 terminal ·1 cancelled ·1 partial, 1 failed', fanSummary(c))
+  check('census: fanSummary is the exact census sentence', fanSummary(c) === '4/4 ended nodes ·1 cancelled ·1 partial, 1 failed', fanSummary(c))
 }
 // 11. threshold ladder: 0/3 -> 2/3 -> ack (SAME fraction) -> 3/3, driven by
 //     two same-instant finishes then one late arrival. No fabricated 1/3 ever

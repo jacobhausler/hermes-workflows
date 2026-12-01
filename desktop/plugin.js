@@ -1354,10 +1354,8 @@ export function trayOrder(runs) {
 function sortByUpdatedDesc(rows) {
   return rows.map((r, i) => [r, i]).sort(([a, ia], [b, ib]) => {
     const ta = parseTime(a.updated), tb = parseTime(b.updated)
-    if (!ta && !tb) return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : ia - ib
-    if (!ta) return 1
-    if (!tb) return -1
-    return tb - ta || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : ia - ib)
+    if (!!ta !== !!tb) return ta ? -1 : 1
+    return tb - ta || (a.id < b.id ? -1 : a.id > b.id ? 1 : ia - ib)
   }).map(([r]) => r)
 }
 
@@ -1518,7 +1516,7 @@ function pillCensusBits(run) {
   if (f != null) bits.push(`${f} failed`)
   const clk = runClock(run)
   if (clk.label) bits.push(`◷ run ${clk.label}`)
-  bits.push(typeof run?.notices === 'number' ? `${run.notices} notices` : '— notices')
+  bits.push(Number.isSafeInteger(run?.notices) && run.notices >= 0 ? `${run.notices} notices` : '— notices')
   return bits
 }
 
@@ -2059,7 +2057,7 @@ export function SessionStrip() {
     children: [
       // Expanded panel sits ABOVE the pills: the strip stacks bottom-anchored
       // (composer.underside grows upward over the thread).
-      expanded ? jsx(RailPanel, { runId: expanded, sid }, expanded) : null,
+      expanded ? jsx(RailPanel, { runId: expanded, sid: pairKey }, expanded) : null,
       // The bucketed collection: attention → failed → running → clean fold,
       // collapsed row first. The tray is the expanded collection home; the
       // pill rail stays the always-on glance (2.1: the rail carries
@@ -2294,6 +2292,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             // SDK atom is set/useValue only; a read via .get() throws inside
             // the handler and the click dies silently (non-stack nodes never
             // opened the panel). Never call .get() on an atom.
+            'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer px-2 py-1.5 text-left hover:text-foreground',
             children: [
@@ -2585,7 +2584,7 @@ function useCardRects(canvasRef, deps, scaleRef) {
       // 2.1 (N03): the plane may be zoomed — ports and routes are drawn in
       // UNSCALED plane coordinates (the SVG lives inside the transformed
       // plane), so measured viewport rects divide the scale back out.
-      const k = Math.max(0.2, scaleRef && scaleRef.current ? scaleRef.current : 1)
+      const k = scaleRef?.current?.scale ?? 1
       const out = {}
       for (const c of el.querySelectorAll('[data-node]')) {
         const r = c.getBoundingClientRect()
@@ -2617,15 +2616,16 @@ export function panZoom(cam, factor, ax, ay) {
   const k = scale / cam.scale
   return { scale, x: ax - (ax - cam.x) * k, y: ay - (ay - cam.y) * k }
 }
-export function useGraphCamera(canvasRef, detailId) {
+export function useGraphCamera(canvasRef, detailId, targets = {}) {
   const [cam, setCamState] = useState(() => {
     const r = navRestore()
-    const c = r && r.scroll && r.scroll[`run:${detailId}`]
-    return c && Number.isFinite(c.scale) && c.scale > 0 ? c : { x: 0, y: 0, scale: 1 }
+    const c = globalThis.history?.state?.workflowCamera ?? r?.scroll?.[`run:${detailId}`]
+    return c && [c.scale, c.x, c.y].every(Number.isFinite) && c.scale >= 0.65 && c.scale <= 3 ? c : { x: 0, y: 0, scale: 1 }
   })
   const camRef = useRef(cam)
   camRef.current = cam
   const setCam = next => {
+    camRef.current = next
     setCamState(next)
     const scroll = { ...navRestore()?.scroll, ...navTrail.scroll }
     const key = `run:${detailId}`
@@ -2641,7 +2641,7 @@ export function useGraphCamera(canvasRef, detailId) {
   useEffect(() => {
     const el = canvasRef.current
     if (!el) return
-    const anchor = e => { const b = el.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top } }
+    const anchor = e => { const b = (el.parentElement || el).getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top } }
     const onWheel = e => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault()
@@ -2653,6 +2653,12 @@ export function useGraphCamera(canvasRef, detailId) {
         setCam({ ...c, x: c.x - e.deltaX, y: c.y - e.deltaY })
       }
     }
+    const restoreCamera = e => {
+      if (parseNavHandle(globalThis.location?.hash)?.run !== detailId) return
+      const c = e.state?.workflowCamera
+      if (c && [c.scale, c.x, c.y].every(Number.isFinite) && c.scale >= 0.65 && c.scale <= 3) setCamState(c)
+    }
+    globalThis.addEventListener?.('popstate', restoreCamera)
     el.addEventListener('wheel', onWheel, { passive: false })
     const touches = new Map()
     let lastDist = null
@@ -2664,7 +2670,7 @@ export function useGraphCamera(canvasRef, detailId) {
       if (ps.length === 2) {
         const dist = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y)
         const a = { x: (ps[0].x + ps[1].x) / 2, y: (ps[0].y + ps[1].y) / 2 }
-        const b = el.getBoundingClientRect()
+        const b = (el.parentElement || el).getBoundingClientRect()
         if (lastDist) setCam(panZoom(camRef.current, dist / lastDist, a.x - b.left, a.y - b.top))
         lastDist = dist
       }
@@ -2674,6 +2680,7 @@ export function useGraphCamera(canvasRef, detailId) {
     el.addEventListener('pointermove', move)
     for (const name of ['pointerup', 'pointercancel']) el.addEventListener(name, up)
     return () => {
+      globalThis.removeEventListener?.('popstate', restoreCamera)
       el.removeEventListener('wheel', onWheel)
       el.removeEventListener('pointerdown', down)
       el.removeEventListener('pointermove', move)
@@ -2684,12 +2691,27 @@ export function useGraphCamera(canvasRef, detailId) {
   const onKeyDown = e => {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName) || e.target?.isContentEditable) return
     const c = camRef.current
-    if (e.key === '0') setCam({ x: 0, y: 0, scale: 1 })
-    else if (e.key === '1') setCam(panZoom(c, 1.35 / c.scale, 0, 0))
-    else if (e.key === '2') setCam(panZoom(c, 2 / c.scale, 0, 0))
-    else if (e.key === '+' || e.key === '=') setCam(panZoom(c, 1.2, 0, 0))
-    else if (e.key === '-') setCam(panZoom(c, 1 / 1.2, 0, 0))
-    else return
+    const el = canvasRef.current
+    const outer = el?.parentElement
+    if (!outer || e.altKey || e.ctrlKey || e.metaKey) return
+    const focused = e.target?.closest?.('[data-node]')
+    const id = targets.selected || targets.attention
+    const chosen = [...el.querySelectorAll('[data-node]')].find(x => x.dataset.node === id)
+    const ax = outer.clientWidth / 2, ay = outer.clientHeight / 2
+    if ('012'.includes(e.key) && e.key.length === 1) {
+      const target = e.key === '2' ? chosen : e.key === '1' ? focused || (targets.selected ? chosen : null) : null
+      const rect = (target || el).getBoundingClientRect(), plane = el.getBoundingClientRect()
+      const w = rect.width / c.scale, h = rect.height / c.scale
+      const k = Math.max(0.65, Math.min(({ 0: 1, 1: 1.35, 2: 2 })[e.key],
+        (outer.clientWidth - 32) / Math.max(w, 1), (outer.clientHeight - 32) / Math.max(h, 1)))
+      setCam({ scale: k, x: ax - ((rect.left - plane.left) / c.scale + w / 2) * k,
+        y: ay - ((rect.top - plane.top) / c.scale + h / 2) * k })
+      if (e.key === '2' && target) {
+        target.querySelector('[data-graph-pill]')?.focus()
+        targets.select?.(id)
+      }
+    } else if (['+', '=', '-'].includes(e.key)) setCam(panZoom(c, e.key === '-' ? 1 / 1.2 : 1.2, ax, ay))
+    else if (e.key !== 'Enter' || c.scale < 1.8 || !focused || !e.target?.hasAttribute?.('data-graph-pill') || !targets.open?.(focused.dataset.node)) return
     e.preventDefault()
   }
   const level = cam.scale >= 1.8 ? 'Pill' : cam.scale >= 1.15 ? 'Frame' : 'Overview'
@@ -3037,7 +3059,17 @@ export function GraphView({ detail }) {
   // While expanded, item statuses move mid-run: re-measure so edges track the
   // growing item column (the item-keyed render below keeps scroll position).
   const stateKey = nodes.map(n => `${n.id}:${states[n.id]?.status || ''}${isExpanded(n) ? `:${fanItems(n, states[n.id], detail.events)?.length ?? 0}` : ''}`).join('|')
-  const { cam, level, onKeyDown, scaleRef } = useGraphCamera(canvasRef, detail.id)
+  const { cam, level, onKeyDown, scaleRef } = useGraphCamera(canvasRef, detail.id, {
+    selected: sel?.runId === detail.id ? sel.nodeId : null,
+    attention: nodes.find(n => n.id === 'beadworker')?.id ?? nodes[0]?.id,
+    select: nodeId => { $selNode.set({ runId: detail.id, nodeId }); $fanItem.set(null) },
+    open: nodeId => {
+      const id = latestStoredSessionId(states[nodeId]?.metrics)
+      if (!id || typeof host?.openSession !== 'function') return false
+      openRecordedSession(host, id)
+      return true
+    }
+  })
   const rects = useCardRects(canvasRef, [detail.id, stateKey, nodes.length, cam.scale], scaleRef)
   const picked = nodeId => fanPicked?.runId === detail.id && fanPicked.nodeId === nodeId ? fanPicked.index : undefined
   const canvasW = useCanvasWidth(canvasRef, [detail.id, nodes.length])
@@ -3132,6 +3164,7 @@ export function GraphView({ detail }) {
   // transform, so cards, edges, rings and arrows move as ONE surface.
   return jsxs('div', {
     className: 'relative min-h-0 flex-1 overflow-auto',
+    'data-graph-run': detail.id,
     style: { touchAction: 'none', outline: 'none' },
     tabIndex: 0,
     'aria-label': 'workflow graph canvas — wheel pans, ctrl-wheel zooms, keys 0 1 2 + - set the level',
@@ -3139,7 +3172,6 @@ export function GraphView({ detail }) {
     children: [
       jsxs('div', {
         ref: canvasRef,
-        'data-graph-run': detail.id,
         className: 'relative flex items-start flex-col',
         style: {
           gap: 112, padding: '20px 48px 48px',
@@ -3321,8 +3353,9 @@ export function latestStoredSessionId(metrics) {
   return id
 }
 function recordedConversationNote(metrics) {
-  const id = metrics && 'session_current' in metrics ? metrics.session_current : metrics?.session_ids?.at(-1)
-  return typeof id === 'string' && STORED_SESSION_SHAPE.test(id) && metrics.session_ids_expired?.includes(id)
+  const id = metrics && typeof metrics === 'object' && 'session_current' in metrics ? metrics.session_current
+    : Array.isArray(metrics?.session_ids) ? metrics.session_ids.at(-1) : null
+  return typeof id === 'string' && STORED_SESSION_SHAPE.test(id) && Array.isArray(metrics.session_ids_expired) && metrics.session_ids_expired.includes(id)
     ? 'recorded ID expired' : 'no recorded ID'
 }
 /** The run's recorded owner session: the designated ui_session_id stamp wins;
@@ -3421,6 +3454,8 @@ function navHandleFor(s) {
   return '#current=' + encodeURIComponent(JSON.stringify(s))
 }
 function trailRecord(rec) {
+  if (!navTrail.visits.length) navTrail.visits = (navRestore()?.visits || []).slice(-24)
+  if (!Object.keys(navTrail.scroll).length) navTrail.scroll = navRestore()?.scroll || {}
   navTrail.visits = [...navTrail.visits.filter(v => v.id !== rec.id || v.view !== rec.view || v.run !== rec.run), rec].slice(-24)
   navPersist()
 }
@@ -3429,7 +3464,7 @@ function navPersist() {
     globalThis.sessionStorage?.setItem(NAV_SESSION_KEY, JSON.stringify({
       visits: navTrail.visits.slice(-24),
       lastFocusKey: navTrail.lastFocusKey,
-      scroll: { ...navRestore()?.scroll, ...navTrail.scroll }
+      scroll: navTrail.scroll
     }))
   } catch { /* storage denied — the trail stays in-memory, honesty intact */ }
 }
@@ -3510,7 +3545,8 @@ function TrailBar({ detail }) {
   const goNode = nodeId => applyNavVisit(detail.id, nodeId)
   const back = () => {
     const prior = navTrail.visits.filter(v => v.run && v.view !== 'session').slice(0, -1).at(-1)
-    if (prior) applyNavVisit(prior.run, prior.view === 'node' ? prior.id : null)
+    if (prior && globalThis.history?.state?.workflowEntry) globalThis.history.back()
+    else if (prior) applyNavVisit(prior.run, prior.view === 'node' ? prior.id : null)
     else if (sel) goNode(null)
   }
   const handle = navHandleForState(sel ? 'node' : 'run', detail.id, sel?.nodeId || null)

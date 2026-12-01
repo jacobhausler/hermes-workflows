@@ -104,7 +104,7 @@ try {
   assert.notEqual(fanSummaryStart, -1)
   const fanSummarySource = plugin.slice(fanSummaryStart, plugin.indexOf('\n', fanSummaryStart))
   const fanSummary = new Function(`${fanSummarySource}; return fanSummary`)()
-  assert.equal(fanSummary(fanCounts(rows)), '3/5 terminal ·1 skipped ·1▶, 1 failed')
+  assert.equal(fanSummary(fanCounts(rows)), '3/5 ended nodes ·1 skipped ·1>, 1 failed')
 
   // RC ch4: FanStrip grew the fanout-aggregate label and the threshold ladder
   // row — the harness supplies the REAL fanThreshold model (implicit-majority
@@ -140,7 +140,7 @@ try {
     else if (value && typeof value === 'object') collectText(value.props?.children, out)
     return out
   }
-  assert.ok(collectText(tree).some(text => text === '3/5 terminal ·1 skipped ·1▶, 1 failed'), collectText(tree).join(' | '))
+  assert.ok(collectText(tree).some(text => text === '3/5 ended nodes ·1 skipped ·1>, 1 failed'), collectText(tree).join(' | '))
   // RC ch4 (MF1 fix): the fraction is labelled with its scope, never bare.
   assert.ok(collectText(tree).includes('fanout aggregate'), 'FanStrip labels the aggregate as the fanout aggregate')
   // Threshold ladder: 1 result of 5 vs implicit-majority threshold 3 — NOT yet

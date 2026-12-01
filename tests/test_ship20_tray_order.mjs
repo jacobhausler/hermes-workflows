@@ -187,7 +187,7 @@ assert.deepEqual(trayCleanFoldModel(doneMixed.filter(r => r.id !== 'unknown')).f
 // Permutation totality (4c.12: the order is TOTAL, so EVERY input permutation
 // resolves identically): all 24 orders of [newer, older, unknownA, unknownB]
 // must yield the knowns DESC first, the two unknowns below them in their
-// input-relative order — on both axes of the one comparator.
+// input-relative order on the start axis; stable ID on the updated axis.
 const permOf = xs => xs.length <= 1 ? [xs]
   : xs.flatMap((x, i) => permOf([...xs.slice(0, i), ...xs.slice(i + 1)]).map(p => [x, ...p]))
 const totality = (axis, apply) => {
@@ -198,8 +198,8 @@ const totality = (axis, apply) => {
     const out = apply(p)
     assert.deepEqual(out.slice(0, 2), ['newer', 'older'],
       `total order on the ${axis} axis: knowns lead DESC for input ${p.map(r => r.id)}`)
-    assert.deepEqual(out.slice(2), p.filter(r => r.id.startsWith('unknown')).map(r => r.id),
-      `unknowns stay below every known, in input-relative order (${axis} axis, input ${p.map(r => r.id)})`)
+    assert.deepEqual(out.slice(2), axis === 'updated' ? ['unknownA', 'unknownB'] : p.filter(r => r.id.startsWith('unknown')).map(r => r.id),
+      `unknowns stay below every known, with their axis-specific tie-break (${axis} axis, input ${p.map(r => r.id)})`)
   }
 }
 totality('started', runs => trayOrder(runs).map(r => r.id))
