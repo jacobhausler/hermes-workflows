@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -27,6 +28,25 @@ def main(root):
     door = load('terminal_door', '__init__.py')
     dash = load('terminal_dash', 'dashboard/plugin_api.py')
     dash._workflow_common().set_owner_setting_reader(lambda _: None)
+    db = root / 'synthetic-thinking.db'
+    sid = 'local-' + 'a' * 64
+    other = 'local-' + 'b' * 64
+    approved = {'type': 'reasoning', 'summary': [{'type': 'summary_text', 'text': 'Visible summary'}],
+                'encrypted_content': 'never publish replay payload'}
+    with sqlite3.connect(db) as conn:
+        conn.execute('CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, active INT, '
+                     'codex_reasoning_items TEXT, reasoning TEXT)')
+        conn.execute('CREATE INDEX ix_messages_session ON messages(session_id, id)')
+        for entry in [(sid, 'assistant', 1, [approved]), (sid, 'assistant', 0, [approved]),
+                      (other, 'assistant', 1, [approved]), (sid, 'user', 1, [approved]),
+                      (sid, 'assistant', 1, [{'type': 'reasoning', 'content': 'no raw reasoning'}])]:
+            conn.execute('INSERT INTO messages(session_id, role, active, codex_reasoning_items, reasoning) '
+                         'VALUES (?, ?, ?, ?, ?)', (*entry[:3], json.dumps(entry[3]), 'private raw content'))
+    thinking = dash._recorded_thinking(db, {'session_current': sid})
+    assert thinking == [{'messageId': 1, 'text': 'Visible summary'}], thinking
+    assert dash._recorded_thinking(db, {'session_ids': [sid]}) == []
+    assert dash._recorded_thinking(db, {'session_current': sid, 'session_ids_expired': [sid]}) == []
+    assert dash._recorded_thinking(db, {'session_current': 'invalid'}) == []
     views = {}
     for status in ('partial', 'interrupted'):
         rid = f'20990101-000001-{status}'
