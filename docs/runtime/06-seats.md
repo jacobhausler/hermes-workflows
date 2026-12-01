@@ -7,10 +7,10 @@ and are read directly — the same files admission itself writes:
 
 | Ledger file | Meaning |
 |---|---|
-| `<seats>/<pid>.json` | one held-seat ticket per spawn (holder pid, optional bound child pid) |
+| `<seats>/<name>.<pid>.<uuid>.json` | one held-seat ticket per spawn — `name` is the waiter label `<run>.<node>` sanitized (`[^A-Za-z0-9_.-]` → `_`, first 60 chars); the JSON carries the holder pid + boot time, and the bound child pid (with its boot time) once the child exists |
 | `<seats>/.cap` | the pool's recorded cap — first-writer-wins |
 | `<seats>/.cap.src` | the cap's provenance: `'<knob> <pid> <iso-ts>'` — which operator knob seeded the mint (w2N-14) |
-| `<seats>/queue/<pid>.json` | FIFO wait markers with owner heartbeat |
+| `<seats>/queue/<name>.<pid>.<uuid>.json` | FIFO wait markers (same name shape) with owner heartbeat; the queue position is the pair `(enqueued, uuid)` — fairness only, never capacity |
 
 Where the pool lives: `WF_SEATS_DIR` if set, else `<runs_root>/.seats`.
 

@@ -15,8 +15,12 @@ evidence exists, never otherwise.
    `{node, text, at}` to `runs/<run>/inbox.jsonl` under the graph lock and
    logs `steer.queued`. The refusal and the CAS miss write NOTHING: no inbox
    line, no event.
-2. Runner, at spawn: `_steer_bake` copies every un-consumed line addressed to
-   this node into the per-spawn file
+2. Runner, at spawn: `_steer_bake` copies every line addressed to this node —
+   the whole inbox, not a cursor-trimmed remainder: every spawn re-bakes ALL
+   lines a later generation may still act on, so text a dead generation never
+   pulled is still there for the next (the cursor is per-spawn, never a filter
+   across spawns; a budget cue the earning spawn already claimed is the one
+   drained line, see below) — into the per-spawn file
    `runs/<run>/steer/<node>[.<index>].a<spawn>.jsonl` (atomic rename — the
    child sees the full bake or none), writes a sibling `.cursor` at `0`, and
    logs the receipt `steer.baked {node, spawn_no, n_lines, drained_cues,

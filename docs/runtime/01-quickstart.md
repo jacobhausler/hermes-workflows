@@ -10,9 +10,11 @@ point at. The run-dir map and read-model reference follow the walkthrough.
 ## Before you start: a fresh, isolated home
 
 `$HERMES_HOME` is the root; a run's whole world is
-`$HERMES_HOME/workflows/<run_id>/` (`WF_RUNS_ROOT` overrides the workflows
-root; install is AGENTS.md §2). For a first try, point `HERMES_HOME` at a
-scratch directory so the run cannot touch your real profile's state:
+`$HERMES_HOME/workflows/<run_id>/`. The ONE resolver is `wfcommon.runs_root`:
+an owner `runs_root` setting beats `WF_RUNS_ROOT`, which beats the default
+`<hermes home>/workflows` (install is AGENTS.md §2). For a first try, point
+`HERMES_HOME` at a scratch directory so the run cannot touch your real
+profile's state:
 
 ```text
 export HERMES_HOME="$PWD/first-home"
@@ -200,8 +202,9 @@ Three surfaces, distinct effects:
 
 The records page folds the fleet into two tables — RUNNING on top, THE
 REST below: every other status (held and finished rows included, sorted by
-last action, interleaved as history, uncapped). Every row is a read-model
-row; nothing on that page resumes a run.
+last action, interleaved as history, uncapped; pending husks — dead runner,
+no events.jsonl — never render). Every row is a read-model row; nothing on
+that page resumes a run.
 
 For a council or census that must hear from every lane, the waiting policy is
 the default: leave numeric `quorum` unset on that fan-out:
@@ -220,7 +223,8 @@ full coverage from the parent verdict. See the [fan-out grammar](../../reference
 
 Root: `$HERMES_HOME/workflows/<run_id>/` (the resolved runs root; `WF_RUNS_ROOT`
 overrides). The layout below is the shipped surface — every path here exists on
-a run that saw the event it names (the signature law from wf.py's module head).
+a run that saw the event it names (the layout block at the top of `wf.py`
+names this same surface).
 
 | Path | What writes it | When |
 |---|---|---|
