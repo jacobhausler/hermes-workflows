@@ -276,3 +276,14 @@ tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 tests/proof-harness/fixtures/cli-identity/help.txt:49
 tests/proof-harness/fixtures/cli-identity/help.txt:130
 tests/proof-harness/fixtures/cli-identity/help.txt:214
+
+# GUARD = release-publish provenance receipt (bd_2026-11-13-s20-publish-tag,
+# closecrew5-skinny crew.4). ship-2.0/publish-tag.json is a receipt record, not
+# a shipped plugin surface: its lines name the public repo identity
+# (jacobhausler/hermes-workflows — the same string plugin.yaml and docs/catalog
+# carry) and the estate artifact directory where the double-build was measured.
+# The provenance values ARE the payload; scrubbing them would void the receipt.
+ship-2.0/publish-tag.json:6
+ship-2.0/publish-tag.json:24
+ship-2.0/publish-tag.json:40
+ship-2.0/publish-tag.json:42
