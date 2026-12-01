@@ -39,7 +39,19 @@ def main(root):
         view = door.act_status({'run_id': rid})
         assert view['status'] == status and view['runner_live'] is False, view
         views[status] = (run, view)
+    partial = views['partial'][0]
+    with (partial / 'wake.jsonl').open('w') as ledger:
+        for identity, delivered in [('decision', True), ('decision', True),
+                                    ('retry', False), ('suppressed', False)]:
+            ledger.write(json.dumps({'run_id': partial.name, 'id': identity,
+                                     'delivered': delivered}) + '\n')
     rows = {r['id']: r for r in dash._list_runs()['runs']}
+    assert rows[partial.name]['notices'] == 1
+    assert dash._view(partial, full=True)['notices'] == 1
+    assert 'notices' not in rows[views['interrupted'][0].name]
+    with (partial / 'wake.jsonl').open('a') as ledger:
+        ledger.write('{')
+    assert 'notices' not in dash._view(partial)
     tool_rows = {r['run_id']: r for r in door.act_list({})['runs']}
     for status, (run, view) in views.items():
         surfaces = (view, rows[run.name], dash._view(run, full=True), tool_rows[run.name])

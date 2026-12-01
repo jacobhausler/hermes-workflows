@@ -169,6 +169,33 @@ def run_executed(r):
         return False
 
 
+def _recorded_notice_count(run):
+    """Count distinct delivered notices, not attempts or suppressed decisions.
+
+    The list calls this per run: bound the read and omit an unknown count rather
+    than publishing a partial tally. Never expose notice text or owner data.
+    """
+    ceiling = 256 * 1024
+    try:
+        with (run / "wake.jsonl").open("rb") as ledger:
+            data = ledger.read(ceiling + 1)
+        if len(data) > ceiling or not data.endswith(b"\n"):
+            return None
+        delivered = set()
+        for line in data.splitlines():
+            row = json.loads(line)
+            if not isinstance(row, dict) or row.get("run_id") != run.name:
+                return None
+            if row.get("delivered") is True:
+                identity = row.get("id")
+                if not isinstance(identity, str) or not identity:
+                    return None
+                delivered.add(identity)
+        return len(delivered)
+    except (OSError, ValueError):
+        return None
+
+
 def _view(r, full=False, lock_state=None):
     common = _workflow_common()
     # bd_2026-11-25-cj2: ONE fingerprint-memo pair for the whole response —
@@ -213,6 +240,9 @@ def _view(r, full=False, lock_state=None):
             view["owner_profile"] = p
     except Exception:
         pass
+    notices = _recorded_notice_count(r)
+    if notices is not None:
+        view["notices"] = notices
     if st["held_gate"]:
         view["held_gate"] = st["held_gate"]
     if st.get("runner_exit"):
