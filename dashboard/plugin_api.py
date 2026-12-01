@@ -524,8 +524,6 @@ if router is not None:
         rec = _runs_snapshot()
         return _list_runs(offset, limit, _record=rec)
 
-
-if router is not None:
     @router.get("/settings")
     def get_settings():
         """est-z717: the desktop's tray-gate bootstrap read. Answers ONLY the
