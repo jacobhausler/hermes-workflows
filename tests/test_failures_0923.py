@@ -118,10 +118,12 @@ check("Q1 spawn_cmd: --query-file names the durable prompt file in the run dir",
       and sc[sc.index("--query-file") + 1].endswith(".prompt.md")
       and "--oneshot" in sc and "<prompt>" not in sc and not any("/tmp" in a for a in sc),
       json.dumps(sc)[:220])
-# #709 truth: the declared -m/-t pairs never reach the child (funnel strip).
-# SLIM-30 WP-13: the drop is silent — the spawn_cmd IS the durable observation.
-check("Q1 the declared -m/-t pairs are NOT on the spawn_cmd (funnel strip, #709)",
-      "-m" not in sc and "-t" not in sc and "sol" not in sc and "web" not in sc,
+# est-2fdpl truth: the authored -m pair RIDES the spawn_cmd (flag transit);
+# the frozen-era flags are never built on this lineage, so -t/toolsets stay off
+# argv. SLIM-30 WP-13: no silent drop anywhere — spawn_cmd IS the observation.
+check("Q1 the authored -m pair rides spawn_cmd; -t/toolsets are never built (est-2fdpl)",
+      "-m" in sc and sc[sc.index("-m") + 1] == "sol"
+      and "-t" not in sc and "web" not in sc,
       json.dumps(sc)[:220])
 check("Q1 the durable prompt file exists and spawn_cmd leaks no tmp path",
       live and Path(sc[sc.index("--query-file") + 1]).exists()

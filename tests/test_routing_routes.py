@@ -77,10 +77,12 @@ with tempfile.TemporaryDirectory(prefix=".routing-test-", dir=HERE) as tmp:
     (run / "nodes").mkdir(parents=True)
     node = {"id": "child", "type": "agent", "goal": "route", "model": "gpt-6-luna",
             "provider": "openai-codex",
-            # #709: the funnel strips both pairs before Popen — the split-ness
-            # under test is proven by the JOURNALED pairs below (two distinct
-            # flags, never the joined "provider/model" token), not by argv.
-            "require_route": False}
+            # est-2fdpl truth: the builder SPLITS the pin into the -m/--provider
+            # pair and both RIDE the child argv — the split-ness is asserted on
+            # argv below (the witness the strip-era journaled-pairs comment
+            # replaced). No require_route opt-out: an enforced pin whose pair
+            # the builder carries is EXPRESSIBLE and admits.
+            }
     captured = []
     import subprocess as _spx
     _dummy = _spx.Popen([sys.executable, "-c", "pass"], start_new_session=True)
@@ -129,12 +131,13 @@ with tempfile.TemporaryDirectory(prefix=".routing-test-", dir=HERE) as tmp:
     _kids = [c for c in captured if hasattr(c[1].get("stdout"), "write")]
     assert _kids, captured
     argv = _kids[0][0]
-    # #709 truth: the pairs never ride the child argv (funnel strip, pre-Popen) —
-    # the silent argv IS the whole law (SLIM-30 WP-13 retires the dispatch.warn
-    # journal). The builder still SPLITs route pins into -m and --provider, never
-    # the joined "provider/model" token: pin-identity witnesses are the unit
-    # probes above and the door-side refusals in the routing suite.
-    assert "-m" not in argv and "--provider" not in argv and "gpt-6-luna" not in argv, argv
+    # est-2fdpl (flag transit): the authored pair RIDES the launch argv, split
+    # into -m and --provider — never the joined "provider/model" token. The
+    # funnel strip that used to drop them is deleted with the gateway's
+    # session.create flag-freeze (operations.md §Spawn argv face).
+    assert argv[argv.index("-m") + 1] == "gpt-6-luna", argv
+    assert argv[argv.index("--provider") + 1] == "openai-codex", argv
+    assert "openai-codex/gpt-6-luna" not in argv, argv
 
     # ------------------------------------------------------------------
     # 2.0 (bd_2026-11-13-jtf): the ONE tail route's bounds — containment,

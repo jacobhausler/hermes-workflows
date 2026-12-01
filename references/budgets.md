@@ -24,8 +24,9 @@ still block plain downstream edges.
 ## Turn accounting — `api_calls` is the counter that kills
 
 `max_turns` is billed **per API call**. The cap does NOT ride the child CLI
-argv (`--max-turns` is never on the spawn command line — the frozen-route
-strip, operations.md): the runner's cap-side action is the budget cue below,
+argv (`--max-turns` is never on the spawn command line — the builder never
+builds cap flags for the child; the runner enforces caps by its own wall/cap
+law, operations.md §Spawn argv face): the runner's cap-side action is the budget cue below,
 and the core loop consumes one turn for every
 provider request it makes, whatever triggered that request — so today
 `api_calls == turns`: ONE counter, no distinction between productive turns and
