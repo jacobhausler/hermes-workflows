@@ -259,9 +259,9 @@ quarantine, see [03-incidents.md](03-incidents.md) §"three quarantines"), and
 [02-disposition.md](02-disposition.md)), `next`, `failed_nodes`
 (`[{id, error, error_class}]`). A blocked finish lands the `run.blocked`
 event in `events.jsonl` carrying the `residue` cause-classes and the
-`dead_letter` ledger ([03-incidents.md](03-incidents.md)). The seat pool
-rides no status block — its query view was cut; read the ledger files
-directly ([06-seats.md](06-seats.md)). Every typed
+`dead_letter` ledger (the event anatomy is in `references/operations.md`).
+The seat pool rides no status block — its query view was cut; read the ledger
+files directly ([06-seats.md](06-seats.md)). Every typed
 death and its one sanctioned repair is in `references/death-table.md`.
 
 ## Citations
