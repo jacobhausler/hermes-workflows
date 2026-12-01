@@ -27,7 +27,9 @@ root has been **run for real** against a live target: the receipt pins the
 graph digest and the run ids of the laps that proved each arm (including the
 halt arms — a template whose failure path has never fired is a decoration).
 The rows without a receipts dir are validated cold (structural tests +
-`validate`), not smoke-run — treat them as blueprints, not proofs.
+`validate` — on a seat with any capability classes the row pins bound; on a
+clean seat those rows refuse the launch BY NAME until you bind them, as their
+descriptions state), not smoke-run — treat them as blueprints, not proofs.
 
 Every example ships with a derived diagram — table, queue, and the
 DIAGRAM LAW v1 layout spec live in [diagrams/README.md](diagrams/README.md) — the
@@ -40,7 +42,7 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 | [`smoke.json`](basics/smoke.json) | agent → 2-way fan-out → agent | The provider smoke test: the shortest legal path that proves a route answers before you trust a real graph with it. No seeds, no gates; the first two nodes carry minimal `{result}` schemas — a route that answers with garbage fails the smoke instead of passing it quietly. |
 | [`approve-publish.json`](basics/approve-publish.json) | draft → human gate → single arm | The two gate laws: a human `gate` holds until released, and complementary `when` + `on_skip: "prune"` branches route exactly one arm. |
 | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | judge → verdict-branch pair | Routing on a *machine* answer instead of a human one. |
-| [`human-atom.json`](basics/human-atom.json) | brief echo → human hold → join | The decision-park starter: a human hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is on a fresh install. |
+| [`human-atom.json`](basics/human-atom.json) | brief echo → human hold → join | The decision-park starter: a human hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is from a fresh clone. |
 | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | echo → courier → leaf | Byte portability: a graph travels save → library → re-run and the hand-off is proven by re-reading committed records, never chat memory. |
 
 ## build/ — fan-out, barriers, ledgers
@@ -51,7 +53,7 @@ repo docs tree; the runtime zip ships maps and graphs, not art.
 | [`bulk-transform.workflow.json`](build/bulk-transform.workflow.json) | manifest → per-item lanes → audit | Barrier fan-out: the audit reconciles `all_results` against the declared manifest *and* re-checks the filesystem — evidence-without-command is a failed lane. |
 | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | roster → no-quorum barrier → tally | Deterministic tally over N machines: every item answered or *named missing*, counts computed from the record, a dead gauge prints as a loud red row, never silent loss. |
 | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | raced probe ‖ reconciled barrier | The speed/coverage contrast in one run: `quorum` cancels stragglers (report them honestly); the no-quorum barrier reconciles survivors against a master catalog. |
-| [`rubric-repair.workflow.json`](build/rubric-repair.workflow.json) | author → blind rubric → one repair → re-score → stop rule | The smallest honest admission pipeline: the rubric seat re-reads the record AS COMMITTED, exactly one repair round exists, a second disagreement is the stop rule (never another loop), and the disposition node fires on its one live dependency whichever path the gates took. |
+| [`rubric-repair.workflow.json`](build/rubric-repair.workflow.json) | author → blind rubric → one repair → re-score → stop rule | The smallest honest admission pipeline: the rubric seat re-reads the record AS COMMITTED, exactly one repair round exists, a second disagreement is the stop rule (never another loop), and the disposition node fires on its one live dependency whichever path the gates took. The re-score pins the capability class `council_a` — a clean seat refuses the launch by name until it is bound, the same contract blind-council documents. |
 | [`admission-lap.workflow.json`](build/admission-lap.workflow.json) | typed params + door-time seams | The worked launch contract: `pin`/`tune` slots, a `where` depth-ladder that removes the audit lane at launch time, a `by` verb-family patch on the work node's goal — and one refusal naming every missing/unknown/undomain binding before any write. |
 | [`crew-shape.workflow.json`](build/crew-shape.workflow.json) | orders → crew barrier → re-run verify → closeout | The canonical crew shape: a barrier fan-out executes one stock command per order, and the verify seat re-runs every command ITSELF — evidence-without-command is a failed lane, an unreproducible `ok:true` outranks the lane's own claim, and every unsaid order is NAMED, never counted out. |
 
