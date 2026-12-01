@@ -896,6 +896,7 @@ WORKFLOW_PARAMS = {
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact — mid-run waits carry output pointers (keys+bytes) only, terminal payloads always include outputs."},
+        "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
     },
     "required": ["action"],
 }
@@ -3976,6 +3977,14 @@ def act_status(args):
            # #19: the graph head rides EVERY status read (derived, never stored —
            # status is where a CAS caller reads the token before a guarded write).
            "graph_revision": _graph_revision(r)}
+    if args.get("seats"):
+        # est-ilnvx (spec §5): the admission door rides an opted-in status read —
+        # ONE canonical answer to the operator question "is the door open?",
+        # retiring the ad-hoc per-minute errors.log greps. Derive-only: the
+        # numbers come from the shared ledger tail, parsed once per read; an
+        # unreadable ledger reports signal "unknown", never a fabricated value
+        # (4c.8). Absent the opt-in key, the payload is byte-identical.
+        out["door"] = _common.door_view(_seats_root() / _common.DOOR_FILE_NAME)
     if "accounting" in st:
         out["accounting"] = st["accounting"]
     if "budget" in st:

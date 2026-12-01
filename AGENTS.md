@@ -179,7 +179,7 @@ See [grammar](references/grammar.md#terminal-postmortem-optional) for validation
 publication guards, and crash recovery.
 
 - `node.failed` events carry `error_class` from the closed set defined in code
-  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
+  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
@@ -187,6 +187,11 @@ publication guards, and crash recovery.
   the cap law — tokens-only, the capped-commit boundary gates (est-ps8i9), and
   `budget_cause=budget_exhausted` on gate-demotes (est-6ig3s) — is in references/operations.md.
   `seat_wait` (est-g2xx): no global agent seat (`WORKFLOW_MAX_SEATS`) freed within the node wall — the spawn never happened.
+  `door_wait` (est-ilnvx): the W0 admission door refused the spawn before Popen — the create
+  RATE convoyed (≥3 convoy outcomes in 180 s in `.seats/door.jsonl`) and the wall-clamped
+  bounded park (one `door.park` event) did not clear it. The seat pool bounds concurrency;
+  the door bounds create rate — neither substitutes for the other. `status` with `seats:true`
+  answers "is the door open?"; `WORKFLOW_DOOR=off` is the exact fail-open bypass.
   `seat_unsupported` (est-g255): the semaphore was full and the host exposes no process-ancestry
   channel (neither `/proc` nor `ps`), so a nested runner cannot prove which held seat is its own
   lending ancestor — refused at once instead of deadlocking to `seat_wait`; nested runners on such
@@ -348,9 +353,9 @@ per node and run total (they are in every `status`/`wait` payload). Do not lead 
 | Path | Owns |
 |---|---|
 | `__init__.py` | The tool door: schema, action dispatch (the `ACTIONS` dict in this file is the closed list), model-tier resolution, preflight, compact/full payload shaping |
-| `wf.py` | The background runner: scheduling, child spawn (`-Q` contract), retry gate, typed error classification, steer baking, tier stamping |
-| `wfcommon.py` | The read model: run state, fingerprints (`efp`), node records, metrics join, liveness. Read-only over a run directory. Also the ONE grammar: `params`/`where`/`by` and the shared run-contract enumeration live here |
-| `cron_bridge.py`, `runner_watchdog.py` | Watchdog tick: lifecycle + tick body; revives dead runners, drains |
+| `wf.py` | The background runner: scheduling, child spawn (`-Q` contract), retry gate, typed error classification, steer baking, tier stamping. Also the ONE admission-door gate point before Popen and the one stamp at the first-death seam (est-ilnvx) |
+| `wfcommon.py` | The read model: run state, fingerprints (`efp`), node records, metrics join, liveness. Read-only over a run directory. Also the ONE grammar: `params`/`where`/`by` and the shared run-contract enumeration live here, and the W0 admission-door ledger + PURE EWMA/storm estimator + rename-only trim (est-ilnvx — the door, watchdog and status share this ONE read surface) |
+| `cron_bridge.py`, `runner_watchdog.py` | Watchdog tick: lifecycle + tick body; revives dead runners, drains. A red admission door defers every respawn to the next tick (`watchdog.respawn_deferred`, est-ilnvx — the structural fix for the synchronized-respawn class) |
 | `dashboard/plugin_api.py` | Dashboard routes (API-only; the manifest hides the tab) |
 | `desktop/plugin.js` | Desktop half: runs list, DAG canvas, fan-out stacks, timeline, gate hand-off, `::workflow` card |
 | `SKILL.md`, `references/` | The authoring skill loaded into sessions. Portable: no host names, install paths, or provider lore |

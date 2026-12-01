@@ -4268,10 +4268,16 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # uncommitted TRACKED wreckage — bank it, then re-drive.
                            "lane_wreckage",
                            # est-imp1z (WF-GRAFT-2): the child's self-reported
-                           # node_outcome token declares failure — the node's own
-                           # verdict outranks the exit code. Deterministic by
+                           # node_outcome token declares failure — the node's
+                           # own verdict outranks the exit code. Deterministic by
                            # definition: outside BOTH retry ladders.
                            "declared_failure",
+                           # est-ilnvx: the W0 admission door refused the spawn
+                           # before Popen — create-rate red past the bounded
+                           # park (or a wall too short to afford one). The
+                           # seat_wait twin: the child never existed; the door
+                           # ledger and status seats:true say why.
+                           "door_wait",
                            # est-2ek.1.856 (B3): the seat-cap knob (WORKFLOW_MAX_SEATS
                            # env / config workflows.max_seats) named a non-integer or
                            # a value outside [4, 64]. The door refuses the whole launch
@@ -5552,6 +5558,102 @@ def _seat_pool_seed():
 def _seats_dir():
     d = os.environ.get("WF_SEATS_DIR", "")
     return Path(d) if d else runs_root() / ".seats"
+
+# ---------- est-ilnvx: W0 admission door — the gate + stamp on the spawn path ----------
+# The seat pool bounds CONCURRENCY; the door bounds the CREATE RATE (tonight's
+# convoy deaths happened inside the seat limits — the pool cannot substitute,
+# the door cannot replace the pool). The estimator and the ledger live in
+# wfcommon (ONE read surface for door, watchdog and status); what lives here
+# is the single gate point before Popen and the single stamp at the seam the
+# child's first death is classified. WORKFLOW_DOOR=off is the escape hatch:
+# fail-open exactly, for diagnosis.
+DOOR_ENV = "WORKFLOW_DOOR"
+_DOOR_AMBER_PAUSE_S = 15.0      # amber: ONE bounded pause, spawn-anyway after
+_DOOR_PARK_MAX_S = 120.0        # red: park = min(remaining wall * 0.5, this)
+_DOOR_FAST_DEATH_MS = 60_000    # a rc!=0 death at/inside this is convoy-shaped
+_DOOR_UNOWNED_TCLASSES = frozenset({"crashed"})  # deaths NO child turn owns —
+#  the ONLY convoy candidates (empty capture / external signal / on_exit
+#  crash). A typed child-side death (config_input, cap_exhausted, ratelimit,
+#  an untyped report the harvest classed) proves the create was absorbed.
+
+def _door_enabled():
+    """The one knob (spec §6): anything but `off` is on. Off == the ledger is
+    neither read nor written: today's blind-spawn path, byte-identical."""
+    return str(os.environ.get(DOOR_ENV, "on")).strip().lower() != "off"
+
+def _door_abort_sleep(seconds, abort):
+    """Interruptible bounded park. False when `abort` spoke during the wait
+    (stop, lane kill, or a satisfied quorum cut the park short — a parked
+    broker that is no longer wanted never resumes into a cancel race)."""
+    end = time.time() + seconds
+    while True:
+        if abort():
+            return False
+        left = end - time.time()
+        if left <= 0:
+            return True
+        time.sleep(min(0.1, left))
+
+def _door_gate_wait(run, node, index, spawn_no, wall, abort):
+    """The ONE gate point, before Popen and before the seat acquire (a door
+    wait must never hold a global agent seat hostage). Returns a typed refusal
+    dict, or None to let the spawn through. Never raises: a broker that
+    cannot read is a broker that stays out of the way (fail-open), and an
+    un-derivable signal reads `unknown` = green's behavior, verbatim today."""
+    if not _door_enabled():
+        return None
+    view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
+    sig = view.get("signal")
+    if sig not in ("red", "amber"):
+        return None                                   # green/unknown: blind pass
+    rem = (float(wall) if isinstance(wall, (int, float))
+           and not isinstance(wall, bool) and wall > 0 else 900.0)
+    w0 = time.time()
+    ev = {"node": node["id"], "index": index, "spawn": spawn_no, "signal": sig,
+          "convoy_recent": view.get("convoy_recent"),
+          "ewma_per_min": view.get("ewma_per_min")}
+    if sig == "red":
+        park = min(rem * 0.5, _DOOR_PARK_MAX_S)
+        # the ratelimit-park law: a park fires only when the wait plus a real
+        # respawn window (>= 15 % of the wall, floor 0.25 s) still fits inside
+        # the remaining wall — otherwise zero parks and the honest refusal now.
+        if park + max(0.15 * rem, 0.25) > rem:
+            return {"status": "failed",
+                    "error": f"door_wait: admission door red ({view.get('convoy_recent')} "
+                             f"convoy outcomes in {int(wfcommon.DOOR_STORM_WINDOW_S)}s) and "
+                             f"{int(rem)}s of node wall cannot afford a bounded park; the "
+                             f"spawn never happened (WORKFLOW_DOOR=off to bypass, status "
+                             f"seats:true to read the door)",
+                    "error_class": "door_wait", "ms": 0, "door": dict(ev)}
+        log(run, "door.park", park_s=round(park, 3), **ev)
+        if not _door_abort_sleep(park, abort):
+            return {"status": "failed",
+                    "error": "cancelled while parked at the admission door",
+                    "error_class": "cancelled",
+                    "ms": int((time.time() - w0) * 1000)}
+        view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
+        if view.get("signal") == "red":
+            return {"status": "failed",
+                    "error": f"door_wait: admission door still red after the "
+                             f"{round(park, 1)}s park (convoy_recent="
+                             f"{view.get('convoy_recent')}); the spawn never happened "
+                             f"(WORKFLOW_DOOR=off to bypass, status seats:true to read "
+                             f"the door)",
+                    "error_class": "door_wait",
+                    "ms": int((time.time() - w0) * 1000), "door": dict(ev)}
+        return None                                   # the park bought a cooler door
+    # amber: ONE bounded pause, spawn anyway after it — thin or recovering
+    # data must never park-until-clear (a parked broker records nothing new,
+    # so red-to-green would need a spawn the red is preventing).
+    pause = min(_DOOR_AMBER_PAUSE_S, rem * 0.5)
+    if pause > 0:
+        log(run, "door.park", park_s=round(pause, 3), **ev)
+        if not _door_abort_sleep(pause, abort):
+            return {"status": "failed",
+                    "error": "cancelled while paused at the admission door",
+                    "error_class": "cancelled",
+                    "ms": int((time.time() - w0) * 1000)}
+    return None
 
 def _ppid_of(pid):
     """Parent pid: /proc first, `ps -o ppid=` where there is no procfs (macOS/
@@ -8732,6 +8834,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                   or (seat_cancel is not None and seat_cancel.is_set()))
     while seat_hold:                       # a prior attempt's deferred seat
         _seat_release(seat_hold.pop())
+    # est-ilnvx: the ONE admission-door gate point — before Popen, before the
+    # seat (a door park must never hold a global agent seat). Refusal is the
+    # seat_wait twin: typed, the spawn never happened, re-drive re-gates.
+    _door_r = _door_gate_wait(run, node, index, spawn_no, wall, _cancelled)
+    if _door_r is not None:
+        return {**_door_r, "spawn": spawn_no, "attempts": 1, **route}
     try:
         _seat_cap, _seat_src = _seat_pool_seed()
         # est-mg5o2 x est-2ek.1.856: ONE validated resolution feeds both jobs —
@@ -9297,6 +9405,24 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         out = ""
     ms = int((time.time() - t0) * 1000)
     sk = {"skey": skey, "attempts": attempt + 1} if skey else {}
+    # est-ilnvx: stamp the outcome the death ALREADY KNOWS — one ledger line
+    # per spawn that reached judgment, at the seam where the first-death facts
+    # are settled (early_death / timed_out / rc). convoy = the create never
+    # stuck at the gateway (silent past the first-call window, or a FAST rc!=0
+    # no child turn owned — the `crashed` shape — and not our lane kill);
+    # accepted = the gateway absorbed the create (rc 0, or the wall ate a live
+    # child); other = the rest (a typed child-side death is the child's, not
+    # the gateway's; a slow death proves the create was alive whatever it
+    # died of). Never raises, never costs the verdict: the ledger observes.
+    if _door_enabled():
+        _dout = ("convoy" if early_death else
+                 "accepted" if (timed_out or rc == 0) else
+                 "other" if (rc is None or ms > _DOOR_FAST_DEATH_MS
+                             or tclass not in _DOOR_UNOWNED_TCLASSES
+                             or _lane_killed(run, node["id"])) else
+                 "convoy")
+        wfcommon.door_stamp(_seats_dir() / wfcommon.DOOR_FILE_NAME,
+                            run.name, _dout, ms=ms)
     # #61: the dead spawn's SURVIVING tree rides its record so a retry ladder
     # quarantines it BEFORE re-spawning (the pgid walk in _isolate_prior is the
     # primary reach; this ppid sample adds setsid escapees outside the group —

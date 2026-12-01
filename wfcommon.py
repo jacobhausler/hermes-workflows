@@ -8688,3 +8688,279 @@ def validate(out, schema):
 # names (wf.py rebinds these for the write side — one table, door and runner).
 SEAT_QUEUE_DIR = "queue"
 SEAT_QUEUE_LIVE_S = 8.0
+
+
+# ---------- W0 admission door (est-ilnvx, ADMISSION-BROKER-SPEC) ----------
+# The seat pool bounds CONCURRENT children; the door bounds the CREATE RATE.
+# One append-only ledger, <seats>/door.jsonl, one line per spawn outcome, and
+# one PURE estimator over its tail. No daemon, no lock, no config surface:
+# every number is re-derived at read time from the file, and anything the
+# ledger cannot say reads as `unknown` (never a fabricated number, 4c.8).
+# Self-cleaning is load-bearing: age/count/size caps, rename-only trim, and a
+# per-writer degraded path that can only ever make the file smaller.
+DOOR_FILE_NAME = "door.jsonl"
+DOOR_AGE_CAP_S = 1200.0          # records older than 20 min are trimmed
+DOOR_SIZE_CAP = 128 * 1024       # hard tail bound: readers never touch more
+DOOR_COUNT_CAP = 2000            # bounds a pathological (wedged) writer
+DOOR_STORM_WINDOW_S = 180.0      # storm = convoy outcomes in the last 3 min
+DOOR_EWMA_HALFLIFE_S = 300.0     # accepted-rate EWMA, half-life 5 min
+DOOR_THIN_MIN = 3                # thin data can never arm a red (park)
+DOOR_FUTURE_SKEW_S = 300.0       # ts beyond now+skew = clock rollback: ignored
+DOOR_LINE_CAP_B = 256            # one write() below PIPE_BUF: kernel-atomic
+DOOR_OUTCOMES = frozenset({"accepted", "convoy", "other"})
+
+
+def door_ledger_path():
+    """The door ledger THIS process resolves — the same seats-dir rule as the
+    seat pool (WF_SEATS_DIR env, else the resolved runs root's .seats)."""
+    d = os.environ.get("WF_SEATS_DIR", "")
+    base = Path(d) if d else runs_root() / ".seats"
+    return base / DOOR_FILE_NAME
+
+
+def door_estimate(lines, now):
+    """PURE EWMA + storm-window estimator over raw ledger lines at clock `now`.
+
+    lines: iterable of raw str lines (whatever the tail read yielded — torn,
+    unparseable and future-stamped lines are skipped, never fatal). now: epoch
+    seconds (float). Returns {signal, ewma_per_min, convoy_recent,
+    lines_in_window}:
+      signal = red   storm >= 3 and >= DOOR_THIN_MIN in-window lines
+               amber storm >= 1 (thin data can rise no higher than amber)
+               green otherwise — an empty or all-unparseable ledger is green,
+                       i.e. exactly today's blind-spawn behavior (fail-open).
+      ewma_per_min   accepted outcomes as an exponential arrival rate, half-life
+                     DOOR_EWMA_HALFLIFE_S: each accepted event of age a carries
+                     weight 0.5**(a/H), and under a Poisson arrival the kernel
+                     integrates to H/ln2, so rate = ln2/H * 60 * sum(w).
+      convoy_recent  convoy outcomes with age <= DOOR_STORM_WINDOW_S.
+    Future-stamped lines (ts > now + DOOR_FUTURE_SKEW_S — a clock rollback) are
+    IGNORED, not trusted. Lines older than DOOR_AGE_CAP_S are outside the EWMA
+    window the ledger itself can hold, and are skipped.
+    Scale law (owner directive: bounded at 1/10/100/1k/10k+ items): the read is
+    one pass over <= 128 KB regardless of spawn rate; the age cap (1200 s) is
+    the operative bound at every realistic rate — 40 creates/min peaks at ~800
+    lines (~72 KB); count/size caps only bound a wedged writer."""
+    import math
+    evs = []
+    for ln in lines:
+        try:
+            rec = json.loads(ln)
+        except (ValueError, TypeError):
+            continue                       # torn line: skip like any unparseable
+        if not isinstance(rec, dict):
+            continue
+        ts = rec.get("ts")
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+            continue
+        out = rec.get("outcome")
+        if not isinstance(out, str) or out not in DOOR_OUTCOMES:
+            continue
+        age = now - float(ts)
+        if age < -DOOR_FUTURE_SKEW_S:
+            continue                       # future-stamped: ignored
+        if age > DOOR_AGE_CAP_S:
+            continue                       # outside the window
+        evs.append((float(ts), out))
+    storm = sum(1 for ts, out in evs
+                if out == "convoy" and now - ts <= DOOR_STORM_WINDOW_S)
+    w = 0.0
+    for ts, out in evs:
+        if out == "accepted":
+            w += 0.5 ** ((now - ts) / DOOR_EWMA_HALFLIFE_S)
+    ewma = (math.log(2.0) / DOOR_EWMA_HALFLIFE_S) * 60.0 * w
+    signal = ("red" if storm >= 3 and len(evs) >= DOOR_THIN_MIN
+              else "amber" if storm >= 1 else "green")
+    return {"signal": signal, "ewma_per_min": ewma,
+            "convoy_recent": storm, "lines_in_window": len(evs)}
+
+
+def door_tail(path, cap=DOOR_SIZE_CAP):
+    """Read at most the last `cap` bytes from EOF — never a whole-file read.
+    Raises OSError like the open does (the caller decides what unreadable
+    means). When the read starts mid-file the leading partial line is dropped
+    (a torn prefix is no more trustworthy than a torn suffix)."""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        if size <= cap:
+            f.seek(0)
+            drop_partial = False
+        else:
+            f.seek(size - cap)
+            drop_partial = True
+        data = f.read(cap)
+    text = data.decode("utf-8", errors="replace")
+    lines = text.split("\n")
+    if drop_partial and lines:
+        lines = lines[1:]
+    return [ln for ln in lines if ln.strip()]
+
+
+# Per-process degraded state (spec: a failed trim degrades THAT writer): path
+# str -> attempts skipped while degraded. The trim retry cadence is two
+# skipped stamps; success clears. It is deliberately in-memory: a degraded
+# writer that dies takes its degraded view with it, and the next writer
+# re-derives truth from the file (which a degraded writer only ever shrinks).
+_DOOR_DEGRADED = {}
+
+
+def door_degraded(path):
+    """True while THIS process treats `path` as degraded: appends are skipped,
+    and every read of it is `unknown` (fail-open blind spawn, strictly less
+    disk pressure than today, never more)."""
+    return str(path) in _DOOR_DEGRADED
+
+
+def door_view(path=None, now=None):
+    """The canonical read surface — one canonical answer to "is the door
+    open?": {signal, ewma_per_min, convoy_recent, ledger_path} (plus
+    lines_in_window). Unreadable ledger or a degraded writer for this process
+    => signal "unknown" with un-derivable numbers as None — honest absence,
+    never a fabricated value (4c.8)."""
+    import time as _t
+    p = Path(path) if path is not None else door_ledger_path()
+    now = _t.time() if now is None else float(now)
+    out = {"signal": "unknown", "ewma_per_min": None, "convoy_recent": None,
+           "ledger_path": str(p)}
+    if str(p) in _DOOR_DEGRADED:
+        return out
+    try:
+        lines = door_tail(p)
+    except OSError:
+        return out                          # missing/unreadable: fail-open
+    est = door_estimate(lines, now)
+    out.update({"signal": est["signal"],
+                "ewma_per_min": round(est["ewma_per_min"], 4),
+                "convoy_recent": est["convoy_recent"],
+                "lines_in_window": est["lines_in_window"]})
+    return out
+
+
+def _door_rec_ts(ln):
+    """ts of one raw ledger line, or None when the line carries none."""
+    try:
+        rec = json.loads(ln)
+    except (ValueError, TypeError):
+        return None
+    if isinstance(rec, dict) and isinstance(rec.get("ts"), (int, float)) \
+            and not isinstance(rec.get("ts"), bool):
+        return float(rec["ts"])
+    return None
+
+
+def _door_aged_out(lines, now):
+    """True when the ledger's oldest TIME-BEARING line is past the age cap —
+    unparseable leading lines (torn writes) are stepped over, never trusted
+    with an age and never masking a real old record."""
+    for ln in lines:
+        ts = _door_rec_ts(ln)
+        if ts is not None:
+            return now - ts > DOOR_AGE_CAP_S
+    return False
+
+
+def _door_trim(path, now):
+    """Rename-only trim: read the tail, keep records inside the age cap, drop
+    the oldest until inside count AND byte caps, write a unique tmp, os.rename
+    over the path. NEVER truncate-in-place — a truncating rewrite strands a
+    concurrent O_APPEND writer's fd on the dying inode and grows a sparse hole
+    of zeros forever. Concurrent trims are idempotent; losers whose lines
+    landed on the dying inode between read and rename lose at most one trim
+    window of statistical sample, which the EWMA absorbs by design.
+    Returns True on success, False on any OSError (the caller degrades)."""
+    tmp = None
+    try:
+        lines = door_tail(path)
+        keep = [ln for ln in lines
+                if (ts := _door_rec_ts(ln)) is None
+                or now - ts <= DOOR_AGE_CAP_S]
+        while len(keep) > DOOR_COUNT_CAP:
+            keep.pop(0)
+        while keep and sum(len((ln + "\n").encode("utf-8")) for ln in keep) > DOOR_SIZE_CAP:
+            keep.pop(0)
+        tmp = path.with_name(
+            f"{DOOR_FILE_NAME}.trim.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+        body = "".join(ln + "\n" for ln in keep).encode("utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        try:
+            os.write(fd, body)
+        finally:
+            os.close(fd)
+        os.rename(tmp, path)                # atomic on POSIX; not truncate
+        return True
+    except OSError:
+        if tmp is not None:
+            try:
+                tmp.unlink()                # best-effort: no tmp litter on fail
+            except Exception:
+                pass
+        return False
+
+
+def door_stamp(path, runner, outcome, ms=None, now=None):
+    """Append ONE ledger line {"ts","runner","outcome"[,"ms"]} in a single
+    write() below PIPE_BUF — kernel-atomic between the many writer processes,
+    no lock anywhere. Appenders hold no long-lived fd: open, write, close, per
+    event, so after a rename every writer lands on the new inode.
+
+    Self-cleaning, per-stamp (no daemon, no timer): before appending, fstat +
+    tail read (bounded, microseconds); if age/count/size caps are exceeded
+    THIS writer trims, then appends. A FAILED trim degrades this writer:
+    appends are skipped (the file can only shrink or stay), reads report
+    `unknown` (the gate blind-spawns = today's behavior), and every second
+    stamp attempt re-attempts the trim once; success clears degraded. There is
+    no state in which the broker grows the file while unable to bound it.
+
+    NEVER raises — a broker that cannot write must not cost a spawn
+    (fail-open)."""
+    import time as _t
+    try:
+        p = Path(path)
+        now = _t.time() if now is None else float(now)
+        pkey = str(p)
+        if pkey in _DOOR_DEGRADED:
+            _DOOR_DEGRADED[pkey] += 1
+            if _DOOR_DEGRADED[pkey] < 2:
+                return                          # skipped append #1 (or more)
+            _DOOR_DEGRADED[pkey] = 0            # two skipped: re-attempt once
+            if _door_trim(p, now):
+                del _DOOR_DEGRADED[pkey]        # recovered: fall through and append
+            else:
+                return
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)   # race-safe, one mkdir
+        except OSError:
+            return
+        over = False
+        try:
+            over = os.stat(p).st_size > DOOR_SIZE_CAP
+        except OSError:
+            pass
+        if not over:
+            try:
+                lines = door_tail(p)
+                # Appended in time order: the OLDEST lines come first, so the
+                # age decision scans to the first parseable ts and one length
+                # check decides the count cap. A missing ledger has zero
+                # lines and trips no cap: fall through and create it.
+                over = len(lines) > DOOR_COUNT_CAP or _door_aged_out(lines, now)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return                        # unreadable ledger: fail-open
+        if over and not _door_trim(p, now):
+            _DOOR_DEGRADED[pkey] = _DOOR_DEGRADED.get(pkey, 0) + 1
+            return
+        line = {"ts": int(now), "runner": str(runner)[:96],
+                "outcome": str(outcome)[:16]}
+        if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+            line["ms"] = int(ms)
+        blob = (json.dumps(line, separators=(",", ":")) + "\n")[:DOOR_LINE_CAP_B - 1].encode("utf-8")
+        fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, blob)
+        finally:
+            os.close(fd)
+    except Exception:
+        pass                                  # fail-open: never costs a spawn
