@@ -552,7 +552,7 @@ def _reap_silent_death(r):
         # check-then-append: concurrent reapers are serialized upstream by the
         # door's own admission path (only one respawn proceeds), so the retry
         # window this pins is sequential.
-        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        now_iso = _common.now_iso()
         # #8 (P0, remaining half): the observed-reason clause. When the death
         # window matches a gateway restart (a `Received SIGTERM` line in the
         # host gateway log within +/-120 s of the last event ts / wf.pid mtime),
@@ -631,9 +631,7 @@ def _reap_silent_death(r):
             events = [e for e in events if _strip(e) not in seen]
         if not events:
             return
-        with open(r / "events.jsonl", "a") as f:
-            for e in events:
-                f.write(json.dumps(e, ensure_ascii=False) + "\n")
+        _common.append_event_lines(r, events)
     except Exception:
         pass  # visibility is diagnostics, never a reason to skip the resume
 
@@ -3292,10 +3290,12 @@ def act_inbox(args):
             try:
                 # 1.1 (RATIFY F1): the runner bakes HERMES_WF_RUN_DIR (absolute); prefer it over
                 # deriving the run dir from the steer file path (same dir in every legacy spawn).
+                # #17: steer is only real if it lands in events.jsonl.
                 run_dir_env = os.environ.get("HERMES_WF_RUN_DIR", "")
-                _steer_event(Path(run_dir_env) if run_dir_env else Path(f).parent.parent, "steer.consumed",
-                             node=os.environ.get("HERMES_WF_STEER_NODE"),
-                             spawn=os.environ.get("HERMES_WF_STEER_SPAWN"), pulled=n)
+                _common.append_event(Path(run_dir_env) if run_dir_env else Path(f).parent.parent,
+                                     "steer.consumed",
+                                     node=os.environ.get("HERMES_WF_STEER_NODE"),
+                                     spawn=os.environ.get("HERMES_WF_STEER_SPAWN"), pulled=n)
             except OSError:
                 pass
         return {"ok": True, "steering": texts, "pulled": n,
@@ -3883,13 +3883,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     if warnings:
         out["run_warnings"] = warnings
     return out
-
-def _steer_event(r, ev, **kw):
-    """#17: steer is only real if it lands in events.jsonl — the 45 real steers
-    across 16 runs that were invisible are the bug being fixed."""
-    with open(r / "events.jsonl", "a") as f:
-        f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                            "event": ev, **kw}, ensure_ascii=False) + "\n")
 
 _steer_state = _common._steer_state  # O2 re-export alias (moved to wfcommon): act_status keeps resolving via the door; bound via _common so a foreign `wfcommon` on sys.path can never hijack it
 
@@ -4571,8 +4564,8 @@ def act_steer(args):
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}) + "\n")
-    _steer_event(r, "steer.queued", node=node["id"],
-                 chars=len(args.get("text", "") or ""))  # #17: the door logs the queue
+    _common.append_event(r, "steer.queued", node=node["id"],
+                         chars=len(args.get("text", "") or ""))  # #17: the door logs the queue
     if node_status == "running":
         # A verified live child pulls at its NEXT inbox call; lines it never
         # pulled are still baked into the node's next spawn. Both facts, no hedging.
@@ -4922,9 +4915,7 @@ def act_amend(args):
         tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2))
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
-        with open(r / "events.jsonl", "a") as f:
-            f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                "event": "graph.amended"}) + "\n")
+        _common.append_event(r, "graph.amended")
     # est-2ek.1.641: an applied amend re-proves routes through this submit's
     # ping — bake the proved-alive receipts for the NEW defs (frozen replay-skip
     # nodes keep their committed receipt: the file is merged, never rewritten).
@@ -5242,14 +5233,11 @@ def act_redrive(args):
             grants = wd._reset_grant_ledger(r)    # P40: grants die with the generation
             if grants:
                 wd._append_event(r, "watchdog.grant_ledger_reset", grants=grants)
-        with open(r / "events.jsonl", "a") as f:
-            f.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                                "event": "run.redriven", "mode": mode, "re_drive": re_drive,
-                                "preserved": [p["node"] + (f".{p['item']}" if "item" in p else "")
-                                              for p in preserved],
-                                "prev_exit": rx.get("reason"),
-                                "scheduled_redrive": "consumed" if consumed_request else None},
-                               ensure_ascii=False) + "\n")
+        _common.append_event(r, "run.redriven", mode=mode, re_drive=re_drive,
+                             preserved=[p["node"] + (f".{p['item']}" if "item" in p else "")
+                                        for p in preserved],
+                             prev_exit=rx.get("reason"),
+                             scheduled_redrive="consumed" if consumed_request else None)
         _respawn_runner(r)                        # the ONE bridge: reaper (loud) then spawn
     st = run_state(r) or {}
     return {"ok": True, "action": "redrive", "run_id": (st.get("run_id") or r.name),

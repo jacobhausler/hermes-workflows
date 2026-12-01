@@ -739,12 +739,10 @@ def hermes_home():
     return _wfcommon_hermes_home()
 
 def now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return wfcommon.now_iso()
 
 def log(run, ev, **kw):
-    ev = {"ts": now(), "event": ev, **kw}
-    with open(run / "events.jsonl", "a") as f:
-        f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    wfcommon.append_event(run, ev, **kw)
 
 def emit(line):
     print(line, flush=True)

@@ -131,9 +131,7 @@ def _now_iso():
 
 def _append_event(r, event, **fields):
     try:
-        with open(Path(r) / "events.jsonl", "a") as f:
-            f.write(json.dumps({"ts": _now_iso(), "event": event, **fields},
-                               ensure_ascii=False) + "\n")
+        _COMMON.append_event(r, event, **fields)
     except OSError:
         pass
 
