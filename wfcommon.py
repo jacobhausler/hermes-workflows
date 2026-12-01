@@ -84,9 +84,7 @@ RETRY_KEYS = {"mode", "resume_floor_s"}  # closed key set for the retry block
 DEFAULT_RESUME_FLOOR_S = 30              # min wall a work-metered resume may get
 
 def def_hash(node, rule=FP_RULE_VERSION):
-    # Budgets are not work: raising a wall or naming a shape must not invalidate a
-    # committed node (and apply_graph_defaults baking budgets into an old run's
-    # frozen graph at amend must not re-run everything it already finished).
+    # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
         raise ValueError(f"unknown fingerprint rule: {rule!r}")
     if rule == FP_RULE_VERSION:
@@ -181,21 +179,12 @@ def source_digest(graph):
         return None
     return hashlib.sha256(raw.encode()).hexdigest()
 
-# ---------- runs root + launcher identity (1.1, RATIFY F1/F2) ----------
-# ONE resolver for "where do runs live": the runner, the door and the dashboard used to
-# compute `$HERMES_HOME/workflows` inline in four places. `WF_RUNS_ROOT` (absolute dir)
-# overrides so a team can share one root that survives any profile's deletion; unset or
-# empty = the 1.0.15 default, byte-identical.
-
 # ---------- est-2ek.1.699: the ONE route-identity contract ----------
 # The door proves a route at submit under the author's spelling; core bills under its
 # own normalized one. Every identity comparison between those worlds (the door's
 # same-route ping law, the runner's #25 commit hold, the #641 receipt hold) goes
 # through route_ids_equal, so a proven-and-run item cannot die route_unavailable over
-# punctuation. Provider-aware and a mirror of stock core's normalize_model_name
-# (agent/anthropic_message_convert.py): only claude prefixed Anthropic ids fold, each
-# '.' to '-'; '_' is kept, Bedrock ids keep their namespace dots; every other
-# provider compares as spelled, and an aggregator's vendor namespace is part of the id.
+# punctuation. Spelling rules live in canonical_model_id.
 _BEDROCK_PREFIXES = ("global.", "us.", "eu.", "apac.", "ap.", "au.", "jp.", "ca.",
                      "sa.", "me.", "af.", "anthropic.")
 
@@ -203,7 +192,9 @@ def canonical_model_id(model, provider=None):
     """Identity form of `model` on `provider`'s route; '' for absent input (absence
     proves nothing). Lowercase, strip, peel a leading '<provider>/' only when it
     names the route's OWN provider; Anthropic only, claude prefixed, non-Bedrock: each
-    '.' becomes '-' (as stock core bills it). A literal '(suffix)' is part of the id:
+    '.' becomes '-' (as in core's normalize_model_name); underscores and Bedrock
+    namespace dots stay. Elsewhere preserve punctuation and vendor namespaces.
+    A literal '(suffix)' is part of the id:
     stock core preserves it and records the concrete model verbatim, so this contract
     never peels it for any provider. Never rewrites what gets billed or
     relaxes a gate."""
@@ -302,15 +293,9 @@ def hermes_home():
 
 
 # ---------- owner settings (#41/#42: tool-bridge first-class) ----------
-# `plugins.entries.hermes-workflows.settings.{runs_root,profile}` are OWNER vocabulary,
-# read at CALL time (no restart) through the same plugin-scoped helper `_hermes_bin`
-# uses (PluginContext.get_config). The door installs that helper via
-# `set_owner_setting_reader`; a process without a plugin ctx (runner, dashboard API,
-# standalone tests) falls back to a side-effect-free raw read of the resolved
-# `<hermes_home>/config.yaml` — the SAME file core's loader resolves for the
-# profile, never core's load_config (which materialises a home skeleton on read).
-# Unset keys = byte-identical to the resolver before owner settings shipped. The model is never told to
-# set these; a graph/run argument can never substitute for them.
+# Settings are operator-owned; never ask the model to set them, and never accept
+# graph/run arguments in their place. The door binds PluginContext.get_config
+# through set_owner_setting_reader.
 PLUGIN_ID = "hermes-workflows"
 NO_READER = object()   # a reader answers this when it has no plugin ctx to ask
 _OWNER_SETTING_READER = None
@@ -442,10 +427,10 @@ def _nested(mapping, key):
     return cur
 
 def owner_setting(key):
-    """One owner-settings read: the door's plugin ctx when it has one (its answer is
-    final, unset included), else `settings.<key>` from the resolved home's raw
-    config file. The pre-rename `config` subtree fallback was cut at SLIM-30
-    WP-30: zero population — every estate config carries `settings:` only.
+    """Resolve owner settings at call time, no restart: the door's plugin ctx
+    when present (its answer is final, unset included), else _raw_owner_settings.
+    The pre-rename `config` subtree fallback was cut at SLIM-30 WP-30: zero
+    population — every estate config carries `settings:` only.
     Core's ctx reader still knows the subtree; a re-populated deployment re-adds
     the mirror from git."""
     if _OWNER_SETTING_READER is not None:
@@ -458,17 +443,7 @@ def owner_setting(key):
     v = _nested(_raw_owner_settings(), key)
     return None if v is _UNSET else v
 
-# w2N-15: the ONE child-launcher law. The door (__init__._hermes_bin) and the
-# runner's boot re-resolve (wf.py) resolve through hermes_bin() below — the
-# runner used to re-resolve a missing pin under a second, WEAKER law (PATH
-# which + bare fallback only), so a launch whose launcher moved since dispatch
-# died identically to the door's own miss instead of recovering under the
-# operator's knobs. The candidate set is a module constant so a test can pin
-# candidate discovery without depending on the host's /usr/local or /opt, and
-# it now carries /opt/homebrew/bin — the stock Apple-Silicon install location:
-# a launchd/Finder-launched macOS backend never inherits the terminal's PATH,
-# and the default /etc/paths does not carry the brew bin dir, so the former
-# candidate set missed the CLI of the default fresh macOS install.
+# Testable install locations for hermes_bin; macOS app launches may miss Homebrew on PATH.
 HERMES_BIN_CANDIDATES = (Path("/usr/local/bin/hermes"),
                          Path("/opt/homebrew/bin/hermes"),
                          Path("/opt/hermes/bin/hermes"))
@@ -759,9 +734,10 @@ def quota_cache_path(cache_path=None):
 
 
 def runs_root():
-    """ONE resolver. Precedence (#42): `settings.runs_root` (owner, validated,
-    fail-closed) > `WF_RUNS_ROOT` env (non-empty) > `<hermes_home>/workflows`
-    (core-resolved home when importable, else `$HERMES_HOME`, else `$HOME/.hermes`)."""
+    """ONE resolver (runner, door, dashboard). Precedence (#42): owner
+    `settings.runs_root` (validated, fail-closed) > non-empty `WF_RUNS_ROOT`
+    > `<hermes_home>/workflows` (legacy default; see hermes_home for fallbacks).
+    An absolute override keeps a shared root independent of profile deletion."""
     configured = settings_runs_root()
     if configured is not None:
         return configured

@@ -1,13 +1,12 @@
-"""Self-terminating watchdog tick: a NAME-KEYED SINGLETON cron job (dormant until PR-3).
+"""Lifecycle of the self-terminating watchdog tick.
 
 Dead runners — a spawner killed before it wrote ``runner_exit.json`` — sit
 ``interrupted`` until some later mutation or resume path notices them. The tick
 closes that gap on the scheduler's own cadence: one core cron job,
 ``no_agent=True`` (its stdout IS the job; zero agent wakes), armed idempotently
 by launch and torn down BY THE TICK ITSELF once no active run remains. This
-module is the lifecycle half only: arm, find, teardown, and the shim the job
-runs. The tick body (revive + drain-self-delete) and the boot-time arm land
-in the follow-on PRs; nothing here calls this module yet.
+module owns arm, find, teardown, and the shim; runner_watchdog owns the tick body.
+The door arms at launch and the runner arms on boot.
 
 Singleton law (why no tick table, no per-run jobs, no counters): the job is
 keyed BY NAME (``TICK_NAME``), so arming is find-then-create — a re-arm on
@@ -146,12 +145,8 @@ def _launcher_line(*args):
 
 
 def write_shim(name, *args):
-    """Write ``<HERMES_HOME>/scripts/<name>.sh``: an executable bash shim whose
-    body is the P41 interpreter-pinned launcher line (the core scheduler runs
-    job scripts argument-free, and only inside that dir). Rewrites only on
-    drift (content or exec mode) — a re-bake converges and leaves a settled
-    launcher byte- and mtime-stable, so re-runs never clobber it.
-    Refuse a nonresident entrypoint before creating or changing any file."""
+    """Write the P41 shim per the module's launcher law. Refuse a nonresident
+    entrypoint before creating or changing any file."""
     from wfcommon import entrypoint_residency
     status, detail = entrypoint_residency(str(WF_PY))
     if status != "resident":
@@ -184,14 +179,8 @@ def find_tick():
 
 
 def ensure_tick(core_config=None):
-    """Arm the singleton: return the existing job id, else create exactly one
-    no_agent job and return its id. Double-arm is idempotent BY NAME. On a
-    host without core cron this is a silent no-op returning None — a launch
-    must never fail because of the tick. When the job already exists the
-    launcher is re-baked before returning the id (P41: a plugin update that
-    cleared the exec bit or baked a stale interpreter is repaired by the
-    next arm; a nonresident entrypoint leaves the settled launcher honestly
-    untouched)."""
+    """Return the singleton job id, or None without core cron. On re-arm a
+    nonresident entrypoint leaves the existing job and launcher untouched."""
     cj = _jobs()
     if cj is None:
         return None
@@ -209,9 +198,7 @@ def ensure_tick(core_config=None):
 
 
 def teardown_tick():
-    """Delete the tick job; True when a job was removed, False when absent.
-    Deletion, never disable — while the active-run set is empty no row is
-    left behind to wake anything."""
+    """Apply the singleton teardown law: True if removed, False if absent."""
     cj = _jobs()
     if cj is None:
         return False

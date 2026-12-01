@@ -685,8 +685,8 @@ def _resume_after_action(r, grace_s=0.75, consumed=None):
 # #8 (P0): the transient daemonize hop. The door Popen's THIS, it forks the real
 # runner (own session, ready-pipe write end inherited non-cloexec) and exits at
 # once so the runner leaves the caller's process tree BEFORE handle() returns —
-# adopted by the nearest enclosing subreaper, else init (cgroup membership is
-# unchanged; see _spawn_runner's claim boundary).
+# adopted by the nearest enclosing subreaper, else init (claim boundary:
+# _spawn_runner's docstring).
 _DAEMON_INTERMEDIATE = (
     "import os, sys\n"
     "target, run_id, wd = sys.argv[1], sys.argv[2], int(sys.argv[3])\n"
@@ -702,9 +702,11 @@ _DAEMON_INTERMEDIATE = (
 
 _READY_WAIT_S = 5.0
 
-# #152 T3 spawn-provenance key: door-spawned runners get this env stamp (value =
-# run id) at _spawn_runner; the runner pops it at main() entry — same inherit-
-# then-pop pattern as wf.READY_FD_ENV. Direct CLI boots never carry it.
+# #152 T3: every _spawn_runner boot (launch, reaper, wait, release/amend)
+# carries the run id as provenance, so a leaked stamp cannot affect other runs.
+# The runner pops it at main() entry (like wf.READY_FD_ENV), never passing it
+# to children. Only proven door boots hit the duplicate-consumer gate; direct
+# CLI boots carry no stamp, including the tested stopped-run resume.
 _SPAWNED_BY_ENV = "HERMES_WF_SPAWNED_BY"
 
 def _ready_pid(rd):
@@ -755,11 +757,13 @@ def _spawn_runner(r):
     the ADMITTED runner is the ONLY writer of wf.pid — it self-stamps right
     after it wins the flock (wf.py acquire_lock -> ready_stamp) and announces
     the same pid on the door's ready pipe. The door NEVER writes wf.pid: an
-    observed pid may be returned to the caller, but a post-admission door write
-    is a second owner racing the runner — the deep review reproduced both
+    observed pid may be returned, but is not ownership proof. A post-admission
+    door write is a second owner racing the runner — the review reproduced both
     failures deterministically (a door parked after observing A let B be
     admitted, then its late write resurrected dead A; a forced refused-fork
-    fallback stamped the flock-refused dead loser over the live winner). A
+    fallback stamped the flock-refused dead loser over the live winner). On the
+    legacy path the Popen'd child IS the runner and stamps ITSELF once it wins
+    the flock, so a flock-refused loser never names itself in wf.pid either. A
     spawn that never readied is left stamped only by whoever WON the flock; the
     explicit wait-resume law covers a dead spawn and the flock makes any retry
     a harmless loser.
@@ -775,19 +779,8 @@ def _spawn_runner(r):
     log = open(r / "runner.log", "a")
     env = ({**os.environ, "HERMES_HOME": str(_common.hermes_home())}
            if r.parent == _common.runs_root() else None)
-    # #152 T3 spawn-provenance stamp: every process that leaves _spawn_runner is
-    # DOOR-spawned (fresh launch, crash-reaper revival, explicit wait-resume,
-    # release/amend respawn). The runner pops this at main() entry (never into a
-    # child env) and the admission duplicate-consumer gate ONLY retires a boot
-    # that proves door provenance — a direct CLI resume (`wf.py run <id>`, the
-    # test-locked stopped-run resume shape) carries no stamp and always runs.
-    # Bound to the run id so a stray leak into an unrelated shell can only ever
-    # affect that one run.
-    # The stamp rides BOTH channels: an explicit env dict when the door builds
-    # one, and the live os.environ (inherited) for legacy-location spawns. The
-    # finally-pop guarantees the door's own process never keeps provenance
-    # beyond this spawn — an in-process test door that later Popen's wf.py
-    # directly (the B1 direct-resume shape) must NOT hand it the stamp.
+    # Stamp os.environ for inheritance, and the explicit env when present.
+    # Finally-pop prevents the door from stamping a later direct CLI boot.
     if env is not None:
         env[_SPAWNED_BY_ENV] = r.name
     os.environ[_SPAWNED_BY_ENV] = r.name
@@ -826,11 +819,6 @@ def _spawn_runner(r):
             pid = _spawn_runner_legacy(argv, env, log)
     finally:
         os.environ.pop(_SPAWNED_BY_ENV, None)
-    # #8 review (findings 3+4): NO door write of wf.pid — the admitted runner is
-    # its sole owner (self-stamp at admission, wf.py ready_stamp). `pid` here is
-    # only returned to the caller as the observed pid; on the legacy path the
-    # Popen'd child IS the runner and stamps ITSELF once it wins the flock, so
-    # a flock-refused loser never names itself in wf.pid either.
     try:
         log.close()
     except OSError:
@@ -838,11 +826,7 @@ def _spawn_runner(r):
     return pid
 
 def _spawn_runner_legacy(argv, env, log):
-    """Direct spawn for no-fork platforms / refused fork: here the Popen'd child
-    IS the runner, and like the daemonized path it STAMPS ITSELF (wf.py
-    ready_stamp) only after winning the flock — the door never stamps, so a
-    flock-refused loser never names itself in wf.pid. Returns the observed
-    Popen pid for the caller's information, not as an ownership proof."""
+    """Direct spawn for no-fork platforms / refused fork; see _spawn_runner's stamp law."""
     proc = subprocess.Popen(argv, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                             env=env, start_new_session=True, cwd=str(HERE))
     return proc.pid
@@ -4544,11 +4528,8 @@ def act_steer(args):
     live_failure = (run_status == "failed" and st.get("runner_live")
                     and not (r / "stop.request").exists() and not _common.run_abort_flag(r))
     if _common.run_is_terminal(run_status) and not live_failure:
-        # est-3acn: `partial` joins the terminal refusals — a capped run has no
-        # runner that will ever spawn that node either; the ledger + harvest are
-        # the report, and amend/re-run is the correct verb.
-
-        # Feedback #68: a terminal run has NO runner that will ever spawn that node —
+        # Feedback #68: a terminal run (including a RunBudget partial; the ledger
+        # and harvest are its report) has NO runner that will spawn that node —
         # reporting ok here made steering text vanish silently. An interrupted run
         # is NOT refused: wait/release/amend resume its runner, which then consumes
         # the inbox (the delivery line below says so). Refuse honestly and name the
