@@ -30,7 +30,8 @@ degraded writer, or WORKFLOW_DOOR=off all spawn blind like today, verbatim.
 Sections: A estimator (pure, fake clock) | B ledger/trim (real fs, real errno)
 | C gate (in-process, real clock, sub-second walls) | D contract launches
 through the real runner against tests/fake (red parks a spawn, off passes,
-accepted stamps, status seats:true payload).
+accepted stamps, status seats:true payload) | E the watchdog consumes the
+same signal (red tick defers every revival).
 
 Run: python3 tests/test_admission_door_ilnvx.py
 """
@@ -339,12 +340,17 @@ check("D5 door_wait is a closed-set member (seat_wait twin)",
 # tick() must DEFER every respawn on red (the synchronized-respawn fix):
 # the run stays honest pending work, nothing respawns, one
 # watchdog.respawn_deferred event per deferred revival; green/off pass.
-# (No core on this host: cron_bridge degrades the arm to armed:false —
-# the tick's documented fail-open, asserted below as "no raise".)
+# (The arm/teardown seam is stubbed HERE — it is pinned by test_tick_bridge
+# and test_runner_watchdog_ip975; this section covers the door consumption,
+# and the residency law by design refuses to bake a linked-worktree
+# entrypoint into a persisted shim, which would raise before the verdict.)
 _rwd = importlib.util.spec_from_file_location("hw_rwd_ilnvx", BUILD / "runner_watchdog.py")
+assert _rwd is not None and _rwd.loader is not None
 rwd = importlib.util.module_from_spec(_rwd)
 _rwd.loader.exec_module(rwd)
 rwd.bind(wfc)
+rwd.ensure_tick = lambda core_config=None: {"armed": "stubbed-here"}  # type: ignore[attr-defined]
+rwd.teardown_tick = lambda: {"removed": "stubbed-here"}  # type: ignore[attr-defined]
 WD = RUNS / "wd-pending"
 (WD / "nodes").mkdir(parents=True)
 (WD / "graph.json").write_text(json.dumps({"name": "wd-pending", "nodes": [
