@@ -1,0 +1,43 @@
+{
+  "schema": "ship-2.0/publish-tag.json",
+  "bead": "bd_2026-11-13-s20-publish-tag",
+  "lap": "closecrew5-skinny-harvest crew.4, 2026-12-01",
+  "based_on": "93701e631ca00b84c73d89bec4f900504c2d320b (candidate; this receipt commit is the only delta on this branch — JSON under ship-2.0/, no code surface)",
+  "source_repo": "jacobhausler/hermes-workflows",
+  "tag_state_on_origin": {
+    "verified_at": "2026-12-01T06:10Z (before and after asset swap, identical — no force, no move)",
+    "ref": "refs/tags/v2.0.0",
+    "tag_object": "338868c242f448fb225a12565c5ffb825b7bcd45",
+    "peeled_commit": "5bc96d8dbae391e7be69dd5337253c4b0ff74092",
+    "peeled_parent": "93701e631ca00b84c73d89bec4f900504c2d320b",
+    "command": "git ls-remote origin 'refs/tags/v2*'",
+    "note": "tag + GitHub release 463678412 were published 2026-11-30T17:02Z by the closecrew6 tag lane; this lap verified and repaired the asset-provenance defect."
+  },
+  "defect_found_by": "closecrew5-skinny crew.16 (bd_2026-11-13-35f lap) — published install.json mis-pinned source_commit to candidate 93701e6 / packaged_at 2026-11-28T08:14:47 (stale dirty-tree pin); disposition assigned to this row",
+  "rebuild_this_lap": {
+    "command": "git worktree add --detach <wt> 5bc96d8 && python3 scripts/pack.py --output <dir>/hermes-workflows-2.0.0.zip (x2 separate dirs)",
+    "zip_sha256_both": "81c920006da140c7f030b47aee95d22e43239985763460d7c3f588bee243df08",
+    "byte_identical": true,
+    "zip_size_bytes": 2896532,
+    "members": 577,
+    "source_files": 575,
+    "install_json": {"version": "2.0.0", "source_commit": "5bc96d8dbae391e7be69dd5337253c4b0ff74092", "packaged_at": "2026-11-30T17:02:02+00:00", "source_repo": "jacobhausler/hermes-workflows"},
+    "cross_check": "independently reproduces crew.16 pack-a/pack-b numbers (their receipt: branch ship20/closecrew5/35f, ship-2.0/package.json)"
+  },
+  "asset_swap": {
+    "release_id": 463678412,
+    "removed": [
+      {"asset_id": 813610828, "name": "hermes-workflows-2.0.0.zip", "sha256": "f94b9214913665afc22a7c2fb5db30f61955ca964a9a21d4e2d6bc8078c3b562", "size": 2896530},
+      {"asset_id": 813610829, "name": "hermes-workflows-2.0.0.zip.sha256", "sha256": "ad5946c359e87a6e2e27416bcc963dcb63475f5df1287a586cf4a8eb44ff2b69", "size": 93}
+    ],
+    "uploaded": [
+      {"asset_id": 816044159, "name": "hermes-workflows-2.0.0.zip", "server_digest": "sha256:81c920006da140c7f030b47aee95d22e43239985763460d7c3f588bee243df08", "size": 2896532},
+      {"asset_id": 816044235, "name": "hermes-workflows-2.0.0.zip.sha256", "server_digest": "sha256:d895ec9ae9756762376e134ac0603650182bdf1797f598ec710d2c7f71286e96", "size": 93}
+    ],
+    "readback": "canonical download URLs: sha256sum -c hermes-workflows-2.0.0.zip.sha256 -> OK; downloaded zip cmp-identical to this lap's local build; release body annotated (Asset re-upload 2026-12-01, grep count 1)",
+    "api_notes": "single-asset ops route is /repos/{o}/{r}/releases/assets/{asset_id}; uploads POST to uploads.github.com"
+  },
+  "acceptance_mapping": "tag exact on allowlisted repo/refs (jacobhausler/hermes-workflows refs/tags/v2.0.0), no force or move, peel read back 5bc96d8 (parent = candidate 93701e6), every package asset digest read back server-side: zip 81c92000 (2896532 B), sidecar d895ec9a (93 B); no catalog merge or host deploy in this row",
+  "suite": "python3 scripts/suite.py . ci-out in this branch worktree; ledger ci-out/exits.json; headline numbers reported in the bd row note",
+  "artifacts": "/home/hermes/.hermes/workflows/20261201-034411-c5-skinny-harvest/work/crew.4/"
+}
