@@ -7,7 +7,7 @@ only through this file.
 
 [`graphify`](https://github.com/Graphify-Labs/graphify) builds a code-navigation
 graph locally (`uv tool install graphifyy` → `graphify update .`; query/path/
-affected/god-nodes; `.graphifyignore` ships). Exploration aid, not a gate: never
+affected/god-nodes). Exploration aid, not a gate: never
 committed, CI never builds it, a `graphify-out/` in your PR diff is deleted by
 review. Source and tests are the spec. (`scripts/graph_diagram.py` +
 `diagram_readme.py` are unrelated — they draw the `examples/README.md` diagrams.)
