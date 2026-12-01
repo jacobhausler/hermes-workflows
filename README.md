@@ -28,7 +28,7 @@ not re-paid.
 |---|---|
 | **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout`/`run_budget` caps; optional `concurrency`/`item_concurrency` — per graph or as launch-time run args, clamped to owner caps |
 | **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`; per-item liveness; `quorum` cancels stragglers once N commit (they are `cancelled`, never a failure) |
-| **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm; an optional default-off admission gate answers human releases at zero turns (`docs/admission-gates.md`) |
+| **Human + machine gates** | A `gate` holds on a question until `release`; `gate.wait` holds on a timer or an argv probe at zero token cost; `when` predicates branch on upstream output; `on_skip:"prune"` retires the losing arm |
 | **Fingerprint resume** | Crash, restart, or `amend` the graph mid-flight — nodes whose effective fingerprint still matches replay-skip; only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a no-write preview |
 | **Cooperative steer** | `steer` queues text for a running node; the child pulls it at its next natural seam via the tool's `inbox` action — prompts are never rewritten mid-flight |
 | **Profile delegation** | A node can run *as* another local Hermes profile (its instructions, memory, tools) behind a per-profile consent file — multi-personality graphs on one machine, no isolation claimed |
@@ -44,7 +44,7 @@ not re-paid.
 
 <table><tr>
 <td width="50%"><img src="assets/fanout.png" alt="A fan-out node at 3/3 terminal with its three item rows (host-a, host-b, host-c) expanded, feeding a join node"><br><sub><b>Fan-out.</b> One node, N live children; expanded items each carry their own status and duration, and the join only releases when the quorum is terminal.</sub></td>
-<td width="50%"><img src="assets/branch-gate.png" alt="A held human gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Human gates.</b> A held gate parks the run at zero token cost; the answer (tool, desktop card, or <code>/wf gates</code>) releases the waiting arm.</sub></td>
+<td width="50%"><img src="assets/branch-gate.png" alt="A held human gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Human gates.</b> A held gate parks the run at zero token cost; the answer (tool or desktop card) releases the waiting arm.</sub></td>
 </tr></table>
 
 ## Offline checkout drift probe
@@ -92,9 +92,7 @@ returns the atomic run instruction for that graph, carrying the note as its
 `run_context` seed (the launch itself is the agent's `run` call — the command
 never spawns). `/wf show <name>` (or
 `workflow {"action":"library","name":"<name>"}`) returns required inputs and
-an instantiate command; `/wf gates` boards held gates (needs the
-`admission_gates` setting; see [docs/admission-gates.md](docs/admission-gates.md));
-`/wf orphans` lists
+an instantiate command; `/wf orphans` lists
 orphan-held runs across the fleet. Library-sourced launches require nonempty string bindings
 for every `{run.KEY}` on the shared text surface, including echo output, gate
 options and machine argv; surviving refs refuse before any write. Inline graphs
