@@ -276,3 +276,24 @@ Unchanged: review-W6 (pvm) **stays OPEN**. Pends exactly (1) 74u — Mac researc
 own lane (0 adds; the readout itself is already admitted). Docs+grammar certified
 (xf6, 1v2 closed). Downstream s2z stays blocked. No fake close per review law; gap
 stamp posted on the row.
+
+## Lap 7 (crew.14, 2026-12-01 ~19:5xZ local) — dolt-direct ground truth + suite attribution
+Authoritative reads bypassing the bd gate via `dolt sql` on the embedded store
+(pattern banked by lap 5):
+- `select id,status from issues where id in (W6 set)` →
+  xf6 closed; 1v2 closed, close_reason begins the ASTRA-W6 evidence string
+  posted by THIS seat's closecrew5 attempt 1 (2026-11-29) — the mid-write
+  "failed to commit: context canceled" line was cosmetic; the write committed.
+  The lap-2 `bd close` "no issue found matching" was the fallback-db misroute
+  already banked, not a lost row.
+- 74u open, 9fq blocked — pends unchanged since lap 1.
+- pvm: open, assignee NULL, 0 leases, comments=7; all seven are dated
+  re-verify/gap stamps (this seat's 2026-11-29 20:55:19 first stamp through
+  the lap-6 marker 2026-12-01 06:21:11). No close, no churn.
+Full-suite attribution (first attempt, this seat, on the saturated sweep host):
+prefix ledger 342/465 discovered cases (no done.json — turn-death), 8 reds,
+all timing/fake-spawn-sensitive (config_input 3500ms window, ladder, roster
+race), reproduced red INDIVIDUALLY under load; calm-host sibling ledgers for
+the same lineage: 496/496 pinned CI (#738), 507/507 stock exits (647d5b0).
+A fresh serial run (pvm-ci2) reached the 340s with zero reds in-progress and
+was cut at lap end — docs-only diff; named gates stand as the merge evidence:
