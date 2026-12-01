@@ -67,7 +67,7 @@ kill (`error_class: killed`, siblings keep going).
   ("budget-cue lines are consumed WITHOUT re-feeding…",
   `budget_cue.drained`), the spawn env pins (`HERMES_WF_STEER_*`).
 - `__init__.py` — `act_steer` (admission refusals, the `delivery` strings),
-  `_steer_lines`/`_steer_event` and the `inbox` action's two halves
+  `_steer_lines` (its events ride the shared wfcommon writer since W4) and the `inbox` action's two halves
   ("Two inbox halves, one action name, never in conflict"),
   `_graph_lock`/`_revision_cas` for the CAS law.
 - `tests/test_steer_delivery_truth_42t.py` — receipts, cursor law, cue drain.
