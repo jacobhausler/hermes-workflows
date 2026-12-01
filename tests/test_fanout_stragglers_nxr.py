@@ -7,7 +7,8 @@ Design both offices ratified (threads 1558442494/1558443003, owner directive
 >=2 items must still be open (a majority already committed needs no smoke — the
 quorum law); one wake per driven wave, RE-ARMED by a launch-stamp change (retry
 is the straggler's second home). The grace constant is an ENGINE value
-(wf.STRAGGLER_GRACE_S=180, census-earned by two independent offices:
+(wfcommon.STRAGGLER_GRACE_S=180 — relocated from wf.py by the post-#738 fold,
+census-earned by two independent offices:
 36-cohort tail median 153s / p90 5,693s; 34-cohort p90 max/median 4.0).
 `run.json straggler_grace_s`/`straggler_poll_s` are LAUNCHER seams for this
 test only — FANOUT_KEYS deliberately omits them, so a graph that tries to tune
@@ -76,7 +77,11 @@ SCHEMA = {"type": "object", "required": ["result"], "properties": {"result": {"t
 # getattr-gated so a pre-fix base prints legible FAIL lines instead of an
 # AttributeError crash (the RED pair must show WHICH law is missing).
 import wf, wfcommon
-_sv = getattr(wf, "straggler_verdict", None)
+# The post-#738 fold (0fb938a0) reverted the ship20 A6 move: straggler_verdict's
+# trunk home is wfcommon (STRAGGLER_GRACE_S with it), and wf.py callers reach it
+# as wfcommon.straggler_verdict. The getattr gate stays: a base lacking the
+# helper must print legible FAILs, not an AttributeError crash.
+_sv = getattr(wfcommon, "straggler_verdict", None)
 def _v(fires, *a, **k):
     # fires=True  -> expect a verdict; False -> expect silence AND the function
     #                to exist at all (silence from a missing module is not a law).

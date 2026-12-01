@@ -82,7 +82,7 @@ fan_items = [{"label": "alpha-item", "id": "a"}, {"label": "beta-item", "id": "b
 fan_graph = [
     {"id": "prep", "type": "echo", "output": {"msg": "inspect fixture"}},
     {"id": "workers", "type": "agent", "after": ["prep"],
-     "profile": "crew", "provider": "fake", "model": "fake/opus-test", "reasoning": "medium",
+     "profile": "crew", "provider": "fake", "model": "fake/luna-test", "reasoning": "medium",
      "fanout": {"goal": "inspect {item}", "items": fan_items}},
     {"id": "watchdog", "type": "agent", "after": ["prep"], "goal": "straggler that was cancelled"},
     {"id": "sole", "type": "agent", "after": ["prep"], "optional": True,

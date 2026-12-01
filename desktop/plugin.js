@@ -3032,7 +3032,14 @@ function NodePanel({ detail }) {
         : k === 'final' ? [k, picked.final ?? null]
         : k === 'ms' ? [k, picked.ms ?? null] : [k, null]))
     : shown
-  const effStatus = (facts && facts.status != null && facts.status !== UNKNOWN ? facts.status : status) || 'pending'
+  // effStatus is the EFFECTIVE status of what the panel shows. An item record
+  // retired to 'adopted' (its output harvested into the settled aggregate,
+  // never re-adoptable) is display-EFFECTIVELY done: the word 'adopted' is a
+  // retirement marker, not a state in the ONE tone table — mainline's sourced
+  // fan row already reads the aggregate's 'done', and the record-first pick
+  // must not repaint a finished item as an unknown breathing status.
+  const effStatus0 = (facts && facts.status != null && facts.status !== UNKNOWN ? facts.status : status) || 'pending'
+  const effStatus = effStatus0 === 'adopted' ? 'done' : effStatus0
   // 2.0 (bd_2026-11-13-jtf, coverage row 126): the header vitals follow the
   // FACTS owner — a picked fan-out item shows ONLY its own folded metric row
   // (item_metrics[i], the read model's per-child join); the parent's fan
@@ -3080,9 +3087,12 @@ function NodePanel({ detail }) {
   // poses as the child's (absence reads honest, never borrowed).
   const pickedOwner = picked != null
   const ownError = pickedOwner ? (facts && facts.error) : (facts && facts.error) ?? shown.error
+  // bd_2026-11-25-cj2 (item source, mainline ec792be6 law restored): when an
+  // item is picked NO 'shown' term is consulted — the parent's aggregate class
+  // is a sibling's death, never this item's tone; unpicked, facts IS shown, so
+  // the first clause already covers the node's own cancelled class.
   const cancelledClass = (facts && facts.error_class) === 'cancelled'
     || (picked && picked.errorClass) === 'cancelled'
-    || shown.error_class === 'cancelled'
   // 2.0 (bd_2026-11-13-jtf, row fanitem.cancelled_vs_failed): the header identity
   // follows the FACTS owner too — a picked record that reads failed+cancelled
   // renders as its OWN neutral 'cancelled' word/tone (the ONE tone table's
@@ -3125,7 +3135,11 @@ function NodePanel({ detail }) {
     // renders verbatim beside the death facts. Same WF-03 discipline as error_class
     // above: a sentinel/absent stamp hides its section, so rule 8 holds both ways —
     // honest absence on screen, never a fabricated value.
-    factKnown(facts?.refusal ?? shown.refusal)
+    // bd_2026-11-25-cj2 (P5, mainline ec792be6 restored): the guard reads the
+    // SELECTED record alone — a picked item that refused nothing hides the
+    // section under a stamped parent (explicit absence is never borrowed);
+    // unpicked, facts IS shown, so the aggregate stamp still renders.
+    factKnown(facts?.refusal)
       ? sect('refusal', box('text-xs whitespace-pre-wrap text-(--ui-text-secondary)',
           unk(facts.refusal)))
       : null,
