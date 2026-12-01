@@ -247,8 +247,19 @@ if CUR == "1.4.13":   # pre-fold era: the pending set itself declares the classe
           b.get("s20-label-child") == "minor" and b.get("bd-2026-11-13-cj2") == "minor", b)
     text = "\n".join(t for _k, t in clga.load(real))
 else:                 # at/after the cut: the same law, narrated in the shipped CHANGELOG
-    check("post-fold: no un-declared major/minor remains pending",
-          all(v == "patch" for v in b.values()), b)
+    # Era pin (v2.0 campaign): post-fold, a pending non-patch fragment is legal
+    # ONLY as a declared floor for the next cut — the decider bumps to its class
+    # at fold time. The 1.4.13-era block above is exactly this law one era back.
+    # The v2.0.2 cut consumed that set; the campaign lanes re-arm it: est-2fdpl's
+    # published-contract removal declares MAJOR (the 2.1.0 release-line ruling —
+    # "frozen-route-strip-removed major bucket"), the admission-door feature
+    # declares minor (new keys => feature floor). Any OTHER non-patch class
+    # pending here is undeclared and fails. The entries retire themselves: once
+    # the next cut folds the fragments, the pending set reads patch-only again
+    # and the check holds trivially.
+    CAMPAIGN_FLOORS = {"frozen-route-strip-removed": "major", "wp-broker": "minor"}
+    check("post-fold: pending non-patch classes are exactly the declared floors",
+          all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
     check("the major/minor surface is declared published under v2.0.0 (fork note)",
           "## 2.0.1" in text and "omit-policy-flags-removed" in text
