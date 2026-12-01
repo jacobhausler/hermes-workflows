@@ -9,10 +9,7 @@
 // never renders it). Same idiom as test_run_tray.mjs: fake run ledgers +
 // stub SDK/react/jsx, R6 (no test reads plugin source text for behaviour —
 // only the established atom/no-localStorage/collapse LAWS are asserted at
-// source). The desktop/src/components/runtray.mjs mirror must render the
-// SAME trees as plugin.js (design-doc contract truthfulness; plugin.js may
-// never import it — test_11_ui_imports freezes its imports at the three SDK
-// sources).
+// source). The behavior pins exercise the sole desktop implementation.
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -284,7 +281,7 @@ assert.match(src, /register\(\{[^}]*id: 'session-strip'[^}]*area: (sessionStripA
 assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? composerAreas\?\.top/,
   'the feature-detect chain carries the tray head — rides the real tray area when core exposes it (#230 item 6)')
 
-// -- 8. the runtray.mjs mirror grows REAL bodies (item 6) ---------------------------
+// -- 8. the sole desktop implementation renders the real bodies ---------------------------
 {
   // plugin.js may NEVER import the mirror (test_11_ui_imports freezes its
   // imports at the three SDK sources): assert the freeze from here too.
@@ -381,4 +378,4 @@ assert.match(src, /composerAreas\?\.tray \?\? composerAreas\?\.underside \?\? co
 }
 
 rmSync(tmp, { recursive: true, force: true })
-console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, pictured `N running workflows` density, slim collapsed row + flipChevron, thick rows w/ bar+node id+snippet+elapsed, MiniGraph for the clicked run, dedupe GateActions, collapse laws, runtray.mjs mirror)')
+console.log('ALL PASS test_session_tray (live-set model + splitRuns parity, cron/owner law, pictured `N running workflows` density, slim collapsed row + flipChevron, thick rows w/ bar+node id+snippet+elapsed, MiniGraph for the clicked run, dedupe GateActions, collapse laws, single implementation)')

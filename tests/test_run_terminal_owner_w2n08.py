@@ -48,10 +48,9 @@ def main(root):
     assert door.act_wait({'run_id': views['partial'][0].name, 'timeout': 0.1})['terminal'] is True
     owner = door._common.RUN_TERMINAL
     assert owner == {'done', 'failed', 'stopped', 'partial'}
-    for path in ('desktop/plugin.js', 'desktop/src/components/runtray.mjs'):
-        m = re.search(r'^const TERMINAL = new Set\(\[([^\]]+)\]\)',
-                      (ROOT / path).read_text(), re.M)
-        assert m and set(re.findall(r"'([^']+)'", m[1])) == owner, path
+    path = ROOT / 'desktop/plugin.js'
+    m = re.search(r'^const TERMINAL = new Set\(\[([^\]]+)\]\)', path.read_text(), re.M)
+    assert m and set(re.findall(r"'([^']+)'", m[1])) == owner, path
     assert not hasattr(door._orphan_watch, '_TERMINAL_STATUS')
     print('PASS terminal stamps on detail/list/status/wait; pinned compatibility vocabulary')
 

@@ -3935,7 +3935,11 @@ export function WorkflowsPage() {
     box(
       'min-w-0 flex-1 overflow-y-auto',
       !active
-        ? jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
+        ? jsx(EmptyState, list.isPending ? { title: 'Runs pending…' }
+          : list.error ? { title: 'Workflows unavailable' }
+          : (list.data?.total ?? list.data?.counts?.total) > 0
+            ? { title: 'Runs pending…', description: 'Workflow runs were counted, but their rows have not come through.' }
+            : { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
         : d
           ? (function () {
               const hdr = runHeaderModel(d)
@@ -3981,8 +3985,10 @@ export function WorkflowsPage() {
                   // node clocks and the timeline's child spans.
                   hdr.elapsed ? jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: `run ${hdr.elapsedLabel}` }) : null,
                   d.metrics ? jsx(Vitals, { m: d.metrics, live: false, size: 'xs', cost: true }) : null,
-                  d.metrics?.live ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 10 }, children: `${d.metrics?.live} live` }) : null,
-                  d.held_gate ? jsx(Badge, { variant: 'outline', children: 'gate held' }) : null
+                  d.status === 'running' ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 10 },
+                    title: d.metrics?.last_desc || 'No local activity description recorded',
+                    children: `LIVE ${Number.isSafeInteger(d.metrics?.live) ? exactCount(d.metrics.live) : '—'} · ${idleCell(idleS(d.metrics))}` }) : null,
+                  d.held_gate ? jsx(Badge, { variant: 'outline', children: `${HELD_GLYPH} gate held` }) : null
                 ),
                 // N01: ancestor crumbs above the canvas — session › run ›
                 // node, Back, Trail, and the copyable handle. IDs only, no
