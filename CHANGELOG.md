@@ -6,7 +6,8 @@
 
 Release line note: v2.0.0 was issued 2026-11-30T17:02Z at interim candidate 93701e6
 (peeled 5bc96d8) on a changelog-fork of this line; its 12 folded fragments shipped the
-major surface (omit-policy-flags) and the cj2 display-authority series. This
+major surface (omit-policy-flags-removed), the label-child graph key
+(s20-label-child) and the cj2 display-authority series (bd-2026-11-13-cj2). This
 line supersedes that candidate with the QUALIFIED composition (suite 523/523 at
 5786948f, docs sweep merged at fd218c03) and re-adds nothing from that fold —
 the eleven entries below are the delta the interim tag never carried.

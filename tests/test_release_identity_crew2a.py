@@ -140,11 +140,13 @@ check("unparseable version -> unknown, never invented",
       clga.next_version("latest", "major") is None and clga.next_version("", "patch") is None)
 
 # --- 3. the tag lookup: refs, origin, peeled, free, unknown -------------------------
+CUR = clga.resolve_current(None)          # era pin: the repo's declared version
+NXTP = clga.next_version(CUR, "patch")
 rO = make_repo(with_origin=True)          # tags live on origin only
 c1 = commit(rO, "a.txt")
-tag(rO, "v2.0.0"); tag(rO, "v1.4.13")     # annotated, at c1
+tag(rO, "v2.0.0"); tag(rO, "v1.4.13"); tag(rO, "v" + CUR)     # annotated, at c1
 git(rO, "push", "-q", "origin", "main", "--tags")
-git(rO, "tag", "-d", "v2.0.0", "v1.4.13")   # the w2N-01 store shape: tags live on origin,
+git(rO, "tag", "-d", "v2.0.0", "v1.4.13", "v" + CUR)   # the w2N-01 store shape: tags live on origin,
                                             # the producer store holds none locally
 c2 = commit(rO, "b.txt")                  # HEAD moves past the tags
 st = clga.tag_state("v2.0.0", rO)
@@ -206,7 +208,7 @@ check("library fold with repo=None stays purely textual (scratch callers unchang
 
 # --- 5. plan: parity, uniqueness, re-issue on separate lines -------------------------
 empty = fdir({"README.md": "docs only\n"})
-r = cli("plan", "--dir", str(empty), "--repo", str(rO), "--current", "1.4.13", "--json")
+r = cli("plan", "--dir", str(empty), "--repo", str(rO), "--current", CUR, "--json")
 rep = json.loads(r.stdout)
 check("a same-version re-issue refuses (tag target != HEAD)",
       r.returncode != 0 and rep["reissue"] is True
@@ -221,15 +223,15 @@ check("parity drift is its own refusal", any("parity drift" in x for x in rep["r
 check("a declared version with no tag anywhere is not a re-issue",
       rep["reissue"] is False and rep["next"] == "1.10.0", rep)
 g = make_repo(with_origin=True)           # release state: HEAD IS the tagged commit
-cG = commit(g, "a.txt"); tag(g, "v1.4.13"); git(g, "push", "-q", "origin", "main", "--tags")
+cG = commit(g, "a.txt"); tag(g, "v" + CUR); git(g, "push", "-q", "origin", "main", "--tags")
 r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfeat: next\n"})),
-        "--repo", str(g), "--current", "1.4.13", "--json")
+        "--repo", str(g), "--current", CUR, "--json")
 rep = json.loads(r.stdout)
 check("at the tagged commit the cut is ok and names the floor",
-      r.returncode == 0 and rep["ok"] and rep["next"] == "1.4.14"
+      r.returncode == 0 and rep["ok"] and rep["next"] == NXTP
       and rep["declared_tag"]["peeled"] == cG, rep)
 r = cli("plan", "--dir", str(fdir({"pn.md": "bump: patch\nfeat: next\n"})),
-        "--repo", str(rU), "--current", "1.4.13", "--json")
+        "--repo", str(rU), "--current", CUR, "--json")
 rep = json.loads(r.stdout)
 check("fail-closed: an unverifiable uniqueness check refuses the plan",
       r.returncode != 0 and any("unverified" in x for x in rep["refusals"]), rep)
@@ -238,11 +240,19 @@ check("fail-closed: an unverifiable uniqueness check refuses the plan",
 real = ROOT / "changelog.d"
 check("check() ships clean", clga.violations(real) == [], clga.violations(real))
 b = clga.pending_bumps(real)
-check("the published-contract removal declares major",
-      b.get("omit-policy-flags-removed") == "major", b)
-check("both feature fragments declare minor (new key => feature floor)",
-      b.get("s20-label-child") == "minor" and b.get("bd-2026-11-13-cj2") == "minor", b)
-text = "\n".join(t for _k, t in clga.load(real))
+if CUR == "1.4.13":   # pre-fold era: the pending set itself declares the classes
+    check("the published-contract removal declares major",
+          b.get("omit-policy-flags-removed") == "major", b)
+    check("both feature fragments declare minor (new key => feature floor)",
+          b.get("s20-label-child") == "minor" and b.get("bd-2026-11-13-cj2") == "minor", b)
+    text = "\n".join(t for _k, t in clga.load(real))
+else:                 # at/after the cut: the same law, narrated in the shipped CHANGELOG
+    check("post-fold: no un-declared major/minor remains pending",
+          all(v == "patch" for v in b.values()), b)
+    text = (ROOT / "CHANGELOG.md").read_text()
+    check("the major/minor surface is declared published under v2.0.0 (fork note)",
+          "## 2.0.1" in text and "omit-policy-flags-removed" in text
+          and "s20-label-child" in text and "bd-2026-11-13-cj2" in text)
 check("the door-lint fix carries a fragment (w2N-02)", "w1-10" in text)
 check("the census-poll fix carries a fragment (w2N-02)", "w1-01" in text)
 check("no bump header leaked into any entry",
