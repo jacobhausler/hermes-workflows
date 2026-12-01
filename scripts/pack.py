@@ -585,10 +585,14 @@ def _zip_info(name: str, executable: bool = False) -> zipfile.ZipInfo:
 
 
 def build(output: Path) -> tuple[str, Path]:
-    guard = dirty_tree_report()
-    if guard:
-        raise RuntimeError("refusing to pack a dirty build tree:\n  " + "\n  ".join(guard))
+    # w2N-05: the gate is clean_gate_refusal over the declared pack surface —
+    # the refusal names every dirty path and the waiver law; the
+    # HERMES_WF_PACK_ALLOW_DIRTY waiver builds, but the stamp it writes is
+    # then ASSERTED, not derived, so the ZIP-vs-blob leg is skipped honestly.
     stamped = _source_commit()
+    refusal = clean_gate_refusal(stamped)
+    if refusal:
+        raise RuntimeError(refusal)
     sources = collect_sources()
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -626,8 +630,12 @@ def build(output: Path) -> tuple[str, Path]:
     # A stamped rev that does not exist HERE is the pin seam (or a non-git
     # dist tree): nothing to compare against at build time; `--verify` remains
     # strict, so the release leg can never silently skip the comparison.
-    if _COMMIT_PIN.fullmatch(stamped) and _rev_exists(stamped):
+    if _COMMIT_PIN.fullmatch(stamped) and _rev_exists(stamped) \
+            and not _dirty_pack_surface(ROOT):
         verify_archive(output)
+    elif _dirty_pack_surface(ROOT):
+        print("pack: ZIP-vs-blob leg skipped (dirty-tree waiver — "
+              "the stamp is asserted, not derived)")
     else:
         print("pack: ZIP-vs-blob leg skipped (stamped rev "
               f"{stamped[:8] if stamped != 'unknown' else stamped} not in this repo)")

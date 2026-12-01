@@ -182,7 +182,7 @@ PROBE = r"""
       }
       const tree = mat(mod.NodePanel({ detail: o.view }))
       for (const f of globalThis.__effects) f()
-      const button = buttons(tree).find(x => x.children === 'open recorded chat')
+      const button = buttons(tree).find(x => x.children === 'Open recorded conversation')
       if (button) await button.onClick({ preventDefault() {}, stopPropagation() {}, currentTarget: {} })
       const result = { unavailable: textOf(tree).includes('Session unavailable'), calls: [...globalThis.__calls] }
       const extras = result.calls.filter(c => ['submit', 'insert', 'notify', 'navigate'].includes(c[0]))

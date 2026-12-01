@@ -20,6 +20,14 @@ const constGrab = name => {
   for (; j < src.length; j++) if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break
   return src.slice(i, j + 1)
 }
+// 2.1 (ui2 motion law): admitEdgeFlow reads the dur vocabulary through tokenMs.
+// constGrab cannot slice `export const MOTION_TOKENS=Object...` (the freeze
+// wrapper leaves a dangling ')'), so derive the frozen table from the source
+// text and inject it literally — the harness keeps the ONE vocabulary, never a
+// second table.
+const mtHead = src.indexOf('MOTION_TOKENS=Object.freeze')
+const mtOpen = src.indexOf('{', mtHead)
+const MOTION_TOKENS_TBL = eval(`(${src.slice(mtOpen, src.indexOf('})', mtOpen) + 1)})`)
 
 const jsx = (type, props, key) => ({ type, props, key })
 const jsxs = jsx
@@ -58,7 +66,7 @@ const { GraphView } = new Function(
     const useEffect = () => {}, navRestore = () => null
     ${grab('useGraphCamera')}
    ${grab('fanPageProjection')}
-   const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n   ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\n
+   const motionBridge = { pass: (owner, cands) => new Set(cands.map(c => c.id)), phaseDelay: () => undefined }\n   ${grab('admitEdgeFlow')}\n${grab('nodeState')}\n${grab('activityOf')}\n${constGrab('idleS')}\n${'const MOTION_TOKENS=' + JSON.stringify(MOTION_TOKENS_TBL)}\n${constGrab('tokenMs')}\n
 ${constGrab('ATTEMPT_TICK')}\n${grab('attemptTicks')}\n${grab('FanStack')}\nreturn { GraphView }`
 )(jsx, jsxs, box, cn, 'Dot', 'Vitals', s => s || 'unknown', ms => (ms ? `${Math.round(ms / 1000)}s` : ''), EDGE_TONE,
    useValue, () => ({ current: null }), init => [typeof init === 'function' ? init() : init, () => {}], () => ({}), 'Edges', 'EmptyState',
