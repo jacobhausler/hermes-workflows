@@ -20,8 +20,8 @@ Include, as best you can:
 ## Supported versions
 
 Security fixes are accepted against the **latest release only** — currently
-`v1.4.13` (see [`CHANGELOG.md`](CHANGELOG.md) and the tags). Fixes ship in the
-next release cut; older tags are not patched retroactively.
+`v2.0.0` (see the release tags; each tag's `CHANGELOG.md` documents its cut).
+Fixes ship in the next release cut; older tags are not patched retroactively.
 
 ## Child approvals posture
 

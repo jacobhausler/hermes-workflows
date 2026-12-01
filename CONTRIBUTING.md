@@ -118,4 +118,4 @@ means it was triaged.
 
 By contributing you agree your work is released under the repo's [LICENSE](LICENSE).
 
-Cross-estate joint eng protocol v1 is the SSOT mirrored publicly at [issue #174](https://github.com/jacobhausler/hermes-workflows/issues/174), sha256 `a7f424c5be3f5d6d1cbeb590f6cd02b6699a60090a3a45646853c67b2360345b` (of the issue body including its trailing newline); private working copy: `jacobhausler/joint-eng-protocol@0bf569a`, file `docs/specs/hermes-workflows-joint-eng-protocol-v1.md`.
+Cross-estate joint eng protocol v1 is the SSOT, mirrored publicly at [issue #174](https://github.com/jacobhausler/hermes-workflows/issues/174); ratified 2026-10-03 at v1 digest `be254bf3187247e2a8bfcddc4e5f9e33624d0e6c38694fb20c0b469cb81490b6` (verified over the spec file at `jacobhausler/joint-eng-protocol@c442fc0b`; the issue's change log stamps the same), the mirror body now carries v1.1 — co-signed amendments folded into the v1 text, no signed meaning changed. Current private working copy: `jacobhausler/joint-eng-protocol@0bf569a`, file `docs/specs/hermes-workflows-joint-eng-protocol-v1.md`.
