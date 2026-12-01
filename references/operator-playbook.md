@@ -212,7 +212,7 @@ Read the class, not the prose.
 | `cancelled` | A `stop`, or a fan-out straggler at quorum; the run reads `stopped` | `wait` re-drives it — never a failure |
 | `cap_exhausted` | The core's own `max_iterations_reached(n/m)` stamp | Raise the cap with answer-writing calls counted, or split the node (budgets.md) |
 | `ceiling_exceeded` | A telemetry sample observed the node over its declared `max_api_calls`/`max_input_tokens`; the child tree is killed and the error names ceiling and observed value | Amend the declared ceiling, or tighten the node's work so it fits — terminal, neither ladder touches it (grammar.md) |
-| `config_input` | rc!=0 within ~1 s of spawn + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
+| `config_input` | rc!=0 within ~3.5 s of spawn (3500 ms config-input window, est-f6a4i) + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
 | `crashed` | Lane exited without a typed artifact receipt (e.g. `crashed: graph invalid`) | Correct the graph/definition and amend — a recorded fatal crash is not wait-recoverable |
 | `declared_failure` | The child's own `node_outcome` token declared failure | Read the child's answer; deterministic, outside both ladders |
 | `early_death` | Progressed death, bounded set | Automatic: ONE machine-resume re-drive (`retry.bounded`) |
