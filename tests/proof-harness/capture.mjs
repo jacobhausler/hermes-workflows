@@ -5194,7 +5194,13 @@ async function main() {
         const r = spawnSync(hermesAbs, chatArgs, {
           encoding: 'utf8', timeout: 240_000, maxBuffer: 32 * 1024 * 1024, env: benchEnv });
         if (r.error || r.status !== 0) {
-          die(EX.api, `directive card seed failed (hermes chat oneshot): ${String(r.stderr || r.error?.message).slice(0, 300)}`);
+          // Bank the FULL child output before dying (field-proven callindor
+          // ovb2: the die-message excerpt only carried the session_id echo,
+          // the real provider error was lost with the archived out dir).
+          const fail = path.join(A.outDir, 'seed', 'oneshot-fail.txt');
+          fs.mkdirSync(path.dirname(fail), { recursive: true });
+          fs.writeFileSync(fail, `status=${r.status ?? 'n/a'} error=${r.error?.message ?? ''}\n--- stdout ---\n${r.stdout || ''}\n--- stderr ---\n${r.stderr || ''}\n`);
+          die(EX.api, `directive card seed failed (hermes chat oneshot, status=${r.status ?? 'n/a'}, see ${path.relative(A.outDir, fail)}): ${String(r.stderr || r.error?.message).slice(0, 300)}`);
         }
         cardSession = r.stdout || '';
         cardSessionErr = r.stderr || '';
