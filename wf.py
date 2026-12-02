@@ -1026,6 +1026,25 @@ def _wake_owner_text(run_id, event, run_dir=None, failed_node_logs=None, transit
 # run's answer. Case-sensitive, matching the host convention.
 SILENT_MARKER = "[SILENT]"
 
+# Ephemeral test-run marker (BUGHUNT-v203(a)9, est-xfcps). A test suite that
+# launches short-lived child graphs sets WF_TEST_SCRATCH=1 in the launch env;
+# the door commits the fact to run.json (`ephemeral_test`, beside the owner
+# stamp) and every owner wake of a marked run is suppressed with reason
+# `test_scratch`. The tax this closes: a test-run's run.done costs the
+# triggering lane a full turn to attribute a notice whose named run dir
+# tempfile teardown already destroyed — unsatisfiable by design. The env
+# marker ALSO grounds the suppression directly (a re-drive whose door predates
+# the stamp, a hand-crafted run dir), so both facts are honored; an unmarked
+# run is byte-identical to today (no run.json key, no suppression).
+# WF_TEST_SUITE is optional attribution riding the wake probe row — never
+# owner prose (AUTHORITY LAW r5 untouched: the template table stays the only
+# author). The marker is the run's OWN declaration of throwaway status; the
+# operator mirror and the events/wake ledgers are untouched, so a suppression
+# stays legible forever in the probe.
+TEST_SCRATCH_ENV = "WF_TEST_SCRATCH"
+TEST_SUITE_ENV = "WF_TEST_SUITE"
+TEST_SCRATCH_META_KEY = "ephemeral_test"
+
 # The node-subject notices a wake tier may govern. Run-terminal wakes (run.done /
 # run.failed / run.partial) are deliberately NOT tier-governable: the run boundary is
 # the contract that makes `wait` unnecessary, and the only thing that may suppress a
@@ -1109,10 +1128,41 @@ def _wake_tier(run, graph, node_id):
         return WAKE_TIER_DEFAULT
 
 
+def _wake_test_scratch(run):
+    """Ephemeral-test marking of THIS run (est-xfcps), or None. Grounded in
+    either fact, strongest first: the run's COMMITTED run.json stamp
+    (`ephemeral_test`, written by the door when WF_TEST_SCRATCH=1 at launch —
+    the same "suppression rests only on a committed fact" law as the
+    [SILENT] verdict), else the process env marker (covers doors predating the
+    stamp and crafted dirs). Returns {"suite": str|None}. Fail-open: an
+    unreadable run.json degrades to the env answer, never to a suppression,
+    and only the exact value "1" marks (any other value is unmarked — the
+    loud direction)."""
+    try:
+        meta = jload(run / "run.json", {}) or {}
+        stamp = meta.get(TEST_SCRATCH_META_KEY) if isinstance(meta, dict) else None
+        if isinstance(stamp, dict):
+            suite = stamp.get("suite")
+            return {"suite": suite if isinstance(suite, str) and suite else None}
+    except Exception:
+        pass
+    if str(os.environ.get(TEST_SCRATCH_ENV) or "").strip() == "1":
+        suite = str(os.environ.get(TEST_SUITE_ENV) or "").strip()
+        return {"suite": suite or None}
+    return None
+
+
 def _wake_suppression(run, event, node, graph):
     """Why this wake instance must NOT reach the owner session, or None to deliver.
     Checked BEFORE any POST and before the row would record a delivery attempt: a
     suppression is a decision, not a transport failure, and it never re-arms.
+      * `test_scratch` — the run declares itself an ephemeral test child
+        (est-xfcps: committed `ephemeral_test` stamp or WF_TEST_SCRATCH=1 in the
+        launch env). EVERY owner notice of the run is suppressed, lifecycle
+        included: the dir tempfile teardown will destroy is already unsatisfiable
+        for the woken session, so the whole wake class is pure tax. This is the
+        run's own declaration, not a tier: no author can quiet a real run's
+        boundary this way.
       * `silent_marker` — a `run.done` whose declared verdict output carries
         [SILENT]: the worker said nothing to report. Lifecycle notices
         (run.failed / run.partial / gate.held / fanout.stragglers) never consult it.
@@ -1121,6 +1171,8 @@ def _wake_suppression(run, event, node, graph):
       * `wake_tier:silent` — any node-subject notice, including this gate's own hold:
         the author explicitly took over polling it (status still answers
         `next: [release]`, and the desktop card still shows the question)."""
+    if _wake_test_scratch(run) is not None:
+        return "test_scratch"
     if event == "run.done":
         verdict = _run_result_output(run, graph)
         if verdict is not None and SILENT_MARKER in verdict:
@@ -2745,9 +2797,16 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             # the difference between a suppression and a hole.
             if any(r.get("id") == tid and r.get("suppressed") for r in _rows):
                 return "skipped"
-            _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
-                               "owner": owner, "id": tid, "suppressed": reason,
-                               "delivered": False, "text": text, **trio})
+            _rec = {"ts": now(), "event": event, "run_id": run.name,
+                    "owner": owner, "id": tid, "suppressed": reason,
+                    "delivered": False, "text": text, **trio}
+            if reason == "test_scratch":
+                # est-xfcps: the emitting suite is named on the probe row —
+                # attribution lives in the ledger, never in owner prose.
+                _suite = (_wake_test_scratch(run) or {}).get("suite")
+                if _suite:
+                    _rec["suite"] = _suite
+            _wake_append(run, _rec)
             print(f"WORKFLOW_WAKE_SUPPRESSED {run.name} {event} {reason}")
             return "skipped"   # park-watch: a suppressed wake IS a dispatcher strike (the void is not a hold)
 

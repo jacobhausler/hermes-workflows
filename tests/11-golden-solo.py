@@ -157,6 +157,13 @@ def normalize(value, paths):
                                         # plugin.yaml version (bumps every release), so pinning it would
                                         # re-freeze a volatile; its PRESENCE is proven by the coarse
                                         # tests/test_unconditional_version_stamp.py, not by the golden.
+                 'ephemeral_test',      # est-xfcps sanctioned delta: env-gated test-scratch marker — a
+                                        # per-test opt-in (the golden harness does not set it; the suite
+                                        # strips an ambient value), so this exclusion is belt-and-
+                                        # suspenders for a golden launched with the marker exported;
+                                        # the UNMARKED-launch absence law (a plain run keeps the golden
+                                        # key set) and the stamped-launch law are proven by
+                                        # tests/test_wake_test_scratch_xfcps.py T7, not by the golden.
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
         return [normalize(v, paths) for v in value]

@@ -46,7 +46,9 @@ SUBJECT is that node:
 
 The last column is not tierable by law, not by convention: the run boundary is the contract that
 makes blocking `wait` optional, so no tier — not even a graph-wide `silent` — may swallow a
-run-terminal wake. `quiet` deliberately leaves a hold loud: a held gate asks the owner for an
+run-terminal wake. The one fact that may suppress a run-terminal wake beside the `[SILENT]`
+verdict is the run's own ephemeral-test declaration (`WF_TEST_SCRATCH`, est-xfcps) — a door/env
+input, not a graph key, law in [operations.md](operations.md). `quiet` deliberately leaves a hold loud: a held gate asks the owner for an
 action, a straggler observation only reports a cohort shape. A `silent` gate is therefore an
 explicit hand-over — the author owns polling it, and `status` still answers `next:[release]`
 with the question, and the desktop card still shows it. A malformed tier (a shape the door would
