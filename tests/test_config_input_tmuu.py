@@ -80,8 +80,12 @@ check("'unknown model' is unresolved_model territory, never config_input",
 # est-f6a4i (2026-11-02): the constant is now the estate-derived 3.5s, not the
 # CI-reported ~1s — see the retime note at the constant in wf.py. Tripwire kept
 # on purpose: touching the window must force a read of this family.
-check("window constant is the estate-derived 3500ms (est-f6a4i retime)",
-      wf._CONFIG_INPUT_WINDOW_MS == 3500,
+# est-jwhw0.1 (verified --stress 8, 2026-12-02): estate default retimed
+# 3500 -> 8000 ms — at loadavg ~30 a deterministic config death crossed the
+# old window (recorded unknown -> one ladder respawn; the precision guard was
+# eating the very fact it guards). Derivation in wf.py beside the constant.
+check("window constant is the estate-derived 8000ms (est-f6a4i + est-jwhw0.1 retimes)",
+      wf._CONFIG_INPUT_WINDOW_MS == 8000,
       str(wf._CONFIG_INPUT_WINDOW_MS))
 check("config_input is in the closed set", "config_input" in wf.ERROR_CLASSES)
 check("config_input is never retryable (neither ladder)",
