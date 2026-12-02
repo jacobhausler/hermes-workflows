@@ -236,8 +236,16 @@ check("knob-free spawn: no HERMES_WF_SPAWN_WALL_S env line",
 
 # B2: work-metered timeout, RESUMER FINISHES — hang child with ledger progress dies
 # at the wall; the ONE resume spawn inherits the remaining wall and commits.
+# est-jwhw0.1 (same family as the four named cases, surfaced by the FIRST
+# --stress pass): the old 4 s fare / 2 s resume floor sat INSIDE the loaded
+# spawn floor — the resume leg (interpreter start + attempt-count + ledger
+# row + commit) measured ~4.9 s at host loadavg ~20, so the 2 s clamped wall
+# killed it mid-flight: dead_letter instead of a committed resume, residue
+# degraded to no-ledger-evidence, and the run red at wall=20.4 s. Re-budgeted
+# to 12 s fare / 8 s floor (still < fare, so "remaining wall, not the full
+# fare" keeps its teeth); a fast machine still finishes in seconds.
 r = mk("knob-b-metered", [{"id": "h", "type": "agent", "goal": "RESUME hang"}],
-       {"node_timeout": 4, "retry": {"mode": "work-metered", "resume_floor_s": 2}})
+       {"node_timeout": 12, "retry": {"mode": "work-metered", "resume_floor_s": 8}})
 ad = attempt_walls(BASE_ATTEMPTS / "knob-b-metered")
 t0 = time.time()
 out = wf("knob-b-metered", extra={"FAKE_MODE": "work_metered", "FAKE_ATTEMPT_DIR": str(ad)})
@@ -246,22 +254,25 @@ logs = sorted((r / "logs").glob("h.a*.log"))
 walls = [float(x) for x in (ad / "walls.txt").read_text().split()] if (ad / "walls.txt").exists() else []
 check("metered+finish: exactly two spawns", len(logs) == 2, str([p.name for p in logs]))
 check("metered+finish: resume spawn gets the remaining wall, not the full fare",
-      len(walls) == 2 and walls[0] == 4.0 and 0 < walls[1] < 4.0, str(walls))
+      len(walls) == 2 and walls[0] == 12.0 and 0 < walls[1] < 12.0, str(walls))
 check("metered+finish: no dead_letter (resume committed)",
       not [e for e in events(r) if e["event"] == "dead_letter"], events(r))
 check("metered+finish: run completes on the resume", out.startswith("WORKFLOW_DONE"), out)
 # Retime per the repo's measured-floor precedent (#581/9bc5bcc and the
 # park-walls 159c W-series): the components are exact — walls.txt fares
-# [4, 2], backoff 5 s — the term the old bound omitted is the ~4 s host reap
+# [12, 8], backoff 5 s — the term the old bound omitted is the ~4 s host reap
 # overhead between wall expiry and the runner noticing. Measured worst leg
-# 15.7 s on this estate host (2026-10-27). Bound = fare + backoff + resume
-# fare + reap overhead + 3 s margin.
+# 15.7 s on this estate host (2026-10-27) at the OLD fare; est-jwhw0.1 grew
+# the fare/floor to clear the loaded spawn floor (~5 s resume leg at load ~20).
+# Bound = fare + backoff + resume fare + reap overhead + 3 s margin.
 check("metered+finish: total wall bounded (fare+backoff+resume+reap overhead+3s margin)",
-      wall < 4 + 5 + 2 + 4 + 3, f"wall={wall:.1f}s")
+      wall < 12 + 5 + 8 + 4 + 3, f"wall={wall:.1f}s")
 
 # B3: work-metered timeout, SECOND DEATH AT ANY WALL = dead-letter, never a third spawn
+# (est-jwhw0.1: same 12/8 re-budget as B2 — the second death must be a wall death at
+# the RESUME wall, which needs the same loaded-spawn floor to be honest.)
 r = mk("knob-b-dead", [{"id": "h", "type": "agent", "goal": "RESUME hang"}],
-       {"node_timeout": 4, "retry": {"mode": "work-metered", "resume_floor_s": 2}})
+       {"node_timeout": 12, "retry": {"mode": "work-metered", "resume_floor_s": 8}})
 ad = attempt_walls(BASE_ATTEMPTS / "knob-b-dead")
 t0 = time.time()
 out = wf("knob-b-dead", extra={"FAKE_MODE": "work_metered_dead", "FAKE_ATTEMPT_DIR": str(ad)})
@@ -272,8 +283,12 @@ check("second death: never a third spawn", len(logs) == 2, str([p.name for p in 
 check("second death: dead_letter once, residue classified",
       dl.get("residue") == "tool-ledger>0", dl)
 check("second death: node failed honestly", rec_of(r, "h")["status"] == "failed", rec_of(r, "h"))
-check("second death: bounded wall (fare+backoff+resume+reap overhead+3s margin), not unbounded",
-      wall < 4 + 5 + 2 + 4 + 3, f"wall={wall:.1f}s")
+# B3 pays the reap overhead TWICE (both spawns are wall deaths). Measured at
+# host loadavg 30: wall=36.3 s (fare 12 + backoff 5 + resume 8 + ~11 s total
+# reap lag across two wall deaths). Bound = fare + backoff + resume fare +
+# 2×(6 s reap at load) + 3 s margin.
+check("second death: bounded wall (fare+backoff+resume+2x reap+3s margin), not unbounded",
+      wall < 12 + 5 + 8 + 12 + 3, f"wall={wall:.1f}s")
 
 # B4: zero-ledger hang stays wall-only (identical to the legacy ladder, fail-closed)
 r = mk("knob-b-zero", [{"id": "z", "type": "agent", "goal": "z"}],
