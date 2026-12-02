@@ -6,8 +6,8 @@ run id lives in the tracking issue): a node sat queued on
 the global agent-seat semaphore while the wave was in flight; an amend baked at
 05:55:25Z was STILL dispatched at 05:57:46Z after the 05:57:34Z amendment —
 run_child passed _seat_acquire and Popen'd the OLD prompt. wf.py never rechecked
-the graph between the queue and the launch; Run.reload only happens at wave
-boundaries, hours-long waves included.
+the graph between the queue and the launch; Run.reload happens at every
+scheduler pass head (bd_2026-11-13-oaro deleted the wave boundary).
 
 The law (this pin):
   * launch-instant staleness check: the runner compares the node's EFFECTIVE
@@ -22,7 +22,7 @@ The law (this pin):
   * the refusal is never retry-laundered (stale_graph is outside both ladders)
     and never invents a death: an unreadable/uncomputable graph.json fails
     OPEN (the guard catches DETECTED staleness).
-  * the replacement work runs under the CURRENT definition: the wave boundary
+  * the replacement work runs under the CURRENT definition: the scheduler
     consumes restart.request (the durable amend marker act_amend already
     writes), reloads, and the efp replay-skip law re-drives the node. Released
     tickets do not leak.
@@ -136,8 +136,8 @@ def seats_left():
 
 def amend_graph(r, nodes):
     """The durable pair act_amend leaves for a LIVE runner: whole-file atomic
-    graph.json replace + restart.request (consumed by consume_markers at the wave
-    boundary — same bytes, same names)."""
+    graph.json replace + restart.request (consumed by consume_markers at the pass
+    head — same bytes, same names)."""
     tmp = r / "graph.json.tmp"
     tmp.write_text(json.dumps({"name": r.name, "nodes": nodes}))
     os.replace(tmp, r / "graph.json")
@@ -203,7 +203,7 @@ check("E1: exactly ONE victim child launched — the refusal cost zero spawns",
 rec = json.loads((rM / "nodes" / "b.json").read_text())
 g2 = json.loads((rM / "graph.json").read_text())
 byid2 = {n["id"]: n for n in g2["nodes"]}
-check("E1: the wave boundary consumed restart.request and reloaded (graph.reloaded event)",
+check("E1: the scheduler pass head consumed restart.request and reloaded (graph.reloaded event)",
       any(e.get("event") == "graph.reloaded" for e in evs))
 check("E1: restart.request consumed (marker not left dangling)",
       not (rM / "restart.request").exists())

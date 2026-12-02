@@ -5,7 +5,7 @@ delivered one. A transition with no delta costs an audit row in `wake.jsonl`,
 never an owner turn. The settled-instance dedupe (B3 law) stays the first net
 (a redrive of one delivered instance writes zero rows); the funnel is the net
 for the SAME state reached over a DIFFERENT instance (a new call-site reason
-string, a bumped crash generation, a re-observed commit at a wave boundary).
+string, a bumped crash generation, a re-observed commit at a scheduler pass).
 
 Every file below lives in the run dir, is written tmp+`os.replace` atomic, and
 fail-OPEN on read: a store that cannot be read passes the transition through
@@ -58,7 +58,7 @@ leaves it stale so the retry re-notices.
 The cascade LEAD is noticed IMMEDIATELY when its commit is observed (the 610
 actionable-transition law: a committed failure wakes the owner while
 independent siblings still run) and opens the record marked notified; a
-delivery miss REOPENS it, and the next boundary drain (wave boundary,
+delivery miss REOPENS it, and the next drain point (scheduler pass,
 terminal flush, runner boot — the same boundary law as the trailing
 re-checks) re-notifies it once, naming the root AND the members folded so far
 (`cascade_root`, `cascade_members`, `cascade_member_ids` pointer fields).

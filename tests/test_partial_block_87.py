@@ -7,7 +7,7 @@ max_turns 40/40 with only RED tests committed; status=partial was committed
 
 The law this test locks (fail-closed default, #4 carve-outs preserved):
   * a plain after-edge is NOT satisfied by a `partial` ancestor; the descendant
-    FAILS TYPED at the wave boundary (error 'blocked_by_partial_ancestor: <nid>',
+    FAILS TYPED at the scheduler pass head (error 'blocked_by_partial_ancestor: <nid>',
     error_class 'precondition' — the _fail_precondition class) and NEVER spawns;
   * a descendant that wants the harvest opts in with `after_partial: true`
     (agent + gate only, bool only; echo rejects it, unknown-key errors name it);

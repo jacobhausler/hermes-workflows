@@ -128,14 +128,24 @@ with tempfile.TemporaryDirectory(prefix="wf-transition-") as tmp:
             amended = door.act_amend({"run_id": run.name, "graph": graph})
             print("AMEND_RECEIPT " + json.dumps({"elapsed_s": time.monotonic() - start, "response": amended}), flush=True)
             check("public amend durably accepted during live sibling", amended.get("ok"), amended)
-            check("amend admitted but not applied before sibling drain",
-                  (run / "restart.request").exists() and not any(x.get("event") == "graph.reloaded" for x in rows(run / "events.jsonl")))
+            # bd_2026-11-13-oaro RULING 2: the amend is consumed at NODE-FIRE —
+            # the next scheduler pass head, bounded by one poll slice — not
+            # deferred to a sibling drain. The wave-era version of this check
+            # asserted deferral, pinning the barrier that the bead deletes. The
+            # law re-pinned in the positive: the reload lands while the sibling
+            # is still live, and the spawn-count checks below prove applying it
+            # never disturbed that live child (cooperation preserved).
+            reloaded_early = until(lambda: any(x.get("event") == "graph.reloaded"
+                                               for x in rows(run / "events.jsonl")), timeout=10)
+            check("amend consumed at node-fire while sibling lives",
+                  reloaded_early and not (run / "restart.request").exists(),
+                  f"restart.request exists={(run / 'restart.request').exists()}")
             os.kill(pid, 0)
             check("unaffected sibling has exactly its original spawn before drain",
                   [x["pid"] for x in rows(run / "latch-spawns.jsonl") if x["role"] == "sibling"] == [pid])
             os.write(fds["sibling"], b"release\n")
             proc.wait(timeout=60)
-            check("amend consumed at later wave boundary",
+            check("amend consumed at the next scheduler pass",
                   not (run / "restart.request").exists() and any(x.get("event") == "graph.reloaded" for x in rows(run / "events.jsonl")))
             next_rec = read(run / "nodes" / "next.json", {})
             check("queued downstream steer actually consumed after drain",

@@ -9,9 +9,11 @@ runs/<run>/nodes/<name>/amendment-applied.json + logs/boundary.log; plugin
       torn line, added+removed nodes) -> boundary rows named per revision,
       per-node amendment-applied.json carrying the efp movement;
   (2) idempotent: re-running the evidence pass writes nothing new;
-  (3) integration: a LIVE runner consumes restart.request at the wave
-      boundary and lands the evidence with trigger=wave-boundary alongside
-      the graph.amended(ordinal)/graph.reloaded event pair.
+  (3) integration: a LIVE runner consumes restart.request at its scheduler pass
+      (bd_2026-11-13-oaro: the wave boundary is deleted — amends apply at
+      node-fire, within one tick) and lands the evidence with
+      trigger=node-fire alongside the graph.amended(ordinal)/graph.reloaded
+      event pair.
 
 Standalone, stdlib-only: PYTHONPATH=<clone> python3 tests/test_amendment_evidence_e18.py
 """
@@ -117,9 +119,9 @@ tmp = run2 / "graph.json.tmp"; tmp.write_text(json.dumps(g_new)); os.replace(tmp
 (run2 / "restart.request").touch()                                    # the door's marker
 p.communicate(timeout=90)
 bl2 = run2 / "logs" / "boundary.log"
-check("3 live-boundary amend landed boundary.log with trigger wave-boundary",
+check("3 live amend landed boundary.log with trigger node-fire (bd_2026-11-13-oaro: wave deleted)",
       bl2.exists() and any(
-          (rec := json.loads(l)).get("rev") == 1 and rec.get("trigger") == "wave-boundary"
+          (rec := json.loads(l)).get("rev") == 1 and rec.get("trigger") == "node-fire"
           and [c["id"] for c in rec.get("changed", [])] == ["late"]
           for l in bl2.read_text().splitlines() if l.strip()),
       bl2.read_text() if bl2.exists() else "no boundary.log")

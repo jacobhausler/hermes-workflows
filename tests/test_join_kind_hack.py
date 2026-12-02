@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """jam-h25 join-kind: a zero-spawn node that commits a deterministic json object of
-named parent outputs at the wave boundary, beside echo in the scheduler.
+named parent outputs at the scheduler pass head, beside echo in the scheduler.
 Graph: {id, type:'join', after:[ids], keys:{label:'<node_id>.<dotted.path>'},
 wait:'terminal'|'any'}; JOIN_KEYS closed set at validator + door spec.
 Style of tests/test_sprint101w2_C1-defaults.py: plain asserts, PASS/FAIL, exit 0 green.
