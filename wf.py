@@ -3970,6 +3970,11 @@ LANE_HYGIENE_LINES = (
     "`git stash pop` immediately after the RED run.",
     "- Turn budget: when turns run low, commit what you have BEFORE the cap (a WIP commit "
     "is fine) — uncommitted work at the cap is lost work.",
+    "- Retry after a dead attempt: `git worktree add -b lane/<name> <path>` dies outright once "
+    "the dead attempt's branch exists. Inspect `git log --oneline origin/main..lane/<name>`, "
+    "then reuse it (`git worktree add <path> lane/<name>`, no `-b`), or clear the stale "
+    "registration (`git worktree prune`) and reset it (`git branch -f lane/<name> origin/main`); "
+    "measured refusal texts and the exits are in scripts/lane-recovery.md.",
     "- Your session's tool calls are journaled: worst case `scripts/lane_recover.py` "
     "(--profile/--skey or --run/--node) replays your write_file/patch calls into a "
     "restore dir. Name that exit in your final message if you are dying with an unbanked tree.",

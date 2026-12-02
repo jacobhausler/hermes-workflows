@@ -379,7 +379,7 @@ python3 scripts/suite.py . ci-out --shard 3/8     # one CI lane (sorted-list pos
 python3 scripts/suite.py . ci-out --merge ci-out-shard-0 … ci-out-shard-7   # fan-in: fuses lane ledgers, refuses missing/interrupted/empty lanes
 hermes plugins validate .                         # manifest + SDK-surface + security scan
 python3 wf.py validate [--json] <graph.json>      # door graph lint; exit 0/1/2 (#474)
-python3 scripts/make_public.py /tmp/public-tree   # private-string audit; must print "0 scrub hits"
+python3 scripts/make_public.py "$(mktemp -d)/pub" # private-string audit; must print "0 scrub hits"
 ```
 
 A change is done when: targeted test, full suite, and validate green; scrub prints
@@ -445,7 +445,7 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 # bump: minor fragment; re-pin README.md badge + install fallback ref, and
 # docs/catalog/disclosure-check.md cites.
 python3 scripts/changelog_assemble.py fold
-python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py /tmp/pub
+python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py "$(mktemp -d)/pub"
 python3 scripts/pack.py                            # artifacts/hermes-workflows-<v>.zip + .sha256
 git tag v<floor> && git push origin v<floor>
 ```

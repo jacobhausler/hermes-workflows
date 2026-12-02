@@ -171,3 +171,12 @@ lost: its tool calls are journaled in the profile's state.db, and
 a restore dir — triage list by default, files + an unmatched-patch report
 with `--out`; exit 2 no session, 3 nothing journaled. The db is opened
 read-only.
+
+**Retry after a dead attempt.** The preamble's
+`git worktree add -b lane/<wp> <path>` dies before a revival's first move when
+the dead attempt left its branch behind (`fatal: a branch named 'lane/<wp>'
+already exists`). The three exits (no-`-b` checkout, `worktree prune`,
+`branch -f`) with their measured refusal texts — and the fact that an
+uncommitted tree stays recoverable while the worktree path is free — live on
+the one recovery page:
+[../scripts/lane-recovery.md](../scripts/lane-recovery.md).
