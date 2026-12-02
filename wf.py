@@ -12860,6 +12860,12 @@ def main(run_id):
             except OSError: pass
             if ok:
                 rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded")
+                # bd_2026-11-13-oaro (session_wake_matrix law): one gate.held
+                # per PARK GENERATION, no per-tick noise. Hold-announcement
+                # memory is generation-scoped — after a reload the gate may
+                # park again on a new (or same) definition and must re-announce
+                # exactly once.
+                _announced_holds.clear(); _deferred_holds.clear()
                 # E18: the amendment just consumed at this scheduler pass ships
                 # its promised nodes/<id>/amendment-applied.json + boundary.log
                 # evidence (idempotent per amends revision). bd_2026-11-13-oaro:
@@ -12870,6 +12876,13 @@ def main(run_id):
                 return "reloaded"
         if (run / "stop.request").exists():
             with meta["_procs_lock"]:
+                # bd_2026-11-13-oaro: set the shared Event UNDER the lock, exactly
+                # like _stop_watcher does when it wins the race. The pump queues a
+                # launch per ready node (the budget gates Popen concurrency), so
+                # without the set a worker unblocked by the killpg below could
+                # start a queued lane past the launch-instant `_cancelled()`
+                # recheck in the window before finally cancels pending futures.
+                meta["_stop"].set()
                 for p in list(meta["_procs"].values()):
                     try:
                         os.killpg(os.getpgid(p.pid), signal.SIGKILL)
@@ -12883,6 +12896,23 @@ def main(run_id):
             # next generation.
             try: _sweep_orphans(meta, "stop")
             except Exception: pass      # never mask the stop verdict
+            # bd_2026-11-13-oaro: COMMIT-EDGE QUIESCE OF STOP. The wave-era
+            # boundary was only reachable at drain end, so a dying child's
+            # commit was CONSTRUCTURALLY before run.stopped; the pump consumes
+            # stop.request with lanes live, and an unjoined dying driver lands
+            # its node.failed/node.cancelled AFTER the stop verdict — breaking
+            # the #7 'run.stopped is the last event' law (sprint101w2, and the
+            # v5 S3c terminal). Drivers settle on their own (the kill above
+            # already reached them; their wait loops poll at 0.1 s and their
+            # commit needs no pump), so the join is bounded, not a barrier.
+            _q0 = time.monotonic()
+            while time.monotonic() - _q0 < 15.0:
+                _retire()
+                if not _live_futs:
+                    break
+                _cf_wait(list(_live_futs), timeout=0.25,
+                         return_when=FIRST_COMPLETED)
+            _retire()
             # #152 T3 TOCTOU: publish the stop verdict BEFORE consuming the
             # marker. The door's release refusal is
             # `stop.request.exists() or run_state == "stopped"`; consuming
@@ -12919,8 +12949,12 @@ def main(run_id):
     # node id) — the est-1n7gx pick law generalized from gates to every kind.
     # Committed bytes remain the only recovery state (replay-skip law intact:
     # a fresh runner re-derives this schedule from nodes/*.json).
+    # (bd_2026-11-13-oaro / est-1n7gx) kept RAW like the wave-era barrier: a
+    # non-integer concurrency must crash with the same class ThreadPoolExecutor
+    # raised (test_systemexit_stamp pins TypeError); door validation, not
+    # runner-side coercion, owns the knob's grammar.
     _sched_ex = ThreadPoolExecutor(
-        max_workers=max(1, int(meta.get("concurrency") or DEFAULT_CONCURRENCY)))
+        max_workers=meta.get("concurrency", DEFAULT_CONCURRENCY))
     _live_futs = set()
     _live_ids = {}             # node id -> count of live lanes for that id (the
                                # whole retry ladder is ONE lane; the counter is
@@ -13300,20 +13334,26 @@ def main(run_id):
                 emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
                 (run / "gates").mkdir(exist_ok=True)
                 _hpath = run / "gates" / f"{gate['id']}.held.json"
-                # Settle-lane fix (bd_2026-11-13-oaro re-teach): the announce
-                # seed exists for the dwell reader on a FRESH hold. A
-                # respawn/re-entry must not buy a fresh hold — the seeded
-                # clock and persisted watch of a valid same-def marker are
-                # the elapsed window park_gate is law-bound to replay, so
-                # seed only when the marker is missing or efp-invalid.
-                _pmk = jload(_hpath, {}) or {}
-                if not (record_efp_valid(_pmk, rs.byid, gate, "_def")
-                        and isinstance(_pmk.get("since"), (int, float))):
-                    _htmp = _hpath.with_suffix(".tmp")
-                    _htmp.write_text(json.dumps(
-                        {"since": time.time(), "_def": _akey[1],
-                         "fp_rule_version": FP_RULE_VERSION}))
-                    os.replace(_htmp, _hpath)
+                _htmp = _hpath.with_suffix(".tmp")
+                # The dwell clock survives re-seeding (same law as park_gate's
+                # re-park inheritance): an efp-valid existing face keeps its
+                # `since` and its watchdog clock — the boot-time park watchdog
+                # floor exists precisely to fail a run on an AGED hold
+                # (test_park_watchdog), and a fresh re-seed on every announce
+                # would erase the age it must read. A definition move (efp
+                # mismatch) is a new hold and starts a clean clock.
+                _hprev = jload(_hpath, {}) or {}
+                if record_efp_valid(_hprev, rs.byid, gate, "_def"):
+                    _hsince = _hprev.get("since", time.time())
+                    _hwatch = _hprev.get("watch") if isinstance(_hprev.get("watch"), dict) else None
+                else:
+                    _hsince, _hwatch = time.time(), None
+                _hp = {"since": _hsince, "_def": _akey[1], "fp_rule_version": FP_RULE_VERSION}
+                if _hwatch is not None:
+                    _hp["watch"] = {k: v for k, v in _hwatch.items()
+                                    if k in ("blocked_since", "strikes")}
+                _htmp.write_text(json.dumps(_hp))
+                os.replace(_htmp, _hpath)
                 notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}", node=gate["id"])
             if pump_mode:
                 return "pass"
@@ -13675,7 +13715,15 @@ def main(run_id):
         # stop path killed every live lane before returning, so this join waits
         # on drivers settling, not on new work.
         try:
-            _sched_ex.shutdown(wait=True)
+            # bd_2026-11-13-oaro: cancel_futures is the load-bearing half. The
+            # pump submits one driver per ready node (the executor queue is the
+            # budget's waiting room); a plain join would RUN that queue on the
+            # way out — spawns after the stop kill-sweep (S3a: 4 of 4, lifecycle
+            # fanout-stop hang), SIGKILLs classified 'external' instead of
+            # 'cancelled'. Pending work is not settling work: cancel pending,
+            # join live drivers only. The wave era never queued a launch across
+            # an exit, so join-only was enough there.
+            _sched_ex.shutdown(wait=True, cancel_futures=True)
         except Exception:
             pass
     if reason is not None:

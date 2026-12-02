@@ -37,11 +37,16 @@ os.environ["HERMES_HOME"] = str(home)
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")
 (home / "config.yaml").write_text("model:\n  default: seat-default\n")
 sys.path.insert(0, str(BUILD))
+sys.path.insert(0, str(HERE))
 import wfcommon  # noqa: E402
 sys.modules.pop("hermes_cli.config", None)
 spec = importlib.util.spec_from_file_location("door_oaro", BUILD / "__init__.py")
 door = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(door)
+# #71 S3 law: WF_RUNS_ROOT alone is not a sandbox — settings.runs_root
+# outranks it, so every in-process door writer also pins the resolver side.
+import wf_test_isolation  # noqa: E402
+wf_test_isolation.install(door)
 
 ok = 0
 
