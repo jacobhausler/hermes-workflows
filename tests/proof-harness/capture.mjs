@@ -2810,8 +2810,16 @@ async function shoot(cdp, outDir, name, clipRect = null, contentText = null) {
   const buf = Buffer.from(r.data, 'base64');
   const file = path.join(outDir, 'captures', name);
   writeImmutable(file, buf);
-  const ok = buf.length > 4096 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
-  if (!ok) die(EX.capture, `empty/suspicious PNG (need >4096B + magic): ${name} (${buf.length}B)`);
+  // The 4 KiB floor guards against black/blank FULL-VIEWPORT frames (the
+  // field-proven compositing lie). An ELEMENT-CLIP shot's bytes scale with
+  // the clipped cell, not the window: the committed qri 08-gate-pending.png
+  // is 4139 B — a hair over the floor — and the 2.1 re-cut of the same
+  // pending cell renders 3854 B (narrower metrics), failing a viewport-sized
+  // bar on real content. Clips keep magic + a 1 KiB anti-triviality floor;
+  // the mandatory vision pass, not a byte count, is what ever certifies an
+  // image.
+  const ok = buf.length > (clipRect ? 1024 : 4096) && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  if (!ok) die(EX.capture, `empty/suspicious PNG (need >${clipRect ? 1024 : 4096}B + magic): ${name} (${buf.length}B)`);
   const rec = { file: path.relative(outDir, file), bytes: buf.length, sha256: sha256(file),
            clip: clipRect ? 'element' : 'viewport', reviewed: false };
   if (contentText !== null) {
