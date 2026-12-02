@@ -896,17 +896,6 @@ WORKFLOW_SCHEMA = {
     "parameters": WORKFLOW_PARAMS,
 }
 
-# The accepted-argument truth: schema properties plus the minimum act_* read
-# without declaring. doctor_version's plugin_dir is the only live undeclared
-# read; #498's run-arg channel (concurrency/item_concurrency) was retired in
-# SLIM-30 — the graph keys remain the live channel and the est-yka3m stamp is
-# handled only for legacy run.json bytes. This is the declared accepted set
-# for the silent-ignore papercut it names: handle() resolves only `action` and
-# each act_* reads only its own documented keys, so an extra key here rides no
-# code path — it is ignored, never refused (verified: handle({action:list,
-# zzz:1}) returns the list payload; a run-arg concurrency=99 passes dry_run).
-_ARG_KEYS = frozenset(WORKFLOW_PARAMS["properties"]) | {"plugin_dir"} | frozenset(_CONCURRENCY_CAPS)
-
 # ---------- model tiers ----------
 # User-owned vocabulary: plugins.entries.hermes-workflows.settings.models is a dict
 # {tier: model} with ARBITRARY keys ("worker"/"frontier", "1".."5", whatever the
@@ -1546,7 +1535,8 @@ def _route_enforcement(graph, routes, skip=(), models=None):
 
 def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
     """#24 (c): refuse a launch whose node pins a model the seat KNOWS is
-    subscription-exhausted (the runner's fatal_quota cache). Advisory by design:
+    subscription-exhausted (the runner's quota_exhausted cache; #24-era
+            name fatal_quota — retired alias, historical bytes only). Advisory by design:
     one recovery ping first — a route that answers pongs is alive again and the
     cache entry drops. A test-seated cache (WF_QUOTA_CACHE override) pings nothing.
     `skip` = node ids that replay-skip and never spawn (A1: the amend call passes

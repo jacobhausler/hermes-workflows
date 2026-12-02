@@ -4217,12 +4217,14 @@ _CAP_TOKENS = ("tool-call limit", "tool call limit", "turn limit",
 # The CLOSED set every node.failed (record + event) must carry (sprint101 #3).
 ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "timeout", "transport", "transport_exhausted",
-                           "fatal_quota", "ratelimit", "route_unavailable",
+                           "ratelimit", "route_unavailable",
                            # E21: the deterministic account-state 429, with or
                            # without a reset horizon — quota_exhausted carries
                            # {identity, reset} and never consumes the attempt
-                           # cap. fatal_quota remains the class name of
-                           # historical records (same law, older spelling).
+                           # cap. The #24-era alias fatal_quota is RETIRED (est-
+                           # jwhw0.6): nothing emits it; historical ledgers keep
+                           # error_class:fatal_quota rows as opaque strings
+                           # (receipt-reading contract, AGENTS.md §3).
                            "quota_exhausted",
                            "incomplete_work", "early_death", "cancelled",
                            "schema", "spawn", "inputs", "killed",
