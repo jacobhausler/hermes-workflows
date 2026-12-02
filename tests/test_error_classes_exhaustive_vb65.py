@@ -56,6 +56,8 @@ def test_error_class_contract():
         ("quota_exhausted", "Provider said: Error code: 429 quota resets in 3 days"),
         ("cap_exhausted", "Provider said: turn limit reached"),
         ("transport", "Provider said: Error code: 503"),
+        ("session_create_failed", "Command helper: applied 4 secrets\nNo session found matching 'wf:run:main:0:aaa.bbb#a0' and a new titled session could not be created."),
+        ("unknown", "The CLI previously said: No session found matching 'wf:run:main:0:aaa.bbb#a0' and a new titled session could not be created."),
         ("unknown", "ordinary child prose"),
     ]
     for expected, text in captures:
