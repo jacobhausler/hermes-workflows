@@ -287,3 +287,50 @@ SUSTAINED — this lap does not touch what they policed.
   lost_handoff_r18, e18, waitgate). `test_skill_docs` GREEN;
   `make_public.py` prints `0 scrub hits`; `wf.py validate` GREEN.
   Full-suite admission re-runs at the ship tip (receipts next lap).
+
+## Census lap (2026-12-02, owner field evidence after the fixpass push)
+
+Owner re-ran the suite reds quiet on this worktree. The four python reds in
+the head admission (`amended_roster_race_cj2`, `budget_cue_bbfy`,
+`child_write_grant_2mhl`, `config_input_paths_jam8`) re-ran rc=0 quiet —
+contention class, re-proven, no action. One red was NOT a flake:
+`tests/test_poll_census_wide_w1.mjs` died at :126 on a real assertion
+(`HOT-BY-CENSUS` — 30000 !== 4000) in 82 ms, so load was never the cause, and
+it belongs to this branch's defect family: a component reading ONE path's
+state as the whole state.
+
+- ROOT CAUSE (client half, never shipped): `desktop/plugin.js`
+  `listQuery().refetchInterval` decided hot/cold from the LOADED WINDOW only
+  (`data.runs.some(r => !TERMINAL.has(r.status))`). The route ships
+  census-wide `counts` on every page (`wfcommon.run_summary`, and since w2N-09
+  it ships `counts.live` from the batched flock probe —
+  `__init__.py:5331 live=sum(... runner_live)`), and the paged fetcher keeps
+  that summary untouched while `runs` is only the walked slice. A page of
+  terminal rows over a census with live runs outside the page therefore idled
+  the pane for 30 s: the census was hot, the window was blind.
+- FIX: three honest tiers, hottest evidence first, two answers only —
+  `counts.live` (measured zero is a real zero: dead husks go cold and the
+  census stops paying for polls that can never change), then the census-wide
+  histogram (`running|held|pending`, which GOVERNS a stale slice), then the
+  loaded window only where the census cannot answer at all (`counts` absent or
+  empty — absence is never painted as a measured zero). `censusIsLive` returns
+  `null` for "no census answer" precisely so a missing key can never fall
+  through to a fabricated cold. The est-fj629 co-sizing (4000 < 
+  `RUNS_CACHE_TTL` 6.0) and the one-key/one-fetcher query shape are untouched,
+  as the test's pins 6/7 require.
+- TESTS: `test_poll_census_wide_w1.mjs` GREEN (all eight blocks, including the
+  w2N-09 dead-husk/revival residuals). Full desktop sweep at this tree: every
+  tracked `.mjs` case GREEN (52 of 53 files; `observe_outcome_cj2.mjs` is not
+  a case — it is a CLI-argv harness invoked by three python tests and is absent
+  from the suite ledger, so bare invocation dies on `join(undefined)` by
+  design). Python: `test_census_pages_full_yjp.py`, `test_runs_offloop_ey31s.py`,
+  `test_amended_roster_race_cj2.py` GREEN; `hermes plugins validate .` passes;
+  `make_public.py` 0 scrub hits; `changelog_assemble check` +
+  `test_release_identity_crew2a.py` + `test_docs_lint.py` GREEN.
+- REMAINING RED AT THIS TREE, NOT INTRODUCED HERE:
+  `test_pack_provenance_w2n05.py` — base-red identity (red at base
+  `196789e0`, exit 1). Its failure is `pack.py verify_archive`: shipped member
+  `tests/test_w2n05_e2e_fixture.py` has no blob at the stamped rev — that file
+  is absent from the tree entirely. Verified unchanged at clean HEAD before
+  this commit's edits (same message, same member), so the plugin.js byte
+  change does not widen it; the #739 bytes-vs-rev lineage owns it.

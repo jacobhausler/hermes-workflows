@@ -37,6 +37,41 @@ const ID_OK = /^[\w.-]+$/
 const TERMINAL = new Set(['done', 'failed', 'stopped', 'partial'])
 const runIsTerminal = r => typeof r?.terminal === 'boolean' ? r.terminal : TERMINAL.has(r?.status)
 
+// w1-01 / w2N-09: the LIST pane's poll cadence answers from the CENSUS, never
+// from the loaded slice. `runs` is a page (page size, bounded walk, possible
+// truncation); `counts` is the whole-census summary the route ships on every
+// page (wfcommon.run_summary — "Counts cover the complete census, even when a
+// caller returns a recent page"). A terminal window over a hot census is
+// census-blindness: the pane idles at 30 s while runs outside the page are
+// live. Three honest tiers, hottest evidence first, TWO answers only:
+//  1. `counts.live` — the server's batched flock probe (w2N-09). A measured
+//     number, so 0 is a REAL zero: dead husks (pending/held rows whose runner
+//     process is gone) go COLD and the census stops paying for a poll that can
+//     never change them. The fact outranks the histogram.
+//  2. the census-wide status histogram — an old server without `live`. Hot-only
+//     by construction (running/held/pending), and it GOVERNS the stale slice: a
+//     running row the full scan counts 0 is a mid-walk seam, not proof of life.
+//  3. no census answer at all (legacy payload, empty counts) — the pre-fix
+//     window predicate, so absence is never painted as a measured zero.
+const CENSUS_LIVE = ['running', 'held', 'pending']
+const POLL_HOT_MS = 4000     // co-sized under RUNS_CACHE_TTL — see listQuery
+const POLL_COLD_MS = 30000   // all-terminal idle
+// null means "the census cannot answer this" — never a fabricated cold.
+function censusIsLive(counts) {
+  if (!counts || typeof counts !== 'object') return null
+  if (typeof counts.live === 'number') return counts.live > 0
+  let answered = false
+  let live = false
+  for (const s of CENSUS_LIVE)
+    if (typeof counts[s] === 'number') { answered = true; live = live || counts[s] > 0 }
+  return answered ? live : null
+}
+function runsPollCadence(data) {
+  const census = censusIsLive(data?.counts)
+  if (census !== null) return census ? POLL_HOT_MS : POLL_COLD_MS
+  return (data?.runs || []).some(r => !TERMINAL.has(r.status)) ? POLL_HOT_MS : POLL_COLD_MS
+}
+
 async function api(path, opts) {
   const res = await ctxRest(path, opts)
   // The backend answers semantic errors as plain objects; reject them so callers
@@ -633,7 +668,10 @@ export function listQuery() {
     // docs/measurements/census-scan-latency.json), not one per poll. A
     // cadence at or above the TTL would re-scan every poll and make the
     // cache pure overhead. 30000ms is the all-terminal idle cadence.
-    refetchInterval: q => ((q.state.data?.runs || []).some(r => !TERMINAL.has(r.status)) ? 4000 : 30000)
+    // The predicate is CENSUS-WIDE (runsPollCadence above): the walk's `runs`
+    // window is a page, so a window that reads terminal while the census
+    // reports live work outside it must still poll hot (w1-01).
+    refetchInterval: q => runsPollCadence(q.state.data)
   }
 }
 

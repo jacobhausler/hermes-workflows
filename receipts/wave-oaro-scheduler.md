@@ -73,3 +73,20 @@ Laps (facts; re-derivable by re-running the exact command):
   detect; re-park anchoring + #134 law untouched. Battery 41/41 GREEN at
   this tree (<run>/work/fixpass/battery.txt), skill_docs/scrub/validate
   GREEN; full-suite admission re-run recorded at the ship tip.
+
+- lap: census-cadence rework (2026-12-02, owner field evidence after the
+  fixpass push; tip a0454469)
+  command: `node tests/test_poll_census_wide_w1.mjs` and the full desktop
+  `.mjs` sweep, plus `python3 tests/test_census_pages_full_yjp.py
+  tests/test_runs_offloop_ey31s.py`, `scripts/changelog_assemble.py check`,
+  `python3 tests/test_release_identity_crew2a.py`,
+  `hermes plugins validate .`, `python3 scripts/make_public.py /tmp/pub4`
+  verdict: the reviewed census-blindness red is CLOSED at the client root —
+  `listQuery().refetchInterval` now answers census-wide (liveness fact ->
+  status histogram -> window only where the census cannot answer), two tiers
+  only, pure, co-sizing and query shape untouched; the whole desktop `.mjs`
+  case set is GREEN (the one bare-file red, `observe_outcome_cj2.mjs`, is a
+  CLI-argv harness, not a suite case — absent from the suite ledger); cheap
+  gates GREEN; `test_pack_provenance_w2n05.py` stays red with its BASE
+  identity (missing pack member, #739 bytes-vs-rev lineage). Full detail:
+  FINDINGS-oaro.md §Census lap.
