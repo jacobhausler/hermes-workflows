@@ -181,7 +181,7 @@ See [grammar](references/grammar.md#terminal-postmortem-optional) for validation
 publication guards, and crash recovery.
 
 - `node.failed` events carry `error_class` from the closed set defined in code
-  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
+  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
@@ -235,10 +235,10 @@ publication guards, and crash recovery.
   provider '<alias>' …`) is a deterministic INPUT error, not transient transport — the node
   fails on the FIRST attempt (the class is outside both retry ladders, the respawn budget is
   never burned) and the error names the fix: the node's provider pin or the seat config.
-  `fatal_quota` (#24): a 429 whose own text carries a reset horizon beyond the run's
-  reach — fails on the FIRST attempt (the retry ladder cannot beat a multi-day reset)
-  and stamps the model into the seat quota cache; the door then refuses a launch on
-  that model until the horizon passes (one recovery ping first).
+  `quota_exhausted` (#24): a quota-family 429/402 — a parseable reset horizon rides
+  `retry_after_seconds` and is honored even when it exceeds the ladder's reach (first-
+  attempt death); the model is stamped into the seat quota cache and the door refuses a
+  relaunch until the horizon passes (one recovery ping first).
   `lease_busy`: a child that exited rc=130 with the CLI's own fail-closed lease notice
   (`Stopped waiting for another Hermes process on this session. Your message was not
   processed.`) lost the session-lease race — another Hermes process held the session
@@ -253,7 +253,7 @@ publication guards, and crash recovery.
   WITHOUT the notice keeps its existing classification untouched.
   `ratelimit` (#54): a credential-window 429 — the child's stdout carries the CLI's
   own `... credentials are rate-limited for <model> ...` banner. Classified BEFORE
-  transport/fatal_quota (the banner wins even when quota phrases co-occur: this death
+  transport/quota_exhausted (the banner wins even when quota phrases co-occur: this death
   never stamps the quota cache — the seat is fine, the credential window is closed).
   The node PARKS at jittered ~5-minute intervals (300 s ± 20% default; run.json
   meta keys `ratelimit_interval`/`ratelimit_jitter`). The wall is a real
@@ -420,8 +420,7 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 10. **A run's fingerprint lives in `runner_exit.json` (with `reason` +
     `fp_rule_version`); `run.json` carries no fingerprint.** Same-shape trap:
     A shelf row saved from a *run-id* carries the run-dir digest (budgets baked
-    in; arg-channel launch widths stripped — the run.json `knob_arg_keys` stamp
-    names them, est-yka3m), only save-from-*file* carries the template's own `source_digest`. The
+    in; arg-channel launch widths stripped), only save-from-*file* carries the template's own `source_digest`. The
     door writes `source` only when passed explicitly — a null-source row is a
     bare save, not a broken shelf.
 11. **Changed an example graph? Its diagram is derived, never drawn.** Edit the

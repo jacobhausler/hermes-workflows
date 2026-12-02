@@ -11,7 +11,7 @@ finally landed transport_exhausted with the respawn budget burned.
 The law this pin enforces: a child that dies rc!=0 inside the short window AND
 whose captured output matches provider/alias config errors lands the node
 `failed` with typed error_class `config_input` on ONE spawn — no respawn, and
-the per-run retry budget (_retries_left) is not burned (the #24 fatal_quota law
+the per-run retry budget (_retries_left) is not burned (the #24 quota_exhausted law
 applied to config typos). The window is the precision guard: the same capture
 dying late keeps its existing classification.
 

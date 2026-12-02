@@ -218,7 +218,7 @@ Read the class, not the prose.
 | `early_death` | Progressed death, bounded set | Automatic: ONE machine-resume re-drive (`retry.bounded`) |
 | `effect_receipt` | Declared effects with no provable receipt at commit; proven-fail | Write/prove the artifact, then re-drive — outside both ladders |
 | `fanout_empty` | A settled router with no satisfiable edge (`on_fail:"skip"` included) | Fix the items source; the empty router fails the run by law |
-| `fatal_quota` | A 429 whose own text carries a reset horizon beyond the run's reach | Switch models until the horizon passes; the seat cache refuses launches on that model |
+| `quota_exhausted` | A 429 whose own text carries a reset horizon beyond the run's reach (historical name `fatal_quota`) | Switch models until the horizon passes; the seat cache refuses launches on that model |
 | `forbidden_model` | The resolved route hits the seat ∪ graph forbidden floor | Re-pin to a permitted model (an invalid seat floor fails closed) |
 | `incomplete_work` | done/partial over a declared `repo:` lane with uncommitted TRACKED changes (`lane_dirty`) | Commit in the lane, then amend/re-run re-drives the node |
 | `inputs` | Explicit `inputs:` ref missing or unresolvable at spawn | Fix the ref — a committed `skipped` head is the one sentinel exception |

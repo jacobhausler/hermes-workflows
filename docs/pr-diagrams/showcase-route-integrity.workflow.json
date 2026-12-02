@@ -147,7 +147,7 @@
       "lane": "runner",
       "col": 5,
       "type": "database",
-      "label": "fatal_quota cache",
+      "label": "quota cache",
       "sublabel": "refuse relaunch until reset",
       "width": 200
     }
