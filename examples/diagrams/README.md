@@ -25,6 +25,32 @@ python3 scripts/diagram_readme.py             # rebuild this table (derived)
 python3 scripts/graph_diagram.py --check --all # CI freshness gate: exit 1 on drift
 ```
 
+Shoot-loop preconditions, measured so the next author does not debug the
+installer. The headless-shell the screenshot step needs is installed through
+`@puppeteer/browsers`, and that install requires **`unzip` on PATH**: without
+it the download succeeds and the *extract* step dies, which reads like a
+network failure until you look at the tail (older builds printed only
+`All providers failed` / `IncompleteInstallationError` and named nothing):
+
+```text
+Error: All providers failed for chrome-headless-shell 158.0.8127.91:
+  - DefaultProvider: Extraction failed: no zip archiver is available. Install
+    `unzip` (or `tar.exe`/Powershell on Windows), or add the optional `yauzl`
+    dependency.
+```
+
+So: install `unzip` (or add the optional `yauzl` dependency) before the lap.
+The stdlib fallback is `zipfile.ZipFile(a).extractall(b)` — measured: it drops
+the archive's 0o755 mode to 0644, so `chmod +x` the binary afterwards or the
+shot step cannot exec it.
+
+The viewer-chrome strip is in-place. `.gitignore` ignores
+`examples/diagrams/*.html` (~740 KB each), which also swallows a
+`<name>.shot.html` strip variant: the pre-strip render, the stripped copy
+and the QA receipt are the disposable half of the lap — delete them after
+the shot rather than stranding an untracked megabyte in the working tree.
+The committed truth stays the `<name>.candidate.json` + `<name>.png` pair.
+
 | example | diagram | candidate sha256 | png sha256 | profile | gates |
 |---|---|---|---|---|---|
 | examples/basics/approve-publish.json | [approve-publish.png](approve-publish.png) | `c9bc5e7a609a668e` | `64a6ae89c2d2c8bf` | standard | derived + rendered via vendored archify; browser-check done (local chromium (snap) headless --screenshot at 1512px width; archify viewer toolbars (.toolbar, .diagram-nav) hidden by injected style before capture, no PATH/MAP/LENS/zoom visible in any shot; vision-QA lap per png (clip, legibility, counts vs legend), no-clip, legible, chrome-free); receipts in qa/ (generator + renderer version-stamped) |

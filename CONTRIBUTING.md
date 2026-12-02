@@ -37,7 +37,16 @@ python3 scripts/suite.py . ci-fix --baseline <measured-exits.json>
                                                   # (a committed all-green ledger cannot classify —
                                                   # pass exits measured on the merge-base instead)
 hermes plugins validate .                         # → Validation passed.
-python3 scripts/make_public.py /tmp/public-tree   # → 0 scrub hits
+python3 tests/test_docs_hint_cap_73c.py           # required whenever the diff touches AGENTS.md:
+                                                  # the file loads through core's subdirectory-hint
+                                                  # path, capped at 32,000 CHARS (not bytes), and
+                                                  # over the cap the middle sections are dropped
+                                                  # with only a log line as trace — see
+                                                  # references/development.md §AGENTS.md hint cap
+python3 scripts/make_public.py "$(mktemp -d)/pub" # → 0 scrub hits; the target must be FRESH
+                                                  # (an existing non-empty dir is refused: rc=1
+                                                  # "refusing: target exists and is not empty",
+                                                  # so a fixed /tmp path reds on the second lap)
 python3 scripts/pr_tag_audit.py                   # release step: every `(open PR #NN)` doc tag still
                                                   # points at an OPEN PR; a merged PR's tag must be
                                                   # rewritten to (shipped in vX) in that release commit
