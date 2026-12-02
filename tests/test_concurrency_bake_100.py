@@ -37,7 +37,13 @@ class ConcurrencyBake100(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "home").mkdir()
         env = patch.dict(os.environ, {"WF_RUNS_ROOT": str(self.root / "runs"),
-                                      "HERMES_HOME": str(self.root / "home")})
+                                      "HERMES_HOME": str(self.root / "home"),
+                                      # est-xfcps: this test pins the ABSENT-knob
+                                      # meta key set, so the env-gated scratch
+                                      # stamp must be deterministically off —
+                                      # the marker is a per-test opt-in and
+                                      # must not leak in from a lane shell.
+                                      "WF_TEST_SCRATCH": ""})
         env.start()
         self.addCleanup(env.stop)
         wf_test_isolation.install(door)  # resolver-level pin, not a _CTX substitute

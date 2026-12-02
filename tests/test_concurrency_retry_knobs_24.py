@@ -57,6 +57,10 @@ _spec = importlib.util.spec_from_file_location("hw", ROOT / "__init__.py")
 hw = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(hw)
 # S3 (test_shelf_isolation_71): a bare env drop is not a sandbox — pin the door's
 # settings.runs_root channel beside it, like every other in-process door writer.
+# est-xfcps: this file asserts the frozen run.json key set; the env-gated scratch
+# stamp must be deterministically off for this process (a lane shell may export
+# the marker; install() setdefaults and will not override this force).
+os.environ["WF_TEST_SCRATCH"] = ""
 import wf_test_isolation
 wf_test_isolation.install(hw)
 

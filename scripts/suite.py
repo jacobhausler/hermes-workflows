@@ -333,9 +333,17 @@ _KEEP_WF_ENV = {'HERMES_WF_HERMES_BIN'}
 _NO_SESSION_IDENTITY = {k for k in os.environ
                         if k.startswith('HERMES_SESSION_')
                         or k.startswith('HERMES_UI_SESSION_')}
+# est-xfcps: the scratch-marker family is a per-test opt-in (it exists to
+# suppress OWNER wakes, and a delivery-matrix test that WANTS its wake must
+# not wear one). The suite strips an ambient WF_TEST_* so a lane shell's
+# export can never decide suite outcomes — the same determinism law as the
+# session-identity strip above (suite-launched runs need no marker: no owner
+# stamp, no wake).
+_NO_TEST_SCRATCH = {'WF_TEST_SCRATCH', 'WF_TEST_SUITE'}
 _base_env = {k: v for k, v in os.environ.items()
              if (not k.startswith('HERMES_WF_') or k in _KEEP_WF_ENV)
              and k not in _NO_SESSION_IDENTITY
+             and k not in _NO_TEST_SCRATCH
              # sys-1w0hoy (ask 1, via #580): strip ambient PYTHONPATH so an
              # agent-terminal/cron leak can never decide suite outcomes.
              and k != 'PYTHONPATH'}

@@ -3750,6 +3750,18 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             # the inherited dispatcher env; interactive chats ride today's
             # HERMES_SESSION_ID inheritance untouched.
             "owner": _owner_stamp()}
+    # est-xfcps (BUGHUNT-v203(a)9): the ephemeral test-run marker, committed at
+    # the door beside the owner stamp. scripts/suite.py and writer tests that
+    # self-pin launch with WF_TEST_SCRATCH=1; the stamp makes the throwaway
+    # status a durable run fact, so every re-drive suppresses the owner wake
+    # (wf._wake_suppression, reason `test_scratch`) instead of billing the
+    # triggering lane a turn for a dir tempfile teardown already destroyed.
+    # WF_TEST_SUITE names the emitting suite (rides the wake probe row, never
+    # owner prose — AUTHORITY LAW r5). Unset marker => no key: a plain run's
+    # run.json stays byte-identical (the golden key set).
+    if str(os.environ.get("WF_TEST_SCRATCH") or "").strip() == "1":
+        _suite = str(os.environ.get("WF_TEST_SUITE") or "").strip()[:120]
+        meta["ephemeral_test"] = {"suite": _suite or None}
     if concurrency_meta:
         meta.update(concurrency_meta)
     # hw-23c (est-mcwq6): author-reachable retry knobs, VALIDATED AT THE DOOR

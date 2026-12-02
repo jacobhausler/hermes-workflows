@@ -45,7 +45,8 @@ spec.loader.exec_module(door)
 import wf_test_isolation as _iso  # noqa: E402
 _iso.install(door)
 
-LANE_ENV_KEYS = ("WF_RUNS_ROOT", "HERMES_WF_RUN_ID", "HERMES_WF_RUN_DIR")
+LANE_ENV_KEYS = ("WF_RUNS_ROOT", "HERMES_WF_RUN_ID", "HERMES_WF_RUN_DIR",
+                 "WF_TEST_SCRATCH", "WF_TEST_SUITE")
 
 
 def canon_sha(g):
@@ -92,6 +93,14 @@ with tempfile.TemporaryDirectory(prefix="params-bwv0h-") as td:
         os.environ["WF_RUNS_ROOT"] = str(sandbox / "runs")
         os.environ.pop("HERMES_WF_RUN_ID", None)
         os.environ.pop("HERMES_WF_RUN_DIR", None)
+        # est-xfcps (BUGHUNT-v203(a)9): every child graph this file launches is
+        # an ephemeral test run in a tempdir fixture — mark it so the runner's
+        # lifecycle wakes never bill the triggering lane a turn for a run dir
+        # teardown already destroyed. Direct (non-suite) invocations in a live
+        # seat carry the owner stamp, so the opt-in belongs HERE, not in the
+        # launcher's shell. Attribution names this suite.
+        os.environ["WF_TEST_SCRATCH"] = "1"
+        os.environ["WF_TEST_SUITE"] = "tests/test_params_contract_bwv0h.py"
         (sandbox / "runs" / "library").mkdir(parents=True)
         os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fixtures" / "11-golden-fake.py")
         os.environ["GOLDEN_FAKE"] = str(HERE / "fake")
