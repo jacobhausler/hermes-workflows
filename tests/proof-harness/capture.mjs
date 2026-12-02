@@ -4208,7 +4208,7 @@ async function main() {
     // The pane column only becomes real once the splash clears (field-proven:
     // global innerText/clicks pass on DOM UNDER a CONNECTING overlay). The
     // pane-rendered content can only come from GET /api/plugins/hermes-workflows/.
-    // 2.1 rail re-home (field-proven callindor ovb2/ovg2 diagnostics): the
+    // 2.1 rail re-home (field-proven on the estate box, ovb2/ovg2 diagnostics): the
     // overhaul re-cut moved the fleet list into the narrow nav rail (right
     // edge < xMin at the default), so the pane predicate is side-configurable
     // for the rail dock: UI2_PROOF_PANE_XMIN lowers the floor,
@@ -5194,7 +5194,7 @@ async function main() {
         const r = spawnSync(hermesAbs, chatArgs, {
           encoding: 'utf8', timeout: 240_000, maxBuffer: 32 * 1024 * 1024, env: benchEnv });
         if (r.error || r.status !== 0) {
-          // Bank the FULL child output before dying (field-proven callindor
+          // Bank the FULL child output before dying (field-proven on the estate box
           // ovb2: the die-message excerpt only carried the session_id echo,
           // the real provider error was lost with the archived out dir).
           const fail = path.join(A.outDir, 'seed', 'oneshot-fail.txt');
@@ -5514,7 +5514,7 @@ async function main() {
         // run under the SAME lane_key while the incumbent is unfinished
         // (returns the incumbent's id, no spawn) — and the incumbent pane run
         // is blank-owner by the same law, so dedup would keep the strip
-        // hidden forever (field-proven callindor ovb2: the relaunch returned
+        // hidden forever (field-proven on the estate box, ovb2: the relaunch returned
         // the pane run's own id, run.json owner null, tray row absent 45 s).
         // A suffixed key really spawns, and the l8i label-first title law is
         // still witnessed on the tray row (its own label).
