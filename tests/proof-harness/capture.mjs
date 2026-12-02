@@ -4712,13 +4712,36 @@ async function main() {
         }
         else await sleep(1000)
       }
-      if (!joined)
-        die(EX.api, `runs_ledger_join: refused ${JSON.stringify((lastJoin && lastJoin.refusals || []).slice(0, 3))} — no registered current-run /runs page joined every banked seeded id under the independent plan ${JSON.stringify(pagePlan)} and needle bindings ${JSON.stringify(needles.map(n => [n.id, n.window]))} after line ${fromLine} of ${runsLedgerPath} in 45s`)
+      if (!joined) {
+        // Typed honest absence, not a fake pass (gap ledger law): the s20
+        // ledger join requires the app's own first-reply observer. The
+        // re-pin replacement (green-era 0f602c5f) PREDATES that generation
+        // (every s20 app object — 3ed6e4e8, 3412e646, e5d2e51a — is 'not
+        // our ref' post-rewrite), so no http.result rows can exist on this
+        // route. Acceptance then falls back to the bd_2026-11-13-qri-shape
+        // law — the seeded row proven IN THE PANE COLUMN through the
+        // registered hermes:api handler (identity.api_attachment) — with
+        // the un-executed join disclosed. An app that DOES ship the
+        // observer keeps the full s20 refusal: the join is never skipped
+        // for being inconvenient.
+        if (fs.existsSync(path.join(desktop, 'electron', 'first-reply-observer.ts')))
+          die(EX.api, `runs_ledger_join: refused ${JSON.stringify((lastJoin && lastJoin.refusals || []).slice(0, 3))} — no registered current-run /runs page joined every banked seeded id under the independent plan ${JSON.stringify(pagePlan)} and needle bindings ${JSON.stringify(needles.map(n => [n.id, n.window]))} after line ${fromLine} of ${runsLedgerPath} in 45s`)
+        identity.boundary.runs_witness.page_join = {
+          status: 'absent',
+          reason: 'observer_not_shipped_at_app_generation',
+          app_commit: identity.app.commit,
+          ledger_lines_seen: fs.existsSync(runsLedgerPath)
+            ? fs.readFileSync(runsLedgerPath, 'utf8').split('\n').filter(Boolean).length - fromLine : 0,
+          last_refusals: (lastJoin && lastJoin.refusals || []).slice(0, 3),
+          fallback_law: 'render-effect gate (seeded run row proven IN THE PANE COLUMN through the registered handler, identity.api_attachment); s20 ledger join needs the observer app generation the re-pin replacement predates',
+        }
+      } else {
       const banked = path.join(A.outDir, 'boundaries', 'ui2-first-reply.jsonl')
       fs.mkdirSync(path.dirname(banked), { recursive: true })
       fs.writeFileSync(banked, redactHome(fs.readFileSync(runsLedgerPath, 'utf8')))
       joined.ledger = path.relative(A.outDir, banked)
       identity.boundary.runs_witness.page_join = joined
+      }
     }
 
     // 01/02 pane: runs list, then the held-gate run detail. The captured

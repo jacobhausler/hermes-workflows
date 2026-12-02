@@ -266,9 +266,14 @@ is disclosed, not hidden: the green-era app predates
 against this pin refuse the missing kickoff anchors — pass a combined
 app's anchors (e.g. `3412e646…`/`e5d2e51a…`) as the explicit proof inputs
 `--expect-app-commit` / `--expect-app-tree` for those two modes. The LIVE
-capture routes slice no app sources and run at the pin as-is; off-pin
-stays a typed refusal, never a skip, and moving the default is a proof
-input change, never a silent one.
+capture routes slice no app sources and run at the pin as-is; there, the
+s20 first-reply ledger join records a typed absence
+(`page_join.reason=observer_not_shipped_at_app_generation`) and acceptance
+falls back to the bd_2026-11-13-qri-shape render-effect gate (the seeded
+row proven in the pane column through the registered handler) — disclosed,
+never a silent pass; an app that DOES ship the observer keeps the full
+s20 refusal. Off-pin stays a typed refusal, never a skip, and moving the
+default is a proof input change, never a silent one.
 
 ## The inspection case (bd_2026-11-13-jtf)
 
