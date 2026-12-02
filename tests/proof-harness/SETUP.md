@@ -497,6 +497,11 @@ On a loaded box (crew waves), first paint can outgrow the 60 s default and
 the run dies exit 5 while vite/CDP are healthy — pass
 `--paint-budget 300`. Parallel lanes pick distinct
 `--cdp-port/--renderer-port` pairs (preflight refuses busy ports at exit 4).
+On the 2.1 overhaul layout the WORKFLOWS fleet list docks into the nav rail,
+whose right edge sits left of the historical pane-column floor; live cases
+run with `UI2_PROOF_PANE_XMIN=0 UI2_PROOF_PANE_XMAX=290` so the seeded row
+passes the SAME deepest-leaf + occlusion predicate where the pane actually
+paints (the paneRegion comment in capture.mjs names the field evidence).
 
 Before this driver lands, use the existing real-client QA driver:
 `node ~/.hermes/skills/hermes-workflows-ui-qa/scripts/wfqa.mjs <cmd> [args]`

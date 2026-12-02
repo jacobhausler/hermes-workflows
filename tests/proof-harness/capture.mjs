@@ -672,6 +672,7 @@ function columnTextJS(region) {
       const r = el.getBoundingClientRect();
       if (!(r.width > 0 && r.height > 0)) continue;
       if (r.x + r.width < R.xMin || r.y < R.yMin) continue;
+      if (R.xMax !== undefined && r.x >= R.xMax) continue;
       if (r.y + r.height > innerHeight - R.bottomMargin) continue;
       out.push(t);
     }
@@ -2629,6 +2630,7 @@ function locateJS(needle, { exact = false, nth = null, ci = false, region = null
         if (!(r.width > 0 && r.height > 0)) return false;
         if (region) {
           if (r.x + r.width < (region.xMin ?? 0)) return false;
+          if (region.xMax !== undefined && r.x >= region.xMax) return false;
           if (r.y < (region.yMin ?? 0)) return false;
           if (r.y + r.height > innerHeight - (region.bottomMargin ?? 0)) return false;
         }
@@ -4198,7 +4200,19 @@ async function main() {
     // The pane column only becomes real once the splash clears (field-proven:
     // global innerText/clicks pass on DOM UNDER a CONNECTING overlay). The
     // pane-rendered content can only come from GET /api/plugins/hermes-workflows/.
-    const paneRegion = { xMin: 440, yMin: 40, bottomMargin: 90 };
+    // 2.1 rail re-home (field-proven callindor ovb2/ovg2 diagnostics): the
+    // overhaul re-cut moved the fleet list into the narrow nav rail (right
+    // edge < xMin at the default), so the pane predicate is side-configurable
+    // for the rail dock: UI2_PROOF_PANE_XMIN lowers the floor,
+    // UI2_PROOF_PANE_XMAX adds a ceiling (r.x >= xMax rejects main-canvas
+    // hits). The deepest-leaf + occlusion law itself is UNCHANGED — the same
+    // predicate, aimed at where the pane actually paints; candidate plugin
+    // bytes untouched.
+    const paneRegion = (() => {
+      const r = { xMin: process.env.UI2_PROOF_PANE_XMIN !== undefined ? Number(process.env.UI2_PROOF_PANE_XMIN) : 440, yMin: 40, bottomMargin: 90 };
+      if (process.env.UI2_PROOF_PANE_XMAX !== undefined) r.xMax = Number(process.env.UI2_PROOF_PANE_XMAX);
+      return r;
+    })();
     await waitConnected(cdp, probeBudgetMs);
     const shots = [];
     // Field-proven (pair regen try2): route-restore can re-mount the chat
