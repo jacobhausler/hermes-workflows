@@ -14,7 +14,9 @@ exists — the release number becomes fold output; the owner gate stays on the r
 Pinned here: the bump-header grammar and its refusals; the floor arithmetic; the tag
 lookup against refs/tags AND origin with the annotated-tag PEEL on scratch git fixtures
 (never the network); fold's write-refusal on a floor collision (WARN-only when origin
-is unreachable); plan's separate parity / uniqueness / re-issue lines; and the shipped
+is unreachable); plan's separate parity / uniqueness / re-issue lines; the freeze leg's
+--adjudication-ledger refusals (open, empty, and missing ledgers refuse; a disposed-only
+ledger is the control); and the shipped
 repo state: the pending fragments floor at 2.0.0, and the post-1.4.13 behavior fixes
 (door lint, census poll) carry fragments so the section's self-claim can become true
 again at the next fold.
@@ -236,6 +238,54 @@ rep = json.loads(r.stdout)
 check("fail-closed: an unverifiable uniqueness check refuses the plan",
       r.returncode != 0 and any("unverified" in x for x in rep["refusals"]), rep)
 
+# --- 5b. adjudication ledger: the freeze refuses to tag while a row is open ---------
+led = tmp() / "ledger"
+led.mkdir(parents=True)
+(open_ledger := led / "ADJUDICATION-exemplar.md").write_text(
+    "# Adjudication — exemplar\n\n"
+    "## backlog rows (named from live evidence)\n\n"
+    "L-1 Freeze leg: refuse the tag while the ledger is nonzero\n"
+    "    continuation prose, marker-free\n"
+    "L-2 Tuning leg\n    disposition: rides the rollout\n"
+    "- [ ] L-3 Checkbox, still open\n"
+    "- [x] L-4 Checkbox, closed\n"
+    "R2 — a ruling paragraph at column zero is prose, not a row\n", encoding="utf-8")
+(closed_ledger := led / "closed.md").write_text(
+    "L-1 First\n    disposition: recorded at the cut\n"
+    "- [x] L-2 Second, closed by its checkbox\n", encoding="utf-8")
+(empty_ledger := led / "empty.md").write_text(
+    "# ledger\n\nno rows at this shape\n", encoding="utf-8")
+green_dir = fdir({"pn.md": "bump: patch\nfeat: next\n"})
+r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR,
+        "--adjudication-ledger", str(open_ledger), "--json")
+rep = json.loads(r.stdout)
+check("an open adjudication ledger refuses the plan before any tag exists",
+      r.returncode != 0 and any("adjudication ledger open" in x for x in rep["refusals"]),
+      rep["refusals"])
+check("the refusal names exactly the undisposed rows (checkbox and prose markers both parse)",
+      rep["adjudication"]["open"] == ["L-1", "L-3"], rep["adjudication"])
+check("the floor tag is free — the refusal is the ledger, not a collision",
+      rep["floor_tag"]["state"] == "free" and rep["reissue"] is False, rep)
+r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR,
+        "--adjudication-ledger", str(closed_ledger), "--json")
+rep = json.loads(r.stdout)
+check("a closed ledger permits normal planning (control)",
+      r.returncode == 0 and rep["ok"] and rep["adjudication"]["open"] == [], rep)
+r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR, "--json")
+rep = json.loads(r.stdout)
+check("without the switch the plan reads unchanged (adjudication key is null)",
+      r.returncode == 0 and rep["adjudication"] is None, rep)
+r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR,
+        "--adjudication-ledger", str(empty_ledger), "--json")
+rep = json.loads(r.stdout)
+check("a zero-row ledger refuses — an empty file never reads as a closed ledger",
+      r.returncode != 0 and any("no 'L-<n>' row" in x for x in rep["refusals"]), rep["refusals"])
+r = cli("plan", "--dir", str(green_dir), "--repo", str(g), "--current", CUR,
+        "--adjudication-ledger", str(led / "missing.md"), "--json")
+rep = json.loads(r.stdout)
+check("a missing ledger refuses — unknown is never invented (rule 4c.8)",
+      r.returncode != 0 and any("unreadable" in x for x in rep["refusals"]), rep["refusals"])
+
 # --- 6. the shipped repo state -------------------------------------------------------
 real = ROOT / "changelog.d"
 check("check() ships clean", clga.violations(real) == [], clga.violations(real))
@@ -257,7 +307,8 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
     # pending here is undeclared and fails. The entries retire themselves: once
     # the next cut folds the fragments, the pending set reads patch-only again
     # and the check holds trivially.
-    CAMPAIGN_FLOORS = {"frozen-route-strip-removed": "major", "wp-broker": "minor"}
+    CAMPAIGN_FLOORS = {"frozen-route-strip-removed": "major", "wp-broker": "minor",
+                       "est-jwhw0-ledger-freeze": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
