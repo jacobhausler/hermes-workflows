@@ -55,7 +55,7 @@ def mk(run_id, nodes, extra=None):
     (r / "nodes").mkdir(parents=True)
     (r / "gates").mkdir()
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": nodes}))
-    cfg = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 60}
+    cfg = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 90}
     cfg.update(extra or {})
     (r / "run.json").write_text(json.dumps(cfg))
     return r
@@ -110,10 +110,19 @@ HOME.mkdir(parents=True); RUNS.mkdir()
 door = load_door()
 
 # ---- (1) cue injected exactly once at the soft-cap, on the steer channel ----
-# (3) stays exactly one across the runner's respawn/re-drive (idempotence)  ----
-CAP = 30
+# ---- (3) stays exactly one across the runner's respawn/re-drive (idempotence) ----
+# est-jwhw0.1 re-budget (the "wall-timeout beats turn cap" red): the loaded box
+# grows the fake's per-turn cost (sleep + live state.db commit + runner poll) to
+# ~2.3 s/turn observed under 8-way suite contention, so a 30-turn walk under a
+# 60 s wall timed out around turn 26 — the wall beat the hard cap and every
+# cap-shaped check below went red together (green solo at ~0.3 s/turn). A
+# 12-turn walk under a 90 s wall reaches BOTH the soft-cap (turn 7) and the hard
+# cap with ~3x observed-load margin: the cue and the cap death become
+# load-deterministic, and the file stays well inside the suite's per-file wall.
+CAP = 12
 r = mk("bbfy-lane", [{"id": "a", "type": "agent", "goal": "bbfy lane budget", "max_turns": CAP}])
-wf("bbfy-lane", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.25"})
+wf("bbfy-lane", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.25",
+                 "FAKE_BUDGET_MT": str(CAP)})   # walk length == tested cap, loaded or not
 
 rows = cue_rows(r)
 check("(1) exactly ONE budget cue line was injected", len(rows) == 1,
@@ -180,7 +189,7 @@ check("(4) stop_reason.kind == budget (cue-then-cap death, runner-authored fact)
 # ---- (2) no injection while the lane stays above the soft-cap ----
 r = mk("bbfy-early", [{"id": "b", "type": "agent", "goal": "bbfy early finish", "max_turns": CAP}])
 wf("bbfy-early", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.25",
-                  "FAKE_BUDGET_STOP_AT": str(CAP - 10)})   # answers cleanly at 20 of 30
+                  "FAKE_BUDGET_STOP_AT": str(CAP - 10)})   # answers cleanly at 2 of 12
 rec = json.loads((r / "nodes" / "b.json").read_text())
 check("(2) the early lane really succeeded", rec.get("status") == "done", str(rec.get("status")))
 check("(2) NO cue injected under the soft-cap", cue_rows(r) == [], json.dumps(cue_rows(r))[:200])
@@ -207,7 +216,7 @@ check("(2b) class present, kind ABSENT (no cue = never claim budget)",
 r = mk("bbfy-knob", [{"id": "d", "type": "agent", "goal": "bbfy knob margin", "max_turns": CAP}],
        extra={"budget_cue_margin": 2})
 wf("bbfy-knob", {"FAKE_MODE": "budget_lane", "FAKE_BUDGET_TICK": "0.25",
-                 "FAKE_BUDGET_STOP_AT": str(CAP - 4)})     # answers at 26: inside margin 5, outside margin 2
+                 "FAKE_BUDGET_STOP_AT": str(CAP - 4)})     # answers at 8: inside margin 5 (cue at 7), outside margin 2 (cue at 10)
 rec = json.loads((r / "nodes" / "d.json").read_text())
 check("(5) knob lane succeeded on its own", rec.get("status") == "done", str(rec.get("status")))
 check("(5) margin=2 means NO cue at 4 turns left", cue_rows(r) == [], json.dumps(cue_rows(r))[:200])

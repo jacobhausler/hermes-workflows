@@ -186,16 +186,25 @@ print("RID=" + rid, flush=True)
 p = Path(os.environ["FAKE_PID_LOG"])
 # READY := the run is ADMITTED (wf.pid stamped by the runner) AND the child is
 # visibly cooking — the preconditions are race-free, no sleep-based waits.
+# est-jwhw0.1 (the RID-without-READY fixture race): READY must be CONDITIONAL.
+# The old fixture printed READY unconditionally after a 20 s bound, so on a
+# loaded box the sweep fired on a runner that had not adopted/stamped yet and
+# the pre-sweep checks went red under contention (green solo). The bound is now
+# generous (90 s) and NOTREADY is a loud fixture death, never a silent READY.
 t = time.time()
-while time.time() - t < 20:
+_ready = False
+while time.time() - t < 90:
     try:
         admitted = int((Path(os.environ["HERMES_HOME"]) / "workflows" / rid / "wf.pid").read_text().strip()) > 0
     except (OSError, ValueError):
         admitted = False
     if admitted and p.exists() and p.read_text().strip():
+        _ready = True
         break
     time.sleep(0.05)
-print("READY", flush=True)
+print("READY" if _ready else "NOTREADY", flush=True)
+if not _ready:
+    sys.exit(1)
 """
 Caller = scratch / "caller.py"          # scratch, never tests/ (91b9a3de precedent)
 Caller.write_text(CALLER_SRC + 'time.sleep(float(os.environ.get("CALLER_LIFE", "300")))\n')
@@ -212,8 +221,9 @@ def launch_caller(script, life=None):
                          text=True, start_new_session=True, cwd=str(BUILD))
     rid, ready = None, False
     t0 = time.time()
-    while time.time() - t0 < 40:
-        r, _, _ = select.select([p.stdout], [], [], max(0.0, 40 - (time.time() - t0)))
+    _READ_BOUND = 150        # must exceed the caller's 90 s READY bound
+    while time.time() - t0 < _READ_BOUND:
+        r, _, _ = select.select([p.stdout], [], [], max(0.0, _READ_BOUND - (time.time() - t0)))
         if not r:
             break
         line = p.stdout.readline()
@@ -224,11 +234,15 @@ def launch_caller(script, life=None):
         elif line.startswith("READY"):
             ready = True
             break
+        elif line.startswith("NOTREADY"):
+            break            # loud fixture timeout: ready stays False, checks name it
     return p, rid, ready
 
-def settle(rid, budget=40.0):
+def settle(rid, budget=90.0):
     """Poll status ONLY (no respawn): recovery must come from the SURVIVING
-    runner, not from a door re-spawn."""
+    runner, not from a door re-spawn. est-jwhw0.1: the 40/30 s bounds sat inside
+    the loaded end-to-end floor (door->daemonized runner->fake child->commit);
+    these remain condition-bounded — a healthy run commits in seconds."""
     t0 = time.time()
     while time.time() - t0 < budget:
         st = call(action="status", run_id=rid)
@@ -247,7 +261,7 @@ def wfpid_of(rid):
 r0 = call(action="run", graph=SLOW)
 rid0 = r0.get("run_id")
 check("T0 run launches", bool(rid0), r0)
-st0 = settle(rid0, 30)
+st0 = settle(rid0)
 check("T0 run completes", st0.get("status") == "done", json.dumps({k: st0.get(k) for k in ("status", "runner_live")}))
 
 # ---- T1 PROPERTY (a): ordinary caller-tree escape + live-parent sweep ----------
@@ -264,7 +278,7 @@ check("T1 caller launched the run through the door", bool(rid1) and ready1, f"ri
 if rid1 and ready1:
     rpid = wfpid_of(rid1)
     t0 = time.time()                            # preconditions race-free, generous
-    while time.time() - t0 < 10:
+    while time.time() - t0 < 45:
         rpid = wfpid_of(rid1)
         if rpid > 0 and alive(rpid):
             break
@@ -335,17 +349,31 @@ if rid2 and ready2:
 # ---- T3 admission law under daemonization ---------------------------------------
 # (a) contender against a LIVE run: exactly one WORKFLOW_BUSY loser, and the loser
 # must NOT stamp wf.pid (door must not stamp a pid it cannot observe).
-r3 = call(action="run", graph=SLOW)
+# est-jwhw0.1: T3a uses a 12 s cook (vs T0-T2's 4 s) so the loser cannot race
+# the winner's NATURAL completion on a loaded box — with a late stamp under
+# contention, a 4 s run could release the flock before the loser's interpreter
+# even reached it, turning the guaranteed loser into an unseen full run.
+SLOW12 = {"name": "daemonize8-slow12", "nodes": [
+    {"id": "slow", "type": "agent", "goal": "SLEEP 12 cook the report"}]}
+r3 = call(action="run", graph=SLOW12)
 rid3 = r3["run_id"]
 t0 = time.time()
-while wfpid_of(rid3) <= 0 and time.time() - t0 < 15:
+while wfpid_of(rid3) <= 0 and time.time() - t0 < 45:
     time.sleep(0.05)
 winner = wfpid_of(rid3)
 rdir3 = runs / rid3
 hw._spawn_runner(rdir3)                        # guaranteed loser (flock held)
-time.sleep(1.0)
-busy = sum(1 for line in (rdir3 / "runner.log").read_text(errors="replace").splitlines()
-           if "WORKFLOW_BUSY" in line)
+# est-jwhw0.1: the loser's WORKFLOW_BUSY line lands when its interpreter comes
+# up — a fixed 1 s read lost that race on a loaded box. Bounded poll instead;
+# exactly-one is asserted after it lands (there is only one loser process).
+t0 = time.time()
+busy = 0
+while time.time() - t0 < 30:
+    busy = sum(1 for line in (rdir3 / "runner.log").read_text(errors="replace").splitlines()
+               if "WORKFLOW_BUSY" in line)
+    if busy >= 1:
+        break
+    time.sleep(0.2)
 check("T3a concurrent spawn against live runner -> exactly one WORKFLOW_BUSY", busy == 1, f"busy={busy}")
 check("T3a loser did NOT stamp wf.pid (== the live winner's pid; ready-pipe stamp law)",
       wfpid_of(rid3) == winner and alive(winner), f"wf.pid={wfpid_of(rid3)} winner={winner}")
@@ -362,10 +390,17 @@ rdir4 = runs / base3
                                             "hermes_bin": os.environ["HERMES_WF_HERMES_BIN"]}))
 th = [threading.Thread(target=lambda: hw._spawn_runner(rdir4)) for _ in range(2)]
 for t in th: t.start()
-for t in th: t.join(timeout=15)
-time.sleep(1.2)
-busy4 = sum(1 for line in (rdir4 / "runner.log").read_text(errors="replace").splitlines()
-            if "WORKFLOW_BUSY" in line)
+for t in th: t.join(timeout=30)
+# est-jwhw0.1: bounded poll, not a fixed 1.2 s (same loser-line-visibility race
+# as T3a; exactly one loser process exists, so >=1 then ==1 is stable).
+t0 = time.time()
+busy4 = 0
+while time.time() - t0 < 30:
+    busy4 = sum(1 for line in (rdir4 / "runner.log").read_text(errors="replace").splitlines()
+                if "WORKFLOW_BUSY" in line)
+    if busy4 >= 1:
+        break
+    time.sleep(0.2)
 check("T3b double-spawn on a fresh run -> exactly one WORKFLOW_BUSY loser", busy4 == 1, f"busy={busy4}")
 live = runners_for(base3)
 check("T3b exactly one live runner for the raced run", len(live) == 1, f"live={live}")

@@ -457,6 +457,13 @@ if _FAKE_MODE == "budget_lane":
     # Otherwise die at the hard cap with the loop's typed stamp (exit 2).
     import sqlite3 as _sql_bc
     _mt = int(args[args.index("--max-turns") + 1]) if "--max-turns" in args else 60
+    # est-jwhw0.1: the door does NOT pass --max-turns on this launch path, so
+    # _mt silently stayed at 60 even when the node cap (cue math) was 12 — the
+    # loaded walk then cost 61 turns/attempt (two attempts with the bounded
+    # re-drive) and the file flirted with exit 124 at the suite per-file wall.
+    # FAKE_BUDGET_MT pins the fake's OWN hard cap so the walk length matches the
+    # tested node cap: load-sensitivity dies with the walk, not with the wall.
+    _mt = int(os.environ.get("FAKE_BUDGET_MT") or 0) or _mt
     _stop_at = int(os.environ.get("FAKE_BUDGET_STOP_AT") or 0)
     _tick = float(os.environ.get("FAKE_BUDGET_TICK") or 0.25)
     _title = args[args.index("--continue") + 1] if "--continue" in args else "bc-x"

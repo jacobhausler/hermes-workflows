@@ -79,7 +79,13 @@ sys.path.insert(0, str(repo))
 sys.path.insert(0, str(repo / 'tests'))
 OBSERVER = repo / 'tests/observe_outcome_cj2.mjs'
 TICK = 0.02
-WAIT_S = 20
+# est-jwhw0.1 re-budget: the old 20 s/30 s/60 s bounds sat inside the loaded
+# spawn floor (engine interp start + module import + first sqlite commit under
+# >=8-way suite contention), so the bounded waits expired on a healthy product
+# — red under load, green solo. These are CONDITION bounds, not budgets: fast
+# machines still finish in seconds; the raised caps only make the witness
+# load-deterministic.
+WAIT_S = 90
 
 
 def load(name, rel):
@@ -353,7 +359,7 @@ for form, (out0, out1, ref) in FORMS.items():
          expect('Quartz', 'done', 'review Quartz', [], 'Finished', None, None, sid(form, 1, 0)))
 
     (out / f'{form}-gen1-release-1').touch()
-    assert p2.wait(timeout=30) == 0
+    assert p2.wait(timeout=120) == 0
     settled = api._view(r, full=True)
     check(settled['status'] == 'done'
           and [row.get('item') for row in settled['nodes']['review']['output']['all_results']]
@@ -403,7 +409,7 @@ for before, after in (
 (out / 'observe.mjs').write_text(observer)
 write(out / 'cases.json', CASES)
 rc = subprocess.run(['node', str(out / 'observe.mjs'), str(repo / 'desktop/plugin.js'),
-                     str(out), str(out / 'cases.json')], timeout=60).returncode
+                     str(out), str(out / 'cases.json')], timeout=180).returncode
 print(f'observer exit {rc}', flush=True)          # BEHAVIOR exit, distinct from this wrapper's
 if failures:
     print('\n'.join(failures), file=sys.stderr)
