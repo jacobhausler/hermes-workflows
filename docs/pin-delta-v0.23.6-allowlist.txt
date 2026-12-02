@@ -4,8 +4,13 @@
 # Class notes (why each finding is excusable for OUR hosts):
 #   out_of_band_write — flagged lines are path CONSTANTS, f-string message text,
 #     docstring prose (utils/spill_safety.py, utils/url_safety.py), detector
-#     pattern tables (approval/detection/*), and core's own tests' fixture
-#     paths. None performs a write at plugin import on a plugin host.
+#     pattern tables (approval/detection/*), core's own tests' fixture
+#     paths, and the desktop launcher's stale-X11 cleanup
+#     (bots/desktop/launcher.sh:48-50: `rm -f` of the display socket and of a
+#     /tmp/.X*-lock ONLY when the lock's pid is dead, guarded so a running
+#     server from another profile is never touched; the paths are fixed by the
+#     X11 protocol and carry `no-tmp: ok` annotations). None performs a write
+#     at plugin import on a plugin host.
 #   syspath_import_time — core CLI/web/gateway bootstrap (hermes_cli/main.py,
 #     web_server.py, gateway/platforms/base.py), the cron scheduler's own
 #     checkout-root APPEND (core-process-local), bundled platform adapters
@@ -14,11 +19,16 @@
 #     (tests/conftest.py, tests/**). Plugin imports never pull these modules.
 #   detach_or_daemonize — core terminal/MCP/browser process management with
 #     kill paths in the same files; the two gateway/bot sites that matter are
-#     core-side annotated `detached-spawn: ok` (awaited; timeout/cancel path
-#     kills the process group): gateway/run_inbound_hooks.py:56,
-#     bots/desktop/install.py:134. approval/detection/* hits are the
-#     detector's OWN pattern literals (nohup/setsid strings). The 133387
-#     class (hand-off with no teardown leg) does not recur.
+#     core-side annotated `detached-spawn: ok`: gateway/run_inbound_hooks.py:56
+#     is awaited with the group killed on the timeout/cancel path, while
+#     bots/desktop/install.py:134's `_kill_group` (install.py:184-205) is
+#     explicitly BEST-EFFORT — as non-root neither signal reaches a root-owned
+#     package-manager child, so a timed-out apt/dnf may keep running with the
+#     dpkg lock and the caller says so on the user's line instead of waiting
+#     on EOF (operator-visible only: bots/desktop never loads at plugin
+#     import). approval/detection/* hits are the detector's OWN pattern
+#     literals (nohup/setsid strings). The 133387 class (hand-off with no
+#     teardown leg) does not recur.
 #   systemd_unit / launchctl_submit / launchd_plist_persistence — the gateway
 #     backend-migration apply fleet verbs (operator-invoked, paired teardown:
 #     gateway_remove_legacy_units), update_cmd_fleet/stale-survivor cleanup,
