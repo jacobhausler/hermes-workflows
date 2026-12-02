@@ -39,8 +39,8 @@ DATA SHAPES (named before the logic; every structure this file reads or emits):
     test idiom, cf. tests/test_amendment_evidence_e18.py). The scenario
     exercises the six runtime surfaces: run-dir layout (01), dispositions (02),
     a timeout death with wall_account + banked corpse (03), a door amend
-    consumed at the wave boundary with its evidence pair (04), a steer line
-    baked at the target node's spawn (05), and a live seats read (06).
+    consumed at the next scheduler pass with its evidence pair (04), a steer
+    line baked at the target node's spawn (05), and a live seats read (06).
 
 Resolution law per claim: fixture-evidence first, shipped-source literal
 second, violation third. `--no-fixture` keeps the static half (verb/action

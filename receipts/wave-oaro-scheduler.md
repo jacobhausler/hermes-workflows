@@ -1,7 +1,9 @@
 # Receipt — wave-oaro-scheduler (bd_2026-11-13-oaro)
 
 Ship artifact for the wave-scheduling-unit deletion. Rulings, per-change
-rationale, and preservation proofs: `FINDINGS-oaro.md` (repo root).
+rationale, and preservation proofs: the campaign FINDINGS ledger, harvested
+at a52f58bb into the estate BUGHUNT report (dropped from the published tree
+per campaign convention 6f5d0ee7).
 Branch `oaro/continuous-scheduler`, base `196789e0` (origin/main at lane
 cut), ONE squashed commit; its sha is the branch tip
 (`git rev-parse oaro/continuous-scheduler`), pinned here by tree so an
@@ -43,8 +45,8 @@ Laps (facts; re-derivable by re-running the exact command):
 
 - lap: scrub audit
   command: `python3 scripts/make_public.py /tmp/pub-oaro`
-  verdict: must print `0 scrub hits` — verdict recorded below at ship
-  time
+  verdict: must print `0 scrub hits` — the verdict is recorded by the
+  census-tail lap below (0 hits at the tail tree, 920 files)
 
 - lap: card flip
   command: read `<estate-work-root>/
@@ -56,3 +58,32 @@ Laps (facts; re-derivable by re-running the exact command):
 - lap: bead
   command: `bd show bd_2026-11-13-oaro`
   verdict: close comment carries this receipt's path and the ship sha
+
+- lap: census-cadence tail (2026-12-02, ship/oaro-census-tail, PR #<<PR>>)
+  command: `node --experimental-strip-types
+  tests/test_poll_census_wide_w1.mjs` and the listQuery-region `.mjs` set
+  (`test_census_full_fetch_yjp`, `test_metrics_missing_ui`,
+  `test_pane_render_uncapped`, `test_pill_rail`,
+  `test_proof_harness_runs_paging`, `test_terminal_partial_w2n08`), plus
+  `python3 tests/test_census_pages_full_yjp.py &&
+  python3 tests/test_runs_offloop_ey31s.py &&
+  python3 tests/test_docs_lint.py && python3 tests/test_examples.py &&
+  python3 tests/test_examples_bundle_ypx.py &&
+  python3 tests/test_skill_docs.py &&
+  python3 tests/test_release_identity_crew2a.py`,
+  `python3 scripts/changelog_assemble.py check`, `hermes plugins validate .`,
+  `python3 scripts/make_public.py <audit-dir>`
+  verdict: the census ladder is GREEN at the authoritative plugin.js —
+  ef84a247 re-derived the cadence onto the desktop-2.1 rewrite (the rewrite
+  had regressed it to the window key; the existing test reproduced the cold
+  pane in 82 ms), this tail carries the changelog record the v2.2.0 fold
+  never carried plus the last wave-boundary-as-live-mechanism strings
+  (operator-playbook stale_graph row, bead-to-prod publisher narrative,
+  docs_lint fixture narrative) and no plugin.js edit. test_poll_census_wide
+  ALL PASS (all 8 blocks); region .mjs 6/6 PASS; docs_lint RESULT PASS;
+  examples 6/6 + bundle 16/16 + skill_docs + census/offloop ALL PASS;
+  crew2a ALL PASS (42 checks, no bump exception — fragment is patch class);
+  changelog check PASS (2 fragments); plugins validate PASS; make_public
+  0 scrub hits (920 files). test_pack_provenance_w2n05 holds its base-red
+  class at the merged tip only (missing pack member at the stamped rev,
+  #739 bytes-vs-rev lineage; E5 skips on a dirty pack surface).
