@@ -1011,9 +1011,16 @@ async function startResponder() {
 // kickoff — so the app-owned prewarm cannot erase the cold first-reply
 // boundary on the proof route. --expect-app-commit/--expect-app-tree
 // remain explicit proof inputs; off-pin stays a typed refusal, never a skip.
+// Re-pinned forward (2026-12-01): the upstream hermes-agent history rewrite
+// DELETED the original pin object (upload-pack answers 'not our ref' for
+// 3ed6e4e8/dea18ce3), so every fresh app checkout was a typed refusal. The
+// replacement is the green-era app generation this harness's own committed
+// proof set ran against (captured/bd_2026-11-13-qri: identity hermes_version
+// local 0f602c5f6f18; SETUP.md App generation: "The green-era (0f602c5)
+// option remains valid"). Off-pin stays a typed refusal, never a skip.
 const APP_PIN = {
-  commit: '3ed6e4e8f9371ce3f1c093f60c3b6ec2856e3471',  // the apps/desktop sources sliced below
-  tree: 'dea18ce37c20074d1bed8dcabd4d5e1d74046efe',    // that commit's root tree
+  commit: '0f602c5f6f18615632535251d62a2db74ce93b69',  // the apps/desktop sources sliced below
+  tree: '9e2fbf59779505922c82cdbd34d69d17339a1bd1',    // that commit's root tree
 };
 const GIT_OID = /^[0-9a-f]{40}$/;
 function oidArg(v, flag) {

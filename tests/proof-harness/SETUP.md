@@ -253,12 +253,22 @@ route laws this mode enforces:
   403 when `web.enable-lifecycle=false`.
 
 The app pin for this candidate is commit
-`3ed6e4e8f9371ce3f1c093f60c3b6ec2856e3471` / tree
-`dea18ce37c20074d1bed8dcabd4d5e1d74046efe` (parent: reviewed consumer
-`d15c2ae0…`); off-pin stays a typed refusal, never a skip. A later combined
-app (e.g. `3412e646…`/`e5d2e51a…`) is admitted by passing its anchors as the
-explicit proof inputs `--expect-app-commit` / `--expect-app-tree` — never by
-silently moving the default.
+`0f602c5f6f18615632535251d62a2db74ce93b69` / tree
+`9e2fbf59779505922c82cdbd34d69d17339a1bd1` — re-pinned forward on
+2026-12-01 because the upstream hermes-agent history rewrite DELETED the
+original pin (`3ed6e4e8…`/`dea18ce3…`: upload-pack answers 'not our ref',
+so every fresh app checkout hit a typed refusal). The replacement is the
+green-era generation this harness's own committed proof set bench-proved
+(`captured/bd_2026-11-13-qri` carries `identity.app` hermes_version local
+`0f602c5f6f18`; the App generation note above names it). One consequence
+is disclosed, not hidden: the green-era app predates
+`proof-prewarm-gate.ts`, so `--offline-seam`/`--offline-boundary` slice
+against this pin refuse the missing kickoff anchors — pass a combined
+app's anchors (e.g. `3412e646…`/`e5d2e51a…`) as the explicit proof inputs
+`--expect-app-commit` / `--expect-app-tree` for those two modes. The LIVE
+capture routes slice no app sources and run at the pin as-is; off-pin
+stays a typed refusal, never a skip, and moving the default is a proof
+input change, never a silent one.
 
 ## The inspection case (bd_2026-11-13-jtf)
 
