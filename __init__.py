@@ -5098,6 +5098,18 @@ def _watchdog_module():
     except Exception:
         return None
 
+def _receipt_at(rec):
+    """When a preserved receipt landed, read from the keys a record ACTUALLY
+    carries (bd_2026-11-13-v6kx). The runner writes `started` at spawn
+    (wf.py spawn/record paths) and `committed_at` at the commit site
+    (wf.commit_item_record); node records have no `at` key, so the old
+    `rec.get("at")` made `preserved[].at` null on EVERY receipt — a payload
+    field that teaches consumers to ignore the payload. Commit time wins
+    where the writer left one; null remains where a receipt genuinely has no
+    wall-clock (a gate record, a skipped leg) — honest unknown, never an
+    invented now()."""
+    return rec.get("committed_at") or rec.get("started") or None
+
 def act_redrive(args):
     """#692 slice 1: the engine lifecycle REDRIVE verb (action=redrive).
 
@@ -5123,7 +5135,13 @@ def act_redrive(args):
 
     The response enumerates both sides of the transaction: which nodes re-run
     and which completed-work receipts the resume preserves (receipts before
-    re-drive). A pending watchdog `redrive.request` is CONSUMED here — the
+    re-drive). Every preserved row carries `at` — the receipt's own
+    wall-clock, read as `committed_at` else `started` (node records write
+    neither under an `at` key, so the old `rec.get("at")` was null on every
+    row and the field taught consumers to ignore the payload
+    [bd_2026-11-13-v6kx]); it stays null only where a receipt has no
+    wall-clock at all, never an invented now(). A pending watchdog
+    `redrive.request` is CONSUMED here — the
     verb is that mechanism's consumer, the tick keeps scheduling, no second
     scheduler. The respawn goes through the door's ONE bridge (reaper then
     spawn), so a SIGKILL scene still gets its interruption receipts before
@@ -5193,12 +5211,12 @@ def act_redrive(args):
                         continue                  # already stale: the runner treats it as pending
                     if irec.get("status") in ("done", "partial", "skipped"):
                         preserved.append({"node": nid, "item": p.stem[len(nid) + 1:],
-                                          "status": irec["status"], "at": irec.get("at"),
+                                          "status": irec["status"], "at": _receipt_at(irec),
                                           "efp": irec.get("efp")})
                     elif irec.get("status") == "failed":
                         deletes.append(p)         # only the failed leg re-runs; done legs stay
             elif s_val in ("done", "partial", "skipped"):
-                preserved.append({"node": nid, "status": s_val, "at": (rec or {}).get("at"),
+                preserved.append({"node": nid, "status": s_val, "at": _receipt_at(rec or disk),
                                   "efp": (rec or {}).get("efp")})
             elif s_val == "pending" and dstat in ("done", "partial", "skipped"):
                 drifted.append(nid)               # committed receipt, moved fingerprint
