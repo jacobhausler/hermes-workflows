@@ -1,0 +1,12 @@
+- Titled re-entry no longer carries creation overrides (bd_2026-11-13-aryh): the spawn funnel
+  probes the exact `--continue <skey>#a<attempt>` title against the seat's sessions table and,
+  when the row already exists, drops `-m`/`--provider` (and any frozen-era creation pair the
+  builder carries) from that argv, logging `dispatch.warn kind=resume_override_strip`. A
+  resumed session already froze its route at `session.create`; a re-sent pair that the frozen
+  face cannot match (model-alias normalization, era-skew rows, zero-message convoy-landed
+  creates) died rc=2 "Resume retains gateway session policy; creation overrides are
+  unsupported on resume", deterministically re-driven to the retry cap — model-pinned nodes
+  could not survive any internal re-drive (field-proven 2026-12-01, run
+  20261201-185103-oaro-continuous-schedule and campaign rev-wp-readme). The create face is
+  byte-identical (est-2fdpl transit intact); the probe fails OPEN: no evidence, pairs ride.
+  Pinned by tests/test_resume_override_aryh.py.

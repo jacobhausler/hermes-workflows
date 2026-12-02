@@ -5027,6 +5027,62 @@ def _session_has_messages(skey, home=None):
     except Exception:
         return None
 
+# bd_2026-11-13-aryh: creation-override pairs a spawn must NOT carry on the
+# titled RESUME face (same token set as the historical est-yq2xq/#709 funnel
+# strip, now evidence-gated and resume-face only). The core freezes the launch
+# policy at session.create: a re-entry that re-sends a pair differing from the
+# frozen face dies rc=2 ('Resume retains gateway session policy; creation
+# overrides are unsupported on resume' — check_resume_policy +
+# exit_on_resume_refusal), and the transient ladder re-drives the same rc=2
+# to the cap on a deterministic death (field-proven 2026-12-01: run
+# 20261201-185103-oaro-continuous-schedule logs/review.a0..a5 — two generations
+# transport_exhausted at api_calls=0 — and campaign rev-wp-readme).
+_RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
+                          "-t", "-m", "--provider")
+
+
+def _titled_session_row_exists(title, home=None):
+    """Row-existence evidence for the resume-face strip (bd_2026-11-13-aryh):
+    True when the exact `--continue <title>` key already has a sessions row,
+    False when it has none, None when the evidence is unavailable (missing db,
+    unreadable db, query failure). A zero-message row COUNTS: the titled-create
+    convoy lands server-side after the client gave up (core branch
+    fix/titled-create-convoy-retry field data), and that is exactly the row the
+    next spawn re-enters. Honest absence: None leaves the creation pairs in
+    place (fail open) — the strip is evidence-driven, never a guess."""
+    if not title:
+        return None
+    import sqlite3
+    home = Path(home) if home else hermes_home()
+    db = home / "state.db"
+    if not db.exists():
+        return None
+    try:
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        try:
+            return bool(c.execute(
+                "select 1 from sessions where title=? limit 1", (title,)).fetchone())
+        finally:
+            c.close()
+    except Exception:
+        return None
+
+
+def _drop_resume_creation_flags(cmd, flags):
+    """Drop flag-value PAIRS from the child argv (each flag owns exactly one
+    value token — how the argv builder above materializes them). Returns
+    (new_cmd, dropped_sorted)."""
+    out, i, dropped = [], 0, []
+    while i < len(cmd):
+        if cmd[i] in flags:
+            dropped.append(cmd[i])
+            i += 2
+            continue
+        out.append(cmd[i])
+        i += 1
+    return out, sorted(set(dropped))
+
+
 def _clean_capture(text):
     """Strip the dead-session CLI noise lines from a death capture (#102)."""
     return "\n".join(l for l in (text or "").splitlines()
@@ -8738,6 +8794,26 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     _rx = _spawn_expressibility_refusal(meta, node, cmd, spawn_no, index=index)
     if _rx is not None:
         return _rx
+    # bd_2026-11-13-aryh: the titled RESUME face drops the creation overrides.
+    # The door above judged the CREATE face (a pair is needed where it can
+    # still create). If the EXACT dispatched title already has a sessions row
+    # — a re-drive dispatching a committed/captured key, a redrive, or the
+    # convoy shape where a create landed after the client died — re-sending
+    # the pair dies rc=2: normalization, era-skew rows without
+    # model_requested, and zero-message landed rows all surface as 'differs
+    # from this session's launch', and no retry ladder can beat a
+    # deterministic refusal. On re-entry the session already froze the route;
+    # the pair carries no information there, only the landmine. Absent
+    # evidence fails OPEN: the pair rides, argv byte-identical to today.
+    if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
+        _rt = f"{skey}#a{attempt}"
+        if _titled_session_row_exists(_rt,
+                                      _profile_evidence(node).get("profile_home")) is True:
+            cmd, _dropped = _drop_resume_creation_flags(cmd, _RESUME_STRIPPED_FLAGS)
+            log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
+                kind="resume_override_strip", dropped=_dropped, title=_rt,
+                detail="titled session row exists: the creation overrides ride "
+                       "the session's frozen route, not the resume argv")
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
     if (node.get("display_title") and meta.get("_dt_capable") is False
