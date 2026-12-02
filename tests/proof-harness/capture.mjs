@@ -5510,9 +5510,18 @@ async function main() {
       if (!traySid) die(EX.preflight, 'tray seed needs the one-shot session id (parse failed — see seed/oneshot-output.txt)');
       let trayRunId;
       try {
+        // The tray seed needs its OWN lane entry: the door dedupes a second
+        // run under the SAME lane_key while the incumbent is unfinished
+        // (returns the incumbent's id, no spawn) — and the incumbent pane run
+        // is blank-owner by the same law, so dedup would keep the strip
+        // hidden forever (field-proven callindor ovb2: the relaunch returned
+        // the pane run's own id, run.json owner null, tray row absent 45 s).
+        // A suffixed key really spawns, and the l8i label-first title law is
+        // still witnessed on the tray row (its own label).
+        const trayLane = engSeed?.lane_key ? `${engSeed.lane_key}-tray` : null;
         trayRunId = execFileSync(py, [path.join(HERE, 'seed_run.py'),
           '--repo', REPO, '--runs-root', B.runs, '--graph-file', graphFile,
-          ...(engSeed?.lane_key ? ['--lane-key', String(engSeed.lane_key)] : [])],
+          ...(trayLane ? ['--lane-key', trayLane] : [])],
           { encoding: 'utf8', timeout: 60_000,
             env: { ...process.env, WF_RUNS_ROOT: B.runs, WF_OWNER_SESSION: traySid,
                    HERMES_WF_HERMES_BIN: hermesAbs, HERMES_HOME: B.home, HERMES_GATEWAY_LOCK_DIR: B.locks } }).trim();
@@ -5522,7 +5531,7 @@ async function main() {
       seededRuns.push(trayRunId);
       identity.seeds.tray_run = { kind: 'engine_seed', run_id: trayRunId, owner_stamped: traySid,
         graph_sha256: sha256(graphFile),
-        ...(engSeed?.lane_key ? { lane_key: String(engSeed.lane_key) } : {}) };
+        ...(engSeed?.lane_key ? { lane_key: `${engSeed.lane_key}-tray` } : {}) };
       let tray = null;
       const tT0 = Date.now();
       while (!tray && Date.now() - tT0 < 45_000) {
