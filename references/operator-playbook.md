@@ -241,7 +241,7 @@ Read the class, not the prose.
 | `seat_unsupported` | Semaphore full and the host exposes no process-ancestry channel | Set `WORKFLOW_MAX_SEATS=0` on such a host — nested runners there are unsupported |
 | `seat_wait` | No global agent seat freed within the node wall; `exhaustion_reason: queue_timeout`, zero tokens spent | Re-drive when seats free; size waves to the resolved seat cap |
 | `spawn` | Spawn-time death (e.g. the target profile deleted before Popen) | Restore the target profile/consent; never a silent fallback |
-| `stale_graph` | An amend moved the efp at the Popen instant; the queued definition never launches | None needed — the wave boundary re-drives under the CURRENT definition |
+| `stale_graph` | An amend moved the efp at the Popen instant; the queued definition never launches | Usually none — the scheduler consumes `restart.request` within one tick and re-drives under the CURRENT definition (bd_2026-11-13-oaro: the wave is deleted) |
 | `timeout` | The node wall closed; bounded set | Raise the wall/shape presets, or split the work (budgets.md) |
 | `transport` | A transient provider sentinel line, marker verbatim on the record | Automatic: the bounded transient ladder (transient-retry-window.md) |
 | `transport_exhausted` | The persisted retry window met the author cap before the first spawn of the boot | Fresh lap after provider recovery — restarts cannot re-grant a spent cap |
