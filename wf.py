@@ -13300,11 +13300,20 @@ def main(run_id):
                 emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
                 (run / "gates").mkdir(exist_ok=True)
                 _hpath = run / "gates" / f"{gate['id']}.held.json"
-                _htmp = _hpath.with_suffix(".tmp")
-                _htmp.write_text(json.dumps(
-                    {"since": time.time(), "_def": _akey[1],
-                     "fp_rule_version": FP_RULE_VERSION}))
-                os.replace(_htmp, _hpath)
+                # Settle-lane fix (bd_2026-11-13-oaro re-teach): the announce
+                # seed exists for the dwell reader on a FRESH hold. A
+                # respawn/re-entry must not buy a fresh hold — the seeded
+                # clock and persisted watch of a valid same-def marker are
+                # the elapsed window park_gate is law-bound to replay, so
+                # seed only when the marker is missing or efp-invalid.
+                _pmk = jload(_hpath, {}) or {}
+                if not (record_efp_valid(_pmk, rs.byid, gate, "_def")
+                        and isinstance(_pmk.get("since"), (int, float))):
+                    _htmp = _hpath.with_suffix(".tmp")
+                    _htmp.write_text(json.dumps(
+                        {"since": time.time(), "_def": _akey[1],
+                         "fp_rule_version": FP_RULE_VERSION}))
+                    os.replace(_htmp, _hpath)
                 notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}", node=gate["id"])
             if pump_mode:
                 return "pass"
