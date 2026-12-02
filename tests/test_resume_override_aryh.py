@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""bd_2026-11-13-aryh: titled re-entry must drop the creation overrides, not die rc=2.
+
+est-2fdpl deleted the funnel strip, so every child spawn re-sends the authored
+-m/--provider pair (wf.py spawn funnel, judged by the #483 door on the CREATE
+face). The core freezes the launch policy at session.create
+(hermes_cli/gateway_chat.py check_resume_policy + exit_on_resume_refusal): a
+spawn whose titled session ALREADY EXISTS re-enters under the frozen route, and
+any creation pair that does not byte-equal the frozen face — normalization
+('...-5.1' vs '...-5-1'), era-skew rows without model_requested, or a create
+that landed server-side after the client gave up (titled-create convoy, core
+branch fix/titled-create-convoy-retry) — is refused with
+"Resume retains gateway session policy; creation overrides are unsupported on
+resume" at rc=2. Field-proven 2026-12-01 twice on run
+20261201-185103-oaro-continuous-schedule (logs/review.a0..a5, two generations
+of transport_exhausted with api_calls=0) and once on campaign rev-wp-readme:
+a model-pinned node can never survive an internal re-drive.
+
+Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
+  T1  CREATE face unchanged: no sessions row -> the authored pairs RIDE argv
+      (est-2fdpl transit law stays byte-identical; #483 E1 keeps its meaning).
+  T2  RE-ENTRY (row exists for the exact dispatched title, ZERO messages —
+      the convoy-landed shape): the pairs are stripped, the child runs under
+      the session's frozen route, dispatch.warn kind=resume_override_strip is
+      logged. RED on base: rc=2 death, error 'child exited rc=2'.
+  T3  probe helper fail-open: missing db / corrupt db / no title -> None, and
+      None keeps the pairs (honest absence, never a guess).
+  T4  the probe checks the EXACT title '<skey>#a<attempt>': a row for '#a0'
+      must not strip the '#a1' spawn (first creation of THAT row still rides).
+  T5  ordering at the funnel: the #483 door judges the FULL create face BEFORE
+      the strip — a stripped re-drive never falsely dies route_inexpressible
+      (provider+model pin, row exists, require_route true -> done, PIN never
+      refused at the door).
+  T6  an UNPINNED re-drive: byte-identical argv (nothing to drop), and NO
+      resume_override_strip event — zero-drop is the law; the event names a
+      real drop only.
+
+Harness: in-process run_child + a recording seat stub that ENFORCES the freeze
+against a real sqlite sessions table (test_spawn_expressibility_483 shape).
+Stdlib only, no network, no wide sweep.
+"""
+import json, os, sys, sqlite3, tempfile, threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import wf  # noqa: E402
+
+ok = True
+def check(label, cond, detail=""):
+    global ok
+    print(("PASS " if cond else "FAIL ") + label
+          + (("" if cond else "  ") + str(detail)[:400] if detail and not cond else ""))
+    ok = ok and bool(cond)
+
+HOME = Path(tempfile.mkdtemp(prefix="wf-aryh-"))
+RUNS = HOME / "runs"
+os.environ["HERMES_HOME"] = str(HOME)
+os.environ["WF_RUNS_ROOT"] = str(RUNS)
+
+STUB = HOME / "seat_stub.py"
+STUB.write_text(
+    "#!/usr/bin/env python3\n"
+    # The fake seat models the core's frozen-route resume law (bd_2026-11-13-aryh):
+    # `--continue <title> --create-if-missing` resolves-or-creates; re-entry into an
+    # existing sessions row that carries -m/--provider dies exactly like
+    # hermes_cli.gateway_chat.check_resume_policy + exit_on_resume_refusal (rc=2).
+    "import sys, os, sqlite3\n"
+    "a = sys.argv[1:]\n"
+    "title = a[a.index('--continue') + 1]\n"
+    "pin = bool('-m' in a or '--provider' in a)\n"
+    "m = a[a.index('-m') + 1] if '-m' in a else ''\n"
+    "p = a[a.index('--provider') + 1] if '--provider' in a else ''\n"
+    "db = os.path.join(os.environ['HERMES_HOME'], 'state.db')\n"
+    "c = sqlite3.connect(db); c.execute('create table if not exists sessions (title text primary key, model text, provider text)')\n"
+    "row = c.execute('select model, provider from sessions where title=?', (title,)).fetchone()\n"
+    "if row is None:\n"
+    "    c.execute('insert into sessions values (?,?,?)', (title, m, p)); c.commit()\n"
+    "    kind = 'create'\n"
+    "elif pin and (row[0] != m or row[1] != p):\n"
+    "    print('Error: Resume retains gateway session policy; creation overrides are unsupported on resume. "
+    "-m/--model, --provider differ from this session\\'s launch: resume without them and use /model after resuming to switch.', file=sys.stderr)\n"
+    "    sys.exit(2)\n"
+    "else:\n"
+    "    kind = 'resume-bare'\n"
+    "with open(os.environ['ARYH_LEDGER'], 'a') as f:\n"
+    "    f.write(kind + '|' + title + '|' + p + '/' + m + '\\n')\n"
+    "print('```json\\n{\"result\": \"ok\"}\\n```')\n"
+)
+STUB.chmod(0o755)
+LEDGER = HOME / "spawns.ledger"
+os.environ["ARYH_LEDGER"] = str(LEDGER)
+LEDGER.write_text("")
+
+def mkrun(name):
+    run = RUNS / name
+    (run / "nodes").mkdir(parents=True)
+    (run / "gates").mkdir()
+    (run / "graph.json").write_text(json.dumps({"name": name, "nodes": []}))
+    return run
+
+META = lambda run: {"_run": run, "hermes_bin": str(STUB), "_spawn_n": {},
+                    "_procs_lock": threading.Lock(), "_procs": {},
+                    "_stop": threading.Event(), "node_timeout": 15}
+
+def node(nid, **f):
+    return {"id": nid, "type": "agent", "goal": "do the work", **f}
+
+def events(run):
+    try:
+        return [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
+    except OSError:
+        return []
+
+def warns(run):
+    return [e for e in events(run)
+            if e.get("event") == "dispatch.warn" and e.get("kind") == "resume_override_strip"]
+
+PROV, MODEL = "example-provider", "example-model-7"
+
+def seed_row(title, model="frozen-era-model", provider="frozen-era-provider"):
+    """A sessions row that predates this spawn — and whose frozen face DIFFERS
+    from the authored pin (era-skew/normalization shape), so any re-entry that
+    re-sends the pair must die rc=2 on a freeze-law seat."""
+    c = sqlite3.connect(str(HOME / "state.db"))
+    c.execute("create table if not exists sessions (title text primary key, model text, provider text)")
+    c.execute("insert or ignore into sessions values (?,?,?)", (title, model, provider))
+    c.commit(); c.close()
+
+# ---- T1: create face unchanged — the authored pair rides when the row is new ----
+r1 = mkrun("aryh-create")
+n1 = node("pinned", provider=PROV, model=MODEL)
+res1 = wf.run_child(META(r1), n1, {"pinned": n1}, "do the work", "", None,
+                    skey="wf:aryh-create:pinned")
+l1 = LEDGER.read_text().splitlines()
+check("T1 first creation rides the authored pairs (est-2fdpl transit intact)",
+      res1.get("status") == "done" and l1 == ["create|wf:aryh-create:pinned#a0|" + PROV + "/" + MODEL],
+      (res1, l1))
+
+# ---- T2: re-entry into an existing titled row: strip, do NOT die rc=2 ----------
+r2 = mkrun("aryh-resume")
+n2 = node("pinned", provider=PROV, model=MODEL)
+seed_row("wf:aryh-resume:pinned#a0")           # convoy-landed row, zero messages
+res2 = wf.run_child(META(r2), n2, {"pinned": n2}, "do the work", "", None,
+                    skey="wf:aryh-resume:pinned")
+l2 = LEDGER.read_text().splitlines()[1:]
+check("T2 re-entry drops the creation overrides and runs (falsification: red on base as rc=2)",
+      res2.get("status") == "done",
+      res2)
+check("T2 the seat saw a bare re-entry, not a refused pair",
+      l2 == ["resume-bare|wf:aryh-resume:pinned#a0|/"], (l2, res2))
+check("T2 the drop is observable: dispatch.warn kind=resume_override_strip",
+      bool(warns(r2)), events(r2)[-3:])
+
+# ---- T3: the probe fails open on absent evidence --------------------------------
+bad = HOME / "bad-home"; bad.mkdir()
+(bad / "state.db").write_bytes(b"not a sqlite database at all")
+check("T3 corrupt db -> evidence unavailable (None), never False",
+      wf._titled_session_row_exists("wf:x:p#a0", home=bad) is None)
+ghost = HOME / "ghost-home"; ghost.mkdir()
+check("T3 missing db -> None",
+      wf._titled_session_row_exists("wf:x:p#a0", home=ghost) is None)
+check("T3 empty title -> None", wf._titled_session_row_exists("", home=HOME) is None)
+check("T3 live db, row absent -> False (creation face keeps the pairs)",
+      wf._titled_session_row_exists("wf:never#was#a0", home=HOME) is False)
+
+# ---- T4: the probe is EXACT-title: a '#a0' row must not strip a '#a1' creation ---
+r4 = mkrun("aryh-attempt")
+n4 = node("pinned", provider=PROV, model=MODEL)
+seed_row("wf:aryh-attempt:pinned#a0")
+res4 = wf.run_child(META(r4), n4, {"pinned": n4}, "do the work", "", None,
+                    skey="wf:aryh-attempt:pinned", attempt=1)
+l4 = LEDGER.read_text().splitlines()[-1]
+check("T4 first creation of '#a1' rides the pair despite a '#a0' row",
+      res4.get("status") == "done" and l4 == "create|wf:aryh-attempt:pinned#a1|" + PROV + "/" + MODEL,
+      (res4, l4))
+
+# ---- T5: door-first ordering: provider+model pin, existing row -> done ----------
+r5 = mkrun("aryh-order")
+n5 = node("pinned", provider=PROV, model=MODEL, require_route=True)
+seed_row("wf:aryh-order:pinned#a0")
+meta5 = META(r5)
+check("T5 the #483 door admits the full create face BEFORE any strip",
+      wf._spawn_expressibility_refusal({"_run": r5}, n5,
+                                       ["hermes", "chat", "-m", MODEL, "--provider", PROV], 1) is None)
+res5 = wf.run_child(meta5, n5, {"pinned": n5}, "do the work", "", None,
+                    skey="wf:aryh-order:pinned")
+check("T5 require_route re-entry neither rc=2-dies nor falsely route_inexpressibles",
+      res5.get("status") == "done" and res5.get("error_class") != "route_inexpressible",
+      res5)
+
+# ---- T6: unpinned re-entry: byte-identical argv, and no phony drop event ---------
+r6 = mkrun("aryh-unpinned")
+n6 = node("plain")
+seed_row("wf:aryh-unpinned:plain#a0", model="", provider="")
+res6 = wf.run_child(META(r6), n6, {"plain": n6}, "do the work", "", None,
+                    skey="wf:aryh-unpinned:plain")
+check("T6 unpinned re-entry runs and logs NO resume_override_strip",
+      res6.get("status") == "done" and not warns(r6), (res6, warns(r6)))
+
+print("EXIT " + ("0" if ok else "1"))
+sys.exit(0 if ok else 1)
