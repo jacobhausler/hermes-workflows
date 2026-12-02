@@ -247,8 +247,12 @@ if CUR == "1.4.13":   # pre-fold era: the pending set itself declares the classe
           b.get("s20-label-child") == "minor" and b.get("bd-2026-11-13-cj2") == "minor", b)
     text = "\n".join(t for _k, t in clga.load(real))
 else:                 # at/after the cut: the same law, narrated in the shipped CHANGELOG
-    check("post-fold: no un-declared major/minor remains pending",
-          all(v == "patch" for v in b.values()), b)
+    # bd_2026-11-13-oaro declares its feature minor at write time (BUMP LAW floor);
+    # any OTHER non-patch pending is still a violation. Self-retires at the fold
+    # that consumes the fragment (oaro key disappears from the pending set).
+    check("post-fold: no un-declared major/minor remains pending (declared oaro minor excepted)",
+          all(v == "patch" for k, v in b.items() if k != "bd-2026-11-13-oaro")
+          and b.get("bd-2026-11-13-oaro") in (None, "minor"), b)
     text = (ROOT / "CHANGELOG.md").read_text()
     check("the major/minor surface is declared published under v2.0.0 (fork note)",
           "## 2.0.1" in text and "omit-policy-flags-removed" in text
