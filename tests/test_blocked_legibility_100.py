@@ -34,7 +34,12 @@ class BlockedLegibility100(unittest.TestCase):
         env = patch.dict(os.environ, {"WF_RUNS_ROOT": str(self.runs),
                                       "HERMES_HOME": str(self.home),
                                       "HERMES_WF_HERMES_BIN": str(ROOT / "tests" / "fake"),
-                                      "FAKE_LOG": str(self.root / "fake.log")})
+                                      "FAKE_LOG": str(self.root / "fake.log"),
+                                      # est-z717 honest-absent (same hermetic-owner
+                                      # scrub as test_convoy_splice_ij0): no chat owns
+                                      # a test run, so no WORKFLOW_NOTICE_* lines can
+                                      # ride into the exact stdout assert.
+                                      "WF_OWNER_SESSION": ""})
         env.start()
         self.addCleanup(env.stop)
         wf_test_isolation.install(door)  # settings.runs_root may outrank the env without this

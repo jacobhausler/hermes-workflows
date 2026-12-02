@@ -57,7 +57,14 @@ class ConvoySpliceRun(unittest.TestCase):
         env = patch.dict(os.environ, {"WF_RUNS_ROOT": str(self.runs),
                                       "HERMES_HOME": str(self.root / "home"),
                                       "HERMES_WF_HERMES_BIN": str(ROOT / "tests" / "fake"),
-                                      "FAKE_LOG": str(self.root / "fake.log")})
+                                      "FAKE_LOG": str(self.root / "fake.log"),
+                                      # est-z717 honest-absent: a test launch is not
+                                      # a chat owner. Without this the launcher's
+                                      # HERMES_SESSION_ID stamps the owner, and under
+                                      # an estate seat's env the notice router adds
+                                      # WORKFLOW_NOTICE_* lines to the runner's stdout,
+                                      # breaking the exact single-line asserts below.
+                                      "WF_OWNER_SESSION": ""})
         env.start()
         self.addCleanup(env.stop)
         wf_test_isolation.install(door)
