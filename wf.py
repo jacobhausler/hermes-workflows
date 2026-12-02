@@ -1109,10 +1109,30 @@ def _wake_tier(run, graph, node_id):
         return WAKE_TIER_DEFAULT
 
 
+# BUGHUNT a-9 (wake tax): the harness-authored scratch marker. A scratch/test
+# run inherits the host's wake endpoint and the live owner stamp, so its
+# terminal transitions POST real owner turns for a run dir the harness then
+# deletes — a phantom wake. WF_TEST_SCRATCH engaged in the RUNNER PROCESS ENV
+# suppresses every class at this seam (including the run-terminal wakes no tier
+# may govern). Read fresh at every emit like the other WF knobs; engagement is
+# a closed set — anything else (including junk) stays LOUD, so a typo can never
+# swallow a production wake.
+_TEST_SCRATCH_ENV = "WF_TEST_SCRATCH"
+_TEST_SCRATCH_ON = frozenset({"1", "true", "yes", "on"})
+
+
+def _test_scratch_engaged():
+    return (os.environ.get(_TEST_SCRATCH_ENV) or "").strip().lower() in _TEST_SCRATCH_ON
+
+
 def _wake_suppression(run, event, node, graph):
     """Why this wake instance must NOT reach the owner session, or None to deliver.
     Checked BEFORE any POST and before the row would record a delivery attempt: a
     suppression is a decision, not a transport failure, and it never re-arms.
+      * `test_scratch` — WF_TEST_SCRATCH is engaged in this process's env:
+        a scratch run (test suite, sidecar rig) must never tax a live owner
+        session. Harness-authored, not graph-authored: it governs EVERY class,
+        run-terminal included.
       * `silent_marker` — a `run.done` whose declared verdict output carries
         [SILENT]: the worker said nothing to report. Lifecycle notices
         (run.failed / run.partial / gate.held / fanout.stragglers) never consult it.
@@ -1121,6 +1141,8 @@ def _wake_suppression(run, event, node, graph):
       * `wake_tier:silent` — any node-subject notice, including this gate's own hold:
         the author explicitly took over polling it (status still answers
         `next: [release]`, and the desktop card still shows the question)."""
+    if _test_scratch_engaged():
+        return "test_scratch"
     if event == "run.done":
         verdict = _run_result_output(run, graph)
         if verdict is not None and SILENT_MARKER in verdict:
