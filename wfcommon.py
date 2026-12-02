@@ -8861,7 +8861,8 @@ def _door_aged_out(lines, now):
 
 
 def _door_trim(path, now):
-    """Rename-only trim: read the tail, keep records inside the age cap, drop
+    """Rename-only trim: read the tail, keep only ts-bearing records inside
+    the age cap (ts-less torn lines are evicted, never retained — 1t0j), drop
     the oldest until inside count AND byte caps, write a unique tmp, os.rename
     over the path. NEVER truncate-in-place — a truncating rewrite strands a
     concurrent O_APPEND writer's fd on the dying inode and grows a sparse hole
@@ -8872,9 +8873,14 @@ def _door_trim(path, now):
     tmp = None
     try:
         lines = door_tail(path)
+        # bd_2026-11-13-1t0j: ts-less lines are torn/unparseable garbage —
+        # EVICT, do not retain. The old rule kept them indefinitely, so a
+        # torn line born from the newline-eating stamp defect stayed
+        # load-bearing (occupying tail and byte budget) until the byte-pop
+        # finally evicted it.
         keep = [ln for ln in lines
-                if (ts := _door_rec_ts(ln)) is None
-                or now - ts <= DOOR_AGE_CAP_S]
+                if (ts := _door_rec_ts(ln)) is not None
+                and now - ts <= DOOR_AGE_CAP_S]
         while len(keep) > DOOR_COUNT_CAP:
             keep.pop(0)
         while keep and sum(len((ln + "\n").encode("utf-8")) for ln in keep) > DOOR_SIZE_CAP:
@@ -8896,6 +8902,39 @@ def _door_trim(path, now):
             except Exception:
                 pass
         return False
+
+
+def _door_stamp_blob(line):
+    """Serialize one ledger record as ONE physical line: parseable JSON,
+    <= DOOR_LINE_CAP_B bytes INCLUDING the terminating newline
+    (bd_2026-11-13-1t0j).
+
+    The shipped defect (v2.2.0) sliced by CHARACTERS AFTER appending the
+    newline. json.dumps escapes non-ASCII to 6 bytes/char, so a 96-char
+    non-ASCII runner overflows the 255-char slice, and the slice cut the
+    record mid-JSON AND ate the newline: every later O_APPEND stamp then
+    concatenated onto the torn line and the door went storm-deaf for
+    exactly the runners it should have been watching. The law this
+    enforces: the trailing newline is NEVER cut. If the dump is over
+    budget the runner field shrinks until it fits (json.dumps is
+    ensure_ascii by default, so the escaped form is one unit per source
+    char — per-char shrink always progresses). The last-resort slice
+    fires only for an absurd ts/ms with an already-empty runner; the
+    line stays torn-but-separated and the next trim evicts it as a
+    ts-less line (see _door_trim)."""
+    blob = json.dumps(line, separators=(",", ":")).encode("utf-8")
+    if len(blob) + 1 <= DOOR_LINE_CAP_B:
+        return blob + b"\n"
+    line = dict(line)
+    runner = str(line.get("runner", ""))
+    while runner:
+        excess = len(blob) + 1 - DOOR_LINE_CAP_B
+        keep = max(0, len(runner) - max(1, -(-excess // 6)))  # ceil at worst-case escape width
+        line["runner"] = runner = runner[:keep]
+        blob = json.dumps(line, separators=(",", ":")).encode("utf-8")
+        if len(blob) + 1 <= DOOR_LINE_CAP_B:
+            return blob + b"\n"
+    return blob[:DOOR_LINE_CAP_B - 1] + b"\n"
 
 
 def door_stamp(path, runner, outcome, ms=None, now=None):
@@ -8956,7 +8995,7 @@ def door_stamp(path, runner, outcome, ms=None, now=None):
                 "outcome": str(outcome)[:16]}
         if isinstance(ms, (int, float)) and not isinstance(ms, bool):
             line["ms"] = int(ms)
-        blob = (json.dumps(line, separators=(",", ":")) + "\n")[:DOOR_LINE_CAP_B - 1].encode("utf-8")
+        blob = _door_stamp_blob(line)
         fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:
             os.write(fd, blob)
