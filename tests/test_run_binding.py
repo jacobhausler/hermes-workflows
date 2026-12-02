@@ -16,10 +16,15 @@ shutil.rmtree(HOME, ignore_errors=True)
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
 # issue #649 (review-rig note): the literal-until_argv gate below
-# pins the running interpreter. Declare its resolved directory as a stable root
-# so the admission law passes identically whether python3 lives under /usr,
-# /opt, or an installs tree (a venv symlink resolves to the real binary).
-os.environ["WF_ARGV_STABLE_ROOTS"] = str(Path(sys.executable).resolve().parent)
+# pins the running interpreter. Declare BOTH endpoints of the interpreter
+# path's symlink chain — the launch directory and the resolved install
+# directory (one root when the interpreter is a plain file) — so the
+# admission law passes identically whether python3 lives under /usr, /opt,
+# an installs tree, or a launcher-symlink/venv layout: a uv launcher in a
+# bin dir or a venv bin resolves to a different directory, and declaring
+# only the resolved one makes the literal argv[0] read unrooted (oit0).
+os.environ["WF_ARGV_STABLE_ROOTS"] = os.pathsep.join(dict.fromkeys(
+    (str(Path(sys.executable).parent), str(Path(sys.executable).resolve().parent))))
 spec = importlib.util.spec_from_file_location("binding_door", str(BUILD.parent / "__init__.py"))
 hw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hw)

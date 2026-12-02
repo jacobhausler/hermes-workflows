@@ -179,9 +179,13 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-boundary-") as tdir:
     # issue #649: a patched WF_ARGV_STABLE_ROOTS REPLACES the install defaults, so
     # on hosts whose python3 lives under ~/.hermes/installs the interpreter operand
     # alone would flip the -O cases. Declaring the resolved interpreter directory
-    # keeps residency identical for /usr, /opt, and installs-tree interpreters
-    # (venv symlinks resolve to the real binary's directory).
-    interp_root = str(Path(sys.executable).resolve().parent)
+    # keeps residency identical for /usr, /opt, and installs-tree interpreters.
+    # oit0: also declare the launch directory — the literal end of the chain. A
+    # uv launcher symlink or a venv bin resolves to a different directory, and
+    # the residency law judges the literal and the resolved path together, so
+    # the chain's endpoints are both part of the interpreter's install layout.
+    interp_root = os.pathsep.join(dict.fromkeys(
+        (str(Path(sys.executable).parent), str(Path(sys.executable).resolve().parent))))
     with patch.dict(os.environ, {"WF_ARGV_STABLE_ROOTS": str(stable) + os.pathsep + interp_root}):
         errors = wfcommon.wait_spec_ok({"until_argv": [sys.executable, str(volatile)]})
         check("boundary: interpreter does not hide a volatile script operand",
