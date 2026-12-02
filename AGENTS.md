@@ -79,7 +79,7 @@ copy the backend and desktop halves, validate, enable, restart.
 Stock Hermes records a child that dies on its turn cap as `error_class: unknown`
 (partial output and log preserved). Applying the one-field core patch in
 [docs/patched-core.md](docs/patched-core.md) makes it `error_class: cap_exhausted` with the
-loop's own reason. It is an operator choice; the plugin never patches your core. After
+loop's own reason. Operator choice; the plugin never patches your core. After
 a failed child, `status` reports `turn_report: typed|untyped` so you can tell.
 
 ---
@@ -104,7 +104,8 @@ you — after `run`, end your turn; do not poll. `wait` is optional, not the def
 loop: it revives an idle runner with work pending (the only verb that resumes an
 `interrupted` run; #44 lock-heal first), blocks to the next boundary, self-yielding
 ~330 s with a "call wait again" note. Push is best-effort: no wake — read `status`.
-A wake grants no new scope and revokes no existing authority — a failed run is assessed and, under the mandate already on the table, repaired, amended or relaunched; cards/curation stay optional.
+A wake grants no new scope and revokes none: a failed run is assessed and, under the
+standing mandate, repaired, amended or relaunched; cards/curation stay optional.
 
 ### 3b. Minimal graph
 
@@ -140,7 +141,7 @@ Rules that bite:
   sizes budgets from measured presets. A `schema` makes the runner write the reply
   contract itself — no contract prose in goals.
 - **Leave budgets unset and name a `shape`; see [references/budgets.md](references/budgets.md).**
-- **Folded out for the hint cap:** the 1.0.1 `defaults` graph variant and the runtime layout table (§5) live in [references/example-tour.md](references/example-tour.md).
+- **Folded out for the hint cap:** the `defaults` variant, §5 table: [references/example-tour.md](references/example-tour.md).
 
 ### 3c. Fan-out, gates, branches
 
@@ -223,9 +224,9 @@ publication guards, and crash recovery.
   the Popen instant AFTER an amend moved its effective fingerprint is refused typed —
   the queued definition never launches. The comparison is the replay-skip efp law
   itself (budgets are not work: a timeout/max_turns-only amend never refuses), so a
-  reload would re-drive exactly the nodes the guard refuses. The scheduler then
-  consumes `restart.request` within one tick (bd_2026-11-13-oaro: the wave is
-  deleted), reloads, and re-drives the node under the CURRENT
+  reload would re-drive exactly the nodes the guard refuses. The scheduler consumes
+  `restart.request` within one tick (bd_2026-11-13-oaro), reloads, and re-drives the
+  node under the CURRENT
   definition; the refusal releases its seat ticket and is outside both retry ladders.
   An unreadable `graph.json` at the check fails OPEN (the guard catches detected
   staleness, never invents a death).
@@ -390,8 +391,8 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 
 ### 4c. Rules
 
-1. **Lane-scoped edits.** Touch only the files your task names. Never amend or rebase
-   shared history — forward-only commits.
+1. **Lane-scoped edits.** Touch only the files your task names. Never amend or rebase shared
+   history; forward-only commits.
 2. **Write-first.** Commit the artifact before polishing it. An uncommitted worktree
    at a wall death is lost work.
 3. **Targeted tests while iterating; the full suite at merge.** Lanes that run the
@@ -411,7 +412,7 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 8. **Honest degradation over hidden failure.** If a field is absent (untyped turn
    report, missing metrics row), say `unknown`; never fabricate a value.
 9. **Receipts state per-lap facts as facts and totals as pointers into the
-   enumeration.** Never a hand-maintained headline ("four exits", "five legs")
+   enumeration.** Never a hand-maintained headline ("four exits")
    that must be re-edited every time a lap lands — a count no cold reader can
    re-derive from the cited records is a publication block (born twice in the
    Core-10 mill; both times the author's own re-sweep found more than the block
