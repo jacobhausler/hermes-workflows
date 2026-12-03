@@ -5345,7 +5345,12 @@ def dead_end_forks(nodes, states, rec_of=None):
 
 # ---------- the ONE read model ----------
 
-WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s"}
+WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s", "check_timeout_s"}
+
+# est-orcj9.214: a cold-spawned CLI writeback probe needs tens of seconds on a
+# loaded host; an until_argv attempt killed below this floor is a written lie
+# (the park retries, the callback dies mid-write). Advisory floor only, never fatal.
+PROBE_BUDGET_FLOOR_S = 30
 
 VOLATILE_PATH_SEGMENTS = {".worktrees", "worktrees", "grafts", "lanes", "scratch", "tmp", "cache", "workflows"}
 
@@ -5463,11 +5468,14 @@ def argv_residency(argv, stable_roots=None, *, allow_templates=False):
     return out
 
 def wait_spec_ok(w):
-    """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?}: a machine-answered gate.
-    wait_s alone = timer. until_argv = a fixed argv list (never a shell string) re-run
-    every every_s until exit 0. At least one of wait_s/until_argv. timeout_s bounds the
-    whole park (default 3600, max 86400). Returns a LIST of {field, msg} dicts (empty
-    = ok); field None names the wait block itself, else a sub-key."""
+    """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?, check_timeout_s?}:
+    a machine-answered gate. wait_s alone = timer. until_argv = a fixed argv list
+    (never a shell string) re-run every every_s until exit 0. At least one of
+    wait_s/until_argv. timeout_s bounds the whole park (default 3600, max 86400).
+    check_timeout_s bounds ONE until_argv attempt (est-orcj9.214): without it the
+    per-attempt kill stays the legacy cadence cap min(every_s, 300), so a fast
+    cadence silently starves a slow probe. Returns a LIST of {field, msg} dicts
+    (empty = ok); field None names the wait block itself, else a sub-key."""
     out = []
     def E(field, msg):
         out.append({"field": field, "msg": msg})
@@ -5477,10 +5485,13 @@ def wait_spec_ok(w):
         E(k, f"unknown key {k!r}; allowed: {sorted(WAIT_KEYS)}")
     if w.get("wait_s") is None and not w.get("until_argv"):
         E(None, "needs wait_s and/or until_argv")
-    for k, hi in (("wait_s", 86400), ("every_s", 3600), ("timeout_s", 86400)):
+    for k, hi in (("wait_s", 86400), ("every_s", 3600), ("timeout_s", 86400),
+                  ("check_timeout_s", 86400)):
         v = w.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
             E(k, f"{k} must be a number in (0, {hi}]")
+    if w.get("check_timeout_s") is not None and not w.get("until_argv"):
+        E("check_timeout_s", "check_timeout_s bounds an until_argv attempt; this wait has no until_argv")
     argv = w.get("until_argv")
     if argv is not None and (not isinstance(argv, list) or not argv
                              or not all(isinstance(a, str) and a for a in argv)):
@@ -5505,8 +5516,11 @@ def gate_skip_output(when, fingerprint):
 
 GATE_OUT_SKIP_PASS = frozenset(gate_skip_output(None, None))
 GATE_OUT_TIMER = GATE_OUT_COMMON | frozenset({"waited_s"})
+# check_budget_s (est-orcj9.214): the ACTUAL per-attempt kill budget the probe ran
+# under — released answers carry it so a reader never has to re-derive the cap.
 GATE_OUT_CHECK = GATE_OUT_TIMER | frozenset({"attempt", "last_exit",
-                                             "stdout_tail", "stderr_tail"})
+                                             "stdout_tail", "stderr_tail",
+                                             "check_budget_s"})
 
 
 def gate_committed_fields(node):
@@ -5538,7 +5552,7 @@ def gate_can_pass_skip(node):
 def validate_graph_warnings(nodes):
     """hw-udg: SEMANTIC lints for the validate action's warnings
     channel — advisory {node, field, msg} rows, NEVER fatal (host-dependent paths
-    must not block a portable graph). Three classes validate structurally green
+    must not block a portable graph). Four classes validate structurally green
     and misbehave at runtime: (1) a `when` operand `out.<head>.<field>` whose head
     declares an object schema that does not declare that field — the validator is
     forgiving and the runner commits agent output raw, so the branch is dead
@@ -5549,7 +5563,9 @@ def validate_graph_warnings(nodes):
     wait probe whose argv[0] cannot be exec'd on this host — the park re-runs it
     every tick and FileNotFoundError-loops until timeout_s (masked-digit path
     copies are a classic source); (3) fanout.quorum below the literal item count —
-    the stragglers cancel at the quorum moment, possibly mid-flight. Accepts a
+    the stragglers cancel at the quorum moment, possibly mid-flight; (4) a machine
+    gate whose per-attempt probe budget is cadence-capped below the subprocess
+    floor — wait.check_timeout_s decouples it (est-orcj9.214). Accepts a
     node list or a graph object, like validate_graph_errors. Read-only, no spawn."""
     if isinstance(nodes, dict):
         nodes = nodes.get("nodes")
@@ -5624,6 +5640,25 @@ def validate_graph_warnings(nodes):
                                 "msg": f"probe {a0!r} is not executable on the validating host — "
                                        "the gate would park re-running it until timeout_s (host "
                                        "check only: the launch host may differ)"})
+                # (4) est-orcj9.214: cadence-capped probe budget. Without an explicit
+                # wait.check_timeout_s the runner kills each attempt at min(every_s,300),
+                # so a fast cadence is a HIDDEN kill budget — a writeback-class probe
+                # dies mid-write (last_exit=-9) every tick while the park looks healthy.
+                # Advisory only; an explicit check_timeout_s below the floor is an
+                # informed authorial choice and stays quiet.
+                if wait.get("check_timeout_s") is None:
+                    _ev = wait.get("every_s", 60)
+                    if isinstance(_ev, (int, float)) and not isinstance(_ev, bool):
+                        _cap = min(float(_ev), 300)
+                        if _cap < PROBE_BUDGET_FLOOR_S:
+                            out.append({"node": nid, "field": "wait.every_s",
+                                        "msg": f"probe budget is cadence-capped: each until_argv "
+                                               f"attempt is killed at min(every_s,300) = {_cap:g}s, "
+                                               f"under the {PROBE_BUDGET_FLOOR_S:g}s subprocess "
+                                               f"floor — a probe that does real work can die "
+                                               f"mid-write (last_exit=-9) while the park retries; "
+                                               f"set wait.check_timeout_s to give the probe its "
+                                               f"own budget"})
         fo = n.get("fanout")
         if isinstance(fo, dict):
             items, q = fo.get("items"), fo.get("quorum")
