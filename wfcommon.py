@@ -1429,6 +1429,11 @@ DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "mod
                  # est-2ek.1.164: the transport fallback rungs fill from graph
                  # defaults like any defaults key (per-node key wins).
                  "fallback_models",
+                 # FB-E1 (est-orcj9.60): the after-partial consumption policy gains a
+                 # graph-level default — `defaults.after_partial: true` opts EVERY
+                 # agent/gate node into consuming a partial ancestor's harvest, so a
+                 # mid-wave partial never needs an 8-node amend. Per-node key wins.
+                 "after_partial",
                  "retry"}   # hw-23c: the retry block rides defaults too (per-node key wins)
 # Shape presets (sprint101 #11): max_turns/timeout per rough node shape = the p95 of
 # SUCCESSFUL agent nodes per shape, measured 2026-09-25 over the run dirs behind
@@ -1481,6 +1486,10 @@ def _defaults_errors(d):
         E("defaults.model", "model must be a string")
     if d.get("require_route") is not None and not isinstance(d.get("require_route"), bool):
         E("defaults.require_route", f"require_route {d['require_route']!r} must be a boolean")
+    if "after_partial" in d and not isinstance(d["after_partial"], bool):
+        # FB-E1 (est-orcj9.60): same bar the per-node key gets (e68544a37be37657:
+        # an unvalidated truthy is never enough to open a harvest edge).
+        E("defaults.after_partial", f"after_partial {d['after_partial']!r} must be a boolean")
     if "provider" in d:
         p = d.get("provider")
         if not isinstance(p, str) or not p or p.strip() != p:
@@ -1562,6 +1571,15 @@ def apply_graph_defaults(graph):
             pre = defaults.get("context") or ""
             if pre and not _preamble_baked(pre, str(n.get("context") or "")):
                 n["context"] = pre + ("\n\n" + n["context"] if n.get("context") else "")
+        # FB-E1 (est-orcj9.60): `after_partial` bakes from defaults into the kinds
+        # that carry the key (agent AND gate; echo is refused it by the validator).
+        # Standard precedence — the explicit per-node key wins; fill only what the
+        # author left unset. The runner logs node.partial_default_pass when this
+        # default is what releases a node onto a partial ancestor (loud, never
+        # silent: the operator must see a wave consuming a half-dead child's work).
+        if kind(n).spawns is not None and n.get("after_partial") is None \
+                and "after_partial" in defaults:
+            n["after_partial"] = defaults["after_partial"]
         nodes.append(n)
     return dict(graph, nodes=nodes)
 
@@ -5675,11 +5693,36 @@ def dep_satisfied(states, a, allow_partial=False):
     with `done` for RELEASE: a plain after-edge is NOT satisfied by a `partial`
     (the child died mid-work — releasing verify/suite onto an incomplete
     candidate is the false-green class). A descendant that genuinely wants the
-    harvest opts in per-node with `after_partial: true` (agent/gate key)."""
+    harvest opts in per-node with `after_partial: true` (agent/gate key), or
+    graph-wide with `defaults.after_partial: true` (FB-E1 est-orcj9.60 — baked
+    onto every agent/gate node by apply_graph_defaults, so ONE truth reaches
+    runner and read model)."""
     st = states.get(a)
     if st == "partial":
         return bool(allow_partial)
     return st in ("done", "skipped")
+
+
+def gate_question(node, nodes):
+    """FB-E1 (est-orcj9.60): the question text a held human gate SURFACES —
+    the author's `question` verbatim, or a synthesized default when the gate
+    was authored without one, so `gate.held`, the status held face, and the
+    owner notice never render a bare null the releaser must decode by opening
+    graph.json. Synthesized: 'Release <id>? downstream: <ids> to run' (direct
+    dependents, sorted ascending — a TOTAL order independent of graph re-order,
+    collapse-to-one law; alphabetical is the only stable choice over a set of
+    ids); with no dependents, 'Release <id>?' (releasing settles the branch).
+    Pure over (node, nodes): never mutates, never reads disk."""
+    q = node.get("question")
+    if isinstance(q, str) and q.strip():
+        return q
+    gid = node.get("id")
+    down = sorted(n["id"] for n in nodes
+                  if isinstance(n, dict) and n.get("id") and n.get("id") != gid
+                  and gid in (n.get("after") or []))
+    if down:
+        return f"Release {gid}? downstream: {', '.join(down)} to run"
+    return f"Release {gid}?"
 
 def released_partials(nodes, states, recs):
     """hw-sq1 (joint peer-estate ruling 2): the PRODUCER
@@ -6434,14 +6477,16 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if gate and gate_answer_valid(r, gate, byid, fp_memo, legacy_memo) is None:
             try:
                 cond = when_true(gate, outputs)
-                held = {"id": gate["id"], "question": gate.get("question"),
+                held = {"id": gate["id"],
+                        "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context")}
             except Exception as e:
                 # Fail-safe law applies to the READ MODEL too: a broken 'when'
                 # shows as HELD (with the error surfaced), never a silent skip —
                 # and NEVER raises into status/wait/list/release/stop/dashboard.
                 cond = True
-                held = {"id": gate["id"], "question": gate.get("question"),
+                held = {"id": gate["id"],
+                        "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context"),
                         "when_error": str(e)}
             if cond:

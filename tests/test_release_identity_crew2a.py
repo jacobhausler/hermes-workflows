@@ -308,7 +308,11 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
     # the next cut folds the fragments, the pending set reads patch-only again
     # and the check holds trivially.
     CAMPAIGN_FLOORS = {"frozen-route-strip-removed": "major", "wp-broker": "minor",
-                       "est-jwhw0-ledger-freeze": "minor"}
+                       "est-jwhw0-ledger-freeze": "minor",
+                       # FB-E1 (est-orcj9.60): defaults.after_partial + synthesized
+                       # gate question are new authoring surface — new key => feature
+                       # floor. Retires itself when the 2.3.0 cut folds the fragment.
+                       "759": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
