@@ -2624,8 +2624,8 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
                 if isinstance(v, str) and len(v) > GATE_HOLD_TEXT_CLAMP:
                     return v[:GATE_HOLD_TEXT_CLAMP] + "\u2026[clamped]"
                 return v
-            q, o, c = _clamp(gdef.get("question")), gdef.get("options"), _clamp(gdef.get("context"))
-            fields = {"question": _digest(gdef.get("question")),
+            q, o, c = _clamp(wfcommon.gate_question(gdef, nodes)), gdef.get("options"), _clamp(gdef.get("context"))
+            fields = {"question": _digest(wfcommon.gate_question(gdef, nodes)),
                       "options": _digest(gdef.get("options")),
                       "context": _digest(gdef.get("context"))}
         lfields = {"gate": gate_id, "gate_fields": fields}
@@ -11855,6 +11855,16 @@ def _unmet_requires(node, outputs, provenance=None):
     return missing
 
 
+def _partial_ancestors(node, states, released=()):
+    """RAW partial-data ancestors of a node, ignoring any opt-in — the same edge
+    law as _unmet_partial minus the `after_partial` short-circuit. FB-E1
+    (est-orcj9.60): this is the loud-event view — which ancestors the
+    defaults.after_partial policy stepped over when it released the node."""
+    oo = set(node.get("order_only") or ())   # est-ij0: an ordering edge consumes no harvest
+    return [a for a in node.get("after", [])
+            if states.get(a) == "partial" and a not in oo and a not in released]
+
+
 def _unmet_partial(node, states, released=()):
     """e68544a37be37657: plain after-edges block on a harvest-on-death partial.
     Returns the blocking ancestor ids ([]) — the opt-in (`after_partial: true`)
@@ -11862,12 +11872,13 @@ def _unmet_partial(node, states, released=()):
     (hw-sq1 ruling 2: `released` from wfcommon.released_partials). A TYPED
     verdict at the pass head: the descendant never spawns and never hangs
     (fb-fix-2dd8de73: a dead impl's `partial` released verify+suite onto an
-    uncommitted candidate)."""
+    uncommitted candidate). FB-E1 (est-orcj9.60): `defaults.after_partial: true`
+    is baked onto every agent/gate node by apply_graph_defaults before this
+    reads, so the graph-level default and the per-node opt-in are ONE truth here
+    (the runner logs node.partial_default_pass when the default is what passes)."""
     if node.get("after_partial"):
         return []
-    oo = set(node.get("order_only") or ())   # est-ij0: an ordering edge consumes no harvest
-    return [a for a in node.get("after", [])
-            if states.get(a) == "partial" and a not in oo and a not in released]
+    return _partial_ancestors(node, states, released)
 
 
 def _dead_letter(run, failed, byid):
@@ -12978,6 +12989,8 @@ def main(run_id):
     exit_graph[0] = rs.graph
     consumed, steering = set(), {}
     splice_logged = set()   # est-ij0: one node.spliced per released node per runner
+    partial_pass_logged = set()   # FB-E1 (est-orcj9.60): one node.partial_default_pass
+                                  # per node per runner (seat contention re-passes)
 
     def state(n):
         st, _ = node_rec(run, n, rs.byid)
@@ -13249,6 +13262,13 @@ def main(run_id):
             rs.nodes, states,
             {n["id"]: (node_rec(run, n, rs.byid)[1] or {})
              for n in rs.nodes if states[n["id"]] == "partial"})
+        # FB-E1 (est-orcj9.60): the graph-level consumption default. The key is
+        # already baked onto every agent/gate node (apply_graph_defaults); we read
+        # the defaults block only to tell the LOUD auto-pass apart from an
+        # author's explicit per-node opt-in (which stays silent — it is authored
+        # intent, already visible in the graph bytes).
+        _dp_default = bool(((rs.graph or {}).get("defaults") or {})
+                           .get("after_partial"))
         for n in rs.nodes:
             if states[n["id"]] != "pending":
                 continue
@@ -13257,6 +13277,12 @@ def main(run_id):
                 _fail_precondition(run, n, rs.byid, blocked_by,
                                    why="blocked_by_partial_ancestor: ")
                 states[n["id"]] = "failed"   # the wave's own view sees the verdict now
+            elif _dp_default and n.get("after_partial"):
+                stepped = _partial_ancestors(n, states, released)
+                if stepped and n["id"] not in partial_pass_logged:
+                    partial_pass_logged.add(n["id"])
+                    log(run, "node.partial_default_pass", node=n["id"],
+                        ancestors=stepped, via="defaults.after_partial")
 
         # e68544a37be37657 (partial blocks a plain edge) + #4 (partial resolves) +
         # est-ij0 (a dead order_only predecessor is spliced) — wfcommon.release_law,
@@ -13469,7 +13495,8 @@ def main(run_id):
             _akey = (gate["id"], efp(rs.byid, gate))
             if _akey not in _announced_holds:
                 _announced_holds.add(_akey)
-                log(run, "gate.held", node=gate["id"], question=gate.get("question"),
+                log(run, "gate.held", node=gate["id"],
+                    question=wfcommon.gate_question(gate, rs.nodes),
                     options=gate.get("options"), context=gate.get("context"))
                 emit(f"WORKFLOW_HELD {run_id} {gate['id']}")
                 (run / "gates").mkdir(exist_ok=True)
