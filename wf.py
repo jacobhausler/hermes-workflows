@@ -4410,17 +4410,22 @@ _AGENT_FAIL_PREFIX = "hermes -z: agent failed:"
 # `HTTP <status>: <body>` — a real marker line, verified live 2026-09-23 (dead model id).
 _PROVIDER_SAID = "provider said:"
 
+_NATIVE_REQUEST_REFUSALS = {
+    "provider_request_ceiling_exceeded": "ceiling_exceeded",
+    "provider_request_ceiling_unsupported_route": "config_input",
+}
+
 def _typed_error_class(report_path):
-    """Typed termination from the child's quiet turn report (core PR pending; the
-    HERMES_QUIET_TURN_REPORT_FILE contract), never from prose. Returns
-    ("cap_exhausted", reason) only when the report exists and its turn_exit_reason is
-    the loop's own budget-exhaustion stamp; any absence/unparsability is honest
-    nothing, and the caller keeps the prose-free `unknown`."""
+    """Classify the quiet turn report, never the child's prose."""
     try:
         rec = json.loads(report_path.read_text())
     except Exception:
         return None, ""
-    reason = str((rec or {}).get("turn_exit_reason") or "")
+    if not isinstance(rec, dict):
+        return None, ""
+    reason = str(rec.get("turn_exit_reason") or "")
+    if reason in _NATIVE_REQUEST_REFUSALS:
+        return _NATIVE_REQUEST_REFUSALS[reason], reason
     if any(t in reason.lower() for t in _CAP_TOKENS):
         return "cap_exhausted", reason        # sprint101 #3: was 'max_turns'
     return None, reason
@@ -8420,6 +8425,12 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                          f"Marker: {cfg_marker}",
                 "error_class": "config_input", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **evd}
+    if tclass in _NATIVE_REQUEST_REFUSALS.values():
+        _note_turn_tier(run, nid, report_path)
+        try: os.unlink(report_path)
+        except OSError: pass
+        return {"status": "failed", "error_class": tclass, "error": treason,
+                "ms": ms, "final": final_reply, **evd}
     parsed, perr = extract_json(out)
     v_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))  # #116
     errs = validate(parsed, v_schema) if (parsed is not None and perr is None) else None
@@ -8790,6 +8801,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     kind="display_title_unsupported",
                     detail="child CLI does not advertise --display-title; pair "
                            "omitted (argv identical to pre-label shape)")
+    if node.get("max_api_calls") is not None:
+        cmd += ["--max-provider-requests", str(node["max_api_calls"])]
     if node.get("model"): cmd += ["-m", node["model"]]
     if node.get("provider"): cmd += ["--provider", node["provider"]]
     # est-3acn #483 (the est-yq2xq funnel strip is DELETED — the gateway ships
@@ -9039,6 +9052,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     hb_path = None
     timed_out = early_death = False
     rc = None
+    tclass, treason = None, ""
     _clean_exit = False
 
     def _reap_child():
@@ -9314,7 +9328,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 reasons=list(_clamp_reasons) or ["bake"])
         deadline = t0 + wall if wall is not None else float("inf")
         silence_deadline = t0 + first_msg_s if first_msg_s > 0 else None
-        tclass, treason = None, ""
         timeout_s = wall if isinstance(wall, (int, float)) \
             else node.get("timeout", meta.get("node_timeout", 900))
         final_reply = ""
@@ -9455,7 +9468,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     pass
                 break
             time.sleep(0.1)
-        if rc is not None and rc != 0 and rc >= 0 and not early_death:  # typed verdict BEFORE finally unlinks the report; signal-kill (stop) has no verdict
+        if (rc is not None and rc >= 0 and not early_death
+                and (rc != 0 or node.get("max_api_calls") is not None)):
             tclass, treason = _typed_error_class(report_path)
         _clean_exit = True
     except BaseException:
@@ -9490,9 +9504,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # (idempotent per pid; a runner dying mid-spawn simply leaves the row
         # open — the exemption hint errs on the side of not-killing).
         ledger_row(meta, "child_end", proc.pid, node=node["id"], index=index, skey=skey)
-        # Tier self-report BEFORE the report is unlinked: failed children only
-        # (timeout or non-zero exit); success leaves no trace (honest absence).
-        if timed_out or early_death or (rc is not None and rc != 0):
+        # The typed refusal is a failure even when the child exits zero.
+        if (timed_out or early_death or (rc is not None and rc != 0)
+                or tclass in _NATIVE_REQUEST_REFUSALS.values()):
             _note_turn_tier(run, node["id"], report_path)
             try:   # #5: the final message rides the death record BEFORE unlink
                 _rep = json.loads(Path(report_path).read_text())
@@ -9609,6 +9623,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "timeout", "raw": (out or "")[-2000:], "ms": ms, **wallst,
                 "wall_account": _wall_acct,
                 "final": final_reply, **sk, **evd}
+    if rc is not None and rc >= 0 and tclass in _NATIVE_REQUEST_REFUSALS.values():
+        return {"status": "failed", "error_class": tclass, "error": treason,
+                "ms": ms, "final": final_reply, **sk, **evd}
     # unsuccessful exit = failure, PERIOD — diagnostic prose on stdout must never
     # be committed as a successful result (fleet-review F: crash-with-prose).
     if rc != 0:
