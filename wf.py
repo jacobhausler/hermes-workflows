@@ -4377,7 +4377,7 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "left_live_descendants",
                            # est-tmuu: a deterministic provider/alias config death (see
                            # _CONFIG_INPUT_WINDOW_MS) — terminal, in BOTH ladders.
-                           "config_input",
+                           "config_input", "session_create_failed",
                            # est-2ek.1.641: a spawn refused BEFORE submit because the
                            # lane carries a proved-alive receipt for another model —
                            # post-admission route substitution is a denial, never a
@@ -4617,6 +4617,9 @@ def _classify_rc_output(out):
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
     marker = None
     for l in reversed(lines):  # the LAST machine-readable marker line wins
+        if (l.startswith("No session found matching 'wf:")
+                and l.endswith("' and a new titled session could not be created.")):
+            return "session_create_failed", l
         low = l.lower()
         if low.startswith(_AGENT_FAIL_PREFIX) or low.startswith(_PROVIDER_SAID) or "error code: " in low \
                 or low.rstrip(".") in _TRANSPORT_EXACT or low.startswith(_TRANSPORT_EXACT):
