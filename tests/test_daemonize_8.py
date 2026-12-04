@@ -202,29 +202,33 @@ Caller.write_text(CALLER_SRC + 'time.sleep(float(os.environ.get("CALLER_LIFE", "
 CallerExit = scratch / "caller_exit.py"
 CallerExit.write_text(CALLER_SRC)       # ... then EXITS (turn end) — sweep after
 
-def launch_caller(script, life=None):
+def launch_caller(script, life=None, *, budget=40):
     env = {**os.environ, "WF_TEST_BUILD": str(BUILD),
            "FAKE_PID_LOG": str(scratch / ("fpid-" + script.stem + ".log"))}
     if life:
         env["CALLER_LIFE"] = str(life)
     p = subprocess.Popen([sys.executable, str(script)], env=env,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, start_new_session=True, cwd=str(BUILD))
-    rid, ready = None, False
-    t0 = time.time()
-    while time.time() - t0 < 40:
-        r, _, _ = select.select([p.stdout], [], [], max(0.0, 40 - (time.time() - t0)))
-        if not r:
+                         start_new_session=True, cwd=str(BUILD))
+    assert p.stdout is not None
+    rid = None
+    deadline = time.monotonic() + budget
+    pending = b""
+    # select observes the pipe, not bytes read ahead by a text wrapper.
+    fd = p.stdout.fileno()
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not select.select([fd], [], [], remaining)[0]:
             break
-        line = p.stdout.readline()
-        if not line:
+        chunk = os.read(fd, 4096)
+        if not chunk:
             break
-        if line.startswith("RID="):
-            rid = line[4:].strip()
-        elif line.startswith("READY"):
-            ready = True
-            break
-    return p, rid, ready
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            if line.startswith(b"RID="):
+                rid = line[4:].strip().decode("utf-8")
+            elif line.rstrip(b"\r") == b"READY":
+                return p, rid, True
+    return p, rid, False
 
 def settle(rid, budget=40.0):
     """Poll status ONLY (no respawn): recovery must come from the SURVIVING
@@ -242,6 +246,20 @@ def wfpid_of(rid):
         return int((runs / rid / "wf.pid").read_text().strip())
     except (OSError, ValueError):
         return -1
+
+# Both markers can arrive in one pipe read while the caller stays alive for T1.
+batched = scratch / "caller_batched.py"
+batched.write_text('import os, time\nos.write(1, b"RID=batched\\nREADY\\n")\ntime.sleep(30)\n')
+p_batch, rid_batch, ready_batch = launch_caller(batched, budget=2)
+try:
+    check("read both caller markers without waiting for EOF",
+          (rid_batch, ready_batch, p_batch.poll()) == ("batched", True, None),
+          f"rid={rid_batch} ready={ready_batch}")
+finally:
+    p_batch.terminate()
+    p_batch.wait(timeout=5)
+    if p_batch.stdout is not None:
+        p_batch.stdout.close()
 
 # ---- T0 sanity: a plain run completes (environment guard) -----------------------
 r0 = call(action="run", graph=SLOW)
