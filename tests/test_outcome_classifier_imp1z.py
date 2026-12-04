@@ -11,8 +11,9 @@ final message and returns cleanly. wf.py's harvest-once coercion
 The law this pin enforces (bead acceptance, authority order FIXED):
     node_outcome token  >  transient sentinels  >  exit code
 - the classifier is PURE: (returncode, output, token) in, one Verdict out, no I/O;
-- sentinels are LINE-SCOPED so prose cannot trip them (a node mentioning
-  "429 lines" or "HTTP-429 handling" stays success);
+- transient authority is the exhausted-retry ANCHOR plus the named provider
+  phrases; a bare HTTP-code mention anywhere in prose — quoted or negated,
+  e.g. "no HTTP 503" — is evidence, never a sentinel (est-orcj9.281);
 - the TAIL token wins over earlier tokens (the agent's final declaration rules);
 - Verdict.kind ∈ {success, transient, deterministic}; kind=transient is the ONLY
   kind allowed to feed the bounded transient retry ladder (mapped to
@@ -69,9 +70,19 @@ TABLE = [
     ("exit-code-fallback-failure",
      1, "a deterministic grief with no machine sentinel line\n", None,
      ("failure", "deterministic", None)),
-    ("sentinel-beats-nonzero-exit",
+    ("bare-http-code-on-nonzero-exit-is-deterministic",
      1, "HTTP 503 Service Unavailable\n", None,
-     ("failure", "transient", "HTTP 503 Service Unavailable")),
+     ("failure", "deterministic", None)),
+    ("negated-http-prose-on-exit-0-stays-success",
+     0, "re-drive miss was the no HTTP 503 sentinel false-positive\n", None,
+     ("success", "success", None)),
+    ("quoted-http-phrase-in-verdict-prose-stays-success",
+     0, "lap 2 died HTTP 503 Service Unavailable; this lap reports no HTTP 503 "
+        "and all rows landed\n", None,
+     ("success", "success", None)),
+    ("anchor-transient-without-any-http-text",
+     0, "API call failed after 2 retries (provider silent)\n", None,
+     ("failure", "transient", "API call failed after 2 retries (provider silent)")),
     ("overloaded-sentinel-on-exit-0",
      0, "Provider said: temporarily overloaded, try again later.\n", None,
      ("failure", "transient", "Provider said: temporarily overloaded, try again later.")),

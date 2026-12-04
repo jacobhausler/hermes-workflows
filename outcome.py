@@ -19,10 +19,15 @@ to feed the bounded transient retry ladder (wf.py maps it to error_class
 `transport`, the ladder's gate class); a token-declared failure is deterministic
 — terminal in both ladders (wf.py `declared_failure`).
 
-Sentinels are matched per LINE, never across the capture: a false positive needs
-the exact machine phrase on a line of its own, so a node that mentions
-"429 lines" (no HTTP marker) or "HTTP-429 handling" (hyphen between marker and
-digits) is never misclassified. The token grammar is pinned exact
+Sentinels are matched per LINE, never across the capture — but line scoping
+alone is not prose immunity (est-orcj9.281): a bare `HTTP <code>` mention
+anywhere in verdict prose — quoted or even negated, e.g. "no HTTP 503" — used
+to commit kind=transient at rc=0 with all writes landed, exhausting attempt
+budgets and stopping shipped runs. Transient authority is therefore the
+exhausted-retry machine framing the agent CLI actually emits (the anchor
+above) plus the named provider phrases below, which are machine strings prose
+does not cite in the negative; a bare HTTP status code outside the anchor is
+evidence for a reader, never a sentinel. The token grammar is pinned exact
 (`{"node_outcome": "success"|"failure"}`, internal whitespace tolerated) and the
 agent's FINAL (tail) token wins over any earlier one — the same contract the
 spawn-prompt preamble teaches, so both sides speak one grammar.
@@ -38,13 +43,12 @@ import re
 from typing import Optional, TypedDict
 
 # Transient provider-error sentinels. Matched against individual stdout lines
-# (never the whole capture): the authoritative marker is the exhausted-retry
-# line the agent CLI prints; the explicit `HTTP <code>` / overloaded / usage /
-# connection-reset phrases cover the same family of provider faults.
+# (never the whole capture). HTTP status codes count ONLY inside the
+# exhausted-retry anchor the agent CLI prints — a bare `HTTP <code>` mention
+# in verdict prose is evidence, never a sentinel (est-orcj9.281); the named
+# provider phrases below cover the rest of the provider-fault family.
 TRANSIENT_SENTINELS = (
     re.compile(r"API call failed after \d+ retr(?:y|ies)", re.IGNORECASE),
-    re.compile(r"HTTP\s*429", re.IGNORECASE),
-    re.compile(r"HTTP\s*50[234]", re.IGNORECASE),
     re.compile(r"temporarily overloaded", re.IGNORECASE),
     re.compile(r"\boverloaded_error\b", re.IGNORECASE),
     re.compile(r"usage limit", re.IGNORECASE),
