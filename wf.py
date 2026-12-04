@@ -8379,23 +8379,23 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     evd = {"log_path": str(lp), "pid": pid, "started": child.get("started"),
            "spawn": child.get("attempt"), "skey": skey_base, "adopted": True,
            "attempts": (child.get("attempt") or 0) + 1}
-    if cancelled:
-        if _lane_killed(run, nid) and not meta["_stop"].is_set():
-            # est-2lcp8: the adoption seam ends the whole child tree too —
-            # _kill_adopted's killpg cannot reach setsid escapees; quiesce the
-            # attributed descendants and ride the proof on the record.
-            _kt = _lane_kill_endtree(meta, nid, pid=pid, seen=tree_seen)
-            if _kt:
-                evd.update(_kt)
-            return {"status": "failed", "error": "killed by lane kill (action=kill)",
-                    "error_class": "killed", "raw": "", "ms": ms, **evd}
+    if cancelled and _lane_killed(run, nid) and not meta["_stop"].is_set():
+        # est-2lcp8: the adoption seam ends the whole child tree too —
+        # _kill_adopted's killpg cannot reach setsid escapees; quiesce the
+        # attributed descendants and ride the proof on the record.
+        _kt = _lane_kill_endtree(meta, nid, pid=pid, seen=tree_seen)
+        if _kt:
+            evd.update(_kt)
+        return {"status": "failed", "error": "killed by lane kill (action=kill)",
+                "error_class": "killed", "raw": "", "ms": ms, **evd}
+    tclass, treason = _typed_error_class(report_path, pid=pid)
+    if cancelled and tclass != "submit_outcome_unknown":
         return {"status": "failed", "error": "cancelled by stop", "error_class": "cancelled",
                 "raw": "", "ms": ms, **evd}
     try:
         out = lp.read_text(errors="replace")
     except Exception:
         out = ""
-    tclass, treason = _typed_error_class(report_path, pid=pid)
     if tclass == "submit_outcome_unknown":
         _note_turn_tier(run, nid, report_path)
         try: os.unlink(report_path)
@@ -9618,8 +9618,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "ceiling_exceeded", "raw": (out or "")[-2000:], "ms": ms,
                 "ceiling": {_ck: _cv}, "ceiling_observed": _ov,
                 "final": final_reply, **sk, **evd}
-    if (tclass == "submit_outcome_unknown" and not meta["_stop"].is_set()
-            and not getattr(proc, "_wf_quorum_cancel", False)):
+    if tclass == "submit_outcome_unknown":
         return _unresolved_submit(out, ms, **{**sk, **evd})
     if early_death:
         return {"status": "failed",
