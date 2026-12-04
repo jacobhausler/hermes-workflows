@@ -25,6 +25,7 @@ Run: PYTHONPATH=/opt/hermes python3 tests/test_runs_root_realpath_7ps8.py
 """
 import importlib.util, json, os, shutil, sys
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -98,6 +99,31 @@ got2 = wfcommon.iter_run_dirs([RESOLVED, LEGACY, MIRROR_ROOT])
 check("(U2) a symlinked mirror root still collapses to one row per physical dir",
       len(got2) == 4 and len(set(str(p.resolve()) for p in got2)) == 4,
       str([str(p) for p in got2]))
+
+# A direct child already has a physical key under the resolved root. Only an
+# actual directory link needs a per-entry realpath (not every run on the disk).
+plain = BASE / "plain"
+plain.mkdir()
+for i in range(64):
+    (plain / f"run-{i:02d}").mkdir()
+(plain / ".private").mkdir()
+(plain / "not-a-dir").touch()
+(plain / "broken").symlink_to(BASE / "missing")
+alias = plain / "alias-first"
+alias.symlink_to(plain / "run-00")
+calls = []
+physical = Path.resolve
+
+def counted(path, *args, **kwargs):
+    calls.append(path)
+    return physical(path, *args, **kwargs)
+
+with patch.object(Path, "resolve", counted):
+    scan = wfcommon.iter_run_dirs(plain)
+check("(U3) first lexical alias wins, skips dot dirs and broken/file entries",
+      scan == [alias] + [plain / f"run-{i:02d}" for i in range(1, 64)], str(scan[:4]))
+check("(U4) realpath work is bounded by roots and directory links, not run count",
+      len(calls) <= 2, str(len(calls)))
 
 # ------------------------------------------------- behaviour: door + dash
 def load(name, path):
