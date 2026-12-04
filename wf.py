@@ -1383,6 +1383,11 @@ def recovery_state(run, byid):
 #     line instead of silence.
 # Idempotent by construction: a revision already named in boundary.log writes
 # nothing, so re-boots and re-reloads never duplicate the evidence.
+# est-orcj9.364: the application pass ALSO re-opens an aborted run when the
+# revision just applied moves the abort flag's carrier node (added/changed):
+# abort.json is unlinked and events.jsonl logs `abort.cleared` — an amend that
+# fixes a dead fan-out's items_from no longer dies run.spawn_refused; every
+# other amend keeps the first flag standing.
 def _amend_revision_rows(run):
     """(rev, row-or-None) per physical amends.jsonl line; the ordinal IS the
     revision. Fail-open read: no file -> no rows (a fresh run has none)."""
@@ -1467,6 +1472,29 @@ def _evidence_amendments(run, trigger):
                                                 for nid in changed],
                                     "unchanged": unchanged}) + "\n")
             evidenced.add(rev)
+            # est-orcj9.364: an amend that rewires the flag CARRIER clears the
+            # stale abort.json. First-flag-wins governs the run's own timeline
+            # (a later death never overwrites the cause); it never meant a flag
+            # outlives the definition that died. Field shape: fan-out died
+            # fanout_empty (zero items), the amend fixed fanout.items_from, the
+            # respawned runner still carried the pre-amend flag and refused the
+            # repaired spawn (run.spawn_refused error_class=aborted) until a
+            # human rm'd abort.json. Cleared exactly when THIS revision moves
+            # the flagged node's def — the added/changed set, i.e. the nodes
+            # that just received amendment-applied.json. An amend that leaves
+            # the flagged def standing keeps the flag (the same def would die
+            # the same death), and so does any later flag over an already-
+            # evidenced revision. Fail-open (observer law): an IO failure here
+            # leaves the flag standing, which is the pre-fix status quo.
+            flag = wfcommon.run_abort_flag(run)
+            if flag and flag["node"] in set(added) | set(changed):
+                try:
+                    (Path(run) / "abort.json").unlink(missing_ok=True)
+                    log(run, "abort.cleared", node=flag["node"],
+                        source="graph.amended", rev=rev, trigger=trigger,
+                        flag=flag)
+                except OSError:
+                    pass
     except Exception as exc:                           # fail-open (observer law)
         print(f"hermes-workflows: amendment evidence failed for {run}: {exc}",
               file=sys.stderr)
