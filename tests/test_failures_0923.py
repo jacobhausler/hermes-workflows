@@ -296,6 +296,19 @@ check("typed cap_exhausted NOT transient-retried despite api_calls==0 evidence",
       and (HOME / "fake.log").read_text().count("q1-typed-gate") == 1,
       json.dumps(rec)[:220])
 
+for rc, fence in ((0, True), (1, True), (1, False)):
+    run_id = f"q1-submit-unknown-{rc}-{'fence' if fence else 'plain'}"
+    r = mk(run_id, [{"id": "a", "type": "agent", "goal": f"custody {run_id}"}],
+           retry_budget=3, retry_backoff=[0.05, 0.05])
+    wf(run_id, {"FAKE_MODE": "typed_submit_unknown", "FAKE_RC": str(rc), "FAKE_API_CALLS": "0",
+                "FAKE_SUBMIT_FENCE": "1" if fence else "0"})
+    rec = rec_of(r, "a")
+    check(f"a PID-bound unknown submit with rc={rc}, fence={fence}, and zero calls never respawns",
+          rec["status"] == "failed" and rec.get("error_class") == "submit_outcome_unknown"
+          and "output" not in rec and not rec.get("attempts_log")
+          and len(list((r / "logs").glob("*.a*.log"))) == 1,
+          json.dumps(rec)[:300])
+
 # ============ Q4 gates ============
 # api_calls > 0 for the dead attempt ⇒ NO retry (fake writes the state.db row)
 if not (HOME / "state.db").exists():

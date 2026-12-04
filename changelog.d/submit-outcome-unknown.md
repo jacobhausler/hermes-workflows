@@ -1,0 +1,1 @@
+Preserve `submit_outcome_unknown` from the matching child's turn report. Do not retry or harvest an answer when Hermes cannot confirm which admission owns the submission, including when a replacement runner adopts the child.

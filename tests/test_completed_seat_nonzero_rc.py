@@ -191,7 +191,7 @@ def _adopt_meta(run):
             '_procs': {}, '_spawn_n': {}, '_retries_left': wfmod.DEFAULT_RETRY_BUDGET,
             'retry_backoff': [0.05]}
 
-def _adopt(tag, cap, schema):
+def _adopt(tag, cap, schema, report_pid=None):
     r = RUNS / tag
     (r / 'nodes').mkdir(parents=True); (r / 'logs').mkdir(parents=True)
     lp = r / 'logs' / 'fan.0.a0.log'
@@ -199,8 +199,21 @@ def _adopt(tag, cap, schema):
     started = datetime.now(timezone.utc).isoformat(timespec='milliseconds')
     child = {'pid': 424242, 'skey': 'wf:' + tag + ':fan:0:t.dead', 'log_path': str(lp),
              'started': started, 'attempt': 0}
+    if report_pid is not None:
+        lp.with_suffix('.turn.json').write_text(json.dumps({
+            'pid': report_pid, 'exit_code': 1, 'reply': '', 'turn_exit_reason': 'submit_outcome_unknown',
+        }))
     node = {'id': 'fan', 'type': 'agent', 'goal': 'g'}
     return wfmod._adopt_child(_adopt_meta(r), node, 0, child, schema)
+
+# Adoption cannot turn an unresolved submit into success by parsing its log.
+custody = _adopt('custody', '```json\n{"result":"contradictory fence"}\n```', None, 424242)
+check('an adopted child preserves an unresolved submit instead of harvesting success',
+      custody['status'] == 'failed' and custody.get('error_class') == 'submit_outcome_unknown'
+      and 'output' not in custody, json.dumps(custody)[:260])
+foreign = _adopt('custody-foreign', '```json\n{"result":"valid answer"}\n```', None, 424243)
+check('a different PID does not own the adopted result',
+      foreign['status'] == 'done' and foreign.get('output') == {'result': 'valid answer'}, json.dumps(foreign)[:260])
 
 # ---- E: adopted malformed_turn, banner + markup, no schema (wf.py:6801 cure) ----
 recE = _adopt('fjac6-e', BANNER + MARKUP, None)

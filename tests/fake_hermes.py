@@ -436,6 +436,15 @@ if _FAKE_MODE == "typed_maxturns": # core -Q turn report carries the loop's type
                        "turn_exit_reason": "max_iterations_reached(61/60)"}, f)
     print("partial answer before the cap")
     sys.exit(2)
+if _FAKE_MODE == "typed_submit_unknown":
+    with open(os.environ["HERMES_QUIET_TURN_REPORT_FILE"], "w") as f:
+        json.dump({"pid": os.getpid(), "exit_code": 1, "reply": "",
+                   "turn_exit_reason": "submit_outcome_unknown"}, f)
+    if os.environ.get("FAKE_SUBMIT_FENCE") == "1":
+        print('```json\n{"result": "contradictory fence"}\n```')
+    else:
+        print("The gateway did not confirm the submission.")
+    sys.exit(int(os.environ.get("FAKE_RC", "1")))
 if _FAKE_MODE == "typed_empty_report":  # report exists WITHOUT a typed reason: must stay unknown
     _rp = os.environ.get("HERMES_QUIET_TURN_REPORT_FILE")
     if _rp:

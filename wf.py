@@ -4352,7 +4352,7 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # The spawn already happened, so this is not a preflight
                            # refusal: terminal like budget_exhausted — absent from
                            # every retry/fallback whitelist, outside BOTH ladders.
-                           "ceiling_exceeded",
+                           "ceiling_exceeded", "submit_outcome_unknown",
                            # est-2ek.1.660: a (re-)drive refused at startup because a
                            # declared lane still carries the dead attempt's
                            # uncommitted TRACKED wreckage — bank it, then re-drive.
@@ -4438,20 +4438,29 @@ _AGENT_FAIL_PREFIX = "hermes -z: agent failed:"
 # `HTTP <status>: <body>` — a real marker line, verified live 2026-09-23 (dead model id).
 _PROVIDER_SAID = "provider said:"
 
-def _typed_error_class(report_path):
-    """Typed termination from the child's quiet turn report (core PR pending; the
-    HERMES_QUIET_TURN_REPORT_FILE contract), never from prose. Returns
-    ("cap_exhausted", reason) only when the report exists and its turn_exit_reason is
-    the loop's own budget-exhaustion stamp; any absence/unparsability is honest
-    nothing, and the caller keeps the prose-free `unknown`."""
+def _typed_error_class(report_path, *, pid):
+    """Typed termination from the child's quiet turn report, never from prose."""
     try:
         rec = json.loads(report_path.read_text())
     except Exception:
         return None, ""
-    reason = str((rec or {}).get("turn_exit_reason") or "")
+    if not isinstance(rec, dict):
+        return None, ""
+    reason = str(rec.get("turn_exit_reason") or "")
+    if reason == "submit_outcome_unknown":
+        if (type(rec.get("pid")) is int and rec["pid"] == pid
+                and type(rec.get("exit_code")) is int and rec["exit_code"] == 1):
+            return reason, reason
+        return None, ""
     if any(t in reason.lower() for t in _CAP_TOKENS):
         return "cap_exhausted", reason        # sprint101 #3: was 'max_turns'
     return None, reason
+
+
+def _unresolved_submit(out, ms, **evidence):
+    return {"status": "failed", "error_class": "submit_outcome_unknown",
+            "error": "Submit outcome unknown. Check the existing admission before resubmitting.",
+            "raw": out[-2000:], "ms": ms, **evidence}
 
 
 def _note_turn_tier(run, node_id, report_path):
@@ -8386,7 +8395,12 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         out = lp.read_text(errors="replace")
     except Exception:
         out = ""
-    tclass, treason = _typed_error_class(report_path)
+    tclass, treason = _typed_error_class(report_path, pid=pid)
+    if tclass == "submit_outcome_unknown":
+        _note_turn_tier(run, nid, report_path)
+        try: os.unlink(report_path)
+        except OSError: pass
+        return _unresolved_submit(out, ms, **evd)
     final_reply = ""
     try:
         _rep = json.loads(Path(report_path).read_text())
@@ -9067,6 +9081,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     hb_path = None
     timed_out = early_death = False
     rc = None
+    tclass, treason = None, ""
     _clean_exit = False
 
     def _reap_child():
@@ -9342,7 +9357,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 reasons=list(_clamp_reasons) or ["bake"])
         deadline = t0 + wall if wall is not None else float("inf")
         silence_deadline = t0 + first_msg_s if first_msg_s > 0 else None
-        tclass, treason = None, ""
         timeout_s = wall if isinstance(wall, (int, float)) \
             else node.get("timeout", meta.get("node_timeout", 900))
         final_reply = ""
@@ -9483,8 +9497,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     pass
                 break
             time.sleep(0.1)
-        if rc is not None and rc != 0 and rc >= 0 and not early_death:  # typed verdict BEFORE finally unlinks the report; signal-kill (stop) has no verdict
-            tclass, treason = _typed_error_class(report_path)
+        if proc is not None:
+            tclass, treason = _typed_error_class(report_path, pid=proc.pid)
         _clean_exit = True
     except BaseException:
         # est-g255 P255-4: a failure anywhere after Popen (setup or poll) never
@@ -9520,7 +9534,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         ledger_row(meta, "child_end", proc.pid, node=node["id"], index=index, skey=skey)
         # Tier self-report BEFORE the report is unlinked: failed children only
         # (timeout or non-zero exit); success leaves no trace (honest absence).
-        if timed_out or early_death or (rc is not None and rc != 0):
+        if timed_out or early_death or (rc is not None and rc != 0) or tclass == "submit_outcome_unknown":
             _note_turn_tier(run, node["id"], report_path)
             try:   # #5: the final message rides the death record BEFORE unlink
                 _rep = json.loads(Path(report_path).read_text())
@@ -9604,6 +9618,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "ceiling_exceeded", "raw": (out or "")[-2000:], "ms": ms,
                 "ceiling": {_ck: _cv}, "ceiling_observed": _ov,
                 "final": final_reply, **sk, **evd}
+    if (tclass == "submit_outcome_unknown" and not meta["_stop"].is_set()
+            and not getattr(proc, "_wf_quorum_cancel", False)):
+        return _unresolved_submit(out, ms, **{**sk, **evd})
     if early_death:
         return {"status": "failed",
                 "error": f"early_death: child produced no output within {first_msg_s}s of spawn "
