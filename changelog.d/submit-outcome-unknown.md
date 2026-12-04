@@ -1,1 +1,1 @@
-Preserve `submit_outcome_unknown` from the matching child's turn report. Do not retry or harvest an answer when Hermes cannot confirm which admission owns the submission, including when a replacement runner adopts the child.
+Preserve `submit_outcome_unknown` from the matching child's turn report. Do not retry or harvest an answer when Hermes cannot confirm which admission owns the submission, including when a replacement runner adopts the child. Give compatible quiet children a per-spawn submit cutoff with time to report before the runner's wall kill.

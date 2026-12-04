@@ -6331,6 +6331,8 @@ def _kill_adopted(pid):
 # on that path, which is why it is pinned here.
 
 RUNNER_PID_ENV = "HERMES_WF_RUNNER_PID"      # spawn pin: the runner's own pid
+_QUIET_DEADLINE_NS_ENV = "HERMES_QUIET_DEADLINE_MONOTONIC_NS"
+_QUIET_REPORT_HEADROOM_NS = 2_000_000_000
 # est-6226: the ONE reason string for an external signal death (see
 # _install_runner_term_cleanup). wfcommon.is_external_kill is its single
 # classifier; the reaper/dispatcher must never re-derive it from prose.
@@ -9058,6 +9060,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "seat_wait", "ms": int((time.time() - _seat_w0) * 1000),
                 "spawn": spawn_no, "attempts": 1, **route}
     t0 = time.time()
+    t0_mono_ns = time.monotonic_ns()
     t0_ns = time.time_ns()      # est-c4wx4 R4: the workdir mtime anchor at platform-fine
                                 # granularity — float seconds cannot disprove a same-second stale file
     # wf159c finding 1 (wall-clamp) READ EARLY + #24 env stamp (take-over graft):
@@ -9076,6 +9079,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 _clamp_reasons.append("park_cap")    # wall — named at the bake, never silent
     if wall is not None and isinstance(meta.get("retry"), dict):
         env["HERMES_WF_SPAWN_WALL_S"] = str(wall)
+    env.pop(_QUIET_DEADLINE_NS_ENV, None)
+    if (isinstance(wall, (float, int)) and not isinstance(wall, bool)
+            and 0 < (span_ns := wall * 1_000_000_000) < (1 << 63)):
+        span_ns = int(span_ns)
+        headroom_ns = min(span_ns // 5, _QUIET_REPORT_HEADROOM_NS)
+        env[_QUIET_DEADLINE_NS_ENV] = str(t0_mono_ns + span_ns - headroom_ns)
     proc = None
     reg_key = None
     hb_path = None
