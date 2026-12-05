@@ -7685,7 +7685,6 @@ def _steer_state(r, nid):
             continue
         if m.get("node") == nid and m.get("text") is not None and m.get("cmd") != "kill":
             addressed += 1
-    rec = jload(r / "nodes" / f"{nid}.json") or {}
     baked = delivered = 0
     if (r / "steer").is_dir():
         files = sorted((r / "steer").glob(f"{nid}.a*.jsonl"),
