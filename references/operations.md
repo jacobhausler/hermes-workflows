@@ -212,9 +212,10 @@ that reached judgment — `accepted` (the gateway absorbed the create),
 `convoy` (the create died: silent past the first-call window, or a fast rc!=0
 that NO child turn owned — the `crashed` shape; a typed child-side death is
 the child's verdict, not the gateway's, and a death past 60 s proves the
-create lived; since est-sy342.2 the CLI's verbatim titled-session create
-refusal is ITSELF convoy proof whatever the wall clock says — the notice
-proves the create never stuck), `other`. A PURE estimator over the <=128 KB
+create lived; a titled-session create refusal NEVER stamps convoy from the
+capture: the trailer is cause-blind, the core prints it after ANY
+GatewayClientError and keeps the cause in its own log), `other`.
+A PURE estimator over the <=128 KB
 tail (never a whole-file read) yields the signal: `red` = >=3 convoy events in
 the last 180 s (thin data can never arm red); `amber` = >=1; else `green`.
 Future-stamped lines (clock rollback) are ignored, torn lines skipped, and an
@@ -227,13 +228,11 @@ wall that cannot afford the park, dies typed `door_wait` — the spawn never
 happened, outside both retry ladders, and a re-drive re-gates. `amber` is ONE
 bounded 15 s pause then spawn-anyway. A parked broker records nothing new, so
 red ages out at the storm window by itself: no self-starvation by construction.
-UPSTREAM of the door sits the est-sy342.2 run-local pace seam: a
-`session_create_failed` re-drive stamps the run's backoff window as a spawn-pace
-deadline, and every NEW spawn in that run holds there for the remainder
-(one `spawn.paced` event with `waited_s`; no window, no event, byte-identical
-healthy path) — the runner delays further launches in the run instead of
-burning the queue into the same storm, and it does so even when
-`WORKFLOW_DOOR=off` suppresses the estate-wide signal.
+This is the ONLY admission wait: there is no run-local pace seam above it and
+nothing paces sibling spawns after a create death — est-sy342.2's re-drive
+rung arrived TERMINAL before its first release (the #787 review; the door
+never convoy-stamps a create death either, so a create storm can only arm red
+through genuine convoy shapes).
 
 Self-cleaning is load-bearing: age (1200 s) / count (2000) / size (128 KB)
 caps — any one trips a rename-only trim by the stamping writer itself (never

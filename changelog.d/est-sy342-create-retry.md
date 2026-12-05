@@ -1,35 +1,36 @@
-- feat(retry,door): `session_create_failed` self-heals — bounded fresh-skey
-  re-drive, jittered backoff, run-wide spawn pacing (est-sy342.2, est-orcj9.110).
-  The class (typed by #758) was the closed set's only first-attempt dead-letter
-  under load: on live v2.3.1 a width-20 fan-out lost 60/104 items in a create
-  burst (run 20261205-115318-hw-w2-apply-rung20) that the identical items
-  survived minutes later, because the gateway answered `session.create` slower
-  than the CLI's 30 s RPC budget and the refusal — the two-sided identity line
+- fix(retry,door,create): `session_create_failed` is typed and TERMINAL; no
+  create re-drive ships (est-sy342.2, est-orcj9.110; supersedes this
+  fragment's #778 first cut and the #787 round-1 corrections). The class
+  (typed by #758) arrives from the CLI's two-sided identity line
   `No session found matching '<key>' and a new titled session could not be
-  created.` — was terminal at attempts 1 with an empty `attempts_log`. The
-  notice itself proves the create never stuck and no work was billed, so the
-  re-drive loses nothing: a dedicated fifth rung in `_drive_retry_ladders`
-  (items AND plain nodes, plus `consolidate.batch` cells) respawns ONCE with a
-  fresh session key after a jittered exponential backoff (default 4 re-drives,
-  20 s base doubling to a 300 s ceiling, ±20 %; the door's `create_retry` run
-  arg retunes: `cap` 0..8 — 0 disables, `base_s`/`ceiling_s`/`jitter`), each
-  pass drawing the ONE shared `retry_budget` (exhaustion = typed
-  `retry_skipped`, never a silent skip), the #61 quarantine re-applying, and
-  the whole window stamped as the run's SPAWN-PACE deadline — every NEW spawn
-  in that run then holds at a pace seam upstream of the door and the seat
-  (`spawn.paced` events) instead of burning the queue into the same storm.
-  Fail-closed controls hold: a schema-valid harvest outranks the rung (#4 law,
-  `partial` commits), and a dead attempt whose state.db row billed api/tool
-  calls is NOT re-driven (positive ledger evidence contradicts the notice;
-  honest absence — the timed-out-create shape — passes). Past the cap the
-  death commits UNRENAMED: the class stays on the record (never laundered to
-  `transport_exhausted` — this ladder never sees it). The door ledger also
-  stops reading these deaths as `other`: the verbatim marker is convoy proof
-  whatever the wall clock says — the inference alone always missed them (a
-  create refusal owns no turn report, so the fast-death shape reads `other`
-  inside the window and past it), and a create storm now feeds the admission
-  red/amber signal estate-wide — the estate-wide twin of the in-run pace.
-  Pinned by `tests/test_session_create_redrive.py` (recovery at K+1 attempts,
-  cap-out with the class preserved, budget draw, wall-clock pacing proof, both
-  fail-closed controls, `cap: 0` byte-identical yesterday-shape, door-ledger
-  convoy stamp).
+  created.` — a trailer that is CAUSE-BLIND: the core prints it to stderr
+  after ANY `GatewayClientError` and swallows the real cause into its
+  logger, so the quiet child's capture carries no same-attempt cause signal
+  at all. The review census of the field run this work cites
+  (20261205-115318-hw-w2-apply-rung20: 60 of 104 items lost to a create
+  burst under launch load on live v2.3.1 — the gateway answering
+  `session.create` slower than the CLI's 30 s RPC budget) attributed 0 of
+  the 60 real captures, and an attributed MIXED capture — generic timeout
+  lines beside an explicit permission denial — bought a retry and a convoy
+  stamp for a permanent refusal. A timed-out reply also cannot be told from
+  a committed create whose reply was lost (the gateway commits binding and
+  title before returning, through the shielded writer), so a re-drive gated
+  on a session-store lookup MISS mints a second title for a create that
+  already landed — demonstrated: a SQLite row committed during the backoff
+  produced two distinct child titles. All of #778's self-heal is therefore
+  DELETED UNRELEASED: the attribution classifier, the fresh-skey rung and
+  its `create_retry` run arg, the run-local spawn-pacing seam, and the
+  door's create convoy special-case. The death commits at attempt 1 with
+  the class kept verbatim and `unknown` cause; it reads `other` in the door
+  ledger by the general wall-clock rule, so permanent denials and create
+  storms alike can never arm estate-wide red from this class alone. Honest
+  terminal beats a nominal self-heal. The shared `_park_wait` additionally
+  bounds its elapsed on `time.monotonic()`: a 60 s wall-clock rollback made
+  a 2 s park take 62 s on the wall-clock bound (round-2 probe) — no new
+  timer, no new knob. Gateway create contention under launch burst is the
+  real disease and stays core-side (#782). Pinned by
+  `tests/test_session_create_terminal_scf.py` (real field capture, timeout
+  pair, explicit refusal, mixed fixture, and committed-row shapes all
+  terminal at ONE spawn with ONE titled key ever requested; door ledger
+  `other` for both create shapes; deletion pins for the rung, classifier,
+  and knob; monotonic-park and stop/quorum-interrupt units).

@@ -169,19 +169,38 @@ if "SLEEP" in q:
 # ---- test_failures_0923 env-gated modes (Lane A; no behavior change without the env) ----
 def _fake_state_row(n):
     """Register this child's --continue session title in state.db with n api
-    calls — the runner's Q4 retry gate reads api_calls via wfcommon.child_metrics."""
+    calls — the runner's Q4 retry gate reads api_calls via wfcommon.child_metrics.
+    Concurrent lanes can race the create-table under journal mode (the known
+    tmuu flake shape), so: busy timeout + one retry; a hard failure prints a
+    marker instead of dying with a traceback (an rc=1 trace misclassifies the
+    leg's death)."""
     if "--continue" not in args:
         return
     import sqlite3
     title = args[args.index("--continue") + 1]
-    c = sqlite3.connect(os.path.join(_FAKE_HOME, "state.db"))
-    c.execute("create table if not exists sessions (id text primary key, title text, model text, billing_provider text, input_tokens int, output_tokens int, "
-              "cache_read_tokens int, reasoning_tokens int, api_call_count int, tool_call_count int, estimated_cost_usd real, "
-              "last_activity_at real, last_activity_description text, ended_at real, started_at real)")
-    t = time.time()
-    c.execute("insert or replace into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-              ("f-" + title, title, "fake", "fake-provider", 0, 0, 0, 0, int(n), 0, 0.0, t, "", t, t))
-    c.commit(); c.close()
+    _ddl = ("create table if not exists sessions (id text primary key, title text, model text, billing_provider text, input_tokens int, output_tokens int, "
+            "cache_read_tokens int, reasoning_tokens int, api_call_count int, tool_call_count int, estimated_cost_usd real, "
+            "last_activity_at real, last_activity_description text, ended_at real, started_at real)")
+    _ddl2 = "create table if not exists messages (session_id TEXT, role TEXT, content TEXT)"
+    for _try in range(3):
+        try:
+            c = sqlite3.connect(os.path.join(_FAKE_HOME, "state.db"), timeout=5)
+            c.execute(_ddl)
+            # the identity join (_session_has_messages) queries messages too: an
+            # absent TABLE reads as unavailable evidence (None), not as the
+            # honest "row exists, zero messages" False the committed-create
+            # control needs.
+            c.execute(_ddl2)
+            t = time.time()
+            c.execute("insert or replace into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      ("f-" + title, title, "fake", "fake-provider", 0, 0, 0, 0, int(n), 0, 0.0, t, "", t, t))
+            c.commit(); c.close()
+            return
+        except sqlite3.OperationalError:
+            time.sleep(0.2)
+        except Exception:
+            break
+    sys.stderr.write("FAKE_STATE_ROW_INSERT_FAILED\n")
 if os.environ.get("FAKE_API_CALLS"):
     _fake_state_row(os.environ["FAKE_API_CALLS"])
 _FAKE_MODE = os.environ.get("FAKE_MODE")
@@ -665,16 +684,15 @@ if "DEADSEAT" in q:
     if _dsp != "NONE":
         print(open(_dsp).read(), flush=True)
     sys.exit(int(os.environ.get("FAKE_RC", "1")))
-if os.environ.get("FAKE_PACE_LOG"):        # est-sy342.2 pacing proof: one wall-clock
-    with open(os.environ["FAKE_PACE_LOG"], "a") as f:   # stamp per spawn, append order
-        f.write("%.3f\n" % time.time())
 if _FAKE_MODE == "create_fail":
     # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
     # the titled-session create times out at the gateway — the CLI prints its
     # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
     # spawns fail (FAKE_CREATE_FAILS, default always), later spawns answer.
     # Counter keys: per goal line, or ONE shared run counter with
-    # FAKE_CREATE_SHARED=1 (the pacing pin: only the first spawn fails).
+    # FAKE_CREATE_SHARED=1 uses ONE counter for every goal line (the
+    # storm-cap pin: the first K spawns die regardless of which item they
+    # carry).
     # FAKE_CREATE_API=1 registers a state.db row with api_calls=2 before dying
     # (the contradicting-ledger control: a create death that billed work must
     # stay terminal). FAKE_CREATE_FENCED=1 rides a schema-valid fence along
@@ -686,48 +704,62 @@ if _FAKE_MODE == "create_fail":
     if os.environ.get("FAKE_ATTEMPT_DIR"):
         os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
         _cf_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "cf-" + _cf_key)
-        if _cf_key == "shared":
-            # The pacing pin launches i0/i1 in the same tick; a read-modify-write
-            # counter let BOTH read 0 and both die under shard CPU pressure (the
-            # pace pin saw 5 spawns, no held launch). An O_EXCL generation claim
-            # defines the first spawn even when both are cold-starting; the
-            # per-pid claim files then count deaths exactly. The generation
-            # marker lives OUTSIDE FAKE_ATTEMPT_DIR (which the pin rmtree's per
-            # leg), so a fixture dir reused across invocations self-resets.
-            _cf_dir = os.environ["FAKE_ATTEMPT_DIR"]
-            _cf_gen = _cf_dir.rstrip("/") + ".gen"
+        # (merge 2026-12-05: main's `.gen` generation-claim fix for the
+        # shared counter is subsumed — the claims/ scheme below serializes
+        # EVERY key and resets with the fixture dir, the property both
+        # pins need.)
+        # Atomic bump: concurrent lanes read the counter mid-launch, and a bare
+        # truncate-write lets a sibling observe the empty window (int('') is a
+        # spurious rc=1 death), while a read-then-write bump silently LOSES a
+        # draw when siblings interleave (a create death gets miscounted as the
+        # winner's first attempt). O_EXCL claim files in claims/<key>/N
+        # serialize the draw: the counter equals the claims preceding this one.
+        _cf_dir = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "claims")
+        os.makedirs(os.path.join(_cf_dir, _cf_key), exist_ok=True)
+        _cf_n = 0
+        while True:
             try:
-                with os.fdopen(os.open(_cf_gen, os.O_CREAT | os.O_EXCL | os.O_WRONLY,
-                                       0o644), "w") as _cf_g:
-                    _cf_g.write(str(os.getpid()))
-                _cf_cnt = 0                      # I am the generation's first spawn
+                with open(os.path.join(_cf_dir, _cf_key, str(_cf_n)), "x"):
+                    pass
+                break
             except FileExistsError:
-                with open(_cf_gen) as _cf_g:
-                    _cf_first = (_cf_g.read().strip() == str(os.getpid()))
-                _cf_cnt = 0 if _cf_first else sum(
-                    1 for n in os.listdir(_cf_dir)
-                    if n.startswith("cf-shared.claim."))
-            try:
-                os.close(os.open(os.path.join(_cf_dir, f"cf-shared.claim.{os.getpid()}"),
-                                 os.O_CREAT | os.O_EXCL, 0o644))
-            except FileExistsError:
-                _cf_cnt = max(_cf_cnt, 1)   # same pid re-invoked: already counted
-        else:
-            _cf_cnt = int(open(_cf_p).read()) if os.path.exists(_cf_p) else 0
-            open(_cf_p, "w").write(str(_cf_cnt + 1))
+                _cf_n += 1
+        _cf_cnt = _cf_n
+        try:                    # keep the plain counter file for external asserts
+            with open(_cf_p, "w") as _cf_f:
+                _cf_f.write(str(_cf_cnt + 1))
+        except OSError:
+            pass
     if _cf_cnt < int(os.environ.get("FAKE_CREATE_FAILS", "9999")):
         _cf_hold = float(os.environ.get("FAKE_CREATE_HOLD", "0") or 0)
         if _cf_hold:
             time.sleep(_cf_hold)
         if os.environ.get("FAKE_CREATE_API") == "1":
-            _fake_state_row(2)   # positive ledger evidence -> rung must refuse
+            _fake_state_row(2)   # positive ledger evidence: billed work on a create death
+        if os.environ.get("FAKE_CREATE_ROW") == "1":
+            _fake_state_row(0)   # create COMMITTED, zero billing -> terminal:
+                                 # a lookup miss cannot prove absence of commit
+                                 # (#787 round 2: the re-drive minted second titles)
         if os.environ.get("FAKE_CREATE_FENCED") == "1":
             print("```json\n" + json.dumps({"result": "answer-on-dead-create"}) + "\n```",
                   flush=True)
         _cf_title = (args[args.index("--continue") + 1] if "--continue" in args
                      else "wf:create-fail:a0")
-        print("Gateway connection failed; no local fallback (TimeoutError)", flush=True)
-        print("Gateway did not answer session.create", flush=True)
+        # FAKE_CREATE_CAUSE selects the capture shape riding beside the trailer:
+        # unset — the timeout pair (the rung's own trigger, now inert);
+        # trailer — ONLY the trailer (the verbatim 60/60 field-capture shape);
+        # refusal — an explicit permission_denied (clean-denial control: the
+        # core prints the same trailer after ANY GatewayClientError);
+        # mixed — the pair AND the denial (the #787 review's adversarial
+        # fixture, where a generic connection timeout overrode an explicit
+        # permission denial and bought a retry + convoy stamp).
+        _cf_cause = os.environ.get("FAKE_CREATE_CAUSE")
+        if _cf_cause in (None, "", "pair", "mixed"):
+            print("Gateway connection failed; no local fallback (TimeoutError)", flush=True)
+            print("Gateway did not answer session.create", flush=True)
+        if _cf_cause in ("refusal", "mixed"):
+            print("Failed to create titled session on the gateway: permission_denied",
+                  flush=True)
         print(f"No session found matching '{_cf_title}' and a new titled "
               "session could not be created.", flush=True)
         sys.exit(1)
