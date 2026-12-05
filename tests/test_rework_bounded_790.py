@@ -28,6 +28,16 @@ the door validator unpatched; `python3 tests/fake` children only.
      `when: false; on_skip: prune` aborts the loop typed (face dropped) and
      the run closes done honestly — never `graph stuck` behind a face the
      public read cannot see.
+  G  THE ROUND TRANSITION IS CRASH-HONEST (round-2 review MF2): a hard exit at
+     the fixing->reviewing flip must never leave the round chain's PRE-FIX
+     commit standing — the chain is freeze-exempt and settle-kept, so the only
+     safe order is UNLINK-then-persist-the-flip (the settle law, MF3b, applied
+     to the transition this loop adds).
+  H  AN AMEND ORPHAN IS NOT UNFINISHED WORK (round-2 review MF1): removing a
+     carrier's `rework` key mid-round leaves a face no carrier will ever settle.
+     ONE terminal predicate (the runner's and the read model's) closes such a
+     run `done` — otherwise `status` reads `interrupted` forever and `wait` /
+     the watchdog respawn the runner without bound.
 
 Standalone script (no pytest): python3 tests/test_rework_bounded_790.py
 """
@@ -202,26 +212,47 @@ def bound_cut(limit):
     return hook
 
 
+def _committed_out(run_dir, nid):
+    """The committed output of a node record as it stands on disk right now —
+    the version-discipline probe's only source of truth (never pass memory)."""
+    try:
+        out = json.loads((run_dir / "nodes" / f"{nid}.json").read_text())["output"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
 def stamp_spy(run_dir, out_key):
     """Mutate committed child output at the run_child seam: every done `fix`
     commit carries {out_key: ordinal}; a done `mid` reads the CURRENT fix
-    record's artifact/keep state (the reviewer's version-discipline probe)."""
+    record's artifact/keep state, a done `review` stamps the `mid` version it
+    actually read, and a done `report` books what it certifies against the
+    CURRENT `fix` (the reviewer's version-discipline probe)."""
     state = {"fix": 0}
     orig = wf.run_child
 
     def child(meta, node, *a, **kw):
         res = orig(meta, node, *a, **kw)
-        if node["id"] == "fix" and res.get("status") == "done":
+        if res.get("status") != "done":
+            return res
+        if node["id"] == "fix":
             state["fix"] += 1
             res["output"] = ({out_key: state["fix"]} if out_key == "artifact_version"
                              else {out_key: state["fix"] == 1})
-        if node["id"] == "mid" and res.get("status") == "done":
-            try:
-                fv = json.loads((run_dir / "nodes" / "fix.json").read_text())["output"]
-            except (OSError, ValueError, KeyError):
-                fv = {}
+        if node["id"] == "mid":
+            fv = _committed_out(run_dir, "fix")
             res["output"] = {"checked_version": (fv.get("artifact_version")
-                                                 or fv.get("keep") and 1 or 0)}
+                                                or fv.get("keep") and 1 or 0)}
+        if node["id"] == "review":
+            mv = _committed_out(run_dir, "mid").get("checked_version")
+            if mv is not None:
+                res["output"] = dict(res.get("output") or {}, checked_version=mv)
+        if node["id"] == "report":
+            ro = _committed_out(run_dir, "review")
+            res["output"] = {"certified_version": ro.get("checked_version"),
+                             "artifact_version": _committed_out(run_dir, "fix").get(
+                                 "artifact_version"),
+                             "verdict": ro.get("verdict")}
         return res
     return child
 
@@ -452,6 +483,104 @@ check("legF the carrier committed skipped and its re-review never spawned a chil
       rec_of(runs, "bnd_prunecarrier", "review").get("status") == "skipped"
       and counts(o["lines"], review="REVIEW h") == {"review": 1},
       (rec_of(runs, "bnd_prunecarrier", "review"), counts(o["lines"], review="REVIEW h")))
+
+# ---------------------------------------------------------------- leg G (r2 MF2)
+# A hard exit AT the fixing->reviewing flip. The face write is what the cut
+# follows, so the window tested is the one the transition actually leaves open:
+# at the reviewed head the round chain's PRE-FIX commit is still durable there
+# (the chain is freeze-exempt at the pass head and settle-kept), so the resume
+# re-reviews the superseded artifact and the certify leg books version 1 while
+# the fixer sits on version 2. Invalidate must land BEFORE the flipped face.
+root, runs = fresh("bnd_phasecut", [
+    fix_node(),
+    {"id": "mid", "type": "agent", "after": ["fix"], "goal": "MID-work"},
+    rev("review", "i", 1, mi=1, after=("fix", "mid")),
+    {"id": "report", "type": "agent", "after": ["mid"], "goal": "REPORT-work"}])
+r = runs / "bnd_phasecut"
+_orig_child = wf.run_child
+_orig_save = wf._rework_face_save
+spy = stamp_spy(r, "artifact_version")
+phase_cut = {"armed": True}
+
+
+def save_then_cut(p, nid, face):
+    _orig_save(p, nid, face)
+    if phase_cut["armed"] and face.get("phase") == "reviewing":
+        phase_cut["armed"] = False
+        raise Cut("after the durable reviewing face, before the round-chain unlink")
+
+
+wf.run_child = spy
+wf._rework_face_save = save_then_cut
+try:
+    drive(root, runs, "bnd_phasecut")
+    (r / "runner_exit.json").unlink(missing_ok=True)   # an abrupt exit writes no receipt
+    drive(root, runs, "bnd_phasecut")
+finally:
+    wf._rework_face_save = _orig_save
+    wf.run_child = _orig_child
+o = observe(root, runs, "bnd_phasecut")
+_mid = rec_of(runs, "bnd_phasecut", "mid")
+_fix = rec_of(runs, "bnd_phasecut", "fix")
+_rep = rec_of(runs, "bnd_phasecut", "report")
+check("legG the cut fired at the reviewing flip", phase_cut["armed"] is False, phase_cut)
+check("legG the resume re-runs the round chain — no pre-fix commit survives the flip",
+      (_mid.get("output") or {}).get("checked_version")
+      == (_fix.get("output") or {}).get("artifact_version") == 2,
+      (_mid.get("output"), _fix.get("output")))
+check("legG the certify leg books the CURRENT artifact, and the run closes done",
+      o["status"] == "done" and (_rep.get("output") or {}).get("certified_version") == 2
+      and (_rep.get("output") or {}).get("verdict") == "approve"
+      and faces(runs, "bnd_phasecut") == [],
+      (o["status"], _rep.get("output"), faces(runs, "bnd_phasecut")))
+
+# ---------------------------------------------------------------- leg H (r2 MF1)
+# The amend that removes a carrier's `rework` key mid-round: the runner has no
+# loop to advance, so it closes the run (`run.done`, runner_exit reason=done) —
+# and the read model must agree. If the face file alone decides, `status` reads
+# `interrupted` forever and every `wait` (and every watchdog tick) respawns a
+# runner that immediately finishes, unboundedly.
+root, runs = fresh("bnd_amendorphan", [
+    fix_node(),
+    rev("review", "j", 999, mi=2),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+r = runs / "bnd_amendorphan"
+
+
+def cut_first_open_h(event, n):
+    if event == "node.rework_open" and n == 1:
+        raise Cut("post-restart fixture")
+
+
+drive(root, runs, "bnd_amendorphan", hook=cut_first_open_h)
+(r / "runner_exit.json").unlink(missing_ok=True)
+st_pre = WFC.run_state(r)
+check("legH the open round is unfinished work before the amend",
+      st_pre["status"] == "interrupted" and faces(runs, "bnd_amendorphan") == ["review.json"],
+      (st_pre["status"], faces(runs, "bnd_amendorphan")))
+_new_graph = json.loads((r / "graph.json").read_text())
+for _n in _new_graph["nodes"]:
+    if _n["id"] == "review":
+        _n.pop("rework", None)
+env = env_of(root, runs)
+with patch.dict(os.environ, env, clear=True):
+    with patch.object(DOOR, "_resume_after_action", return_value="live"):
+        am = DOOR.act_amend({"run_id": "bnd_amendorphan", "graph": _new_graph})
+check("legH the amend that removes the rework key applies",
+      am.get("ok") is True, {k: am.get(k) for k in ("ok", "error", "invalidate_committed")})
+drive(root, runs, "bnd_amendorphan")
+o = observe(root, runs, "bnd_amendorphan")
+exit_rec = json.loads((r / "runner_exit.json").read_text()) if (r / "runner_exit.json").exists() else {}
+check("legH the amended run closes done over the orphan face (run.done exactly once)",
+      o["status"] == "done" and exit_rec.get("reason") == "done"
+      and len(ev_named(o["ev"], "run.done")) == 1,
+      (o["status"], exit_rec, len(ev_named(o["ev"], "run.done"))))
+with patch.dict(os.environ, env, clear=True):
+    with patch.object(DOOR, "_respawn_runner") as rr:
+        w = DOOR.act_wait({"run_id": "bnd_amendorphan", "timeout": 0})
+check("legH wait on the closed run is terminal, not a respawn loop",
+      w.get("status") == "done" and rr.call_count == 0,
+      (w.get("status"), rr.call_count, faces(runs, "bnd_amendorphan")))
 
 print(f"\n{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)

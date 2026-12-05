@@ -3304,7 +3304,12 @@ def _notify_node_failure(run, node_id):
 #                      records go before the stamp, so no crash window inside
 #                      settle can leave a downstream commit made against the
 #                      superseded target generation reading done under a
-#                      settled record. Settle stamps the final carrier record
+#                      settled record. The PHASE FLIP obeys the same law
+#                      (#795 review MF2): the chain and the carrier are unlinked
+#                      before the flipped face is durable, so a hard exit in
+#                      that window resumes to a re-driven chain — never to a
+#                      stale in-round commit the re-review certifies as current.
+#                      Settle stamps the final carrier record
 #                      (`rework: {rounds, settled}`) and drops the face; the
 #                      exhausted stamp (rework_exhausted) is the durable fact
 #                      that a still-standing HOLD never reopens the loop. A
@@ -3313,6 +3318,14 @@ def _notify_node_failure(run, node_id):
 #                      carriers sharing one target cannot refill each other's
 #                      max_iters forever; the round chain keeps its in-round
 #                      commit (MF4) — it is fresh against the final target.
+#   open work:         a face is unfinished work only while its carrier STILL
+#                      declares the loop. An amend that removes the key mid-round
+#                      orphans the face, and the runner (which visits current
+#                      carriers) would close the run while a file-counting read
+#                      model called it `interrupted` forever — `wait` and the
+#                      watchdog then respawning it without bound (#795 review
+#                      MF1). `wfcommon.open_rework_faces(run, nodes)` is the ONE
+#                      predicate both readers consult, so they cannot disagree.
 #
 # Feedback rides the ONE steering seam the runner already injects into child
 # prompts ("## Late steering from the orchestrator"), authored by the engine
@@ -3391,11 +3404,13 @@ def _rework_cone(byid, tgt):
         stack.extend(kids.get(x, []))
     return seen
 
-def _rework_steering(run, nid):
+def _rework_steering(run, nid, nodes):
     """Engine-authored feedback for the fixer re-drive, read from the face bytes
     at launch — never from memory, so a restarted runner injects the same block.
-    None when this launch is not a rework round."""
-    for fp in wfcommon.open_rework_faces(run):
+    None when this launch is not a rework round. Faces are scoped to the carriers
+    the live graph declares (the one predicate, #795 review MF1): an amend
+    orphan injects no steering for a loop that no longer exists."""
+    for fp in wfcommon.open_rework_faces(run, nodes):
         face = jload(fp, None)
         if (isinstance(face, dict) and face.get("phase") == "fixing"
                 and face.get("to") == nid):
@@ -3555,8 +3570,12 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 face["phase"] = "reviewing"  # (per-round fan-out, #459 G3): the
                 face["replaces"] = _rework_rec_hash(run, nid)   # carrier's own stale
                 face["snapshot"] = _snap     # commit rides in the face while its
-                _rework_face_save(run, nid, face)               # record is invalid
-                _rework_invalidate(run, states, inter | {nid})  # (unlink + pending)
+                # record is invalid — and the UNLINK lands BEFORE the flipped face
+                # is durable (the MF3b settle law, #795 review MF2): a hard exit in
+                # this window resumes to a re-driven chain, never to a stale in-round
+                # commit certified as current by the re-review downstream of it.
+                _rework_invalidate(run, states, inter | {nid})
+                _rework_face_save(run, nid, face)
                 continue
             # Target gone (a sibling carrier's re-drive unlinked it) or skipped:
             # honest waiting — the unlink already pending re-drives it, and the
@@ -13834,7 +13853,7 @@ def main(run_id):
         # steering seam — engine-authored, re-read from the face bytes at
         # launch, so a restarted runner injects the identical block.
         if any(x.get("rework") for x in rs.nodes):
-            _rw = _rework_steering(run, n["id"])
+            _rw = _rework_steering(run, n["id"], rs.nodes)
             if _rw:
                 steering.setdefault(n["id"], []).append(_rw)
         _live_ids[n["id"]] = _live_ids.get(n["id"], 0) + 1
