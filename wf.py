@@ -5648,8 +5648,8 @@ def _seat_pool_cap(seats, seed=None, source=None):
     truth from the pool's). Every mint ALSO records its provenance in
     <seats>/.cap.src ("<knob> <pid> <iso-ts>"; knob = env/.env/config/default/
     unknown — w2N-14): a valid-but-wrong cap that survives first-writer-wins
-    is at least auditable (owner incident 2026-11-27: a serve-proc env of 16
-    beat the fresh .env 48). The old sidecar is retired BEFORE the new cap is
+    is at least auditable (incident: references/seat-admission.md, w2N-14
+    row). The old sidecar is retired BEFORE the new cap is
     published, so a re-seed never inherits its old writer's attribution, and
     a mint whose provenance write alone fails stays unattributed, never
     guessed. WORKFLOW_MAX_SEATS=0 disables the semaphore LOCALLY and never
