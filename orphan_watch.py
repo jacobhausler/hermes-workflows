@@ -8,22 +8,43 @@ named state: an index row in `<runs_root>/orphan-held.jsonl`, an advisory
 `orphan_at` stamp on the run's run.json, a status flag and `/wf orphans`.
 
 Laws: advisory only (never kills, restarts, resumes or edits a graph); fail-open
-everywhere (every public function swallows its own exceptions); stdlib-only; the
-hook bodies do one run.json read per run dir and a 64-line events tail only
-for matched holds, no subprocess/network.
+everywhere (every public function swallows its own exceptions); stdlib-only.
+Overlapping finalizers can share one fresh run.json scan for the same roots.
+Only matched owners read the 64-line events tail. No subprocess/network.
 Bound to the door's wfcommon via bind() (the door-owned-module hygiene).
 """
 import fcntl
 import json
 import os
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Event, Lock
+from typing import Callable
 
 INDEX_NAME = "orphan-held.jsonl"
 TAIL_LINES = 64
 _COMMON = None
 _RELEASE_EVENTS = {"gate.released", "gate.auto_released", "gate.skipped"}
+_COALESCE_S = .008
+
+
+@dataclass
+class _CloseRequest:
+    match: Callable
+    hook: str
+    rows: list = field(default_factory=list)
+
+
+@dataclass
+class _CloseBatch:
+    requests: list[_CloseRequest] = field(default_factory=list)
+    finished: Event = field(default_factory=Event)
+
+
+_collect_lock = Lock()
+_collecting: dict[tuple[Path, ...], _CloseBatch] = {}
 
 
 def bind(common):
@@ -129,8 +150,8 @@ def unrevoked(rows=None):
     return [r for r in latest.values() if not r.get("revoked")]
 
 
-def _append(row):
-    p = index_path()
+def _append(row, path=None):
+    p = path if path is not None else index_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     with open(p, "a", encoding="utf-8") as f:
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
@@ -180,39 +201,72 @@ def session_matches(owner_sid, key):
             and key[-len(owner_sid) - 1] in ":_-/|")
 
 
-def mark_session(match, hook):
-    """Scan candidate runs whose owner.session_id satisfies match(owner_sid); mark every
-    orphan-held one. Returns the rows appended. Never raises."""
-    rows_out = []
-    try:
-        if not enabled():
-            return rows_out
-        existing = {(r.get("run_id"), r.get("gate_id")) for r in unrevoked()}
-        for run in _COMMON.iter_run_dirs(_roots()):
-            try:
-                meta = _COMMON.jload(run / "run.json", None)
-                if not isinstance(meta, dict):
-                    continue
-                if meta.get("status") is not None and meta.get("status") not in ("running", "held"):
-                    continue          # run.json rarely stores status; when it does, terminal is skipped
-                sid = (meta.get("owner") or {}).get("session_id")
-                if not sid or not match(sid):
-                    continue
-                gate = held_gate(run)
-                if not gate or (run.name, gate["gate_id"]) in existing:
-                    continue
-                row = {"ts": _now(), "run_id": run.name, "gate_id": gate["gate_id"],
-                       "session_id": sid, "hook": hook, "since": gate.get("since"),
-                       "question": gate.get("question")}
-                _append(row)
-                _stamp(run, row["ts"])
-                existing.add((run.name, gate["gate_id"]))
-                rows_out.append(row)
-            except Exception:
+def _mark_batch(roots, requests):
+    common = _COMMON
+    if common is None:
+        return
+    path = roots[0] / INDEX_NAME
+    existing = {(r.get("run_id"), r.get("gate_id")) for r in unrevoked(read_rows(path))}
+    for run in common.iter_run_dirs(roots):
+        try:
+            meta = common.jload(run / "run.json", None)
+            if not isinstance(meta, dict) or meta.get("status") not in (None, "running", "held"):
                 continue
+            sid = (meta.get("owner") or {}).get("session_id")
+            request = next((r for r in requests if sid and r.match(sid)), None)
+            if request is None:
+                continue
+            gate = held_gate(run)
+            if not gate or (run.name, gate["gate_id"]) in existing:
+                continue
+            row = {"ts": _now(), "run_id": run.name, "gate_id": gate["gate_id"],
+                   "session_id": sid, "hook": request.hook, "since": gate.get("since"),
+                   "question": gate.get("question")}
+            _append(row, path)
+            existing.add((run.name, gate["gate_id"]))
+            _stamp(run, row["ts"])
+            request.rows.append(row)
+        except Exception:
+            continue
+
+
+def _collect_close(roots, request):
+    with _collect_lock:
+        batch = _collecting.get(roots)
+        leader = batch is None
+        if batch is None:
+            batch = _collecting[roots] = _CloseBatch()
+        batch.requests.append(request)
+    if not leader:
+        batch.finished.wait()
+        return
+    try:
+        time.sleep(_COALESCE_S)
+        with _collect_lock:
+            del _collecting[roots]
+        # Only calls that arrived before this scan can share it. A late call
+        # needs a fresh scan even if the older one is still running.
+        _mark_batch(roots, batch.requests)
+    finally:
+        with _collect_lock:
+            if _collecting.get(roots) is batch:
+                del _collecting[roots]
+        batch.finished.set()
+
+
+def mark_session(match, hook):
+    """Mark orphan-held runs for the matching owner. Returns rows appended; never raises."""
+    request = _CloseRequest(match, hook)
+    try:
+        if enabled():
+            roots = tuple(_roots())
+            if hook == "on_session_finalize":
+                _collect_close(roots, request)
+            else:
+                _mark_batch(roots, [request])
     except Exception:
         pass
-    return rows_out
+    return request.rows
 
 
 def _truthy(v):

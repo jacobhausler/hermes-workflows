@@ -723,21 +723,27 @@ def iter_run_dirs(roots, reverse=False):
         roots = [roots]
     seen, out = set(), []
     for root in roots:
+        logical = Path(root)
         try:
-            entries = sorted(Path(root).iterdir(), reverse=reverse)
-        except OSError:
+            physical = logical.resolve()
+            with os.scandir(physical) as listing:
+                entries = sorted(listing, key=lambda e: os.path.normcase(e.name), reverse=reverse)
+        except (OSError, RuntimeError):
             continue
-        for r in entries:
+        for entry in entries:
             try:
-                if r.name.startswith(".") or not r.is_dir():
+                if entry.name.startswith(".") or not entry.is_dir():
                     continue
-                key = r.resolve()
-            except OSError:
+                key = physical / entry.name
+                # A direct directory already has its realpath under this resolved root.
+                if entry.is_symlink() or os.name == "nt":
+                    key = key.resolve()
+            except (OSError, RuntimeError):
                 continue
             if key in seen:
                 continue
             seen.add(key)
-            out.append(r)
+            out.append(logical / entry.name)
     return out
 
 
