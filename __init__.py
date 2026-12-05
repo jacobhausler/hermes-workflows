@@ -1695,6 +1695,17 @@ def runs_root():
     > `<hermes_home>/workflows`. Read at call time — no restart."""
     return _common.runs_root()
 
+def _legacy_twin_roots(resolved, subdir=None):
+    """ONE shared resolved-then-legacy root pair (F1 #14 law): the resolved root
+    first, its launch-root twin second, collapsed to one when they are the same
+    dir. Every site that probes resolved-then-legacy (library shelf, lane
+    registry, run census) takes its roots from here — the pair shape is never
+    re-typed per site, so the sites can never drift apart again."""
+    legacy = _common.launch_runs_root()
+    if subdir:
+        legacy /= subdir
+    return [resolved] if legacy == resolved else [resolved, legacy]
+
 def run_dir(run_id):
     """Strict: no silent normalization — ids double as directory names.
     Profile-scoped door on a multiplex host: pre-fix runs sit under the launch root —
@@ -1754,16 +1765,12 @@ def library_root():
     return runs_root() / "library"
 
 def _library_roots():
-    """Resolved library root first; the launch-root library second (F1 #14).
-    On a shared host the launch root IS the estate's shared shelf — every
-    default-seat save lands there and pre-profile-fix saves live there; both
-    stay readable/replayable from a scoped seat. Saves from a profile-scoped
-    seat go to its resolved root."""
-    roots = [library_root()]
-    legacy = _common.launch_runs_root() / "library"
-    if legacy != roots[0]:
-        roots.append(legacy)
-    return roots
+    """Resolved library root first; the launch-root library second (F1 #14,
+    via _legacy_twin_roots). On a shared host the launch root IS the estate's
+    shared shelf — every default-seat save lands there and pre-profile-fix
+    saves live there; both stay readable/replayable from a scoped seat. Saves
+    from a profile-scoped seat go to its resolved root."""
+    return _legacy_twin_roots(library_root(), "library")
 
 LIB_OK = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _GENERAL_PREFIX = "general/"
@@ -1898,9 +1905,10 @@ def _lib_read(name):
             if packaged != p and packaged.exists():
                 return packaged
         elif LIB_OK.match(n):
-            legacy = _common.launch_runs_root() / "library" / f"{n}.json"
-            if legacy != p and legacy.exists():
-                return legacy
+            for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
+                legacy = twin / f"{n}.json"
+                if legacy.exists():
+                    return legacy
     return p
 
 def _lib_rel_name(p):
@@ -3128,11 +3136,11 @@ def _lane_entry(key):
     # winning file refuses typed rather than falling through to the twin — the
     # refusal is part of the order, not a hole in it.
     stem = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
-    entry = jload(_lane_paths(key)[0])
+    resolved = _lane_paths(key)[0]
+    entry = jload(resolved)
     if entry is None:
-        legacy = _common.launch_runs_root() / "lanes" / f"{stem}.json"
-        if legacy != _lane_paths(key)[0]:
-            entry = jload(legacy)
+        for twin in _legacy_twin_roots(resolved.parent, "lanes")[1:]:
+            entry = jload(twin / f"{stem}.json")
     if entry is not None and entry.get("lane_key") != key:
         return None, {"error": "lane_key hash collision"}
     return entry, None
@@ -5291,11 +5299,9 @@ def act_redrive(args):
                     "them — watch with status/wait; transitions wake the owner session on their own"}
 
 def act_list(_args):
-    roots = [runs_root()]
-    legacy = _common.launch_runs_root()
-    if legacy != roots[0]:
-        roots.append(legacy)   # launch-root runs stay listed: the shared shelf's
-                               # default-seat runs and the pre-profile-fix ids
+    # launch-root runs stay listed: the shared shelf's default-seat runs and
+    # the pre-profile-fix ids (F1 #14 twin pair, resolved root first).
+    roots = _legacy_twin_roots(runs_root())
     runs, seen = [], set()
     dispatched_by_set = 0
     # est-2ek.1.762 census hygiene: enumerate through wfcommon.iter_run_dirs —
