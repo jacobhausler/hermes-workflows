@@ -137,7 +137,7 @@ def def_hash(node, rule=FP_RULE_VERSION):
 
 _EFP_SEP = "\u241f"
 
-def efp(byid, node, _seen=None, *, rule=FP_RULE_VERSION, memo=None):
+def efp(byid, node, *, rule=FP_RULE_VERSION, memo=None):
     """Effective fingerprint: own def + every ancestor's effective fingerprint.
     An amended node (or any ancestor) changes the efp of everything downstream, so
     downstream results are stale and nodes downstream re-run or re-hold — transitively.
@@ -153,13 +153,12 @@ def efp(byid, node, _seen=None, *, rule=FP_RULE_VERSION, memo=None):
     Memo values are pure functions of the graph, so a table holding one graph may
     share one memo across every read of it.
     """
-    _seen = _seen or set()
     if memo is None:
-        return _efp(byid, node, _seen, rule, None)[0]
+        return _efp(byid, node, set(), rule, None)[0]
     hit = memo.get((node["id"], rule))
     if hit is not None:
         return hit
-    val, tainted = _efp(byid, node, _seen, rule, memo)
+    val, tainted = _efp(byid, node, set(), rule, memo)
     if not tainted:
         memo[(node["id"], rule)] = val
     return val
