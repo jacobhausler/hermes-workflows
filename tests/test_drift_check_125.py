@@ -129,6 +129,10 @@ class DriftCheck(unittest.TestCase):
     def test_default_repo_is_script_parent(self):
         (self.repo / 'scripts').mkdir()
         shutil.copyfile(ROOT / 'scripts/drift_check.py', self.repo / 'scripts/drift_check.py')
+        # W2-098: the probe parses plugin.yaml through the ONE version grammar
+        # in the sibling wfcommon.py — any real placement (checkout scripts/ or
+        # the shipped ZIP root) carries it; the fixture tree must too.
+        shutil.copyfile(ROOT / 'wfcommon.py', self.repo / 'wfcommon.py')
         proc = subprocess.run([sys.executable, str(self.repo / 'scripts/drift_check.py')],
                               cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)

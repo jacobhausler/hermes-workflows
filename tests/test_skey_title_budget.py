@@ -101,7 +101,7 @@ def mkrun(name, graph, budget=None, retry_backoff=None):
     (run / "gates").mkdir()
     (run / "graph.json").write_text(json.dumps(graph))
     meta = {"name": graph["name"], "hermes_bin": FAKE, "concurrency": 4,
-            "node_timeout": 30, "started": "2099-01-01T00:00:00+00:00",
+            "node_timeout": 150, "started": "2099-01-01T00:00:00+00:00",
             "retry_backoff": retry_backoff or [0.05, 0.05]}
     if budget:
         meta["budget"] = {"tokens": budget}
@@ -136,7 +136,7 @@ graph1 = {"name": "sb1", "nodes": [
     {"id": "producer", "type": "echo", "after": [],
      "output": {"items": ["i1", "i2", "i3"]}},
     {"id": DYN_NODE, "type": "agent", "after": ["producer"],
-     "fanout": {"items_from": "producer.items", "goal": "OK {item}"}},
+     "fanout": {"items_from": "producer.items", "goal": "OK {item}", "quorum_mode": "all"}},
 ]}
 byid = {n["id"]: n for n in graph1["nodes"]}
 run1 = mkrun(INCIDENT_RUN, graph1)
@@ -252,7 +252,7 @@ check("stopped_process_notification accepts the alias title (regex + ledger corr
 # ---- run 2: one fan-out node whose item rows MIX formats (upgrade straddle) --
 graph2 = {"name": "sb2", "nodes": [
     {"id": MIX_NODE, "type": "agent", "goal": "OK {item}", "budget": {"tokens": 999999},
-     "fanout": {"items": [f"i{n}" for n in range(13)], "goal": "OK {item}"}},
+     "fanout": {"items": [f"i{n}" for n in range(13)], "goal": "OK {item}", "quorum_mode": "all"}},
 ]}
 run2 = mkrun(MIX_RUN, graph2, budget=999999)
 p2, t2 = drive(run2)

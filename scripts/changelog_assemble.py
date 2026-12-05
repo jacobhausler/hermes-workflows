@@ -195,6 +195,11 @@ def load(dirn: Path) -> list[tuple[str, str]]:
     return [(stem, entry(p.read_text(encoding="utf-8"))) for stem, p in fragments(dirn)]
 
 
+def _rendered(dirn: Path) -> list[tuple[str, str]]:
+    """load(dirn) minus the refused ('') entries."""
+    return [p for p in load(dirn) if p[1]]
+
+
 def pending_bumps(dirn: Path) -> dict[str, str]:
     """fragment key -> declared bump class (absence of a header means patch)."""
     out: dict[str, str] = {}
@@ -231,13 +236,15 @@ def violations(dirn: Path) -> list[str]:
             bad.append(f"{path.name}: unknown bump class '{bad_cls}' (use bump: patch|minor|major)")
         if body.strip() == "":
             bad.append(f"{path.name}: empty fragment (an entry or nothing — never a blank file)")
+        saw_conflict = saw_heading = False  # one scan, first match per category
         for ln in raw.splitlines():
-            if CONFLICT_MARK.match(ln):
+            if not saw_conflict and CONFLICT_MARK.match(ln):
                 bad.append(f"{path.name}: conflict marker in a fragment (resolve the rebase, not the text)")
-                break
-        for ln in raw.splitlines():
-            if HEADING.match(ln):
+                saw_conflict = True
+            if not saw_heading and HEADING.match(ln):
                 bad.append(f"{path.name}: carries a '##' heading (a fragment is one entry, not a section)")
+                saw_heading = True
+            if saw_conflict and saw_heading:
                 break
         body_lines = body.strip().splitlines()
         for ln in body_lines[1:]:
@@ -333,6 +340,16 @@ def tag_state(name: str, repo: Path) -> dict:
     return {"state": "origin", "peeled": peeled or plain, "detail": f"origin refs/tags/{name}"}
 
 
+def _floor_of(dirn: Path, cur: str | None) -> str | None:
+    """The version the next cut must reach at least: next_version over the worst
+    declared bump in `dirn`, or None when the current version is unknown or no
+    fragment carries an entry (unknown, never invented)."""
+    bumps = pending_bumps(dirn)
+    if not (cur and bumps):
+        return None
+    return next_version(cur, worst_bump(bumps.values()))
+
+
 def resolve_current(current: str | None) -> str:
     """plugin.yaml's version (the single source pack.py reads too) unless an
     explicit --current overrides it; '' when unreadable."""
@@ -397,7 +414,7 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
     bad = violations(dirn)
     bumps = pending_bumps(dirn)
     worst = worst_bump(bumps.values()) if bumps else None
-    floor = next_version(cur, worst or "patch") if (cur and bumps) else None
+    floor = _floor_of(dirn, cur)
     head = head_sha(repo)
     declared = tag_state(f"v{cur}", repo) if cur else {"state": "unknown", "peeled": None,
                                                        "detail": "current version unreadable"}
@@ -446,7 +463,7 @@ def fold_gate(dirn: Path, repo: Path, current: str) -> None:
     not as a push refusal someone 'fixes' with `git tag -f`). An unverifiable
     origin WARNS and proceeds — `plan` is the strict inventory gate; fold must
     stay runnable at 03:00Z in a lane clone."""
-    floor = next_version(current, worst_bump(pending_bumps(dirn).values()))
+    floor = _floor_of(dirn, current)
     if not floor:
         return
     st = tag_state(f"v{floor}", repo)
@@ -471,7 +488,7 @@ def fold(dirn: Path, changelog: Path, keep: bool = False,
     bad = violations(dirn)
     if bad:
         raise Violation("refusing to fold — " + "; ".join(bad))
-    pairs = [p for p in load(dirn) if p[1]]
+    pairs = _rendered(dirn)
     if not pairs:
         return []
     if not changelog.is_file():
@@ -519,7 +536,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"changelog_assemble: no fragment directory at {dirn}", file=sys.stderr)
         return 2
     if a.verb == "list":
-        print(block([p for p in load(dirn) if p[1]]))
+        print(block(_rendered(dirn)))
         if fragments(dirn):
             cur = resolve_current(a.current or None)
             floor = next_version(cur, worst_bump(pending_bumps(dirn).values())) if cur else None
