@@ -29,7 +29,8 @@ This test pins, deterministically:
      all-cooking window the runner opens state.db <= 2x per second
      (pre-fix: ~8/s, width-proportional), read syscalls stay <= 15,000/s
      (pre-fix on this host at width 20: 41,650; width-proportional), and
-     /proc table probes stay <= 24/s (pre-fix at width 8: ~64/s).
+     /proc table probes stay <= 24/s (pre-fix at width 8: ~53/s; the
+     post-fix floor is 4 shared walks/s x two probes each).
 """
 import json, os, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
@@ -210,7 +211,7 @@ try:
           opens_s <= 2.0, f"{opens_s:.1f}/s")
     check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 20: 41650/s)",
           syscr_s <= 15000, f"{syscr_s:.0f}/s")
-    check("B3 /proc table probes stay <= 24/s (two per shared walk at ~4 walks/s; pre-fix width 8: ~64/s)",
+    check("B3 /proc table probes stay <= 24/s (two per shared walk at ~4 walks/s; pre-fix width 8: ~53/s)",
           walks_s <= 24.0, f"{walks_s:.1f}/s")
     # the bound must never change behavior: the fan still settles done
     rec = json.loads((r / "nodes" / "lanes.json").read_text()) \
