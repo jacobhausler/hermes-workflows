@@ -1,9 +1,8 @@
 """est-wqml6: per-node telemetry for CLI-spawned children (env-gated sidecar).
 
 The cross-process channel between a workflow child's own observer hooks and the
-runner. CLI-spawned children never fire the in-process accounting hooks (the
-P3 spool covers delegate_task leaves only; docs/native-hooks.md states the
-blind spot), so the child reports for itself from inside its own process:
+runner. CLI-spawned children never fire the in-process accounting hooks, so the
+child reports for itself from inside its own process:
 
   * GATE: registration happens ONLY where the runner's spawn env pinned both
     ``HERMES_WF_TELEMETRY`` (the join key: the session-key prefix, stable

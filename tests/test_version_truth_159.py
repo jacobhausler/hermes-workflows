@@ -3,7 +3,8 @@
 root, and the door's doctor_version action flags live-vs-packaged drift in one read.
 
 1) pack: a ZIP built from the tree carries the ONE sidecar schema install.json
-   {version, source_commit, packaged_at, source_repo} at the package root — with
+   (field names: the single pinned list SIDECAR_KEYS below) at the package
+   root — with
    HERMES_WF_PACK_COMMIT and HERMES_WF_PACK_REPO pinned (the test seams for fake
    sha/repo off-git) the record is exactly the pinned quadruple. est-opuob: the
    record also names its ORIGIN so an installed seat answers "what am I" cold,
@@ -16,6 +17,7 @@ root, and the door's doctor_version action flags live-vs-packaged drift in one r
    never an invented origin); the malformed-pin legs prove the sanitizer keeps
    junk out of the shipped bytes.
 """
+import inspect
 import json
 import os
 import re
@@ -56,6 +58,12 @@ FAKE_SHA = "0" * 39 + "f"
 FAKE_REPO = "octo/fake-workflows"  # sanitized owner/repo test value (no real handle)
 EPOCH = "1757000000"
 
+# w2-100 (merge): the ONE test-pinned field-name list for the install.json
+# sidecar. V3 asserts the writer bytes against it; V3b asserts the door
+# reader's rec.get names in __init__.py against it. pack.py's dict and
+# __init__.py's readers may no longer drift apart without a red here.
+SIDECAR_KEYS = {"version", "source_commit", "packaged_at", "source_repo"}
+
 # ---------- 1) pack.py writes install.json provenance into the ZIP root ----------
 with tempfile.TemporaryDirectory(prefix=".tmp-vt159-") as td:
     out = Path(td) / "pkg.zip"
@@ -78,8 +86,8 @@ with tempfile.TemporaryDirectory(prefix=".tmp-vt159-") as td:
     check("V2 install.json sits at the ZIP root next to SHA256SUMS", info is not None)
     if blob is not None:
         rec = json.loads(blob.decode("utf-8"))
-        check("V3 install.json carries exactly {version, source_commit, packaged_at, source_repo} (one sidecar schema)",
-              set(rec) == {"version", "source_commit", "packaged_at", "source_repo"}, repr(rec))
+        check("V3 install.json carries exactly the ONE pinned sidecar field list (one sidecar schema)",
+              set(rec) == SIDECAR_KEYS, repr(rec))
         check("V4 version is the manifest version verbatim", rec.get("version") == VERSION, repr(rec))
         check("V5 source_commit is the pinned fake sha verbatim",
               rec.get("source_commit") == FAKE_SHA, repr(rec.get("source_commit")))
@@ -94,11 +102,19 @@ with tempfile.TemporaryDirectory(prefix=".tmp-vt159-") as td:
         check("V13 source_repo is the pinned fake repo verbatim (est-opuob)",
               rec.get("source_repo") == FAKE_REPO, repr(rec.get("source_repo")))
     else:
-        check("V3 install.json carries exactly {version, source_commit, packaged_at, source_repo}", False, "no bytes")
+        check("V3 install.json carries exactly the ONE pinned sidecar field list", False, "no bytes")
         check("V4 version is the manifest version verbatim", False, "no bytes")
         check("V5 source_commit is the pinned fake sha verbatim", False, "no bytes")
         check("V6 packaged_at is the pinned SOURCE_DATE_EPOCH as ISO-8601", False, "no bytes")
         check("V13 source_repo is the pinned fake repo verbatim", False, "no bytes")
+
+    # w2-100 (merge): the door reader is pinned to the SAME one list —
+    # act_doctor_version's rec.get names are exactly the three provenance
+    # fields (never the timestamp) and nothing lives outside SIDECAR_KEYS.
+    _reader = set(re.findall(r"rec\.get\(\"(\w+)\"\)",
+                             inspect.getsource(hw.act_doctor_version)))
+    check("V3b door rec.get reader names are the ONE pinned list minus packaged_at",
+          _reader == SIDECAR_KEYS - {"packaged_at"}, repr(sorted(_reader)))
 
     # provenance must not poison the checksum ledger: SHA256SUMS pins sources only,
     # and install.json itself must not be a self-referential row.
