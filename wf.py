@@ -6493,11 +6493,6 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
         return {}
     proof, stuck = _tree_quiesce(known, group if group else -1, 0.0,
                                 _proctree_kill_proof_s(meta))
-    try:
-        log(run, "node.kill_tree", node=node_id, pids=sorted(known),
-            proof=proof, stuck=sorted(stuck))
-    except Exception:
-        pass
     ev = {"tree_descendants": sorted(known),
           "tree_proof": ("dead" if proof in ("dead", "") else
                          "stuck" if proof == "stuck" else "unknown")}
