@@ -3576,12 +3576,9 @@ def schema_prompt_block(schema):
     if len(compact) > SCHEMA_PROMPT_CAP:
         keys = list((schema.get("properties") or {}).keys())
         slim = {"required": schema.get("required") or [], "properties": {k: None for k in keys}}
-        try:
-            compact = json.dumps(slim, ensure_ascii=False, separators=(",", ":"))
-        except Exception:
-            compact = json.dumps({"required": schema.get("required") or [],
-                                  "properties_keys": keys},
-                                 ensure_ascii=False, separators=(",", ":"))[:SCHEMA_PROMPT_CAP]
+        # No try/except tier: slim is built only out of pieces of a schema that
+        # already dumped clean above, so this dumps cannot raise.
+        compact = json.dumps(slim, ensure_ascii=False, separators=(",", ":"))
     return "\n\n## Required answer shape\n```json\n" + compact + "\n```"
 
 def derived_contract(schema):
