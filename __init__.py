@@ -2758,6 +2758,10 @@ def act_validate(args):
     # hw-udg: the advisory semantic lints (ghost when-field, dead probe path,
     # quorum-below-items) ride this same never-fatal channel, after defaults fill.
     warnings.extend(_common.validate_graph_warnings(graph))
+    # est-orcj9.44: a plain goal carrying a literal {token} ships verbatim to
+    # the prompt (no fan-out render stands in front of it) — the door calls the
+    # SAME warn-only scan the fan-out render uses. Advisory, never a refusal.
+    warnings.extend(_common.agent_goal_placeholder_warnings(graph))
     if warnings:
         out["warnings"] = warnings
     return out
@@ -3613,6 +3617,7 @@ def act_run(args):
         if _include_notes:
             out["include_notes"] = _include_notes
         warnings = _node_id_warnings(graph) + _common.wall_invariant_warnings(graph)  # #475
+        warnings += _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
         warnings += _unlabeled_shelf_warnings(args, graph, lib_name)   # l8i: warn, never block
         if warnings:
             out["run_warnings"] = warnings
@@ -3901,6 +3906,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     if include_notes:
         out["include_notes"] = include_notes   # scratch-collision warnings ride the launch
     warnings = _node_id_warnings(graph) + _common.wall_invariant_warnings(graph)  # #475
+    warnings += _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse (the bound graph is what rides the prompt)
     warnings += _unlabeled_shelf_warnings(args, graph, lib_name)   # l8i: warn, never block
     if warnings:
         out["run_warnings"] = warnings
