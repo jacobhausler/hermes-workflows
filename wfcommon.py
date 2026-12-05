@@ -106,6 +106,28 @@ RETRY_MODES = ("wall", "work-metered")   # wall = today's ladder (the default)
 RETRY_KEYS = {"mode", "resume_floor_s"}  # closed key set for the retry block
 DEFAULT_RESUME_FLOOR_S = 30              # min wall a work-metered resume may get
 
+# #459 G3 (est-sy342.4): the rework loop's bound when the author omits
+# max_iters. ONE round is the conservative reading of "give it another shot":
+# a graph that wants more payback says so. The ceiling (8) is the validator's.
+REWORK_DEFAULT_ITERS = 1
+# The machine verdict field on a rework carrier's committed output (a string;
+# the loop fires on "hold", casefold). Engine law, documented in grammar.md.
+REWORK_VERDICT_FIELD = "verdict"
+REWORK_HOLD = "hold"
+
+
+def _after_closure(node, byid_of):
+    """Ids reachable from `node` through `after` edges (transitive ancestors).
+    Cycle-safe for not-yet-validated graphs (the cycle defect reports separately)."""
+    seen, stack = set(), list(node.get("after") or [])
+    while stack:
+        a = stack.pop()
+        if a in seen or a not in byid_of:
+            continue
+        seen.add(a)
+        stack.extend(byid_of[a].get("after") or [])
+    return seen
+
 def def_hash(node, rule=FP_RULE_VERSION):
     # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
@@ -1055,14 +1077,12 @@ AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "prov
               # bounded}, 0..8, default = today's law 2/1). Rides graph
               # `defaults` too; the per-run budget still caps every ladder.
               "retry",
-              # #459 G3 (est-vp148): bounded rework cycle — GRAMMAR ACCEPTANCE ONLY.
-              # `rework:{to, max_iters}` names the node a verdict can send work back
-              # to, with a hard iteration bound. The engine has no loop-back edge yet
-              # (wf/1 is strictly acyclic), so the door REFUSES any launch whose graph
-              # carries this key (error_type engine_loop_not_wired, zero writes). The
-              # slice that wires the loop replaces the refusal with the real thing;
-              # until then a pack can express the shape and get a typed refusal, not a
-              # silent degradation to exit-and-relaunch.
+              # #459 G3 (est-vp148 spike; engine wired by est-sy342.4): bounded
+              # rework cycle — `rework:{to, max_iters?}` names the solo ANCESTOR
+              # agent a `verdict:"hold"` review sends work back to, with a hard
+              # iteration bound ([1, 8], default 1). The scheduler re-drives the
+              # target, then the carrier, in the same run (wf.py `_rework_pass`);
+              # see grammar.md "bounded rework" for the full law.
               "rework",
               # WF-GRAFT-1 (est-1f7cn): wake-noise tier for this node — `full` |
               # `quiet` | `silent`, overriding the graph-level `wake_tier` default.
@@ -2163,10 +2183,12 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 e["node"] = nid
                 errs.append(e)
         if "rework" in n:
-            # #459 G3 spike: shape-only acceptance; the door refuses the LAUNCH
-            # (act_run/act_amend) with error_type engine_loop_not_wired until the
-            # loop slice lands. A malformed value is refused here, by name —
-            # a graph cannot even reach the launch gate carrying junk.
+            # #459 G3 (est-sy342.4): the engine loop is WIRED — the door runs
+            # the full law, not just the shape. A carrier must be a solo agent
+            # pointing at a solo ANCESTOR agent: the scheduler re-drives the
+            # named node, then the carrier, in one run, bounded by max_iters
+            # (default REWORK_DEFAULT_ITERS=1). A fan-out on either end is
+            # refused: the loop re-drives ONE agent lane per round.
             rw = n["rework"]
             if t != "agent":
                 E(nid, "rework", "rework is agent-only (gate/echo/join cannot loop work back)")
@@ -2180,6 +2202,25 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 elif tgt == nid:
                     E(nid, "rework.to", "rework.to must name a DIFFERENT node (self-loops "
                                         "are the retry ladder's job, not a cycle's)")
+                else:
+                    tn = byid_of.get(tgt) or {}
+                    if tn.get("type") != "agent":
+                        E(nid, "rework.to", f"rework.to {tgt!r} must name an agent node "
+                                            "(gates/echo/joins have no re-drive path)")
+                    elif tn.get("fanout"):
+                        E(nid, "rework.to", f"rework.to {tgt!r} names a fan-out node (the "
+                                            "loop re-drives one agent per round; point it at "
+                                            "a solo agent)")
+                    # ancestor law: the carrier must already wait on its target —
+                    # the re-drive chain is fix -> carrier, so `to` rides the
+                    # carrier's after-closure. A non-ancestor target would make
+                    # the back edge the only ordering, which the acyclic
+                    # validator cannot see and the scheduler could not order.
+                    elif tgt not in _after_closure(n, byid_of):
+                        E(nid, "rework.to", f"rework.to {tgt!r} must name an ANCESTOR of "
+                                            f"{nid!r} (in its after-closure): the loop "
+                                            "re-drives the named node, then this carrier, "
+                                            "in the same run")
                 if "max_iters" in rw:
                     mi = rw["max_iters"]
                     if not isinstance(mi, int) or isinstance(mi, bool) or not (1 <= mi <= 8):
