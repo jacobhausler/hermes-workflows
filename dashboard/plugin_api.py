@@ -48,15 +48,8 @@ def _safe_run(run_id):
     return r if r.is_dir() else None
 
 def _events(r, limit=400):
-    out = []
-    try:
-        lines = (r / "events.jsonl").read_text().splitlines()[-limit:]
-    except FileNotFoundError:
-        return out
-    for l in lines:
-        try: out.append(json.loads(l))
-        except Exception: pass
-    return out
+    """Events tail via the ONE wfcommon reader (x222)."""
+    return _workflow_common().tail_events(r, limit)
 
 LOG_TAIL = 16384  # O2: chosen constant, not a measured one and not a config.
 

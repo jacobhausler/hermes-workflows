@@ -63,6 +63,44 @@ def append_event(run_dir, event, **fields):
     callers that treat an event as diagnostics keep their own OSError guard."""
     append_event_lines(run_dir, [{"ts": now_iso(), "event": event, **fields}])
 
+_EVENTS_TAIL_WINDOW = 64 * 1024
+
+def tail_events(run_dir, limit=400):
+    """The ONE tail-parseable-JSONL reader for <run>/events.jsonl (the read-side
+    mirror of append_event_lines, the single writer): the last `limit` event
+    dicts, in file order. Reads a bounded byte window from the end (64 KB,
+    doubling only until `limit` whole lines are visible, capped by the file
+    size) — never the whole file on big runs. A truncated or garbled line is
+    skipped (only a torn write or a concurrent append can produce one).
+    Missing/unreadable file -> []. Decoded with errors="replace": one bad byte
+    degrades the tail, never kills a caller. Shared by the dashboard events
+    surface and orphan_watch's held-gate scan."""
+    p = Path(run_dir) / "events.jsonl"
+    try:
+        size = p.stat().st_size
+        window = _EVENTS_TAIL_WINDOW
+        while True:
+            with open(p, "rb") as f:
+                f.seek(max(0, size - window))
+                data = f.read()
+            if size <= window or data.count(b"\n") > limit:
+                break
+            window *= 2
+    except OSError:
+        return []
+    lines = data.decode("utf-8", "replace").splitlines()
+    if size > window:
+        lines = lines[1:]  # the cut may split the first line; the fragment never parses
+    out = []
+    for line in lines[-limit:]:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict):
+            out.append(ev)
+    return out
+
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
 # finished work to buy headroom the author already paid for). Nodes without the
