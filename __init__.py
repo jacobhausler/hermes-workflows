@@ -2358,10 +2358,7 @@ def act_save(args):
     # (est-2ek.1.245 T2b: binding points are the cure, never a new warning).
     if data is not graph:
         contract = _common.run_context_contract(_expanded, params)
-        if contract["missing"]:
-            _warn.append("s12 uncontracted run_context refs: " + ", ".join(contract["missing"]))
-        if contract["dead"]:
-            _warn.append("s12 dead declared params: " + ", ".join(contract["dead"]))
+        _s12_contract_warnings(contract, _warn)
         # est-bwv0h: a hand-passed envelope that disagrees with the graph's typed
         # params block is a drift seed — warn (the block is the truth; the envelope
         # is display).
@@ -2372,6 +2369,16 @@ def act_save(args):
     if _warn:
         out["save_warnings"] = _warn
     return out
+
+def _s12_contract_warnings(contract, into):
+    """est-kg3y s12: THE emitter for the contract-disagreement warnings — the save
+    door and act_validate's envelope lint both call it, so the two sites can never
+    drift in wording. Plain strings appended missing-then-dead; a contract with
+    nothing to say appends nothing (clean responses keep their golden bytes)."""
+    if contract["missing"]:
+        into.append("s12 uncontracted run_context refs: " + ", ".join(contract["missing"]))
+    if contract["dead"]:
+        into.append("s12 dead declared params: " + ", ".join(contract["dead"]))
 
 def _library_rows(check=False):
     """#50: THE discovery read for the library — rich rows + honest skips. One walk
@@ -2680,10 +2687,7 @@ def act_validate(args):
         entry = _common.library_entry(graph)
         if "graph" in entry:
             contract = _common.run_context_contract(entry["graph"], (entry.get("meta") or {}).get("params"))
-            if contract["missing"]:
-                warnings.append("s12 uncontracted run_context refs: " + ", ".join(contract["missing"]))
-            if contract["dead"]:
-                warnings.append("s12 dead declared params: " + ", ".join(contract["dead"]))
+            _s12_contract_warnings(contract, warnings)
             graph = entry["graph"]
     bad = _validation_error(graph, run_dir=_rd)
     if bad:
