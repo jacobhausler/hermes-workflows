@@ -12808,15 +12808,10 @@ def arm_tick():
 
 def blocked_legibility(nodes, states, blocked):
     """Read-only context for run.blocked: finished work that cannot converge and
-    the failed roots upstream of each blocked-pending node. Builds the same
-    dependency adjacency the read model's amend_preview uses; preserves graph
-    order in every list."""
-    byid = {n["id"]: n for n in nodes}
-    kids = {i: [] for i in byid}
-    for n in nodes:
-        for a in n.get("after", []):
-            if a in kids:
-                kids[a].append(n["id"])
+    the failed roots upstream of each blocked-pending node. Adjacency rides the
+    read model's ONE builder (wfcommon._downstream, shared with amend_preview);
+    preserves graph order in every list."""
+    kids = wfcommon._downstream({n["id"]: n for n in nodes})
     blocked_set = set(blocked)
     failed = [n["id"] for n in nodes if states[n["id"]] == "failed"]
     blockers = {nid: [] for nid in blocked}
