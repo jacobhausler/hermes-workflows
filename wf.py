@@ -4560,7 +4560,10 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
         # state.db fold every second was the fold half of the read storm
         # (17.0 vs 0.7 state.db opens/s at width 20 vs 1 offline; the /proc
         # walk half keeps its fresh read — see _tree_watch). Same fold, same
-        # keys; staleness is capped at the cadence this poll already kept.
+        # keys. A peer that finds the fold in flight rides the last value at
+        # its own stamp or skips the cue for a tick (review #777 round 3):
+        # this poll sits on the child monitor's watch path and an advisory
+        # fold may never park it.
         m = _shared_poll(("child_metrics", run.name, str(home or "")),
                          BUDGET_CUE_POLL_S,
                          lambda: child_metrics(run.name, home)).get(skey)
@@ -6724,41 +6727,69 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # (est-40zxg.17: ~11 concurrent state.db handles, 28/43 item turnovers
 # session_create_failed under one window). The fetch is unchanged; the bound is
 # that ONE thread per period actually reads and every other rides that value —
-# under ONE LOCK PER KEY (review #777 P1), so a fold grinding on SQLite retries
-# is backpressure on its OWN readers and never on anything else. Read-model
-# truth: the shared value is exactly what fetch() returned at its stamp,
-# staleness-bounded by the cadence the poller already kept — safe here because
-# the cue is advisory once-per-run. The /proc tree-watch leg rode this same
-# cache and was REMOVED (review #777 round 2): descendants attach at unbounded
-# times over a spawn's life, so any shared snapshot can predate one, and once
-# the intermediary dies that descendant's ancestry is unrecoverable (#61b B1) —
-# a watch must read FRESH every tick. Coalescing that read needs a design that
-# preserves while-attached attribution; est-40zxg.17 keeps it open.
+# under ONE LOCK PER KEY with a WAIT BOUNDED TO ONE TREE-WATCH TICK (review
+# #777 P1; round 3). The poll sits inside the child monitor's correctness-
+# sensitive loop (the #61 tree watch, stop/wall checks, ceiling samples): a
+# peer that finds a slow fold in flight waits at most PROCREE_POLL_S, never an
+# unbounded time, and rides last-known value (or honest absence) past that —
+# so no descendant attach window can pass unseen because of an ADVISORY fold,
+# while a fast fold still serves the whole burst its fresh value on ONE read
+# (the width-linked reduction). Read-model truth: the shared value is exactly
+# what fetch() returned at its stamp; staleness is bounded by the wait tick or,
+# for a holder-grinding fold, by the cadence the poller already kept — safe
+# because the cue is advisory once-per-run. The /proc tree-watch leg rode this
+# same cache and was REMOVED (review #777 round 2): descendants attach at
+# unbounded times over a spawn's life, so any shared snapshot can predate one,
+# and once the intermediary dies that descendant's ancestry is unrecoverable
+# (#61b B1) — a watch must read FRESH every tick. Coalescing that read needs a
+# design that preserves while-attached attribution; est-40zxg.17 keeps it open.
 _SHARED_POLL_LOCK = threading.Lock()
-_SHARED_POLL = {}                        # key -> [fetch lock, value, monotonic stamp]
+# key -> [wait lock (Condition), value, monotonic stamp, fetching]
+_SHARED_POLL = {}
 
 def _shared_poll(key, ttl_s, fetch):
-    """At most one fetch() per ttl_s for this key, runner-wide: ONE lock per
-    key is held ACROSS that key's fetch, so concurrent pollers of the same
-    source serialize on one read instead of stampeding the same table. Keys
-    are independent (review #777 P1): a stalled fetch is backpressure on its
-    OWN key's readers, never on another source. Worst-case same-key stall is
-    fetch's own bound (child_metrics: 0.5 s busy timeout + 3 bounded retries
-    ~ 2 s) — inside the poll period's order of magnitude. Keys are fixed per
+    """At most one fetch() per ttl_s for this key, runner-wide, with every
+    peer's WAIT BOUNDED TO ONE TREE-WATCH TICK (review #777 round 3): the
+    single-flight fold is advisory, the monitor loop calling it is not
+    (#61 watch, stop/wall, ceiling sample). A waiter whose tick expires rides
+    the last-known value — or {} when the key has never resolved — and the
+    cue simply re-earns itself on the next poll period; an in-flight fold
+    can therefore never park a correctness-sensitive monitor past the watch
+    cadence. The fetch itself stays the caller's bound (child_metrics: 0.5 s
+    busy timeout + 3 bounded retries ~ 2 s) for the ONE holder only, exactly
+    as main pays inline on this same path every tick. Keys are fixed per
     runner (one metrics key per (run, home)), so the entry table is bounded
     and no eviction is needed. Values are read-only snapshots; callers must
     never mutate what comes back."""
     with _SHARED_POLL_LOCK:                        # dict touch only — never across a fetch
         ent = _SHARED_POLL.get(key)
         if ent is None:
-            ent = _SHARED_POLL[key] = [threading.Lock(), None, None]
-    with ent[0]:                                   # per-key, held across that key's fetch
-        now_p = time.monotonic()
-        if ent[2] is not None and now_p - ent[2] < ttl_s:
-            return ent[1]
+            ent = _SHARED_POLL[key] = [threading.Condition(), None, None, False]
+    cond = ent[0]
+    deadline = time.monotonic() + PROCREE_POLL_S   # the wait's ONE bound: one watch tick
+    with cond:
+        while True:
+            now_p = time.monotonic()
+            if ent[2] is not None and now_p - ent[2] < ttl_s:
+                return ent[1]                      # fresh value: ride, no fetch
+            if not ent[3]:
+                ent[3] = True                      # claim the single-flight fetch
+                break
+            if now_p >= deadline:
+                return ent[1] if ent[1] is not None else {}   # past the tick: never wait more
+            cond.wait(min(0.05, deadline - now_p))
+    try:
         val = fetch()
+    except BaseException:
+        with cond:                                 # a failed fold frees the
+            ent[3] = False                         # slot WITHOUT stamping a
+            cond.notify_all()                      # value: the next poll retries
+        raise
+    with cond:
         ent[1], ent[2] = val, time.monotonic()
-        return val
+        ent[3] = False
+        cond.notify_all()
+    return val
 
 def _tree_verdict_error(node_id, spawn_no, pid, live, out):
     """The exit-judged contract, spelled out in the failure itself (#61): a
