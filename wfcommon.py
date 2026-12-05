@@ -2039,14 +2039,6 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             row["example"] = example
         errs.append(row)
 
-    def schema_check(nid, field, schema):
-        # est-j14j3: the law lives in the module-level _schema_check — the ONE
-        # schema-shape helper; this is the per-node report binding. The graph
-        # defaults pass (_defaults_errors) calls the same helper, so the words
-        # boot refuses with are structurally the words the door refuses with,
-        # and no second copy of the rules exists to drift.
-        _schema_check(schema, field, lambda f, m: E(nid, f, m))
-
     if not isinstance(nodes, list) or not nodes:
         return errs + [{"node": None, "field": "nodes", "msg": "nodes must be a non-empty list"}]
     bad_el = [i for i, n in enumerate(nodes) if not isinstance(n, dict)]
@@ -2508,7 +2500,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         if not isinstance(fsc, dict):
                             E(nid, "fanout.schema", "fanout.schema must be an object")
                         else:
-                            schema_check(nid, "fanout.schema", fsc)
+                            # est-j14j3: the law lives in module-level _schema_check
+                            # (the ONE schema-shape helper, same one the defaults pass
+                            # calls); the lambda binds the per-node report.
+                            _schema_check(fsc, "fanout.schema", lambda f, m, _n=nid: E(_n, f, m))
             # est-fanout-cell (sys-96dcod): the [fan + consolidate] cell's shape.
             # A consolidate node is an ordinary agent that ALSO declares which
             # fan-out it consolidates — the pairing is the machine-checked edge,
@@ -2556,7 +2551,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 if not isinstance(n["schema"], dict):
                     E(nid, "schema", "schema must be an object")
                 else:
-                    schema_check(nid, "schema", n["schema"])
+                    # est-j14j3: the law lives in module-level _schema_check
+                    # (the ONE schema-shape helper, same one the defaults pass
+                    # calls); the lambda binds the per-node report.
+                    _schema_check(n["schema"], "schema", lambda f, m, _n=nid: E(_n, f, m))
         if t == "echo":
             # #59: echo commits `output` VERBATIM (the documented contract). The
             # shapes downstream consumes are JSON values (fixtures and examples
