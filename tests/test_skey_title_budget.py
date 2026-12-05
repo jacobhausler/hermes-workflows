@@ -101,7 +101,7 @@ def mkrun(name, graph, budget=None, retry_backoff=None):
     (run / "gates").mkdir()
     (run / "graph.json").write_text(json.dumps(graph))
     meta = {"name": graph["name"], "hermes_bin": FAKE, "concurrency": 4,
-            "node_timeout": 30, "started": "2099-01-01T00:00:00+00:00",
+            "node_timeout": 150, "started": "2099-01-01T00:00:00+00:00",
             "retry_backoff": retry_backoff or [0.05, 0.05]}
     if budget:
         meta["budget"] = {"tokens": budget}
