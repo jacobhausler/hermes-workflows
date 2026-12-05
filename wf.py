@@ -13323,7 +13323,13 @@ def main(run_id):
             # verdict cannot be missed.
             never = [n["id"] for n in rs.nodes if states[n["id"]] == "pending"]
             close_budget_ledger(run, meta, _capped, never)
-            log(run, "run.budget_exhausted", nodes=_capped, never_launched=never)
+            # exec(x245): one channel per closure — the run.budget_exhausted
+            # event twin is folded into the verdicts that already carry the
+            # fact verbatim: the run.partial line finalize() commits below,
+            # budget_ledger.json (exhausted_nodes/never_launched, written one
+            # line above) and the runner_exit.json `budget_exhausted` verdict
+            # riding main()'s write at exit. The event row had one writer and
+            # zero readers in repo, docs, dashboard, desktop and tests.
             finalize(run, rs.graph, "partial")
             return "budget_exhausted"
         # prune propagation: derived skips become efp-stamped facts (replay-skip law)
