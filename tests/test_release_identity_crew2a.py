@@ -312,7 +312,11 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # FB-E1 (est-orcj9.60): defaults.after_partial + synthesized
                        # gate question are new authoring surface — new key => feature
                        # floor. Retires itself when the 2.3.0 cut folds the fragment.
-                       "759": "minor"}
+                       "759": "minor",
+                       # est-40zxg.3 (#792): the seat-cap band widening (operator
+                       # pool over 64) is new operator surface — feature floor.
+                       # Retires itself when the next cut folds the fragment.
+                       "792": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
