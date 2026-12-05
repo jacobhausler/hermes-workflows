@@ -172,6 +172,28 @@ def _knob_bake(graph, args=None):
             effective["retry_budget"] = v
         else:
             return None, {"error": "retry_budget must be a non-negative integer"}
+    # est-sy342.2: create_retry {cap, base_s, ceiling_s, jitter} retunes the
+    # titled-session create rung (defaults: 4 fresh-skey re-drives, 20 s jittered
+    # exponential to a 300 s ceiling, ±20 %); every draw still bills retry_budget.
+    if "create_retry" in args:
+        v = args["create_retry"]
+        if not isinstance(v, dict) or set(v) - {"cap", "base_s", "ceiling_s", "jitter"}:
+            return None, {"error": "create_retry must be an object with optional keys "
+                                   "cap (int 0..8), base_s, ceiling_s, jitter "
+                                   "(non-negative numbers)"}
+        cr = {}
+        if "cap" in v:
+            x = v["cap"]
+            if type(x) is not int or not 0 <= x <= 8:
+                return None, {"error": "create_retry.cap must be an integer 0..8"}
+            cr["cap"] = x
+        for k, hi in (("base_s", 600.0), ("ceiling_s", 3600.0), ("jitter", 0.9)):
+            if k in v:
+                x = v[k]
+                if isinstance(x, bool) or type(x) not in (int, float) or not 0 <= x <= hi:
+                    return None, {"error": f"create_retry.{k} must be a number in [0, {hi}]"}
+                cr[k] = float(x)
+        effective["create_retry"] = cr
     return effective, None
 
 # (est-7m6wv horde) the door's once-duplicate GRAPH_KEYS table is GONE: the live
@@ -405,6 +427,9 @@ _common.set_owner_setting_reader(_owner_setting_read)
 _CONCURRENCY_CAPS = {"concurrency": ("max_concurrency", 4),
                      "item_concurrency": ("max_item_concurrency", 8)}
 
+# est-sy342.2 grew create_retry inside the door's _retry_bake; the wave folded
+# that helper into _knob_bake (the ONE launch bake), so the create_retry
+# validation lives there now — no standalone _retry_bake.
 def _concurrency_bake(graph):
     baked = {}
     for key, (setting, default) in _CONCURRENCY_CAPS.items():
@@ -838,6 +863,7 @@ WORKFLOW_PARAMS = {
         "from": {"type": "string", "description": "run: library graph name to replay (instead of graph or graph_path)."},
         "retry_backoff": {"type": "array", "items": {"type": "number"}, "description": "run only: two non-negative seconds [first, second] replacing the transient ladder's retry schedule (default: exponential, 2 s base, 30 s ceiling; est-9ceqc persists the backoff deadline + attempt count per node so a restart honors the window). The runner reads them from run.json meta; the node-level `retry` key caps attempts."},
         "retry_budget": {"type": "integer", "description": "run only: non-negative cap on total retry draws across ALL ladders for the run (default 6). A storm beyond the budget fails typed retry_skipped, never silently retries on."},
+        "create_retry": {"type": "object", "description": "run only: retunes the titled-session create rung (est-sy342.2) — the fresh-skey re-drive a `session_create_failed` death gets when the gateway answered session.create slower than the CLI's 30 s budget. Optional keys: cap (int 0..8, default 4 re-drives; 0 disables the rung), base_s (0..600, default 20 — exponential start), ceiling_s (0..3600, default 300), jitter (0..0.9, default 0.2, ±fraction on each delay). Each re-drive bills the shared retry_budget, and a create death paces EVERY new spawn in the run for its backoff window (spawn.paced events). Past the cap the class commits unrenamed; a dead attempt whose ledger billed work is never re-driven."},
         "run_context": {"type": ["string", "object"], "description": "run only: non-empty string seed appended to every first-wave agent (including agents behind gate-only paths), OR non-empty map of identifier keys to non-empty strings replacing only explicit {run.KEY} in node goals/contexts, node profiles, agent repo lanes, fan-out goals/item goals and gate questions. Library-sourced launches also render echo string output, gate options, wait.until_argv; every surviving ref refuses before any write. Inline argv retains its existing unbound-placeholder refusal. Missing keys/malformed bindings reject before any run write — as does a seed against a graph with {run.KEY} refs, or a JSON-encoded map passed as a string. Values are persisted in prompts; do not supply secrets. A seed cannot replace baked literals. A graph may declare its binding contract as the graph-level run_context key {required:[KEY...], defaults:{KEY:val}} — a missing required key rejects before any run write with error_type missing_run_context_keys. The door persists an effective MAP to run.json run_context_binding; an amend whose submitted node text still carries {run.KEY} re-binds from it, and refuses fail-closed (error_type amend_run_context_unbound / amend_run_context_rebind) when the run has no persisted binding to re-bind from (est-qohvi)."},
         "description": {"type": "string", "description": "save: one-line purpose shown by library/list."},
         "params": {"type": "object", "additionalProperties": {"type": "object"}, "description": "save: optional meta.params descriptions/default suggestions for run_context keys. Required keys derive from graph refs, never this metadata. Omission retains prior params; {} deliberately clears them. Missing/dead declarations warn, never prevent saving."},
