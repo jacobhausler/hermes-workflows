@@ -1,38 +1,51 @@
 - fix(wf): the fan-out budget cue reads the shared state.db child-metrics
-  join ONCE per poll period runner-wide instead of once per capped item
-  (est-40zxg.17). Every live item thread used to re-run the whole fold every
-  BUDGET_CUE_POLL_S — GLOBAL truth multiplied by fan width, no shared reader,
-  no backoff; that fold is what ground the field window's state.db under ~11
-  concurrent handles. `_shared_poll` fetches at most once per period per key
-  with the PEER WAIT BOUNDED TO ONE TREE-WATCH TICK (review #777 round 3):
-  the single-flight fold is advisory, the child monitor calling it is not,
-  so a waiter whose PROCREE_POLL_S expires rides the last-known value (or
-  honest absence) instead of parking on a stalled fold — a slow read can
-  never delay the #61 watch, a stop/wall check, or a ceiling sample past the
-  cadence the loop already kept, and per-key waiting is backpressure on that
-  key's readers only. The cue stays advisory and re-earns itself next period.
-  Measured at width 20 on this patch (fixture state.db, cue on, aligned
-  all-cooking window, origin/main control legs back-to-back): state.db opens
-  18–28/s → 1.0/s, read bytes 142–154 MB/s → 9.4 MB/s, read syscalls
-  43–46k/s → 10.7–11.2k/s.
-  Runner CPU 228–230% → 198–201% of one core: the #61 tree-watch /proc walk
-  is the CPU-dominant half and this patch does NOT coalesce it — review #777
-  round 2 removed the first candidate's shared-snapshot ride because a
+  join OFF the child monitor path entirely (est-40zxg.17, review #777 round
+  4). Every live item thread used to re-run the whole fold every
+  BUDGET_CUE_POLL_S — GLOBAL truth multiplied by fan width, no shared
+  reader, no backoff; that fold is what ground the field window's state.db
+  under ~11 concurrent handles. Round 3's answer — single-flight with the
+  peer WAIT bounded to one tree-watch tick — still held at review: ANY
+  synchronous fold inside the monitor loop delays the next fresh #61 tree
+  watch across a descendant-attach window, and the reviewer's cadence
+  fixture answered false-clean `done` beside a live reparented survivor 3/3
+  at c1270037 and at its merge tree (main and the no-wait ablation returned
+  the correct partial verdict 3/3). Refining the wait was refused; the fold
+  moved. The monitor thread now touches ZERO SQLite on the cue path:
+  `_cue_metrics` stamps demand and rides the last value a runner-wide
+  demand-gated daemon poller published (or honest absence — the cue is
+  advisory, once per run, and re-earns itself next cycle; first observation
+  slips by at most one poll period, margin turns). The poller folds each
+  demanded key at most once per BUDGET_CUE_POLL_S, publishes without
+  holding a lock across the fetch, skips mid-fetch keys, and STOPS folding
+  a key two periods after its last demand stamp — bounded and
+  self-cleaning at every scale. Measured on this mechanism (leg B, width-8
+  fixture state.db, aligned all-cooking window): state.db opens at bound
+  <= 2/s (pre-fix ~8/s width-proportional) and read syscalls well under
+  the 15k/s bound; the width-20 fixture legs of earlier laps (18–28/s →
+  1.0/s opens, 142–154 → 9.4 MB/s, 43–46k → 10.7–11.2k syscalls/s, 228–230%
+  → 198–201% CPU) measured the same one-fold-per-period contract the poller
+  keeps — the DB win carries, and the runner CPU stays dominated by the
+  #61 tree-watch /proc walk, which this patch does NOT coalesce: review
+  #777 round 2 removed the first candidate's shared-snapshot ride because a
   descendant can attach at any later tick and a watch consuming an older
-  snapshot loses that ancestry forever once the intermediary dies (#61b B1:
-  a false-clean `done` beside a live detached descendant). Every watch tick
-  reads the table FRESH. A walk-side coalescing that preserves while-attached
-  attribution is the remaining half of est-40zxg.17; the bead's
-  <20%-CPU-at-width-20 target stays OPEN. Witnessed by
-  tests/test_poll_storm_bound_40zxg17.py: primitive single-flight semantics,
-  the real cue seam (two spawns share ONE read, each still earns its own
-  cue), a width-8 end-to-end leg pinning state.db opens <= 2/s and read
-  syscalls <= 15k/s (both red at the old width-proportional rates), a
-  same-key exclusive-lock contention leg (ONE bounded grind serves both
-  readers; the blocked peer rides honest absence and the next cycle re-earns
-  the cue), late-attachment regressions at BOTH real watch seams
-  (`_adopt_child` and `run_child`), and a blocked-sibling-monitor leg (a
-  delayed fold on the monitored spawn's own key must not make the watch miss
-  a mid-hold attach: partial/left_live_descendants with the survivor reaped,
-  never `done` beside it alive) — the last legs are red at the
-  shared-snapshot / unbounded-wait heads and green here.
+  snapshot loses that ancestry forever once the intermediary dies (#61b
+  B1). Every watch tick reads the table FRESH. A walk-side coalescing that
+  preserves while-attached attribution is the remaining half of
+  est-40zxg.17; the bead's <20%-CPU-at-width-20 target stays OPEN.
+  Witnessed by tests/test_poll_storm_bound_40zxg17.py: demand-only first
+  polls, one fold per cycle per demanded key with object-identical rides,
+  demand decay (an un-read key stops being folded — no spin past completed
+  cues), the real cue seam (two spawns' first polls open ZERO reads and
+  share ONE fold, each still earns its own cue), a width-8 end-to-end leg
+  driving the REAL daemon thread and pinning state.db opens <= 2/s and
+  read syscalls <= 15k/s (both red at the old width-proportional rates), a
+  real-DB exclusive-lock contention leg (monitor polls open ZERO
+  connections under the lock; one fold cycle grinds exactly the bounded
+  retries and ends honest-absence; the released lock's next cycle
+  publishes and no cue is lost), late-attachment regressions at BOTH real
+  watch seams (`_adopt_child` and `run_child`), and the held-sibling-fold
+  leg (a fold held across the whole monitored run never parks the monitor:
+  partial/left_live_descendants with the survivor reaped, every fold call
+  on the sibling thread exactly once, aged demand never re-folds) — the
+  last legs are red at the shared-snapshot, blocking-ride, and
+  bounded-wait heads and green here.

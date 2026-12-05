@@ -580,18 +580,6 @@ try:
     real_cm = wf.child_metrics
     wf.child_metrics = _held_fold
     try:
-        # The sibling's cue poll registers the demand (returns False — the
-        # published value does not exist yet); the fold ITSELF is handed to
-        # the poller's work on a named non-monitor thread, so the fold's
-        # thread identity is part of the pin (a monitor thread that ever ran
-        # the fold fails E2).
-        sib_out = wf._budget_cue_inject(
-            e_dir, {"id": "sib-e"}, 0, "wf:e-run:sib-e:0", None, 10, 5,
-            spawn_no=1)
-        sib = threading.Thread(target=wf._cue_fold_due, name="sib-fold",
-                               daemon=True)
-        sib.start()
-        assert fold_entered.wait(5), "the sibling fold never started"
         with patch.multiple(wf, time=eclock, subprocess=e_sub,
                             _proc_snapshot=e_snapshot,
                             _proc_alive=lambda pid: pid in e_table,
@@ -600,6 +588,19 @@ try:
                     AssertionError("no real process signals allowed"))), \
                  patch.object(wf.os, "killpg", lambda *a, **k: (_ for _ in ()).throw(
                     AssertionError("no real process signals allowed"))):
+                # The sibling's cue poll registers demand and returns the
+                # honest first-poll absence; the fold ITSELF is handed to the
+                # poller's work on a named non-monitor thread, so the fold's
+                # thread identity is part of the pin (a monitor thread that
+                # ever ran the fold fails E2). Demand and cycles share one
+                # clock scale inside the patch.
+                sib_out = wf._budget_cue_inject(
+                    e_dir, {"id": "sib-e"}, 0, "wf:e-run:sib-e:0", None, 10, 5,
+                    spawn_no=1)
+                sib = threading.Thread(target=wf._cue_fold_due, name="sib-fold",
+                                       daemon=True)
+                sib.start()
+                assert fold_entered.wait(5), "the sibling fold never started"
                 ereply = wf.run_child(emeta, enode, {"fan-e": enode}, "ok", "",
                                       dschema, skey="wf:e-run:fan-e:0", index=0)
             sib.join(10)
