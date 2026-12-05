@@ -59,7 +59,8 @@ wfcommon = wf.wfcommon
 ok = True
 def check(label, cond, detail=""):
     global ok
-    print(("PASS " if cond else "FAIL " + label) + ("" if cond or not detail else f"  {detail}"), flush=True)
+    print(("PASS " if cond else "FAIL ") + label
+          + ("" if cond or not detail else f"  {detail}"), flush=True)
     ok = ok and bool(cond)
 
 MARKER_A = "No session found matching 'wf:r:n:0:x.y#a0' and a new titled session could not be created."
@@ -225,10 +226,10 @@ check("e2e storm: 3 simultaneous create deaths -> 3 terminal items, EXACTLY 3 "
       storm_ok and spawns_of("scf-storm") == 3
       and not any("retry" in str(e.get("event")) for e in events(r_s)),
       f"spawns={spawns_of('scf-storm')}")
-check("e2e storm: the door ledger saw every death as `other` (never convoy — "
-      "the class is invisible to the estate storm signal)",
-      len(storm_rows) >= 1 and all(r0.get("outcome") == "other" for r0 in storm_rows),
-      str(storm_rows)[:200])
+check("e2e storm: the door ledger holds EXACTLY 3 rows — one per death — each "
+      "`other` (never convoy — the class is invisible to the estate storm signal)",
+      len(storm_rows) == 3 and all(r0.get("outcome") == "other" for r0 in storm_rows),
+      f"rows={len(storm_rows)} " + str(storm_rows)[:200])
 
 
 # ---- e2e: the deleted knob is INERT — a stray create_retry block cannot
