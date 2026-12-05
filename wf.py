@@ -4557,10 +4557,10 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
     try:
         # est-40zxg.17: the join is ONE read per BUDGET_CUE_POLL_S runner-wide,
         # not one per capped spawn — N live item threads re-reading the whole
-        # state.db fold every second was the read storm (state.db opens 17.0
-        # vs 0.7/s at width 20 vs 1 offline; 41.7k vs 2.4k read syscalls/s).
-        # Same fold, same keys; staleness is capped at the cadence this poll
-        # already kept.
+        # state.db fold every second was the fold half of the read storm
+        # (17.0 vs 0.7 state.db opens/s at width 20 vs 1 offline; the /proc
+        # walk half keeps its fresh read — see _tree_watch). Same fold, same
+        # keys; staleness is capped at the cadence this poll already kept.
         m = _shared_poll(("child_metrics", run.name, str(home or "")),
                          BUDGET_CUE_POLL_S,
                          lambda: child_metrics(run.name, home)).get(skey)
@@ -6717,24 +6717,23 @@ PROCREE_KILL_PROOF_S = 15.0  # budget for proving SIGKILL took effect via /proc
 PROCREE_POLL_S = 0.25        # tree-walk cadence while a spawn is live
 PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL (#61c B3)
 
-# ---------- est-40zxg.17: one bounded SHARED poll per tick ----------
-# Every per-spawn poll loop re-reads GLOBAL truth on its own: the /proc table
-# (tree-watch, every PROCREE_POLL_S) and the state.db child-metrics join
-# (budget cue, every BUDGET_CUE_POLL_S). N live fan-out children multiply the
-# identical read. Measured offline (fixture HOME, tests/fake children, aligned
-# all-cooking window, width 20 vs width 1): 41.7k vs 2.4k read syscalls/s
-# (/proc io syscr), 17.0 vs 0.7 state.db opens/s, 219% vs 7% of one core —
-# the est-40zxg.17 field shape (232% CPU, ~9k reads/s, 28/43 item turnovers
-# session_create_failed under the same window). The fetch is unchanged; the
-# bound is that ONE thread per period actually reads and every other rides
-# that value — under ONE LOCK PER KEY (review #777: a metrics fold grinding
-# on SQLite retries must not stall the /proc watch), and the FIRST tree-watch
-# observation of a spawn is always fresh (a shared snapshot can predate its
-# descendants; the ride starts on the second tick). Read-model truth: the
-# shared value is exactly what fetch() returned at its stamp, staleness-bounded
-# by the cadence the poller already kept (the cue is advisory once-per-run; the
-# tree watch is best-effort evidence and every re-check point takes a FRESH
-# pass — this module only bounds the cadence, never a proof).
+# ---------- est-40zxg.17: one bounded SHARED metrics fold per tick ----------
+# Every per-spawn budget-cue poll re-reads GLOBAL truth on its own: the state.db
+# child-metrics join, every BUDGET_CUE_POLL_S. N live fan-out children multiply
+# the identical fold, and the fold is the width-scaling half of the field storm
+# (est-40zxg.17: ~11 concurrent state.db handles, 28/43 item turnovers
+# session_create_failed under one window). The fetch is unchanged; the bound is
+# that ONE thread per period actually reads and every other rides that value —
+# under ONE LOCK PER KEY (review #777 P1), so a fold grinding on SQLite retries
+# is backpressure on its OWN readers and never on anything else. Read-model
+# truth: the shared value is exactly what fetch() returned at its stamp,
+# staleness-bounded by the cadence the poller already kept — safe here because
+# the cue is advisory once-per-run. The /proc tree-watch leg rode this same
+# cache and was REMOVED (review #777 round 2): descendants attach at unbounded
+# times over a spawn's life, so any shared snapshot can predate one, and once
+# the intermediary dies that descendant's ancestry is unrecoverable (#61b B1) —
+# a watch must read FRESH every tick. Coalescing that read needs a design that
+# preserves while-attached attribution; est-40zxg.17 keeps it open.
 _SHARED_POLL_LOCK = threading.Lock()
 _SHARED_POLL = {}                        # key -> [fetch lock, value, monotonic stamp]
 
@@ -6742,14 +6741,13 @@ def _shared_poll(key, ttl_s, fetch):
     """At most one fetch() per ttl_s for this key, runner-wide: ONE lock per
     key is held ACROSS that key's fetch, so concurrent pollers of the same
     source serialize on one read instead of stampeding the same table. Keys
-    are independent (review #777 P1): the metrics fold grinding through its
-    SQLite retries must never stall the /proc tree walk — a folded stall is
-    backpressure on its OWN readers, not on process monitoring. Worst-case
-    same-key stall is fetch's own bound (child_metrics: 0.5 s busy timeout +
-    3 bounded retries ~ 2 s) — inside the poll period's order of magnitude.
-    Keys are fixed per runner (one metrics key per (run, home), one procsnap
-    key), so the entry table is bounded and no eviction is needed. Values are
-    read-only snapshots; callers must never mutate what comes back."""
+    are independent (review #777 P1): a stalled fetch is backpressure on its
+    OWN key's readers, never on another source. Worst-case same-key stall is
+    fetch's own bound (child_metrics: 0.5 s busy timeout + 3 bounded retries
+    ~ 2 s) — inside the poll period's order of magnitude. Keys are fixed per
+    runner (one metrics key per (run, home)), so the entry table is bounded
+    and no eviction is needed. Values are read-only snapshots; callers must
+    never mutate what comes back."""
     with _SHARED_POLL_LOCK:                        # dict touch only — never across a fetch
         ent = _SHARED_POLL.get(key)
         if ent is None:
@@ -6866,41 +6864,22 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         return ("partial", extras)
     return ("failed", extras)
 
-_TREE_WATCH_FRESH = object()   # sentinel: `snap` omitted -> fresh walk (verdict law)
-
-def _tree_watch(proc, seen, snap=_TREE_WATCH_FRESH):
+def _tree_watch(proc, seen):
     """Snapshot the spawn's live SUBTREE while it still LIVES: after it dies and
     is reaped its descendants reparent and vanish from the ppid view — this is
     the only moment they can be attributed to it (the pgid walk then reaches
     them after the reap). The walk is RECURSIVE (#61b B1): a double-fork
     grandchild is found while both generations are attached, not only direct
     children. Best-effort: a /proc hiccup only loses evidence, never a spawn —
-    the judgment pass re-checks the table and fails closed there. The poll
-    loops ride snap=_proc_snapshot_shared() (est-40zxg.17) — but only after
-    the spawn's FIRST observation (see _tree_watch_tick): one cadence-bounded
-    walk serves every live spawn's watch steady-state; omitted snap keeps the
-    original fresh-read semantics for judgment and first-observation sites."""
-    snap = _proc_snapshot() if snap is _TREE_WATCH_FRESH else snap
-    kids = _subtree_from_snap(snap, proc.pid)
+    the judgment pass re-checks the table and fails closed there. Every tick
+    reads the table FRESH (review #777 round 2): a descendant can attach at
+    any moment of a spawn's life, and a watch consuming an older snapshot
+    loses that ancestry forever once the intermediary dies — the est-40zxg.17
+    shared-snapshot ride was removed rather than trade false-clean verdicts
+    for read counts."""
+    kids = _proc_children_of(proc.pid)
     if kids:
         seen.update(kids)
-
-def _tree_watch_tick(proc, seen, first):
-    """est-40zxg.17 (review #777 P1): one cadence tick of ONE live spawn's
-    watch, shared by the spawn and the adopt loop so the rule cannot drift.
-    The FIRST observation of a spawn is always a FRESH walk: a shared snapshot
-    can be stamped before this spawn gained its descendant, and once the
-    intermediary exits the ancestry is unrecoverable (#61b B1 — the reviewer's
-    stale-adoption probe: done while a detached descendant stayed live). Later
-    ticks ride the ONE runner-wide walk — the storm was N lanes multiplying
-    the same table read, not the sampling itself, and the shared value's age
-    is capped at the cadence this loop already kept. Returns the next tick's
-    `first` flag."""
-    if first:
-        _tree_watch(proc, seen)
-    else:
-        _tree_watch(proc, seen, snap=_proc_snapshot_shared())
-    return False
 
 def _proctree_hold_s(meta):
     v = meta.get("proctree_hold_s")
@@ -6994,12 +6973,17 @@ def _proc_snapshot():
             out[pid] = (ppid, pgid)
     return out
 
-def _subtree_from_snap(snap, pid):
-    """The ONE ppid-walk over an ALREADY-FETCHED snapshot (see
-    _proc_children_of for the identity law; None snapshot -> None — #61b B2
-    unknown is never 'no children'). Shared by _proc_children_of and
-    _tree_watch so the cadence-bounded walk (est-40zxg.17) and the fresh-
-    read walk can never drift apart."""
+def _proc_children_of(pid):
+    """The FULL live process SUBTREE under `pid` (not just direct children):
+    a double-fork (+setsid) grandchild that reparents when the intermediary
+    dies must be found while BOTH generations are still attached (#61b B1 —
+    the adversarial walk-probe proved direct-PPid sampling misses it). Only
+    valid while `pid`'s chain still lives (after death+reap descendants
+    reparent and vanish from this view — that is why run_child snapshots
+    DURING the spawn's lifetime and persists the tracked set). Returns None
+    when /proc is unreadable (#61b B2 — the caller fails closed, never 'no
+    children')."""
+    snap = _proc_snapshot()
     if snap is None:
         return None
     kids = {}
@@ -7013,26 +6997,6 @@ def _subtree_from_snap(snap, pid):
                 found.add(c)
                 stack.append(c)                     # cycle-proof (pid can appear once)
     return sorted(found)
-
-def _proc_children_of(pid):
-    """The FULL live process SUBTREE under `pid` (not just direct children):
-    a double-fork (+setsid) grandchild that reparents when the intermediary
-    dies must be found while BOTH generations are still attached (#61b B1 —
-    the adversarial walk-probe proved direct-PPid sampling misses it). Only
-    valid while `pid`'s chain still lives (after death+reap descendants
-    reparent and vanish from this view — that is why run_child snapshots
-    DURING the spawn's lifetime and persists the tracked set). Returns None
-    when /proc is unreadable (#61b B2 — the caller fails closed, never 'no
-    children'). Judgment and kill paths keep this FRESH-read form; the
-    est-40zxg.17 shared-cadence walk lives in _tree_watch's `snap=` leg."""
-    return _subtree_from_snap(_proc_snapshot(), pid)
-
-def _proc_snapshot_shared():
-    """est-40zxg.17: the tree-watch leg's table read — ONE /proc walk per
-    PROCREE_POLL_S runner-wide, every live spawn's watch riding it (per-spawn
-    walks multiplied the same read in the fan width). Cadence only: verdict
-    paths call _proc_snapshot directly and stay fresh-read."""
-    return _shared_poll(("procsnap",), PROCREE_POLL_S, _proc_snapshot)
 
 def _proc_pids_by_pgid(pgid):
     """Live members of process group `pgid`. Membership survives reparenting,
@@ -8411,7 +8375,6 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     was_alive = False                      # did WE observe it live in this wait?
     tree_seen = set()                      # #61b B1: recursive watch while it lives
     tree_next_watch = 0.0
-    tree_first_watch = True                # review #777: first observation is fresh
     key = f"{nid}:adopt:{pid}"
     handle = _AdoptedHandle(pid)
     with meta["_procs_lock"]:
@@ -8430,7 +8393,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             was_alive = True
             now_s = time.time()
             if now_s >= tree_next_watch:               # #61b B1: attribute while attached
-                tree_first_watch = _tree_watch_tick(handle, tree_seen, tree_first_watch)
+                _tree_watch(handle, tree_seen)
                 tree_next_watch = now_s + PROCREE_POLL_S
             if now_s >= deadline and not extended and not meta["_stop"].is_set() \
                     and (_log_recent(lp, 0)
@@ -9483,7 +9446,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # and the quarantine below, never trusted for the verdict itself.
         tree_seen = set()
         tree_next_watch = 0.0
-        tree_first_watch = True            # review #777: first observation is fresh
         hb_stamped = False
         # est-bbfy: pre-cap persist/finish budget cue — one watch per spawn, dead
         # once the run-level claim exists (respawn idempotence via the marker file).
@@ -9552,7 +9514,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 break
             now_s = time.time()
             if now_s >= tree_next_watch:
-                tree_first_watch = _tree_watch_tick(proc, tree_seen, tree_first_watch)
+                _tree_watch(proc, tree_seen)
                 tree_next_watch = now_s + PROCREE_POLL_S
                 if silence_deadline is not None and not hb_stamped:
                     # est-g2xx (A): durable memory of an observed live tool child
