@@ -968,6 +968,29 @@ if "STEER-" in q:
 if "LIST:" in q:
     print("```json\n" + json.dumps({"result": ["a", "b", "c"]}) + "\n```")
     sys.exit(0)
+if "VERDICT-SEQ" in q:      # est-sy342.4 rework-loop tests: a scripted verdict
+    # sequence PER TAG, counted in FAKE_ATTEMPT_DIR (the create_fail pattern).
+    # Prompt token: 'VERDICT-SEQ <tag> HOLD=<k> MUSTFIX=<text>' — the first k
+    # spawns for <tag> answer verdict=hold (carrying must_fix), later spawns
+    # answer verdict=approve. The first line tells the test which verdict was
+    # served so fake.log lines stay machine-readable.
+    _vs_tag = q.split("VERDICT-SEQ")[1].split()[0]
+    _vs_n = int(next((t[5:] for t in q.split() if t.startswith("HOLD=")), "0"))
+    _vs_crash = next((int(t[6:]) for t in q.split() if t.startswith("CRASH=")), None)
+    _vs_mf = next((t[8:] for t in q.split() if t.startswith("MUSTFIX=")), "fix-it")
+    _vs_cnt = 0
+    if os.environ.get("FAKE_ATTEMPT_DIR"):
+        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
+        _vs_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "vs-" + _vs_tag)
+        _vs_cnt = int(open(_vs_p).read()) if os.path.exists(_vs_p) else 0
+        open(_vs_p, "w").write(str(_vs_cnt + 1))
+    if _vs_crash is not None and _vs_cnt >= _vs_crash:
+        sys.exit(1)                     # the (re-)review child dies with no answer
+    if _vs_cnt < _vs_n:
+        print("```json\n" + json.dumps({"verdict": "hold", "must_fix": [_vs_mf + "#r" + str(_vs_cnt + 1)]}) + "\n```")
+    else:
+        print("```json\n" + json.dumps({"verdict": "approve", "must_fix": []}) + "\n```")
+    sys.exit(0)
 if "JSON:" in q:   # 'JSON:{...}' on the goal line -> echo that exact object (branch/prune tests)
     line = next(l for l in q.splitlines() if "JSON:" in l)
     print("```json\n" + line.split("JSON:", 1)[1].strip() + "\n```")
