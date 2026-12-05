@@ -5505,7 +5505,8 @@ def wait_spec_ok(w):
     elif isinstance(argv, list) and argv:
         for finding in argv_residency(argv, allow_templates=True):
             E("until_argv", f"argv[{finding['index']}] {finding['entrypoint']!r} is not resident "
-              f"({finding['status']}: {finding['detail']}); use a stable install root")
+              f"({finding['status']}: {finding['detail']}); use a stable install root "
+              f"(WF_ARGV_STABLE_ROOTS declares additional roots, path-separated)")
     return out
 
 # Lint the publishing shapes, not the separate gate mirror: a pass-skip

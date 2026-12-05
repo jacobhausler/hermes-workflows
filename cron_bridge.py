@@ -151,7 +151,8 @@ def write_shim(name, *args):
     status, detail = entrypoint_residency(str(WF_PY))
     if status != "resident":
         raise ValueError(f"refusing to bake {WF_PY} into a persisted cron shim: {status} "
-                         f"({detail}); a cron entrypoint must live at a stable install root")
+                         f"({detail}); a cron entrypoint must live at a stable install root "
+                         f"(WF_ARGV_STABLE_ROOTS declares additional roots, path-separated)")
     scripts = _home() / "scripts"
     scripts.mkdir(parents=True, exist_ok=True)
     path = scripts / f"{name}.sh"

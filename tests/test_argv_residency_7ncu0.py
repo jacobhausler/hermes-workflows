@@ -112,6 +112,9 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-") as tdir:
     check("grammar: volatile absolute argv[0] refused",
           any("until_argv" in (e.get("field") or "") or "resid" in e.get("msg", "").lower()
               for e in err), err)
+    check("grammar: residency refusal names WF_ARGV_STABLE_ROOTS",
+          any("WF_ARGV_STABLE_ROOTS" in e.get("msg", "") for e in err
+              if "until_argv" in (e.get("field") or "")), err)
     check("grammar: PATH-relative argv[0] stays legal",
           wfcommon.wait_spec_ok({"until_argv": ["git", "status"]}) == [])
     os.environ["WF_ARGV_STABLE_ROOTS"] = str(homeR)
@@ -134,6 +137,8 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-") as tdir:
     except ValueError as e:
         check("bake: volatile plugin root refused", "resid" in str(e).lower()
               or "worktree" in str(e).lower(), e)
+        check("bake: refusal names WF_ARGV_STABLE_ROOTS",
+              "WF_ARGV_STABLE_ROOTS" in str(e), e)
     stable_root = T / "plugin"
     stable_root.mkdir()
     (stable_root / "wf.py").write_text("# stub\n")
