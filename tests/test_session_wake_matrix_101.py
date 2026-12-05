@@ -337,8 +337,7 @@ try:
     ok2 = wait_until(lambda: any(x.get("event") == "run.done" for x in wakes(r)))
     call(action="amend", run_id=r.name,
          graph={"name": r.name, "nodes": [{"id": "a", "type": "agent",
-                                           "goal": "FAILME revised"}]},
-         accept_invalidate=True)
+                                           "goal": "FAILME revised"}]})
     ok3 = wait_until(lambda: len([x for x in wakes(r) if x.get("event") == "run.failed"]) == 2)
     call(action="amend", run_id=r.name,
          graph={"name": r.name, "nodes": [{"id": "a", "type": "echo",

@@ -196,8 +196,7 @@ try:
             patch.object(door, '_route_liveness_ping', return_value=[]):
         result = door.act_amend({'run_id': r.name,
                                  'patch': {'nodes': {'a': {'goal': 'new goal'},
-                                                     'fan': {'goal': 'f2 {item}'}}},
-                                 'accept_invalidate': True})
+                                                     'fan': {'goal': 'f2 {item}'}}}})
     check(result.get('ok') is True and sorted(result.get('will_rerun') or []) == ['a', 'fan'],
           f'the real act_amend re-queues exactly the fingerprint-touched nodes ({result})')
     check((r / 'nodes' / 'a.json').read_bytes() == a_bytes_before
