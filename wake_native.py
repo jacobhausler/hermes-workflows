@@ -88,12 +88,25 @@ def _reason(exc):
     messages yielded nonsense heads like ``Gateway``. Structured-first returns
     the true code; a bare prose exception yields "" and the caller buckets it
     as transport honestly (bd_2026-11-13-efps).
+
+    The code-carrying branches key on the SOURCE, never on the shape (zap
+    review B1 on #749): `str()` counts as a code only on `GatewayRPCError`
+    (core's `rpc_error()` contract: "only bounded reason codes, never raw
+    remote diagnostics"), and `reason_code` only on `GatewayUnavailableError`
+    (the core type whose attribute names the state verdict). A generic
+    exception whose message happens to be one alnum token — a PAT- or
+    AWS-ID-shaped secret — is PROSE: it yields "" and lands in the honest
+    `transport_error` bucket instead of persisting verbatim into wake.jsonl.
+    The membership-checked head branch stays open to any exception, because
+    there the code must name a known refusal class to count.
     """
     s = str(exc).strip()
-    if _BOUNDED_CODE.match(s):
+    names = {c.__name__ for c in type(exc).__mro__}
+    if "GatewayRPCError" in names and _BOUNDED_CODE.match(s):
         return s
     rc = getattr(exc, "reason_code", None)
-    if isinstance(rc, str) and _BOUNDED_CODE.match(rc.strip()):
+    if ("GatewayUnavailableError" in names and isinstance(rc, str)
+            and _BOUNDED_CODE.match(rc.strip())):
         return rc.strip()
     head = s.split(":", 1)[0].strip()
     if _BOUNDED_CODE.match(head) and (head in REFUSAL_REASONS

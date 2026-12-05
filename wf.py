@@ -12712,13 +12712,13 @@ def main(run_id):
     meta = jload(run / "run.json", {}) or {}
     if not jload(run / "graph.json", {}):
         emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
-        notify(run, "run.failed", key="pre-start: no graph.json")
+        _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
         write_runner_exit(run, "crashed: no graph.json"); sys.exit(2)
     _exit_errors = wfcommon.on_exit_errors(jload(run / "graph.json"))
     err = validate_graph(jload(run / "graph.json")["nodes"]) or (_exit_errors[0]["msg"] if _exit_errors else None)
     if err:
         emit(f"WORKFLOW_FAILED {run_id} (graph invalid: {err})")
-        notify(run, "run.failed", key="pre-start: graph invalid")
+        _notify_terminal(run, "run.failed", key="pre-start: graph invalid")
         write_runner_exit(run, "crashed: graph invalid", err); return
     # #85: re-measure the artifact-admission guard against the RUN DIR at runner
     # start (the door proved the 1:1 structural law; only here can the declared
@@ -12730,7 +12730,7 @@ def main(run_id):
         _e0 = _led[0]
         emit(f"WORKFLOW_FAILED {run_id} (graph invalid: "
              f"{'node ' + str(_e0['node']) + ': ' if _e0.get('node') else ''}{_e0['msg']})")
-        notify(run, "run.failed", key="pre-start: ledger admission")
+        _notify_terminal(run, "run.failed", key="pre-start: ledger admission")
         write_runner_exit(run, "crashed: ledger admission", _e0["msg"]); return
     # est-2ek.1.166: version handshake at RUNNER BOOT (the door refuses at arm
     # time; the boot re-check catches the old-door + new-runner skew). Typed,
@@ -12742,7 +12742,7 @@ def main(run_id):
         _vh = wfcommon.version_handshake_error(_req, wfcommon.plugin_version())
         if _vh:
             emit(f"WORKFLOW_FAILED {run_id} (version handshake: {_vh})")
-            notify(run, "run.failed", key="pre-start: version handshake")
+            _notify_terminal(run, "run.failed", key="pre-start: version handshake")
             write_runner_exit(run, "blocked: plugin version handshake", _vh)
             return
     # Re-resolve an install path collected since dispatch under the ONE launcher
@@ -12840,7 +12840,7 @@ def main(run_id):
                          f"or save a patch at {o['bank_patch']}" for o in _offenders)
         emit(f"WORKFLOW_FAILED {run_id} (lane_wreckage: {_why})")
         log(run, "run.lane_wreckage", offenders=_offenders)
-        notify(run, "run.failed", key="pre-start: lane wreckage")
+        _notify_terminal(run, "run.failed", key="pre-start: lane wreckage")
         write_runner_exit(run, "blocked: lane wreckage — bank the previous attempt's WIP "
                                "before re-drive (error_class lane_wreckage)", _why)
         sys.exit(2)
@@ -13666,7 +13666,7 @@ def main(run_id):
             log(run, "run.blocked", failed=[], blocked=[], aborted=_ab,
                 error_class="aborted")
             emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})")
-            notify(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
+            _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
             m = consume_markers()
             if m == "stopped": return "stopped"
             if m == "reloaded": continue
@@ -13694,7 +13694,7 @@ def main(run_id):
                 residue=residue(rs.nodes, states, blocked, unconverged, outputs),
                 dead_letter=_dead_letter(run, failed, rs.byid))
             emit(f"WORKFLOW_FAILED {run_id} ({','.join(n['id'] for n in failed)})")
-            notify(run, "run.failed", graph=rs.graph)
+            _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
             # restart/stop written by amend/stop before taking the parked verdict.
             m = consume_markers()
@@ -13711,7 +13711,7 @@ def main(run_id):
                 log(run, "run.blocked", failed=_forks, blocked=[],
                     error_class="dead_end", forks=_forks)
                 emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})")
-                notify(run, "run.failed", key="dead end", graph=rs.graph)
+                _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
                 m = consume_markers()
                 if m == "stopped": return "stopped"
                 if m == "reloaded": continue
@@ -13733,7 +13733,7 @@ def main(run_id):
                 log(run, "run.blocked", failed=[], blocked=unreceipted,
                     recovery="publication-only", error_class="effect_receipt")
                 emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})")
-                notify(run, "run.failed", key="effect receipt", graph=rs.graph)
+                _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
                 m = consume_markers()
                 if m == "stopped": return "stopped"
                 if m == "reloaded": continue
@@ -13741,7 +13741,7 @@ def main(run_id):
             finalize(run, rs.graph, "done")
             return "done"
         emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)")
-        notify(run, "run.failed", key="graph stuck", graph=rs.graph)
+        _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         m = consume_markers()
         if m == "stopped": return "stopped"
         if m == "reloaded": continue
@@ -13831,7 +13831,7 @@ def main(run_id):
         # F6: the crash decision gets one persisted generation before the POST.
         # Inner and outer nets in this process reuse it; a later runner crash mints
         # the next generation even when the exception reason and graph rev match.
-        notify(run, "run.failed", key=f"crash:g{_crash_gen(run)}")
+        _notify_terminal(run, "run.failed", key=f"crash:g{_crash_gen(run)}")
         raise
     finally:
         # #61c last-resort net (all three exits + crash): a runner-adopted
@@ -13896,7 +13896,7 @@ def finalize(run, graph, status):
     emit(f"WORKFLOW_{status.upper()} {run.name}" + _notice_drop_suffix(run))
 
 
-def _notify_terminal(run, event, nodes):
+def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     """The terminal wake with an EXIT-CADENCE grace (bd_2026-11-13-efps).
     Retry-on-next-event is not a recovery path for a last event: finalize()
     is the runner's last word, so a dropped run.done/run.failed had no next
@@ -13908,12 +13908,22 @@ def _notify_terminal(run, event, nodes):
     in-window replay law collapses duplicates to one turn). Bounded and
     wall-safe: total sleep is capped by WF_WAKE_TERMINAL_DELAYS (default
     1,3,10,30 s); suppression/skip verdicts never re-drive — only a genuine
-    try-later (verdict 'undelivered') does."""
-    out = notify(run, event, graph={"nodes": nodes})
+    try-later (verdict 'undelivered') does.
+
+    EVERY terminal close routes here, not just the finalize ones (zap review
+    B2 on #749): the pre-start refusals, abort, blocked-by-failed, dead end,
+    effect receipt, graph stuck, and the crash net all end the runner too,
+    and a one-shot notify() there re-created exactly the dropped-terminal-wake
+    hole this ladder exists to close. `key`/`graph` ride through unchanged so
+    the instance identity stays the call site's own; `nodes` is finalize's
+    shorthand for graph={"nodes": nodes}."""
+    if graph is None and nodes is not None:
+        graph = {"nodes": nodes}
+    out = notify(run, event, key=key, graph=graph)
     if out == "undelivered":
         for delay in _wake_terminal_retry_delays():
             time.sleep(delay)
-            out = notify(run, event, graph={"nodes": nodes})
+            out = notify(run, event, key=key, graph=graph)
             if out != "undelivered":
                 break
     return out

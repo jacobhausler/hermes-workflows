@@ -108,6 +108,48 @@ class AdmissionIdentity(unittest.TestCase):
         self.assertNotIn('private-credential', str(result))
 
 
+class ReasonBoundary(unittest.TestCase):
+    """zap review B1 on #749: the alnum <=80 shape is NOT the secret boundary —
+    the SOURCE is. Only the two core typed exceptions (matched by class name,
+    stdlib-safe duck) may mint a reason from str()/reason_code; a bare
+    credential token on a generic exception must bucket to transport_error."""
+
+    def send(self, client):
+        @asynccontextmanager
+        async def connect(endpoint):
+            yield client
+        with patch.object(native, 'discover', return_value='discovered-endpoint'), patch.object(native, '_connect', connect):
+            return native.deliver(SID, 'workflow transition', 'stable-input-id', '/home')
+
+    def test_bare_credential_token_is_not_a_reason(self):
+        self.assertEqual(
+            native._reason(RuntimeError('CanaryCredential_749_DoNotRetain')), '')
+
+    def test_credential_shaped_failure_buckets_to_transport(self):
+        for secret in ('CanaryCredential_749_DoNotRetain', 'ghp_749CanaryDoNotRetainXYZ'):
+            with self.subTest(secret=secret):
+                result = self.send(Client(failure=RuntimeError(secret)))
+                self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+
+    def test_rpc_error_type_still_yields_its_full_string_code(self):
+        class GatewayRPCError(Exception):
+            pass
+        self.assertEqual(
+            native._reason(GatewayRPCError('runtime_coordination_required')),
+            'runtime_coordination_required')
+
+    def test_unavailable_type_still_yields_its_reason_code(self):
+        class GatewayUnavailableError(Exception):
+            reason_code = 'inaccessible'
+        self.assertEqual(
+            native._reason(GatewayUnavailableError('no ready owner at dial time')),
+            'inaccessible')
+
+    def test_membership_head_branch_still_open_to_any_exception(self):
+        self.assertEqual(native._reason(Exception('session_busy: mid-turn')),
+                         'session_busy')
+
+
 class DiscoveryBoundary(unittest.TestCase):
     def discover(self, state, endpoint=None):
         package = types.ModuleType('hermes_cli')

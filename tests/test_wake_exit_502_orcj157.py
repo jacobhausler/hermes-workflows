@@ -23,6 +23,10 @@ every POST with 502 (est-orcj9.157):
      wake.jsonl row for run.done carries delivered:false with the typed
      http_status class. A persistent 502 must never reclassify the notice as
      delivered, and the terminal exit marker must not be treated as delivery.
+     BOTH terminal verdicts ride the ladder: run.failed closes must re-drive
+     to AT LEAST 2 attempts under the armed delays (zap review B2 on #749 —
+     pre-fix every failed-close site one-shot notify() and the grace covered
+     only run.done/run.partial).
 """
 import json
 import os
@@ -205,9 +209,23 @@ try:
     ex2 = supervisor_classify(r2)
     check("L2d census reads the failed run's terminal verdict (not running)",
           ex2 != "running" and ex2 != "?", f"exit={ex2!r}")
-    w2 = [x for x in wakes(r2) if x.get("event") == "run.failed"]
+    w2 = [x for x in wakes(r2) if x.get("event") == "run.failed"
+          and x.get("id")]
     check("L3d the failed notice on a failed run stays undelivered (no success laundering)",
           w2 and all(x.get("delivered") is False for x in w2), str(w2))
+    # B2 (zap review on #749): the exit grace must cover run.failed too. Under
+    # the armed ladder ("1,2") ONE instance is driven to 3 attempts; the pin
+    # floor is >= 2 — a failed-close that still one-shots notify() lands
+    # exactly 1 row and fails here (pre-fix shape the e2e could not see).
+    fail_ids = {x.get("id") for x in w2}
+    fail_posts = [s for s in posts if s["session"] == OWNER["session_id"]
+                  and s["idem"] in fail_ids]
+    check("L3d2 failed-run attempts >= 2 under the armed ladder (grace covers run.failed)",
+          len(w2) >= 2 and len(fail_posts) >= 2,
+          f"rows={len(w2)} posts={fail_posts}")
+    check("L3d3 the failed-run grace re-drives the SAME instance (one id, one key)",
+          len(fail_ids) == 1 and len({s["idem"] for s in fail_posts}) == 1,
+          f"ids={fail_ids} posts={fail_posts}")
 
     # ---------- L1 config legs: the DEFAULT ladder is bounded too ----------
     e_save = os.environ.pop("WF_WAKE_TERMINAL_DELAYS", None)

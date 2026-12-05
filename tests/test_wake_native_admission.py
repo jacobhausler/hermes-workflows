@@ -81,8 +81,12 @@ STORED_SID = "local-native-wake-session"
 ALLOWED_VERBS = {"session.resume", "prompt.submit", "prompt.receipt"}
 
 
-class FakeRPCError(Exception):
-    """Duck of gateway_client.GatewayRPCError: str() is the bounded reason code."""
+class GatewayRPCError(Exception):
+    """Duck of gateway_client.GatewayRPCError: str() is the bounded reason
+    code. Named EXACTLY like the core class — wake_native._reason() gates the
+    full-string branch on the typed source (zap review B1 on #749), so a
+    credential-shaped message on an untyped exception must NOT become a
+    reason; this duck is what carries a real code."""
 
 
 class FakeClient:
@@ -118,7 +122,7 @@ def fake_connect(client, endpoints, tripwire=False):
 def exact_sid_resume(store):
     def _resume(method, params):
         if params.get("session_id") != store:
-            raise FakeRPCError("not_found")
+            raise GatewayRPCError("not_found")
         return {"session_id": store, "stored_session_id": store, "subscription_id": "sub-1", "pending": []}
     return _resume
 
@@ -198,7 +202,7 @@ try:
     check("refusal never reached prompt.submit (resume gate held)",
           [m for m, _ in client2.calls] == ["session.resume"], str(client2.calls))
 
-    client3 = FakeClient({"session.resume": FakeRPCError("permission_denied")})
+    client3 = FakeClient({"session.resume": GatewayRPCError("permission_denied")})
     nw._connect = fake_connect(client3, [])
     r3 = mk_run("nv-3", "local")
     out = wf.notify(r3, "gate.held", key="g1")
@@ -213,7 +217,7 @@ try:
     def flaky_submit(method, params):
         attempts["n"] += 1
         if attempts["n"] == 1:
-            raise FakeRPCError("connection failed; turn outcome is unknown")
+            raise GatewayRPCError("connection failed; turn outcome is unknown")
         return {"admission_id": "adm-4", "status": "queued"}
     client4 = FakeClient({
         "session.resume": exact_sid_resume(STORED_SID),
@@ -247,7 +251,7 @@ try:
     def flaky_submit2(method, params):
         attempts2["n"] += 1
         if attempts2["n"] == 1:
-            raise FakeRPCError("connection failed; turn outcome is unknown")
+            raise GatewayRPCError("connection failed; turn outcome is unknown")
         return {"admission_id": "adm-4b", "status": "queued"}
     client4b = FakeClient({
         "session.resume": exact_sid_resume(STORED_SID),
@@ -274,7 +278,7 @@ try:
         os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"
         clientF = FakeClient({
             "session.resume": exact_sid_resume(STORED_SID),
-            "prompt.submit": FakeRPCError(code),
+            "prompt.submit": GatewayRPCError(code),
         })
         nw._connect = fake_connect(clientF, [])
         rF = mk_run("nv-16-" + code, "local")
@@ -292,7 +296,7 @@ try:
     os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"
     clientP = FakeClient({
         "session.resume": exact_sid_resume(STORED_SID),
-        "prompt.submit": FakeRPCError("Connection refused by peer"),
+        "prompt.submit": GatewayRPCError("Connection refused by peer"),
     })
     nw._connect = fake_connect(clientP, [])
     rP = mk_run("nv-17-prose", "local")
@@ -306,7 +310,7 @@ try:
 
     # efps refused NEVER re-drives in-call (fail-closed unchanged):
     os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "3"
-    clientR = FakeClient({"session.resume": FakeRPCError("permission_denied")})
+    clientR = FakeClient({"session.resume": GatewayRPCError("permission_denied")})
     nw._connect = fake_connect(clientR, [])
     rR = mk_run("nv-18-refused-oneshot", "local")
     out = wf.notify(rR, "gate.held", key="g1")
@@ -343,7 +347,7 @@ try:
     client7 = FakeClient({
         "session.resume": lambda m, p: {"session_id": STORED_SID, "stored_session_id": STORED_SID, "subscription_id": "s",
                                         "pending": [{"prompt_id": "ap-1"}]},
-        "prompt.submit": FakeRPCError("session_busy"),
+        "prompt.submit": GatewayRPCError("session_busy"),
     })
     nw._connect = fake_connect(client7, [])
     r7 = mk_run("nv-7", "local")
@@ -420,7 +424,7 @@ try:
     nw._connect = fake_connect(FakeClient({
         "session.resume": exact_sid_resume(STORED_SID),
         "prompt.submit": {"admission_id": "adm-late", "status": "queued"},
-        "prompt.receipt": FakeRPCError("not_found"),
+        "prompt.receipt": GatewayRPCError("not_found"),
     }), [])
     r15 = mk_run("nv-15-unstamped-late-notfound", None)
     before15 = len(posts)
