@@ -739,15 +739,21 @@ if _FAKE_MODE == "create_fail":
                   flush=True)
         _cf_title = (args[args.index("--continue") + 1] if "--continue" in args
                      else "wf:create-fail:a0")
-        # FAKE_CREATE_CAUSE=refusal models the EXPLICIT-refusal shape: the core
-        # prints the same trailer after ANY GatewayClientError, so the
-        # timeout-naming pair is absent and the death is unattributed.
-        if os.environ.get("FAKE_CREATE_CAUSE") == "refusal":
-            print("Failed to create titled session on the gateway: permission_denied",
-                  flush=True)
-        else:
+        # FAKE_CREATE_CAUSE selects the capture shape riding beside the trailer:
+        # unset — the timeout pair (the rung's own trigger, now inert);
+        # trailer — ONLY the trailer (the verbatim 60/60 field-capture shape);
+        # refusal — an explicit permission_denied (clean-denial control: the
+        # core prints the same trailer after ANY GatewayClientError);
+        # mixed — the pair AND the denial (the #787 review's adversarial
+        # fixture, where a generic connection timeout overrode an explicit
+        # permission denial and bought a retry + convoy stamp).
+        _cf_cause = os.environ.get("FAKE_CREATE_CAUSE")
+        if _cf_cause in (None, "", "pair", "mixed"):
             print("Gateway connection failed; no local fallback (TimeoutError)", flush=True)
             print("Gateway did not answer session.create", flush=True)
+        if _cf_cause in ("refusal", "mixed"):
+            print("Failed to create titled session on the gateway: permission_denied",
+                  flush=True)
         print(f"No session found matching '{_cf_title}' and a new titled "
               "session could not be created.", flush=True)
         sys.exit(1)

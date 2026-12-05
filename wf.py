@@ -4408,12 +4408,14 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "config_input",
                            # #758 (v2.3.0) types the CLI's titled-session create
                            # refusal (see _is_session_create_line); est-sy342.2:
-                           # the trailer is cause-blind — only a death ATTRIBUTED to a
-                           # create timeout (see _create_transient_cause) whose attempt
-                           # title is invisible in the session store is re-driven, by a
-                           # bounded fresh-skey rung with jittered exponential backoff
-                           # (see _create_retry_rung); every other create death is
-                           # terminal; past the cap the class commits verbatim.
+                           # the trailer is cause-blind and the quiet capture
+                           # carries NO same-attempt cause (the core swallows
+                           # it into its logger), so the class is TERMINAL at
+                           # attempt 1 — typed, verbatim, unknown cause, no
+                           # convoy stamp, no second key. #778's attribution
+                           # rung and `create_retry` knob are deleted
+                           # unreleased (the #787 review round-2 census); see
+                           # the block comment under _is_session_create_line.
                            "session_create_failed",
                            # est-2ek.1.641: a spawn refused BEFORE submit because the
                            # lane carries a proved-alive receipt for another model —
@@ -5056,79 +5058,40 @@ def _attempt_counts(run, r, metrics=None):
 # (postmortem fixture law), so it is never allowed to re-ride a preamble.
 DEAD_SESSION_NOISE = "found but has no messages"
 
-# ---------- est-sy342.2: titled-session create deaths self-heal (transient subset) ----------
+# ---------- est-sy342.2: titled-session create deaths are typed and TERMINAL ----------
 # The CLI's own titled-create refusal, verbatim from the field capture (run
 # 20261205-115318-hw-w2-apply-rung20, width 20, live v2.3.1: 60 of 104 items
 # died in a create burst that passed minutes later — under launch load the
 # gateway answers session.create slower than the CLI's 30 s RPC budget):
 #   No session found matching 'wf:<run>:<node>:<item>:<nonce>#a<attempt>'
 #       and a new titled session could not be created.
-# The trailer alone is CAUSE-BLIND (review of #778): the core prints it after
-# ANY GatewayClientError — hermes_cli.gateway_session_store.create_titled_session
-# swallows the cause into the log — so an explicit refusal (e.g. permission_denied)
-# arrives with the same line. Only the two corroborating lines the field capture
-# carries ("Gateway did not answer session.create", "Gateway connection failed;
-# no local fallback (TimeoutError)") name the disease: a create that TIMED OUT.
-# And a timed-out reply does not prove the create did not COMMIT (the gateway
-# writes before replying; session_runtime_workers shields the write from
-# cancellation) — so a re-drive additionally reconciles the dead attempt's OWN
-# title in the session store (the #102 join): a visible sessions row means the
-# create committed and the rung stays terminal. Unattributed or committed =
-# UNKNOWN: the class commits on the first attempt, no second key minted. For an
-# attributed, uncommitted timeout both known causes (state.db WAL starvation
-# under burst, stale ledger skey — fleet recon signature #5) are sidestepped by
-# a spawn that mints a FRESH skey, which every respawn of this engine already
-# does — the re-drive can neither lose nor duplicate work (the lease_busy
-# posture: the CLI's notice IS the evidence, inverted from the tool-progress
-# gate that guards resumable deaths).
+# The trailer is CAUSE-BLIND (both review rounds of this line): the core
+# prints it to stderr after ANY GatewayClientError (hermes_cli.main
+# _resolve_continue_arg) and swallows the real cause into its logger
+# (hermes_cli.gateway_session_store.create_titled_session), so the quiet
+# child's capture carries NO same-attempt cause signal at all — the review's
+# census of the cited incident: 0 of 60 real captures attributable, and an
+# attributed mixed capture (generic timeout lines beside an explicit
+# permission denial) bought a retry and a convoy stamp for a permanent
+# refusal. Nor can a timed-out reply be told from a committed create whose
+# reply was lost (the gateway commits binding and title before returning,
+# through the shielded writer — session_controls / session_runtime_workers):
+# any re-drive gated on a store lookup MISS can mint a second title for a
+# create that already landed. So the class is TERMINAL at attempt 1 — typed,
+# verbatim, `unknown` cause, no retry event, no convoy special-case, no
+# second key. #778's self-heal (an attribution-gated fresh-skey rung, the
+# `create_retry` run arg, a run-local pacing seam) is deleted here UNRELEASED
+# — the round-2 census showed it could not fire on the very incident it
+# cites, and honest terminal beats a nominal self-heal. Gateway create
+# contention under launch burst is the real disease and stays core-side (#782).
 def _is_session_create_line(l):
     """The two-sided identity pin of the CLI's titled-create refusal — a line
     may only classify the death when BOTH the opening and the closing phrase
     match verbatim (never a prose substring; the same pin _classify_rc_output
-    has always used, hoisted so the door stamp can consult it too)."""
+    has always used, hoisted so probes and the death table can cite one
+    source)."""
     return (l.startswith("No session found matching 'wf:")
             and l.endswith("' and a new titled session could not be created."))
-
-
-# The create's own timeout-naming lines, emitted by the connection layer before
-# the trailer in the field capture (verbatim pins, line-start match).
-_CREATE_TIMEOUT_CAUSES = ("Gateway did not answer session.create",
-                          "Gateway connection failed; no local fallback (TimeoutError)")
-
-
-def _create_transient_cause(out):
-    """#758 correction (review of #778): the ONE narrow transient classification
-    shared by the create rung and the door ledger. Returns "timeout" only when
-    the capture carries the titled-create trailer AND a line-start verbatim
-    timeout-naming cause line; anything else — trailer alone, an explicit
-    refusal, a bare cause line — returns None. None is not "transient": it is
-    UNKNOWN, and UNKNOWN is terminal (no re-drive, no convoy stamp, no second
-    key). Both consumers must call THIS and only this."""
-    lines = [l.strip() for l in (out or "").splitlines()]
-    if not any(_is_session_create_line(l) for l in lines):
-        return None
-    return "timeout" if any(l.startswith(_CREATE_TIMEOUT_CAUSES) for l in lines) else None
-
-
-def _create_retry_conf(meta):
-    """est-sy342.2: the create-retry rung's schedule comes ONLY from run.json
-    meta `create_retry` (the door's channel — same law as _retry_conf_params /
-    _ratelimit_conf_params): {cap, base_s, ceiling_s, jitter}, each optional,
-    each validated per type or defaulted. Defaults: at most FOUR fresh-skey
-    re-drives; exponential backoff starting at 20 s, ceiling 300 s, ±20 % full
-    window jitter (the burst that caused the disease lasted minutes — a fixed
-    5 s hop re-buys the wall inside the same storm)."""
-    v = meta.get("create_retry")
-    v = v if isinstance(v, dict) else {}
-    cap = v.get("cap")
-    cap = cap if type(cap) is int and 0 <= cap <= 8 else 4
-    def _num(key, default, hi):
-        x = v.get(key)
-        if isinstance(x, bool) or not isinstance(x, (int, float)) or not (0 <= x <= hi):
-            return float(default)
-        return float(x)
-    return (cap, _num("base_s", 20.0, 600.0), _num("ceiling_s", 300.0, 3600.0),
-            _num("jitter", 0.2, 0.9))
 
 
 def _session_has_messages(skey, home=None):
@@ -9660,18 +9623,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         out = ""
     ms = int((time.time() - t0) * 1000)
     sk = {"skey": skey, "attempts": attempt + 1} if skey else {}
-    # #758 correction (review of #778): the ONE narrow transient attribution
-    # (_create_transient_cause) is computed once here and SHARED: the door
-    # ledger stamps convoy from it below, and the create rung gates on the
-    # same verdict via the record (a lane kill is the runner's own hand, never
-    # create evidence; the healthy path stamps nothing). Absence is UNKNOWN,
-    # not transient: the death commits terminal and the door falls back to the
-    # wall-clock inference exactly as before est-sy342.2.
-    _cc = None
-    if rc is not None and rc != 0 and not _lane_killed(run, node["id"]):
-        _cc = _create_transient_cause(out)
-        if _cc:
-            evd["create_cause"] = _cc
     # est-ilnvx: stamp the outcome the death ALREADY KNOWS — one ledger line
     # per spawn that reached judgment, at the seam where the first-death facts
     # are settled (early_death / timed_out / rc). convoy = the create never
@@ -9680,9 +9631,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # accepted = the gateway absorbed the create (rc 0, or the wall ate a live
     # child); other = the rest (a typed child-side death is the child's, not
     # the gateway's; a slow death proves the create was alive whatever it
-    # died of). Never raises, never costs the verdict: the ledger observes.
+    # died of — since est-sy342.2 that INCLUDES every titled-create death:
+    # the trailer is cause-blind, so no create shape stamps convoy from the
+    # capture; see the block comment under _is_session_create_line). Never
+    # raises, never costs the verdict: the ledger observes.
     if _door_enabled():
-        _dout = ("convoy" if (early_death or _cc) else
+        _dout = ("convoy" if early_death else
                  "accepted" if (timed_out or rc == 0) else
                  "other" if (rc is None or ms > _DOOR_FAST_DEATH_MS
                              or tclass not in _DOOR_UNOWNED_TCLASSES
@@ -10143,11 +10097,15 @@ def _park_wait(meta, seconds, cancel=None):
     """Wait out a park WITHOUT going blind: observes the global stop AND the
     fan-out quorum cancel (wf159c finding 3 — the old park waited only on
     _stop, so a satisfied quorum sat through the full 300 s default).
+    Elapsed rides time.monotonic (the #787 review, round 2: with the
+    wall-clock bound a 60 s backward step made a 2 s park take 62 s — an NTP
+    step or manual correction can neither stretch a started park nor cut it
+    short; the park's own budget is the only elapsed bound).
     Returns True if interrupted (stop/cancel), False if the wait completed."""
     stop = meta["_stop"]
-    end = time.time() + max(0.0, seconds)
+    end = time.monotonic() + max(0.0, seconds)
     while True:
-        rem = end - time.time()
+        rem = end - time.monotonic()
         if rem <= 0:
             return False
         if stop.wait(min(rem, 0.1)):
@@ -10708,102 +10666,15 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
             return r
     return r
 
-def _create_retry_rung(meta, r, respawn, ev, ev_kw, cancel=None):
-    """est-sy342.2 (corrected per the #778 review): the session_create_failed
-    rung — the create-path twin of the lease_busy posture, joined to
-    `_drive_retry_ladders` for items AND plain nodes (the two field shapes: run
-    20261205-115318 width 20 lost 60/104 items to first-attempt dead-letters a
-    minute-long create burst survived).
-
-    Gate (ALL must hold, then the rung re-drives): status failed, class
-    session_create_failed, the death ATTRIBUTED to a create timeout by the one
-    narrow classifier (`create_cause: "timeout"` stamped by the judgment seam —
-    an unattributed trailer is cause-blind: the core prints it after ANY
-    GatewayClientError, so an explicit refusal or any unknown create stays
-    TERMINAL on the first attempt and never mints a second key), no harvest on
-    the record, and NO contradicting ledger evidence — the dead attempt's own
-    title must be INVISIBLE in the session store (the #102 join: a visible
-    sessions row — billed or not — proves the create COMMITTED and only the
-    reply was lost; the same join's honest absence is the timed-out-create
-    shape and passes; an unreadable store also reads absent, an accepted
-    re-drive, the same honesty the head gate had at api-evidence-None) and its
-    row must not show api calls or tool calls. The
-    re-drive is a FRESH spawn: every respawn mints a fresh skey, so the next
-    attempt never re-enters a possibly half-committed title — the fleet
-    redrive-discipline remedy (WAL starvation / stale skey) built into the
-    path. Law per pass:
-      * draw through the ONE shared per-run retry budget (_claim_retry_budget
-        — every ladder bills the same lock; spent budget = typed retry_skipped,
-        never a silent skip);
-      * jittered exponential backoff, base 20 s doubling to a 300 s ceiling,
-        ±20 %, clamped AFTER the jitter multiplier so the documented ceiling is
-        a hard ceiling (run.json `create_retry` retunes; see _create_retry_conf);
-      * the #61 quarantine law re-applies (prior tree proven dead before the
-        next Popen);
-      * `node.retrying` carries the backoff BEFORE the wait (the lease_busy
-        machine-wait shape), `node.retry` stamps fresh_session.
-    Stop / fan-out quorum cancel cut the wait short (_park_wait, the rung's ONE
-    wait owner — the estate-wide admission wait rides the door; #778's second,
-    run-local pacing poll was deleted: it snapshot one wall-clock deadline,
-    missed sibling extensions, and had no monotonic elapsed bound). Past the
-    cap the death commits UNRENAMED: session_create_failed stays on the record
-    (the transient ladder never touches this class, so no transport_exhausted
-    demote applies); attempts_log carries every create death."""
-    run = meta["_run"]
-    cap, base_s, ceiling_s, jitter = _create_retry_conf(meta)
-    attempts_log = list(r.get("attempts_log") or [])
-    redriven = 0
-    while (r.get("status") == "failed" and r.get("error_class") == "session_create_failed"
-           and r.get("create_cause") == "timeout"
-           and not r.get("harvest") and redriven < cap):
-        if meta["_stop"].is_set() or (cancel is not None and cancel.is_set()):
-            break
-        if _session_has_messages(r.get("skey"), r.get("profile_home")) is not None:
-            break                       # the attempt's title EXISTS in the store:
-                                        # the create committed (billed or not) and
-                                        # only the reply was lost — unknown outcome,
-                                        # no second key minted
-        attempts_log.append({"attempt": len(attempts_log),
-                             "error_class": "session_create_failed",
-                             "at": now(), "fresh_session": True,
-                             **_attempt_counts(run, r)})
-        if not _claim_retry_budget(meta):
-            log(run, ev + ".retry_skipped",
-                reason="retry budget exhausted (session-create re-drive)",
-                error_class="session_create_failed", **ev_kw)
-            break
-        delay = base_s * (2.0 ** redriven)
-        if jitter:
-            delay *= random.uniform(1.0 - jitter, 1.0 + jitter)
-        delay = min(ceiling_s, delay)   # clamp AFTER jitter: the ceiling is hard
-        log(run, ev + ".retrying", error_class="session_create_failed",
-            backoff_s=round(delay, 3), fresh_session=True, **ev_kw)
-        if _park_wait(meta, delay, cancel=cancel):
-            break                        # stop / quorum during the backoff
-        iso = _isolate_prior(meta, r, ev, ev_kw)
-        if iso is not None:
-            iso["attempts_log"] = attempts_log
-            return iso
-        redriven += 1
-        log(run, ev + ".retry", error_class="session_create_failed",
-            reason="session-create re-drive: no session row under the dead "
-                   "attempt's title and the CLI named a timeout — one "
-                   "fresh-skey spawn after a bounded jittered backoff",
-            fresh_session=True, **ev_kw)
-        r = respawn()
-    _merge_attempts(r, attempts_log)
-    return r
-
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
-    """The ONE five-rung ladder chain (est-t0vz park, transient, hw-23c
-    bounded, est-sy342.2 create, #61 quiesce): the fan-out item worker and the
-    solo branch hand-inlined identical copies. `ident` is every rung's ev_kw
-    (read-only there) and feeds the bounded ladder's index (absent on a solo
-    node); `cancel` (wf159c finding 3) rides park/transient/create."""
+    """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
+    bounded, #61 quiesce): the fan-out item worker and the solo branch
+    hand-inlined identical copies. `ident` is every rung's ev_kw (read-only
+    there) and feeds the bounded ladder's index (absent on a solo node);
+    `cancel` (wf159c finding 3) rides park/transient."""
     r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
     r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
     r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
-    r = _create_retry_rung(meta, r, spawn, kind, ident, cancel=cancel)
     return _final_quiesce(meta, r, kind, ident)   # #61: never commit over a live tree
 
 def _harvest_clamp(node, r):
@@ -11507,14 +11378,6 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                       {"node": nid, "partner": cons_partner["id"],
                                                        "batch": b},
                                                       node=cons_partner, index=b, cap_node=node)
-                            # est-sy342.2: the create rung covers batched fan-out
-                            # partners too — a create burst must not dead-letter a
-                            # batch when it would re-drive a plain item.
-                            rb = _create_retry_rung(meta, rb, _bs, "consolidate.batch",
-                                                    {"node": nid,
-                                                     "partner": cons_partner["id"],
-                                                     "batch": b},
-                                                    cancel=meta["_stop"])
                         except Exception as e:
                             rb = {"status": "failed", "error": f"batch worker crashed: {e}",
                                   "error_class": "crashed", "ms": 0, "skey": sk}
