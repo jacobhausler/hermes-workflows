@@ -3323,6 +3323,16 @@ def _node_id_warnings(graph):
     return warnings
 
 
+def _launch_warnings(args, graph, lib_name):
+    """One advisory composer for the launch path (act_run dry_run preview and
+    _create_run): node-id advice (s12), the #475 wall-invariant law, and the
+    l8i unlabeled-shelf warning, in that order. Warn, never block; callers
+    keep the #475 no-empty-key law at each site — run_warnings is set only
+    when this list is non-empty."""
+    return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
+            + _unlabeled_shelf_warnings(args, graph, lib_name))
+
+
 def _arm_from_launch(out):
     """est-ip975 PR-2: arm the watchdog tick once a launch is ACCEPTED, at the
     act_run tail — AFTER the lane flock has been released. The measured law for
@@ -3571,8 +3581,7 @@ def act_run(args):
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
             out["include_notes"] = _include_notes
-        warnings = _node_id_warnings(graph) + _common.wall_invariant_warnings(graph)  # #475
-        warnings += _unlabeled_shelf_warnings(args, graph, lib_name)   # l8i: warn, never block
+        warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
         if warnings:
             out["run_warnings"] = warnings
         return out
@@ -3850,8 +3859,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             "card": _card(rid), "lifecycle_notice": _lifecycle_notice(rid)}
     if include_notes:
         out["include_notes"] = include_notes   # scratch-collision warnings ride the launch
-    warnings = _node_id_warnings(graph) + _common.wall_invariant_warnings(graph)  # #475
-    warnings += _unlabeled_shelf_warnings(args, graph, lib_name)   # l8i: warn, never block
+    warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
     if warnings:
         out["run_warnings"] = warnings
     return out
