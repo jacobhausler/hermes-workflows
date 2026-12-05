@@ -9171,7 +9171,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         _seat_release(seat)
         return _spawn_denial(spawn_no, f"spawn capture could not open ({lp}): {e}", route)
     log_created = time.time()   # the file's own creation stamp: never counts as activity
-    launched = False
     try:
         try:
             with meta["_procs_lock"]:
@@ -9311,7 +9310,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 reg_key = f"{node['id']}:{id(proc)}"
                 meta["_procs"][reg_key] = proc  # never reach runner/siblings
                 hb_path = _heartbeat_path(lp)   # est-g2xx (A): liveness sidecar
-                launched = True
         except OSError as e:
             if proc is None:              # the launcher itself failed: typed
                 try: logf.close()
@@ -9339,7 +9337,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             _seat_release(seat)
             raise
         except BaseException:
-            if launched or proc is not None:
+            if proc is not None:
                 # Any fault at/after the successful Popen — registry insert,
                 # heartbeat setup, or between them — never escapes the cleanup
                 # owner: kill+reap the child, deregister, close the log fd,
