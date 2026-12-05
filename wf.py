@@ -7047,9 +7047,7 @@ def _aux_run(cmd, timeout=None, **kw):
                     p.wait(timeout=AUX_KILL_GRACE_S)
                 except subprocess.TimeoutExpired:
                     pass
-        class _R:
-            returncode, stdout, stderr = p.returncode, out, err
-        return _R()
+        return subprocess.CompletedProcess(cmd, p.returncode, out, err)
     finally:
         with _aux_lock:
             _aux_pids.discard(p.pid)
