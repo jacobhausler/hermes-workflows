@@ -7644,17 +7644,6 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-        if rec["status"] == "superseded":
-            pid = rec.get("pid")
-            facts["pid_state"] = "unknown"
-            if type(pid) is int and pid > 0:
-                try:
-                    os.kill(pid, 0)
-                    facts["pid_state"] = "present"  # presence is not verified spawn identity
-                except ProcessLookupError:
-                    facts["pid_state"] = "absent"
-                except OSError:
-                    pass
     facts["steer"] = _steer_state(Path(r), str(nid))
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
