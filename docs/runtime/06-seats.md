@@ -16,14 +16,18 @@ Where the pool lives: `WF_SEATS_DIR` if set, else `<runs_root>/.seats`.
 
 Cap law: the pool truth comes from `WORKFLOW_MAX_SEATS` (env or `.env`, read
 fresh at every use — never cached) or config `workflows.max_seats` — an
-integer in [4, 64], or `0` to disable the semaphore. There is no per-run graph
+integer in [4, 128], or `0` to disable the semaphore. There is no per-run graph
 cap key: capacity is the operator's knobs, one pool truth, first-writer-wins
 per seats dir; a malformed knob refuses the launch (`seat_cap`). A
 VALID-but-wrong cap lives forever behind first-writer-wins, so every mint
 records its provenance beside the cap: read `.cap.src` BEFORE
 delete-and-reseed — an `env` source means the seeding serving process must be
 restarted or the knob moved, or the delete re-mints the same poison (owner
-incident 2026-11-27: a serve-proc env of 16 beat the .env 48). Seat deaths
+incident 2026-11-27: a serve-proc env of 16 beat the .env 48). A cap above an
+older runner's band survives that runner's reads (it warns and preserves the
+bytes; the read path never writes), but its next acquire re-mints the `.cap`
+down to its own seed — identify every writer before raising a live pool's cap,
+and restore the cap inside the old band before rolling back (est-40zxg.3). Seat deaths
 type as `seat_wait` (queue starved past the node wall — zero tokens spent,
 `exhaustion_reason: queue_timeout`) and `seat_unsupported` (no /proc and no
 `ps` to prove ancestor identity); both rows are in
