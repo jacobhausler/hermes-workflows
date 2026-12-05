@@ -1767,15 +1767,9 @@ def _library_roots():
 
 LIB_OK = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _GENERAL_PREFIX = "general/"
-# est-qeul: the tag grammar is ONE source (wfcommon) — save validated writes and
-# the canonical read fold in library_entry can never drift apart again. These
-# stay as the door's own names (schema text/docs reference them); they alias the
-# shared module's values, no copies.
-TAG_OK = _common.TAG_OK
-TAGS_MAX = _common.TAGS_MAX
-TAG_RE = _common.TAG_RE
-TAG_FACETS = _common.TAG_FACETS
-TAG_LEN = _common.TAG_LEN
+# est-qeul: the tag grammar is ONE source (wfcommon). The door's TAG_* names
+# were dead aliases of the shared module's values and are gone (exec W2);
+# call sites use _common or _norm_tags below.
 DESC_MAX = _common.DESC_MAX
 
 def _norm_tags(tags):
