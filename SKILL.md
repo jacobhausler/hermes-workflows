@@ -98,7 +98,7 @@ launch a replacement or mutate configuration.
   report `included`) and reads badly as spend.
 - Cards are optional desktop presentation; CLI text and returned run IDs suffice.
   Completion is execution state, not task verification; a wake grants no new scope and revokes no existing authority.
-  The owner wake is the delivery contract, fail-open (`wake.jsonl` is the ledger). `wait` = inline blocking/revive. Event wakes carry an admission law: [event admission](docs/event-admission.md).
+  The owner wake is the delivery contract, fail-open (`wake.jsonl` is the ledger; `status`/`wait` report its run-level `wake` tally and the terminal line `wake: N/M delivered` — gate wake-only patterns on that evidence, else read `status`). `wait` = inline blocking/revive. Event wakes carry an admission law: [event admission](docs/event-admission.md).
 - `graph_path` replaces embedding on run/save/amend/validate: a caller-authorized
   absolute JSON file, exactly one graph source. [grammar](references/grammar.md).
   File-shareable graphs: [portable](references/portable.md).

@@ -4115,6 +4115,23 @@ def act_status(args):
         # this run => no key at all — the payload is byte-identical to a
         # pre-budget build's.
         out["budget"] = st["budget"]
+    # est-orcj9.27: wake delivery truth on every status/wait read (derive-only):
+    # the run-level tally over wake.jsonl — tri-state law, one count per
+    # transition instance (wfcommon.wake_tally) — plus the admission-time route
+    # stamp (E11's notice_route.json) when the runner recorded that it cannot
+    # reach the owner: the registration-time fail-loud finally has a door face.
+    # Honest absence: no ledger rows and no route stamp => no key at all. The
+    # terminal lifecycle line carries the same delivered truth.
+    _wk = _common.wake_tally(r)
+    _wroute = jload(r / "notice_route.json", {}) or {}
+    _wroute_bad = isinstance(_wroute, dict) and _wroute.get("reachable") is False
+    if _wk or _wroute_bad:
+        if not _wk:
+            _wk = {"delivered": 0, "missed": 0, "unsettled": 0, "suppressed": 0}
+        if _wroute_bad:
+            _wk["route"] = "unreachable"
+            _wk["route_error_class"] = _wroute.get("error_class") or "unknown"
+        out["wake"] = _wk
     if st.get("runner_lock") and st["runner_lock"] not in ("busy", "free"):
         # #44: legibility of the recoverable wedge / EACCES-ambiguous lock —
         # honest absence for the two ordinary states (golden key sets unchanged).
@@ -4343,8 +4360,17 @@ def act_status(args):
         # makes between-turns re-entry real. Grounded, not a guess.
         _own = (jload(r / "run.json", {}) or {}).get("owner")
         if isinstance(_own, dict) and _own.get("session_id"):
-            row["wake"] = ("owner session is stamped: the next transition arrives as a "
-                           "wake turn — end your turn, do not poll")
+            if (out.get("wake") or {}).get("route") == "unreachable":
+                # est-orcj9.27: the admitted run stamped its notice route dead —
+                # promising a wake turn here would re-enact the E11 shape (the
+                # silent orphan). The note routes the agent to the fallback.
+                _rc = (out.get("wake") or {}).get("route_error_class") or "unknown"
+                row["wake"] = (f"owner session is stamped but the notice route is unreachable "
+                               f"({_rc}) — wake delivery unproven: watch with status/wait "
+                               f"instead of ending your turn")
+            else:
+                row["wake"] = ("owner session is stamped: the next transition arrives as a "
+                               "wake turn — end your turn, do not poll")
         out["next"] = [row]
     elif s == "failed":
         rows = [{"action": "amend", "node": nid, "error_class":

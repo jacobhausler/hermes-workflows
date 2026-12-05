@@ -71,11 +71,11 @@ RUNS.mkdir(parents=True)
 NODES = [{"id": "g1", "type": "gate", "question": "q?", "options": ["y"]},
          {"id": "e", "type": "echo", "output": "x"}]
 
-def mk_run(name, owner={"session_id": "orcj27-owner"}):
+def mk_run(name, owner={"session_id": "orcj27-owner"}, nodes=None):
     r = RUNS / name
     (r / "nodes").mkdir(parents=True)
     (r / "gates").mkdir()
-    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": NODES}))
+    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": nodes or NODES}))
     (r / "run.json").write_text(json.dumps({"owner": owner} if owner else {}))
     (r / "wake_protocol").write_text("runner-authored/v1")
     return r
@@ -86,7 +86,10 @@ def hand_rows(r, rows):
             f.write(json.dumps(rec) + "\n")
 
 # ---------------- 1. honest absence, then the registration route on status ----------------
-r = mk_run("orcj27-route")
+# Echo-only graph: an unfinished node with no live runner reads `interrupted`,
+# which is exactly the live-row branch that carries the wake note.
+ECHO_ONLY = [{"id": "e", "type": "echo", "output": "x"}]
+r = mk_run("orcj27-route", nodes=ECHO_ONLY)
 st = door.act_status({"run_id": r.name})
 check("honest absence: no ledger and no route stamp => no 'wake' key",
       "wake" not in st, str(st.get("wake")))
