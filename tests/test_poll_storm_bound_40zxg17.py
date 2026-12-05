@@ -47,6 +47,14 @@ This test pins, deterministically:
      verdict is partial / left_live_descendants with the linked descendant
      reaped, never a clean done. (First-wave shared-snapshot candidates
      returned done + live descendant here.)
+  E  Blocked sibling monitor (review #777 round 3 must_fix): a SIBLING's
+     monitor holds the same-key fold (delayed by design) while the monitored
+     spawn's real run_child watch loop keeps its cadence; the chain attaches
+     and detaches inside the held-fold window. The fold is advisory, the
+     monitor is not: the verdict must be partial / left_live_descendants,
+     never a done beside the live reparented survivor, and the fold runs
+     exactly once. (The blocking-ride head parks the monitor on the key lock
+     for the whole window and answers done — the reviewer's exact repro.)
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
@@ -243,9 +251,9 @@ try:
 
     # ---------- C: SQLite-contention regression (review #777) ----------
     # A REAL exclusive rollback-journal writer holds the fixture state.db while
-    # TWO cue readers hit the SAME key: the key's fetch lock serializes them
-    # onto ONE bounded grind (3 connects across BOTH readers, not 6 — the
-    # second rides the first's honest-absence value within its ttl), and the
+    # TWO cue readers hit the SAME key: ONE bounded grind (3 connects across
+    # BOTH readers, not 6 — the peer never waits on the key lock; it rides
+    # honest-absence WITHOUT touching SQLite, review #777 round 3), and the
     # blocked fold ENDS (3 attempts x 0.5 s busy timeout + 2 x 0.15 sleep is
     # child_metrics' own bound), never a hang. With the procsnap key gone,
     # cross-source isolation has no product subject; per-key independence is
@@ -282,8 +290,9 @@ try:
     cue_s = time.monotonic() - t_start
     writer.rollback()
     writer.close()
-    check("C1 the key's lock serializes both readers onto ONE bounded grind "
-          "(3 connects, not 6; review head shape: each poller its own storm)",
+    check("C1 ONE bounded grind serves both readers (3 connects, not 6; the "
+          "peer rides honest-absence without touching SQLite; review head "
+          "shape: each poller its own storm)",
           len(connects) == 3, f"connects={len(connects)}")
     check("C2 the blocked fold still ends honest-absence after its bounded retries "
           "(both readers return False, never a hang)",
@@ -399,6 +408,149 @@ try:
               ("partial", "left_live_descendants", [survivor], False),
               json.dumps({k: reply.get(k) for k in ("status", "error_class")})
               + f" reaped={reaped} survivor_live={survivor in table}")
+
+    # ---------- E: blocked sibling monitor (review #777 round 3 must_fix) ----------
+    # The fold is advisory; the monitor is not. A SIBLING monitor holds the
+    # same-key fold — delayed by construction: the helper->survivor chain
+    # ATTACHES only after the spawn under test has completed its first fresh
+    # watch (the reviewer's late attach rides the park window), and the
+    # intermediary dies once the chain has gone a whole held-fold window
+    # without a watch seeing it. On the blocking-ride head the monitored
+    # monitor parks on the key lock at its first cue poll (cue_next starts at
+    # 0.0), sleeps through the entire attach->detach->reparent sequence, and
+    # answers done beside the live survivor — the reviewer's exact repro. A
+    # bounded-wait fold must instead keep the watch cadence: the verdict is
+    # partial / left_live_descendants with the survivor reaped, and the fold
+    # still runs exactly once (the read reduction is not paid for in waits).
+    wf._SHARED_POLL.clear()                    # no cross-leg cache rides
+    e_dir = tmp / "e-run"
+    (e_dir / "nodes").mkdir(parents=True)
+    e_leader, e_helper, e_survivor = 60001, 60002, 60003
+    e_table = {e_leader: (1, e_leader)}
+    e_lock = threading.Lock()
+    e_reaped = []
+    e_tick = [0.0]
+    e_epoch = time.time()
+    fold_calls = []
+    fold_entered = threading.Event()           # sibling HOLDS the key lock now
+    poll_reached = threading.Event()           # the monitored watch has ticked
+    attached = threading.Event()               # the fold attached the chain
+    chain_seen = threading.Event()             # some fresh watch saw the chain
+    detached = threading.Event()               # the fold closed the window
+
+    def _held_fold(run_id, home=None):
+        fold_calls.append(1)
+        fold_entered.set()
+        assert poll_reached.wait(5), "the monitored watch never ticked"
+        with e_lock:
+            e_table.update({e_helper: (e_leader, e_leader),
+                            e_survivor: (e_helper, e_survivor)})   # LATE attach
+        attached.set()
+        chain_seen.wait(1.5)                   # head: the parked monitor never
+                                               # watches — the timeout, not
+                                               # the cadence, closes the window
+        with e_lock:
+            e_table.pop(e_leader, None)
+            e_table.pop(e_helper, None)
+            e_table[e_survivor] = (1, e_survivor)                  # reparented
+        detached.set()
+        return {}                              # no row for either skey yet
+
+    def e_snapshot():
+        with e_lock:
+            snap = dict(e_table)
+        if snap.get(e_leader) is not None:
+            poll_reached.set()
+        if snap.get(e_helper, (None,))[0] == e_leader:
+            chain_seen.set()                   # seen WHILE attached — attribution
+        return snap
+
+    def e_advance(seconds):
+        assert seconds == 0.1, seconds
+        e_tick[0] = round(e_tick[0] + seconds, 2)
+        assert e_tick[0] < 3.0, f"no verdict by tick {e_tick[0]}: watch parked?"
+        if e_tick[0] == 0.1:
+            # The fake clock would spin to the next watch in microseconds;
+            # gate it on the sibling's attach so BOTH heads face the same
+            # world: the chain is attached before the next fresh watch due.
+            assert attached.wait(2), "the held fold never attached the chain"
+        if e_tick[0] == 0.4:
+            # And the fold's close (intermediary dies, survivor reparents)
+            # lands before the next poll, on BOTH heads: the head that parked
+            # arrives here only AFTER the release, the fixed head lets the
+            # sibling thread run its detach.
+            assert detached.wait(2), "the held fold never closed the window"
+
+    def e_quiesce(known, pid, *args):
+        assert pid == e_leader and e_survivor in known, \
+            f"quiesce lost the linked descendant: known={sorted(known)} pid={pid}"
+        e_reaped.append(e_survivor)
+        with e_lock:
+            e_table.pop(e_survivor, None)
+        return "dead", []
+
+    class EFakeChild:
+        pid = e_leader
+        def poll(self):
+            return None if e_leader in e_table else 0
+        def kill(self, *a):
+            raise AssertionError("no real process signals allowed")
+
+    def e_popen(argv, *, stdout, **kw):
+        assert "chat" in argv and kw["start_new_session"] is True, argv
+        stdout.write(answer)
+        stdout.flush()
+        return EFakeChild()
+
+    enode = dict(dnode, id="fan-e", max_turns=10)
+    emeta = {"_run": e_dir, "_spawn_n": {}, "_procs": {},
+             "_procs_lock": threading.Lock(), "_stop": threading.Event(),
+             "hermes_bin": str(BUILD / "fake"), "node_timeout": 60}
+    eclock = SimpleNamespace(**vars(time))
+    eclock.time = lambda: e_epoch + e_tick[0]
+    # monotonic stays REAL here on purpose: the fold wait's bound is wall
+    # time by design, and a frozen fake monotonic would measure the harness,
+    # not the product (a parked-forever head still fails the watch cadence).
+    e_real0 = time.monotonic()
+    eclock.monotonic = lambda: 10.0 + (time.monotonic() - e_real0)
+    eclock.sleep = e_advance
+    e_sub = SimpleNamespace(**vars(subprocess))
+    e_sub.Popen = e_popen
+    os.environ["WORKFLOW_MAX_SEATS"] = "0"
+    os.environ["WORKFLOW_DOOR"] = "off"
+    real_cm = wf.child_metrics
+    wf.child_metrics = _held_fold
+    try:
+        # The sibling earns the key lock FIRST (fold_entered = held-and-fetching),
+        # so the monitored monitor's first cue poll is the peer this leg pins.
+        sib = threading.Thread(
+            target=wf._budget_cue_inject,
+            args=(e_dir, {"id": "sib-e"}, 0, "wf:e-run:sib-e:0", None, 10, 5),
+            kwargs={"spawn_no": 1}, daemon=True)
+        sib.start()
+        assert fold_entered.wait(5), "the sibling fold never started"
+        with patch.multiple(wf, time=eclock, subprocess=e_sub,
+                            _proc_snapshot=e_snapshot,
+                            _proc_alive=lambda pid: pid in e_table,
+                            _tree_quiesce=e_quiesce):
+            with patch.object(wf.os, "kill", lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("no real process signals allowed"))), \
+                 patch.object(wf.os, "killpg", lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("no real process signals allowed"))):
+                ereply = wf.run_child(emeta, enode, {"fan-e": enode}, "ok", "",
+                                      dschema, skey="wf:e-run:fan-e:0", index=0)
+        sib.join(10)
+    finally:
+        wf.child_metrics = real_cm
+    check("E: a sibling's held same-key fold never parks the monitored "
+          "monitor — late attach/detach inside the fold window still yields "
+          "partial/left_live_descendants, survivor reaped, fold ran once",
+          (ereply["status"], ereply.get("error_class"), e_reaped,
+           e_survivor in e_table, len(fold_calls)) ==
+          ("partial", "left_live_descendants", [e_survivor], False, 1),
+          json.dumps({k: ereply.get(k) for k in ("status", "error_class")})
+          + f" reaped={e_reaped} survivor_live={e_survivor in e_table}"
+          + f" fold_calls={len(fold_calls)}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
