@@ -29,8 +29,24 @@ BANNER = "Hermes Agent\nModel: fixture\nTools: terminal\nSession: starting\n"
 STUB = '''import json, os, signal, sys, time
 from pathlib import Path
 q = Path(sys.argv[sys.argv.index('--query-file') + 1]).read_text().splitlines()[0]
-if q == 'winner':
-    time.sleep(0.8)
+if q in ('unresolved', 'unresolved-at-quorum'):
+    Path(os.environ['HERMES_QUIET_TURN_REPORT_FILE']).write_text(json.dumps({
+        'pid': os.getpid(), 'exit_code': 1, 'turn_exit_reason': 'submit_outcome_unknown',
+    }))
+    print('```json\\n{"result":"not a receipt"}\\n```', flush=True)
+    if q == 'unresolved-at-quorum':
+        (Path(os.environ['HERMES_HOME']) / 'unresolved.ready').touch()
+        time.sleep(20)
+    sys.exit(1)
+if q in ('winner', 'custody-winner'):
+    if q == 'custody-winner':
+        deadline = time.monotonic() + 8
+        while not (Path(os.environ['HERMES_HOME']) / 'unresolved.ready').exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError('missing unresolved report')
+            time.sleep(0.02)
+    else:
+        time.sleep(0.8)
     print('```json\\n{"result":"winner"}\\n```', flush=True)
     sys.exit(0)
 if q != 'empty':
@@ -69,7 +85,7 @@ class QuorumCauseGuard(unittest.TestCase):
             (r / d).mkdir(parents=True, exist_ok=True)
         return r
 
-    def child(self, goal, late_event=False):
+    def child(self, goal, late_event=False, late_stop=False):
         r = self.make_run("child")
         n = {"id": "work", "type": "agent", "goal": goal, "timeout": 10}
         meta = {"_run": r, "_procs": {}, "_spawn_n": {}, "_procs_lock": threading.RLock(),
@@ -80,6 +96,8 @@ class QuorumCauseGuard(unittest.TestCase):
             release(seat)
             if late_event:
                 event.set()  # genuine event, but no cancellation of THIS spawn
+            if late_stop:
+                meta["_stop"].set()
         with patch.object(wf, "_seat_release", side_effect=release_then_event):
             rec = wf.run_child(meta, n, {"work": n}, goal, "", None, seat_cancel=event)
         self.assertEqual(meta["_procs"], {})
@@ -109,6 +127,12 @@ class QuorumCauseGuard(unittest.TestCase):
     def test_late_quorum_event_is_not_this_spawns_kill_cause(self):
         self.assert_external(self.child("kill", late_event=True), signal.SIGKILL)
 
+    def test_late_stop_cannot_harvest_unresolved_submit(self):
+        rec = self.child("unresolved", late_stop=True)
+        self.assertEqual(rec.get("error_class"), "submit_outcome_unknown", rec)
+        self.assertEqual(rec["status"], "failed")
+        self.assertNotIn("output", rec)
+
     def test_external_death_retains_fenced_harvest(self):
         rec = self.child("partial-term")
         self.assert_external(rec, signal.SIGTERM)
@@ -131,11 +155,11 @@ class QuorumCauseGuard(unittest.TestCase):
         self.assertIs(snap.get("agent_visible_output"), True)
         self.assertIn("had output at quorum moment", suffix)
 
-    def test_real_quorum_cancels_only_stragglers_and_keeps_harvest(self):
+    def fanout(self, items):
         r = self.make_run("quorum")
         node = {"id": "fan", "type": "agent", "timeout": 10,
                 "fanout": {"goal": "{item}", "quorum": 1,
-                           "items": ["winner", "banner", "fenced"]}}
+                           "items": items}}
         (r / "graph.json").write_text(json.dumps({"name": r.name, "nodes": [node]}))
         (r / "run.json").write_text(json.dumps({"hermes_bin": str(self.bin),
              "concurrency": 1, "item_concurrency": 3, "node_timeout": 10}))
@@ -144,6 +168,10 @@ class QuorumCauseGuard(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         rec = json.loads((r / "nodes" / "fan.json").read_text())
         self.assertEqual(rec["status"], "done", rec)
+        return rec
+
+    def test_real_quorum_cancels_only_stragglers_and_keeps_harvest(self):
+        rec = self.fanout(["winner", "banner", "fenced"])
         rows = {row["item"]: row for row in rec["output"]["all_results"]}
         self.assertEqual(rec["output"]["failed_items"], 0)
         self.assertEqual(rec["output"]["cancelled_items"], 2)
@@ -156,6 +184,16 @@ class QuorumCauseGuard(unittest.TestCase):
         self.assertIn("no confirmed agent-visible output", rows["banner"]["error"])
         self.assertEqual(rows["fenced"]["output"], {"result": "banked"})
         self.assertIs(rows["fenced"]["cancel_evidence"].get("agent_visible_output"), True)
+
+    def test_quorum_kill_cannot_harvest_unresolved_submit(self):
+        rec = self.fanout(["custody-winner", "unresolved-at-quorum"])
+        winner, unresolved = rec["output"]["all_results"]
+        self.assertEqual(winner["output"], {"result": "winner"})
+        self.assertEqual(unresolved.get("error_class"), "submit_outcome_unknown", unresolved)
+        self.assertEqual(unresolved["status"], "failed")
+        self.assertEqual(unresolved["attempts"], 1)
+        self.assertNotIn("output", unresolved)
+        self.assertFalse(wf._proc_alive(unresolved["pid"]))
 
 
 if __name__ == "__main__":

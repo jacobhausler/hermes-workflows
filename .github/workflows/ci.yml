@@ -18,10 +18,20 @@
 # audit, `hermes plugins validate` against the pinned core. Concurrency cancels
 # superseded pushes instead of queueing a second full pass.
 #
-# HERMES_PIN = the CI core pin, tag v0.23.5 (current stable; still carries the
+# HERMES_PIN = the CI core pin, tag v0.23.6 (current stable; still carries the
 # private-import lint first shipped in v0.22.0, so tests/test_private_core_imports.py
-# RUNS — 12/12 allow-list rows exact — instead of skipping. Re-pin probe
-# 2026-11-29 (v0.23.3 -> v0.23.5): every consumed symbol exists at the tag and
+# RUNS — 10/10 allow-list rows exact at the ship20 tip — instead of skipping.
+# Re-pin probe
+# 2026-12-02 (v0.23.5 -> v0.23.6): every consumed symbol exists at the tag and
+# the contract suites pass at it (test_upstream_hook_contract PASS,
+# test_private_core_imports 10/10 exact on a full tag checkout, softguard
+# ALL PASS 33 checks, test_validate_0923 57/57); VALID_HOOKS is name-for-name
+# identical (81 at both pins, none added, none removed); the MOVED consumed
+# files (hermes_constants.py, plugins.py, config.py, process_identity.py,
+# model_switch.py) are content churn with every imported symbol re-proved at
+# the tag. pin_delta_check v0.23.5..v0.23.6 ran fail-closed-clean with every
+# finding allowlisted via docs/pin-delta-v0.23.6-allowlist.txt. Prior re-pin
+# probe 2026-11-29 (v0.23.3 -> v0.23.5): every consumed symbol exists at the tag and
 # the contract suites pass at it (test_upstream_hook_contract PASS,
 # test_validate_0923 57/57, plus the soft-guard variant); VALID_HOOKS gained
 # only additive entries (on_session_prompt, on_session_prompt_settled; REMOVED
@@ -90,7 +100,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  HERMES_PIN: a428f5344f777ccafe389c79d5b09384abef1437   # v0.23.5 (peeled commit of tag v0.23.5)
+  HERMES_PIN: a6d60eda2aa6d0bf59189a79647ca8e35600a141   # v0.23.6 (peeled commit of tag v0.23.6)
   SHARDS: 8
 
 jobs:

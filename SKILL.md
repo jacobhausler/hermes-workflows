@@ -1,13 +1,13 @@
 ---
 name: workflow
 description: "Workflow fan-out audit and census: run agent graphs"
-version: 2.2.0
+version: 2.3.1
 metadata:
   hermes:
     tags: [workflows, fan-out, audit, census, orchestration]
 ---
 
-# Workflow authoring (2.2.0)
+# Workflow authoring (2.3.1)
 
 ## What you call (first screen)
 
@@ -67,7 +67,7 @@ launch a replacement or mutate configuration.
   spawns) when an ancestor's committed output lacks a listed path — the run FAILS,
   never skips quietly; skip-on-missing is `when` + `on_skip:"prune"` on the node itself.
 - After-edges block on a `partial` (harvest-on-death) ancestor
-  (`blocked_by_partial_ancestor`); consume the harvest with `after_partial:true`; a solo producer may instead set `harvest_policy: "validate"` so its own
+  (`blocked_by_partial_ancestor`); consume the harvest with `after_partial:true` (per node) or `defaults.after_partial:true` (graph-wide; the auto-pass logs a loud `node.partial_default_pass`); a solo producer may instead set `harvest_policy: "validate"` so its own
   schema-valid, self-declared-complete harvest commits `done` with the death kept on the
   record. Details: [grammar](references/grammar.md).
 

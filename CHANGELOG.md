@@ -1,5 +1,192 @@
 # Changelog
 
+## 2.3.1 — 2026-12-05
+
+- Pass per-node `max_api_calls` ceilings to native gateway turns before they can send to a provider. Require a compatible Hermes CLI and gateway for capped nodes, preserve typed refusals during settlement, and leave uncapped calls unchanged.
+
+- fix(wf): a bare `HTTP <code>` mention in captured output is evidence, never a transient sentinel (est-orcj9.281)
+  The line-scoped transient sentinels used to include the explicit
+  `HTTP 429` / `HTTP 502-504` codes, so ANY capture line quoting an HTTP
+  status — including verdict prose ("no HTTP 503") — committed
+  `failure kind=transient` at rc=0 with all writes landed; two measured
+  waves exhausted the retry budget and stopped on verified-good work.
+  The transport family is now the anchored `API call failed after N
+  retries` line the agent CLI prints (which carries the code anyway)
+  plus the overloaded / usage-limit / connection-reset phrases: HTTP
+  status codes count only inside that anchor, and a rc!=0 death quoting
+  only a bare status line lands deterministic, exactly as the CLI's own
+  exhausted-retry framing decides.
+
+- Resolve workflow run roots once per census instead of once per entry.
+
+- Share a fresh orphan-watch scan across overlapping session closes. Later closes still get a fresh scan.
+
+- fix(wf): an amendment that rewrites the abort flag's carrier node clears abort.json (est-orcj9.364)
+  WF-GRAFT-4's run-dir `abort.json` flag made runs fail closed — first flag
+  wins, survives a runner restart — but the flag also outlived the DEFINITION
+  that died. Field shape: a fan-out resolved to zero items (`fanout_empty` +
+  flag, run FAILED), the amend fixed `fanout.items_from`, the respawned runner
+  booted over the repaired graph and still refused the repaired spawn
+  (`run.spawn_refused error_class=aborted`) until a human deleted abort.json.
+  The sanctioned repair for a dead fan-out was therefore itself blocked by the
+  death it repaired.
+  The amendment-APPLICATION pass (the one that ships
+  `nodes/<id>/amendment-applied.json` + `logs/boundary.log`, at boot and at
+  node-fire) now unlinks `abort.json` and logs `abort.cleared
+  {node, source:"graph.amended", rev, trigger, flag}` when the revision just
+  applied names the flag's node in its APPLIED set (added + efp-moved — exactly
+  the nodes that received amendment-applied.json). First-flag-wins stands for
+  every other case: an amend leaving the flagged def standing (unchanged or
+  removed) keeps the flag, and so does any flag re-set over an already-
+  evidenced revision — the same def would die the same death. Fail-open like
+  the evidence around it: an IO failure leaves the flag standing (the pre-fix
+  status quo), never breaks the application.
+  Tests: tests/test_amended_abort_clear_364.py (unit legs per classification
+  bucket + a two-generation real-runner leg reproducing the incident).
+
+- Preserve `submit_outcome_unknown` from the matching child's turn report. Do not retry or harvest an answer when Hermes cannot confirm which admission owns the submission, including when a replacement runner adopts the child. Give compatible quiet children a per-spawn submit cutoff with time to report before the runner's wall kill.
+
+- Read the runner exit receipt before the node records. A runner that finishes during `status` can no longer mark an earlier node snapshot `done` before its last output appears. Already-recorded terminal verdicts still protect completed runs from being resumed.
+
+## 2.3.0 — 2026-12-03
+
+- feat(wake): ephemeral test-run marker — WF_TEST_SCRATCH suppresses
+  test-child lifecycle wakes, WF_TEST_SUITE attributes them (est-xfcps,
+  BUGHUNT-v203(a)9) (#746).
+  A test suite that launches short-lived child graphs in tempdirs was paying
+  a turn per run.done in the triggering session to attribute a notice whose
+  named run dir fixture teardown had already destroyed — unsatisfiable by
+  design, and every test-heavy campaign lane paid it (the wp-w301 finding).
+  The marker is a declared-throwaway fact, not a heuristic: a launch env with
+  WF_TEST_SCRATCH=1 makes the door commit `ephemeral_test` (with the emitting
+  suite's name from WF_TEST_SUITE) into run.json, and the wake seam then
+  suppresses EVERY owner notice of that run — run.done, run.failed,
+  run.partial, gate.held — with reason `test_scratch`: zero POSTs, exactly
+  one probe row (`suppressed:"test_scratch"`, `delivered:false`, `suite`
+  field for attribution). Re-driving the same
+  instance adds nothing. The env marker alone also grounds the suppression
+  (old doors, crafted dirs); an unmarked run is byte-identical to today (no
+  run.json key, no suppression — the golden key set stands). Only the exact
+  value "1" marks: fail-open to the loud direction, the same law as the
+  wake tiers. Placement: the marker is a per-test opt-in — writer suites
+  that spawn real runners self-pin the pair beside their WF_RUNS_ROOT pin
+  (precedent: tests/test_params_contract_bwv0h.py, the named tax-bearer),
+  and scripts/suite.py STRIPS ambient WF_TEST_* so a launching lane's
+  shell can never decide suite outcomes. Measured end-to-end: a live-sim
+  (door env with lane identity + sink) invocation of the params-contract
+  suite now bills ZERO lane wakes where the pre-fix path POSTed one per
+  child run.done; the WF-GRAFT-1 delivery matrix and the session-wake
+  matrix keep every ordinary wake untouched.
+
+- fix(desktop): the list poll cadence answers from the census, not the loaded
+  page — the changelog record the v2.2.0 fold never carried (bd_2026-11-13-oaro) (#748).
+  The window-keyed cadence regressed with the desktop-2.1 plugin.js rewrite and
+  `tests/test_poll_census_wide_w1.mjs` reproduced the cold pane on the overhaul
+  base: a page of terminal rows over a census with live runs outside the walked
+  slice idled at 30 s (the real assertion failed, 30000 !== 4000, in 82 ms
+  quiet — a load-shape blind, never a load artifact). The cadence now answers
+  from three honest tiers, hottest evidence first, two answers only: the
+  server's measured liveness fact (`counts.live`, w2N-09 — a measured zero is a
+  REAL zero, so dead husks whose runner is gone go cold instead of hot-polling
+  forever, and the fact outranks the histogram); the census-wide status
+  histogram for servers without it (it GOVERNS a stale slice — a loaded running
+  row the full scan counts 0 is a mid-walk seam, not proof of life); and the
+  loaded window ONLY where the census cannot answer (no counts key, or an
+  empty one), so absence is never painted as a measured zero. The ladder
+  shipped at ef84a247 on the authoritative plugin.js; the v2.2.0 fold consumed
+  only the scheduler fragment, so this entry is the record that fold never
+  carried. est-fj629 co-sizing (4000 ms under RUNS_CACHE_TTL 6.0 s) and the
+  one-key / one-fetcher query shape are untouched, per the test's pins 6/7.
+  This PR carries no plugin.js edit: it sweeps the last strings that named the
+  wave boundary as a live mechanism (the operator-playbook stale_graph row, the
+  bead-to-prod publisher narrative, the docs_lint fixture narrative — the live
+  mechanism is the one-tick scheduler) and records the campaign receipt's
+  census lap.
+
+- chore(ci): roll HERMES_PIN v0.23.5 -> v0.23.6 (measured re-pin, est-6kwsn,
+  nightly sweep(a)) (#754). Upstream stable moved (v0.23.6) while the pin sat on
+  v0.23.5; the gates must ride the stable line. Measured at a full tag
+  checkout of v0.23.6 (a6d60eda2a): hook contract name-for-name identical
+  (VALID_HOOKS 81 at both pins, none added, none removed), every consumed
+  symbol re-proved at the tag (load_config_readonly, process_birth,
+  _ensure_direct_aliases, DIRECT_ALIASES, get_hermes_home, safe_load,
+  discover_gateway_endpoint, connect_gateway), private-import probe 10/10
+  exact at the ship20 tip, softguard ALL PASS (33 checks),
+  test_validate_0923 57/57, Pillow override unchanged (browser-harness
+  ==0.1.13 pins Pillow 12.x at both tags); pin_delta_check
+  v0.23.5..v0.23.6 fail-closed-clean with all 252 findings allowlisted in
+  docs/pin-delta-v0.23.6-allowlist.txt (core test/fixture strings,
+  approval-detector pattern tables, path constants, and operator-verb
+  systemd/launchd sites whose teardown legs ride in the same files —
+  core-side annotated `detached-spawn: ok`). No plugin consumption changed;
+  requires_hermes floor unchanged.
+
+### Fixed
+
+- tests (#755): `test_convoy_splice_ij0` / `test_blocked_legibility_100` carry a
+  hermetic owner stamp (`WF_OWNER_SESSION=""`), so the runner's exact
+  single-line stdout asserts no longer break on estate seats where the
+  launcher's `HERMES_SESSION_ID` makes the #688 notice funnel add
+  `WORKFLOW_NOTICE_*` lines. Env-sensitive reds invisible to GitHub CI;
+  found by the 2026-12-02 nightly serial suite.
+
+- feat(wf): after-partial graph default + synthesized gate question (FB-E1 est-orcj9.60) (#759).
+  Two execution-friction papercuts from one supervised run (spool key
+  c4902964aa380a7b), each closed with one mechanism:
+  (1) GRAPH-LEVEL CONSUMPTION DEFAULT. A harvest-on-death `partial` ancestor
+  blocked every plain after-edge until each descendant carried an explicit
+  `after_partial: true` — the filed cost was a ~15 min mid-wave stall and a
+  manual 8-node amend. `defaults.after_partial: true` now bakes the opt-in onto
+  every agent and gate node through the ONE defaults machinery (per-node key
+  wins; echo never baked; bool-only validated like its per-node twin). The
+  auto-pass is loud, never silent: when the graph default (not an authored
+  opt-in) releases a node over partial ancestors, the runner logs exactly one
+  `node.partial_default_pass {node, ancestors, via:"defaults.after_partial"}`
+  per node per runner.
+  (2) SYNTHESIZED DEFAULT GATE QUESTION. A human gate authored without
+  `question` rendered `question: null` in `gate.held` and the status held face,
+  forcing the releaser to open graph.json to learn what the gate guards.
+  `wfcommon.gate_question` now surfaces `Release <id>? downstream: <ids> to
+  run` (direct dependents, sorted ascending — total order; `Release <id>?` for
+  a terminal gate) across gate.held, the status held face, and the owner
+  notice; an authored non-blank question passes through byte-identical.
+
+- Door stamp byte cap (#752, bd_2026-11-13-1t0j): `door_stamp` sliced the ledger line by CHARACTERS *after* appending the newline — `(dump + "\n")[:255]`. `json.dumps` escapes non-ASCII to 6 bytes/char, so a 96-char non-ASCII runner pushed the dump past the slice, which then cut the record mid-JSON and ate the trailing newline: every later O_APPEND stamp concatenated onto the one torn line and the door went storm-deaf for exactly the long-named runners it should watch (40 convoy stamps read `signal=green, convoy_recent=0` — fail-quiet, not fail-open). The line is now built by `_door_stamp_blob`: the terminating newline is never cut; an over-budget record shrinks the runner field (parse-preserving, per-char progress on the escaped form) and only an absurd ts/ms falls back to a torn-but-separated slice. `_door_trim` no longer retains ts-less lines indefinitely — torn garbage is evicted at the next trim instead of squatting the tail window. Pinned by `tests/test_door_stamp_bytes_1t0j.py` (17 legs: CJK single-stamp, second-line, the 40-convoy deaf repro, ms worst case, trim eviction, a unicode/quote/control-char invariant sweep, the absurd-clock last resort); red-on-base 16/17 at the shipped blob.
+
+- Redrive preserved-row stamp (#753, bd_2026-11-13-v6kx): `act_redrive` built each `preserved` row with `"at": rec.get("at")` / `irec.get("at")`, but a committed node record has no `at` key — the runner writes `started`/`started_ns` at spawn and `committed_at` at the commit site (`wf.commit_item_record`), which is exactly what redrive's OWN redrive-history writer reads. The response field was therefore null on every receipt (field-verified in the friction.2 drill: `preserved[].at = null` for seed/one while `one.json` carries a real `started`), and an always-null field teaches consumers to ignore the payload. Both branches now read through `_receipt_at`: `committed_at` else `started`, null only where a receipt genuinely has no wall-clock (a gate record, a skipped leg) — never an invented `now()`. Pinned by `tests/test_redrive_verb_692.py` legs R2b (single-record receipts, read back against the record bytes) and F (a fan-out run whose two DONE leg rows must carry each leg's `committed_at`); red-on-base: both legs FAIL at the shipped door, green on the fix.
+
+- Docs fold (#757) of the v2.0.3 campaign's bucket-(a) doc-lie rows: the diagram
+  shoot-loop now names its `unzip` precondition with the measured extract-step
+  death and the `.shot.html`-is-also-ignored rule; the build-lane machine preamble
+  and `scripts/lane-recovery.md` state the worktree-retry exits a revival needs
+  when a dead attempt left `lane/<wp>` behind; `CONTRIBUTING.md` puts
+  `tests/test_docs_hint_cap_73c.py` in the gate block and moves the
+  `make_public.py` target behind `mktemp -d` (a non-empty target is refused, so a
+  fixed `/tmp` path reds on the second lap); `references/development.md` records
+  the 32,000-CHAR hint-cap trap (bytes are not chars) and the
+  verified-tree-before-merge law, with the cut-lap item in
+  `references/release-and-catalog.md`.
+
+- feat(release) (#745): `plan --adjudication-ledger F` makes the freeze leg mechanical — the decider refuses the cut (before any tag name exists) while the design-adjudication ledger at F carries an undisposed row; open, empty, and missing ledgers each refuse, a disposed-only ledger is the control (the release-sequence ruling R4: freeze refuses to tag while the ledger is nonzero).
+
+- runner (#750): resume drops the creation overrides (`--create-if-missing`
+  identity flags) instead of dying rc=2 — a resumed child whose session row was
+  already created no longer aborts the spawn; the ACTIVE resume-override
+  spawn-death class that killed three lane nodes on 2026-12-02 is closed here
+  (carrier bead est-d432v).
+
+- test(residency) (#756): the symlink-chain roots are declared, fixing the
+  saidin red pair (oit0) — interpreter-resolution assertions no longer depend
+  on a seat's venv layout.
+
+- Type titled session creation failures (#758): a child that dies at session
+  create now records the typed `session_create_failed` class with the create
+  error tail, instead of the bare rc — the burst/stale-key wall is diagnosable
+  from the run record alone.
+
+- fix(ui2-proof) (#725): the graph-pane walk proves selection before measuring
+  (bd_2026-11-13-33h) — a capture lap that silently measured an unselected pane
+  now refuses its own frame instead of shipping a bogus measurement.
 ## 2.2.0 — 2026-12-02
 
 - The wave is deleted as the scheduling unit: per-node firing, continuous ready-queue (bd_2026-11-13-oaro, owner ruling 2026-11-29 escalation + restatement 2026-12-01).

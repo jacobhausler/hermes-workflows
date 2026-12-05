@@ -20,13 +20,14 @@ VERBS
                                  stderr) rides along when a current version is
                                  resolvable.
   check [--dir D]                validate names + bodies; exit 1 on any violation
-  plan  [--dir D] [--repo R] [--current V] [--json]
+  plan  [--dir D] [--repo R] [--current V] [--adjudication-ledger F] [--json]
        the release DECIDER (see BUMP LAW): validates the directory, then reports
        version parity (plugin.yaml vs CODE_VERSION), tag uniqueness (the declared
        version and the computed floor against refs/tags AND origin, peeled), and
-       the minimum next version computed from the fragments' bump classes.
-       Exit 1 unless the cut may proceed — this is the line the release
-       inventory reports, separate from the byte-hygiene lines.
+       the minimum next version computed from the fragments' bump classes. With
+       --adjudication-ledger F, the ledger at F must carry no open row (see
+       ADJUDICATION LEDGER). Exit 1 unless the cut may proceed — this is the
+       line the release inventory reports, separate from the byte-hygiene lines.
   fold  [--dir D] [--changelog C] [--keep] [--repo R] [--current V]
        validate the directory exactly as `check` does, then insert the assembled
        block at the top of the `## Unreleased` section and delete the consumed
@@ -66,6 +67,21 @@ is a fold output, not an unfalsifiable opinion; the owner gate stays on the
 release ACT (never self-grant a major), not on the arithmetic. The bump line is
 metadata: it never renders into the changelog entry.
 
+ADJUDICATION LEDGER (the freeze leg). R4 of the release-sequence adjudication
+binds the freeze: it refuses to tag while the adjudication ledger is nonzero.
+`plan --adjudication-ledger F` makes that mechanical: parse the ledger at F and
+refuse before any tag is created while a row is OPEN. A row is a line that, at
+column 0 (optionally after a list marker and a `[ ]`/`[x]` checkbox), starts
+with a row id `L-<digits>` at a word boundary — the shape the ruling names
+("backlog rows L-1..L-N"). Indented lines under a header continue that row; the
+first non-indented non-blank line ends it. A row is CLOSED when it carries a
+recorded disposition: an `[x]` checkbox on the header or the word
+"disposition"/"disposed" (case-insensitive) anywhere in the row text; any other
+row is OPEN. A missing ledger or one with zero rows REFUSES — plan is the strict
+gate and never reads an absent or empty file as a closed one. The check is
+plan-only: `fold` stays runnable at 03:00Z in a lane clone, and the tag is cut
+from a green plan, so the refusal lands before a tag name exists.
+
 Stdlib only (repo rule 4c.7). Run: python3 scripts/changelog_assemble.py check
 """
 from __future__ import annotations
@@ -83,6 +99,8 @@ HEADING = re.compile(r"^##\s")
 NESTED_LIST = re.compile(r"^\s+[-*+](?:\s|$)")
 BUMP_HEADER = re.compile(r"^bump:[ \t]*([A-Za-z]+)[ \t]*$")
 BUMP_RANK = {"patch": 0, "minor": 1, "major": 2}
+LEDGER_ROW = re.compile(r"^(?:[-*][ \t]*)?(?:\[([ xX])\][ \t]*)?(L-[0-9]+)\b")
+LEDGER_DISPOSED = re.compile(r"disposi", re.IGNORECASE)
 
 _CORE: dict = {}
 
@@ -324,10 +342,55 @@ def resolve_current(current: str | None) -> str:
     return core.plugin_version() if core else ""
 
 
-def release_plan(dirn: Path, repo: Path, current: str | None = None) -> dict:
+def adjudication_state(path: Path) -> dict:
+    """Parse one adjudication ledger per the ADJUDICATION LEDGER contract above.
+
+    Never raises: an unreadable ledger rides as `error` so the decider prints a
+    named refusal instead of crashing a 03:00Z cut. Returns
+    {path, ids, open, error} — `ids` in file order, `open` the subset with no
+    recorded disposition."""
+    out: dict = {"path": str(path), "ids": [], "open": [], "error": None}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        out["error"] = f"{exc.__class__.__name__}: {exc}"
+        return out
+
+    def close(row_id: str, closed: bool) -> None:
+        out["ids"].append(row_id)
+        if not closed:
+            out["open"].append(row_id)
+
+    cur_id: str | None = None
+    cur_closed = False
+    for ln in text.splitlines():
+        m = LEDGER_ROW.match(ln)
+        if m:
+            if cur_id is not None:
+                close(cur_id, cur_closed)
+            cur_id = m.group(2)
+            cur_closed = ((m.group(1) or "").lower() == "x"
+                          or bool(LEDGER_DISPOSED.search(ln[m.end():])))
+        elif cur_id is not None:
+            if ln.strip() == "" or ln[:1].isspace():
+                if LEDGER_DISPOSED.search(ln):
+                    cur_closed = True
+            else:
+                close(cur_id, cur_closed)
+                cur_id = None
+    if cur_id is not None:
+        close(cur_id, cur_closed)
+    return out
+
+
+def release_plan(dirn: Path, repo: Path, current: str | None = None,
+                 adjudication: str | None = None) -> dict:
     """The decider's verdict for a cut off `dirn` in repo `repo` (see module
     docstring BUMP LAW). `ok` is the only green an inventory may print as
-    release-identity evidence; parity and uniqueness are separate lines."""
+    release-identity evidence; parity and uniqueness are separate lines.
+    `adjudication` (when set) names a ledger file that must carry no open row
+    (see ADJUDICATION LEDGER): the freeze refuses to tag while the ledger is
+    nonzero, and `plan` is the last gate before a tag name exists."""
     core = _core()
     cur = resolve_current(current)
     code = (getattr(core, "CODE_VERSION", "") if core else "") or ""
@@ -357,11 +420,24 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None) -> dict:
         refusals.append(f"floor collision: v{floor} already on origin (peeled {(floor_tag['peeled'] or '?')[:12]})")
     elif floor_tag and floor_tag["state"] == "unknown":
         refusals.append(f"floor uniqueness unverified: {floor_tag['detail']}")
+    adj = None
+    if adjudication:
+        adj = adjudication_state(Path(adjudication))
+        if adj["error"]:
+            refusals.append(f"adjudication ledger unreadable ({adj['path']}: {adj['error']})"
+                            " — refusing to invent a closed ledger")
+        elif not adj["ids"]:
+            refusals.append(f"adjudication ledger carries no 'L-<n>' row ({adj['path']})"
+                            " — refusing to read an empty ledger as a closed one")
+        elif adj["open"]:
+            refusals.append("adjudication ledger open: "
+                            f"{len(adj['open'])} undisposed row(s) ({', '.join(adj['open'])})"
+                            " — freeze refuses to tag until every row carries a disposition")
     return {"current": cur or None, "code_version": code or None,
             "parity": ("ok" if cur == code else "drift") if cur and code else "unknown",
             "bumps": bumps, "bump": worst, "next": floor,
             "head": head, "declared_tag": declared, "reissue": reissue,
-            "floor_tag": floor_tag, "ok": not refusals, "refusals": refusals}
+            "floor_tag": floor_tag, "adjudication": adj, "ok": not refusals, "refusals": refusals}
 
 
 def fold_gate(dirn: Path, repo: Path, current: str) -> None:
@@ -433,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="store_true", help="fold: leave the fragment files in place")
     ap.add_argument("--repo", default=str(ROOT), help="plan/fold: git repo for tag/HEAD lookups")
     ap.add_argument("--current", default="", help="plan/fold: override the current version (default: plugin.yaml)")
+    ap.add_argument("--adjudication-ledger", default="", dest="adjudication_ledger",
+                    help="plan: ledger file that must carry no open row before the cut may proceed")
     ap.add_argument("--json", action="store_true", help="machine-readable summary")
     a = ap.parse_args(argv)
 
@@ -461,7 +539,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.verb == "plan":
         import json
-        rep = release_plan(dirn, Path(a.repo), current=a.current or None)
+        rep = release_plan(dirn, Path(a.repo), current=a.current or None,
+                           adjudication=a.adjudication_ledger or None)
         if a.json:
             print(json.dumps(rep, indent=2, sort_keys=True))
             return 0 if rep["ok"] else 1
@@ -472,6 +551,10 @@ def main(argv: list[str] | None = None) -> int:
               + ("  RE-ISSUE (tag target != HEAD)" if rep["reissue"] else ""))
         if rep["floor_tag"]:
             print(f"tag v{rep['next']}: {rep['floor_tag']['state']} — {rep['floor_tag']['detail']}")
+        if rep.get("adjudication"):
+            adj = rep["adjudication"]
+            print(f"ledger {adj['path']}: {len(adj['ids'])} row(s), {len(adj['open'])} open"
+                  + (f" — {adj['error']}" if adj["error"] else ""))
         for why in rep["refusals"]:
             print("REFUSE " + why)
         print(("OK" if rep["ok"] else "FAIL") + f": changelog_assemble plan ({len(rep['bumps'])} fragment(s))")

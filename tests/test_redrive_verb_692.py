@@ -38,6 +38,12 @@ Laws pinned here:
      default and REDRIVES (exit 0, REDRIVEN line echoing mode=same-fingerprint-resume);
      --mode=<bogus> exits 1 on the door's OWN typed refusal; an unknown extra
      argument is a usage fault (exit 2).
+  T  stamp law (bd_2026-11-13-v6kx): every preserved row's `at` is the
+     receipt's own wall-clock — `committed_at` else `started`, read back from
+     the record bytes — on the single-record branch (R2b) AND the fan-out item
+     branch (F). Pre-fix the door read `at`, a key node records never carry,
+     so the field was null on every receipt and the payload taught consumers
+     to ignore it.
 
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style). The stub
 hermes fails a FAILME-marked goal until $STUB_OK_FILE exists, so a lane goes
@@ -177,6 +183,23 @@ check("R2 the response enumerates the preserved completed receipts",
       {p["node"] for p in out.get("preserved", [])} == {"prep", "worka"}
       and all(p["status"] == "done" and p.get("efp") for p in out.get("preserved", [])),
       json.dumps(out.get("preserved"))[:220])
+
+# bd_2026-11-13-v6kx: the preserved row's `at` is the receipt's OWN wall-clock.
+# Node records have no `at` key — the runner writes `started` at spawn and
+# `committed_at` at the commit site — so the pre-fix `rec.get("at")` answered
+# null on every row, and an always-null field teaches consumers to drop the
+# payload. Read the record bytes back: the row must equal committed_at else
+# started, never null, never an invented stamp.
+def _rec(r, nid):
+    return json.loads((r / "nodes" / f"{nid}.json").read_text())
+
+_pres692 = out.get("preserved", [])
+check("R2b preserved[].at is the receipt's committed_at else started — non-null, byte-backed [bd_2026-11-13-v6kx]",
+      bool(_pres692) and all(
+          p.get("at") and p["at"] == (_rec(r1, p["node"]).get("committed_at")
+                                      or _rec(r1, p["node"]).get("started"))
+          for p in _pres692),
+      json.dumps(_pres692)[:260])
 check("S1 the scheduled redrive.request was CONSUMED (file gone, response says so)",
       out.get("scheduled_redrive") == "consumed" and not (r1 / "redrive.request").exists())
 check("S2 the P40 grant ledger zeroed at the generation boundary",
@@ -284,6 +307,34 @@ cli = subprocess.run([sys.executable, str(BUILD / "wf.py"), "redrive", "rd692-cl
 check("C3 CLI usage fault (unknown argument) exits 2 without touching the run",
       cli.returncode == 2 and "unknown argument" in cli.stdout and (r3 / "runner_exit.json").exists(),
       cli.stdout[-160:])
+
+# ================= F: the fan-out item branch stamps its commit time too =================
+# bd_2026-11-13-v6kx, second branch: DONE item legs are enumerated only under a
+# FAILED fan-out node (partial re-drive), and item records DO carry
+# `committed_at` (wf.commit_item_record) — so a null row here was the door
+# reading the wrong key, not the writer omitting a stamp.
+r4 = mk("rd692-item-at", [
+    {"id": "fan", "type": "agent", "goal": "GOAL-FAN {item}",
+     "fanout": {"items": ["FAILME-alpha", "beta"]}}])
+os.environ.pop("STUB_OK_FILE", None)          # leg 0 fails, leg 1 commits done
+booted4 = boot("rd692-item-at")
+check("F0 the item run ends with one DONE leg and one failed leg",
+      "WORKFLOW_FAILED" in booted4
+      and _rec(r4, "fan.0")["status"] == "failed" and _rec(r4, "fan.1")["status"] == "done",
+      booted4[-160:])
+FOK = HOME / "f-ok"; FOK.write_text("go")
+os.environ["STUB_OK_FILE"] = str(FOK)
+(r4 / "retry-window.json").unlink(missing_ok=True)
+# The enumeration is of receipts BEFORE re-drive, and the resumed aggregation
+# re-commits the surviving leg's record (a fresh committed_at), so the
+# read-back is against the pre-redrive bytes.
+_leg1_before = _rec(r4, "fan.1")
+out = call(action="redrive", run_id="rd692-item-at", mode="same-fingerprint-resume")
+_items = [p for p in out.get("preserved", []) if "item" in p]
+check("F1 the preserved DONE-leg row carries that leg's committed_at — non-null, byte-backed [bd_2026-11-13-v6kx]",
+      [p["item"] for p in _items] == ["1"]
+      and _items[0].get("at") and _items[0]["at"] == _leg1_before.get("committed_at"),
+      json.dumps(_items)[:260])
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

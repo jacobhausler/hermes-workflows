@@ -171,3 +171,16 @@ lost: its tool calls are journaled in the profile's state.db, and
 a restore dir — triage list by default, files + an unmatched-patch report
 with `--out`; exit 2 no session, 3 nothing journaled. The db is opened
 read-only.
+
+**Retry after a dead attempt.** The preamble's
+`git worktree add -b lane/<wp> <path>` dies before a revival's first move when
+the dead attempt left its branch behind (`fatal: a branch named 'lane/<wp>'
+already exists`). The three exits (no-`-b` checkout, `worktree prune`,
+`branch -f`) with their measured refusal texts — and the fact that an
+uncommitted tree stays recoverable while the worktree path is free — live on
+the one recovery page:
+[../scripts/lane-recovery.md](../scripts/lane-recovery.md).
+
+## Class notes: left_live_descendants (folded from AGENTS.md §3d for the hint cap)
+
+`left_live_descendants` (#61): the runner is process-tree aware — an exit-0 spawn is believed only when its own process group is empty (the /proc walk behind liveness). A child that BACKGROUNDED the real work (detached suite) and printed progress chatter is `failed` with the verdict law in the error, a fenced answer over a live tree commits `partial` with the tree killed and proven dead, and a retry never re-spawns while the prior attempt's tree lives: the ladder kills it and proves death by /proc re-walk, or fails closed. The walk is recursive and the tracked pid-set persists across retries (#61b): double-fork/setsid descendants that reparent before exit are still found, counted, and re-adopted by every later judgment — never under-counted. An unreadable /proc is UNSAFE, never empty: judgment and quarantine probes fail closed typed when the process table cannot be read (machines without procfs keep the honest-empty degradation). An adopted orphan whose tree outlives it never commits a clean `done` — the completeness error rides WITH the answer (`partial` + this class). The class is terminal — never re-driven by either retry ladder. #448 closes the reaping-race false-red: zombie, vanished-row-with-ESRCH and drained-during-check all count as REAPED (a bounded settle precedes every stuck verdict; the commit-edge quiesce's dead-or-empty result returns the record untouched, so a banked-complete node commits instead of dead-lettering); fail-closed stands only for a tree still non-zombie live after the settle.

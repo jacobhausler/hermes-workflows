@@ -378,7 +378,10 @@ def _retry_bake(args):
     """hw-23c: the door owns run.json meta; the runner has read retry_backoff /
     retry_budget from it since #5/Q4 but the door never wrote them — the knobs
     were test-only in practice. Bake the run args (validated) so an author can
-    reach them: retry_backoff [a, b] seconds, retry_budget N per-run draws."""
+    reach them: retry_backoff [a, b] seconds, retry_budget N per-run draws.
+    est-sy342.2: create_retry {cap, base_s, ceiling_s, jitter} retunes the
+    titled-session create rung (defaults: 4 fresh-skey re-drives, 20 s jittered
+    exponential to a 300 s ceiling, ±20 %); every draw still bills retry_budget."""
     baked = {}
     if "retry_backoff" in args:
         v = args["retry_backoff"]
@@ -395,6 +398,25 @@ def _retry_bake(args):
             baked["retry_budget"] = v
         else:
             return None, {"error": "retry_budget must be a non-negative integer"}
+    if "create_retry" in args:
+        v = args["create_retry"]
+        if not isinstance(v, dict) or set(v) - {"cap", "base_s", "ceiling_s", "jitter"}:
+            return None, {"error": "create_retry must be an object with optional keys "
+                                   "cap (int 0..8), base_s, ceiling_s, jitter "
+                                   "(non-negative numbers)"}
+        cr = {}
+        if "cap" in v:
+            x = v["cap"]
+            if type(x) is not int or not 0 <= x <= 8:
+                return None, {"error": "create_retry.cap must be an integer 0..8"}
+            cr["cap"] = x
+        for k, hi in (("base_s", 600.0), ("ceiling_s", 3600.0), ("jitter", 0.9)):
+            if k in v:
+                x = v[k]
+                if isinstance(x, bool) or type(x) not in (int, float) or not 0 <= x <= hi:
+                    return None, {"error": f"create_retry.{k} must be a number in [0, {hi}]"}
+                cr[k] = float(x)
+        baked["create_retry"] = cr
     return baked, None
 
 
@@ -841,6 +863,7 @@ WORKFLOW_PARAMS = {
         "from": {"type": "string", "description": "run: library graph name to replay (instead of graph or graph_path)."},
         "retry_backoff": {"type": "array", "items": {"type": "number"}, "description": "run only: two non-negative seconds [first, second] replacing the transient ladder's retry schedule (default: exponential, 2 s base, 30 s ceiling; est-9ceqc persists the backoff deadline + attempt count per node so a restart honors the window). The runner reads them from run.json meta; the node-level `retry` key caps attempts."},
         "retry_budget": {"type": "integer", "description": "run only: non-negative cap on total retry draws across ALL ladders for the run (default 6). A storm beyond the budget fails typed retry_skipped, never silently retries on."},
+        "create_retry": {"type": "object", "description": "run only: retunes the titled-session create rung (est-sy342.2) — the fresh-skey re-drive a `session_create_failed` death gets when the gateway answered session.create slower than the CLI's 30 s budget. Optional keys: cap (int 0..8, default 4 re-drives; 0 disables the rung), base_s (0..600, default 20 — exponential start), ceiling_s (0..3600, default 300), jitter (0..0.9, default 0.2, ±fraction on each delay). Each re-drive bills the shared retry_budget, and a create death paces EVERY new spawn in the run for its backoff window (spawn.paced events). Past the cap the class commits unrenamed; a dead attempt whose ledger billed work is never re-driven."},
         "run_context": {"type": ["string", "object"], "description": "run only: non-empty string seed appended to every first-wave agent (including agents behind gate-only paths), OR non-empty map of identifier keys to non-empty strings replacing only explicit {run.KEY} in node goals/contexts, node profiles, agent repo lanes, fan-out goals/item goals and gate questions. Library-sourced launches also render echo string output, gate options, wait.until_argv; every surviving ref refuses before any write. Inline argv retains its existing unbound-placeholder refusal. Missing keys/malformed bindings reject before any run write — as does a seed against a graph with {run.KEY} refs, or a JSON-encoded map passed as a string. Values are persisted in prompts; do not supply secrets. A seed cannot replace baked literals. A graph may declare its binding contract as the graph-level run_context key {required:[KEY...], defaults:{KEY:val}} — a missing required key rejects before any run write with error_type missing_run_context_keys. The door persists an effective MAP to run.json run_context_binding; an amend whose submitted node text still carries {run.KEY} re-binds from it, and refuses fail-closed (error_type amend_run_context_unbound / amend_run_context_rebind) when the run has no persisted binding to re-bind from (est-qohvi)."},
         "description": {"type": "string", "description": "save: one-line purpose shown by library/list."},
         "params": {"type": "object", "additionalProperties": {"type": "object"}, "description": "save: optional meta.params descriptions/default suggestions for run_context keys. Required keys derive from graph refs, never this metadata. Omission retains prior params; {} deliberately clears them. Missing/dead declarations warn, never prevent saving."},
@@ -859,7 +882,8 @@ WORKFLOW_PARAMS = {
             "description": (
             "run/save/submit/amend/validate: the whole graph — {name, nodes:[...], defaults:{…}} (defaults fills agent node keys the author left unset; explicit node keys always win) — node types agent, gate, echo, join, each carrying a CLOSED key set validated at the door. THE GRAMMAR IS NOT HERE: per-key rules, the bounded `when` expression, the fan-out/gate/join/include shapes and worked examples live in references/grammar.md in the `workflow` skill — read it before authoring your first graph. "
             "provider (optional explicit Hermes provider paired with model; passed as --provider; when unset it is INHERITED from a provider-qualified model alias/tier). reasoning (a hermes effort level validated PER ROUTE at the door against the resolved route's supported set — no silent downgrade and no clamped re-drive: the refusal names the nearest supported level. The builder never puts --reasoning on the child argv on this lineage: frozen-era flags are author metadata, operations.md §Spawn argv face). "
-            "fanout.items | items_from; an item's own `goal` key overrides a shared template goal. quorum (OPTIONAL positive int; ONLY when set: once quorum items have committed, the still-running stragglers are cancelled with error_class 'cancelled' and excluded from the failure math; when unset there is NO default — the fan-out waits for every item). resume_hint (bool, optional; prompt-side only, never part of the fingerprint — grammar.md). "
+            "fanout.items | items_from; an item's own `goal` key overrides a shared template goal. quorum (OPTIONAL positive int: authored race — once quorum items commit, still-running stragglers cancel with error_class 'cancelled', excluded from the failure math). "
+            "Unset is the zero-loss default race at n>=3: the wave commits at the implicit majority n//2+1, UN-STARTED lanes cancel (zero tokens), RUNNING lanes always land; n<=2 waits for every item, as does the authored quorum_mode:\"all\" opt-out; quorum_drain_s authors a bounded drain window. resume_hint (bool, optional; prompt-side only, never part of the fingerprint — grammar.md). "
             "repo (optional path — absolute or run-dir-relative — of the git lane this node owns: a done/partial over uncommitted TRACKED changes commits failed incomplete_work, not a false hand-off; commit, then amend/re-run re-drives).Composite graphs: `include:[{as, use, seeds?, exports?}]` expands library graphs at materialize time; nodes land namespaced `alias__<id>`; "
             "graph.json is the EXPANDED, include-STRIPPED truth (save(run_id) of a composite run refuses — save the author graph inline); "
             "guard refusals return errors:[{node:'include:<alias>', field, msg, example}], resolver warnings echo as include_notes. "
@@ -5110,6 +5134,18 @@ def _watchdog_module():
     except Exception:
         return None
 
+def _receipt_at(rec):
+    """When a preserved receipt landed, read from the keys a record ACTUALLY
+    carries (bd_2026-11-13-v6kx). The runner writes `started` at spawn
+    (wf.py spawn/record paths) and `committed_at` at the commit site
+    (wf.commit_item_record); node records have no `at` key, so the old
+    `rec.get("at")` made `preserved[].at` null on EVERY receipt — a payload
+    field that teaches consumers to ignore the payload. Commit time wins
+    where the writer left one; null remains where a receipt genuinely has no
+    wall-clock (a gate record, a skipped leg) — honest unknown, never an
+    invented now()."""
+    return rec.get("committed_at") or rec.get("started") or None
+
 def act_redrive(args):
     """#692 slice 1: the engine lifecycle REDRIVE verb (action=redrive).
 
@@ -5135,7 +5171,13 @@ def act_redrive(args):
 
     The response enumerates both sides of the transaction: which nodes re-run
     and which completed-work receipts the resume preserves (receipts before
-    re-drive). A pending watchdog `redrive.request` is CONSUMED here — the
+    re-drive). Every preserved row carries `at` — the receipt's own
+    wall-clock, read as `committed_at` else `started` (node records write
+    neither under an `at` key, so the old `rec.get("at")` was null on every
+    row and the field taught consumers to ignore the payload
+    [bd_2026-11-13-v6kx]); it stays null only where a receipt has no
+    wall-clock at all, never an invented now(). A pending watchdog
+    `redrive.request` is CONSUMED here — the
     verb is that mechanism's consumer, the tick keeps scheduling, no second
     scheduler. The respawn goes through the door's ONE bridge (reaper then
     spawn), so a SIGKILL scene still gets its interruption receipts before
@@ -5205,12 +5247,12 @@ def act_redrive(args):
                         continue                  # already stale: the runner treats it as pending
                     if irec.get("status") in ("done", "partial", "skipped"):
                         preserved.append({"node": nid, "item": p.stem[len(nid) + 1:],
-                                          "status": irec["status"], "at": irec.get("at"),
+                                          "status": irec["status"], "at": _receipt_at(irec),
                                           "efp": irec.get("efp")})
                     elif irec.get("status") == "failed":
                         deletes.append(p)         # only the failed leg re-runs; done legs stay
             elif s_val in ("done", "partial", "skipped"):
-                preserved.append({"node": nid, "status": s_val, "at": (rec or {}).get("at"),
+                preserved.append({"node": nid, "status": s_val, "at": _receipt_at(rec or disk),
                                   "efp": (rec or {}).get("efp")})
             elif s_val == "pending" and dstat in ("done", "partial", "skipped"):
                 drifted.append(nid)               # committed receipt, moved fingerprint

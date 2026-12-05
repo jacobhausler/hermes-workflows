@@ -436,6 +436,15 @@ if _FAKE_MODE == "typed_maxturns": # core -Q turn report carries the loop's type
                        "turn_exit_reason": "max_iterations_reached(61/60)"}, f)
     print("partial answer before the cap")
     sys.exit(2)
+if _FAKE_MODE == "typed_submit_unknown":
+    with open(os.environ["HERMES_QUIET_TURN_REPORT_FILE"], "w") as f:
+        json.dump({"pid": os.getpid(), "exit_code": 1, "reply": "",
+                   "turn_exit_reason": "submit_outcome_unknown"}, f)
+    if os.environ.get("FAKE_SUBMIT_FENCE") == "1":
+        print('```json\n{"result": "contradictory fence"}\n```')
+    else:
+        print("The gateway did not confirm the submission.")
+    sys.exit(int(os.environ.get("FAKE_RC", "1")))
 if _FAKE_MODE == "typed_empty_report":  # report exists WITHOUT a typed reason: must stay unknown
     _rp = os.environ.get("HERMES_QUIET_TURN_REPORT_FILE")
     if _rp:
@@ -656,6 +665,47 @@ if "DEADSEAT" in q:
     if _dsp != "NONE":
         print(open(_dsp).read(), flush=True)
     sys.exit(int(os.environ.get("FAKE_RC", "1")))
+if os.environ.get("FAKE_PACE_LOG"):        # est-sy342.2 pacing proof: one wall-clock
+    with open(os.environ["FAKE_PACE_LOG"], "a") as f:   # stamp per spawn, append order
+        f.write("%.3f\n" % time.time())
+if _FAKE_MODE == "create_fail":
+    # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
+    # the titled-session create times out at the gateway — the CLI prints its
+    # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
+    # spawns fail (FAKE_CREATE_FAILS, default always), later spawns answer.
+    # Counter keys: per goal line, or ONE shared run counter with
+    # FAKE_CREATE_SHARED=1 (the pacing pin: only the first spawn fails).
+    # FAKE_CREATE_API=1 registers a state.db row with api_calls=2 before dying
+    # (the contradicting-ledger control: a create death that billed work must
+    # stay terminal). FAKE_CREATE_FENCED=1 rides a schema-valid fence along
+    # (the harvest-outranks-the-class control).
+    _cf_key = ("shared" if os.environ.get("FAKE_CREATE_SHARED") else
+               "".join(ch for ch in (q.splitlines()[0] if q.strip() else "x")
+                       if ch.isalnum())[:24] or "x")
+    _cf_cnt = 0
+    if os.environ.get("FAKE_ATTEMPT_DIR"):
+        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
+        _cf_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "cf-" + _cf_key)
+        _cf_cnt = int(open(_cf_p).read()) if os.path.exists(_cf_p) else 0
+        open(_cf_p, "w").write(str(_cf_cnt + 1))
+    if _cf_cnt < int(os.environ.get("FAKE_CREATE_FAILS", "9999")):
+        _cf_hold = float(os.environ.get("FAKE_CREATE_HOLD", "0") or 0)
+        if _cf_hold:
+            time.sleep(_cf_hold)
+        if os.environ.get("FAKE_CREATE_API") == "1":
+            _fake_state_row(2)   # positive ledger evidence -> rung must refuse
+        if os.environ.get("FAKE_CREATE_FENCED") == "1":
+            print("```json\n" + json.dumps({"result": "answer-on-dead-create"}) + "\n```",
+                  flush=True)
+        _cf_title = (args[args.index("--continue") + 1] if "--continue" in args
+                     else "wf:create-fail:a0")
+        print("Gateway connection failed; no local fallback (TimeoutError)", flush=True)
+        print("Gateway did not answer session.create", flush=True)
+        print(f"No session found matching '{_cf_title}' and a new titled "
+              "session could not be created.", flush=True)
+        sys.exit(1)
+    print("```json\n" + json.dumps({"result": "created-on-redrive"}) + "\n```", flush=True)
+    sys.exit(0)
 if _FAKE_MODE == "lease_busy":
     # lease-busy (2026-10-03 field shape): attempt 1 prints the CLI's dead-session
     # banner + the CLI's fail-closed lease notice verbatim and exits 130 (the CLI's

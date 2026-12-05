@@ -89,6 +89,12 @@ typically a re-issue (the declared version's tag points at a different commit
 than HEAD) or a floor whose tag already exists. The number is fold output, not
 opinion; the owner gate ("never self-grant a major") stays on the release ACT.
 
+When a design adjudication names backlog rows, the release commit also passes
+`--adjudication-ledger <file>`: the cut refuses while any row (`L-<n>` headers;
+closed by a `[x]` checkbox or a "disposition" in the row text) is undisposed —
+freeze refuses to tag while the ledger is nonzero. A missing or row-less ledger
+refuses too: the strict gate never reads an absent file as a closed one.
+
 ## At release
 
 The release commit runs `fold`. It validates the directory first — the same refusals

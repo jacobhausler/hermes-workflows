@@ -21,6 +21,13 @@ turn cap, return the JSON required by its schema, and add no trailing commentary
 A complete answer does not make a nonzero exit successful; a harvested partial can
 still block plain downstream edges.
 
+For a finite wall, the runner stamps a fresh per-spawn submit/recovery cutoff
+after seat admission and any retry wall clamp. A compatible quiet child can use
+it to settle a lost acknowledgement before the wall kill, with headroom for its
+own PID-bound turn report (one fifth of the wall, capped at two seconds). This
+does not move the runner wall or its activity extension, cancel an accepted
+turn, or make the absence of a report proof that nothing was sent.
+
 ## Turn accounting — `api_calls` is the counter that kills
 
 `max_turns` is billed **per API call**. The cap does NOT ride the child CLI

@@ -111,13 +111,16 @@ check("K2 an undeclared node keeps task_total_ceiling='not_enforced' verbatim",
 
 
 # ---------- E/N: the end-to-end enforcement legs ------------------------------
-def drive(goal, node_extra):
+def drive(goal, node_extra, launcher=None):
     """Run one solo-agent-node graph with the fake child; return (resp, run_dir, record, pids)."""
     home = Path(tempfile.mkdtemp(prefix="wf-ceiling-e2e-"))
     runs = home / "runs"
     runs.mkdir()
     fake = home / "fake-hermes"
-    shutil.copy(ROOT / "tests" / "fake_hermes.py", fake)
+    if launcher is None:
+        shutil.copy(ROOT / "tests" / "fake_hermes.py", fake)
+    else:
+        fake.write_text(launcher, encoding="utf-8")
     os.chmod(fake, 0o755)
     pidlog = home / "pids.log"
     env = {**os.environ, "HERMES_HOME": str(home), "WF_RUNS_ROOT": str(runs),
@@ -249,6 +252,33 @@ check("E-att1 the fold reports the LATEST attempt's counts only (per-attempt law
 check("E-att2 ceiling judgment on the fold sees 4 vs declared 3 (hit), never a cumulative 6",
       _folded.get("api_calls", 0) == 4, str(_folded))
 shutil.rmtree(_att_run, ignore_errors=True)
+
+NATIVE_REFUSAL = r'''
+import json, os, sys
+from pathlib import Path
+with Path(os.environ['FAKE_PID_LOG']).open('a') as log:
+    print(os.getpid(),file=log)
+args=sys.argv[1:]
+prompt=Path(args[args.index('--query-file')+1]).read_text()
+expected='0' if 'NATIVE-ZERO' in prompt else '3'
+reason=('provider_request_ceiling_exceeded' if 'NATIVE-ZERO' in prompt
+        else 'provider_request_ceiling_unsupported_route')
+if 'NATIVE-PEER' not in prompt and '--max-provider-requests' in args:
+    assert args[args.index('--max-provider-requests')+1]==expected
+    Path(os.environ['HERMES_QUIET_TURN_REPORT_FILE']).write_text(json.dumps({'turn_exit_reason':reason}))
+elif 'NATIVE-PEER' in prompt:
+    assert '--max-provider-requests' not in args
+print('```json\n{"result":"canary"}\n```')
+sys.exit(1 if 'NATIVE-ALT' in prompt else 0)
+'''
+native_launcher = f"#!{sys.executable}\n" + NATIVE_REFUSAL
+for prompt, cap, expect in (("NATIVE-ZERO", 0, "ceiling_exceeded"), ("NATIVE-ALT", 3, "config_input")):
+    _, run_dir, rec, pids = drive(prompt, {"max_api_calls": cap, "retry": {"transient": 1, "bounded": 1}}, native_launcher)
+    check(f"{prompt} carries its exact cap and settles the typed refusal once",
+          (rec.get("status"),rec.get("error_class"),rec.get("attempts"),len(pids)) == ("failed",expect,1,1),
+          str({k:rec.get(k) for k in ("status","error_class","attempts")}))
+_, _, rec, pids = drive("NATIVE-PEER", {}, native_launcher)
+check("NATIVE-PEER runs with the original uncapped argv", rec.get("status")=="done" and len(pids)==1)
 
 shutil.rmtree(_HOME, ignore_errors=True)
 print("RESULT", "PASS" if ok else "FAIL", flush=True)

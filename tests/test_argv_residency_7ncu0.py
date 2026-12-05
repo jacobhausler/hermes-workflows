@@ -112,6 +112,9 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-") as tdir:
     check("grammar: volatile absolute argv[0] refused",
           any("until_argv" in (e.get("field") or "") or "resid" in e.get("msg", "").lower()
               for e in err), err)
+    check("grammar: residency refusal names WF_ARGV_STABLE_ROOTS",
+          any("WF_ARGV_STABLE_ROOTS" in e.get("msg", "") for e in err
+              if "until_argv" in (e.get("field") or "")), err)
     check("grammar: PATH-relative argv[0] stays legal",
           wfcommon.wait_spec_ok({"until_argv": ["git", "status"]}) == [])
     os.environ["WF_ARGV_STABLE_ROOTS"] = str(homeR)
@@ -134,6 +137,8 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-") as tdir:
     except ValueError as e:
         check("bake: volatile plugin root refused", "resid" in str(e).lower()
               or "worktree" in str(e).lower(), e)
+        check("bake: refusal names WF_ARGV_STABLE_ROOTS",
+              "WF_ARGV_STABLE_ROOTS" in str(e), e)
     stable_root = T / "plugin"
     stable_root.mkdir()
     (stable_root / "wf.py").write_text("# stub\n")
@@ -179,9 +184,13 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-boundary-") as tdir:
     # issue #649: a patched WF_ARGV_STABLE_ROOTS REPLACES the install defaults, so
     # on hosts whose python3 lives under ~/.hermes/installs the interpreter operand
     # alone would flip the -O cases. Declaring the resolved interpreter directory
-    # keeps residency identical for /usr, /opt, and installs-tree interpreters
-    # (venv symlinks resolve to the real binary's directory).
-    interp_root = str(Path(sys.executable).resolve().parent)
+    # keeps residency identical for /usr, /opt, and installs-tree interpreters.
+    # oit0: also declare the launch directory — the literal end of the chain. A
+    # uv launcher symlink or a venv bin resolves to a different directory, and
+    # the residency law judges the literal and the resolved path together, so
+    # the chain's endpoints are both part of the interpreter's install layout.
+    interp_root = os.pathsep.join(dict.fromkeys(
+        (str(Path(sys.executable).parent), str(Path(sys.executable).resolve().parent))))
     with patch.dict(os.environ, {"WF_ARGV_STABLE_ROOTS": str(stable) + os.pathsep + interp_root}):
         errors = wfcommon.wait_spec_ok({"until_argv": [sys.executable, str(volatile)]})
         check("boundary: interpreter does not hide a volatile script operand",

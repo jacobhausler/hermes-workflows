@@ -181,7 +181,7 @@ See [grammar](references/grammar.md#terminal-postmortem-optional) for validation
 publication guards, and crash recovery.
 
 - `node.failed` events carry `error_class` from the closed set defined in code
-  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|spawn|stale_graph|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
+  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|session_create_failed|spawn|stale_graph|submit_outcome_unknown|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
@@ -201,25 +201,10 @@ publication guards, and crash recovery.
   explicit `0` off-sentinel. The door refuses the
   whole launch before any write or spawn; an already-running runner fails the node. Never
   retried, never silently defaulted to `SEATS_DEFAULT`.
-  `left_live_descendants` (#61): the runner is process-tree aware — an exit-0 spawn is
-  believed only when its own process group is empty (the /proc walk behind liveness). A
-  child that BACKGROUNDED the real work (detached suite) and printed progress chatter is
-  `failed` with the verdict law in the error, a fenced answer over a live tree commits
-  `partial` with the tree killed and proven dead, and a retry never re-spawns while the
-  prior attempt's tree lives: the ladder kills it and proves death by /proc re-walk, or
-  fails closed. The walk is recursive and the tracked pid-set persists across retries
-  (#61b): double-fork/setsid descendants that reparent before exit are still found,
-  counted, and re-adopted by every later judgment — never under-counted. An unreadable
-  /proc is UNSAFE, never empty: judgment and quarantine probes fail closed typed when
-  the process table cannot be read (machines without procfs keep the honest-empty
-  degradation). An adopted orphan whose tree outlives it never commits a clean `done`
-  — the completeness error rides WITH the answer (`partial` + this class). The class
-  is terminal — never re-driven by either retry ladder. #448 closes the reaping-race
-  false-red: zombie, vanished-row-with-ESRCH and drained-during-check all count as
-  REAPED (a bounded settle precedes every stuck verdict; the commit-edge quiesce's
-  dead-or-empty result returns the record untouched, so a banked-complete node
-  commits instead of dead-lettering); fail-closed stands only for a tree still
-  non-zombie live after the settle.
+  `left_live_descendants` (#61): process-tree liveness law — believed-empty groups,
+  recursive re-adoption, unreadable /proc fail-closed, and the #448 reaped verdicts are
+  folded for the hint cap: [references/example-tour.md](references/example-tour.md)
+  §Class notes: left_live_descendants.
   `stale_graph` (est-byft8): a spawn that queued on the global agent seat and reached
   the Popen instant AFTER an amend moved its effective fingerprint is refused typed —
   the queued definition never launches. The comparison is the replay-skip efp law
@@ -379,7 +364,7 @@ python3 scripts/suite.py . ci-out --shard 3/8     # one CI lane (sorted-list pos
 python3 scripts/suite.py . ci-out --merge ci-out-shard-0 … ci-out-shard-7   # fan-in: fuses lane ledgers, refuses missing/interrupted/empty lanes
 hermes plugins validate .                         # manifest + SDK-surface + security scan
 python3 wf.py validate [--json] <graph.json>      # door graph lint; exit 0/1/2 (#474)
-python3 scripts/make_public.py /tmp/public-tree   # private-string audit; must print "0 scrub hits"
+python3 scripts/make_public.py "$(mktemp -d)/pub" # private-string audit; must print "0 scrub hits"
 ```
 
 A change is done when: targeted test, full suite, and validate green; scrub prints
@@ -445,7 +430,7 @@ Optional AST-only exploration aid, folded to [references/graphify-navigation.md]
 # bump: minor fragment; re-pin README.md badge + install fallback ref, and
 # docs/catalog/disclosure-check.md cites.
 python3 scripts/changelog_assemble.py fold
-python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py /tmp/pub
+python3 scripts/suite.py . ci-out && hermes plugins validate . && python3 scripts/make_public.py "$(mktemp -d)/pub"
 python3 scripts/pack.py                            # artifacts/hermes-workflows-<v>.zip + .sha256
 git tag v<floor> && git push origin v<floor>
 ```

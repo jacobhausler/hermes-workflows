@@ -71,6 +71,27 @@ Named data shapes you will read:
    # definition itself must change (efp law: operations.md; annotate needs no re-drive)
    ```
 
+## Re-adding the lane worktree after a dead attempt
+
+A revival that replays the lane preamble's `git worktree add -b lane/<wp> <path>`
+dies before its first move when the dead attempt left the branch behind —
+`fatal: a branch named 'lane/<wp>' already exists` (rc 255), and the lane author
+re-derives the workaround every time. Inspect the corpse first
+(`git log --oneline origin/main..lane/<wp>`), then take one of three exits.
+All three refusal texts below are measured, not remembered.
+
+| Situation | Command | Why this is the exit |
+|---|---|---|
+| The branch carries work worth keeping | `git worktree add <path> lane/<wp>` | the no-`-b` form checks the existing branch out instead of trying to create it (measured rc 0) |
+| The branch is spent; the leg restarts from base | `git worktree remove <path>` (or `git worktree prune` once the directory is gone), then `git branch -f lane/<wp> origin/main` | `branch -f` refuses while any worktree holds the branch: `fatal: cannot force update the branch '…' used by worktree at '…'` (rc 128) |
+| The directory was deleted but git still tracks it | `git worktree prune` | the re-add otherwise dies with `fatal: '<path>' is a missing but already registered worktree; use 'add -f' to override, or 'prune' or 'remove' to clear` |
+
+A dead attempt that left an **uncommitted** tree is still salvageable while its
+worktree path is free: step 3's journal replay rebuilds the tree from the
+journaled calls, so the redo starts from the wreckage instead of from zero
+(precedent: a campaign leg whose worktree path was free re-used the replayed
+tree instead of re-running the lane).
+
 ## Worktree paths
 
 - Lane worktrees are the run's own (one runner per worktree; `lane_key` per lane

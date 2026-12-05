@@ -723,21 +723,27 @@ def iter_run_dirs(roots, reverse=False):
         roots = [roots]
     seen, out = set(), []
     for root in roots:
+        logical = Path(root)
         try:
-            entries = sorted(Path(root).iterdir(), reverse=reverse)
-        except OSError:
+            physical = logical.resolve()
+            with os.scandir(physical) as listing:
+                entries = sorted(listing, key=lambda e: os.path.normcase(e.name), reverse=reverse)
+        except (OSError, RuntimeError):
             continue
-        for r in entries:
+        for entry in entries:
             try:
-                if r.name.startswith(".") or not r.is_dir():
+                if entry.name.startswith(".") or not entry.is_dir():
                     continue
-                key = r.resolve()
-            except OSError:
+                key = physical / entry.name
+                # A direct directory already has its realpath under this resolved root.
+                if entry.is_symlink() or os.name == "nt":
+                    key = key.resolve()
+            except (OSError, RuntimeError):
                 continue
             if key in seen:
                 continue
             seen.add(key)
-            out.append(r)
+            out.append(logical / entry.name)
     return out
 
 
@@ -1429,6 +1435,11 @@ DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "mod
                  # est-2ek.1.164: the transport fallback rungs fill from graph
                  # defaults like any defaults key (per-node key wins).
                  "fallback_models",
+                 # FB-E1 (est-orcj9.60): the after-partial consumption policy gains a
+                 # graph-level default — `defaults.after_partial: true` opts EVERY
+                 # agent/gate node into consuming a partial ancestor's harvest, so a
+                 # mid-wave partial never needs an 8-node amend. Per-node key wins.
+                 "after_partial",
                  "retry"}   # hw-23c: the retry block rides defaults too (per-node key wins)
 # Shape presets (sprint101 #11): max_turns/timeout per rough node shape = the p95 of
 # SUCCESSFUL agent nodes per shape, measured 2026-09-25 over the run dirs behind
@@ -1481,6 +1492,10 @@ def _defaults_errors(d):
         E("defaults.model", "model must be a string")
     if d.get("require_route") is not None and not isinstance(d.get("require_route"), bool):
         E("defaults.require_route", f"require_route {d['require_route']!r} must be a boolean")
+    if "after_partial" in d and not isinstance(d["after_partial"], bool):
+        # FB-E1 (est-orcj9.60): same bar the per-node key gets (e68544a37be37657:
+        # an unvalidated truthy is never enough to open a harvest edge).
+        E("defaults.after_partial", f"after_partial {d['after_partial']!r} must be a boolean")
     if "provider" in d:
         p = d.get("provider")
         if not isinstance(p, str) or not p or p.strip() != p:
@@ -1562,6 +1577,15 @@ def apply_graph_defaults(graph):
             pre = defaults.get("context") or ""
             if pre and not _preamble_baked(pre, str(n.get("context") or "")):
                 n["context"] = pre + ("\n\n" + n["context"] if n.get("context") else "")
+        # FB-E1 (est-orcj9.60): `after_partial` bakes from defaults into the kinds
+        # that carry the key (agent AND gate; echo is refused it by the validator).
+        # Standard precedence — the explicit per-node key wins; fill only what the
+        # author left unset. The runner logs node.partial_default_pass when this
+        # default is what releases a node onto a partial ancestor (loud, never
+        # silent: the operator must see a wave consuming a half-dead child's work).
+        if kind(n).spawns is not None and n.get("after_partial") is None \
+                and "after_partial" in defaults:
+            n["after_partial"] = defaults["after_partial"]
         nodes.append(n)
     return dict(graph, nodes=nodes)
 
@@ -2954,7 +2978,7 @@ GRAPH_KEY_MIN_VERSION = {
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.2.0"
+CODE_VERSION = "2.3.1"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -5327,7 +5351,12 @@ def dead_end_forks(nodes, states, rec_of=None):
 
 # ---------- the ONE read model ----------
 
-WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s"}
+WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s", "check_timeout_s"}
+
+# est-orcj9.214: a cold-spawned CLI writeback probe needs tens of seconds on a
+# loaded host; an until_argv attempt killed below this floor is a written lie
+# (the park retries, the callback dies mid-write). Advisory floor only, never fatal.
+PROBE_BUDGET_FLOOR_S = 30
 
 VOLATILE_PATH_SEGMENTS = {".worktrees", "worktrees", "grafts", "lanes", "scratch", "tmp", "cache", "workflows"}
 
@@ -5445,11 +5474,14 @@ def argv_residency(argv, stable_roots=None, *, allow_templates=False):
     return out
 
 def wait_spec_ok(w):
-    """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?}: a machine-answered gate.
-    wait_s alone = timer. until_argv = a fixed argv list (never a shell string) re-run
-    every every_s until exit 0. At least one of wait_s/until_argv. timeout_s bounds the
-    whole park (default 3600, max 86400). Returns a LIST of {field, msg} dicts (empty
-    = ok); field None names the wait block itself, else a sub-key."""
+    """gate.wait = {wait_s?, until_argv?, every_s?, timeout_s?, check_timeout_s?}:
+    a machine-answered gate. wait_s alone = timer. until_argv = a fixed argv list
+    (never a shell string) re-run every every_s until exit 0. At least one of
+    wait_s/until_argv. timeout_s bounds the whole park (default 3600, max 86400).
+    check_timeout_s bounds ONE until_argv attempt (est-orcj9.214): without it the
+    per-attempt kill stays the legacy cadence cap min(every_s, 300), so a fast
+    cadence silently starves a slow probe. Returns a LIST of {field, msg} dicts
+    (empty = ok); field None names the wait block itself, else a sub-key."""
     out = []
     def E(field, msg):
         out.append({"field": field, "msg": msg})
@@ -5459,10 +5491,13 @@ def wait_spec_ok(w):
         E(k, f"unknown key {k!r}; allowed: {sorted(WAIT_KEYS)}")
     if w.get("wait_s") is None and not w.get("until_argv"):
         E(None, "needs wait_s and/or until_argv")
-    for k, hi in (("wait_s", 86400), ("every_s", 3600), ("timeout_s", 86400)):
+    for k, hi in (("wait_s", 86400), ("every_s", 3600), ("timeout_s", 86400),
+                  ("check_timeout_s", 86400)):
         v = w.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool) or v <= 0 or v > hi):
             E(k, f"{k} must be a number in (0, {hi}]")
+    if w.get("check_timeout_s") is not None and not w.get("until_argv"):
+        E("check_timeout_s", "check_timeout_s bounds an until_argv attempt; this wait has no until_argv")
     argv = w.get("until_argv")
     if argv is not None and (not isinstance(argv, list) or not argv
                              or not all(isinstance(a, str) and a for a in argv)):
@@ -5470,7 +5505,8 @@ def wait_spec_ok(w):
     elif isinstance(argv, list) and argv:
         for finding in argv_residency(argv, allow_templates=True):
             E("until_argv", f"argv[{finding['index']}] {finding['entrypoint']!r} is not resident "
-              f"({finding['status']}: {finding['detail']}); use a stable install root")
+              f"({finding['status']}: {finding['detail']}); use a stable install root "
+              f"(WF_ARGV_STABLE_ROOTS declares additional roots, path-separated)")
     return out
 
 # Lint the publishing shapes, not the separate gate mirror: a pass-skip
@@ -5487,8 +5523,11 @@ def gate_skip_output(when, fingerprint):
 
 GATE_OUT_SKIP_PASS = frozenset(gate_skip_output(None, None))
 GATE_OUT_TIMER = GATE_OUT_COMMON | frozenset({"waited_s"})
+# check_budget_s (est-orcj9.214): the ACTUAL per-attempt kill budget the probe ran
+# under — released answers carry it so a reader never has to re-derive the cap.
 GATE_OUT_CHECK = GATE_OUT_TIMER | frozenset({"attempt", "last_exit",
-                                             "stdout_tail", "stderr_tail"})
+                                             "stdout_tail", "stderr_tail",
+                                             "check_budget_s"})
 
 
 def gate_committed_fields(node):
@@ -5520,7 +5559,7 @@ def gate_can_pass_skip(node):
 def validate_graph_warnings(nodes):
     """hw-udg: SEMANTIC lints for the validate action's warnings
     channel — advisory {node, field, msg} rows, NEVER fatal (host-dependent paths
-    must not block a portable graph). Three classes validate structurally green
+    must not block a portable graph). Four classes validate structurally green
     and misbehave at runtime: (1) a `when` operand `out.<head>.<field>` whose head
     declares an object schema that does not declare that field — the validator is
     forgiving and the runner commits agent output raw, so the branch is dead
@@ -5531,7 +5570,9 @@ def validate_graph_warnings(nodes):
     wait probe whose argv[0] cannot be exec'd on this host — the park re-runs it
     every tick and FileNotFoundError-loops until timeout_s (masked-digit path
     copies are a classic source); (3) fanout.quorum below the literal item count —
-    the stragglers cancel at the quorum moment, possibly mid-flight. Accepts a
+    the stragglers cancel at the quorum moment, possibly mid-flight; (4) a machine
+    gate whose per-attempt probe budget is cadence-capped below the subprocess
+    floor — wait.check_timeout_s decouples it (est-orcj9.214). Accepts a
     node list or a graph object, like validate_graph_errors. Read-only, no spawn."""
     if isinstance(nodes, dict):
         nodes = nodes.get("nodes")
@@ -5606,6 +5647,25 @@ def validate_graph_warnings(nodes):
                                 "msg": f"probe {a0!r} is not executable on the validating host — "
                                        "the gate would park re-running it until timeout_s (host "
                                        "check only: the launch host may differ)"})
+                # (4) est-orcj9.214: cadence-capped probe budget. Without an explicit
+                # wait.check_timeout_s the runner kills each attempt at min(every_s,300),
+                # so a fast cadence is a HIDDEN kill budget — a writeback-class probe
+                # dies mid-write (last_exit=-9) every tick while the park looks healthy.
+                # Advisory only; an explicit check_timeout_s below the floor is an
+                # informed authorial choice and stays quiet.
+                if wait.get("check_timeout_s") is None:
+                    _ev = wait.get("every_s", 60)
+                    if isinstance(_ev, (int, float)) and not isinstance(_ev, bool):
+                        _cap = min(float(_ev), 300)
+                        if _cap < PROBE_BUDGET_FLOOR_S:
+                            out.append({"node": nid, "field": "wait.every_s",
+                                        "msg": f"probe budget is cadence-capped: each until_argv "
+                                               f"attempt is killed at min(every_s,300) = {_cap:g}s, "
+                                               f"under the {PROBE_BUDGET_FLOOR_S:g}s subprocess "
+                                               f"floor — a probe that does real work can die "
+                                               f"mid-write (last_exit=-9) while the park retries; "
+                                               f"set wait.check_timeout_s to give the probe its "
+                                               f"own budget"})
         fo = n.get("fanout")
         if isinstance(fo, dict):
             items, q = fo.get("items"), fo.get("quorum")
@@ -5675,11 +5735,36 @@ def dep_satisfied(states, a, allow_partial=False):
     with `done` for RELEASE: a plain after-edge is NOT satisfied by a `partial`
     (the child died mid-work — releasing verify/suite onto an incomplete
     candidate is the false-green class). A descendant that genuinely wants the
-    harvest opts in per-node with `after_partial: true` (agent/gate key)."""
+    harvest opts in per-node with `after_partial: true` (agent/gate key), or
+    graph-wide with `defaults.after_partial: true` (FB-E1 est-orcj9.60 — baked
+    onto every agent/gate node by apply_graph_defaults, so ONE truth reaches
+    runner and read model)."""
     st = states.get(a)
     if st == "partial":
         return bool(allow_partial)
     return st in ("done", "skipped")
+
+
+def gate_question(node, nodes):
+    """FB-E1 (est-orcj9.60): the question text a held human gate SURFACES —
+    the author's `question` verbatim, or a synthesized default when the gate
+    was authored without one, so `gate.held`, the status held face, and the
+    owner notice never render a bare null the releaser must decode by opening
+    graph.json. Synthesized: 'Release <id>? downstream: <ids> to run' (direct
+    dependents, sorted ascending — a TOTAL order independent of graph re-order,
+    collapse-to-one law; alphabetical is the only stable choice over a set of
+    ids); with no dependents, 'Release <id>?' (releasing settles the branch).
+    Pure over (node, nodes): never mutates, never reads disk."""
+    q = node.get("question")
+    if isinstance(q, str) and q.strip():
+        return q
+    gid = node.get("id")
+    down = sorted(n["id"] for n in nodes
+                  if isinstance(n, dict) and n.get("id") and n.get("id") != gid
+                  and gid in (n.get("after") or []))
+    if down:
+        return f"Release {gid}? downstream: {', '.join(down)} to run"
+    return f"Release {gid}?"
 
 def released_partials(nodes, states, recs):
     """hw-sq1 (joint peer-estate ruling 2): the PRODUCER
@@ -6337,6 +6422,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # (PR #47 round-3 sibling gap: 50 rows spawned 50 children).
     _lock_state = lock_state if lock_state is not None else runner_lock_state(r)
     live = runner_alive(r, lock_state=_lock_state)
+    # The writer commits node records before publishing its exit receipt.
+    # Read in reverse order so a new done verdict cannot promote an older
+    # snapshot that missed the last node's output.
+    exit_state = runner_exit_read(r)
     try:
         events_text = (r / "events.jsonl").read_text()
     except (OSError, UnicodeError):
@@ -6434,14 +6523,16 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if gate and gate_answer_valid(r, gate, byid, fp_memo, legacy_memo) is None:
             try:
                 cond = when_true(gate, outputs)
-                held = {"id": gate["id"], "question": gate.get("question"),
+                held = {"id": gate["id"],
+                        "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context")}
             except Exception as e:
                 # Fail-safe law applies to the READ MODEL too: a broken 'when'
                 # shows as HELD (with the error surfaced), never a silent skip —
                 # and NEVER raises into status/wait/list/release/stop/dashboard.
                 cond = True
-                held = {"id": gate["id"], "question": gate.get("question"),
+                held = {"id": gate["id"],
+                        "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context"),
                         "when_error": str(e)}
             if cond:
@@ -6468,12 +6559,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                       for row in external_effect_receipts(n, recs[n["id"]]))
     if unreceipted and status == "done":
         status = "failed"  # committed artifacts remain done; publication is owed
-    exit_state = runner_exit_read(r)
-    # Honest status: the runner's own graph-bound verdict in runner_exit.json
-    # OUTRANKS the pid-liveness guess. A fresh runner deletes the record at boot
-    # (wf.py), so a present, fingerprint-valid record was written by a runner
-    # process that already exited — a recycled/stale pid reading "live" must not
-    # keep a finished run looking running (or an exited one look resumable).
+    # A validated exit already present before the node reads still outranks
+    # stale PID liveness, including pre-existing on_exit recovery claims.
     verdict = str((exit_state or {}).get("reason") or "")
     if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()):
         status = "done"
@@ -8861,7 +8948,8 @@ def _door_aged_out(lines, now):
 
 
 def _door_trim(path, now):
-    """Rename-only trim: read the tail, keep records inside the age cap, drop
+    """Rename-only trim: read the tail, keep only ts-bearing records inside
+    the age cap (ts-less torn lines are evicted, never retained — 1t0j), drop
     the oldest until inside count AND byte caps, write a unique tmp, os.rename
     over the path. NEVER truncate-in-place — a truncating rewrite strands a
     concurrent O_APPEND writer's fd on the dying inode and grows a sparse hole
@@ -8872,9 +8960,14 @@ def _door_trim(path, now):
     tmp = None
     try:
         lines = door_tail(path)
+        # bd_2026-11-13-1t0j: ts-less lines are torn/unparseable garbage —
+        # EVICT, do not retain. The old rule kept them indefinitely, so a
+        # torn line born from the newline-eating stamp defect stayed
+        # load-bearing (occupying tail and byte budget) until the byte-pop
+        # finally evicted it.
         keep = [ln for ln in lines
-                if (ts := _door_rec_ts(ln)) is None
-                or now - ts <= DOOR_AGE_CAP_S]
+                if (ts := _door_rec_ts(ln)) is not None
+                and now - ts <= DOOR_AGE_CAP_S]
         while len(keep) > DOOR_COUNT_CAP:
             keep.pop(0)
         while keep and sum(len((ln + "\n").encode("utf-8")) for ln in keep) > DOOR_SIZE_CAP:
@@ -8896,6 +8989,39 @@ def _door_trim(path, now):
             except Exception:
                 pass
         return False
+
+
+def _door_stamp_blob(line):
+    """Serialize one ledger record as ONE physical line: parseable JSON,
+    <= DOOR_LINE_CAP_B bytes INCLUDING the terminating newline
+    (bd_2026-11-13-1t0j).
+
+    The shipped defect (v2.2.0) sliced by CHARACTERS AFTER appending the
+    newline. json.dumps escapes non-ASCII to 6 bytes/char, so a 96-char
+    non-ASCII runner overflows the 255-char slice, and the slice cut the
+    record mid-JSON AND ate the newline: every later O_APPEND stamp then
+    concatenated onto the torn line and the door went storm-deaf for
+    exactly the runners it should have been watching. The law this
+    enforces: the trailing newline is NEVER cut. If the dump is over
+    budget the runner field shrinks until it fits (json.dumps is
+    ensure_ascii by default, so the escaped form is one unit per source
+    char — per-char shrink always progresses). The last-resort slice
+    fires only for an absurd ts/ms with an already-empty runner; the
+    line stays torn-but-separated and the next trim evicts it as a
+    ts-less line (see _door_trim)."""
+    blob = json.dumps(line, separators=(",", ":")).encode("utf-8")
+    if len(blob) + 1 <= DOOR_LINE_CAP_B:
+        return blob + b"\n"
+    line = dict(line)
+    runner = str(line.get("runner", ""))
+    while runner:
+        excess = len(blob) + 1 - DOOR_LINE_CAP_B
+        keep = max(0, len(runner) - max(1, -(-excess // 6)))  # ceil at worst-case escape width
+        line["runner"] = runner = runner[:keep]
+        blob = json.dumps(line, separators=(",", ":")).encode("utf-8")
+        if len(blob) + 1 <= DOOR_LINE_CAP_B:
+            return blob + b"\n"
+    return blob[:DOOR_LINE_CAP_B - 1] + b"\n"
 
 
 def door_stamp(path, runner, outcome, ms=None, now=None):
@@ -8956,7 +9082,7 @@ def door_stamp(path, runner, outcome, ms=None, now=None):
                 "outcome": str(outcome)[:16]}
         if isinstance(ms, (int, float)) and not isinstance(ms, bool):
             line["ms"] = int(ms)
-        blob = (json.dumps(line, separators=(",", ":")) + "\n")[:DOOR_LINE_CAP_B - 1].encode("utf-8")
+        blob = _door_stamp_blob(line)
         fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:
             os.write(fd, blob)

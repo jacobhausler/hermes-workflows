@@ -1,6 +1,6 @@
 # Hermes Workflows
 
-![Version](https://img.shields.io/badge/version-2.2.0-blue)
+![Version](https://img.shields.io/badge/version-2.3.1-blue)
 
 **Agent-owned workflow graphs for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
 Your agent describes a job as a small JSON graph — tasks for agent sessions, what
@@ -143,7 +143,7 @@ caller's process tree. Run states (`pending`, `running`, `held`, `interrupted`,
 
 ```sh
 hermes plugins install hermes-workflows      # from the catalog (pinned SHA)
-hermes plugins install <git-url>@v2.2.0      # fallback until the catalog entry merges (see INSTALL.md for the zip)
+hermes plugins install <git-url>@v2.3.1      # fallback until the catalog entry merges (see INSTALL.md for the zip)
 hermes plugins enable hermes-workflows
 ```
 
