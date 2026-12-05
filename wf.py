@@ -12746,6 +12746,7 @@ class Run:
         self.nodes = wfcommon.workflow_nodes(self.graph)
         self.byid = {n["id"]: n for n in self.graph["nodes"]}
 
+
 def _load_watchdog():
     """The ONE loader of the sibling runner_watchdog (by-path sibling law;
     pack.py ships the full tree - an absent sibling is a broken install).
