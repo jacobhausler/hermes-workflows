@@ -200,6 +200,37 @@ terminal_leg("scf-refusal", "refusal")    # explicit permission_denied
 terminal_leg("scf-mixed", "mixed")        # review's adversarial fixture
 terminal_leg("scf-row", None, row="1")    # committed create, zero billing: no second title
 
+# ---- e2e STORM (the incident shape, 20261205-115318-hw-w2-apply-rung20: a
+# width-N fan-out dead-letters its items on a create burst): three lanes
+# launch the same tick, ONE shared create counter, door ON. Every item dies
+# terminal at attempt 1 — no re-drive multiplies the burst — and the ledger
+# says `other` for every death, so the class alone can never arm estate-wide
+# red. The shared counter also pins the fake's claims/<key>/N serialization:
+# concurrent cold-starts must not lose a draw (main's .gen flake fix is
+# subsumed by it — this leg is the surviving consumer of that property). ----
+r_s = mk("scf-storm", [{"id": c, "type": "agent", "goal": f"REVIEW scf storm {c}",
+                        "schema": SCHEMA} for c in "abc"], concurrency=3)
+wf_run("scf-storm", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
+                     "FAKE_CREATE_SHARED": "1",
+                     "FAKE_ATTEMPT_DIR": str(HOME / "att-storm"),
+                     "WORKFLOW_DOOR": "on"}, timeout=90)
+storm_ok = all(rec_of(r_s, c)["status"] == "failed"
+               and rec_of(r_s, c).get("error_class") == "session_create_failed"
+               and rec_of(r_s, c).get("attempts") == 1 for c in "abc")
+storm_rows = [r0 for _p in sorted(HOME.rglob("door.jsonl"))
+              for r0 in (json.loads(l) for l in _p.read_text().splitlines())
+              if r0.get("runner") == "scf-storm"]
+check("e2e storm: 3 simultaneous create deaths -> 3 terminal items, EXACTLY 3 "
+      "spawns (a re-driving engine would show up to 12), zero retry events",
+      storm_ok and spawns_of("scf-storm") == 3
+      and not any("retry" in str(e.get("event")) for e in events(r_s)),
+      f"spawns={spawns_of('scf-storm')}")
+check("e2e storm: the door ledger saw every death as `other` (never convoy — "
+      "the class is invisible to the estate storm signal)",
+      len(storm_rows) >= 1 and all(r0.get("outcome") == "other" for r0 in storm_rows),
+      str(storm_rows)[:200])
+
+
 # ---- e2e: the deleted knob is INERT — a stray create_retry block cannot
 # re-arm a re-drive (there is nothing left to read it) ----
 r_co = mk("scf-inert", [{"id": "a", "type": "agent", "goal": "REVIEW scf inert",
