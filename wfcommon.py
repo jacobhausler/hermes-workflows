@@ -65,12 +65,16 @@ def append_event(run_dir, event, **fields):
 
 _EVENTS_TAIL_WINDOW = 64 * 1024
 
-def tail_events(run_dir, limit=400):
+def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
     """The ONE tail-parseable-JSONL reader for <run>/events.jsonl (the read-side
     mirror of append_event_lines, the single writer): the last `limit` event
     dicts, in file order. Reads a bounded byte window from the end (64 KB,
-    doubling only until `limit` whole lines are visible, capped by the file
-    size) — never the whole file on big runs. A truncated or garbled line is
+    doubling only while `max_bytes` allows and until `limit` whole lines are
+    visible, capped by the file size) — never the whole file on big runs.
+    `max_bytes` is the CALLER's I/O budget (x222 review): the default one
+    64 KiB window is the session-close hook's original fixed read; pass
+    max_bytes=None for the file-size-bound doubling (the dashboard's budget —
+    a caller budget, not a user-facing knob). A truncated or garbled line is
     skipped (only a torn write or a concurrent append can produce one).
     Missing/unreadable file -> []. Decoded with errors="replace": one bad byte
     degrades the tail, never kills a caller. Shared by the dashboard events
@@ -84,6 +88,8 @@ def tail_events(run_dir, limit=400):
                 f.seek(max(0, size - window))
                 data = f.read()
             if size <= window or data.count(b"\n") > limit:
+                break
+            if max_bytes is not None and window >= max_bytes:
                 break
             window *= 2
     except OSError:
@@ -8133,9 +8139,15 @@ def config_lite_lookup(section_want, key_want, shape="scalar"):
                 # Simple flow list is supported; malformed scalar remains malformed.
                 try:
                     import json
-                    return json.loads(scalar.strip())
+                    parsed = json.loads(scalar.strip())
                 except (ValueError, TypeError):
                     return scalar.strip()
+                if parsed is None:
+                    # x231 review: an explicit `null` is a malformed VALUE for
+                    # the list key — read it back as its raw text (fail-closed,
+                    # never an empty ban); None stays reserved for "key absent".
+                    return scalar.strip()
+                return parsed
         elif section == section_want and key == key_want and indent > 2:
             if text.startswith("- "):
                 values.append(text[2:].strip().strip("'\""))

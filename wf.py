@@ -1772,9 +1772,11 @@ def _wake_ledger_read(run):
 
 def _wake_append(run, rec):
     """Append one ledger row; a failure is loud on stderr (runner.log) and NEVER
-    raises (the record-write law, unchanged). Every persisted field is bearer-
-    redacted (F4): text and error are caller/computed content that must not be
-    able to smuggle a credential into the probe."""
+    raises (the record-write law, unchanged). Returns True iff the row
+    persisted (x112 review: callers that report a write must propagate this;
+    callers that don't, ignore it). Every persisted field is bearer-
+    redacted (F4): text and error are caller/computed content that must not
+    be able to smuggle a credential into the probe."""
     rec = dict(rec)
     rec["schema"] = _WAKE_SCHEMA
     if "id" in rec:
@@ -1785,9 +1787,11 @@ def _wake_append(run, rec):
     try:
         with open(run / "wake.jsonl", "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        return True
     except OSError as e:              # probe un-writable: loud on stderr, never fatal
         print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
               file=sys.stderr, flush=True)
+        return False
 
 def _wake_rev(run):
     """Durable amendment generation: how many graph.amended events the run's own
@@ -10909,6 +10913,12 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
                    "redrive_lost": True, **_attempt_counts(run, r2)})
         kept = dict(r)
         _merge_attempts(kept, al)   # x066: the ONE fold, not an inline twin
+        if isinstance(r2.get("spawn"), int):
+            # x066 review: the lost re-drive is itself a lifetime attempt — the
+            # fold only knows the PRIOR boot's spawn; raise to the dead re-drive's
+            # floor (main's r2.spawn + 1). max() keeps est-ja41's NEVER-LOWER law
+            # and the harvest's identity untouched.
+            kept["attempts"] = max(kept.get("attempts") or 0, r2["spawn"] + 1)
         if r2.get("tree_pids"):            # #61: the re-drive's tree stays in the
             kept["tree_pids"] = sorted(set(kept.get("tree_pids") or [])   # commit-edge
                                        | set(r2["tree_pids"]))            # quiesce set

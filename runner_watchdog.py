@@ -235,7 +235,10 @@ def _notify_reap(r, pid, lanes, plan):
                                     if isinstance(out, dict) else "native: bad receipt")
             except Exception as exc:
                 rec["error"] = f"wake-prep: {type(exc).__name__}"
-        _wake_funnel()(Path(r), rec)
+        if not _wake_funnel()(Path(r), rec):
+            # x112 review: the funnel reports the write outcome — no row, no
+            # 'recorded'. Main returned 'failed' here; honest degradation.
+            return "failed"
         return "delivered" if rec["delivered"] else "recorded"
     except Exception:
         return "failed"

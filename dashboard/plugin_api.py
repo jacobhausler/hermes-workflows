@@ -48,8 +48,10 @@ def _safe_run(run_id):
     return r if r.is_dir() else None
 
 def _events(r, limit=400):
-    """Events tail via the ONE wfcommon reader (x222)."""
-    return _workflow_common().tail_events(r, limit)
+    """Events tail via the ONE wfcommon reader (x222) on the dashboard's own
+    caller budget: no byte cap, the file size bounds the doubling (this route
+    always read the whole file — main's read_text did the same)."""
+    return _workflow_common().tail_events(r, limit, max_bytes=None)
 
 LOG_TAIL = 16384  # O2: chosen constant, not a measured one and not a config.
 
