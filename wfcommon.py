@@ -7229,13 +7229,10 @@ def _exact_title_lookup(r, nid, index, title):
     home = node_child_home(r, nid, str(index))
     db = (Path(home) if home else hermes_home()) / "state.db"
     try:
-        import sqlite3
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c, cols, exp_sel = _sessions_ro_conn(db)
         try:
-            cols = [x[1] for x in c.execute("pragma table_info(sessions)")]
             if "id" not in cols:
                 return None, False
-            exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
             rows = c.execute(f"select id, {exp_sel}rowid from sessions where title=? "
                              "order by started_at, rowid", (title,)).fetchall()
         finally:
@@ -8212,6 +8209,35 @@ def skey_node_prefixes(run_id, node_id):
 # row for the run; rows fold per node/item across attempts. Deterministic liveness: a
 # running child's api_call_count / tool_call_count / last_activity_at move while it cooks.
 
+def _sessions_ro_conn(db):
+    """ONE sessions read-only connection + pragma-column/expiry-COALESCE fragment
+    builder (exec(W2) w2-091 merge): child_metrics and _exact_title_lookup both opened
+    `file:{db}?mode=ro` (uri, timeout 0.5) and rebuilt the same expiry selection from
+    `pragma table_info(sessions)`; this is the single law site. Returns the live
+    connection (the CALLER closes), its column names, and the `exp_sel` fragment that
+    ends every sessions SELECT tail. Wave D (bd_2026-11-13-cj2, captain
+    counterexample): expiry is observable ONLY at this authoritative lookup — the SDK
+    was inspected at wiring time (apps/desktop/src/sdk/index.ts): a plain openSession
+    never checks existence and never rejects a dead destination (only the
+    awaitHydration/supersede paths reject), so the plugin cannot learn expiry at click
+    time. The row's own expiry_finalized flag is the fact; schemas without the column
+    read never-expired (honest absence — a historical payload gains no key). rowid
+    rides too at the call sites: the per-home chronology stamp the cross-home merge in
+    run_child_metrics sorts by (sessions is a rowid table — core
+    persistence/sqlite/_schema_ddl.py). Raises whatever sqlite3 raises (including the
+    instant OperationalError a ro reader faces on a writer's hot journal), after
+    closing its own connection if the pragma fails."""
+    import sqlite3
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+    try:
+        cols = [x[1] for x in c.execute("pragma table_info(sessions)")]
+    except Exception:
+        c.close()
+        raise
+    exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
+    return c, cols, exp_sel
+
+
 def child_metrics(run_id, home=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
     model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
@@ -8234,9 +8260,8 @@ def child_metrics(run_id, home=None):
     rows = None
     for _attempt in range(3):
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c, cols, exp_sel = _sessions_ro_conn(db)
             try:
-                cols = [r[1] for r in c.execute("pragma table_info(sessions)")]
                 have_bp = "billing_provider" in cols
                 bp_sel = "billing_provider, " if have_bp else ""
                 # bd_2026-11-13-cj2: sessions.id rides the fold (recorded stored
@@ -8244,17 +8269,8 @@ def child_metrics(run_id, home=None):
                 # (the parity fixtures) read NULL there — honest absence, the fold
                 # gains no key, and the legacy payload shape stays byte-identical.
                 id_sel = "id, " if "id" in cols else "NULL, "
-                # Wave D (bd_2026-11-13-cj2, captain counterexample): expiry is observable
-                # ONLY at this authoritative lookup — the SDK was inspected at wiring time
-                # (apps/desktop/src/sdk/index.ts): a plain openSession never checks
-                # existence and never rejects a dead destination (only the
-                # awaitHydration/supersede paths reject), so the plugin cannot learn
-                # expiry at click time. The row's own expiry_finalized flag is the fact.
-                # Schemas without the column read never-expired (honest absence — a
-                # historical payload gains no key). rowid rides too: the per-home
-                # chronology stamp the cross-home merge in run_child_metrics sorts by
-                # (sessions is a rowid table — core persistence/sqlite/_schema_ddl.py).
-                exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
+                # Wave D: the expiry/rowid SELECT tail rides `exp_sel`, built at the
+                # ONE law site (_sessions_ro_conn) with its full rationale.
                 # Collapse-to-one (AGENTS 4c.12): the sort is TOTAL by (started_at,
                 # rowid). Chronology, not the attempt SUFFIX: titles end `#aN` and
                 # `#a10` sorts lexicographically BEFORE `#a2` (the Wave A review
