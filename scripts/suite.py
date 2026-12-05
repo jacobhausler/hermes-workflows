@@ -216,6 +216,42 @@ if _baseline_path:
 else:
     base_reds = None
 
+
+def receipt_tail(_rows, merged=False):
+    """ONE shared receipt tail for every pass mode (serial, shard, --merge):
+    fold reds/present -> admission() -> atomic admission.json + done.json ->
+    TOTAL/ADMISSION prints -> exit-code law. `merged` only decorates the TOTAL
+    line; the shard key rides iff --shard was given (parse_args enforces the
+    modes are exclusive, so a merged pass never carries one), and the
+    zero-discovery print is unreachable under --merge (an empty shard is
+    refused before the tail runs)."""
+    reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0}
+    present = {row['test'] for row in _rows}  # deleted-test detection (F1): executed set
+    adm = admission(None if base_reds is None else dict(base_reds), reds,
+                    baseline_path=_baseline_path, present=present)
+    tmp = (out / 'admission.json').with_suffix('.tmp')
+    tmp.write_text(json.dumps(adm, indent=2) + '\n')
+    os.replace(tmp, out / 'admission.json')
+    # ci-speed: completion marker — the ledger alone cannot prove the pass RAN TO
+    # THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
+    # this marker with total == len(ledger rows); a shard that died mid-pass is RED,
+    # never a green slice.
+    tmp = (out / 'done.json').with_suffix('.tmp')
+    tmp.write_text(json.dumps({'complete': True, 'total': len(_rows),
+                               **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
+                               **attempt_fields()}) + '\n')
+    os.replace(tmp, out / 'done.json')
+    if adm['zero_discovery']:
+        print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
+    print(f'TOTAL {len(_rows)} FAIL {sum(1 for r in _rows if r["exit"] != 0)}'
+          f'{" (merged)" if merged else ""}', flush=True)
+    if _baseline_path:
+        print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
+              f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
+    raise SystemExit(1 if (any(r['exit'] != 0 for r in _rows) or adm['missing']
+                           or adm['zero_discovery']) else 0)
+
+
 # --merge fuses shard out-dirs instead of running anything: the ledger IS the
 # contract, and a fused pass must satisfy every serial law (complete, non-empty
 # shards only; disjoint rows; identical admission + exit code).
@@ -262,23 +298,7 @@ if _merge_dirs:
     _tmp = (out / 'exits.json').with_suffix('.tmp')
     _tmp.write_text(json.dumps(_rows, indent=2) + '\n')
     os.replace(_tmp, out / 'exits.json')
-    reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0}
-    present = {row['test'] for row in _rows}
-    adm = admission(None if base_reds is None else dict(base_reds), reds,
-                    baseline_path=_baseline_path, present=present)
-    _tmp = (out / 'admission.json').with_suffix('.tmp')
-    _tmp.write_text(json.dumps(adm, indent=2) + '\n')
-    os.replace(_tmp, out / 'admission.json')
-    _tmp = (out / 'done.json').with_suffix('.tmp')
-    _tmp.write_text(json.dumps({'complete': True, 'total': len(_rows),
-                                **attempt_fields()}) + '\n')
-    os.replace(_tmp, out / 'done.json')
-    print(f'TOTAL {len(_rows)} FAIL {sum(1 for r in _rows if r["exit"] != 0)} (merged)', flush=True)
-    if _baseline_path:
-        print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
-              f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
-    raise SystemExit(1 if (any(r['exit'] != 0 for r in _rows) or adm['missing']
-                           or adm['zero_discovery']) else 0)
+    receipt_tail(_rows, merged=True)
 
 out.mkdir(parents=True, exist_ok=True)
 ledger = out / 'exits.json'
@@ -365,26 +385,4 @@ for argv in cases:
     tmp.write_text(json.dumps(rows, indent=2) + '\n')
     os.replace(tmp, ledger)
     print(f'{name}: {rc}', flush=True)
-reds = {row['test']: row['exit'] for row in rows if row['exit'] != 0}
-present = {row['test'] for row in rows}   # deleted-test detection (F1): executed set
-adm = admission(None if base_reds is None else dict(base_reds), reds,
-                baseline_path=_baseline_path, present=present)
-tmp = (out / 'admission.json').with_suffix('.tmp')
-tmp.write_text(json.dumps(adm, indent=2) + '\n')
-os.replace(tmp, out / 'admission.json')
-# ci-speed: completion marker — the ledger alone cannot prove the pass RAN TO
-# THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
-# this marker with total == len(ledger rows); a shard that died mid-pass is RED,
-# never a green slice.
-tmp = (out / 'done.json').with_suffix('.tmp')
-tmp.write_text(json.dumps({'complete': True, 'total': len(rows),
-                           **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
-                           **attempt_fields()}) + '\n')
-os.replace(tmp, out / 'done.json')
-if adm['zero_discovery']:
-    print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
-print(f'TOTAL {len(rows)} FAIL {sum(row["exit"] != 0 for row in rows)}', flush=True)
-if _baseline_path:
-    print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
-          f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
-raise SystemExit(1 if (any(row['exit'] != 0 for row in rows) or adm['missing'] or adm['zero_discovery']) else 0)
+receipt_tail(rows)
