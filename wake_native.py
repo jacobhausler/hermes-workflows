@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 
 SCHEMA = "wake-native-admission/v1"
@@ -58,8 +59,78 @@ def _same_session(snapshot, sid):
             and snapshot.get("stored_session_id") == sid)
 
 
+# A bounded reason code: the exact shape gateway_client.rpc_error() enforces
+# (alnum + underscore, <= 80 chars). Shape is necessary but NOT sufficient —
+# only a string matching this shape AND listed in RPC_REASON_CODES below is
+# ever returned by _reason or shipped as deliver()'s `reason` — raw exception
+# prose (which may carry a bearer token) never becomes a reason (secret-leak
+# law, unchanged; test_transport_error_does_not_retain_raw_secret pins it).
+_BOUNDED_CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+
+#: Codes the wake may re-drive in-call on a retry-cadence attempt — a named
+#: try-later verdict whose truth is "the owner is not accepting right now"
+#: (busy mid-turn / coordination), not "the transport is broken".
+TRANSIENT_REFUSALS = frozenset({
+    "session_busy", "runtime_coordination_required", "session_locked",
+})
+
+#: The CLOSED ALLOWLIST of wire reason codes a received GatewayRPCError may
+#: echo into the durable ledger (zap review B1 round 2 on #749). Core's
+#: rpc_error()/_bounded_reason bounds received text by SHAPE only, never by
+#: vocabulary — an owner (or a proxy speaking for one) can hand us a PAT- or
+#: AWS-ID-shaped alnum token as `error.message` and it survives the bound.
+#: So the boundary is membership, not shape: the protocol's own refusal
+#: classes plus core's two named floors — `request_failed` (rpc_error's
+#: documented fallback: a bounded refusal with no name) and `unknown_method`
+#: (JSON-RPC -32601, named by core's own client contract). Any other received
+#: text yields "" from _reason and buckets honestly as transport_error:
+#: retryable, never echoed, never persisted verbatim into wake.jsonl.
+RPC_REASON_CODES = (REFUSAL_REASONS | TRANSIENT_REFUSALS
+                    | frozenset({"request_failed", "unknown_method"}))
+
+
 def _reason(exc):
-    return str(exc).strip().split(":", 1)[0].split(" ", 1)[0]
+    """The STRUCTURED reason code for one admission exception, or "" when the
+    exception carries no code.
+
+    ``gateway_client`` normalizes every received refusal into a
+    ``GatewayRPCError`` whose ``str()`` IS the bounded reason code, and every
+    owner-unavailability into a ``GatewayUnavailableError`` whose
+    ``reason_code`` attribute names the state verdict. The old implementation
+    took the first token of ``str(exc)``: a real code like
+    ``runtime_coordination_required`` (the busy-session refusal measured live
+    2026-11-28) collapsed into the ``transport_error`` bucket, and prose
+    messages yielded nonsense heads like ``Gateway``. Structured-first returns
+    the true code; a bare prose exception yields "" and the caller buckets it
+    as transport honestly (bd_2026-11-13-efps).
+
+    The code-carrying branches key on the SOURCE and on MEMBERSHIP, never on
+    shape alone (zap review B1 on #749, round 2): `str()` counts as a code
+    only on `GatewayRPCError` (core's `rpc_error()` contract: "only bounded
+    reason codes, never raw remote diagnostics") AND only when it names a
+    code in RPC_REASON_CODES — core bounds the received text by shape, not by
+    vocabulary, so a PAT-shaped `error.message` passes the shape and must
+    still fail membership. `reason_code` counts only on
+    `GatewayUnavailableError` (the core type whose attribute names the state
+    verdict; that value is minted locally by the adapter's discovery, never
+    echoed off the wire, so it stays shape-bounded). A bare prose exception —
+    or a typed RPC error carrying an unlisted token — yields "" and the caller
+    buckets it as transport honestly: retryable, never persisted verbatim
+    (bd_2026-11-13-efps).
+    """
+    s = str(exc).strip()
+    names = {c.__name__ for c in type(exc).__mro__}
+    if "GatewayRPCError" in names and s in RPC_REASON_CODES:
+        return s
+    rc = getattr(exc, "reason_code", None)
+    if ("GatewayUnavailableError" in names and isinstance(rc, str)
+            and _BOUNDED_CODE.match(rc.strip())):
+        return rc.strip()
+    head = s.split(":", 1)[0].strip()
+    if _BOUNDED_CODE.match(head) and (head in REFUSAL_REASONS
+                                      or head in TRANSIENT_REFUSALS):
+        return head
+    return ""
 
 
 async def _admit(client, sid, text, input_id):
@@ -104,6 +175,15 @@ def deliver(sid, text, tid, home):
         code = _reason(exc)
         if code in REFUSAL_REASONS:
             return {"outcome": "refused", "reason": code}
+        if code:
+            # A NAMED code that is not a terminal class (session_busy,
+            # runtime_coordination_required — the busy-mid-turn refusals
+            # measured live): stays try-later but rides its true code.
+            # The old bucket collapsed every one of them into
+            # "transport_error", so an operator triaging a lost wake read a
+            # guessed transport verdict where the gateway had actually
+            # answered (bd_2026-11-13-efps).
+            return {"outcome": "retry", "reason": code}
         return {"outcome": "retry", "reason": "transport_error"}
     if result.get("status") in ACCEPTED_STATES:
         return {"outcome": "delivered", "schema": SCHEMA, **result}

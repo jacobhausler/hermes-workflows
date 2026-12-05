@@ -1969,6 +1969,61 @@ def _wake_tid(run_name, event, disc):
     owns retry collapse across transport retries."""
     return hashlib.sha256(f"{run_name}\0{event}\0{disc}".encode()).hexdigest()[:32]
 
+
+# ---------- native-admission retry CADENCE (bd_2026-11-13-efps) ----------
+# Pre-fix, one notify() call made ONE native admission attempt: a first-try
+# drop (busy mid-turn, takeover, receipt-window race) wrote a delivered:false
+# row and waited to piggyback the NEXT event's re-notify. Mid-flight wakes have
+# a next boundary; a TERMINAL wake (run.done/run.failed/…) does not — measured
+# on the estate: 108 terminal wakes never settled across 202 run ledgers
+# (2026-11-28..29 census), and every busy-session refusal the gateway actually
+# named was bucketed as transport_error (421 rows). Two bounded cadences, both
+# riding the SAME tid (a settle lands zero extra owner turns, Idempotency-Key
+# law): an in-call ladder for retry verdicts inside every notify, and an
+# exit-cadence grace for the terminal wake after finalize's first attempt.
+# WF_WAKE_NATIVE_ATTEMPTS clamps to [1,8]; 1 restores the one-shot shape.
+# WF_WAKE_TERMINAL_DELAYS is a comma list of inter-attempt seconds
+# (default 1,3,10,30); "none"/"0"/"" disables the exit-cadence ladder.
+WAKE_NATIVE_ATTEMPTS_DEFAULT = 3
+WAKE_NATIVE_RETRY_DELAYS = (0.5, 2.0, 5.0)   # after attempt 1, 2, 3+ (tail holds)
+WAKE_TERMINAL_RETRY_DELAYS_DEFAULT = (1.0, 3.0, 10.0, 30.0)
+
+
+def _wake_native_attempts():
+    e = os.environ.get("WF_WAKE_NATIVE_ATTEMPTS", "").strip()
+    if e:
+        try:
+            return max(1, min(8, int(e)))
+        except ValueError:
+            pass
+    return WAKE_NATIVE_ATTEMPTS_DEFAULT
+
+
+def _wake_native_retry_delay(attempt):
+    """Backoff after the 1-based attempt that just failed; clamped to the tail."""
+    i = min(max(attempt - 1, 0), len(WAKE_NATIVE_RETRY_DELAYS) - 1)
+    return WAKE_NATIVE_RETRY_DELAYS[i]
+
+
+def _wake_terminal_retry_delays():
+    e = os.environ.get("WF_WAKE_TERMINAL_DELAYS")
+    if e is None:
+        return WAKE_TERMINAL_RETRY_DELAYS_DEFAULT
+    e = e.strip().lower()
+    if e in ("", "none", "off", "0"):
+        return ()
+    out = []
+    for part in e.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            out.append(max(0.0, float(part)))
+        except ValueError:
+            return WAKE_TERMINAL_RETRY_DELAYS_DEFAULT
+    return tuple(out)
+
+
 _WAKE_NATIVE = None
 _WAKE_NATIVE_TRIED = False
 _WAKE_NATIVE_INIT_LOCK = threading.Lock()
@@ -2013,17 +2068,34 @@ def _wake_deliver(rec, sid, text, tid, owner=None):
             rec["error_class"] = "native_retry"
             return False
         if nw is not None:
-            out = nw.deliver(sid, text, tid, wfcommon.hermes_home())
-            oc = out.get("outcome")
-            if oc == "delivered":
-                rec["protocol"] = nw.SCHEMA
-                rec["admission_id"] = out.get("admission_id")
-                rec["native_status"] = out.get("status")
-                return True
+            attempts = _wake_native_attempts()
+            out, oc, attempt = {"outcome": "retry", "reason": ""}, "retry", 0
+            for attempt in range(1, attempts + 1):
+                out = nw.deliver(sid, text, tid, wfcommon.hermes_home())
+                oc = out.get("outcome")
+                if oc == "delivered":
+                    rec["wake_attempts"] = attempt
+                    rec["protocol"] = nw.SCHEMA
+                    rec["admission_id"] = out.get("admission_id")
+                    rec["native_status"] = out.get("status")
+                    return True
+                if oc == "retry" and attempt < attempts:
+                    # IN-CALL REDRIVE (bd_2026-11-13-efps): a retry verdict is
+                    # usually a sub-second transient (busy mid-turn, takeover,
+                    # receipt-window race). Re-drive it NOW under the SAME tid
+                    # — core's Idempotency-Key collapses an in-window replay
+                    # to one owner turn — instead of banking a delivered:false
+                    # row on a next-event piggyback that a terminal wake never
+                    # gets. `refused` never re-drives (fail-closed unchanged);
+                    # `unavailable` falls to legacy unchanged.
+                    time.sleep(_wake_native_retry_delay(attempt))
+                    continue
+                break
             if platform is None and oc == "refused" and out.get("reason") == "session_unknown":
                 oc = "unavailable"
             if oc in ("refused", "retry"):
                 # fail closed: typed, try-later, NO legacy bypass for this row
+                rec["wake_attempts"] = attempt
                 rec["error"] = _wake_safe(f"native {oc}: {out.get('reason', '')}")
                 rec["error_class"] = f"native_{oc}"
                 return False
@@ -12838,13 +12910,13 @@ def main(run_id):
     meta = jload(run / "run.json", {}) or {}
     if not jload(run / "graph.json", {}):
         emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
-        notify(run, "run.failed", key="pre-start: no graph.json")
+        _notify_terminal(run, "run.failed", key="pre-start: no graph.json")
         write_runner_exit(run, "crashed: no graph.json"); sys.exit(2)
     _exit_errors = wfcommon.on_exit_errors(jload(run / "graph.json"))
     err = validate_graph(jload(run / "graph.json")["nodes"]) or (_exit_errors[0]["msg"] if _exit_errors else None)
     if err:
         emit(f"WORKFLOW_FAILED {run_id} (graph invalid: {err})")
-        notify(run, "run.failed", key="pre-start: graph invalid")
+        _notify_terminal(run, "run.failed", key="pre-start: graph invalid")
         write_runner_exit(run, "crashed: graph invalid", err); return
     # #85: re-measure the artifact-admission guard against the RUN DIR at runner
     # start (the door proved the 1:1 structural law; only here can the declared
@@ -12856,7 +12928,7 @@ def main(run_id):
         _e0 = _led[0]
         emit(f"WORKFLOW_FAILED {run_id} (graph invalid: "
              f"{'node ' + str(_e0['node']) + ': ' if _e0.get('node') else ''}{_e0['msg']})")
-        notify(run, "run.failed", key="pre-start: ledger admission")
+        _notify_terminal(run, "run.failed", key="pre-start: ledger admission")
         write_runner_exit(run, "crashed: ledger admission", _e0["msg"]); return
     # est-2ek.1.166: version handshake at RUNNER BOOT (the door refuses at arm
     # time; the boot re-check catches the old-door + new-runner skew). Typed,
@@ -12868,7 +12940,7 @@ def main(run_id):
         _vh = wfcommon.version_handshake_error(_req, wfcommon.plugin_version())
         if _vh:
             emit(f"WORKFLOW_FAILED {run_id} (version handshake: {_vh})")
-            notify(run, "run.failed", key="pre-start: version handshake")
+            _notify_terminal(run, "run.failed", key="pre-start: version handshake")
             write_runner_exit(run, "blocked: plugin version handshake", _vh)
             return
     # Re-resolve an install path collected since dispatch under the ONE launcher
@@ -12966,7 +13038,7 @@ def main(run_id):
                          f"or save a patch at {o['bank_patch']}" for o in _offenders)
         emit(f"WORKFLOW_FAILED {run_id} (lane_wreckage: {_why})")
         log(run, "run.lane_wreckage", offenders=_offenders)
-        notify(run, "run.failed", key="pre-start: lane wreckage")
+        _notify_terminal(run, "run.failed", key="pre-start: lane wreckage")
         write_runner_exit(run, "blocked: lane wreckage — bank the previous attempt's WIP "
                                "before re-drive (error_class lane_wreckage)", _why)
         sys.exit(2)
@@ -13808,7 +13880,7 @@ def main(run_id):
             log(run, "run.blocked", failed=[], blocked=[], aborted=_ab,
                 error_class="aborted")
             emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})")
-            notify(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
+            _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
             m = consume_markers()
             if m == "stopped": return "stopped"
             if m == "reloaded": continue
@@ -13836,7 +13908,7 @@ def main(run_id):
                 residue=residue(rs.nodes, states, blocked, unconverged, outputs),
                 dead_letter=_dead_letter(run, failed, rs.byid))
             emit(f"WORKFLOW_FAILED {run_id} ({','.join(n['id'] for n in failed)})")
-            notify(run, "run.failed", graph=rs.graph)
+            _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
             # restart/stop written by amend/stop before taking the parked verdict.
             m = consume_markers()
@@ -13853,7 +13925,7 @@ def main(run_id):
                 log(run, "run.blocked", failed=_forks, blocked=[],
                     error_class="dead_end", forks=_forks)
                 emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})")
-                notify(run, "run.failed", key="dead end", graph=rs.graph)
+                _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
                 m = consume_markers()
                 if m == "stopped": return "stopped"
                 if m == "reloaded": continue
@@ -13875,7 +13947,7 @@ def main(run_id):
                 log(run, "run.blocked", failed=[], blocked=unreceipted,
                     recovery="publication-only", error_class="effect_receipt")
                 emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})")
-                notify(run, "run.failed", key="effect receipt", graph=rs.graph)
+                _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
                 m = consume_markers()
                 if m == "stopped": return "stopped"
                 if m == "reloaded": continue
@@ -13883,7 +13955,7 @@ def main(run_id):
             finalize(run, rs.graph, "done")
             return "done"
         emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)")
-        notify(run, "run.failed", key="graph stuck", graph=rs.graph)
+        _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         m = consume_markers()
         if m == "stopped": return "stopped"
         if m == "reloaded": continue
@@ -13973,7 +14045,7 @@ def main(run_id):
         # F6: the crash decision gets one persisted generation before the POST.
         # Inner and outer nets in this process reuse it; a later runner crash mints
         # the next generation even when the exception reason and graph rev match.
-        notify(run, "run.failed", key=f"crash:g{_crash_gen(run)}")
+        _notify_terminal(run, "run.failed", key=f"crash:g{_crash_gen(run)}")
         raise
     finally:
         # #61c last-resort net (all three exits + crash): a runner-adopted
@@ -14034,8 +14106,41 @@ def finalize(run, graph, status):
     # window too) BEFORE the terminal wake: a coalesced straggler burst must not
     # die un-woken behind run.done/failed; a delivered instance dedupes to zero POSTs.
     _wake_refire_pending(run, graph=graph, force=True)
-    notify(run, f"run.{status}", graph={"nodes": nodes})
+    _notify_terminal(run, f"run.{status}", nodes)
     emit(f"WORKFLOW_{status.upper()} {run.name}" + _notice_drop_suffix(run))
+
+
+def _notify_terminal(run, event, nodes=None, key=None, graph=None):
+    """The terminal wake with an EXIT-CADENCE grace (bd_2026-11-13-efps).
+    Retry-on-next-event is not a recovery path for a last event: finalize()
+    is the runner's last word, so a dropped run.done/run.failed had no next
+    event to piggyback and the owner never learned the outcome (estate
+    census 2026-11-28: cand3's terminal run.failed died this way, twice).
+    The grace re-drives the SAME instance (tid is identity-derived, so every
+    attempt carries the same Idempotency-Key; the ledger's settled-row law
+    makes a late-landing re-notify cost zero extra owner turns, and the
+    in-window replay law collapses duplicates to one turn). Bounded and
+    wall-safe: total sleep is capped by WF_WAKE_TERMINAL_DELAYS (default
+    1,3,10,30 s); suppression/skip verdicts never re-drive — only a genuine
+    try-later (verdict 'undelivered') does.
+
+    EVERY terminal close routes here, not just the finalize ones (zap review
+    B2 on #749): the pre-start refusals, abort, blocked-by-failed, dead end,
+    effect receipt, graph stuck, and the crash net all end the runner too,
+    and a one-shot notify() there re-created exactly the dropped-terminal-wake
+    hole this ladder exists to close. `key`/`graph` ride through unchanged so
+    the instance identity stays the call site's own; `nodes` is finalize's
+    shorthand for graph={"nodes": nodes}."""
+    if graph is None and nodes is not None:
+        graph = {"nodes": nodes}
+    out = notify(run, event, key=key, graph=graph)
+    if out == "undelivered":
+        for delay in _wake_terminal_retry_delays():
+            time.sleep(delay)
+            out = notify(run, event, key=key, graph=graph)
+            if out != "undelivered":
+                break
+    return out
 
 
 # ---------- CLI: validate (issue #474) ----------
@@ -14262,8 +14367,16 @@ if __name__ == "__main__":
         try:                      # catches death OUTSIDE main's try (and re-raises
             write_runner_exit(runs_root() / _rid,  # nothing is swallowed
                               f"crashed: {type(_e).__name__}: {_e}")
-            notify(runs_root() / _rid, "run.failed",  # F6: same transition-only
-                   key=f"crash:g{_crash_gen(runs_root() / _rid)}")
+            # F6: same transition-only notice, and — zap review B2 round 2 on
+            # #749 — the SAME retrying terminal path as every ordinary failed
+            # close. A bare notify() here one-shot the wake: a boot crash at a
+            # persistent-502 owner died with 1 POST / 1 undelivered row while
+            # an ordinary failure re-drove 3 on the armed ladder. _crash_gen
+            # is process-cached, so the whole ladder re-drives the ONE
+            # crash-generation key; the ladder's bounded sleeps delay only the
+            # re-raise, never the crash verdict.
+            _notify_terminal(runs_root() / _rid, "run.failed",
+                             key=f"crash:g{_crash_gen(runs_root() / _rid)}")
         except Exception:
             pass
         raise
