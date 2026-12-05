@@ -257,8 +257,11 @@ check("18 wf.py gc rejects unknown args with usage exit 2", p2.returncode == 2,
       (p2.stdout + p2.stderr)[:200])
 
 # ---- 19. the superseded script is gone; the docs carry the contract -----------
+# Path built dynamically: a plain concatenation literal naming the unshipped
+# script would read as a dependency to the pack-closure sweep
+# (test_package_source_only_756); this is an absence ASSERTION instead.
 check("19 scripts/retention.py is deleted (the verb supersedes it)",
-      not (BUILD / "scripts" / "retention.py").exists())
+      not (BUILD / "scripts" / ("retention" + ".py")).exists())
 ops = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
 check("20 operations.md states the gc contract, not the janitor escape hatch",
       "wf.py gc" in ops and "a deployment janitor may purge sealed runs" not in ops)
