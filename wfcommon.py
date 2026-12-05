@@ -4552,8 +4552,7 @@ def _lease_state(r):
         os.kill(pid, 0)
         pid_exists = True
     except OSError as e:
-        pid_exists = e.errno == 1               # EPERM: exists, not ours to signal
-        perm = e.errno == 1
+        pid_exists = perm = e.errno == 1        # EPERM: exists, not ours to signal
     if pid_exists and not perm:
         try:
             rest = Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()
