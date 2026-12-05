@@ -1194,7 +1194,10 @@ def external_effect_receipts(node, rec):
         rows.append({"target": target, "expected-readback": expected,
                      "actual-readback": actual, "verdict": proven})
     return rows
-_HEX64_OK = re.compile(r"^[0-9a-f]{64}$")
+# ONE 64-hex digest law (w2-090): shared by the effect/artifact-row shape check
+# and the ledger artifact check. Case-insensitive class, \\A\\Z anchors (no
+# trailing-newline grace — the stricter half of the merge).
+_SHA_OK = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 # #485: a bare item token ({FIELD}, {item}, {index}) inside a bead_close id/actor
 # template. The per-item rendering died with the #485 branch (SLIM-30 WP-17:
 # 0 estate graphs carry bead_close) — the runner never resolves these; the door
@@ -2287,7 +2290,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         E(nid, fld, f"{fld} file {f_!r} invalid: must be a run-dir "
                                     "relative path (no absolute path, no '..')")
                     if "sha256" in row and not (isinstance(row["sha256"], str)
-                                                and _HEX64_OK.match(row["sha256"])):
+                                                and _SHA_OK.match(row["sha256"])):
                         E(nid, fld, f"{fld} sha256 must be a 64-hex digest")
                     mb = row.get("min_bytes")
                     if mb is not None and (not isinstance(mb, int) or isinstance(mb, bool)
@@ -2774,8 +2777,6 @@ def validate_graph(nodes):
 # validator defect; everything else about a row is measured here, so the RED
 # graph (an item with no ledger row) stays VALIDATOR-CLEAN and can only be
 # refused by this guard — that split is pinned by tests/test_admission_ledger_85.py.
-
-_SHA_OK = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 
 def _ledger_item_label(item, i):
     if isinstance(item, dict):
