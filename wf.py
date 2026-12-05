@@ -13228,6 +13228,20 @@ def main(run_id):
             return "stopped"
         return None
 
+    _REPASS = object()  # _recheck_or sentinel: a reload landed; re-pass the loop
+
+    def _recheck_or(reason):
+        """Marker tail shared by the terminal verdicts (u038 merge): a
+        corrective owner turn may have written stop/restart while the notice
+        was being emitted — consume it before the verdict sticks. Returns
+        'stopped', the caller's fallback verdict, or _REPASS (caller:
+        continue the pass). Reason exprs read only precomputed locals, so
+        evaluating them before consume_markers cannot shift the reload."""
+        m = consume_markers()
+        if m == "stopped":
+            return "stopped"
+        return _REPASS if m == "reloaded" else reason
+
     # ---- bd_2026-11-13-oaro: THE WAVE IS DELETED AS THE SCHEDULING UNIT ----
     # The wave was the batching artifact of the barrier that ended it:
     # `with ThreadPoolExecutor(...) as ex: list(ex.map(spawnable))` joined on
@@ -13820,10 +13834,9 @@ def main(run_id):
                 error_class="aborted")
             emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})")
             notify(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
-            m = consume_markers()
-            if m == "stopped": return "stopped"
-            if m == "reloaded": continue
-            return f"aborted by {_ab.get('node')}"
+            _v = _recheck_or(f"aborted by {_ab.get('node')}")
+            if _v is _REPASS: continue
+            return _v
         failed = [n for n in rs.nodes if states[n["id"]] == "failed"]
         if failed:
             # jam-h23: give every on_fail catch one chance at this quiescent
@@ -13850,10 +13863,9 @@ def main(run_id):
             notify(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
             # restart/stop written by amend/stop before taking the parked verdict.
-            m = consume_markers()
-            if m == "stopped": return "stopped"
-            if m == "reloaded": continue
-            return "blocked by failed " + ",".join(n["id"] for n in failed)
+            _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
+            if _v is _REPASS: continue
+            return _v
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
                 rs.nodes, states,
@@ -13865,10 +13877,9 @@ def main(run_id):
                     error_class="dead_end", forks=_forks)
                 emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})")
                 notify(run, "run.failed", key="dead end", graph=rs.graph)
-                m = consume_markers()
-                if m == "stopped": return "stopped"
-                if m == "reloaded": continue
-                return "blocked by failed dead_end at " + ",".join(_forks)
+                _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
+                if _v is _REPASS: continue
+                return _v
             unreceipted = []
             for n in rs.nodes:
                 if states[n["id"]] == "skipped":
@@ -13887,18 +13898,16 @@ def main(run_id):
                     recovery="publication-only", error_class="effect_receipt")
                 emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})")
                 notify(run, "run.failed", key="effect receipt", graph=rs.graph)
-                m = consume_markers()
-                if m == "stopped": return "stopped"
-                if m == "reloaded": continue
-                return "blocked by effect receipt " + ",".join(unreceipted)
+                _v = _recheck_or("blocked by effect receipt " + ",".join(unreceipted))
+                if _v is _REPASS: continue
+                return _v
             finalize(run, rs.graph, "done")
             return "done"
         emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)")
         notify(run, "run.failed", key="graph stuck", graph=rs.graph)
-        m = consume_markers()
-        if m == "stopped": return "stopped"
-        if m == "reloaded": continue
-        return "graph stuck"
+        _v = _recheck_or("graph stuck")
+        if _v is _REPASS: continue
+        return _v
 
     def loop():
       # bd_2026-11-13-oaro: THE PUMP. One scheduler pass per iteration;
