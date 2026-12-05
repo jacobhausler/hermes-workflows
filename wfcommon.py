@@ -993,10 +993,14 @@ def requires_errors(nodes, parents=None):
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 # Closed grammar (Q2): an unknown key is a REJECTED key, never a silently ignored one.
+# W3 merge (x258): the names every node kind re-declared live ONCE here; each closed
+# set below is this shared core UNION a per-type delta. The four derived values are
+# identical to the hand-listed literals they replace.
+_NODE_SHARED_KEYS = {"id", "type", "after"}
 # `tier` is in the agent set because _resolve_models stamps it at run/amend (test_tiers
 # locks it) and the runner re-validates saved graphs — the door must never reject a
 # graph it baked itself. `reasoning` is validated per node (Q5).
-AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "provider",
+AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provider",
               "max_turns", "timeout", "inputs", "fanout", "reasoning",
               # HW-CEIL (fix/node-call-ceilings): per-node call/token ceilings,
               # validated like the other numeric budget knobs (non-negative int).
@@ -1134,7 +1138,7 @@ HARVEST_POLICIES = ("strict", "validate")   # est-ggqs: agent `harvest_policy` v
 #            author then owns polling) is recorded, not woken.
 # No tier governs run.done / run.failed / run.partial — see wf._TIERED_WAKE_EVENTS.
 WAKE_TIERS = ("full", "quiet", "silent")
-GATE_KEYS = {"id", "type", "after", "question", "options", "context", "when", "wait", "on_skip",
+GATE_KEYS = _NODE_SHARED_KEYS | {"question", "options", "context", "when", "wait", "on_skip",
              "default_option", "hold_timeout",
              # est-bwv0h: door-time parameter seam — presence gate + conditional patch
              "where", "by",
@@ -1148,7 +1152,7 @@ GATE_KEYS = {"id", "type", "after", "question", "options", "context", "when", "w
              # (`silent` = the author owns polling it; `quiet` deliberately does NOT
              # silence a hold — a held gate asks for an action, not an observation).
              "wake_tier"}
-ECHO_KEYS = {"id", "type", "after", "output",
+ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # est-bwv0h: door-time parameter seam (see GATE_KEYS).
              "where", "by",
              # est-2ek.1.603: an echo commits at the wave boundary WITHOUT a spawn, so
@@ -1212,7 +1216,7 @@ _HEX64_OK = re.compile(r"^[0-9a-f]{64}$")
 # pattern's only consumer (the wf.py bind est-libks pinned beside the
 # commit-edge gate died with the gate).
 _RE_BC_ITEM_TOKEN = re.compile(r"\{[A-Za-z0-9_]+\}")
-JOIN_KEYS = {"id", "type", "after", "keys", "wait"}
+JOIN_KEYS = _NODE_SHARED_KEYS | {"keys", "wait"}
 # ONE table for node kinds: closed key-set + the schedule hook. `spawns` is True
 # (agent: spawn a child when ready), False (gate: hold at the wave boundary), None
 # (echo: commit `output` verbatim at the boundary, zero tokens). Scheduling and
