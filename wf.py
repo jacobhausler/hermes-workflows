@@ -10457,6 +10457,51 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
                          # fact itself is the evidence — the message was never processed)
     # (est-7m6wv horde) a second standalone stop-guard here was dead — the
     # compound above already returns on stop; deleted.
+    # est-orcj9.383: the clean-lane law (64c6772b / est-2ek.1.660) at the RETRY
+    # seam. A timeout that died mid-write leaves a declared `repo:` lane holding
+    # the dead attempt's uncommitted TRACKED wreckage; the re-drive would execute
+    # onto it and the commit-time `_lane_gate` would refuse the answer anyway —
+    # so the one re-drive burns on a death the runner can PREDICT (field: run
+    # 20261003-031144-fb-fix-2dd8de73-r13, implB a0 wall-died mid-write, a1 died
+    # 'lane dirty after commit-time review'). Probe the SAME scan the boot assert
+    # uses — BEFORE the backoff wait, BEFORE the budget draw, BEFORE the spawn.
+    # Dirty lane -> typed lane_wreckage naming the banking paths, the #131 corpse
+    # pointer and scripts/lane_recover.py; the dead attempt's evidence (banked,
+    # harvest, attempts_log) rides the refusal untouched. Clean lane (or no
+    # `repo:` declaration — scan-free — or git unable to answer — fail open) ->
+    # today's resume, byte-identical.
+    if eclass == "timeout" and node is not None and node.get("repo") is not None:
+        _wreck = _boot_lane_assert(run, [node])
+        if _wreck:
+            o = _wreck[0]
+            log(run, ev + ".retry_refused", error_class="lane_wreckage",
+                reason="clean-lane law at the retry seam: the declared lane still carries the "
+                       "timed-out attempt's uncommitted TRACKED wreckage — the re-drive would die "
+                       "at the commit-time review anyway; bank the WIP, then amend/re-run",
+                offenders=_wreck, **ev_kw)
+            al = list(r.get("attempts_log") or [])
+            entry = {"attempt": len(al), "error_class": eclass, "at": now(),
+                     "retry_refused": "lane_wreckage", **_attempt_counts(run, r)}
+            if r.get("banked") is not None:
+                entry["banked"] = r["banked"]     # D4 law (est-muob): the corpse pointer rides
+            if harvested:
+                entry["harvested"] = True         # est-ggqs: the cap/death stays in the ledger
+            al.append(entry)
+            r = dict(r)
+            r.update(status="failed", error_class="lane_wreckage", attempts_log=al,
+                     attempts=(entry["attempt"] + 1), lane_dirty=o["dirty"],
+                     error=(f"timeout re-drive refused: lane {o['lane']} still carries "
+                            f"{len(o['dirty'])} uncommitted TRACKED change(s) from the dead attempt"
+                            f" ({', '.join(o['dirty'][:5])}) — a blind re-drive would execute onto "
+                            f"that wreckage and the commit-time lane review would refuse it "
+                            f"(incomplete_work); bank the WIP first: `{o['bank_cmd']}` or save a "
+                            f"patch at {o['bank_patch']}; the dead attempt's journaled tool writes "
+                            f"replay with scripts/lane_recover.py --run {Path(run).name}"
+                            f" --node {o['node']}"
+                            + (f"; its work dir is banked at {r['banked']}"
+                               if r.get("banked") else
+                               "; no corpus bank was written (see the node.banked event)")))
+            return r
     # jam-h22/h30: a rate-limited death waits a FULL-JITTER draw (cap 5 s) before
     # the one resume re-drive; every other class keeps the fixed 5.0 s wait.
     rl = _is_rate_limited(r.get("raw"))
@@ -12540,7 +12585,12 @@ def _boot_lane_assert(run, nodes):
     operator (or the bank step of the next attempt) must bank the previous
     attempt's WIP first: `git stash push -m <named>` in the lane, or a patch file
     under <run>/wip/<node>.patch. Returns [] to proceed, else one typed entry per
-    dirty lane naming the files and BOTH banking paths."""
+    dirty lane naming the files and BOTH banking paths. The scan has a SECOND
+    caller since est-orcj9.383: the bounded-retry seam probes a timed-out `repo:`
+    node with this SAME function BEFORE spending the re-drive — a lane still dirty
+    mid-write is the commit-time refusal the re-drive would walk into, so the rung
+    is refused typed (node.retry_refused, error_class lane_wreckage) naming the
+    banking paths, the #131 corpse bank, and scripts/lane_recover.py instead."""
     offenders = []
     for n in nodes:
         if n.get("type") != "agent" or n.get("repo") is None:
