@@ -50,7 +50,6 @@ Exit: 0 with no violations; 1 otherwise. Every violation line names
 `docs/runtime/<file>:<line>: <why> <kind> '<ref>'`.
 """
 import argparse
-import copy
 import importlib.util
 import json
 import os
