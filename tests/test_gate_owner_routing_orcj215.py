@@ -22,7 +22,10 @@ tests/test_gate_park_residency_lenient_orcj9233.py and the #243 re-pin law):
     answer, and the failed wait outputs.
 
 Seven scenarios, one per law, ported from the consumer-side binding tests
-banked at incident day (7/7 OK; the estate source paths ride the PR body).
+banked at incident day (7/7 OK; the estate source paths ride the PR body),
+plus an eighth (est-sy342.17, review followup) pinning the provenance-
+separation `via` tag on the committed answer face and the closed-set
+advisory's acceptance of `owner_routing` on every kind.
 
 Run: python3 tests/test_gate_owner_routing_orcj215.py
 """
@@ -60,16 +63,19 @@ def events(run, name=None):
     rows = [json.loads(l) for l in p.read_text().splitlines() if l.strip()] if p.exists() else []
     return [e for e in rows if name is None or e.get("event") == name]
 
-def park(run_dir, codes, ambient, marks=None, timeout_s=600.0, until=None):
+def park(run_dir, codes, ambient, marks=None, timeout_s=600.0, until=None,
+         gate=None, kind=None):
     """One park pass over a fresh-or-existing run dir with a stubbed probe.
-    codes = the probe exits, in attempt order. Returns (verdict, [probe envs])."""
+    codes = the probe exits, in attempt order. Returns (verdict, [probe envs]).
+    gate/kind let a scenario park a timer wait or a hold; the default is the
+    check gate every scenario was written against."""
     envs = []
     it = chain(codes, repeat(1))   # red after the scripted exits: the deadline is the only terminator that matters
     def aux(cmd, timeout=None, cwd=None, env=None, **kw):
         envs.append(env)
         return cp(next(it))
-    gate = {"id": "probe", "type": "gate",
-            "wait": {"until_argv": until or ["/bin/true"], "every_s": 0.2, "timeout_s": timeout_s}}
+    gate = gate or {"id": "probe", "type": "gate",
+                    "wait": {"until_argv": until or ["/bin/true"], "every_s": 0.2, "timeout_s": timeout_s}}
     old = {k: os.environ.get(k) for k in ID_KEYS}
     for k in ID_KEYS:
         os.environ.pop(k, None)
@@ -77,7 +83,8 @@ def park(run_dir, codes, ambient, marks=None, timeout_s=600.0, until=None):
     try:
         with patch.object(wf, "_aux_run", side_effect=aux):
             res = wf.park_gate(run_dir, gate, {gate["id"]: gate},
-                               (lambda: next(marks)) if marks else (lambda: None))
+                               (lambda: next(marks)) if marks else (lambda: None),
+                               kind=kind)
     finally:
         for k in ID_KEYS:
             os.environ.pop(k, None)
@@ -128,6 +135,9 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     check("bound run: committed answer carries owner_routing provenance",
           answer(run).get("owner_routing", {}).get("owner") == "sess-a"
           and answer(run)["owner_routing"].get("dispatched_by") == "duty",
+          answer(run).get("owner_routing", "<absent>"))
+    check("bound run: the committed routing names its origin (via=callback)",
+          answer(run)["owner_routing"].get("via") == "callback",
           answer(run).get("owner_routing", "<absent>"))
     check("bound run: no conflict event when ambient claims nothing",
           not events(run, "gate.wait_owner_conflict"), events(run))
@@ -224,8 +234,50 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
           and rec.get("output", {}).get("wait") == "timeout", (res, rec))
     check("timeout park: failed record carries owner_routing provenance",
           rec.get("output", {}).get("owner_routing", {}).get("owner") == "sess-a", rec)
+    check("timeout park: the failure face separates by kind, not by a tag",
+          rec.get("output", {}).get("kind") == "check"
+          and "via" not in rec["output"]["owner_routing"], rec)
     check("timeout park: conflict warned, timeout verdict owns the death",
           len(events(run, "gate.wait_owner_conflict")) == 1
           and events(run, "gate.wait_timeout"), events(run))
+
+    # 8. (est-sy342.17 — review followup: separate callback provenance from
+    #    timer/auto-release metadata) The run-owner record is SHARED across every
+    #    machine release, so the committed answer face — the one face without a
+    #    `kind` key — names its own origin: `via` is "callback" iff a probe
+    #    actually ran (pinned in scenario 1), "timer" for a wait-s ride, and
+    #    "auto_release" for a hold's default_option expiry arm. A consumer never
+    #    infers a callback from routing bytes alone.
+    run = mkrun(T, "20990101-000008-timer", META_BOUND)
+    res, _ = park(run, [], {}, gate={"id": "probe", "type": "gate",
+                                     "wait": {"wait_s": 0, "timeout_s": 600}})
+    check("timer release: committed answer still carries the routing record",
+          res == "released" and answer(run).get("owner_routing", {}).get("owner") == "sess-a",
+          (res, answer(run).get("owner_routing", "<absent>")))
+    check("timer release: via names the timer ride, not a callback",
+          answer(run)["owner_routing"].get("via") == "timer",
+          answer(run).get("owner_routing", "<absent>"))
+    run = mkrun(T, "20990101-000009-autorelease", META_BOUND)
+    res, _ = park(run, [], {}, gate={"id": "probe", "type": "gate",
+                                     "hold_timeout": 0, "default_option": "approve"},
+                  kind="hold")
+    check("hold auto-release: record stays machine-stamped and keeps the routing",
+          res == "released" and answer(run).get("_machine") == "auto_release"
+          and answer(run).get("owner_routing", {}).get("owner") == "sess-a",
+          (res, answer(run)))
+    check("hold auto-release: via names the expiry arm, not a callback",
+          answer(run)["owner_routing"].get("via") == "auto_release",
+          answer(run).get("owner_routing", "<absent>"))
+    # The advisory agrees: out.<gate>.owner_routing is live on EVERY kind face
+    # (human hold via auto_release, timer, check), so the closed-set lint must
+    # not call it dead — while a sibling typo still warns.
+    _faces = {"hold": {"id": "g", "type": "gate"},
+              "timer": {"id": "g", "type": "gate", "wait": {"wait_s": 60}},
+              "check": {"id": "g", "type": "gate", "wait": {"until_argv": ["/bin/true"]}}}
+    check("advisory aligned: owner_routing is a live field on all three kind faces (est-sy342.17)",
+          all(wf.wfcommon.gate_committed_fields(n) is not None
+              and "owner_routing" in wf.wfcommon.gate_committed_fields(n)
+              for n in _faces.values()),
+          {k: sorted(wf.wfcommon.gate_committed_fields(v)) for k, v in _faces.items()})
 
 sys.exit(1 if failures else 0)

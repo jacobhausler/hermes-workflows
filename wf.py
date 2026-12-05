@@ -13079,8 +13079,19 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         # est-orcj9.215: every machine answer carries the owner_routing
         # provenance record by default — the gate's committed record names
         # WHOSE name the machine released it, not just that a machine did.
+        # est-sy342.17 (review followup): the committed copy ALSO names by
+        # WHAT the routing was earned — a real until_argv callback and the
+        # timer/auto-release rides share the run-owner record, so the answer
+        # face (which carries no `kind`) stamps `via`: "callback" iff the
+        # probe ran (check kind), "auto_release" for the hold expiry arm,
+        # "timer" for the wait-s ride. A reader never infers a callback from
+        # routing bytes alone. The mirror and failure faces need no tag:
+        # they carry `kind` on the same face.
+        _via = ("callback" if kind == "check" else
+                "auto_release" if rec.get("_machine") == "auto_release" else "timer")
         rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               "owner_routing": _routing_face, **rec, "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
+               "owner_routing": dict(_routing_face, via=_via), **rec,
+               "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
         p = run / "gates" / f"{gate['id']}.json"
         # pid-unique tmp: the door's release and the expiry arm can race here.
         tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
