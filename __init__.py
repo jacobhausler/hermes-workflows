@@ -926,8 +926,6 @@ import difflib
 def _route_efforts(provider, model):
     """Prefer the core route API; on older cores use the Codex vocabulary for
     openai-codex, otherwise the global set. Guard every host import."""
-    if not (provider or model):
-        return _common.reasoning_levels()
     try:
         from agent.reasoning_effort import route_supported_efforts
         sup = tuple(route_supported_efforts(provider, model))
