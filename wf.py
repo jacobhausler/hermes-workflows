@@ -12999,7 +12999,6 @@ def main(run_id):
     # SIGTERM-clean-and-reraise) — a runner that leaves must not leave its
     # agent-node child mutating real state unsupervised.
     _install_runner_term_cleanup(meta)
-    meta["_run"] = run                      # Q1: spawn records + per-spawn logs
     meta["_spawn_n"] = {}                   # per (node,item) spawn counter for log names
     meta["_retries_left"] = _retry_conf_params(meta)[1]   # Q4 per-run retry budget
     exit_graph = [jload(run / "graph.json")]
