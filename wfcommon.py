@@ -4866,8 +4866,7 @@ def runner_exit_read(r, pid_path=None):
     rec = jload(Path(r) / "runner_exit.json")
     if isinstance(rec, dict) and rec.get("reason"):
         current_graph = jload(Path(r) / "graph.json")
-        if ("fp_rule_version" in rec and rec["fp_rule_version"] not in FP_RULES) or not fingerprint_valid(rec.get("graph_fingerprint"),
-                                 lambda rule: graph_fingerprint(current_graph, rule=rule),
+        if not fingerprint_valid(rec.get("graph_fingerprint"), lambda rule: graph_fingerprint(current_graph, rule=rule),
                                  rec.get("fp_rule_version")):
             return {"reason": "stale", "previous_reason": rec.get("reason"), "at": rec.get("at")}
         return {k: v for k, v in rec.items()
