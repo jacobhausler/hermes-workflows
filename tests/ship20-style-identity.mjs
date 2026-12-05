@@ -171,7 +171,7 @@ const mediaAt = golden.indexOf('@media (prefers-reduced-motion: no-preference) {
 // pending breathe are GONE from the sheet with their tone-table columns; the
 // admitted keyframe set replaces them, every animation citing ONLY the
 // registered --dur-*/--ease-* vocabulary.
-for (const name of ['@keyframes wf-pulse', '@keyframes wf-attention', '@keyframes wf-march',
+for (const name of ['@keyframes wf-pulse', '@keyframes wf-attention', '@keyframes wf-route-in',
   '@keyframes wf-settle-failed', '@keyframes wf-settle-done']) {
   assert.ok(golden.indexOf(name) > mediaAt, `${name} is hoisted and sits INSIDE the no-preference media block`)
 }
@@ -183,7 +183,7 @@ assert.ok(golden.slice(0, mediaAt).trimEnd().endsWith('}'),
   'the token block closes before the media guard opens (the :root vocabulary is not motion-guarded, the animations are)')
 // The :root block also carries the 2.1 state tokens (wave 1a) — non-timing,
 // so the 15-token timing census above stays exact.
-for (const t of ['--wf-fold-min-clean: 6', '--wf-tray-row-h: 24px', '--wf-held-glyph'])
+for (const t of ['--wf-fold-min-clean: 6', '--wf-touch: 44px', '--wf-held-glyph'])
   assert.ok(golden.includes(t), `${t} is registered in the ONE sheet`)
 
 console.log('ALL PASS: emitted motion stylesheet identifies its full content (15 tokens + 2.1 state rows, golden bytes, full-byte identity, single sheet, admitted keyframes, no shim)')

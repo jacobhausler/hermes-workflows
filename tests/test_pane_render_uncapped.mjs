@@ -78,6 +78,9 @@ walk(tree, el => {
   const t = el.type
   if (typeof t === 'function' && t.name === 'PaneRow') rows.push(el)
   if (t === 'PanelSectionLabel') labels.push(String(el.props.children))
+  // RC11: group bands are plugin-styled strips (recessed, gray ink) — the
+  // bucket label survives the restyle and is still the section's identity.
+  if (t === 'div' && typeof el.props?.children === 'string' && / · \d+$/.test(el.props.children)) labels.push(String(el.props.children))
   if (t === 'Button' && /show all/i.test(String(el.props?.children))) showAll++
 })
 

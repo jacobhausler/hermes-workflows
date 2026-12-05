@@ -435,11 +435,34 @@ function runClock(run) {
 // '. / .' (preserved verbatim, documentary); the rendered pair remains ▸ / ▾.
 export const WF_STATE_TOKENS = Object.freeze({
   '--wf-fold-min-clean': '6',
-  '--wf-tray-row-h': '24px',
-  '--wf-tray-row-h-expanded': '34px',
   '--wf-held-glyph': '"◇"',
   '--wf-fold-disclosure-glyph': '. / .',
-  '--wf-gate-nag-luminance': '30%'
+  '--wf-gate-nag-luminance': '30%',
+  // RC11 (Nov-23 generation) surfaces/typography/geometry. Surfaces stay
+  // host vars with the measured RC11 floors as fallbacks; the plugin ships
+  // ONE token block (emitted on :root and .wf-rc11-root) and every rewritten
+  // inline style reads it. The 24/34 tray-row tokens die with the 44px band.
+  '--wf-canvas': 'var(--ui-bg-primary, #0d1014)',
+  '--wf-recessed': 'var(--ui-bg-secondary, #020408)',
+  '--wf-card-lift': '#0e0f12',
+  '--wf-verdict-lift': '#181b25',
+  '--wf-verdict-lift-border': '#242b3c',
+  '--wf-selected': '#1a2031',
+  '--wf-selected-border': '#2f3c5b',
+  '--wf-hairline': 'var(--ui-stroke-secondary, #1d263c)',
+  '--wf-rule': 'var(--ui-stroke-secondary, #262f45)',
+  '--wf-btn-fill': '#232a3b',
+  '--wf-btn-fill-border': '#2d374f',
+  '--wf-tertiary-fill': '#101522',
+  '--wf-scrim': 'rgba(13,16,20,.75)',
+  '--wf-number-type': '11px/1.35',
+  '--wf-micro-label': '11px',
+  '--wf-micro-track': '0.08em',
+  '--wf-handle-style': 'normal',
+  '--wf-gate-question-size': '1rem',
+  '--wf-route-tint-count': '6',
+  '--wf-touch': '44px',
+  '--wf-status-finished': 'color-mix(in oklab, var(--ui-success, #3fb97f) 70%, var(--ui-text-tertiary, #83878c))'
 })
 // JS-side mirrors of the registered rows — one source, so a deck reading the
 // CSS var and the renderer can never disagree.
@@ -463,12 +486,16 @@ const motionBridge = (() => {
   const ensure = () => alloc || (alloc = createMotionAllocator({ clock: () => Date.now() }))
   const owners = new Map()
   let reduced = null
+  // RC11 (surface: motion instrument): a MANUAL override outranks the media
+  // query — the instrument's pill can force calm (or force motion) and the
+  // per-pass auto-sync never clobbers the explicit choice. null = follow OS.
+  let manual = null
   const readReduced = () => {
     try { return !!(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches) } catch { return false }
   }
   function pass (owner, candidates) {
     const a = ensure()
-    const want = readReduced()
+    const want = manual ?? readReduced()
     if (want !== reduced) { reduced = want; a.setReduced(want) }
     a.advance(Date.now())
     const ids = new Set()
@@ -490,7 +517,13 @@ const motionBridge = (() => {
     const p = alloc && alloc.phaseOf(id, Date.now())
     return p == null || !(p > 0) ? undefined : `-${Math.round(p)}ms`
   }
-  return { pass, phaseDelay, alloc: () => alloc }
+  function setManual (flag) {
+    manual = flag == null ? null : !!flag
+    const want = manual ?? readReduced()
+    reduced = want
+    ensure().setReduced(want)
+  }
+  return { pass, phaseDelay, setManual, alloc: () => alloc }
 })()
 
 /** Admit one running-glyph pulse under the registered fresh/quiet gate
@@ -551,7 +584,8 @@ export function cardMotion(runId, def, status, st, gate) {
  *  verbatim; absent stays absent, never invented. */
 function Vitals({ m, live, size, cost, wall, mid }) {
   if (!m) return null
-  const fs = size === 'xs' ? 10 : 11
+  // RC11: the number-type floor — the 10px heartbeat variant is gone.
+  const fs = 11
   const sep = jsx('span', { style: { opacity: 0.45 }, children: '·' })
   const parts = []
   if (m.tokens_in != null || m.tokens_out != null) parts.push(jsx('span', { title: `${m.tokens_in ?? '—'} in ▸ ${m.tokens_out ?? '—'} out${m.cache_read ? ` (${tokenMag(m.cache_read)} cached)` : ''}`, children: `${tokenMag(m.tokens_in)}▸${tokenMag(m.tokens_out)}` }))
@@ -573,8 +607,9 @@ function Vitals({ m, live, size, cost, wall, mid }) {
         title: m.last_desc ? `last: ${m.last_desc}` : 'seconds since the child last did something',
         style: { display: 'inline-flex', alignItems: 'center', gap: 3, color: idleTone(act.idle), fontVariantNumeric: 'tabular-nums' },
         children: [
-          jsx('span', { className: pulse.cls, style: { display: 'inline-block', width: 6, height: 6, borderRadius: 999, background: idleTone(act.idle), animationDelay: pulse.delay } }),
-          jsx('span', { children: act.idle == null ? '—' : `${act.idle}s` })
+          // RC11: the heartbeat is the WORDED seconds (no dot glyph); the
+          // fresh/quiet pulse rides the word, two-frame holds, glyph lane.
+          jsx('span', { className: pulse.cls || undefined, style: { color: idleTone(act.idle), animationDelay: pulse.delay }, children: act.idle == null ? '—' : `${act.idle}s` })
         ]
       })
     : null
@@ -1045,7 +1080,7 @@ function DirectiveBody({ id }) {
               style: { marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: FOLD_GLYPH.open }),
             jsx('button', { type: 'button', title: 'Open in Workflows', 'aria-label': 'Open in Workflows',
               style: { cursor: 'pointer', opacity: 0.8 }, onClick: openRun, children: '↗' })] }),
-          headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 10, fontVariantNumeric: 'tabular-nums' },
+          headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 11, fontVariantNumeric: 'tabular-nums' },
             className: 'text-(--ui-text-tertiary)',
             children: headerRows[1].map((text, i) => jsx('span', { children: text }, i)) }) : null
         ]
@@ -1129,7 +1164,8 @@ function FanStrip({ runId, def, rows, picked }) {
 // own pill identities (`node.i`) carrying their RAW status (Council law:
 // ten identities, fourteen projected dependencies) — the parent pill keeps
 // the fanout aggregate, never the reverse (MF1).
-const CARD_W = 168
+// RC11: the measured canvas card — 340 wide (48 gutters / 22 inter-band).
+const CARD_W = 340
 const MINI = { pillW: 84, pillH: 20, colGap: 34, rowGap: 6, pad: 4 }
 export function MiniGraph({ detail }) {
   const ref = useRef(null)
@@ -1180,11 +1216,12 @@ export function MiniGraph({ detail }) {
       style: {
         position: 'relative', zIndex: 1, display: 'inline-flex', alignItems: 'center', gap: 5,
         height: MINI.pillH, padding: '0 8px', fontSize: 11, lineHeight: 1, whiteSpace: 'nowrap',
-        border: '1px solid', borderColor: isOpen ? (NODE_TONE.running || NODE_TONE.pending).color : tone, borderRadius: isGate ? 4 : 999,
-        borderStyle: isGate ? 'dashed' : 'solid',
+        border: '1px solid', borderColor: isOpen ? (NODE_TONE.running || NODE_TONE.pending).color : tone, borderRadius: 8,
+        // RC11: solid pills — pending is a calm full-ink state, not a 0.7
+        // ghost (the ⋯ glyph and word carry it); only skipped stays dimmed.
         background: st === 'pending' || st === 'skipped' ? 'transparent' : 'var(--ui-bg-secondary, transparent)',
         color: st === 'pending' || st === 'skipped' ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
-        opacity: st === 'pending' ? 0.7 : st === 'skipped' ? 0.45 : 1,
+        opacity: st === 'skipped' ? 0.45 : 1,
         textDecoration: st === 'skipped' ? 'line-through' : 'none',
         cursor: fo ? 'pointer' : undefined
       },
@@ -1192,10 +1229,10 @@ export function MiniGraph({ detail }) {
         jsx(Dot, { status: st, act: nmetrics ? { ...activityOf(nmetrics), id: `mini:${detail.id}:${def.id}` } : null }),
         jsx('span', { children: def.id }),
         st === 'running' && apiCalls != null
-          ? jsx('span', { title: 'api calls', style: { fontSize: 9, color: EDGE_TONE.running }, children: `${apiCalls}⚡` })
+          ? jsx('span', { title: 'api calls', style: { fontSize: 11, color: EDGE_TONE.running }, children: `${apiCalls}⚡` })
           : null,
-        def.tier ? jsx('span', { style: { fontSize: 9, opacity: 0.7 }, children: def.tier }) : null,
-        fo ? jsx('span', { style: { fontSize: 9, opacity: 0.8 }, children: `${isOpen ? '▾' : '×'}${items ?? '?'}` }) : null
+        def.tier ? jsx('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)' }, children: def.tier }) : null,
+        fo ? jsx('span', { style: { fontSize: 11 }, children: `${isOpen ? '▾' : '×'}${items ?? '?'}` }) : null
       ]
     })
     if (!fo) return label
@@ -1579,15 +1616,16 @@ export function Pill({ run, sid, open, onToggle }) {
       : `${displayTitle(run)} — node strip above the rail`,
     style: {
       display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 280,
-      fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 999,
-      background: 'var(--ui-sidebar-surface-background, var(--card))',
+      fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 8,
+      // RC11: an OPEN pill is a pressed surface, not an inset shadow ring.
+      background: open ? 'var(--wf-selected)' : 'var(--ui-sidebar-surface-background, var(--card))',
       // A box-shadow inside the `border` shorthand is an invalid declaration
       // the browser drops WHOLE (the open pill would lose its border — an
       // inverted signal): the ring rides its own real property, and both
       // colours come from the ONE tone table (border = borderColor; ring =
       // a centered color-mix of the state's accent).
       border: `1px solid ${tone.borderColor}`,
-      boxShadow: open ? `inset 0 0 0 1px color-mix(in srgb, ${tone.color} 55%, transparent)` : undefined,
+      boxShadow: 'none',
     },
     children: [
       jsxs('span', {
@@ -1599,7 +1637,7 @@ export function Pill({ run, sid, open, onToggle }) {
             jsx('span', { style: { opacity: 0.75 }, children: statusLabel(run.status) })
           ] }),
           jsx('span', {
-            style: { display: 'inline-flex', gap: 6, fontSize: 10, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)' },
+            style: { display: 'inline-flex', gap: 6, fontSize: 11, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)' },
             children: pillCensusBits(run).map((text, i) => jsx('span', { children: text }, i))
           })
         ]
@@ -1652,6 +1690,8 @@ export function PillRail({ runs, sid, railOpen, onPill, expanded, onToggleExpand
               title: 'Open the full index in place',
               style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, fontSize: '0.6875rem' },
               onClick: () => onToggleExpanded?.(),
+              // RC11 (F3): the census never hides — the count rides the
+              // 'more' word; the affordance is a chip, not a hidden list.
               children: `+${overflow} more`
             }, 'overflow')
           : null,
@@ -1669,8 +1709,9 @@ function RailPanel({ runId, sid }) {
     id: `wf-rail-panel-${sid}-${runId}`, hidden: !data,
     style: {
       maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
-      border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8,
-      background: 'var(--ui-sidebar-surface-background, var(--card))',
+      // RC11: expansion panels are recessed wells under one hairline.
+      border: '1px solid var(--wf-hairline)', borderRadius: 8,
+      background: 'var(--wf-recessed)',
       padding: '4px 6px'
     },
     children: data ? jsx(MiniGraph, { detail: data }) : null
@@ -1773,12 +1814,12 @@ export function RunTrayRow({ runs, count, expanded, onExpand, panelId }) {
     style: {
       display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
       fontSize: '0.6875rem', lineHeight: '1.2', padding: '3px 8px', borderRadius: 8,
-      minHeight: WF_STATE_TOKENS['--wf-tray-row-h'],
-      // Slim + quiet: one low-contrast hairline, muted secondary text — the
-      // row is an affordance, not an alert (CSS vars only, theme-safe).
+      minHeight: 'var(--wf-touch)',
+      // RC11 (F3): the collapsed row is the 44px touch band; the hairline
+      // rides the token (still 1px solid, still a CSS var — theme-safe).
       color: 'var(--ui-text-secondary)',
-      border: '1px solid var(--ui-stroke-secondary)',
-      background: 'var(--ui-sidebar-surface-background, var(--card))'
+      border: '1px solid var(--wf-hairline)',
+      background: 'var(--wf-card-lift)'
     },
     children: [
       jsx('span', {
@@ -1820,9 +1861,8 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
     style: {
       display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.6875rem',
       padding: '3px 8px', cursor: 'pointer', borderRadius: 6,
-      minHeight: WF_STATE_TOKENS['--wf-tray-row-h-expanded'],
-      // Every row reads its own NODE_TONE border — the colour lives HERE,
-      // not on the slim collapsed row.
+      minHeight: 'var(--wf-touch)',
+      // RC11: expanded rows join the 44px touch band; the tone border stays.
       border: `1px solid ${tone.borderColor}`
     },
     onClick: e => { e?.stopPropagation?.(); onToggleRow?.(r.id) },
@@ -1832,7 +1872,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
         style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, flex: '1 1 auto' },
         children: [
           jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }, children: [
-            jsx(Dot, { status: r.status, act }),
+            // RC11 (F3): no Dot lead — the status word carries the tone flat.
             jsx('span', { style: { color: tone.color }, children: statusLabel(r.status) }, 'chip'),
             jsx('span', { style: { fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: displayTitle(r) }, 'name'),
             // The template word is secondary metadata — muted, after the
@@ -1845,7 +1885,7 @@ export function RunTrayRunRow({ run, open, onToggleRow, onOpenPane }) {
           ] }),
           jsxs('span', {
             // Line 2: the census baseline (10-11px secondary, tabular).
-            style: { display: 'inline-flex', gap: 6, fontSize: 10, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+            style: { display: 'inline-flex', gap: 6, fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
             children: [
               jsx('span', { children: pillProgress(r) }, 'xy'),
               current ? jsx('span', { children: `→ ${current}` }, 'current') : null,
@@ -1891,8 +1931,9 @@ function TrayPanel({ runId }) {
     id: `wf-tray-panel-${runId}`,
     style: {
       maxWidth: '100%', maxHeight: 160, overflowY: 'auto',
-      border: '1px solid var(--ui-stroke-secondary)', borderRadius: 8,
-      background: 'var(--ui-sidebar-surface-background, var(--card))',
+      // RC11: expansion panels are recessed wells under one hairline.
+      border: '1px solid var(--wf-hairline)', borderRadius: 8,
+      background: 'var(--wf-recessed)',
       padding: '4px 6px'
     },
     children: jsx(MiniGraph, { detail: data })
@@ -1939,7 +1980,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
   ]
   const bucket = (title, list) => [
     title ? jsx('span', {
-      style: { fontSize: 10, letterSpacing: '0.04em', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
+      style: { fontSize: 11, letterSpacing: '0.08em', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
       children: `${title} · ${list.length}`
     }, `bucket-${title}`) : null,
     ...list.flatMap(rowNode)
@@ -1960,7 +2001,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
               id: panelId,
               style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: '40vh', overflowY: 'auto' },
               children: [
-                ...bucket('ATTENTION', col.attention),
+                ...bucket('HELD', col.attention),
                 ...bucket('INTERRUPTED', col.failed),
                 ...bucket('RUNNING', col.running),
                 fold.folds
@@ -2196,15 +2237,23 @@ export function GateActions({ runId, gate, owner, answered, events }) {
   })
   const head = [
     gate.question ? jsx('div', { ref: questionRef, tabIndex: -1,
-      className: 'text-[0.6875rem] leading-snug text-(--ui-text-secondary)', children: gate.question }) : null,
-    box('text-[0.6875rem] text-(--ui-text-tertiary)', `requester: ${gateRequester(gate, owner)}`)
+      // RC11 (F3): the question is a decision, not fine print — 16px.
+      className: 'leading-snug text-(--ui-text-secondary)',
+      style: { fontSize: 'var(--wf-gate-question-size)', maxWidth: '46ch' }, children: gate.question }) : null,
+    // The ledger line names the hold in ledger grammar (never a toast).
+    box('text-[0.6875rem] text-(--ui-text-tertiary)',
+      `${HELD_GLYPH} Held · requester: ${gateRequester(gate, owner)} · ${runId} / ${gate.id}`)
   ]
   if (saved !== undefined) {
     const dwell = gateDwell(gate, savedSrc, events)
     return jsxs('div', {
       ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
       className: 'flex flex-col border-t border-(--ui-stroke-secondary)',
-      style: { gap: 4, padding: '6px 8px 8px', outline: 'none' },
+      // RC11 (surface: gate): the receipt keeps a receipt border — a 40%
+      // gold-tint against the canvas, corner-rounded, never a status red.
+      style: { gap: 4, padding: '6px 8px 8px', outline: 'none',
+        borderLeft: '1px solid color-mix(in srgb, #ebbd76 40%, var(--ui-bg-primary, #0d1014))',
+        borderTopLeftRadius: 8, borderBottomLeftRadius: 8 },
       children: [
         ...head,
         box('text-[0.6875rem] text-(--ui-success, var(--ui-text-secondary))', 'Answer saved · nothing will be sent on this path.'),
@@ -2275,19 +2324,28 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   return jsxs(
     'div',
     {
-      className: cn('shrink-0 rounded-md border bg-transparent', motion.cls),
+      className: cn('shrink-0 border', motion.cls),
       style: {
+        // RC11 (F3): outline-only cards ON the canvas (no card-lift plates),
+        // r8. Verdict states ride the verdict-lift surface (failed keeps its
+        // RED hairline on the lift — a dead node reads loud); selection rides
+        // the SELECTED surface; pending loses its 0.7 ghost and its dash —
+        // the ⋯ glyph and the word carry the absence. Running moves through
+        // the ADMITTED glyph pulse only: no glow, no hover lift.
         width: CARD_W,
-        background: 'var(--ui-sidebar-surface-background, var(--card))',
-        opacity: status === 'pending' ? 0.7 : 1,
-        borderColor: tone.borderColor,
-        borderStyle: status === 'pending' || isGate ? 'dashed' : 'solid',
-        boxShadow: selected
-          // #48 F3: the selection ring rides the ONE table (centered color-mix
-          // of the state's accent — hover/selected stay a distinct intensity,
-          // but the colour is modeled centrally, not a stray token).
-          ? [glow, `inset 0 0 0 1px color-mix(in srgb, ${tone.color} 55%, transparent)`].filter(Boolean).join(', ')
-          : glow || undefined,
+        borderRadius: 8,
+        background: selected ? 'var(--wf-selected)'
+          : status === 'done' || status === 'failed' || status === 'partial'
+            ? 'var(--wf-verdict-lift)'
+            : 'var(--wf-canvas)',
+        opacity: 1,
+        borderColor: selected ? 'var(--wf-selected-border)'
+          : status === 'failed' ? tone.borderColor
+            : status === 'done' || status === 'partial'
+              ? 'var(--wf-verdict-lift-border)'
+              : tone.borderColor,
+        borderStyle: 'solid',
+        boxShadow: 'none',
         transform: hovered && !tone.calm ? 'translateY(-1px)' : undefined,
         animationDelay: motion.delay
       },
@@ -2302,7 +2360,8 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             // opened the panel). Never call .get() on an atom.
             'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
-            className: 'w-full cursor-pointer px-2 py-1.5 text-left hover:text-foreground',
+            className: 'w-full cursor-pointer text-left hover:text-foreground',
+            style: { padding: '14px 18px' },
             children: [
               box(
                 'flex items-center gap-1.5',
@@ -2326,18 +2385,9 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 modelTag(def) ? jsx('span', { title: def.model, style: { marginLeft: 'auto', opacity: 0.85 }, children: modelTag(def) }) : null
               ),
               m ? box('mt-1', jsx(Vitals, { m, live: status === 'running', size: 'xs', mid: `${runId}:${def.id}` })) : null,
-              // Footer attempt scars: static ticks, exact count in the title;
-              // never an animation, never a ghost card.
-              scars
-                ? jsx('span', {
-                    'aria-hidden': true,
-                    title: `${m.attempts} attempts — ${scars} scar${scars === 1 ? '' : 's'} kept after success (footer attempt ticks)`,
-                    style: { display: 'inline-flex', gap: 2, marginTop: 3 },
-                    children: Array.from({ length: scars }, (_, i) => jsx('span', {
-                      style: { display: 'inline-block', width: 3, height: 3, background: (NODE_TONE.skipped || NODE_TONE.pending).color }
-                    }, `scar-${i}`))
-                  }, 'scars')
-                : null
+              // RC11 (F3): attempt scars are deleted — the footer ledger
+              // already speaks the exact count (Vitals' '↻N' word).
+              null
             ]
           },
           'head'
@@ -2366,7 +2416,9 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
 // short stack of cards so N children read as N, not as one card run N times.
 
 const EDGE_TONE = {
-  done: 'var(--ui-success, var(--ui-accent))',
+  // RC11: a finished wire reads the MIXED sage (never bare success green);
+  // the mix rides --wf-status-finished over the host vars underneath.
+  done: 'var(--wf-status-finished, var(--ui-success, var(--ui-accent)))',
   running: 'var(--ui-accent)',
   held: 'var(--ui-warning, var(--ui-accent))',
   failed: 'var(--ui-danger, var(--ui-text-tertiary))',
@@ -2470,13 +2522,13 @@ export function styleHrefFor (css) { return `hermes-workflows.${fnv1a64(css)}.cs
 // live in tests/ship20-style-identity.golden.css (regenerated by
 // updating the golden CSS fixture for each intentional sheet change; the
 // content digest in STYLE_HREF re-versions the emission automatically).
-const MOTION_TOKEN_CSS = `:root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n${Object.keys(WF_STATE_TOKENS).map(k => `  ${k}: ${WF_STATE_TOKENS[k]};`).join('\n')}\n}`
+const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n${Object.keys(WF_STATE_TOKENS).map(k => `  ${k}: ${WF_STATE_TOKENS[k]};`).join('\n')}\n}`
 // 2.1 (Wave 1c): the admitted effect vocabulary. Every live animation names a
 // REGISTERED duration/easing token — running glyphs on the fresh/quiet pulses,
 // the held attention pull (constant visible base via --wf-gate-nag-luminance,
-// never a blink to transparent), the admitted edge march at --dur-flow, and
+// never a blink to transparent), the admitted route draw-in at --dur-insert, and
 // the one-shot 320ms/240ms entry settles.
-const WF_KEYFRAME_CSS = '@keyframes wf-pulse {\n  0%, 100% { opacity: 1; }\n  50% { opacity: 0.45; }\n}\n.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-breathe) infinite; }\n.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-breathe) infinite; }\n@keyframes wf-attention {\n  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }\n  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }\n}\n.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }\n@keyframes wf-march {\n  from { stroke-dashoffset: 10; }\n  to { stroke-dashoffset: 0; }\n}\n.wf-edge-flow { animation: wf-march var(--dur-flow) var(--ease-flow) infinite; }\n@keyframes wf-settle-failed {\n  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }\n  to { box-shadow: 0 0 0 0 transparent; }\n}\n.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }\n@keyframes wf-settle-done {\n  from { filter: brightness(1.25); }\n  to { filter: brightness(1); }\n}\n.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }\n@keyframes wf-collection-fold {\n  from { transform: translateY(0.3em); }\n  to { transform: none; }\n}\n.wf-collection-fold { animation: wf-collection-fold var(--dur-collapse) var(--ease-settle) 1; }'
+const WF_KEYFRAME_CSS = '@keyframes wf-pulse {\\n  0%, 49.9% { opacity: 1; }\\n  50%, 100% { opacity: 0.5; }\\n}\\n.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-step) infinite; }\\n.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-step) infinite; }\\n@keyframes wf-attention {\\n  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }\\n  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }\\n}\\n.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }\\n@keyframes wf-route-in {\\n  from { stroke-dashoffset: 1; }\\n  to { stroke-dashoffset: 0; }\\n}\\n.wf-route-draw { stroke-dasharray: 1; animation: wf-route-in var(--dur-insert) var(--ease-settle) 1 forwards; }\\n@keyframes wf-settle-failed {\\n  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }\\n  to { box-shadow: 0 0 0 0 transparent; }\\n}\\n.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }\\n@keyframes wf-settle-done {\\n  from { filter: brightness(1.25); }\\n  to { filter: brightness(1); }\\n}\\n.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }\\n@keyframes wf-collection-fold {\\n  from { transform: translateY(0.3em); }\\n  to { transform: none; }\\n}\\n.wf-collection-fold { animation: wf-collection-fold var(--dur-collapse) var(--ease-settle) 1; }\\n.wf-dim { opacity: 0.31; }'
 export const MOTION_CSS = `${MOTION_TOKEN_CSS}\n@media (prefers-reduced-motion: no-preference) {\n${WF_KEYFRAME_CSS}\n}`
 export const STYLE_HREF = styleHrefFor(MOTION_CSS)
 
@@ -2491,9 +2543,9 @@ export function PolishStyles() {
 
 /** Pure edge-flow decision (exported so node can pin the truth table).
  *  2.1 (D13/P20/G8-077): a running upstream ALONE no longer marches — false
- *  transfer. Motion (march or data-arrival shimmer) is admitted explicitly
+ *  transfer. RC11: motion at a wire is ONE admitted route draw-in
  *  through the shared allocator (`admitted`), rendered as the CSS class
- *  .wf-edge-flow on registered --dur-flow/--ease-flow timing (the SMIL
+ *  route draw-in on registered --dur-insert/--ease-settle timing (the SMIL
  *  0.9s literal and its unconditional mount are deleted). Dead-dash and
  *  pending-dot laws are unchanged: dead dashed, never animated, when the
  *  upstream failed OR the downstream can no longer run (`canRun === false`,
@@ -2501,21 +2553,17 @@ export function PolishStyles() {
  *  its upstream is settled: done | failed | blocked. Pending => faint dots;
  *  everything else calm. */
 export function edgeFlowPolicy(upState, downState, dataFlow = false, canRun = true, admitted = false) {
-  if (upState === 'failed') return { flow: false, shimmer: false, dead: true, dash: '3 3' }
-  // Readiness-aware dead-dash: a join whose deps are no longer all satisfiable
-  // (a failed sibling makes dep_satisfied false / blocked_by non-empty for the
-  // whole fan-in) is dead for EVERY settled edge feeding it — the ok→join link
-  // of a diamond reads dead too, not only the bad→join one.
+  // RC11 (F2): nothing marches along a wire — the flow/shimmer vocabulary is
+  // deleted; dash is static and readiness-aware. Dead carries dashed 3/4,
+  // pending dashed 3/4, everything else solid. The route draw-in (Edges) is
+  // admitted through the allocator's transition class, not decided here.
+  if (upState === 'failed') return { flow: false, shimmer: false, dead: true, dash: '3 4' }
   if (downState === 'pending' && canRun === false && (upState === 'done' || upState === 'failed' || upState === 'blocked')) {
-    return { flow: false, shimmer: false, dead: true, dash: '3 3' }
+    return { flow: false, shimmer: false, dead: true, dash: '3 4' }
   }
-  if (dataFlow) return downState === 'running' && admitted
-    ? { flow: false, shimmer: true, dead: false, dash: '6 4' }
-    : { flow: false, shimmer: false, dead: false, dash: null }
-  if (upState === 'running') return admitted
-    ? { flow: true, shimmer: false, dead: false, dash: '6 4' }
-    : { flow: false, shimmer: false, dead: false, dash: '6 4' }
-  if (upState === 'pending') return { flow: false, shimmer: false, dead: false, dash: '2 4' }
+  if (dataFlow) return { flow: false, shimmer: false, dead: false, dash: null }
+  if (upState === 'running') return { flow: false, shimmer: false, dead: false, dash: null }
+  if (upState === 'pending') return { flow: false, shimmer: false, dead: false, dash: '3 4' }
   return { flow: false, shimmer: false, dead: false, dash: null }
 }
 
@@ -2750,79 +2798,58 @@ function useCanvasWidth(canvasRef, deps) {
  * colliding row, escalating until the sampled curve is clear.
  */
 function routeEdge(x1, y1, x2, y2, rects, skip) {
-  const cx = (x2 - x1) / 2
-  // WRAPPED band-to-band edges (feedback #10): the next band restarts
-  // left-anchored, so x runs BACKWARDS and the source column itself blocks
-  // every simple curve (the stack spans the corridor). Route like an
-  // orthogonal router: exit the source's right edge, sweep into the RIGHT
-  // GUTTER past every card, run along a clear horizontal band, then rise
-  // into the target's left port. The gutter y escalates (hit -> step away)
-  // until the whole three-segment path pierces no unrelated card.
-  if (x2 < x1) {
-    const gx = Math.max(x1, ...Object.values(rects).map(r => r.x + r.w)) + 24
-    const lx = Math.max(8, x2 - 60)
-    const cub = (t, a, b, c, d) => { const u = 1 - t; return u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d }
-    const hitRy = ry => {
-      const S = 24
-      const probes = []
-      for (let i = 1; i <= S; i++) {
-        const t = i / S
-        probes.push([cub(t, x1, x1 + 60, gx, gx), cub(t, y1, y1, y1, ry)])           // exit sweep
-        probes.push([lx + (gx - lx) * (1 - t), ry])                                   // gutter run
-        probes.push([cub(t, gx, lx, lx, x2), cub(t, ry, ry, y2, y2)])                 // rise-in
-      }
-      for (const [id, r] of Object.entries(rects)) {
-        if (skip.includes(id)) continue
-        if (r.x + r.w > Math.min(x2, gx) && r.x < gx) {
-          for (const [x, y] of probes) if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h) return r
-        }
-      }
-      return null
-    }
-    const mid = (y1 + y2) / 2
-    let ry = Math.max(8, mid)
-    let first = hitRy(ry)
-    for (let i = 0; first && i < 96; i++) {
-      const down = first.y + first.h + 18, up = Math.max(8, first.y - 18)
-      const step = Math.abs(down - ry) <= Math.abs(ry - up) ? Math.max(18, down - ry) : Math.min(-18, up - ry)
-      ry = Math.max(8, ry + step)
-      first = hitRy(ry)
-    }
-    return `M ${x1} ${y1} C ${x1 + 60} ${y1}, ${gx} ${y1}, ${gx} ${ry} L ${lx} ${ry} C ${lx} ${ry}, ${lx} ${y2}, ${x2} ${y2}`
-  }
-  const sampleY = (t, c1y, c2y) => {
-    const u = 1 - t
-    return u * u * u * y1 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y2
-  }
-  const sampleX = (t) => {
-    const u = 1 - t, a = x1 + cx * 0.6, b = x2 - cx * 0.6
-    return u * u * u * x1 + 3 * u * u * t * a + 3 * u * t * t * b + t * t * t * x2
-  }
-  const inSpan = r => r.x + r.w > Math.min(x1, x2) + 2 && r.x < Math.max(x1, x2) - 2
-  const blockers = () => Object.entries(rects).filter(([id, r]) => !skip.includes(id) && inSpan(r))
-  const hit = (c1y, c2y) => {
-    for (const [, r] of blockers()) {
-      for (let i = 1; i < 40; i++) {
-        const x = sampleX(i / 40), y = sampleY(i / 40, c1y, c2y)
-        if (x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h) return r
-      }
+  // RC11 (F2/MF12): orthogonal gutter routing. The wire exits the source's
+  // right port, runs a VERTICAL lane inside a real inter-column gutter, and
+  // enters the target's left port. Inter-band gutters carry NO wiring: a
+  // band-to-band wrap (x runs backwards) sweeps into the RIGHT gutter past
+  // every card, runs a clear horizontal band, then descends outside the
+  // target column. Legs are probed at 24 samples and the lane escalates
+  // (hit -> step away) until no unrelated card is pierced — the incumbent
+  // sampled-collision law moved onto orthogonal segments. Deterministic;
+  // no junction semantics claimed.
+  const entries = Object.entries(rects).filter(([id]) => !skip.includes(id))
+  const pierce = (r, x, y) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h
+  const segBlocked = (ax, ay, bx, by) => {
+    for (let i = 0; i <= 24; i++) {
+      const x = ax + (bx - ax) * (i / 24), y = ay + (by - ay) * (i / 24)
+      for (const [, r] of entries) if (pierce(r, x, y)) return r
     }
     return null
   }
-  let c1y = y1, c2y = y2
-  const first = hit(c1y, c2y)
-  if (first) {
-    const mid = (y1 + y2) / 2
-    // Pick the nearer side of the colliding card and ESCALATE AWAY FROM IT
-    // (direction fixed by the chosen side, never by mid drift).
-    const down = first.y + first.h + 18, up = Math.max(8, first.y - 18)
-    const goDown = Math.abs(down - mid) <= Math.abs(mid - up)
-    let off = goDown ? down : up
-    const step = goDown ? 18 : -18
-    for (let i = 0; i < 24 && hit(off, off); i++) off += step
-    c1y = off; c2y = off
+  if (x2 > x1 + 48) {
+    const clear = lane => !segBlocked(x1, y1, lane, y1) && !segBlocked(lane, y1, lane, y2) && !segBlocked(lane, y2, x2, y2)
+    const mid = Math.round((x1 + x2) / 2)
+    const cands = [mid]
+    for (const [, r] of entries) cands.push(r.x - 24, r.x - 14, r.x + r.w + 14, r.x + r.w + 24)
+    cands.sort((a, b) => (Math.abs(a - mid) - Math.abs(b - mid)) || (a - b))
+    const lane = cands.find(c => c > x1 + 8 && c < x2 - 8 && clear(c))
+    if (lane != null) return `M ${x1} ${y1} H ${lane} V ${y2} H ${x2}`
+    // No single gutter lane clears every leg: drop into the empty gutter
+    // beside the source's port, cross a PROBED clear row band, rise in the
+    // target's own left-gutter lane, and enter its port. The vertical legs
+    // sit at gutter centers (never inside a column's x-range at any y), so
+    // only the band leg can be dirty — and the band scan always outruns it.
+    return detour(x1 + 16, Math.max(8, x2 - 16))
   }
-  return `M ${x1} ${y1} C ${x1 + cx * 0.6} ${c1y}, ${x2 - cx * 0.6} ${c2y}, ${x2} ${y2}`
+  // Band wrap: right gutter, clear band, descent in the target's left gutter.
+  const maxRight = entries.length ? Math.max(x1, x2, ...entries.map(([, r]) => r.x + r.w)) : Math.max(x1, x2)
+  return detour(maxRight + 24, Math.max(8, x2 - 16))
+
+  function detour(gx, lx) {
+    const firstBlocked = ry => {
+      const segs = [[x1, y1, gx, y1], [gx, y1, gx, ry], [gx, ry, lx, ry], [lx, ry, lx, y2], [lx, y2, x2, y2]]
+      for (const [ax, ay, bx, by] of segs) { const b = segBlocked(ax, ay, bx, by); if (b) return b }
+      return null
+    }
+    let ry = Math.max(8, (y1 + y2) / 2)
+    let first = firstBlocked(ry)
+    for (let i = 0; first && i < 96; i++) {
+      const down = first.y + first.h + 18, up = Math.max(8, first.y - 18)
+      ry = Math.abs(down - ry) <= Math.abs(ry - up) ? Math.max(8, down) : up
+      first = firstBlocked(ry)
+    }
+    return `M ${x1} ${y1} H ${gx} V ${ry} H ${lx} V ${y2} H ${x2}`
+  }
 }
 
 function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
@@ -2894,6 +2921,9 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
     // the state stroke underneath keeps every incumbent dash/marker law.
     // Nothing here claims a general DAG router or junction semantics.
     const tint = routeTint(i)
+    // RC11 (F2/MF4): the admitted draw-in set (transition class) replaces
+    // the deleted flow/shimmer classes.
+    const drawIn = admitted || new Set()
     paths.push(
       jsxs('g', {
         children: [
@@ -2903,13 +2933,15 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
           jsx('path', {
             d,
             // 2.1 (D14/G8-077): the march is a CSS animation on the admitted
-            // in-flight edge only (class below), riding --dur-flow /
-            // --ease-flow inside the sheet's reduced guard — the inline SMIL
+            // admitted route only (class below), riding --dur-insert /
+            // --ease-settle inside the sheet's reduced guard — the inline SMIL
             // <animate> at an unregistered 0.9s is deleted, and calm states
             // mount no animation at all (edgeFlowPolicy enforces it).
-            className: policy.flow || policy.shimmer ? 'wf-edge-flow' : undefined,
-            style: policy.shimmer ? { animationIterationCount: 1 } : undefined,
-            fill: 'none', stroke: policy.shimmer ? NODE_TONE.running.color : tone, strokeWidth: 1.5,
+            // RC11 (F2): wires are 2px; nothing marches. A solid route mounts
+            // with ONE admitted draw-in (--dur-insert); dashed legs stay calm.
+            className: policy.dash || !drawIn.has(`edge:${e.from}>${e.to}`) ? undefined : 'wf-route-draw',
+            pathLength: policy.dash ? undefined : 1,
+            fill: 'none', stroke: tone, strokeWidth: 2,
             strokeDasharray: policy.dash ?? undefined,
             markerEnd: `url(#${mid}-${policy.dead ? 'dead' : 'live'})`,
             opacity: up === 'pending' && !e.data ? 0.55 : 0.95
@@ -2947,20 +2979,17 @@ function Edges({ nodes, rects, states, gate, dataEdges = [], admitted }) {
  *  so only a just-dispatched item on a declared data edge can supply arrival
  *  evidence. Ordinary dependency routes stay static without a transfer event. */
 function admitEdgeFlow(runId, nodes, states, gate, dataEdges = [], events = []) {
-  const now = Date.now()
-  const arrivals = new Map()
-  if (dataEdges.length) for (const event of events) {
-    if (event.event !== 'item.started') continue
-    const at = Date.parse(event.ts)
-    if (at <= now && now - at <= tokenMs('--dur-flow')) arrivals.set(event.node, at)
-  }
-  const cands = dataEdges.flatMap(({ from, to }) => {
-    const ts = arrivals.get(to)
-    const down = nodes.find(n => n.id === to)
-    return ts != null && down && nodeState(down, states, gate) === 'running'
-      ? [{ id: `edge:${from}>${to}`, cls: 'edge', token: '--dur-flow', ts, oneShot: true }]
-      : []
-  })
+  // RC11: the flow/shimmer admission is dead. Every route admits ONE draw-in
+  // (transition class, registered --dur-insert) keyed by the route plus the
+  // upstream state — a redrawn graph replays only what actually moved, and
+  // F5 spill falls back to static routes.
+  const rels = new Map()
+  for (const n of nodes) for (const a of n.after || []) rels.set(`${a}>${n.id}`, [a, n.id])
+  for (const e of dataEdges) rels.set(`${e.from}>${e.to}`, [e.from, e.to])
+  const cands = [...rels].map(([k, [from, to]]) => ({
+    id: `edge:${k}`, cls: 'transition', token: '--dur-insert',
+    oneShot: true, key: `draw:${k}:${states[from]?.status || 'pending'}`
+  }))
   return motionBridge.pass(`edges:${runId}`, cands)
 }
 
@@ -3006,7 +3035,7 @@ export function FanStack({ children, count, terminal, expanded, onToggleExpand, 
         onClick: e => { e.stopPropagation(); onToggleExpand() },
         className: 'absolute cursor-pointer rounded-full border text-(--ui-text-secondary)',
         style: {
-          zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 10, lineHeight: '16px',
+          zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 11, lineHeight: '16px',
           background: 'var(--ui-sidebar-surface-background, var(--card))',
           borderColor: expanded ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)',
           color: 'var(--ui-text-secondary)'
@@ -3015,7 +3044,7 @@ export function FanStack({ children, count, terminal, expanded, onToggleExpand, 
       }) : jsx('span', {
         className: 'absolute rounded-full border border-(--ui-stroke-secondary) text-(--ui-text-secondary)',
         title: 'Terminal fan-out items — finished, not necessarily successful',
-        style: { zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 10, lineHeight: '16px', background: 'var(--ui-sidebar-surface-background, var(--card))' },
+        style: { zIndex: 2, top: -9, right: -6, padding: '0 6px', fontSize: 11, lineHeight: '16px', background: 'var(--ui-sidebar-surface-background, var(--card))' },
         children: terminal != null ? `${terminal}/${count}` : `×${count}`
       })
     ]
@@ -3080,8 +3109,14 @@ export function GraphView({ detail }) {
   // #48: hover lift rides a single hover atom for the canvas (one hook, fixed
   // order, above the empty-graph early return); entering a card lifts it.
   const [hoverId, setHoverId] = useState(null)
+  const [instrumentTick, setInstrumentTick] = useState(0)
   if (!nodes.length) {
-    return jsx(EmptyState, { title: 'No graph yet', description: 'The run has not published a graph.' })
+    // RC11 (surface: empty): the honest empty block — title, reason, and the
+    // third line that refuses to imply data the record does not carry.
+    return box('flex flex-col items-start gap-1 py-6',
+      box('text-sm font-semibold', 'No graph yet'),
+      box('text-xs text-(--ui-text-tertiary)', 'The run has not published a graph.'),
+      box('text-[0.6875rem] text-(--ui-text-tertiary)', 'No synthetic graph data implied.'))
   }
   const cols = columnGroups(nodes, depthMap(nodes))
   // #48: items_from data-flow edges (producer card -> fan-out consumer card).
@@ -3107,11 +3142,11 @@ export function GraphView({ detail }) {
   // measure). Edges/routeEdge consume the post-wrap rects, so cubics
   // re-route to the new geometry automatically, band-to-band included.
   const availW = canvasW ? Math.max(1, canvasW - 48 * 2) : Infinity
-  const bands = bandRows(cols, availW, def => rects[def.id]?.w || CARD_W, 112)
+  const bands = bandRows(cols, availW, def => rects[def.id]?.w || CARD_W, 48)
   const column = (d, defs) =>
     jsxs('div', {
       className: 'relative flex shrink-0 flex-col items-start',
-      style: { zIndex: 1, gap: 28 },
+      style: { zIndex: 1, gap: 48 },
       children: defs.flatMap(def => {
         if (def._fanChild) {
           const { parent, row } = def._fanChild
@@ -3178,7 +3213,7 @@ export function GraphView({ detail }) {
         ref: canvasRef,
         className: 'relative flex items-start flex-col',
         style: {
-          gap: 112, padding: '20px 48px 48px',
+          gap: 22, padding: '20px 48px 48px',
           transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`,
           transformOrigin: '0 0'
         },
@@ -3187,16 +3222,41 @@ export function GraphView({ detail }) {
           ...bands.map((row, bi) =>
             jsx('div', {
               className: 'flex w-full shrink-0 items-start',
-              style: { gap: 112 },
+              style: { gap: 48 },
               children: row.map(([d, defs]) => column(d, defs))
             }, `band-${bi}`)
           )
         ]
       }),
-      jsx('div', {
+      jsxs('div', {
         'aria-live': 'polite',
-        style: { position: 'sticky', left: 8, bottom: 4, fontSize: 10, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
-        children: `${level} · ${Math.round(cam.scale * 100)}%`
+        style: { position: 'sticky', left: 8, bottom: 4, display: 'flex', alignItems: 'center', gap: 6 },
+        children: [
+          // RC11 (surface: nav): the owner tab strip — outlined chips; the
+          // active one gets the single pressed fill, never a text link.
+          ...['Overview', 'Frame', 'Pill'].map(t => jsx('button', {
+            type: 'button',
+            'aria-pressed': level === t,
+            onClick: () => onKeyDown({ key: { Overview: '0', Frame: '1', Pill: '2' }[t], target: { closest: () => null, isContentEditable: false } }),
+            style: {
+              cursor: 'pointer', height: 28, padding: '0 10px', fontSize: 11, borderRadius: 6,
+              border: `1px solid ${level === t ? 'var(--wf-rule)' : 'var(--wf-hairline)'}`,
+              background: level === t ? 'var(--wf-tertiary-fill)' : 'transparent',
+              color: 'var(--ui-text-secondary)'
+            },
+            children: t
+          }, t)),
+          // The motion instrument: budget and reduction state, always honest.
+          jsx('button', {
+            type: 'button', title: 'Toggle reduced motion for this plugin',
+            onClick: () => { motionBridge.setManual?.(!(motionBridge.alloc?.()?.stats?.().reduced ?? false)); setInstrumentTick(v => v + 1) },
+            style: { cursor: 'pointer', height: 28, padding: '0 12px', fontSize: 11, borderRadius: 999,
+              border: '1px solid var(--wf-hairline)', background: 'transparent', color: 'var(--ui-text-tertiary)' },
+            children: `reduced · ${(motionBridge.alloc?.()?.stats?.() ?? {}).reduced ? 'manual' : 'auto'}`
+          }, 'reduced'),
+          jsx('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+            children: `${level} · ${Math.round(cam.scale * 100)}% · ${(() => { const s = motionBridge.alloc?.()?.stats?.(); return s ? `${s.active} active / ${s.cap} cap` : 'idle' })()}` }, 'instrument')
+        ]
       })
     ]
   })
@@ -3561,8 +3621,22 @@ function TrailBar({ detail }) {
     else if (sel) goNode(null)
   }
   const handle = navHandleForState(sel ? 'node' : 'run', detail.id, sel?.nodeId || null)
-  return jsxs('div', {
-    style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 16px', borderBottom: '1px solid var(--ui-stroke-secondary)', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
+  // RC11 (surface: header): double-row header — micro-caps breadcrumb over the
+  // controls, ONE rule between the rows (never a second rule).
+  const crumbs = ['Hermes', 'Workflows', sel ? `node:${sel.nodeId}` : displayTitle(detail)]
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column' }, children: [
+    jsxs('div', {
+      style: { display: 'flex', alignItems: 'center', gap: 6, height: 33, padding: '0 16px',
+        borderBottom: '1px solid var(--wf-rule)', fontSize: 'var(--wf-micro-label)',
+        letterSpacing: '0.10em', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' },
+      children: [
+        jsx('span', { children: crumbs[0] }), jsx('span', { 'aria-hidden': true, children: '›' }),
+        jsx('span', { children: crumbs[1] }), jsx('span', { 'aria-hidden': true, children: '›' }),
+        jsx('span', { style: { color: 'var(--ui-text-secondary)', textTransform: 'none' }, children: crumbs[2] })
+      ]
+    }),
+    jsxs('div', {
+      style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 16px', fontSize: '0.6875rem', color: 'var(--ui-text-tertiary)' },
     children: [
       jsx('button', { type: 'button', 'aria-label': 'Back', style: { cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' }, onClick: back, children: '← Back' }),
       sid
@@ -3604,6 +3678,8 @@ function TrailBar({ detail }) {
       })
     ]
   })
+  ]
+})
 }
 
 /** N04: the thinking disclosure LAW — native details/summary, initially
@@ -3677,7 +3753,7 @@ export function DivePanel({ detail, def, name, storedId, thinking, note = 'no re
         jsxs('div', {
           style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
           children: [
-            jsx('span', { style: { fontSize: 10, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
+            jsx('span', { style: { fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
             jsx('span', { style: { fontWeight: 600 }, children: `${name} → conversation` }),
             onClose ? jsx('button', {
               type: 'button', style: { marginLeft: 'auto', cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' },
@@ -3685,7 +3761,7 @@ export function DivePanel({ detail, def, name, storedId, thinking, note = 'no re
             }) : null
           ]
         }),
-        jsx('div', { style: { fontSize: 10, color: 'var(--ui-text-tertiary)' }, children: id || reason }),
+        jsx('div', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)' }, children: id || reason }),
         known
           ? jsxs('div', { style: { display: 'flex', gap: 6 }, children: [
               jsx('button', {
@@ -3853,8 +3929,8 @@ function NodePanel({ detail }) {
   const chip = (text, onClick, on) => jsx('button', {
     type: 'button', onClick,
     style: {
-      display: 'inline-flex', alignItems: 'center', height: 18, padding: '0 7px', fontSize: 10,
-      lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer', borderRadius: 999,
+      display: 'inline-flex', alignItems: 'center', height: 18, padding: '0 7px', fontSize: 11,
+      lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer', borderRadius: 6,
       border: `1px solid ${on ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
       background: 'transparent', color: 'var(--ui-text-secondary)'
     },
@@ -3882,8 +3958,19 @@ function NodePanel({ detail }) {
   // alias), never the parent's red 'failed'. An unpicked node is byte-identical
   // to the pre-2.0 header.
   const hdrStatus = effStatus === 'failed' && cancelledClass ? 'cancelled' : (picked ? effStatus : status)
+  // RC11 (surface: dive): steer is a LEDGER (Stage | Exact count · ID |
+  // Evidence and consequence), not a prose line — 11px, tabular, sentence
+  // case; the prepared user-word rides beside its baked fact-key.
+  const steerRow = (stage, n, ev) => box('grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.4fr)] gap-x-3',
+    jsx('span', { style: { color: 'var(--ui-text-tertiary)' }, children: stage }),
+    jsx('span', { style: { fontVariantNumeric: 'tabular-nums' }, children: n }),
+    jsx('span', { style: { color: 'var(--ui-text-tertiary)' }, children: ev }))
   const steerTrip = facts?.steer
-    ? `queued ${unk(facts.steer.queued)} · baked ${unk(facts.steer.baked)} · consumed ${unk(facts.steer.consumed)}`
+    ? box('flex flex-col gap-0.5',
+        steerRow('Stage', 'Exact · ID', 'Evidence and consequence'),
+        steerRow(`prepared/queued ${unk(facts.steer.queued)}`, unk(facts.steer.queued), 'recorded, not yet rendered'),
+        steerRow(`baked ${unk(facts.steer.baked)}`, unk(facts.steer.baked), 'rendered into a prompt'),
+        steerRow(`consumed ${unk(facts.steer.consumed)}`, unk(facts.steer.consumed), 'the run acted on it'))
     : null
   const left = box(
     'flex min-w-0 flex-col gap-3',
@@ -4006,7 +4093,7 @@ function NodePanel({ detail }) {
       ...['Log', 'Output', 'Prompt', 'Final'].map(t => jsx('button', {
         type: 'button', onClick: () => setTab([`${name}:${effStatus}`, t]),
         style: {
-          display: 'inline-flex', height: 20, padding: '0 8px', fontSize: 11, cursor: 'pointer',
+          display: 'inline-flex', height: 28, padding: '0 10px', fontSize: 11, cursor: 'pointer',
           borderRadius: 6, border: `1px solid ${activeTab === t ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
           background: 'transparent', color: 'var(--ui-text-secondary)'
         },
@@ -4054,6 +4141,59 @@ function NodePanel({ detail }) {
 // L3 calls the panel under the old name; one alias keeps its region unchanged.
 const Drawer = NodePanel
 
+/** RC11 (surface: loading): shape beats prose — destination-shaped ghosts,
+ *  five 71px two-baseline rows at the row rhythm, static, never a spinner,
+ *  never an empty; the note line names the basis. */
+const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
+  padding: '0 16px', borderRadius: 999, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
+  background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
+function SkeletonRows({ rows = 5, h = 71 }) {
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 11, padding: '10px 8px' }, children: [
+    ...Array.from({ length: rows }, (_, i) => jsxs('div', {
+      style: { height: h, borderRadius: 8, background: 'var(--wf-btn-fill)',
+        border: '1px solid var(--wf-hairline)', padding: '10px 12px',
+        display: 'flex', flexDirection: 'column', gap: 8 },
+      children: [
+        jsx('div', { style: { height: 11, width: '55%', borderRadius: 4, background: 'var(--wf-recessed)' } }),
+        jsx('div', { style: { height: 11, width: '32%', borderRadius: 4, background: 'var(--wf-recessed)' } })
+      ]
+    }, `skeleton-${i}`)),
+    jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
+  ] })
+}
+/** RC11: the per-status corner glyph — the state word always rides beside it;
+ *  nothing renders as glyph-only. */
+const STATUS_GLYPH = { running: '▸', held: HELD_GLYPH, failed: '!', done: '✓', partial: '◐',
+  interrupted: '!', stopped: '□', skipped: '·', cancelled: '·', budget: '!', pending: '⋯', waiting: '⋯', stale: '!' }
+function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').toLowerCase()] || '⋯' }
+/** RC11 (surface: hygiene strip): the census rides as a pill bar — Live /
+ *  Done / Unowned / Asks, each r8 recessed under a hairline with neutral
+ *  tabular ink; the Asks pill IS the decision door ('Held — awaiting
+ *  {requester}'). The note line names the basis and the numeric law. */
+function HygieneStrip({ census, data, runs, coverage, firstHeld, asksGo }) {
+  const pillBox = { display: 'inline-flex', alignItems: 'baseline', gap: 6, height: 28, padding: '0 10px',
+    borderRadius: 8, background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
+    color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums', fontSize: 11 }
+  const asksTitle = firstHeld?.held_gate
+    ? `Held — awaiting ${gateRequester(firstHeld.held_gate, firstHeld.owner)}`
+    : 'No unresolved decisions'
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px' }, children: [
+    jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 9 }, 'aria-label': 'fleet census — run-derived counts', children: [
+      jsx('span', { style: pillBox, children: `Live ${countCell(census.live, '?')}` }, 'hy-live'),
+      jsx('span', { style: pillBox, children: `Done ${countCell(census.done, '?')}` }, 'hy-done'),
+      jsx('span', { style: pillBox, children: `Unowned ${countCell(census.unowned, '?')}` }, 'hy-unowned'),
+      jsx('button', { type: 'button', disabled: !firstHeld, title: asksTitle, onClick: asksGo,
+        style: { ...pillBox, cursor: firstHeld ? 'pointer' : 'default', opacity: firstHeld ? 1 : 0.55,
+          font: 'inherit' }, children: `Asks ${countCell(census.asks, '?')}` }, 'hy-asks')
+    ] }),
+    jsxs('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' }, children: [
+      data ? `${(runs || []).length} matching runs` : 'runs unknown',
+      ' · All · API counts exact, magnitudes 2 significant figures, missing values —',
+      coverage || ''
+    ] }, 'hy-note')
+  ] })
+}
+
 export function WorkflowsPage() {
   const list = useQuery(listQuery())
   const selId = useValue($selRun)
@@ -4064,15 +4204,24 @@ export function WorkflowsPage() {
   const d = detail.data
   useWorkflowRoute(d)
   return box(
-    'flex h-full min-h-0',
+    'wf-rc11-root flex h-full min-h-0',
     box(
       'min-w-0 flex-1 overflow-y-auto',
       !requested
-        ? jsx(EmptyState, list.isPending ? { title: 'Runs pending…' }
-          : list.error ? { title: 'Workflows unavailable' }
-          : (list.data?.total ?? list.data?.counts?.total) > 0
-            ? { title: 'Runs pending…', description: 'Workflow runs were counted, but their rows have not come through.' }
-            : { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
+        ? list.isPending
+          ? jsx(SkeletonRows, {}, 'list-skeleton')
+          : list.error
+            ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
+                box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
+                box('text-xs text-(--ui-text-tertiary)', String(list.error?.message || list.error)),
+                jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
+              ] }, 'list-error')
+            : (list.data?.total ?? list.data?.counts?.total) > 0
+              ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
+                  box('text-xs text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
+                  jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
+                ] }, 'list-counted')
+              : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
         : d
           ? (function () {
               const hdr = runHeaderModel(d)
@@ -4086,8 +4235,10 @@ export function WorkflowsPage() {
                 // once terminal, like RailPanel's measured bar.
                 jsx(PolishStyles, {}),
                 jsx('span', {
+                  // RC11 (F3): no gradient plate — one 1px rule in the state
+                  // accent; liveness reads from the dot and the words.
                   'aria-hidden': true,
-                  style: { display: 'block', height: 2, background: hdr.gradient }
+                  style: { display: 'block', height: 1, background: hdr.accent }
                 }, 'run-accent'),
                 box(
                   'flex items-center gap-2 border-b border-(--ui-stroke-secondary) px-4 py-2',
@@ -4118,10 +4269,19 @@ export function WorkflowsPage() {
                   // node clocks and the timeline's child spans.
                   hdr.elapsed ? jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: `run ${hdr.elapsedLabel}` }) : null,
                   d.metrics ? jsx(Vitals, { m: d.metrics, live: false, size: 'xs', cost: true }) : null,
-                  d.status === 'running' ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 10 },
+                  d.status === 'running' ? jsx('span', { className: 'text-(--ui-text-tertiary)', style: { fontSize: 11 },
                     title: d.metrics?.last_desc || 'No local activity description recorded',
                     children: `LIVE ${Number.isSafeInteger(d.metrics?.live) ? exactCount(d.metrics.live) : '—'} · ${idleCell(idleS(d.metrics))}` }) : null,
-                  d.held_gate ? jsx(Badge, { variant: 'outline', children: `${HELD_GLYPH} gate held` }) : null
+                  d.held_gate ? jsx(Badge, { variant: 'outline', children: `${HELD_GLYPH} gate held` }) : null,
+                  // RC11 (surface 11): a budget close is inert chrome — the
+                  // stadium badge says so in the receipt border, no retry lie.
+                  d.status === 'partial'
+                    ? jsx('span', { title: 'no retry available on this path — the record closed at its cap',
+                        style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', borderRadius: 999,
+                          border: '1px solid color-mix(in srgb, #ebbd76 40%, var(--ui-bg-primary, #0d1014))',
+                          padding: '0 8px', color: 'var(--ui-text-tertiary)', background: 'var(--wf-recessed)' },
+                        children: 'INERT · budget' })
+                    : null,
                 ),
                 // N01: ancestor crumbs above the canvas — session › run ›
                 // node, Back, Trail, and the copyable handle. IDs only, no
@@ -4132,10 +4292,13 @@ export function WorkflowsPage() {
               ]
             })
           }())
-          : jsx(EmptyState, {
-              title: detail.error ? 'Backend unreachable' : 'Loading…',
-              description: detail.error ? String(detail.error?.message || detail.error) : undefined
-            })
+          : detail.error
+            ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
+                box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Backend unreachable'),
+                box('text-xs text-(--ui-text-tertiary)', String(detail.error?.message || detail.error)),
+                jsx('button', { type: 'button', onClick: () => detail.refetch?.(), style: RETRY_PILL, children: 'Retry' })
+              ] }, 'detail-error')
+            : jsx(SkeletonRows, {}, 'detail-skeleton')
     ),
     active && d ? jsx(Timeline, { detail: d }) : null
   )
@@ -4201,7 +4364,11 @@ export function PaneRow({ run, thisChat }) {
   } else fact = ago(run.updated) || '—'
   return jsx(PanelListRow, {
     active: false,
-    lead: jsx(Dot, { status: run.status, act: run.metrics ? { ...activityOf(run.metrics), id: `pane:${run.id}` } : null }),
+    // RC11 (F3): rows lead with glyph+word+provenance — the Dot is gone; the
+    // status glyph carries the tone, the fact baseline carries the words.
+    lead: jsx('span', { 'aria-hidden': true, title: statusLabel(run.status),
+      style: { color: (NODE_TONE[run.status] || NODE_TONE.pending).color, fontSize: 11 },
+      children: statusGlyph(run.status) }),
     title: jsxs('span', {
       style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 },
       children: [
@@ -4231,7 +4398,21 @@ export function PaneRow({ run, thisChat }) {
     }),
     // 44px open-arrow (fleet anatomy): the meta slot carries the arrow, not a
     // truncated fact column (the 8rem truncate is deleted, D18).
-    meta: jsx('span', { 'aria-hidden': true, className: 'shrink-0', children: '↗' }),
+    // RC11 (surface: fleet): the row's right side is the 4-metric ledger grid
+    // (wall · input · api · cost — exact, tabular) beside the 44×44
+    // open-arrow square; an absent metric reads the dash, never a zero.
+    meta: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 10 }, children: [
+      jsx('span', {
+        style: { display: 'grid', gridTemplateColumns: 'auto auto', gap: '0 6px', fontSize: 11,
+          fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)', textAlign: 'right' },
+        children: [
+          'run', runClock(run).label || '—',
+          'in', run.metrics?.tokens_in != null ? tokenMag(run.metrics.tokens_in) : '—',
+          'api', run.metrics?.api_calls != null ? exactCount(run.metrics.api_calls) : '—',
+          'cost', run.metrics?.cost != null ? usd(run.metrics.cost) : '—'
+        ] }),
+      jsx('span', { 'aria-hidden': true, className: 'shrink-0', style: { width: 44, height: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--wf-hairline)', borderRadius: 6 }, children: '↗' })
+    ] }),
     onSelect: open,
     rowKey: run.id
   }, run.id)
@@ -4251,8 +4432,9 @@ export function WorkflowsPane() {
   const staleChip = error && data
     ? jsx('button', {
         type: 'button', title: 'Retry', onClick: retry,
-        style: { cursor: 'pointer', font: 'inherit', color: 'inherit', background: 'none', border: 0, padding: 0 },
-        children: ' · stale — retry'
+        // RC11 (surface: stale): a 44px pill affordance, not fine print.
+        style: { ...RETRY_PILL },
+        children: '— stale · retry'
       }, 'census-stale')
     : null
   // Same key pairing as SessionStrip: owner.session_id pairs with the runtime id,
@@ -4295,13 +4477,6 @@ export function WorkflowsPane() {
     coverage = ` · loaded ${loaded} of ${total}`
   else if (truncated)
     coverage = ` · first ${loaded} loaded — more unknown (page cap)`
-  const asksBtn = jsx('button', {
-    type: 'button', disabled: !firstHeld,
-    title: firstHeld ? 'Jump to the first held decision' : 'No unresolved decisions',
-    style: { cursor: firstHeld ? 'pointer' : 'default', font: 'inherit', color: 'inherit', background: 'none', border: 0, padding: 0 },
-    onClick: jumpToAsk,
-    children: `Asks ${countCell(census.asks, '?')}`
-  }, 'asks')
   const pill = (name, key, n) => jsx('button', {
     type: 'button', 'aria-pressed': (key || 'All') === filter,
     onClick: () => setFilter(key || 'All'),
@@ -4321,7 +4496,11 @@ export function WorkflowsPane() {
   ]
   const group = (title, list) => (list.length
     ? [
-        jsx(PanelSectionLabel, { children: `${title.toUpperCase()} · ${list.length}` }, title),
+        // RC11: the band strip — recessed, gray ink, NO status tint.
+        jsx('div', {
+          style: { background: 'var(--wf-recessed)', borderBottom: '1px solid var(--wf-hairline)', padding: '2px 8px',
+            fontSize: 11, letterSpacing: 'var(--wf-micro-track)', color: 'var(--ui-text-tertiary)' },
+          children: `${title.toUpperCase()} · ${list.length}` }, title),
         ...list.map(r => jsx(PaneRow, { run: r, thisChat: owned.has(r.id) }, r.id))
       ]
     : [])
@@ -4349,7 +4528,7 @@ export function WorkflowsPane() {
             jsx(EmptyState, { title: 'Runs pending…', description: `${total} counted · ${loaded ?? 0} loaded — the rows have not come through.` }, 'pending'),
             jsx('button', {
               type: 'button', title: 'Retry', onClick: retry,
-              className: 'self-start text-[0.6875rem] text-(--ui-text-tertiary) cursor-pointer',
+              style: { ...RETRY_PILL, height: 32, minHeight: 32, fontSize: 11 },
               children: 're-walk census — retry'
             }, 'census-pending')
           ]
@@ -4360,18 +4539,15 @@ export function WorkflowsPane() {
               : null
           ])
       : error
-        ? jsx('button', {
-            type: 'button', title: 'Retry', onClick: retry,
-            className: 'self-start text-[0.6875rem] text-(--ui-text-tertiary) cursor-pointer',
-            children: `workflows unreachable (${error?.message || error}) — retry`
-          }, 'census-error')
-        : jsx(EmptyState, { title: 'Loading…' }, 'loading')
+        ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px' }, children: [
+            box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
+            box('text-[0.6875rem] text-(--ui-text-tertiary)', String(error?.message || error)),
+            jsx('button', { type: 'button', title: 'Retry', onClick: retry, style: RETRY_PILL, children: 'Retry' })
+          ] }, 'census-error')
+        : jsx(SkeletonRows, {}, 'loading')
   return box(
-    'flex h-full min-h-0 flex-col',
-    box('flex flex-wrap items-center gap-x-2 px-2 py-1.5 text-[0.6875rem] text-(--ui-text-tertiary)',
-      jsx('span', { 'aria-label': 'fleet census — run-derived window/decision counts', title: 'Window ownership is not exposed by the Desktop SDK — these are run-derived counts: Live = running+held, Done = clean-finished, Unowned = launches with no owner session', children: data ? `Live ${countCell(census.live, '?')} · Done ${countCell(census.done, '?')} · Unowned ${countCell(census.unowned, '?')}` : 'runs unknown' }, 'census-text'),
-      asksBtn,
-      coverage ? jsx('span', { children: coverage }, 'coverage') : null),
+    'wf-rc11-root flex h-full min-h-0 flex-col',
+    HygieneStrip({ census, data, runs, coverage, firstHeld, asksGo: jumpToAsk }),
     staleChip,
     jsx(ScrollArea, {
       className: 'min-h-0 flex-1',
@@ -4453,7 +4629,7 @@ export default {
 export const MOTION_CAP = 12
 // Priority classes, highest first: transitions, attention, running glyphs,
 // edges. A lower index is higher priority.
-export const MOTION_CLASSES = ['transition', 'attention', 'glyph', 'edge']
+export const MOTION_CLASSES = ['transition', 'attention', 'glyph'] // RC11: the edge rank died with the marching flow
 // The registered dur/ease vocabulary is the single frozen MOTION_TOKENS table
 // in the @scope motion-tokens region above — one source of truth for the
 // emitted sheet and for this allocator; nothing else may enter the vocabulary.

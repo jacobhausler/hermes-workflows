@@ -254,7 +254,8 @@ function rectsFor(defs) {
   const svg1 = Edges({ nodes, rects: rectsFor(nodes), states, gate: null, admitted: new Set(['edge:a>b']) })
   const gb = svg1.props.children.filter(x => x && x.type === 'g').find(g => g.key === 'a->b')
   const pb = gb.props.children.filter(c => c && c.type === 'path')[0]
-  assert.equal(pb.props.className, 'wf-edge-flow', 'the admitted in-flight route marches via the registered class')
+  assert.equal(pb.props.className, 'wf-route-draw', 'the admitted route draws in once via the registered class (RC11 — the marching flow is dead)')
+  assert.equal(pb.props.pathLength, 1, 'the draw-in normalizes route length (one 360ms sweep)')
   for (const g of svg1.props.children.filter(x => x && x.type === 'g' && x.key !== 'a->b'))
     assert.equal(g.props.children.filter(c => c && c.type === 'path')[0].props.className, undefined, `${g.key}: only the admitted route animates`)
 }

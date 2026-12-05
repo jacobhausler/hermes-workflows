@@ -306,9 +306,12 @@ const render = n => (typeof n.type === 'function' ? n.type(n.props) : n)
   const st = openEl?.props?.style || {}   // the ring lives on the Pill div itself
   assert.ok(typeof st.border === 'string' && st.border.includes('1px solid') && !st.border.includes('box-shadow'),
     'border is a clean 1px stroke, never a concatenated box-shadow string (F8)')
-  assert.ok(st.boxShadow && st.boxShadow.includes('inset 0 0 0 1px'), 'open pill gets the inset ring via boxShadow (F8)')
+  // RC11 (F8 successor): the inset ring is dead — the open pill is a PRESSED
+  // surface (--wf-selected); boxShadow stays off; the border stays clean.
+  assert.equal(st.boxShadow, 'none', 'open pill carries no ring — the selected surface does (RC11)')
+  assert.match(String(st.background), /--wf-selected/, 'open pill rides the SELECTED surface token')
   const closed = mod.Pill({ run: heldP, sid: 'S1', open: false, onToggle: () => {} })
-  assert.ok(closed?.props?.style?.boxShadow === undefined, 'closed pill has no ring')
+  assert.equal(closed?.props?.style?.boxShadow, 'none', 'closed pill carries no ring either')
 }
 
 console.log('ALL PASS test_pill_rail (railModel ordering/cap/overflow/progress, PillRail row + GateActions, SessionStrip integration)')
