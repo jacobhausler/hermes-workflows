@@ -55,6 +55,17 @@ def test():
         rec = c.jload(r / "runner_exit.json"); rec["fp_rule_version"] = 999
         put(r / "runner_exit.json", rec)
         assert c.runner_exit_read(r)["reason"] == "stale"
+        # A PRESENT-but-malformed stamp is not an unstamped record. An explicit
+        # fp_rule_version:null with a matching digest and zero committed nodes must
+        # read stale like any unknown version: the reader is the authority for
+        # status/wait and on_exit recovery, and "no stamp" (pre-1.0.12 bytes) and
+        # "stamp present, not a rule" are different facts.
+        rec["fp_rule_version"] = None
+        put(r / "runner_exit.json", rec)
+        assert c.runner_exit_read(r)["reason"] == "stale"
+        del rec["fp_rule_version"]      # the omitted-stamp control keeps its lenient read
+        put(r / "runner_exit.json", rec)
+        assert c.runner_exit_read(r)["reason"] == "done"
         # R10 old form: a no-budget unstamped commit (pre-1.0.12) hashes identically
         # under both historical rules — two agreeing rules prove the definition is
         # unchanged and must load as done, not re-spawn (fix 2026-09-28).

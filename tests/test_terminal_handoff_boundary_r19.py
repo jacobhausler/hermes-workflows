@@ -27,10 +27,11 @@ for f in ("fake", "fake_hermes.py", "wf_test_isolation.py"):
 
 p = copy / "wf.py"
 s = p.read_text()
-needle = '            return "blocked by failed " + ",".join(n["id"] for n in failed)'
+needle = '            _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))'
 assert s.count(needle) == 1
-s = s.replace(needle, '            (run / "after-terminal-check").write_text("1")\n'
-                    '            time.sleep(1.3)\n' + needle)
+s = s.replace(needle, needle + '\n'
+                    '            (run / "after-terminal-check").write_text("1")\n'
+                    '            time.sleep(1.3)')
 p.write_text(s)
 
 run = work / "workflows" / "handoff-probe"

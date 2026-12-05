@@ -54,3 +54,15 @@ incidents that bought each rule.
   the historical default of 4. Hosts without process-ancestry (`/proc`)
   channels support no semaphore: `WORKFLOW_MAX_SEATS=0` there is an
   acknowledgment, not a preference (`seat_unsupported`).
+- **w2N-14 — the unattributed mint (owner incident 2026-11-27).** A
+  serve-proc env of 16 beat the fresh `.env` 48: first-writer-wins lets a
+  VALID-but-wrong cap live forever, silently. Every mint now publishes its
+  provenance — `'<knob> <pid> <iso-ts>'` in `<seats>/.cap.src`, retired
+  before a re-seed republishes — and an unrecordable seed prints one
+  `WORKFLOW_SEAT_POOL_WARN` line instead of silently forking the in-process
+  cap from the pool's. Repair law: read `.cap.src` BEFORE delete-and-reseed
+  — an `env` source re-mints the same poison until the seeding serving
+  process is restarted or the knob moved. Pinned by
+  `tests/test_seat_cap_provenance_w2n14.py`; the mint law itself rides the
+  `_seat_pool_cap` docstring, the operator view is
+  [06-seats.md](../docs/runtime/06-seats.md) §Cap law.
