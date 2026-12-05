@@ -8680,8 +8680,6 @@ def _cli_display_title_capable(meta):
     # flag token in the help text. Any death (timeout, non-zero, unreadable
     # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
     # of guessing. One probe per runner, cached in meta like the clamp cache.
-    if "_dt_capable" in meta:
-        return meta["_dt_capable"]
     cap = meta.get("_dt_capable")
     if cap is None:
         try:
