@@ -3910,6 +3910,18 @@ def _ledger_ref_rewrite(row, map_head):
         return dict(row, source=_r(row["source"]))
     return row
 
+
+def _fanout_ledger_rewrite(fo, map_head):
+    """Shared include-pass ledger rewrite: when `fo` is a fanout dict carrying a
+    ledger LIST, return a copy with every row rewritten through `map_head`;
+    otherwise return None (nothing to rewrite). ONE shape check for both include
+    passes (shelf/child namespacing and parent refs) so the sixth id-ref surface
+    keeps namespacing in lockstep from a single site."""
+    if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        return dict(fo, ledger=[_ledger_ref_rewrite(r, map_head) for r in fo["ledger"]])
+    return None
+
+
 def _rewrite_child_head(h, ns):
     """Map one ref head inside the included subtree: internal -> namespaced,
     anything else kept (child-standalone validation rejects true danglers first)."""
@@ -3988,12 +4000,11 @@ def _include_namespace_child(child, alias, library_name):
         if isinstance(n.get("requires"), dict):
             n["requires"] = {ns.get(k, k): v for k, v in n["requires"].items()}
         fo = n.get("fanout")
-        if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        _led = _fanout_ledger_rewrite(fo, lambda h: ns.get(h, h))
+        if _led is not None:
             # #85: ledger rows carry '<node_id>.<path>' source refs — the sixth
             # id-ref surface, namespaced in lockstep with after/inputs/requires.
-            n["fanout"] = dict(fo, ledger=[_ledger_ref_rewrite(r, lambda h: ns.get(h, h))
-                                           for r in fo["ledger"]])
-            fo = n["fanout"]
+            n["fanout"] = fo = _led
         if isinstance(fo, dict) and isinstance(fo.get("items_from"), str) \
                 and fo.get("items") is None:
             head, _, rest = fo["items_from"].partition(".")
@@ -4287,12 +4298,11 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
                              for k, v in n["requires"].items()}
         fo = n.get("fanout")
         new_item_head = None
-        if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        _led = _fanout_ledger_rewrite(fo, lambda h: map_site(nid, "fanout.ledger", h))
+        if _led is not None:
             # #85: ledger source heads are parent refs at the include boundary —
             # mapped like inputs/requires (the sixth id-ref surface, in lockstep).
-            fo = dict(fo, ledger=[_ledger_ref_rewrite(r, lambda h: map_site(nid, "fanout.ledger", h))
-                                  for r in fo["ledger"]])
-            n["fanout"] = fo
+            fo = n["fanout"] = _led
         if isinstance(fo, dict) and isinstance(fo.get("items_from"), str) \
                 and fo.get("items") is None:
             head, _, rest = fo["items_from"].partition(".")
