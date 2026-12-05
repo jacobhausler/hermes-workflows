@@ -4183,7 +4183,10 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
     refusing there would under-grant the single-boot full ladder (the save
     written right before the final sleep legitimately reads attempts == cap).
     Callers without a node def (no cap to consult) keep the clock-only law."""
-    wkey = str(node_id) + (f"#{index}" if index is not None else "")
+    # exec(W2): ride the shared key formula (_retry_window_key) instead of a
+    # hand-rolled twin; no partner rides this dict, so the key is the same
+    # <node>[#<index>] the ladder saves under.
+    wkey = _retry_window_key({"node": node_id, "index": index})
     seen = meta.setdefault("_window_gate_seen", set())
     first_sighting = wkey not in seen
     seen.add(wkey)
