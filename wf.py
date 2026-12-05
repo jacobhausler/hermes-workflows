@@ -4249,7 +4249,7 @@ _TRANSPORT_EXACT = ("connection error.", "request timed out.",
                     "openai.apitimouterror. request timed out.",
                     "httpx.connecterror", "remoteprotocolerror",
                     "connecttimeout", "readtimeout")
-_TRANSPORT_TOKENS = _TRANSPORT_EXACT + ("rate limit", "too many requests")
+_TRANSPORT_TOKENS = _TRANSPORT_EXACT + _RATE_LIMIT_TOKENS
 _TRANSPORT_STATUS = (408, 409, 425, 429, 500, 502, 503, 504)
 _PROVIDER400_TOKENS = ("badrequesterror", "not supported")
 # #24: subscription-quota 429 — a 429 whose marker carries a RESET HORIZON or a
