@@ -2781,8 +2781,11 @@ def _lifecycle_notice(rid):
     """Optional presentation, never an execution or reply prerequisite."""
     return f'{_card(rid)} — optional desktop card; plain text and run_id also work'
 
-_RUN_REF = re.compile(r"\{run\.([^{}]*)\}")
-_RUN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+# w2-005 merge: ONE copy of the {run.KEY} ref/key regexes lives in wfcommon
+# (_INCLUDE_RUN_REF / _INCLUDE_RUN_KEY) — the door binds the same objects rather
+# than re-compiling duplicate literals the runner could drift from.
+_RUN_REF = _common._INCLUDE_RUN_REF
+_RUN_KEY = _common._INCLUDE_RUN_KEY
 
 
 def _bind_run_context(graph, binding, *, library_sourced=False):
