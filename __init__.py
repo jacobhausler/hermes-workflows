@@ -1337,22 +1337,32 @@ def _ping_subprocess(provider, model):
     except Exception:
         return unknown
 
+def _call_ping(provider, model, ri):
+    """The ONE call_llm block both probes fire: a single 'ping' user message,
+    max_tokens=1, a PING_TIMEOUT_S wall, the route core chose recorded into ri.
+    provider=None fires provider-LESS (the A5 recovery-probe law — core's own
+    routing answers and the caller matches the RECORDED MODEL); an empty-string
+    provider still passes explicitly (the same-route law must see the pin to
+    prove it unattributable). Imports core through the guarded seam; raises
+    whatever the import or the call raises — the caller owns the failure law."""
+    call_llm = _import_call_llm()
+    pin = {} if provider is None else {"provider": provider}
+    call_llm(task=_PING_TASK, model=str(model),
+             messages=[{"role": "user", "content": "ping"}],
+             max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri, **pin)
+
 def _ping_route_once(provider, model):
     """One auxiliary ping on the pinned (provider, model) route — explicit provider AND
     model, ONE call, no ladder of ours; core's own recovery is only trusted when the
     recorded route is the pinned one. NEVER raises: returns the annotation dict."""
-    try:
-        call_llm = _import_call_llm()
-    except ModuleNotFoundError:
-        return _ping_subprocess(provider, model)
-    except Exception as e:
-        return {"liveness": "unknown",
-                "note": f"core auxiliary client not importable ({type(e).__name__}) — ping skipped"}
     ri = {}
     try:
-        call_llm(task=_PING_TASK, provider=provider, model=model,
-                 messages=[{"role": "user", "content": "ping"}],
-                 max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri)
+        _call_ping(provider, model, ri)
+    except ModuleNotFoundError:
+        return _ping_subprocess(provider, model)
+    except ImportError as e:
+        return {"liveness": "unknown",
+                "note": f"core auxiliary client not importable ({type(e).__name__}) — ping skipped"}
     except Exception as exc:
         # The annotation itself must never raise (a hostile __str__ is still just an
         # unknown, never a crash at submit — fail-open is the whole contract).
@@ -1376,15 +1386,9 @@ def _ping_reachable(model):
     (that law stays gated on an explicit provider) and never raises: an exception,
     an unimportable core, or a fallback-ladder answer (recorded model != stamped) is
     NOT a recovery — a wrong-route answer proves nothing, same law as #25."""
-    try:
-        call_llm = _import_call_llm()
-    except Exception:
-        return False
     ri = {}
     try:
-        call_llm(task=_PING_TASK, model=str(model),
-                 messages=[{"role": "user", "content": "ping"}],
-                 max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri)
+        _call_ping(None, model, ri)
     except Exception:
         return False
     rm = _route_label(ri.get("model"))
