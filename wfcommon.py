@@ -1380,7 +1380,7 @@ def grammar_errors(graph):
                         + f" (absent = {GRAMMAR_DEFAULT!r})"}]
     return []
 FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_s", "ledger",
-               "precheck_argv", "quorum_mode"}
+               "quorum_mode"}
 # ---------- est-fanout-cell (sys-96dcod): the [fan + consolidate] cell ----------
 # Owner directive (2026-10-10): a standard unit pairing WITH the fan so operators
 # get wave-consolidation — finished members flow into consolidation while the
