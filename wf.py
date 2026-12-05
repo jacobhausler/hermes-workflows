@@ -3772,7 +3772,7 @@ def commit_item_record(run, node, byid, index, result):
     # retry; wfcommon.fanout_inputs_path), never by re-walking the ancestor's
     # current output. The read joins
     # evidence instead of widening the historical record format.
-    for k in ("output", "error", "error_class", "reason", "ms", "attempts", "attempts_log",
+    for k in ("output", "error", "error_class", "ms", "attempts", "attempts_log",
               "skey", "log_path", "prompt_path", "pid", "started", "started_ns", "spawn",
               "served_model", "served_billing_provider", "billed_models", "adopted",
               "tree_descendants", "tree_pids", "tree_proof",   # est-2lcp8: the kill-seam
