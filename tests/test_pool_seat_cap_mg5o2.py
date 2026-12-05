@@ -166,7 +166,7 @@ check("corrupt .cap is re-seeded, never trusted, never fatal",
 # ---- degrade to their own resolution). The door validates [FLOOR, CEILING]
 # ---- at admission; the read path that CONSUMES the file enforces the same.
 _band = f"[{wf.wfcommon.SEAT_CAP_FLOOR}, {wf.wfcommon.SEAT_CAP_CEILING}]"
-for _bad in (640, 65, 3, 1):        # above ceiling AND below floor
+for _bad in (640, wf.wfcommon.SEAT_CAP_CEILING + 1, 3, 1):        # above ceiling AND below floor
     _db = BUILD / f"unit-band-{_bad}"; _db.mkdir()
     (_db / ".cap").write_text(str(_bad))
     _err = io.StringIO()

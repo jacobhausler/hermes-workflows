@@ -194,8 +194,12 @@ def main():
             os.environ.pop("WF_TICK_PYTHON", None)
             (stable / "cron_bridge.py").write_text((ROOT / "cron_bridge.py").read_text())
             (stable / "wfcommon.py").write_text(
+                "import os\n"
+                "from pathlib import Path\n"
                 "def entrypoint_residency(path, extra=None):\n"
-                "    return 'resident', ''\n")
+                "    return 'resident', ''\n"
+                "def hermes_home():\n"
+                "    return Path(os.environ['HERMES_HOME'])\n")
             (stable / "wf.py").write_text(
                 "import sys\n"
                 "assert sys.argv[1:] == ['tick'], sys.argv\n"

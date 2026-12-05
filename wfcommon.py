@@ -63,6 +63,22 @@ def append_event(run_dir, event, **fields):
     callers that treat an event as diagnostics keep their own OSError guard."""
     append_event_lines(run_dir, [{"ts": now_iso(), "event": event, **fields}])
 
+def iter_event_rows(run_dir):
+    """The ONE events.jsonl row-iterator: yields each line's parsed event dict
+    in file order. Lines that don't parse or aren't a JSON object are skipped
+    (every writer is append_event/append_event_lines, which emits one dict per
+    line — skipping is pure corruption tolerance). OSError propagates: the
+    generator opens lazily on the first next(), so callers guard consumption
+    with their own try/except OSError, same law as the writers' silence."""
+    with open(Path(run_dir) / "events.jsonl", encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
 # finished work to buy headroom the author already paid for). Nodes without the
@@ -114,6 +130,43 @@ REWORK_DEFAULT_ITERS = 1
 # the loop fires on "hold", casefold). Engine law, documented in grammar.md.
 REWORK_VERDICT_FIELD = "verdict"
 REWORK_HOLD = "hold"
+# #790 review MF2: the loop's durable face lives in its OWN directory at the
+# run root — `<run>/rework/<carrier>.json`. A node id is a filename stem, so
+# the old face path `nodes/<carrier>.rework.json` was addressable by an
+# ordinary node whose id ended in `.rework` (`review.rework` aliased `review`'s
+# face and the two writers deleted each other). A dot cannot address a
+# directory, so no legal id collides with this layout.
+REWORK_FACE_DIRNAME = "rework"
+
+
+def rework_face_dir(run):
+    """The face directory of a run dir (creator: the runner; reader: the run
+    read model). Faces are committed facts: written atomically, re-derived from
+    bytes at every scheduler pass."""
+    return Path(run) / REWORK_FACE_DIRNAME
+
+
+def rework_carrier_ids(nodes):
+    """Ids of the nodes that CURRENTLY declare a rework loop — the only set whose
+    face can be open work. An amend that removes a carrier's `rework` key while
+    its round is open leaves an orphan face no carrier will ever advance or
+    settle, and the runner's own pass visits exactly these ids (#795 review MF1)."""
+    return {n.get("id") for n in nodes
+            if isinstance(n, dict) and isinstance(n.get("rework"), dict)}
+
+
+def open_rework_faces(run, nodes):
+    """Paths of every OPEN rework round face, scoped to the carriers the CURRENT
+    graph declares. This is the ONE terminal predicate both readers share: the
+    runner's pass and the status read decide from the same set (#790 review MF3a
+    — an open face still owes its round and is never `done`; #795 review MF1 — an
+    amend orphan is unfinished work for nobody, so a run the runner closed stays
+    `done` instead of respawning forever)."""
+    d = rework_face_dir(run)
+    if not d.is_dir():
+        return []
+    carriers = rework_carrier_ids(nodes)
+    return [fp for fp in sorted(d.glob("*.json")) if fp.stem in carriers]
 
 
 def _after_closure(node, byid_of):
@@ -143,7 +196,7 @@ def def_hash(node, rule=FP_RULE_VERSION):
 
 _EFP_SEP = "\u241f"
 
-def efp(byid, node, _seen=None, *, rule=FP_RULE_VERSION, memo=None):
+def efp(byid, node, *, rule=FP_RULE_VERSION, memo=None):
     """Effective fingerprint: own def + every ancestor's effective fingerprint.
     An amended node (or any ancestor) changes the efp of everything downstream, so
     downstream results are stale and nodes downstream re-run or re-hold — transitively.
@@ -159,13 +212,12 @@ def efp(byid, node, _seen=None, *, rule=FP_RULE_VERSION, memo=None):
     Memo values are pure functions of the graph, so a table holding one graph may
     share one memo across every read of it.
     """
-    _seen = _seen or set()
     if memo is None:
-        return _efp(byid, node, _seen, rule, None)[0]
+        return _efp(byid, node, set(), rule, None)[0]
     hit = memo.get((node["id"], rule))
     if hit is not None:
         return hit
-    val, tainted = _efp(byid, node, _seen, rule, memo)
+    val, tainted = _efp(byid, node, set(), rule, memo)
     if not tainted:
         memo[(node["id"], rule)] = val
     return val
@@ -934,6 +986,26 @@ def profile_errors(nodes, launcher=None, profiles_dir=None):
     return errs
 
 
+def _ancestor_closure(nid, seed_after, parents, idset):
+    """Transitive ancestor set of `nid` over `parents` ({id: [direct parent ids]}),
+    seeded with the node's direct-parent list (`seed_after`; None rides parents[nid]).
+    Iterative DFS — a deep chain must not raise the interpreter recursion limit —
+    and ids outside `idset` are ignored, so malformed `after` refs drop out silently
+    (the validators report them as named defects elsewhere). One copy for the five
+    inlined walks that used to live in requires_errors, validate_graph_errors
+    (on_fail / when+inputs / join keys) and admission_ledger_errors (exec W2 w2-082)."""
+    if seed_after is None:
+        seed_after = parents.get(nid) or []
+    closure, stack = set(), list(seed_after)
+    while stack:
+        a = stack.pop()
+        if a in closure or a not in idset:
+            continue
+        closure.add(a)
+        stack.extend(parents.get(a, []))
+    return closure
+
+
 def requires_errors(nodes, parents=None):
     """1.1 (RATIFY F4) structural validation of `requires` on agent/gate nodes, called by
     validate_graph_errors for every typed agent/gate node that carries the key. Returns
@@ -963,13 +1035,8 @@ def requires_errors(nodes, parents=None):
             E(nid, "requires", "requires must be a non-empty object "
                                '{"<ancestor>": ["field", "dotted.path", ...]}')
             continue
-        closure, stack = set(), list(parents.get(nid) or n.get("after") or [])
-        while stack:
-            a = stack.pop()
-            if a in closure or a not in idset:
-                continue
-            closure.add(a)
-            stack.extend(parents.get(a, []))
+        closure = _ancestor_closure(nid, parents.get(nid) or n.get("after") or [],
+                                    parents, idset)
         for anc, paths in req.items():
             if not isinstance(anc, str) or anc not in closure:
                 E(nid, "requires", f"requires key {anc!r} is not an ancestor in this node's "
@@ -1197,7 +1264,10 @@ def external_effect_receipts(node, rec):
         rows.append({"target": target, "expected-readback": expected,
                      "actual-readback": actual, "verdict": proven})
     return rows
-_HEX64_OK = re.compile(r"^[0-9a-f]{64}$")
+# ONE 64-hex digest law (w2-090): shared by the effect/artifact-row shape check
+# and the ledger artifact check. Case-insensitive class, \\A\\Z anchors (no
+# trailing-newline grace — the stricter half of the merge).
+_SHA_OK = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 # #485: a bare item token ({FIELD}, {item}, {index}) inside a bead_close id/actor
 # template. The per-item rendering died with the #485 branch (SLIM-30 WP-17:
 # 0 estate graphs carry bead_close) — the runner never resolves these; the door
@@ -1802,6 +1872,24 @@ def wall_invariant_warnings(graph):
     return rows
 
 
+# W2 w2-065: the ONE admitted schema-keyword set. The door admits exactly
+# what wf.validate() can enforce (plus prompt-only `description`); the
+# refusal banner is DERIVED from this tuple, so the admission set and its
+# message can never drift (the enumeration was hand-copied before the
+# merge). Tuple order IS the banner order — pinned byte-identical by
+# tests/test_schema_enum_107.py, test_schema_min_96.py and
+# tests/test_schema_max_472.py.
+SUPPORTED_SCHEMA_KEYWORDS = ("type", "required", "properties", "items",
+                             "description", "enum", "minItems", "minLength",
+                             "maxItems")
+_UNSUPPORTED_SCHEMA_KEYWORD_MSG = (
+    "unsupported schema keyword; supported: "
+    + ", ".join(SUPPORTED_SCHEMA_KEYWORDS)
+    + " — a constraint the harvester cannot enforce here (integer bounds, "
+      "patterns) belongs in the description prose: an advisory ceiling "
+      "beats a silent pass")
+
+
 def _schema_check(schema, field, report):
     """est-j14j3: the ONE schema-shape law, shared by every door pass. `report(field,
     msg)` receives every defect, so the CALLER owns the node/None binding:
@@ -1831,10 +1919,8 @@ def _schema_check(schema, field, report):
     advisory by admission, never silently dropped."""
     def E(f, m):
         report(f, m)
-    for k in sorted(set(schema) - {"type", "required", "properties", "items",
-                                   "description", "enum", "minItems", "minLength",
-                                   "maxItems"}):
-        E(f"{field}.{k}", "unsupported schema keyword; supported: type, required, properties, items, description, enum, minItems, minLength, maxItems — a constraint the harvester cannot enforce here (integer bounds, patterns) belongs in the description prose: an advisory ceiling beats a silent pass")
+    for k in sorted(set(schema) - set(SUPPORTED_SCHEMA_KEYWORDS)):
+        E(f"{field}.{k}", _UNSUPPORTED_SCHEMA_KEYWORD_MSG)
     if "type" in schema and schema["type"] not in ("object", "array", "string", "number", "integer", "boolean"):
         E(f"{field}.type", "unsupported schema type")
     if "required" in schema and (not isinstance(schema["required"], list)
@@ -2054,14 +2140,6 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
         if example is not None:
             row["example"] = example
         errs.append(row)
-
-    def schema_check(nid, field, schema):
-        # est-j14j3: the law lives in the module-level _schema_check — the ONE
-        # schema-shape helper; this is the per-node report binding. The graph
-        # defaults pass (_defaults_errors) calls the same helper, so the words
-        # boot refuses with are structurally the words the door refuses with,
-        # and no second copy of the rules exists to drift.
-        _schema_check(schema, field, lambda f, m: E(nid, f, m))
 
     if not isinstance(nodes, list) or not nodes:
         return errs + [{"node": None, "field": "nodes", "msg": "nodes must be a non-empty list"}]
@@ -2303,7 +2381,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         E(nid, fld, f"{fld} file {f_!r} invalid: must be a run-dir "
                                     "relative path (no absolute path, no '..')")
                     if "sha256" in row and not (isinstance(row["sha256"], str)
-                                                and _HEX64_OK.match(row["sha256"])):
+                                                and _SHA_OK.match(row["sha256"])):
                         E(nid, fld, f"{fld} sha256 must be a 64-hex digest")
                     mb = row.get("min_bytes")
                     if mb is not None and (not isinstance(mb, int) or isinstance(mb, bool)
@@ -2480,8 +2558,6 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             and not all(isinstance(it, dict) and isinstance(it.get("goal"), str) for it in items):
                         E(nid, "fanout.goal", "fanout needs a goal template or a goal on every item",
                           example=_door_example("fanout_shape"))
-                    # (moved above: the template type check sits with the other
-                    # fanout checks; this block only reports the missing-goal law)
                     q = fo.get("quorum")
                     if q is not None and (not isinstance(q, int) or isinstance(q, bool) or q < 1):
                         E(nid, "fanout.quorum", "fanout.quorum must be a positive int")
@@ -2545,7 +2621,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                         if not isinstance(fsc, dict):
                             E(nid, "fanout.schema", "fanout.schema must be an object")
                         else:
-                            schema_check(nid, "fanout.schema", fsc)
+                            # est-j14j3: the law lives in module-level _schema_check
+                            # (the ONE schema-shape helper, same one the defaults pass
+                            # calls); the lambda binds the per-node report.
+                            _schema_check(fsc, "fanout.schema", lambda f, m, _n=nid: E(_n, f, m))
             # est-fanout-cell (sys-96dcod): the [fan + consolidate] cell's shape.
             # A consolidate node is an ordinary agent that ALSO declares which
             # fan-out it consolidates — the pairing is the machine-checked edge,
@@ -2593,7 +2672,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 if not isinstance(n["schema"], dict):
                     E(nid, "schema", "schema must be an object")
                 else:
-                    schema_check(nid, "schema", n["schema"])
+                    # est-j14j3: the law lives in module-level _schema_check
+                    # (the ONE schema-shape helper, same one the defaults pass
+                    # calls); the lambda binds the per-node report.
+                    _schema_check(n["schema"], "schema", lambda f, m, _n=nid: E(_n, f, m))
         if t == "echo":
             # #59: echo commits `output` VERBATIM (the documented contract). The
             # shapes downstream consumes are JSON values (fixtures and examples
@@ -2616,12 +2698,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "on_skip", "on_skip needs a `when` (nothing else can skip the node)")
         ofk = n.get("on_fail")   # jam-h23: agent-only (closed key set rejected others);
         if ofk is not None:      # non-'skip' value must name an existing, non-ancestor AGENT
-            anc, stack = set(), list(n.get("after", []))
-            while stack:
-                a = stack.pop()
-                if a in anc or a not in idset:
-                    continue
-                anc.add(a); stack.extend(parents[a])
+            anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
             if ofk not in ("skip", "abort"):   # WF-GRAFT-4: 'abort' is the other closed keyword
                 tgt = byid_of.get(ofk) if isinstance(ofk, str) else None
                 if not isinstance(ofk, str) or tgt is None:
@@ -2645,13 +2722,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "wait", "only gate nodes take wait")   # agent: dedicated error pinned by test_validate_0923
         anc = set()
         if (n.get("when") is not None and t in ("gate", "agent")) or n.get("inputs") is not None:   # est-l2ey: agents take `when` too
-            stack = list(n.get("after", []))
-            while stack:
-                a = stack.pop()
-                if a in anc or a not in idset:
-                    continue
-                anc.add(a)
-                stack.extend(parents[a])
+            anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
         ks = n.get("keys")
         if ks is None and t == "join":
             E(nid, "keys", "join node needs keys: {label: '<node_id>.<dotted.path>', ...}")
@@ -2661,12 +2732,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             elif not isinstance(ks, dict) or not ks:
                 E(nid, "keys", "join keys must be a non-empty object {label: '<node_id>.<dotted.path>'}")
             else:
-                anc = set(); stack = list(n.get("after", []))
-                while stack:
-                    a = stack.pop()
-                    if a in anc or a not in idset:
-                        continue
-                    anc.add(a); stack.extend(parents[a])
+                anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
                 for label, ref in ks.items():
                     if not isinstance(label, str) or not label.strip():
                         E(nid, "keys", f"join key label {label!r} must be a non-empty string")
@@ -2803,8 +2869,6 @@ def validate_graph(nodes):
 # graph (an item with no ledger row) stays VALIDATOR-CLEAN and can only be
 # refused by this guard — that split is pinned by tests/test_admission_ledger_85.py.
 
-_SHA_OK = re.compile(r"\A[0-9a-fA-F]{64}\Z")
-
 def _ledger_item_label(item, i):
     if isinstance(item, dict):
         for k in ("key", "id", "name", "file", "source"):
@@ -2874,13 +2938,8 @@ def admission_ledger_errors(graph, run_dir=None):
                        f"{src!r}: a source is '<node_id>.<dotted.path>'")
                 continue
             head = src.split(".", 1)[0]
-            closure, stack = set(), list(parents.get(nid) or _after_list(n))
-            while stack:
-                a = stack.pop()
-                if a in closure or a not in idset:
-                    continue
-                closure.add(a)
-                stack.extend(parents.get(a, []))
+            closure = _ancestor_closure(nid, parents.get(nid) or _after_list(n),
+                                        parents, idset)
             if head not in closure:
                 E(nid, f"ledger row {i} source {src!r} head {head!r} is not an ancestor of "
                        f"node {nid!r} (not in its `after` ancestry — only committed "
@@ -3155,6 +3214,24 @@ def result_errors(graph):
 # integer >= comparison) refuses at the door AND at runner boot, naming both
 # versions. Absent key = no check, byte-identical old behavior.
 
+# W2-098 (merge): the plugin.yaml version contract is ONE grammar. pack.py's
+# reader was the strictest (digits/dots class) and wins, end-anchored so a
+# trailing-garbage line is refused, never half-read. Sites that carried looser
+# regexes (`\S+`, quoted) now share this one — tightening, never loosening:
+# every manifest they previously accepted verbatim still parses identically;
+# only shapes that were never release versions (quotes, letters, suffixes)
+# fall to the honest absence each site already handles.
+MANIFEST_VERSION_RE = re.compile(r"(?m)^version:\s*([\d.]+)\s*$")
+
+
+def manifest_version(text):
+    """The version from plugin.yaml bytes (stdlib scan, no YAML dep), or None
+    when the line is absent or not digits/dots. The ONE reader: pack.py, the
+    door's doctor_version, plugin_version() and drift_check all call this."""
+    m = MANIFEST_VERSION_RE.search(text)
+    return m.group(1) if m else None
+
+
 def plugin_version():
     """This plugin's own version — the version: line of plugin.yaml beside this
     module (stdlib scan, no YAML dep). '' when unreadable: an unknown runner
@@ -3165,8 +3242,7 @@ def plugin_version():
         text = (Path(__file__).resolve().parent / "plugin.yaml").read_text()
     except OSError:
         return ""
-    m = re.search(r"(?m)^version:\s*(\S+)\s*$", text)
-    return m.group(1) if m else ""
+    return manifest_version(text) or ""
 
 
 def version_tuple(v):
@@ -3211,9 +3287,7 @@ def version_handshake_error(required, runner_version):
         return None                             # absent/invalid handled at validation
     have = version_tuple(runner_version)
     if have is not None:
-        n = max(len(have), len(req))
-        have = have + (0,) * (n - len(have))
-        req = req + (0,) * (n - len(req))
+        have, req = _padded_eq_len(have, req)
         if have >= req:
             return None
     return (f"plugin version handshake failed: this graph declares "
@@ -3269,12 +3343,13 @@ def _run_contract_refer_keys(graph):
     for n in nodes:
         if not isinstance(n, dict):
             continue
-        texts = _include_texts(n)
-        fo = n.get("fanout")
-        if isinstance(fo, dict):
-            texts.append(fo.get("goal"))
-            texts += [i.get("goal") for i in fo.get("items", []) if isinstance(i, dict)]
-        for t in texts:
+        # w2-069: the shared _include_text_fields walker already enumerates the
+        # fan-out goal and every item goal — that guard pair is the ONE scalar
+        # fanout.items guard. A local re-append re-scanned the same strings
+        # (non-str goals fell to the isinstance(t, str) filter anyway) and
+        # crashed on an explicit `"items": null` that the door accepts beside
+        # items_from, breaking the #474 typed-refusal contract.
+        for t in _include_texts(n):
             if isinstance(t, str):
                 for m in _RUN_CONTRACT_REF.finditer(t):
                     out.add(m.group(1))
@@ -3482,11 +3557,10 @@ def run_context_contract_errors(graph):
                     E("run_context.defaults", f"defaults[{k!r}] must be a non-empty string")
     return errs
 
-def structural_graph_errors(graph, extra_keys=()):
+def structural_graph_errors(graph):
     """Graph-level (non-node) defects as [{node:None, field, msg}] — the exact
     checks the door historically ran, moved verbatim so submitted graphs AND each
-    expanded shelf are measured by the SAME rules. `extra_keys` extends the
-    closed top-level key set (the door passes its own additions); `include` is
+    expanded shelf are measured by the SAME rules. `include` is
     always allowed here — the author form carries it by design, and the fused
     output is include-STRIPPED, so the STRUCTURAL_GRAPH_KEYS law holds on
     every submitted surface. Callers compose with validate_graph_errors (the
@@ -3512,10 +3586,10 @@ def structural_graph_errors(graph, extra_keys=()):
                         "row shape {at, old, new} — a ledger OUTPUT. Rule: an amend call "
                         "takes the GRAPH document ({name?, nodes:[...]}) or a patch "
                         "object; replay the row by sending its 'new' half"}]
-    for key in sorted(set(graph) - STRUCTURAL_GRAPH_KEYS - set(extra_keys)):
+    for key in sorted(set(graph) - STRUCTURAL_GRAPH_KEYS):
         # #509: layer hint + reload note + nearest-key on the refusal text;
         # the legacy prefix before the first `;` stays byte-identical.
-        E(key, unknown_graph_key_msg(key, STRUCTURAL_GRAPH_KEYS | set(extra_keys)),
+        E(key, unknown_graph_key_msg(key, STRUCTURAL_GRAPH_KEYS),
           example=_door_example("unknown_graph_key"))
     # #32: a file may state its dialect; absent = wf/1, unknown = refused.
     errs.extend(grammar_errors(graph))
@@ -3650,8 +3724,6 @@ def _run_ref_scan(graph, safe_nodes):
         return out
 
     errs = []
-    if safe_nodes is None and isinstance(graph, dict):
-        safe_nodes = graph.get("nodes")   # an input without nodes has none to scan
     for node in safe_nodes or []:         # (E25/s36: the TypeError that named no rule)
         if not isinstance(node, dict):
             continue
@@ -3770,26 +3842,12 @@ def run_context_contract(graph, params=None):
     required even if a declaration attempts to mark one optional.
     """
     declared = params if isinstance(params, dict) else {}
-    refs = set()
-    nodes = list(graph.get("nodes") or [])
-    defaults = graph.get("defaults")
-    if isinstance(defaults, dict) and isinstance(defaults.get("context"), str):
-        nodes.append({"context": defaults["context"]})
-    for node in nodes:
-        if isinstance(node, dict):
-            for text in _include_texts(node):
-                refs.update(_INCLUDE_RUN_REF.findall(text))
-    # est-bwv0h: where/by slots are refs too (consumed at the door) — the instantiate
-    # surface and the s12 law must see a gate-driven knob exactly like a text ref.
-    for node in nodes:
-        if not isinstance(node, dict):
-            continue
-        w = node.get("where")
-        if isinstance(w, dict) and isinstance(w.get("param"), str):
-            refs.add(w["param"])
-        b = node.get("by")
-        if isinstance(b, dict):
-            refs.update(k for k in b if isinstance(k, str))
+    # est-7m6wv: one renderer, one enumeration, one law. This surface used to keep a
+    # private re-derivation of the {run.KEY} fold; it now reads the SAME enumeration
+    # the s12 envelope check and the params dead/undeclared laws read, so a by-patch
+    # leaf can never be "referenced" to one law and "dead" to another (est-bwv0h:
+    # where/by slots are refs too — consumed at the door — folded there).
+    refs = set(_run_contract_refer_keys(graph))
     derived = {}
     for key in sorted(refs):
         spec = declared.get(key)
@@ -4457,6 +4515,7 @@ def quote_json_parse_error(text, exc):
 
 PROC_LOCKS_PATH_ENV = "WF_PROC_LOCKS_PATH"   # test seam; default /proc/locks verbatim
 RUNNER_LEASE = "runner.lease"                # admission identity record (wf.py writes)
+RETRY_WINDOW_FILE = "retry-window.json"      # est-9ceqc transient-retry ledger: one file two ends (wf.py writes, watchdog zeroes grants)
 LEASE_STALE_S = 120.0                        # a live runner heartbeats 'at' every loop
 LOCK_PROBE_CHILD = (
     # opens WITHOUT O_CREAT (read-path no-litter law: a missing file is honest
@@ -4593,8 +4652,7 @@ def _lease_state(r):
         os.kill(pid, 0)
         pid_exists = True
     except OSError as e:
-        pid_exists = e.errno == 1               # EPERM: exists, not ours to signal
-        perm = e.errno == 1
+        pid_exists = perm = e.errno == 1        # EPERM: exists, not ours to signal
     if pid_exists and not perm:
         try:
             rest = Path(f"/proc/{pid}/stat").read_text(errors="replace").rsplit(")", 1)[1].split()
@@ -4665,8 +4723,7 @@ def runner_lock_states(runs):
     runs = [Path(x) for x in runs]
     if not runs:
         return {}
-    # Batch child-probe (the one caller of the old _lock_probe_children, inlined
-    # at SLIM-30 WP-30): any failure answers 'unknown' for EVERY entry
+    # Batch child-probe: any failure answers 'unknown' for EVERY entry
     # (fail-closed busy, never free); the empty-batch guard is the caller's
     # `if not runs` above.
     paths = [str(r / "runner.lock") for r in runs]
@@ -4782,6 +4839,18 @@ def heal_wedged_runner_lock(r, between_check_and_commit=None):
             pass
         os.close(bfd)
 
+def runner_pid(r, pid_path=None):
+    """The ONE wf.pid reader: the recorded runner pid as int, or None when the
+    file is absent, unreadable, or unparseable. No liveness claim and no
+    positivity filter - each caller's pid<=0 policy differs at the corner (the
+    door reaper reaps a 0-pid, the watchdog's corpse read reports None), so
+    that filter stays at the sites this reader replaced: _runner_pid_alive,
+    __init__'s silent-death reaper, and runner_watchdog._corpse_pid."""
+    try:
+        return int(Path(pid_path or Path(r) / "wf.pid").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
 def _runner_pid_alive(r, pid_path=None):
     """A pid is not ownership: verify a live, non-zombie `wf.py run <id>`.
     /proc gives argv and (when readable) the runner's environment; ps supplies macOS/BSD.
@@ -4791,8 +4860,8 @@ def _runner_pid_alive(r, pid_path=None):
     otherwise the 1.0.15 comparison `HERMES_HOME == r.parent.parent` applies verbatim."""
     r = Path(r)
     try:
-        pid = int(Path(pid_path or r / "wf.pid").read_text().strip())
-        if pid <= 0:
+        pid = runner_pid(r, pid_path)
+        if pid is None or pid <= 0:
             return False
         os.kill(pid, 0)
         try:
@@ -4944,6 +5013,17 @@ def _legacy_chain_unchanged(r, n, byid, memo=None):
         memo[n["id"]] = result
     return result
 
+DECLARED_DONE_STATUSES = ("done", "ok", "success", "pass")
+
+def declared_status_is_done(value):
+    """w2-036: the ONE read law for a child's declared terminal status — a string
+    whose stripped/lowercased form is in the done set. Non-str (e.g. an absent
+    declaration) is NOT "done" here; call sites pair this with their own
+    isinstance guard so a missing declaration stays non-blocking exactly as the
+    three former inline tuples did."""
+    return (isinstance(value, str)
+            and value.strip().lower() in DECLARED_DONE_STATUSES)
+
 def _answer_harvest_valid(n, rec):
     """Honest status (jam-aus): a committed record whose answer validates against the
     node's schema IS an answer, whatever exit the child died with. This is the #4
@@ -4962,7 +5042,7 @@ def _answer_harvest_valid(n, rec):
     if not isinstance(hv, dict):
         return False
     declared = hv.get("declared_status")
-    if isinstance(declared, str) and declared.strip().lower() not in ("done", "ok", "success", "pass"):
+    if isinstance(declared, str) and not declared_status_is_done(declared):
         return False
     out = rec.get("output")
     if not isinstance(out, dict):
@@ -5002,7 +5082,6 @@ DISPOSITION_BY_STATUS = {
     "registered": "UNKNOWN",
 }
 DISPOSITION_UNKNOWN = "UNKNOWN"
-
 
 def disposition_of(status, error_class=None):
     """Total: (record status, error class) -> terminal disposition. A failed
@@ -5915,7 +5994,7 @@ def released_partials(nodes, states, recs):
         if rec.get("error_class") == "left_live_descendants":
             continue  # #61: work provably outlived the answer — never release over a live tree (same read law as the validate clamp)
         ds = (rec.get("harvest") or {}).get("declared_status")
-        if isinstance(ds, str) and ds.strip().lower() not in ("done", "ok", "success", "pass"):
+        if isinstance(ds, str) and not declared_status_is_done(ds):
             continue
         out.add(nid)
     return out
@@ -6226,12 +6305,6 @@ def open_seat_waits(r, events_text=None):
     """{node_id: {(index): {since, cap, spawn}}} for seat waits not yet closed by a
     later child spawn (spawn-ledger), node/item terminal event, or runner (re)start
     / stop. Unreadable files are honest absence (empty), never a raise."""
-    from datetime import datetime
-    def ts(s):
-        try:
-            return datetime.fromisoformat(str(s)).timestamp()
-        except (TypeError, ValueError):
-            return None
     rows = []
     for fname, src in (("events.jsonl", "ev"), ("spawn-ledger.jsonl", "led")):
         try:
@@ -6243,8 +6316,8 @@ def open_seat_waits(r, events_text=None):
                 e = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(e, dict) and ts(e.get("ts")) is not None:
-                rows.append((ts(e["ts"]), 0 if src == "ev" else 1, src, e))
+            if isinstance(e, dict) and _iso_epoch(e.get("ts")) is not None:
+                rows.append((_iso_epoch(e["ts"]), 0 if src == "ev" else 1, src, e))
     rows.sort(key=lambda x: (x[0], x[1]))   # same second: the wait precedes its spawn
     waits = {}
     for _t, _o, src, e in rows:
@@ -6273,8 +6346,6 @@ def open_seat_waits(r, events_text=None):
 
 def seat_wait_view(per_index, now_s=None):
     """One node's open waits -> {since, age_s, cap, spawn[, waiting]} (oldest wait)."""
-    import time as _time
-    from datetime import datetime
     # est-1n7gx (collapse-to-one law): TOTAL pick key — since ASC, str(idx) ASC.
     # The bare min(since) let two waits stamped in the same second fall through to
     # per_index dict-insertion (ledger-scan) order, so the displayed cap/spawn of
@@ -6284,11 +6355,9 @@ def seat_wait_view(per_index, now_s=None):
     # -1) DESC, id DESC (iw-recon runRepository.ts:143/:413).
     oldest = min(per_index.items(),
                  key=lambda kv: (str(kv[1].get("since") or ""), str(kv[0])))[1]
-    try:
-        age = int((now_s if now_s is not None else _time.time())
-                  - datetime.fromisoformat(str(oldest.get("since"))).timestamp())
-    except (TypeError, ValueError):
-        age = None
+    start = _iso_epoch(oldest.get("since"))
+    age = (int((now_s if now_s is not None else time.time()) - start)
+           if start is not None else None)
     view = {"since": oldest.get("since"), "age_s": age, "cap": oldest.get("cap"),
             "spawn": oldest.get("spawn")}
     idxs = sorted(i for i in per_index if isinstance(i, int))
@@ -6350,7 +6419,6 @@ def _wall_meter(n, active, extends):
     One word: over-p95 (elapsed at/over either bound) / near-wall (>80 % of
     either) / on-track. Honest absence (#128/R2 law): no parseable started, or
     no bound at all => NO key — never a fabricated number."""
-    import time as _time
     starts = [t for t in (_iso_epoch(a.get("started")) for a in active) if t is not None]
     if not starts:
         return None
@@ -6370,7 +6438,7 @@ def _wall_meter(n, active, extends):
     bounds = [b for b in (wall_s, p95) if b is not None]
     if not bounds:
         return None
-    elapsed = int(_time.time() - started)
+    elapsed = int(time.time() - started)
     over = any(elapsed >= b for b in bounds)
     near = any(elapsed > WALL_NEAR_RATIO * b for b in bounds)
     return {"elapsed_s": elapsed, "wall_s": wall_s, "p95_s": p95,
@@ -6513,6 +6581,62 @@ def budget_tokens(m):
     except (TypeError, ValueError):
         return 0
 
+# Typed-exhaustion vocabulary: error_class -> exhaustion reason stamped on the
+# run clock. The node rung and the fan-out item rung share this one map (w2-084).
+EXHAUSTION_REASONS = {"seat_wait": "queue_timeout", "timeout": "work_timeout",
+                      "cap_exhausted": "turn_cap"}
+
+def wake_tally(r):
+    """est-orcj9.27: the run's wake-delivery truth — one count per transition
+    instance, for the door's status/wait `wake` payload and the runner's
+    terminal `wake: N/M delivered` tally. Reads the ledger the wake law already
+    owns: `<run>/wake.jsonl`, with the SAME tri-state reading
+    wf._wake_ledger_read encodes for redrive — `delivered` true = the owner
+    got the instance; null = nowhere-ever (a settled miss); false = try-later
+    (outcome open). A row typed `suppressed` is a recorded decision not to
+    push: a settled non-delivery, neither a delivery nor a miss. Rows are
+    append-time-ordered and a later row for one instance id exists only when
+    the earlier row did not settle that id, so the LAST row of an instance is
+    its current truth (the one collapse rule: a try-later timeout that later
+    delivered counts ONCE, delivered). Rows without an instance id (the
+    notify_prep fail-open row, legacy shapes) name no instance and are
+    ignored. Returns {} when the ledger yields no instance row at all
+    (absent or unreadable): the read model claims nothing (rule 4c.8) and the
+    door omits the payload key. Never raises into a read."""
+    last = {}
+    try:
+        lines = Path(r).joinpath("wake.jsonl").read_text().splitlines()
+    except Exception:
+        return {}
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        ident = rec.get("id")
+        if not ident:
+            continue
+        d = rec.get("delivered")
+        if d is True:
+            cls = "delivered"
+        elif d is None and "delivered" in rec:
+            cls = "missed"           # nowhere-ever: a settled miss
+        elif rec.get("suppressed"):
+            cls = "suppressed"       # a decision not to push
+        else:
+            cls = "unsettled"        # try-later (false), or a legacy row without the key
+        last[str(ident)] = cls
+    if not last:
+        return {}
+    tally = {"delivered": 0, "missed": 0, "unsettled": 0, "suppressed": 0}
+    for cls in last.values():
+        tally[cls] += 1
+    return tally
+
 def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=None):
     """Derived truth of a run dir: status, per-node status, held gate meta.
     status: pending|running|interrupted|held|done|partial|failed|stopped.
@@ -6624,7 +6748,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "failed"
     elif any(s == "failed" for s in states.values()):
         status = "failed"
-    elif all(s in ("done", "partial", "skipped") for s in states.values()):   # #4: partial closes the run
+    elif all(s in ("done", "partial", "skipped") for s in states.values()) \
+            and not open_rework_faces(r, graph["nodes"]):   # MF3a (#790 review): an open face is unfinished work
         # WF-GRAFT-4: all-settled over a dead-end router is a FAILED close,
         # never a silent idle — the same scan the runner applies pre-finalize.
         status = "failed" if dead_end_forks(graph["nodes"], states,
@@ -6686,7 +6811,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # A validated exit already present before the node reads still outranks
     # stale PID liveness, including pre-existing on_exit recovery claims.
     verdict = str((exit_state or {}).get("reason") or "")
-    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()):
+    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()) \
+            and not open_rework_faces(r, graph["nodes"]):   # MF3a: no success publishes over an unsettled face
         status = "done"
     elif verdict == "stopped":
         status = "stopped"
@@ -6724,8 +6850,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if states[n["id"]] == "done" and _died_but_harvested(n, recs[n["id"]])]
     accounting = {}
     if telemetry:
-        import time as _time
-        clock_now = _time.time()
+        clock_now = time.time()
         ledger, ledger_coverage = _clock_ledger(r, nodes)
         ledger_available = ledger_coverage["status"] == "read"
         for n in graph["nodes"]:
@@ -6737,8 +6862,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 clock["phase"] = "stopped"
             if states[nid] in ("failed", "partial") and rec.get("error_class") in ("seat_wait", "timeout", "cap_exhausted"):
                 clock["phase"] = "expired"
-                clock["exhaustion_reason"] = {"seat_wait": "queue_timeout", "timeout": "work_timeout",
-                                              "cap_exhausted": "turn_cap"}[rec["error_class"]]
+                clock["exhaustion_reason"] = EXHAUSTION_REASONS[rec["error_class"]]
                 if rec.get("error_class") == "seat_wait":
                     clock["queue_elapsed_s"] = rec["ms"] / 1000 if isinstance(rec.get("ms"), (int, float)) else None
             if held and held.get("id") == nid:
@@ -6764,7 +6888,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                     item = jload(r / "nodes" / f"{nid}.{index}.json", {}) or {}
                     state = item.get("status") if record_efp_valid(item, byid, n) else None
                     if state in ("failed", "partial") and item.get("error_class") in ("seat_wait", "timeout", "cap_exhausted"):
-                        reason = {"seat_wait": "queue_timeout", "timeout": "work_timeout", "cap_exhausted": "turn_cap"}[item["error_class"]]
+                        reason = EXHAUSTION_REASONS[item["error_class"]]
                         group = clock.setdefault("item_expirations", {}).setdefault(reason, {"count": 0})
                         group["count"] += 1
                         if reason == "queue_timeout":
@@ -6788,6 +6912,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                       "basis": "observed child-seconds; sum across nodes, items and attempts, not elapsed wall time",
                       "observed_work_s": sum(v["clocks"]["work"]["observed_s"] for v in nodes.values()),
                       "unknown_intervals": sum(unknown_counts) if all(x is not None for x in unknown_counts) else None}
+    # w2-085 merge: ONE run.json parse feeds this out-dict (started/owner) and
+    # the est-3acn budget view below — three jloads of the same file were one
+    # snapshot apart at best; `or {}` keeps the falsy-read fallback verbatim.
+    _run_meta = jload(r / "run.json", {}) or {}
     out = {"run_id": r.name, "name": graph.get("name"), "status": status, "accounting": accounting,
            "failed_nodes": failed_nodes,
            "held_gate": held, "nodes": nodes, "graph": stored_graph,
@@ -6822,15 +6950,14 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                              and not completed_over_dead_node),
                "completed_over_dead_node": completed_over_dead_node}
               if isinstance(exit_state, dict) and exit_state.get("reason") else {}),
-           "started": (jload(r / "run.json", {}) or {}).get("started"),
-           "owner": (jload(r / "run.json", {}) or {}).get("owner"),
+           "started": _run_meta.get("started"),
+           "owner": _run_meta.get("owner"),
            "done": sum(1 for s in states.values() if s in ("done", "skipped", "partial")),   # #4: a harvest counts done
            "skipped": sum(1 for s in states.values() if s == "skipped"), "total": len(graph["nodes"])}
     # est-3acn: RunBudget read view — spent-vs-cap accounting derived here from
     # the SAME child_metrics join the runner enforces against (derive-not-stored,
     # same law as failed_nodes). Honest absence: no caps on this run => no keys
     # at all, the payload is byte-identical to a pre-budget build's.
-    _run_meta = jload(r / "run.json", {}) or {}
     # l8i (instance-label-first law): the display-title resolver needs the
     # instance's label data on every read surface — the launch lane_key the
     # door already stamps into run.json (_identity_stamps, verbatim) and the
@@ -7329,13 +7456,10 @@ def _exact_title_lookup(r, nid, index, title):
     home = node_child_home(r, nid, str(index))
     db = (Path(home) if home else hermes_home()) / "state.db"
     try:
-        import sqlite3
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        c, cols, exp_sel = _sessions_ro_conn(db)
         try:
-            cols = [x[1] for x in c.execute("pragma table_info(sessions)")]
             if "id" not in cols:
                 return None, False
-            exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
             rows = c.execute(f"select id, {exp_sel}rowid from sessions where title=? "
                              "order by started_at, rowid", (title,)).fetchall()
         finally:
@@ -7728,18 +7852,7 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-        if rec["status"] == "superseded":
-            pid = rec.get("pid")
-            facts["pid_state"] = "unknown"
-            if type(pid) is int and pid > 0:
-                try:
-                    os.kill(pid, 0)
-                    facts["pid_state"] = "present"  # presence is not verified spawn identity
-                except ProcessLookupError:
-                    facts["pid_state"] = "absent"
-                except OSError:
-                    pass
-    facts["steer"] = _steer_state(Path(r), str(nid))
+    facts["steer"] = _steer_state(Path(r), name)
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
         facts["profile_home"] = rec.get("profile_home") or "unknown"
@@ -7762,12 +7875,16 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["stale_because"] = sb
     return facts
 
-def _steer_state(r, nid):
-    """B1 + #17 evidence read model for one node: queued = lines addressed to the
-    node in the run inbox; baked = how many its LATEST spawn copied into its bake
-    file; consumed = how far the spawn's cursor advanced (inbox pulls; also
-    echoed as `delivered` for existing readers). All derived from files only —
-    no model self-report is trusted."""
+def _steer_state(r, name):
+    """B1 + #17 evidence read model for one node/item record, keyed by the
+    COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
+    names the per-spawn bake files): queued = lines addressed to the node in
+    the run inbox; baked = how many its LATEST spawn copied into its bake
+    file (`steer/<name>.a<k>.jsonl` — the composed name is what makes a
+    fan-out lane's own bake files visible); consumed = how far the spawn's
+    cursor advanced (inbox pulls; also echoed as `delivered` for existing
+    readers). All derived from files only — no model self-report is
+    trusted."""
     try:
         raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     except OSError:
@@ -7778,13 +7895,12 @@ def _steer_state(r, nid):
             m = json.loads(l)
         except Exception:
             continue
-        if m.get("node") == nid and m.get("text") is not None and m.get("cmd") != "kill":
+        if m.get("node") == name and m.get("text") is not None and m.get("cmd") != "kill":
             addressed += 1
-    rec = jload(r / "nodes" / f"{nid}.json") or {}
     baked = delivered = 0
     if (r / "steer").is_dir():
-        files = sorted((r / "steer").glob(f"{nid}.a*.jsonl"),
-                       key=lambda p: int(p.name[len(nid) + 2:-len(".jsonl")] or 0))
+        files = sorted((r / "steer").glob(f"{name}.a*.jsonl"),
+                       key=lambda p: int(p.name[len(name) + 2:-len(".jsonl")] or 0))
         spawn_rec = files[-1] if files else None
     else:
         spawn_rec = None
@@ -7866,9 +7982,42 @@ def residue(nodes, states, blocked, unconverged, outputs):
     return {"data_dead": data_dead, "order_dead": order_dead, "verdicts": verdicts}
 
 
-def amend_preview(r, new_nodes):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running} for a
-    proposed graph against the run dir's committed graph and node records. Added
+def _author_view(n, defaults):
+    """A node def as the AUTHOR wrote it: the defaults/shape bake stripped off the
+    bytes graph.json actually holds, restricted to the keys the efp rule can see
+    (budget, concurrency and route-policy keys never invalidate a receipt, so they
+    can never gate one either). A key counts as bake-injected when its value equals
+    what graph-level defaults would fill for it — an author who explicitly wrote the
+    defaults value is behaviorally indistinguishable from the fill, so it reads as
+    unset on BOTH sides and an equal-intent compare holds however often the graph
+    was re-baked. `defaults.context` is stripped as the preamble it was baked from
+    (literal head match only; a template preamble carrying {run.KEY} slots is not
+    stripped, which at worst reads an authored preamble reword as an edit — the
+    conservative direction for a gate that refuses writes)."""
+    defaults = defaults or {}
+    out = {}
+    for k, v in n.items():
+        if k in _BUDGET_KEYS or k in _CONCURRENCY_KEYS or k in _POLICY_KEYS:
+            continue
+        pre = defaults.get("context")
+        if k == "context" and isinstance(pre, str) and pre and isinstance(v, str):
+            if v == pre:
+                continue
+            if v.startswith(pre + "\n\n"):
+                v = v[len(pre) + 2:]
+        if k in defaults and defaults[k] is not None and v == defaults[k]:
+            continue
+        out[k] = v
+    return out
+
+
+def amend_preview(r, new_nodes, new_defaults=None):
+    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    invalidate_committed} for a proposed graph against the run dir's committed
+    graph and node records. `new_nodes` are the BAKED replacement defs and
+    `new_defaults` the replacement graph's defaults block (both from the door's
+    resolved graph; defaults may be omitted = none — the author-view compare then
+    runs unstripped). Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only.
@@ -7884,7 +8033,9 @@ def amend_preview(r, new_nodes):
     verify_lanes]` for an amend that also destroyed two running nodes' children. The
     key names the disruption whether or not the def moved; the def-drift class stays
     in `changed` exactly as #18 shipped it."""
-    old_nodes = (jload(r / "graph.json", {}) or {}).get("nodes", [])
+    old_graph = jload(r / "graph.json", {}) or {}
+    old_nodes = old_graph.get("nodes", [])
+    old_defaults = old_graph.get("defaults") or {}
     old_ids = {n["id"] for n in old_nodes
                if isinstance(n, dict) and isinstance(n.get("id"), str)}
     byid = {n["id"]: n for n in new_nodes}
@@ -7895,9 +8046,12 @@ def amend_preview(r, new_nodes):
                and n["id"] not in new_ids]
     kids = _downstream(byid)
     status, committed_mismatch, def_drift, live_reset = {}, set(), set(), set()
+    receipt = {}
     for n in new_nodes:
         st, rec = node_rec(r, n, byid)
         status[n["id"]] = st
+        if (rec or {}).get("status") in ("done", "partial"):
+            receipt[n["id"]] = rec
         if st == "pending" and (rec or {}).get("status") in ("done", "partial", "failed", "skipped"):
             committed_mismatch.add(n["id"])  # committed but efp-stale
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
@@ -7922,9 +8076,53 @@ def amend_preview(r, new_nodes):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
+    # est-orcj9.141 (reworked per the #786 review): the receipts this amend would
+    # DESTROY, classified by WHOSE intent they express. A def edit the amendment
+    # itself makes IS the expressed intent — the documented amended-roster flow
+    # ("change a done node's def, it re-runs") must land with no token, so those
+    # receipts are auto-acked (`ack: "def-edit"`). The compare is field-wise on
+    # AUTHOR bytes (_author_view: the defaults bake stripped, efp-visible keys only),
+    # so defaults re-bake churn registers as NO edit and a defaults-only amend
+    # yields an empty radius and lands. What stays gated (`ack: null`) is
+    # COLLATERAL invalidation: committed done/partial receipts inside the blast
+    # whose own def the amendment did not touch — killed by ancestor drift or
+    # re-pointing — or a committed receipt under an id the old head never had
+    # (fail closed where attribution is impossible). accept_invalidate names
+    # those. The blast for the gate is the AUTHOR-byte blast (edited nodes +
+    # their descendants) intersected with the real baked will_rerun: an efp-inert
+    # "edit" re-runs nothing and gates nothing; churn-only staleness is the
+    # runner's efp law to charge for, not an ack surprise. Attribution is
+    # against the ON-DISK graph head: a record already efp-stale there is the
+    # aftermath of an earlier (already-acked) amend and never re-gates a
+    # follow-up write — the guard catches the moment of destruction, not its
+    # wake. `failed`/`skipped` records are not acceptances and are never gated
+    # (the classic fix-a-failed-node amend needs no ack).
+    _old_byid = {n["id"]: n for n in old_nodes
+                 if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    edited = {n["id"] for n in new_nodes
+              if n["id"] in _old_byid
+              and _author_view(_old_byid[n["id"]], old_defaults)
+              != _author_view(n, new_defaults)}
+    author_blast = set()
+    stack = [nid for nid in (edited | set(added))]
+    while stack:
+        x = stack.pop()
+        if x in author_blast:
+            continue
+        author_blast.add(x)
+        stack.extend(kids.get(x, []))
+    invalidate_committed = [
+        {"node": n["id"], "status": receipt[n["id"]]["status"],
+         "ack": "def-edit" if n["id"] in edited else None}
+        for n in new_nodes
+        if n["id"] in will and n["id"] in author_blast and n["id"] in receipt
+        and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
+                 and not record_efp_valid(receipt[n["id"]], _old_byid,
+                                          _old_byid[n["id"]], memo={}))]
     return {"added": added, "removed": removed, "changed": changed,
             "will_rerun": will_rerun, "unchanged": unchanged,
-            "will_reset_running": will_reset_running}
+            "will_reset_running": will_reset_running,
+            "invalidate_committed": invalidate_committed}
 
 # ---------- seat-level model floor (stdlib-only when core isn't importable) ----------
 
@@ -7933,10 +8131,13 @@ SEAT_CAP_FLOOR = 4         # the smallest cap a raise/override may name (est-2ek
 # The band is a SANITY BRACKET (order-of-magnitude typo refusal), not a capacity
 # model: est-g2xx measured ~13 concurrent seats half-hanging ONE estate's pinned
 # local sglang server (30+ min silent stalls) — a sizing note for local-server
-# hosts to size their own raise, never the band's top. 64 admits deliberate
-# raises (17..64) while real typo shapes (160/444/1600) are still refused a full
-# order of magnitude above the bracket (hw-e65; agreed with downstream review).
-SEAT_CAP_CEILING = 64      # the largest cap config/env may name (est-2ek.1.856, widened hw-e65)
+# hosts to size their own raise, never the band's top. 128 admits the
+# operator-measured 100-ticket pool (est-40zxg.3 probe: the real flock/ticket
+# allocator held 100 synthetic tickets, queued the 101st, admitted it on a
+# release, and drained clean) and every old-band raise (4..64), while real typo
+# shapes (160/444/1600) stay refused (hw-e65 widened to 64; est-40zxg.3 widens
+# to 128 — live >64 qualification rides est-40zxg.14/.15, not this constant).
+SEAT_CAP_CEILING = 128     # the largest cap config/env may name (est-2ek.1.856, widened hw-e65; est-40zxg.3)
 
 
 class SeatCapError(ValueError):
@@ -7977,8 +8178,8 @@ def seat_cap_error(e):
 
 def config_lite_lookup(section_want, key_want):
     """One YAML-lite scalar-key scan of <home>/config.yaml for bare hosts — the
-    shape seat_max_seats hand-copied, cron_bridge's tick_schedule row, and
-    seat_forbidden_models' list-shaped cousin (est-2ek.1.856). Unreadable
+    shape seat_max_seats hand-copied, cron_bridge's tick_schedule row, and the
+    scalar twin of _lite_yaml_list_scan (est-2ek.1.856). Unreadable
     config reads as None, never fatal."""
     try:
         lines = (hermes_home() / "config.yaml").read_text().splitlines()
@@ -7998,6 +8199,43 @@ def config_lite_lookup(section_want, key_want):
             if key == key_want and scalar.strip():
                 return scalar.strip().strip("'" + '"')
     return None
+
+
+def _lite_yaml_list_scan(lines, section_want, key_want, malformed_sentinel):
+    """One list-capable YAML-lite scan of config lines for <section_want>:'s
+    <key_want>: — the loop seat_forbidden_models and _substrate_from_config_top
+    each hand-carried (u056; merged w2-083). Comment-stripped lines, blanks and
+    comments skipped; indent 0 names the section (resetting the key), indent 2
+    keys the section (a sibling key closes the list), deeper indent collects
+    `- ` items. Returns ("scalar", value) on the first inline scalar (whitespace-
+    stripped, UNPARSED: flow-list JSON and quote-stripping are the caller's
+    call), else ("list", items) — items stay [] when the key never appears —
+    else (kind "malformed") malformed_sentinel on the first un-listable line
+    under the key: a callable rides the line text, a plain value returns as-is,
+    so each caller answers garbage with its OWN fail shape (a malformed floor is
+    never an empty ban; a malformed substrate is no ladder)."""
+    section = None
+    key = None
+    values = []
+    for raw in lines:
+        line = raw.split(" #", 1)[0]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        text = line.strip()
+        if indent == 0:
+            section, key = text.partition(":")[0], None
+        elif section == section_want and indent == 2:
+            key, _, scalar = text.partition(":")
+            if key == key_want and scalar.strip():
+                return ("scalar", scalar.strip())
+        elif section == section_want and key == key_want and indent > 2:
+            if text.startswith("- "):
+                values.append(text[2:].strip().strip("'\""))
+            else:
+                return ("malformed", malformed_sentinel(text) if callable(malformed_sentinel)
+                        else malformed_sentinel)
+    return ("list", values)
 
 
 def seat_max_seats(dotenv_reader=None, with_source=False):
@@ -8072,31 +8310,18 @@ def seat_forbidden_models():
         lines = (home / "config.yaml").read_text().splitlines()
     except OSError:
         return []
-    section = key = None
-    values = []
-    for raw in lines:
-        line = raw.split(" #", 1)[0]
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        text = line.strip()
-        if indent == 0:
-            section, key = text.partition(":")[0], None
-        elif section == "model" and indent == 2:
-            key, _, scalar = text.partition(":")
-            if key == "workflows_forbidden_models" and scalar.strip():
-                # Simple flow list is supported; malformed scalar remains malformed.
-                try:
-                    import json
-                    return json.loads(scalar.strip())
-                except (ValueError, TypeError):
-                    return scalar.strip()
-        elif section == "model" and key == "workflows_forbidden_models" and indent > 2:
-            if text.startswith("- "):
-                values.append(text[2:].strip().strip("'\""))
-            else:
-                return text  # malformed list, not an empty ban
-    return values
+    kind, val = _lite_yaml_list_scan(lines, "model", "workflows_forbidden_models",
+                                     lambda t: t)
+    if kind == "malformed":
+        return val                       # malformed list, not an empty ban
+    if kind == "scalar":
+        # Simple flow list is supported; malformed scalar remains malformed.
+        try:
+            import json
+            return json.loads(val)
+        except (ValueError, TypeError):
+            return val
+    return val
 
 # ---------- #116: confidence_substrate — the estate's sanctioned fallback ladder ----------
 # When a node's PINNED confidence route is proved dead at submit the #25 gate
@@ -8157,34 +8382,13 @@ def _substrate_from_config_top(home):
             return (sec.get("confidence_substrate") if isinstance(sec, dict) else None)
     except Exception:
         pass
-    section = None
-    key = None
-    values = []
-    scalar = None
-    for raw in text.splitlines():
-        line = raw.split(" #", 1)[0]
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        t = line.strip()
-        if indent == 0:
-            if section == "workflows" and key == "confidence_substrate":
-                break
-            section, key = t.partition(":")[0], None
-        elif section == "workflows" and indent == 2:
-            k, _, v = t.partition(":")
-            if k == "confidence_substrate":
-                key = k
-                if v.strip():
-                    scalar = v.strip().strip("'\"")
-        elif section == "workflows" and key == "confidence_substrate" and indent > 2:
-            if t.startswith("- "):
-                values.append(t[2:].strip().strip("'\""))
-            else:
-                return None      # lite parser can't answer this shape honestly
-    if scalar is not None:
-        return scalar
-    return values or None
+    kind, val = _lite_yaml_list_scan(text.splitlines(), "workflows",
+                                     "confidence_substrate", None)
+    if kind == "scalar":
+        return val.strip("'\"")
+    if kind == "list":
+        return val or None
+    return None      # lite parser can't answer this shape honestly
 
 def confidence_substrate(home=None):
     """(ordered rungs, source) for the estate's sanctioned fallback substrate.
@@ -8324,6 +8528,35 @@ def skey_node_prefixes(run_id, node_id):
 # row for the run; rows fold per node/item across attempts. Deterministic liveness: a
 # running child's api_call_count / tool_call_count / last_activity_at move while it cooks.
 
+def _sessions_ro_conn(db):
+    """ONE sessions read-only connection + pragma-column/expiry-COALESCE fragment
+    builder (exec(W2) w2-091 merge): child_metrics and _exact_title_lookup both opened
+    `file:{db}?mode=ro` (uri, timeout 0.5) and rebuilt the same expiry selection from
+    `pragma table_info(sessions)`; this is the single law site. Returns the live
+    connection (the CALLER closes), its column names, and the `exp_sel` fragment that
+    ends every sessions SELECT tail. Wave D (bd_2026-11-13-cj2, captain
+    counterexample): expiry is observable ONLY at this authoritative lookup — the SDK
+    was inspected at wiring time (apps/desktop/src/sdk/index.ts): a plain openSession
+    never checks existence and never rejects a dead destination (only the
+    awaitHydration/supersede paths reject), so the plugin cannot learn expiry at click
+    time. The row's own expiry_finalized flag is the fact; schemas without the column
+    read never-expired (honest absence — a historical payload gains no key). rowid
+    rides too at the call sites: the per-home chronology stamp the cross-home merge in
+    run_child_metrics sorts by (sessions is a rowid table — core
+    persistence/sqlite/_schema_ddl.py). Raises whatever sqlite3 raises (including the
+    instant OperationalError a ro reader faces on a writer's hot journal), after
+    closing its own connection if the pragma fails."""
+    import sqlite3
+    c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+    try:
+        cols = [x[1] for x in c.execute("pragma table_info(sessions)")]
+    except Exception:
+        c.close()
+        raise
+    exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
+    return c, cols, exp_sel
+
+
 def child_metrics(run_id, home=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
     model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
@@ -8342,13 +8575,11 @@ def child_metrics(run_id, home=None):
     # rekeyed panel false-zeroed its metrics (KeyError item_metrics
     # downstream). The honest-absence contract stands — a DB that never yields
     # still folds to {} — but only after a BOUNDED wait, never on first lock.
-    import time as _time
     rows = None
     for _attempt in range(3):
         try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            c, cols, exp_sel = _sessions_ro_conn(db)
             try:
-                cols = [r[1] for r in c.execute("pragma table_info(sessions)")]
                 have_bp = "billing_provider" in cols
                 bp_sel = "billing_provider, " if have_bp else ""
                 # bd_2026-11-13-cj2: sessions.id rides the fold (recorded stored
@@ -8356,17 +8587,8 @@ def child_metrics(run_id, home=None):
                 # (the parity fixtures) read NULL there — honest absence, the fold
                 # gains no key, and the legacy payload shape stays byte-identical.
                 id_sel = "id, " if "id" in cols else "NULL, "
-                # Wave D (bd_2026-11-13-cj2, captain counterexample): expiry is observable
-                # ONLY at this authoritative lookup — the SDK was inspected at wiring time
-                # (apps/desktop/src/sdk/index.ts): a plain openSession never checks
-                # existence and never rejects a dead destination (only the
-                # awaitHydration/supersede paths reject), so the plugin cannot learn
-                # expiry at click time. The row's own expiry_finalized flag is the fact.
-                # Schemas without the column read never-expired (honest absence — a
-                # historical payload gains no key). rowid rides too: the per-home
-                # chronology stamp the cross-home merge in run_child_metrics sorts by
-                # (sessions is a rowid table — core persistence/sqlite/_schema_ddl.py).
-                exp_sel = "COALESCE(expiry_finalized, 0), " if "expiry_finalized" in cols else "0, "
+                # Wave D: the expiry/rowid SELECT tail rides `exp_sel`, built at the
+                # ONE law site (_sessions_ro_conn) with its full rationale.
                 # Collapse-to-one (AGENTS 4c.12): the sort is TOTAL by (started_at,
                 # rowid). Chronology, not the attempt SUFFIX: titles end `#aN` and
                 # `#a10` sorts lexicographically BEFORE `#a2` (the Wave A review
@@ -8388,7 +8610,7 @@ def child_metrics(run_id, home=None):
             break
         except sqlite3.OperationalError:
             rows = None
-            _time.sleep(0.15)
+            time.sleep(0.15)
         except Exception:
             return {}
     if rows is None:
@@ -8800,8 +9022,9 @@ def _fmt_val(v):
 
 
 def validate(out, schema):
-    """Tiny forgiving validator: type / required / properties / items / enum
-    / minItems / minLength / maxItems.
+    """Tiny forgiving validator over the door's admitted keyword set
+    (SUPPORTED_SCHEMA_KEYWORDS; `description` is a prompt-only annotation,
+    never enforced here).
     E25 (bd_2026-11-13-25t): every emitted error carries the violating JSON
     path and the rejected value (`_fmt_val`) — the wave6 case already named
     missing keys; the law is now universal, so any node.failed text with

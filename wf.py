@@ -121,6 +121,7 @@ find_run = wfcommon.find_run
 residue = wfcommon.residue
 release_law = wfcommon.release_law
 released_partials = wfcommon.released_partials
+declared_status_is_done = wfcommon.declared_status_is_done
 publisher_gate_check = wfcommon.publisher_gate_check
 suite_proof_token_path = wfcommon.suite_proof_token_path
 confidence_substrate = wfcommon.confidence_substrate
@@ -996,10 +997,7 @@ def _wake_pointer_str(pairs):
 
 def _wake_owner_text(run_id, event, run_dir=None, failed_node_logs=None, transition=None,
                      pointers=""):
-    """Render the fixed template or catch-all under notify's authority law.
-    The inert pointer fields follow the #501/E10/E13 rule at the notify call;
-    a missing or unresolvable failed_node_logs list is omitted, never invented.
-    """
+    """Render the fixed template or catch-all for an owner wake."""
     body = _WAKE_TEMPLATES.get(event)
     if body is None:
         body = _WAKE_CATCHALL_BODY
@@ -2296,9 +2294,6 @@ GATE_HOLD_TEXT_CLAMP = 2000         # a hold notice is terse; full text lives in
 def _notice_path(run, name):
     return run / NOTICE_DIRNAME / name
 
-def _notice_read(p, default=None):
-    return jload(p, default)
-
 def _notice_write(p, doc):
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
@@ -2417,7 +2412,7 @@ def _notice_funnel(run, event, key, node, graph):
             # set re-notices zero times).
             cur = {"ids": ids, "efps": efps, "rev": _wake_rev(run),
                    "crash_gen": _notice_crash_gen(key)}
-            base = _notice_read(_notice_path(run, "failed_set.json"), {}) or {}
+            base = jload(_notice_path(run, "failed_set.json"), {}) or {}
             prev = base.get("state") if isinstance(base.get("state"), dict) else None
             if prev == cur:
                 return "failed_set_unchanged", {}
@@ -2431,7 +2426,7 @@ def _notice_funnel(run, event, key, node, graph):
             ident = _notice_state_identity(run, key, node=node, graph=graph)
             if ident is None:
                 return None, {}
-            seen = (_notice_read(_notice_path(run, "state_seen.json"), {}) or {}).get("ids") or []
+            seen = (jload(_notice_path(run, "state_seen.json"), {}) or {}).get("ids") or []
             if ident in seen:
                 return "state_identity_delivered", {}
             return None, {"__state_identity": ident}
@@ -2451,7 +2446,7 @@ def _notice_funnel_after_deliver(run, event, funnel):
                           {"state": funnel["__base"], "at": now()})
         elif event == "node.action_required" and funnel.get("__state_identity"):
             p = _notice_path(run, "state_seen.json")
-            ids = (_notice_read(p, {}) or {}).get("ids") or []
+            ids = (jload(p, {}) or {}).get("ids") or []
             ident = funnel["__state_identity"]
             _notice_write(p, {"ids": [ident] + [i for i in ids if i != ident][:NOTICE_SEEN_CAP]})
     except Exception:
@@ -2513,7 +2508,7 @@ def _notice_cascade(run, node_id, rec, byid, key):
     pre-funnel per-commit notice: the coalescer never eats a transition."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = _notice_read(p, {}) or {}
+        doc = jload(p, {}) or {}
         if not isinstance(doc, dict):
             doc = {}
         now_s = time.time()
@@ -2561,7 +2556,7 @@ def _notice_cascade_state(run, node_id):
     count pointer); None when unresolvable (pointer omission, never a 0-lie
     about a store we could not read)."""
     try:
-        e = (_notice_read(_notice_path(run, "cascade.json"), {}) or {}).get(node_id)
+        e = (jload(_notice_path(run, "cascade.json"), {}) or {}).get(node_id)
         if not isinstance(e, dict):
             return None
         members = [m for m in (e.get("members") or []) if isinstance(m, str)]
@@ -2575,7 +2570,7 @@ def _notice_cascade_reopen(run, node_id):
     under the same instance id until the tri-state row settles."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = _notice_read(p, {}) or {}
+        doc = jload(p, {}) or {}
         e = doc.get(node_id) if isinstance(doc, dict) else None
         if isinstance(e, dict):
             e["notified"] = False
@@ -2590,7 +2585,7 @@ def _cascade_drain(run, graph=None):
     the terminal flush — the same points the trailing re-checks use."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = _notice_read(p, None)
+        doc = jload(p, None)
         if not isinstance(doc, dict) or not doc:
             return
         dirty = False
@@ -2651,6 +2646,22 @@ def _notice_drop_suffix(run):
     except Exception:
         pass
     return ""
+
+def _wake_tally_suffix(run):
+    """est-orcj9.27: the terminal line's delivered truth — ' wake: N/M
+    delivered': N delivered transition instances of M the run recorded a
+    notice for (the wfcommon.wake_tally law: tri-state, dedupe by instance
+    id). Suppressed rows count in the denominator — a non-delivery by
+    decision — and the status 'wake' payload carries the per-class split.
+    A run that recorded no wake at all (no owner lane; an unreadable ledger
+    that yields no instance) claims nothing: no suffix, never a 0/0."""
+    try:
+        t = wfcommon.wake_tally(run)
+        if not t:
+            return ""
+        return f" wake: {t.get('delivered', 0)}/{sum(t.values())} delivered"
+    except Exception:
+        return ""
 
 def _notice_route_probe(owner):
     """(reachable, error_class) for one owner stamp at admission time.
@@ -2994,15 +3005,6 @@ def _reacquire_terminal_lock(run):
     return True
 
 
-def _proc_boottime_of(pid):
-    """Kernel boottime (field 22) of a pid — the lease identity that survives pid
-    reuse. Reuses _proc_boottime (defined below the seat law); None on any read
-    failure — the lease then degrades to pid-only, never to a fake number."""
-    try:
-        return _proc_boottime(pid)
-    except Exception:
-        return None
-
 def _lease_heartbeat(run):
     """#44: the admitted holder re-stamps runner.lease['at'] (atomic replace).
     A live holder MUST heartbeat; the read model only ever calls a lease DEAD
@@ -3023,7 +3025,7 @@ def _lease_heartbeat(run):
 def _write_lease(run):
     """Admission-side lease stamp: pid + kernel boottime + heartbeat clock."""
     try:
-        rec = {"pid": os.getpid(), "boottime": _proc_boottime_of(os.getpid()),
+        rec = {"pid": os.getpid(), "boottime": _proc_boottime(os.getpid()),
                "at": time.time()}
         tmp = run / f"{wfcommon.RUNNER_LEASE}.{os.getpid()}.tmp"
         tmp.write_text(json.dumps(rec))
@@ -3242,27 +3244,74 @@ def _notify_node_failure(run, node_id):
 # then re-runs the carrier, IN THIS RUN, counting rounds against max_iters
 # (default 1, ceiling 8). No hand-authored successor run, no relaunch.
 #
-# Loop state is ONE durable face per carrier — nodes/<carrier>.rework.json —
-# and is re-derived every scheduler pass from committed bytes, exactly like the
-# live-lane provisional override (bd_2026-11-13-oaro): committed bytes stay the
-# ONLY recovery state. Generation detection is a byte hash of the node record
-# being replaced (no clocks, no counters): a face anchors on the hex digest of
-# the exact record the re-drive must supersede.
+# Loop state is ONE durable face per carrier — rework/<carrier>.json under the
+# run root — and is re-derived every scheduler pass from committed bytes,
+# exactly like the live-lane provisional override (bd_2026-11-13-oaro):
+# committed bytes stay the ONLY recovery state. The face directory is its own
+# namespace (#790 review MF2): a node id is a filename stem, so the old path
+# nodes/<carrier>.rework.json was addressable by an ordinary node id ending in
+# `.rework`; no id can address a directory. Generation detection is a byte hash
+# of the node record being replaced (no clocks, no counters): a face anchors on
+# the hex digest of the exact record the re-drive must supersede.
 #
-#   phase "fixing":    the target's anchored (stale) record reads PENDING to
-#                      the pass head -> the ordinary ready pick re-drives it
-#                      (attempt key advances); the carrier and every other node
-#                      downstream of the target read "running" — an in-loop
-#                      commit releases nothing downstream and relaunches nothing
-#                      while the round is open.
-#   phase "reviewing": symmetric — the carrier's anchored record reads PENDING,
-#                      the fixed target and its fresh output feed the re-review
-#                      through the ordinary outs/inputs path.
-#   transition:        a new record generation lands -> advance the face, or
-#                      SETTLE. Settle stamps the final carrier record
+#   phase "fixing":    the face anchors `replaces` = the byte hash of the
+#                      target record the round must supersede. Anchor match
+#                      invalidates by UNLINK: staleness lives in the records
+#                      (a pass-memory pending dies with the pass), and an
+#                      unlinked node reads pending from disk forever — the
+#                      ordinary ready pick re-drives it (attempt key advances).
+#                      The carrier and every other node downstream of the
+#                      target read "running" while the round is open: an
+#                      in-loop commit releases nothing downstream and
+#                      relaunches nothing, fresh pendings included. The ONE
+#                      exception is the round chain: nodes between target and
+#                      carrier that the carrier itself waits on (its ancestors
+#                      inside the cone, fan-outs included). A committed chain
+#                      record is stale the moment the round opens — freezing it
+#                      would strand the re-review behind a prerequisite the
+#                      loop never re-drives (MF4) — so a dead/skipped chain
+#                      ABORTS the loop typed and the chain is invalidated when
+#                      the phase flips: it re-runs INSIDE the round, under the
+#                      ordinary ready machinery, before the carrier re-reviews.
+#                      A target the anchor cannot see (a sibling carrier's
+#                      re-drive unlinked it, or a settle) is honest waiting:
+#                      the next commit re-anchors by hash mismatch, so shared
+#                      fixers resolve to one re-drive for every face (MF1).
+#   phase "reviewing": symmetric — the superseded carrier commit rides in the
+#                      face ("snapshot") while its record is unlinked; the
+#                      re-driven chain and the fresh target output feed the
+#                      re-review through the ordinary outs/inputs path. A
+#                      carrier that lands `skipped` (its own when pruned the
+#                      re-drive) ends the loop typed (MF5): the face is gone
+#                      and the ordinary skip law owns the run.
+#   transition:        a new record generation lands -> advance the face (the
+#                      round's fresh commits are invalidated the same way), or
+#                      SETTLE. Settle INVALIDATES FIRST (MF3b): the stale cone
+#                      records go before the stamp, so no crash window inside
+#                      settle can leave a downstream commit made against the
+#                      superseded target generation reading done under a
+#                      settled record. The PHASE FLIP obeys the same law
+#                      (#795 review MF2): the chain and the carrier are unlinked
+#                      before the flipped face is durable, so a hard exit in
+#                      that window resumes to a re-driven chain — never to a
+#                      stale in-round commit the re-review certifies as current.
+#                      Settle stamps the final carrier record
 #                      (`rework: {rounds, settled}`) and drops the face; the
 #                      exhausted stamp (rework_exhausted) is the durable fact
-#                      that a still-standing HOLD never reopens the loop.
+#                      that a still-standing HOLD never reopens the loop. A
+#                      node that declares its OWN rework is never invalidated
+#                      (MF1): its record is its budget's durable truth, so
+#                      carriers sharing one target cannot refill each other's
+#                      max_iters forever; the round chain keeps its in-round
+#                      commit (MF4) — it is fresh against the final target.
+#   open work:         a face is unfinished work only while its carrier STILL
+#                      declares the loop. An amend that removes the key mid-round
+#                      orphans the face, and the runner (which visits current
+#                      carriers) would close the run while a file-counting read
+#                      model called it `interrupted` forever — `wait` and the
+#                      watchdog then respawning it without bound (#795 review
+#                      MF1). `wfcommon.open_rework_faces(run, nodes)` is the ONE
+#                      predicate both readers consult, so they cannot disagree.
 #
 # Feedback rides the ONE steering seam the runner already injects into child
 # prompts ("## Late steering from the orchestrator"), authored by the engine
@@ -3271,12 +3320,9 @@ def _notify_node_failure(run, node_id):
 # that fails ends the loop (typed node.rework_aborted; the failure owns the
 # run), the retry ladders/partial law are untouched.
 
-REWORK_FACE_KEYS = {"carrier", "to", "max_iters", "round", "phase", "efp",
-                    "fp_rule_version", "replaces", "feedback", "history",
-                    "opened_at"}
 
 def _rework_face_path(run, nid):
-    return Path(run) / "nodes" / f"{nid}.rework.json"
+    return wfcommon.rework_face_dir(run) / f"{nid}.json"
 
 def _rework_face_load(run, nid):
     f = jload(_rework_face_path(run, nid), None)
@@ -3313,6 +3359,21 @@ def _rework_hold(rec):
             and isinstance(out.get(wfcommon.REWORK_VERDICT_FIELD), str)
             and out[wfcommon.REWORK_VERDICT_FIELD].strip().lower() == wfcommon.REWORK_HOLD)
 
+def _rework_ancestors(byid, nid):
+    """Transitive upstream of `nid` along after-edges (what the carrier waits
+    for, joined lanes included) — the round-chain half of MF4: nodes inside the
+    target's cone AND upstream of the carrier are the re-review's prerequisites
+    and must re-run INSIDE the round, not be frozen at their stale commit."""
+    seen, stack = set(), list(byid[nid].get("after") or [])
+    while stack:
+        cur = stack.pop()
+        if cur in seen or cur not in byid:
+            continue
+        seen.add(cur)
+        stack.extend(byid[cur].get("after") or [])
+    return seen
+
+
 def _rework_cone(byid, tgt):
     """Strictly-downstream-of-`tgt` ids over after-edges (the carrier is inside
     it by the validator's ancestor law). The freeze set for an open round."""
@@ -3329,12 +3390,14 @@ def _rework_cone(byid, tgt):
         stack.extend(kids.get(x, []))
     return seen
 
-def _rework_steering(run, nid):
+def _rework_steering(run, nid, nodes):
     """Engine-authored feedback for the fixer re-drive, read from the face bytes
     at launch — never from memory, so a restarted runner injects the same block.
-    None when this launch is not a rework round."""
-    for carrier in (Path(run) / "nodes").glob("*.rework.json"):
-        face = _rework_face_load(run, carrier.name[: -len(".rework.json")])
+    None when this launch is not a rework round. Faces are scoped to the carriers
+    the live graph declares (the one predicate, #795 review MF1): an amend
+    orphan injects no steering for a loop that no longer exists."""
+    for fp in wfcommon.open_rework_faces(run, nodes):
+        face = jload(fp, None)
         if (isinstance(face, dict) and face.get("phase") == "fixing"
                 and face.get("to") == nid):
             return ("REWORK round %s/%s: the review of your previous commit returned "
@@ -3345,29 +3408,71 @@ def _rework_steering(run, nid):
                        json.dumps(face.get("feedback"), ensure_ascii=False, default=str)))
     return None
 
-def _rework_settle(run, n, byid, face, settled):
+def _rework_invalidate(run, states, cids):
+    """Unlink the committed records of `cids` and read the pass-state PENDING,
+    so the SAME pass's ordinary ready pick re-drives them (the settle mechanism,
+    reused for the round chain — a transition pass that launched nothing would
+    fall through to `graph stuck`)."""
+    for cid in cids:
+        try:
+            os.unlink(Path(run) / "nodes" / f"{cid}.json")
+        except OSError:
+            pass
+        states[cid] = "pending"
+
+
+def _rework_unfreeze(run, rs, states, cone, nid):
+    """An aborted loop restores the honest records it froze at pass head (the
+    settle path has its own re-derive loop; aborts must not leave the pass
+    state dict lying — the boundary check would call a committed sibling
+    `running` and close the run `graph stuck` over a settled board)."""
+    for cid in cone:
+        if cid == nid:
+            continue
+        st2, _r2 = node_rec(run, rs.byid[cid], rs.byid)
+        states[cid] = st2
+
+
+def _rework_chain_dead(states, inter):
+    """The first round-chain node that can never feed a re-review: a terminal
+    skip/fail between target and carrier ends the loop typed (symmetric with the
+    carrier's own skip) instead of holding the face open forever."""
+    return next((cid for cid in sorted(inter)
+                 if states.get(cid) in ("skipped", "failed")), None)
+
+
+def _rework_settle(run, n, byid, face, settled, inter=()):
     """Stamp the final carrier record (`rework: {rounds, settled}` — plus
     `rework_exhausted` when a HOLD stands at the bound), drop the face, log.
     The stamp rides save_node (same efp: annotation, not a definition move) and
     is the durable fact that a standing HOLD never reopens the loop.
-    Everything else in the target's cone loses its in-loop commit: its record is
-    UNLINKED, so the ordinary pending machinery re-drives the whole downstream
-    chain against the loop's final outputs (the amend law in miniature — the
-    inputs moved, the stale verdict goes, the node runs again)."""
+    Everything else in the target's cone loses its in-loop commit FIRST (MF3b):
+    the record is UNLINKED before the stamp and the drop, so no crash window
+    inside settle can leave a downstream commit made against the superseded
+    target generation reading done under a settled record; the ordinary pending
+    machinery then re-drives the whole downstream chain against the loop's final
+    outputs (the amend law in miniature — the inputs moved, the stale verdict
+    goes, the node runs again). Two exclusions: a node that declares its OWN
+    rework keeps its record (MF1 — another carrier's settled/exhausted fact is
+    that carrier's bound, and a shared target's settle must not launder it
+    away), and the round chain (`inter`) keeps its IN-ROUND commit (MF4 — those
+    records are already fresh against the final target generation; unlinking
+    them would re-spawn work the round just did)."""
     nid = n["id"]
+    for cid in _rework_cone(byid, face["to"]):
+        if cid in (nid, face["to"]) or cid in inter \
+                or isinstance((byid.get(cid) or {}).get("rework"), dict):
+            continue
+        try:
+            os.unlink(Path(run) / "nodes" / f"{cid}.json")
+        except OSError:
+            pass
     rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
     rec["rework"] = {"rounds": face["round"], "to": face["to"], "settled": settled}
     if settled == "exhausted":
         rec["rework_exhausted"] = {"rounds": face["round"], "to": face["to"]}
     save_node(run, n, byid, rec)
     _rework_face_drop(run, nid)
-    for cid in _rework_cone(byid, face["to"]):
-        if cid in (nid, face["to"]):
-            continue
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
     log(run, "node.rework_exhausted" if settled == "exhausted" else "node.rework_settled",
         node=nid, to=face["to"], rounds=face["round"],
         max_iters=face.get("max_iters"), history=face.get("history"))
@@ -3410,77 +3515,135 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                     max_iters=face["max_iters"])
             else:
                 continue
+        cone = _rework_cone(rs.byid, tgt)
+        inter = (cone & _rework_ancestors(rs.byid, nid)) - {tgt, nid}
         # Freeze the cone BEFORE the phase branches: an open round releases
         # nothing downstream — every commit inside the target's cone is
-        # provisional until the loop settles (the carrier included).
-        for cid in _rework_cone(rs.byid, tgt):
-            if cid not in (tgt, nid) and states.get(cid) in ("done", "partial", "skipped"):
+        # provisional until the loop settles (the carrier included), AND a
+        # fresh pending descendant may not launch mid-round either (its
+        # inputs live inside the round). The round chain (`inter`) is exempt
+        # (MF4): its records are invalidated at every transition, so a
+        # committed chain node is a FRESH in-round commit — exactly what the
+        # carrier's dependency check must see as done. Transitions carry the
+        # staleness in the RECORDS (unlink), not in pass memory: the
+        # scheduler re-derives `states` from disk every pass and only this
+        # dict is the truth.
+        for cid in cone:
+            if cid in (tgt, nid) or cid in inter:
+                continue
+            if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
         if face["phase"] == "fixing":
             if live_ids.get(tgt):
                 states[tgt] = "running"; states[nid] = "running"
                 continue
-            if _rework_rec_hash(run, tgt) == face.get("replaces"):
-                states[tgt] = "pending"      # stale generation: the ready pick re-drives
-                states[nid] = "running"
-                continue
             st_t = states.get(tgt)
-            if st_t in ("done", "partial"):  # the new fix landed -> re-review
-                face["phase"] = "reviewing"
-                face["replaces"] = _rework_rec_hash(run, nid)
-                _rework_face_save(run, nid, face)
-                states[nid] = "pending"
-                continue
+            _h = _rework_rec_hash(run, tgt)
             if st_t == "failed":             # the fix died: the loop is over, the
                 _rework_face_drop(run, nid)  # ordinary failed-node law owns the run
+                _rework_unfreeze(run, rs, states, cone, nid)
                 log(run, "node.rework_aborted", node=nid, to=tgt,
                     round=face["round"], why="rework target failed")
                 continue
-            states[nid] = "running"          # pending/skipped mid-round: hold position
+            if _h == face.get("replaces"):   # the anchored commit is still the live
+                _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
+                states[nid] = "running"      # unlinking (pending alone dies with
+                continue                     # the pass — the unlink IS the state)
+            if st_t in ("done", "partial"):  # the new fix landed -> the round
+                _snap = {"status": states.get(nid),                         # chain RE-RUNS INSIDE the round
+                         "output": (jload(run / "nodes" / f"{nid}.json", {}) or {}).get("output"),
+                         "round": face["round"]}
+                face["phase"] = "reviewing"  # (per-round fan-out, #459 G3): the
+                face["replaces"] = _rework_rec_hash(run, nid)   # carrier's own stale
+                face["snapshot"] = _snap     # commit rides in the face while its
+                # record is invalid — and the UNLINK lands BEFORE the flipped face
+                # is durable (the MF3b settle law, #795 review MF2): a hard exit in
+                # this window resumes to a re-driven chain, never to a stale in-round
+                # commit certified as current by the re-review downstream of it.
+                _rework_invalidate(run, states, inter | {nid})
+                _rework_face_save(run, nid, face)
+                continue
+            # Target gone (a sibling carrier's re-drive unlinked it) or skipped:
+            # honest waiting — the unlink already pending re-drives it, and the
+            # next commit re-anchors every fixing face by hash mismatch, so no
+            # per-carrier re-drive race can strand it.
+            if states.get(tgt) != "pending":
+                states[tgt] = "running"
+            states[nid] = "running"
             continue
         # phase == "reviewing"
         if live_ids.get(nid):
             states[nid] = "running"
             continue
-        if _rework_rec_hash(run, nid) == face.get("replaces"):
-            states[nid] = "pending"          # stale review generation: re-drive
+        _dead = _rework_chain_dead(states, inter)   # the chain re-drove and landed
+        if _dead is not None:                      # dead: no fresh prerequisite can
+            _rework_face_drop(run, nid)            # ever reach the re-review — the
+            _rework_unfreeze(run, rs, states, cone, nid)   # loop ends typed.
+            log(run, "node.rework_aborted", node=nid, to=tgt,
+                round=face["round"],
+                why=f"round chain {_dead} {states.get(_dead)}")
             continue
+        if _rework_rec_hash(run, nid) in (None, face.get("replaces")):
+            if (face.get("snapshot") or {}).get("status") in ("skipped", "failed"):
+                # MF5: the carrier's own when pruned the re-drive (or the re-
+                _rework_face_drop(run, nid)  # review died) — the loop ends TYPED,
+                _rework_unfreeze(run, rs, states, cone, nid)   # the snapshot is the
+                log(run, "node.rework_aborted", node=nid, to=tgt,   # durable proof.
+                    round=face["round"], why=f"carrier {face['snapshot']['status']}")
+                continue
+            states[nid] = "pending"          # stale review generation (or its
+            continue                         # unlink already landed): re-drive
         _rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
         _st = states.get(nid)
         if _st == "failed":
             _rework_face_drop(run, nid)
+            _rework_unfreeze(run, rs, states, cone, nid)
             log(run, "node.rework_aborted", node=nid, to=tgt,
                 round=face["round"], why="re-review failed")
+            continue
+        if _st == "skipped":                 # MF5: the carrier's own when pruned the
+            _rework_face_drop(run, nid)      # re-drive — the loop is over, the
+            _rework_unfreeze(run, rs, states, cone, nid)   # skip law owns it.
+            log(run, "node.rework_aborted", node=nid, to=tgt,
+                round=face["round"], why="carrier skipped")
             continue
         if _st not in ("done", "partial"):
             states[nid] = "running"          # mid-ladder provisional: hold position
             continue
-        face.setdefault("history", []).append(
-            {"round": face["round"], "verdict": "hold" if _rework_hold(_rec) else
-             str((_rec.get("output") or {}).get(wfcommon.REWORK_VERDICT_FIELD, "?")).lower(),
-             "at": now()})
-        if _rework_hold(_rec) and face["round"] < face.get("max_iters",
-                                                           wfcommon.REWORK_DEFAULT_ITERS):
+        _pv = "hold" if _rework_hold(_rec) else \
+            str((_rec.get("output") or {}).get(wfcommon.REWORK_VERDICT_FIELD, "?")).lower()
+        face.setdefault("history", []).append({"round": face["round"], "verdict": _pv,
+                                               "at": now()})
+        if _pv == "hold" and face["round"] < face.get("max_iters",
+                                                      wfcommon.REWORK_DEFAULT_ITERS):
             face["round"] += 1
             face["phase"] = "fixing"
             face["replaces"] = _rework_rec_hash(run, tgt)
             face["feedback"] = _rec.get("output")
+            face["snapshot"] = {"status": _st, "output": _rec.get("output"),
+                                "round": face["round"] - 1}
             _rework_face_save(run, nid, face)
-            # The fixer's just-superseded commit is the new stale anchor: it
-            # reads pending NOW so the same pass re-drives it — a transition
-            # pass that launched nothing would fall through to `graph stuck`.
-            states[tgt] = "pending"
+            # The fixer's just-superseded commit is the new stale anchor and the
+            # chain's fresh commit is stale the moment the next round opens: the
+            # UNLINK lands it before the same pass's ready pick, so a transition
+            # pass never falls through to `graph stuck` and no re-derived state
+            # ever reads an in-loop commit as done.
+            _rework_invalidate(run, states, inter | {tgt})
             states[nid] = "running"
             log(run, "node.rework_round", node=nid, to=tgt, round=face["round"],
                 max_iters=face["max_iters"])
             continue
+        face["snapshot"] = {"status": _st, "output": _rec.get("output"),
+                            "round": face["round"]}
+        _rework_face_save(run, nid, face)    # the settle verdict rides the face
         _rework_settle(run, n, rs.byid, face,
-                       "exhausted" if _rework_hold(_rec) else "approved")
+                       "exhausted" if _pv == "hold" else "approved", inter)
         # settled: the face is gone and the cone's stale records are unlinked —
         # re-derive every cone node NOW so the same pass's ready pick re-drives
         # the downstream chain (a settle pass that launched nothing would fall
-        # through to `graph stuck`).
-        for cid in _rework_cone(rs.byid, tgt):
+        # through to `graph stuck`). Carriers that kept their record (MF1)
+        # re-derive to their committed truth.
+        for cid in cone:
             if cid != nid:
                 st2, _r2 = node_rec(run, rs.byid[cid], rs.byid)
                 states[cid] = st2
@@ -4078,9 +4241,9 @@ def commit_item_record(run, node, byid, index, result):
     # retry; wfcommon.fanout_inputs_path), never by re-walking the ancestor's
     # current output. The read joins
     # evidence instead of widening the historical record format.
-    for k in ("output", "error", "error_class", "reason", "ms", "attempts", "attempts_log",
+    for k in ("output", "error", "error_class", "ms", "attempts", "attempts_log",
               "skey", "log_path", "prompt_path", "pid", "started", "started_ns", "spawn",
-              "served_model", "served_billing_provider", "billed_models", "adopted", "harvested",
+              "served_model", "served_billing_provider", "billed_models", "adopted",
               "tree_descendants", "tree_pids", "tree_proof",   # est-2lcp8: the kill-seam
                                                                  # descendant proof rides the
                                                                  # canonical item record
@@ -4427,7 +4590,7 @@ def _retry_sleep(backoff, i, raw):
 # The wait is polled and stop-aware, lives in the owning node's own lane
 # thread, and never serializes a sibling — the deadline is checked, never
 # slept past a shutdown.
-RETRY_WINDOW_FILE = "retry-window.json"
+RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
 def _retry_window_key(ev_kw):
@@ -4503,7 +4666,10 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
     refusing there would under-grant the single-boot full ladder (the save
     written right before the final sleep legitimately reads attempts == cap).
     Callers without a node def (no cap to consult) keep the clock-only law."""
-    wkey = str(node_id) + (f"#{index}" if index is not None else "")
+    # exec(W2): ride the shared key formula (_retry_window_key) instead of a
+    # hand-rolled twin; no partner rides this dict, so the key is the same
+    # <node>[#<index>] the ladder saves under.
+    wkey = _retry_window_key({"node": node_id, "index": index})
     seen = meta.setdefault("_window_gate_seen", set())
     first_sighting = wkey not in seen
     seen.add(wkey)
@@ -4566,7 +4732,7 @@ _TRANSPORT_EXACT = ("connection error.", "request timed out.",
                     "openai.apitimouterror. request timed out.",
                     "httpx.connecterror", "remoteprotocolerror",
                     "connecttimeout", "readtimeout")
-_TRANSPORT_TOKENS = _TRANSPORT_EXACT + ("rate limit", "too many requests")
+_TRANSPORT_TOKENS = _TRANSPORT_EXACT + _RATE_LIMIT_TOKENS
 _TRANSPORT_STATUS = (408, 409, 425, 429, 500, 502, 503, 504)
 _PROVIDER400_TOKENS = ("badrequesterror", "not supported")
 # #24: subscription-quota 429 — a 429 whose marker carries a RESET HORIZON or a
@@ -4676,7 +4842,7 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "door_wait",
                            # est-2ek.1.856 (B3): the seat-cap knob (WORKFLOW_MAX_SEATS
                            # env / config workflows.max_seats) named a non-integer or
-                           # a value outside [4, 64]. The door refuses the whole launch
+                           # a value outside [4, 128]. The door refuses the whole launch
                            # with it; a runner that sees it flip invalid mid-run fails
                            # the node with it. Operator input error: never retried,
                            # never silently defaulted.
@@ -4714,10 +4880,14 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "config_input",
                            # #758 (v2.3.0) types the CLI's titled-session create
                            # refusal (see _is_session_create_line); est-sy342.2:
-                           # the notice proves no session and zero work existed, so a
-                           # bounded, FRESH-skey re-drive rung with jittered exponential
-                           # backoff and run-wide spawn pacing re-drives it (see
-                           # _create_retry_rung); past the cap the class commits verbatim.
+                           # the trailer is cause-blind and the quiet capture
+                           # carries NO same-attempt cause (the core swallows
+                           # it into its logger), so the class is TERMINAL at
+                           # attempt 1 — typed, verbatim, unknown cause, no
+                           # convoy stamp, no second key. #778's attribution
+                           # rung and `create_retry` knob are deleted
+                           # unreleased (the #787 review round-2 census); see
+                           # the block comment under _is_session_create_line.
                            "session_create_failed",
                            # est-2ek.1.641: a spawn refused BEFORE submit because the
                            # lane carries a proved-alive receipt for another model —
@@ -4868,7 +5038,20 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
             and max_turns > 0) or not skey:
         return True                                  # uncapped/unobservable: nothing to do
     try:
-        m = child_metrics(run.name, home).get(skey)
+        # est-40zxg.17 (review #777 round 4): the join is ONE read per
+        # BUDGET_CUE_POLL_S runner-wide, not one per capped spawn — N live
+        # item threads re-reading the whole state.db fold every second was
+        # the fold half of the read storm (17.0 vs 0.7 state.db opens/s at
+        # width 20 vs 1 offline; the /proc walk half keeps its fresh read —
+        # see _tree_watch). Same fold, same keys. And this poll touches NO
+        # SQLite: it stamps demand and rides the value the demand-gated
+        # daemon poller publishes (_cue_metrics). The poll sits on the child
+        # monitor's watch path; an advisory fold may not park it (round 2
+        # inline ride), may not delay its next fresh watch by any bounded
+        # wait (round 3), and the wait was not refined (round 4) — the fold
+        # itself lives OUTSIDE the monitor path now.
+        m = _cue_metrics(("child_metrics", run.name, str(home or "")),
+                         lambda: child_metrics(run.name, home)).get(skey)
     except Exception:
         return False
     if not m or m.get("api_calls_known") is not True:
@@ -5360,50 +5543,40 @@ def _attempt_counts(run, r, metrics=None):
 # (postmortem fixture law), so it is never allowed to re-ride a preamble.
 DEAD_SESSION_NOISE = "found but has no messages"
 
-# ---------- est-sy342.2: titled-session create deaths self-heal with a paced rung ----------
+# ---------- est-sy342.2: titled-session create deaths are typed and TERMINAL ----------
 # The CLI's own titled-create refusal, verbatim from the field capture (run
 # 20261205-115318-hw-w2-apply-rung20, width 20, live v2.3.1: 60 of 104 items
 # died in a create burst that passed minutes later — under launch load the
 # gateway answers session.create slower than the CLI's 30 s RPC budget):
 #   No session found matching 'wf:<run>:<node>:<item>:<nonce>#a<attempt>'
 #       and a new titled session could not be created.
-# The two corroborating lines the same capture carries ("Gateway did not answer
-# session.create", "Gateway connection failed; no local fallback (TimeoutError)")
-# name the disease: a create that TIMED OUT, not a create that was refused. Both
-# known causes (state.db WAL starvation under burst, stale ledger skey — fleet
-# recon signature #5) are sidestepped by a spawn that mints a FRESH skey, which
-# every respawn of this engine already does. The marker proves the session was
-# never created, so the attempt did no work: the re-drive can neither lose nor
-# duplicate anything (the lease_busy posture — the CLI's notice IS the evidence,
-# inverted from the tool-progress gate that guards resumable deaths).
+# The trailer is CAUSE-BLIND (both review rounds of this line): the core
+# prints it to stderr after ANY GatewayClientError (hermes_cli.main
+# _resolve_continue_arg) and swallows the real cause into its logger
+# (hermes_cli.gateway_session_store.create_titled_session), so the quiet
+# child's capture carries NO same-attempt cause signal at all — the review's
+# census of the cited incident: 0 of 60 real captures attributable, and an
+# attributed mixed capture (generic timeout lines beside an explicit
+# permission denial) bought a retry and a convoy stamp for a permanent
+# refusal. Nor can a timed-out reply be told from a committed create whose
+# reply was lost (the gateway commits binding and title before returning,
+# through the shielded writer — session_controls / session_runtime_workers):
+# any re-drive gated on a store lookup MISS can mint a second title for a
+# create that already landed. So the class is TERMINAL at attempt 1 — typed,
+# verbatim, `unknown` cause, no retry event, no convoy special-case, no
+# second key. #778's self-heal (an attribution-gated fresh-skey rung, the
+# `create_retry` run arg, a run-local pacing seam) is deleted here UNRELEASED
+# — the round-2 census showed it could not fire on the very incident it
+# cites, and honest terminal beats a nominal self-heal. Gateway create
+# contention under launch burst is the real disease and stays core-side (#782).
 def _is_session_create_line(l):
     """The two-sided identity pin of the CLI's titled-create refusal — a line
     may only classify the death when BOTH the opening and the closing phrase
     match verbatim (never a prose substring; the same pin _classify_rc_output
-    has always used, hoisted so the door stamp can consult it too)."""
+    has always used, hoisted so probes and the death table can cite one
+    source)."""
     return (l.startswith("No session found matching 'wf:")
             and l.endswith("' and a new titled session could not be created."))
-
-
-def _create_retry_conf(meta):
-    """est-sy342.2: the create-retry rung's schedule comes ONLY from run.json
-    meta `create_retry` (the door's channel — same law as _retry_conf_params /
-    _ratelimit_conf_params): {cap, base_s, ceiling_s, jitter}, each optional,
-    each validated per type or defaulted. Defaults: at most FOUR fresh-skey
-    re-drives; exponential backoff starting at 20 s, ceiling 300 s, ±20 % full
-    window jitter (the burst that caused the disease lasted minutes — a fixed
-    5 s hop re-buys the wall inside the same storm)."""
-    v = meta.get("create_retry")
-    v = v if isinstance(v, dict) else {}
-    cap = v.get("cap")
-    cap = cap if type(cap) is int and 0 <= cap <= 8 else 4
-    def _num(key, default, hi):
-        x = v.get(key)
-        if isinstance(x, bool) or not isinstance(x, (int, float)) or not (0 <= x <= hi):
-            return float(default)
-        return float(x)
-    return (cap, _num("base_s", 20.0, 600.0), _num("ceiling_s", 300.0, 3600.0),
-            _num("jitter", 0.2, 0.9))
 
 
 def _session_has_messages(skey, home=None):
@@ -5872,14 +6045,21 @@ def _child_spoke(lp):
 def _heartbeat_path(lp):
     return lp.with_name(lp.name + ".alive")
 
+def _atomic_json(p, obj):
+    """Plain write+replace publish — no fsynced variant is needed (the fsyncs in
+    this file sit on the APPEND channels, not here). The tmp carries the WRITER's
+    pid so concurrent stampers can never interleave a half-write into each other's
+    tmp before the replace."""
+    tmp = Path(str(p) + f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(obj))
+    os.replace(tmp, p)
+
 def _stamp_heartbeat(hb, pid):
     try:
-        tmp = hb.with_name(hb.name + ".tmp")
         # est-g255 P255-3: the observed child's kernel start tick rides the
         # stamp (#80 occupant identity) — a recycled pid can never prove life.
-        tmp.write_text(json.dumps({"pid": int(pid), "ts": round(time.time(), 3),
-                                   "boottime": _proc_boottime(int(pid))}))
-        os.replace(tmp, hb)
+        _atomic_json(hb, {"pid": int(pid), "ts": round(time.time(), 3),
+                          "boottime": _proc_boottime(int(pid))})
     except OSError:
         pass   # evidence only: a failed stamp never kills a spawn
 
@@ -6001,8 +6181,8 @@ def _seat_pool_cap(seats, seed=None, source=None):
     truth from the pool's). Every mint ALSO records its provenance in
     <seats>/.cap.src ("<knob> <pid> <iso-ts>"; knob = env/.env/config/default/
     unknown — w2N-14): a valid-but-wrong cap that survives first-writer-wins
-    is at least auditable (owner incident 2026-11-27: a serve-proc env of 16
-    beat the fresh .env 48). The old sidecar is retired BEFORE the new cap is
+    is at least auditable (incident: references/seat-admission.md, w2N-14
+    row). The old sidecar is retired BEFORE the new cap is
     published, so a re-seed never inherits its old writer's attribution, and
     a mint whose provenance write alone fails stays unattributed, never
     guessed. WORKFLOW_MAX_SEATS=0 disables the semaphore LOCALLY and never
@@ -6170,37 +6350,6 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                     "error_class": "cancelled",
                     "ms": int((time.time() - w0) * 1000)}
     return None
-
-def _create_pace_wait(meta, run, node, index, abort):
-    """est-sy342.2: the run-local twin of the red-door park. A titled-session
-    create death stamps its whole backoff window into the run's pace deadline
-    (meta `_create_pace_until`, guarded by the same lock the retry budget
-    uses); every NEW spawn in that run holds here for the remaining window —
-    BEFORE the door and the seat, so a paced launch never parks on a global
-    agent seat. This is what "the runner delays further new spawns instead of
-    burning the queue" means at the seam: the burst cools itself in-run even
-    when WORKFLOW_DOOR=off suppresses the estate-wide signal. Returns the
-    seconds waited (0.0 when nothing was pending). Abort (stop / lane kill /
-    quorum cancel) cuts the wait short — the caller's own cancelled/seat path
-    then renders the verdict; pacing never fabricates one. LOCK-FREE read:
-    the deadline is one scalar the rung stamps atomically under the procs
-    lock; a plain dict get can only observe old-or-new, and taking the hot
-    lock on EVERY healthy spawn measurably delays launch waves (skey-title-
-    budget's launch-before-majority boundary caught exactly that)."""
-    until = meta.get("_create_pace_until") or 0.0
-    if until <= time.time():
-        return 0.0
-    w0 = time.time()
-    while not abort():
-        left = until - time.time()
-        if left <= 0:
-            break
-        time.sleep(min(0.1, left))
-    waited = time.time() - w0
-    if waited >= 0.05:
-        log(run, "spawn.paced", node=node["id"], index=index,
-            waited_s=round(waited, 3))
-    return waited
 
 _PROC_ROW_GONE = object()   # _proc_stat_rest sentinel: the /proc row VANISHED
 
@@ -6742,18 +6891,6 @@ EXTERNAL_SIGTERM_REASON = "terminated: SIGTERM (external: source unknown)"
 CHILD_BELT_GRACE_S = 5.0   # replacement-runner (adoption) window before belt self-exit
 CHILD_BELT_POLL_S = 0.25
 
-def _pid_really_alive(pid):
-    """os.kill 0 + zombie-aware /proc state: a SIGKILLed runner lingering as an
-    unreaped zombie is DEAD for every purpose of the belt. Unreadable or
-    vanished state on a live os.kill 0 is not death (fail-open on absence,
-    #61b B2 spirit)."""
-    if not _kill0_exists(pid):
-        return False
-    rest = _proc_stat_rest(pid)
-    if not rest or not isinstance(rest, list):   # None/_PROC_ROW_GONE/empty row
-        return True
-    return not rest[0].startswith("Z")
-
 CHILD_BELT_LOCK_CONFIRM_N = 5         # a runner holds runner.lock for its whole life;
 CHILD_BELT_LOCK_CONFIRM_GAP_S = 0.02  # a peer PROBE holds it for microseconds
 
@@ -6811,7 +6948,7 @@ def child_parent_watch(interval=CHILD_BELT_POLL_S, grace_s=CHILD_BELT_GRACE_S):
     run = os.environ.get("HERMES_WF_RUN_DIR")
     gone_since = None
     while True:
-        if _pid_really_alive(runner_pid) or _lane_has_live_runner(run):
+        if _proc_alive(runner_pid) or _lane_has_live_runner(run):
             gone_since = None
         else:
             if gone_since is None:
@@ -6919,10 +7056,10 @@ def _kill_registered_children(meta, reason):
         try: os.killpg(os.getpgid(p), signal.SIGTERM)
         except Exception: pass
     gdead = time.time() + PROCREE_TERM_GRACE_S
-    live = [p for p in pids if _pid_really_alive(p)]
+    live = [p for p in pids if _proc_alive(p)]
     while live and time.time() < gdead:
         time.sleep(0.05)
-        live = [p for p in pids if _pid_really_alive(p)]
+        live = [p for p in pids if _proc_alive(p)]
     if live:
         for p in live:
             try: os.killpg(os.getpgid(p), signal.SIGKILL)
@@ -7098,6 +7235,98 @@ PROCREE_KILL_PROOF_S = 15.0  # budget for proving SIGKILL took effect via /proc
 PROCREE_POLL_S = 0.25        # tree-walk cadence while a spawn is live
 PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL (#61c B3)
 
+# ---------- est-40zxg.17: budget-cue fold OFF the monitor path ----------
+# Every per-spawn budget-cue poll re-read GLOBAL truth on its own: the
+# state.db child-metrics join, every BUDGET_CUE_POLL_S. N live fan-out
+# children multiply the identical fold, and the fold is the width-scaling
+# half of the field storm (est-40zxg.17: ~11 concurrent state.db handles,
+# 28/43 item turnovers session_create_failed under one window). Review #777
+# round 3 bounded the PEER WAIT to one watch tick and round 4 still held
+# (receipt review-pr777.md): ANY synchronous fold inside the monitor loop
+# delays the next fresh tree watch across a descendant-attach window and
+# answered false-clean `done` beside a live reparented survivor 3/3 (main
+# returned the correct partial verdict 3/3, and so did the reviewer's
+# no-wait ablation). Refining the wait was refused — the fold itself moved
+# off the child-monitor path. The monitor thread now does ZERO SQLite on
+# the cue path: `_cue_metrics` stamps demand and rides the last published
+# value (or honest absence — the cue is advisory, once per run, and
+# re-earns itself next cycle; first observation slips by at most one poll
+# period, margin turns). The fold runs on ONE runner-wide daemon poller,
+# OUTSIDE every monitor loop, once per BUDGET_CUE_POLL_S per demanded key,
+# publishing without holding a lock across the fetch. Demand decays: a
+# monitor stamps at each cue poll; once the cue completes (or the spawn
+# retires) the stamps stop, the key ages out of the fold window, and the
+# poller stops reading it — bounded and self-cleaning at every scale, with
+# no eviction beyond the one metrics key per (run, home). Values are
+# read-only snapshots; callers must never mutate what comes back. The /proc
+# tree-watch leg rode this same cache in the first candidate and was
+# REMOVED (review #777 round 2): descendants attach at unbounded times over
+# a spawn's life, so any shared snapshot can predate one, and once the
+# intermediary dies that descendant's ancestry is unrecoverable (#61b B1) —
+# a watch must read FRESH every tick. Coalescing that read needs a design
+# that preserves while-attached attribution; est-40zxg.17 keeps it open.
+_CUE_LOCK = threading.Lock()          # dict touch only — never across a fetch
+_CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic)
+_CUE_PUBLISHED = {}                   # key -> last fold value the poller published
+_CUE_FOLDING = set()                  # keys mid-fetch on the poller right now
+_CUE_POLL_STARTED = False
+
+def _cue_metrics(key, fetch):
+    """The monitor-path read: the last value the poller published for this
+    key, or {} (honest absence). Registers demand for the key; never
+    fetches, never waits, never touches SQLite itself — a stalled fold can
+    only delay the poller thread, never the #61 watch, a stop/wall check or
+    a ceiling sample of any monitor. Returned values are read-only."""
+    global _CUE_POLL_STARTED
+    now_p = time.monotonic()
+    with _CUE_LOCK:
+        _CUE_FETCHERS[key] = (fetch, now_p)
+        val = _CUE_PUBLISHED.get(key)
+        start = not _CUE_POLL_STARTED
+        _CUE_POLL_STARTED = True
+    if start:
+        _cue_poller_start()
+    return val if val is not None else {}
+
+def _cue_poller_start():
+    # Seam: fake-clock legs drive the fold cycle by hand and monkeypatch
+    # this; leg B end-to-end witnesses the real thread.
+    threading.Thread(target=_cue_poll_loop, daemon=True,
+                     name="wf-budget-cue-poll").start()
+
+def _cue_fold_due(now_p=None):
+    """One fold cycle: every key demanded within the last
+    2 * BUDGET_CUE_POLL_S (2x so a live reader's stamp can never straddle a
+    cycle boundary and starve — and a dead key stops folding within two
+    periods of its last poll). A stamp from a FUTURE clock (now_p supplied
+    against a shifted clock, as in tests) is not due: the window is an age,
+    not a signed difference. Mid-fetch keys are skipped: ONE slow fold
+    grinds on its own thread, never doubles up, never re-enters. A failed
+    fold keeps the last published value and retries the next cycle."""
+    if now_p is None:
+        now_p = time.monotonic()
+    with _CUE_LOCK:
+        due = [(k, fn) for k, (fn, stamp) in _CUE_FETCHERS.items()
+               if k not in _CUE_FOLDING
+               and 0.0 <= now_p - stamp <= 2 * BUDGET_CUE_POLL_S]
+        _CUE_FOLDING.update(k for k, _ in due)
+    for key, fetch in due:
+        try:
+            val = fetch()
+        except BaseException:
+            val = None
+        finally:
+            with _CUE_LOCK:
+                _CUE_FOLDING.discard(key)
+        if val is not None:
+            with _CUE_LOCK:
+                _CUE_PUBLISHED[key] = val
+
+def _cue_poll_loop():
+    while True:
+        time.sleep(BUDGET_CUE_POLL_S)
+        _cue_fold_due()
+
 def _tree_verdict_error(node_id, spawn_no, pid, live, out):
     """The exit-judged contract, spelled out in the failure itself (#61): a
     progress string is not an exit. Names what was measured (live pids), why the
@@ -7209,7 +7438,12 @@ def _tree_watch(proc, seen):
     them after the reap). The walk is RECURSIVE (#61b B1): a double-fork
     grandchild is found while both generations are attached, not only direct
     children. Best-effort: a /proc hiccup only loses evidence, never a spawn —
-    the judgment pass re-checks the table and fails closed there."""
+    the judgment pass re-checks the table and fails closed there. Every tick
+    reads the table FRESH (review #777 round 2): a descendant can attach at
+    any moment of a spawn's life, and a watch consuming an older snapshot
+    loses that ancestry forever once the intermediary dies — the est-40zxg.17
+    shared-snapshot ride was removed rather than trade false-clean verdicts
+    for read counts."""
     kids = _proc_children_of(proc.pid)
     if kids:
         seen.update(kids)
@@ -7249,13 +7483,15 @@ def _proc_boottime(pid):
     A pid's boottime is monotone across PID reuse: a recycled pid shows a
     STRICTLY LATER tick, so 'row.boottime <= live boottime' is the occupant
     identity test (#80 finding 1) — the kernel's own answer to 'is this still
-    the process that registered?'."""
-    rest = _proc_stat_rest(pid)
-    if not isinstance(rest, list):      # None (unreadable) or _PROC_ROW_GONE
-        return None
+    the process that registered?'. None on ANY read failure (the broad catch
+    the ex _proc_boottime_of wrapper carried): callers degrade to pid-only,
+    never to a fake number."""
     try:
+        rest = _proc_stat_rest(pid)
+        if not isinstance(rest, list):      # None (unreadable) or _PROC_ROW_GONE
+            return None
         bt = int(rest[19])
-    except (IndexError, ValueError):
+    except Exception:
         return None
     return bt if bt >= 0 else None
 
@@ -8038,9 +8274,7 @@ def _core_handoff_snapshot(meta, seat_pids=None):
     seats = {p for p in seat_pids if isinstance(p, int) and p > 0}
     if not seats:
         return 0
-    seen = meta.get("_core_handoff_seen")
-    if seen is None:
-        seen = meta["_core_handoff_seen"] = set()
+    seen = set()
     try:
         rows = _sidecar_read(run)
     except OSError:
@@ -8561,12 +8795,15 @@ def register_job(run, node, byid, pid, artifact, log_path):
     run = Path(run).resolve()
     spawn = active_child(run, node, byid)
     own = _subtree_of(spawn["pid"]) if spawn else None
-    if own is not None and spawn:
+    if own is not None:                  # non-None own already proves spawn truthy
         own.add(spawn["pid"])
     caller, ancestry = os.getpid(), set()
-    while caller > 0 and caller not in ancestry and len(ancestry) < 100:
+    # ancestry reads ride _ppid_of (the ONE home; est-1n7gx dedup): a vanished
+    # row now ends the walk as None instead of raising, and the verification
+    # below still refuses registration — spawn pid missing from ancestry.
+    while caller is not None and caller > 0 and caller not in ancestry and len(ancestry) < 100:
         ancestry.add(caller)
-        caller = int(Path(f"/proc/{caller}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        caller = _ppid_of(caller)
         if spawn and caller == spawn["pid"]:
             ancestry.add(caller)
             break
@@ -9075,8 +9312,6 @@ def _cli_display_title_capable(meta):
     # flag token in the help text. Any death (timeout, non-zero, unreadable
     # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
     # of guessing. One probe per runner, cached in meta like the clamp cache.
-    if "_dt_capable" in meta:
-        return meta["_dt_capable"]
     cap = meta.get("_dt_capable")
     if cap is None:
         try:
@@ -9394,12 +9629,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                   or (seat_cancel is not None and seat_cancel.is_set()))
     while seat_hold:                       # a prior attempt's deferred seat
         _seat_release(seat_hold.pop())
-    # est-sy342.2: run-local create-failure pacing — a titled-session create
-    # death in THIS run holds every NEW spawn for the remaining backoff window
-    # (before the door and before the seat, same law as the door park: a wait
-    # must never hold a global agent seat). No-op while the pace deadline is
-    # in the past, so the healthy path stays byte-identical.
-    _create_pace_wait(meta, run, node, index, _cancelled)
     # est-ilnvx: the ONE admission-door gate point — before Popen, before the
     # seat (a door park must never hold a global agent seat). Refusal is the
     # seat_wait twin: typed, the spawn never happened, re-drive re-gates.
@@ -9980,17 +10209,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # accepted = the gateway absorbed the create (rc 0, or the wall ate a live
     # child); other = the rest (a typed child-side death is the child's, not
     # the gateway's; a slow death proves the create was alive whatever it
-    # died of). Never raises, never costs the verdict: the ledger observes.
+    # died of — since est-sy342.2 that INCLUDES every titled-create death:
+    # the trailer is cause-blind, so no create shape stamps convoy from the
+    # capture; see the block comment under _is_session_create_line). Never
+    # raises, never costs the verdict: the ledger observes.
     if _door_enabled():
-        # est-sy342.2: a titled-session create refusal IS the convoy shape —
-        # the create never stuck at the gateway, whatever the wall clock says
-        # (the CLI's own notice outranks the fast-death inference window; a
-        # lane kill is the runner's own hand, never convoy evidence).
-        _scf_convoy = (rc is not None and rc != 0
-                       and not _lane_killed(run, node["id"])
-                       and any(_is_session_create_line(l.strip())
-                               for l in (out or "").splitlines()))
-        _dout = ("convoy" if (early_death or _scf_convoy) else
+        _dout = ("convoy" if early_death else
                  "accepted" if (timed_out or rc == 0) else
                  "other" if (rc is None or ms > _DOOR_FAST_DEATH_MS
                              or tclass not in _DOOR_UNOWNED_TCLASSES
@@ -10451,11 +10675,15 @@ def _park_wait(meta, seconds, cancel=None):
     """Wait out a park WITHOUT going blind: observes the global stop AND the
     fan-out quorum cancel (wf159c finding 3 — the old park waited only on
     _stop, so a satisfied quorum sat through the full 300 s default).
+    Elapsed rides time.monotonic (the #787 review, round 2: with the
+    wall-clock bound a 60 s backward step made a 2 s park take 62 s — an NTP
+    step or manual correction can neither stretch a started park nor cut it
+    short; the park's own budget is the only elapsed bound).
     Returns True if interrupted (stop/cancel), False if the wait completed."""
     stop = meta["_stop"]
-    end = time.time() + max(0.0, seconds)
+    end = time.monotonic() + max(0.0, seconds)
     while True:
-        rem = end - time.time()
+        rem = end - time.monotonic()
         if rem <= 0:
             return False
         if stop.wait(min(rem, 0.1)):
@@ -11061,96 +11289,15 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
             return r
     return r
 
-def _create_retry_rung(meta, r, respawn, ev, ev_kw, cancel=None):
-    """est-sy342.2: the session_create_failed rung — the create-path twin of
-    the lease_busy posture, joined to `_drive_retry_ladders` for items AND
-    plain nodes (the two field shapes: run 20261205-115318 width 20 lost 60/104
-    items to first-attempt dead-letters a minute-long create burst survived).
-
-    Gate (ALL must hold, then the rung re-drives): status failed, class
-    session_create_failed, no harvest on the record, and NO contradicting
-    ledger evidence — the dead attempt's state.db row must not show api calls
-    or tool calls (a row that billed work contradicts the CLI's own
-    'no titled session could be created' notice; the notice's ABSENCE of any
-    row is the timed-out-create shape itself, so honest absence passes). The
-    re-drive is a FRESH spawn: every respawn mints a fresh skey, so the
-    next attempt never re-enters a possibly half-committed title — the fleet
-    redrive-discipline remedy (WAL starvation / stale skey) built into the
-    path. Law per pass:
-      * draw through the ONE shared per-run retry budget (_claim_retry_budget
-        — every ladder bills the same lock; spent budget = typed retry_skipped,
-        never a silent skip);
-      * jittered exponential backoff, base 20 s doubling to a 300 s ceiling,
-        ±20 % (run.json `create_retry` retunes; see _create_retry_conf);
-      * the whole window is stamped as the run's SPAWN-PACE deadline BEFORE the
-        wait, so further NEW spawns in this run cool with the re-drive instead
-        of launching into the same storm and burning queue wall (_create_pace_wait);
-      * the #61 quarantine law re-applies (prior tree proven dead before the
-        next Popen);
-      * `node.retrying` carries the backoff BEFORE the wait (the lease_busy
-        machine-wait shape), `node.retry` stamps fresh_session.
-    Stop / fan-out quorum cancel cut the wait short. Past the cap the death
-    commits UNRENAMED: session_create_failed stays on the record (the transient
-    ladder never touches this class, so no transport_exhausted demote applies);
-    attempts_log carries every create death."""
-    run = meta["_run"]
-    cap, base_s, ceiling_s, jitter = _create_retry_conf(meta)
-    attempts_log = list(r.get("attempts_log") or [])
-    redriven = 0
-    while (r.get("status") == "failed" and r.get("error_class") == "session_create_failed"
-           and not r.get("harvest") and redriven < cap):
-        if meta["_stop"].is_set() or (cancel is not None and cancel.is_set()):
-            break
-        home = r.get("profile_home")
-        calls = (_attempt_api_calls(run, r.get("skey"), home) if home
-                 else _attempt_api_calls(run, r.get("skey")))
-        if isinstance(calls, int) and calls > 0:
-            break                       # the row says work was billed: terminal
-        if _tool_progress(run, r.get("skey"), home):
-            break                       # positive tool-progress contradicts too
-        attempts_log.append({"attempt": len(attempts_log),
-                             "error_class": "session_create_failed",
-                             "at": now(), "fresh_session": True,
-                             **_attempt_counts(run, r)})
-        if not _claim_retry_budget(meta):
-            log(run, ev + ".retry_skipped",
-                reason="retry budget exhausted (session-create re-drive)",
-                error_class="session_create_failed", **ev_kw)
-            break
-        delay = min(ceiling_s, base_s * (2.0 ** redriven))
-        if jitter:
-            delay *= random.uniform(1.0 - jitter, 1.0 + jitter)
-        with meta["_procs_lock"]:
-            meta["_create_pace_until"] = max(meta.get("_create_pace_until") or 0.0,
-                                             time.time() + delay)
-        log(run, ev + ".retrying", error_class="session_create_failed",
-            backoff_s=round(delay, 3), fresh_session=True, paced_run=True, **ev_kw)
-        if _park_wait(meta, delay, cancel=cancel):
-            break                        # stop / quorum during the pace window
-        iso = _isolate_prior(meta, r, ev, ev_kw)
-        if iso is not None:
-            iso["attempts_log"] = attempts_log
-            return iso
-        redriven += 1
-        log(run, ev + ".retry", error_class="session_create_failed",
-            reason="session-create re-drive: the CLI's own notice proves no titled "
-                   "session and no work existed — one fresh-skey spawn after a "
-                   "jittered backoff; this run's new spawns are paced for the window",
-            fresh_session=True, **ev_kw)
-        r = respawn()
-    _merge_attempts(r, attempts_log)
-    return r
-
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
-    """The ONE five-rung ladder chain (est-t0vz park, transient, hw-23c
-    bounded, est-sy342.2 create, #61 quiesce): the fan-out item worker and the
-    solo branch hand-inlined identical copies. `ident` is every rung's ev_kw
-    (read-only there) and feeds the bounded ladder's index (absent on a solo
-    node); `cancel` (wf159c finding 3) rides park/transient/create."""
+    """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
+    bounded, #61 quiesce): the fan-out item worker and the solo branch
+    hand-inlined identical copies. `ident` is every rung's ev_kw (read-only
+    there) and feeds the bounded ladder's index (absent on a solo node);
+    `cancel` (wf159c finding 3) rides park/transient."""
     r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
     r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
     r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))
-    r = _create_retry_rung(meta, r, spawn, kind, ident, cancel=cancel)
     return _final_quiesce(meta, r, kind, ident)   # #61: never commit over a live tree
 
 def _harvest_clamp(node, r):
@@ -11176,7 +11323,7 @@ def _harvest_clamp(node, r):
     if not isinstance(hv, dict) or not schema or r.get("error_class") == "left_live_descendants":
         return r
     declared = hv.get("declared_status")
-    if isinstance(declared, str) and declared.strip().lower() not in ("done", "ok", "success", "pass"):
+    if isinstance(declared, str) and not declared_status_is_done(declared):
         return r
     if r.get("remaining"):
         return r
@@ -11277,7 +11424,6 @@ def skey_for(run, byid, node, index=None):
     resume: the nonce makes every spawn (retry after crash, runner respawn,
     amend re-run) a fresh session, so `--continue` can never load a dead
     child's transcript into a new one."""
-    import uuid
     k = wfcommon.skey_base_for(run.name, node['id'], index) + (f":{index}" if index is not None else "")
     return f"{k}:{efp(byid, node)[:8]}.{uuid.uuid4().hex[:6]}"
 
@@ -11799,7 +11945,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 else:
                     cell = {"node": cons_partner, "inputs": pinputs,
                             "batch": int(cons_partner["consolidate"].get("batch") or 1),
-                            "pending": [], "finals": [], "inflight": 0,
+                            "pending": [],
                             "lock": threading.Lock(),
                             "pool": ThreadPoolExecutor(max_workers=2,
                                                        thread_name_prefix=f"cell:{nid}")}
@@ -11826,13 +11972,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                             "error_class": rj.get("error_class"),
                                             "ms": rj.get("ms"),
                                             "output": rj.get("output")})
-                        body = json.dumps(payload, ensure_ascii=False, indent=1,
-                                          default=str)
-                        if len(body) > AUTO_INPUTS_CAP:
-                            body = body[:AUTO_INPUTS_CAP] + "\n…[truncated; full records at nodes/]"
-                        goal = (cons_partner.get("goal") or "") + \
-                            f"\n\n## Batch {b} — {len(its)} finished fan-out members (indices {its})\n" \
-                            f"```json\n{body}\n```"
+                        goal = (cons_partner.get("goal") or "") + "\n\n" + _inputs_block(
+                            f"## Batch {b} — {len(its)} finished fan-out members (indices {its})",
+                            payload, AUTO_INPUTS_CAP, indent=1,
+                            marker="…[truncated; full records at nodes/]")
                         sk = skey_for(run, byid, cons_partner, b)
                         log(run, "consolidate.batch.started", node=nid, partner=cons_partner["id"],
                             batch=b, items=its, skey=sk)
@@ -11854,22 +11997,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                       {"node": nid, "partner": cons_partner["id"],
                                                        "batch": b},
                                                       node=cons_partner, index=b, cap_node=node)
-                            # est-sy342.2: the create rung covers batched fan-out
-                            # partners too — a create burst must not dead-letter a
-                            # batch when it would re-drive a plain item.
-                            rb = _create_retry_rung(meta, rb, _bs, "consolidate.batch",
-                                                    {"node": nid,
-                                                     "partner": cons_partner["id"],
-                                                     "batch": b},
-                                                    cancel=meta["_stop"])
                         except Exception as e:
                             rb = {"status": "failed", "error": f"batch worker crashed: {e}",
                                   "error_class": "crashed", "ms": 0, "skey": sk}
-                        with cell["lock"]:
-                            cell["inflight"] -= 1
-                            cell["finals"].append({"batch": b, "items": its,
-                                                   "status": rb["status"],
-                                                   "error_class": rb.get("error_class")})
                         try:
                             commit_item_record(run, cons_partner, byid, b, rb)
                         except Exception as e:
@@ -11889,7 +12019,6 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             return
                         its, cell["pending"] = cell["pending"], []
                         b = _bn[0]; _bn[0] += 1
-                        cell["inflight"] += 1
                         _cell_ledger()   # names what is mid-flight before dispatch
                         cell["pool"].submit(_cell_batch, b, its)
 
@@ -12544,6 +12673,41 @@ PUBLISHER_REFUSAL = ("publisher_ungated: {nid} declares publication side effects
                      "suite_proof: true and committing done)")
 
 
+def _publisher_refusal(run, node, byid):
+    """Typed publisher refusal shared by the echo and spawn commit edges
+    (est-2ek.1.603): check the capability gate and, on refusal, fail-commit
+    TYPED once (_fail_precondition owns the attempts=0 record and the
+    node.failed event). True means refused — the caller marks its own states
+    view failed and moves on. The third publisher site (_run_on_exit) builds
+    a failed rec inline instead of fail-committing: left bespoke by design."""
+    ok, missing = publisher_gate_check(run, node, byid)
+    if ok:
+        return False
+    why = PUBLISHER_REFUSAL.format(
+        nid=node["id"], missing=", ".join(missing) if missing
+        else "no suite_proof node in this node's after-ancestry")
+    _fail_precondition(run, node, byid, [why])
+    return True
+
+
+def _boundary_commit(run, node, byid, rec, attempts=0):
+    """The gate->save->demote triple every zero-spawn commit edge owes
+    (est-pygyy #56 + est-ikeon est-13z1): the effect-receipt gate and the
+    bead-close read-back gate ride BEFORE the commit; a demoted record saves
+    typed-failed and logs node.failed (attempts is the site's own spawn
+    count: echo/skip-pass 0, consolidate 1). The demote branch is
+    gate-agnostic (`status != done`, error_class with the `effect_receipt`
+    default), so no site-specific branch changes; the success-path event line
+    stays at the caller. Returns the saved record."""
+    rec = _effect_gate(run, node, rec)
+    rec = _bead_close_gate(node, rec)
+    save_node(run, node, byid, rec)
+    if rec["status"] != "done":
+        log(run, "node.failed", node=node["id"], error=rec["error"],
+            error_class=rec.get("error_class", "effect_receipt"), attempts=attempts)
+    return rec
+
+
 def _mint_suite_proof(run, node, rec, byid):
     """est-2ek.1.603: a declared proof producer that committed done writes its
     durable token (node id + the committed efp — the same stamp save_node puts on
@@ -12629,9 +12793,14 @@ def _on_fail_catch(run, rs, states):
 INPUTS_CAP = 12000
 AUTO_INPUTS_CAP = 8000   # #9/#10 lane: per-parent byte cap for auto-injected parents
 
-def _inputs_block(label, val, cap):
-    s = json.dumps(val, ensure_ascii=False, indent=2, default=str)
+def _inputs_block(label, val, cap, indent=2, marker=None):
+    # indent/marker are the batch-payload seam (w2-052 merge): a caller that
+    # must keep legacy goal bytes passes indent=1 and a fixed marker riding
+    # inside the fence; every injection path keeps the defaults byte-identical.
+    s = json.dumps(val, ensure_ascii=False, indent=indent, default=str)
     if len(s) > cap:
+        if marker is not None:
+            return f"{label}\n```json\n{s[:cap]}\n{marker}\n```"
         path = f"nodes/{str(label).split('.')[0]}.json"
         s = (s[:cap]
              + f"\n…[truncated {len(s) - cap} chars; full record at {path}]")
@@ -13350,15 +13519,10 @@ def arm_tick():
 
 def blocked_legibility(nodes, states, blocked):
     """Read-only context for run.blocked: finished work that cannot converge and
-    the failed roots upstream of each blocked-pending node. Builds the same
-    dependency adjacency the read model's amend_preview uses; preserves graph
-    order in every list."""
-    byid = {n["id"]: n for n in nodes}
-    kids = {i: [] for i in byid}
-    for n in nodes:
-        for a in n.get("after", []):
-            if a in kids:
-                kids[a].append(n["id"])
+    the failed roots upstream of each blocked-pending node. Adjacency rides the
+    read model's ONE builder (wfcommon._downstream, shared with amend_preview);
+    preserves graph order in every list."""
+    kids = wfcommon._downstream({n["id"]: n for n in nodes})
     blocked_set = set(blocked)
     failed = [n["id"] for n in nodes if states[n["id"]] == "failed"]
     blockers = {nid: [] for nid in blocked}
@@ -13556,7 +13720,6 @@ def main(run_id):
     # SIGTERM-clean-and-reraise) — a runner that leaves must not leave its
     # agent-node child mutating real state unsupervised.
     _install_runner_term_cleanup(meta)
-    meta["_run"] = run                      # Q1: spawn records + per-spawn logs
     meta["_spawn_n"] = {}                   # per (node,item) spawn counter for log names
     meta["_retries_left"] = _retry_conf_params(meta)[1]   # Q4 per-run retry budget
     exit_graph = [jload(run / "graph.json")]
@@ -13750,6 +13913,20 @@ def main(run_id):
             return "stopped"
         return None
 
+    _REPASS = object()  # _recheck_or sentinel: a reload landed; re-pass the loop
+
+    def _recheck_or(reason):
+        """Marker tail shared by the terminal verdicts (u038 merge): a
+        corrective owner turn may have written stop/restart while the notice
+        was being emitted — consume it before the verdict sticks. Returns
+        'stopped', the caller's fallback verdict, or _REPASS (caller:
+        continue the pass). Reason exprs read only precomputed locals, so
+        evaluating them before consume_markers cannot shift the reload."""
+        m = consume_markers()
+        if m == "stopped":
+            return "stopped"
+        return _REPASS if m == "reloaded" else reason
+
     # ---- bd_2026-11-13-oaro: THE WAVE IS DELETED AS THE SCHEDULING UNIT ----
     # The wave was the batching artifact of the barrier that ended it:
     # `with ThreadPoolExecutor(...) as ex: list(ex.map(spawnable))` joined on
@@ -13809,7 +13986,7 @@ def main(run_id):
         # steering seam — engine-authored, re-read from the face bytes at
         # launch, so a restarted runner injects the identical block.
         if any(x.get("rework") for x in rs.nodes):
-            _rw = _rework_steering(run, n["id"])
+            _rw = _rework_steering(run, n["id"], rs.nodes)
             if _rw:
                 steering.setdefault(n["id"], []).append(_rw)
         _live_ids[n["id"]] = _live_ids.get(n["id"], 0) + 1
@@ -13974,23 +14151,16 @@ def main(run_id):
                 # est-2ek.1.603: an echo commits WITHOUT a spawn, so the publisher
                 # gate rides the echo commit path too — a declared publisher echo
                 # with no valid proof token fails typed and never commits.
-                ok, missing = publisher_gate_check(run, n, rs.byid)
-                if not ok:
-                    why = PUBLISHER_REFUSAL.format(
-                        nid=n["id"], missing=", ".join(missing) if missing
-                        else "no suite_proof node in this node's after-ancestry")
-                    _fail_precondition(run, n, rs.byid, [why])
+                if _publisher_refusal(run, n, rs.byid):
                     states[n["id"]] = "failed"
                     continue
-                # est-pygyy (#56): the receipt gate rides the echo commit path too
-                # (same boundary-commit law as the publisher gate above).
-                _erec = _effect_gate(run, n, {"status": "done", "output": n.get("output"),
-                                              "ms": 0})
-                _erec = _bead_close_gate(n, _erec)   # est-13z1: an echo's close claim is read back too
-                save_node(run, n, rs.byid, _erec)
+                # est-pygyy (#56) + est-13z1: the receipt gate and the bead-close
+                # read-back ride the echo commit path too (shared boundary-commit
+                # triple — same law as the publisher gate above; an echo's close
+                # claim is read back from the store).
+                _erec = _boundary_commit(run, n, rs.byid,
+                                         {"status": "done", "output": n.get("output"), "ms": 0})
                 if _erec["status"] != "done":
-                    log(run, "node.failed", node=n["id"], error=_erec["error"],
-                        error_class=_erec.get("error_class", "effect_receipt"), attempts=0)
                     states[n["id"]] = "failed"
                     continue
                 log(run, "node.done", node=n["id"], echo=True)
@@ -14086,18 +14256,18 @@ def main(run_id):
             # solo/aggregate/echo paths — a declared `effects` row is proven from
             # bytes here or the commit demotes (the #56 law; the tally is honest
             # about the wave, it is not proof of a publication postcondition).
-            _crec = _effect_gate(run, n, {"status": "done", "output": tally, "ms": 0})
-            _crec = _bead_close_gate(n, _crec)   # est-13z1: the partner is a commit edge too — a consolidate node's close claim is read back from the store (the fourth-path gap)
-            save_node(run, n, rs.byid, _crec)
+            # est-13z1: the partner is a commit edge too — a consolidate node's
+            # close claim is read back from the store (the fourth-path gap). The
+            # demote event rides the shared triple; this site keeps its own
+            # attempts kv (1) exactly as before.
+            _crec = _boundary_commit(run, n, rs.byid,
+                                     {"status": "done", "output": tally, "ms": 0}, attempts=1)
             states[n["id"]] = _crec["status"]
             if _crec["status"] == "done":
                 log(run, "node.done", node=n["id"], consolidate=True,
                     dispatched=tally["dispatched"], consolidated=tally["consolidated"],
                     missing=tally["missing"], batches=len(tally["batches"]))
                 outputs[n["id"]] = tally
-            else:
-                log(run, "node.failed", node=n["id"], error=_crec["error"],
-                    error_class=_crec.get("error_class", "effect_receipt"), attempts=1)
 
         # #459 G3 (est-sy342.4): bounded rework edges. One pass-head tick per
         # rework loop: advances the face, rewrites `states` so the ordinary
@@ -14256,12 +14426,7 @@ def main(run_id):
                 # est-2ek.1.603: the publisher gate is checked BEFORE any Popen —
                 # a declared publisher without a verified suite proof token dies
                 # TYPED pre-execution and never spawns (the publish never runs).
-                ok, missing = publisher_gate_check(run, n, rs.byid)
-                if not ok:
-                    why = PUBLISHER_REFUSAL.format(
-                        nid=n["id"], missing=", ".join(missing) if missing
-                        else "no suite_proof node in this node's after-ancestry")
-                    _fail_precondition(run, n, rs.byid, [why])
+                if _publisher_refusal(run, n, rs.byid):
                     states[n["id"]] = "failed"   # this pass's own view sees the verdict
                     continue
                 missing = _unmet_requires(n, outputs, prov) if n.get("requires") else []
@@ -14292,35 +14457,23 @@ def main(run_id):
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))
                     if not _passed:
                         if str(n.get("on_skip", "prune")).lower() == "pass":
-                            # est-0lxnh (#56 law): the skip-pass done-commit is a
-                            # boundary commit and rides the receipt gate, exactly
-                            # like the echo edge above — a node declaring effects
-                            # can NEVER book done with zero measured rows, and a
-                            # false predicate guarantees the artifact was never
-                            # written. Unproven rows DEMOTE the commit to typed
-                            # failed (error_class effect_receipt, never retried).
-                            # Effects-free nodes pass through UNTOUCHED (the gate
-                            # is a no-op without `effects`): byte-identical for
-                            # every existing on_skip:pass graph.
-                            # est-ikeon (est-13z1 law): the bead-close gate rides
-                            # this edge too — the census applies BOTH boundary
-                            # gates at every commit edge, and a false predicate
-                            # guarantees the node never ran, so a `bead_close`
+                            # est-0lxnh (#56 law) + est-ikeon (est-13z1 law): the
+                            # skip-pass done-commit is a boundary commit riding
+                            # BOTH gates through the shared triple — a node
+                            # declaring effects can NEVER book done with zero
+                            # measured rows, and a false predicate guarantees the
+                            # artifact was never written and any `bead_close`
                             # declaration here is a close claim with zero work
                             # behind it, read back from the store or demoted.
-                            # The demote branch below is gate-agnostic
-                            # (`status != done`, `error`, `error_class` with an
-                            # `effect_receipt` default), so no branch changes.
-                            _srec = _effect_gate(run, n, {"status": "done",
-                                                         "output": {"agent": "skipped"},
-                                                         "ms": 0})
-                            _srec = _bead_close_gate(n, _srec)
-                            save_node(run, n, rs.byid, _srec)
+                            # Unproven rows DEMOTE the commit to typed failed
+                            # (error_class effect_receipt, never retried);
+                            # effects-free nodes pass through UNTOUCHED (the
+                            # gates are no-ops without `effects`): byte-identical
+                            # for every existing on_skip:pass graph.
+                            _srec = _boundary_commit(
+                                run, n, rs.byid,
+                                {"status": "done", "output": {"agent": "skipped"}, "ms": 0})
                             if _srec["status"] != "done":
-                                log(run, "node.failed", node=n["id"],
-                                    error=_srec["error"],
-                                    error_class=_srec.get("error_class", "effect_receipt"),
-                                    attempts=0)
                                 states[n["id"]] = "failed"
                                 continue
                             log(run, "agent.skipped", node=n["id"], mode="pass")
@@ -14380,10 +14533,9 @@ def main(run_id):
                 error_class="aborted")
             emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})")
             _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
-            m = consume_markers()
-            if m == "stopped": return "stopped"
-            if m == "reloaded": continue
-            return f"aborted by {_ab.get('node')}"
+            _v = _recheck_or(f"aborted by {_ab.get('node')}")
+            if _v is _REPASS: continue
+            return _v
         failed = [n for n in rs.nodes if states[n["id"]] == "failed"]
         if failed:
             # jam-h23: give every on_fail catch one chance at this quiescent
@@ -14410,10 +14562,9 @@ def main(run_id):
             _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
             # restart/stop written by amend/stop before taking the parked verdict.
-            m = consume_markers()
-            if m == "stopped": return "stopped"
-            if m == "reloaded": continue
-            return "blocked by failed " + ",".join(n["id"] for n in failed)
+            _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
+            if _v is _REPASS: continue
+            return _v
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
                 rs.nodes, states,
@@ -14425,10 +14576,9 @@ def main(run_id):
                     error_class="dead_end", forks=_forks)
                 emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})")
                 _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
-                m = consume_markers()
-                if m == "stopped": return "stopped"
-                if m == "reloaded": continue
-                return "blocked by failed dead_end at " + ",".join(_forks)
+                _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
+                if _v is _REPASS: continue
+                return _v
             unreceipted = []
             for n in rs.nodes:
                 if states[n["id"]] == "skipped":
@@ -14447,18 +14597,16 @@ def main(run_id):
                     recovery="publication-only", error_class="effect_receipt")
                 emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})")
                 _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
-                m = consume_markers()
-                if m == "stopped": return "stopped"
-                if m == "reloaded": continue
-                return "blocked by effect receipt " + ",".join(unreceipted)
+                _v = _recheck_or("blocked by effect receipt " + ",".join(unreceipted))
+                if _v is _REPASS: continue
+                return _v
             finalize(run, rs.graph, "done")
             return "done"
         emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)")
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
-        m = consume_markers()
-        if m == "stopped": return "stopped"
-        if m == "reloaded": continue
-        return "graph stuck"
+        _v = _recheck_or("graph stuck")
+        if _v is _REPASS: continue
+        return _v
 
     def loop():
       # bd_2026-11-13-oaro: THE PUMP. One scheduler pass per iteration;
@@ -14610,7 +14758,10 @@ def finalize(run, graph, status):
     # die un-woken behind run.done/failed; a delivered instance dedupes to zero POSTs.
     _wake_refire_pending(run, graph=graph, force=True)
     _notify_terminal(run, f"run.{status}", nodes)
-    emit(f"WORKFLOW_{status.upper()} {run.name}" + _notice_drop_suffix(run))
+    # est-orcj9.27: the tally rides AFTER the terminal wake, so the verdict line
+    # reports its own delivery; E11's last-miss class keeps its tail.
+    emit(f"WORKFLOW_{status.upper()} {run.name}"
+         + _wake_tally_suffix(run) + _notice_drop_suffix(run))
 
 
 def _notify_terminal(run, event, nodes=None, key=None, graph=None):

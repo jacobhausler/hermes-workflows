@@ -80,7 +80,7 @@ launch a replacement or mutate configuration.
   stamped owner needs no loop: the wake IS your next turn. Derived, never a guess. Before `amend` or stop, read the failed node's `node_facts`
   (error_class from the closed set; `cancelled` is never a failure) and committed
   outputs. `amend` accepts a WHOLE replacement graph or node-scoped `patch`;
-  `diff` forces amend's dry-run preview. A patch touching ONLY efp-inert fields (budgets, widths, route policy, `resume_hint`) annotates a committed node without moving its efp — the result stands, descendants untouched; inert-vs-moving table: [operations §efp field law](references/operations.md#the-efp-field-law-which-fields-move-a-fingerprint-fp_rule_version--2).
+  `diff` forces amend's dry-run preview. Receipts on nodes the amendment itself edits are auto-acked — the documented def-change re-run needs no token — and re-baked `defaults` churn gates on nothing; only COLLATERAL invalidation (a committed done/partial receipt the amendment does not edit but destroys via ancestor drift) refuses before writing until the call acks it (`accept_invalidate:true` or the collateral id list). The preview names the set as `invalidate_committed` with per-row `ack` class. A patch touching ONLY efp-inert fields (budgets, widths, route policy, `resume_hint`) annotates a committed node without moving its efp — the result stands, descendants untouched; inert-vs-moving table: [operations §efp field law](references/operations.md#the-efp-field-law-which-fields-move-a-fingerprint-fp_rule_version--2).
   `run`/`amend` `dry_run:true` preview without launching/replacing graphs, but can ping routes and check quota.
   `stop` is terminal; a runner verdict is graph-bound — its `graph_fingerprint` rides `runner_exit.json`, not `run.json`. `redrive` re-drives a `failed` run from its preserved receipts: omit `mode` and you get `same-fingerprint-resume` — drifted receipts answer a typed `redrive_fingerprint_drift` refusal that writes nothing and names the other mode; the token-spending `new-fingerprint-rerun` stays explicit-only ([grammar](references/grammar.md#redrive-the-retry-failed-run-verb)). Details: [operations](references/operations.md).
 - Optional recipes: `library` lists; `run` with `from:<name>` replays; `save` explicitly shelves reusable graphs and always stamps provenance.
@@ -98,7 +98,7 @@ launch a replacement or mutate configuration.
   report `included`) and reads badly as spend.
 - Cards are optional desktop presentation; CLI text and returned run IDs suffice.
   Completion is execution state, not task verification; a wake grants no new scope and revokes no existing authority.
-  The owner wake is the delivery contract, fail-open (`wake.jsonl` is the ledger). `wait` = inline blocking/revive. Event wakes carry an admission law: [event admission](docs/event-admission.md).
+  The owner wake is the delivery contract, fail-open (`wake.jsonl` is the ledger; `status`/`wait` report its run-level `wake` tally and the terminal line `wake: N/M delivered` — gate wake-only patterns on that evidence, else read `status`). `wait` = inline blocking/revive. Event wakes carry an admission law: [event admission](docs/event-admission.md).
 - `graph_path` replaces embedding on run/save/amend/validate: a caller-authorized
   absolute JSON file, exactly one graph source. [grammar](references/grammar.md).
   File-shareable graphs: [portable](references/portable.md).

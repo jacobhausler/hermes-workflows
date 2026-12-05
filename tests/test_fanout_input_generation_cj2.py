@@ -267,7 +267,8 @@ REVIEW = {'id': 'review', 'type': 'agent', 'goal': 'review {item}', 'max_turns':
 
 def amend(runname, goal):
     with patch.object(door, '_respawn_runner', lambda r: None):
-        res = door.act_amend({'run_id': runname, 'patch': {'nodes': {'prep': {'goal': goal}}}})
+        res = door.act_amend({'run_id': runname, 'patch': {'nodes': {'prep': {'goal': goal}}},
+                              'accept_invalidate': True})
     check(res.get('ok') and {'prep', 'review'} <= set(res.get('will_rerun') or []),
           f'{runname}: the door committed the amend (will_rerun {res.get("will_rerun")})')
 

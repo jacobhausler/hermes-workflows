@@ -249,7 +249,8 @@ try:
     def amend(r, goal):
         with patch.object(door, '_respawn_runner', return_value=None) as handoff, \
                 patch.object(door, '_route_liveness_ping', return_value=[]):
-            ans = door.act_amend({'run_id': r.name, 'patch': {'nodes': {'prep': {'goal': goal}}}})
+            ans = door.act_amend({'run_id': r.name, 'patch': {'nodes': {'prep': {'goal': goal}}},
+                                  'accept_invalidate': True})
         assert ans.get('ok') and {'prep', 'review'} <= set(ans['will_rerun']), ans
         handoff.assert_called_once_with(r)
 

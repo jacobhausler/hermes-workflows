@@ -111,7 +111,8 @@ os.environ.pop("WORKFLOW_MAX_SEATS")
 
 # ============ R3: a band-invalid record re-seeds AND refreshes provenance ====
 S3 = BUILD / "seats3"; S3.mkdir()
-(S3 / ".cap").write_text("70", encoding="utf-8")          # above the 64 ceiling
+_s3_bad = wfcommon.SEAT_CAP_CEILING + 1      # one step above the band's top
+(S3 / ".cap").write_text(str(_s3_bad), encoding="utf-8")
 (S3 / ".cap.src").write_text("env 1 2026-01-01T00:00:00+00:00\n", encoding="utf-8")
 err = io.StringIO()
 with contextlib.redirect_stderr(err):
@@ -122,7 +123,8 @@ check("R3a re-seeding refreshes the provenance (stale .cap.src is not carried)",
       (S3 / ".cap.src").read_text(encoding="utf-8").split()[0] == ".env",
       f"raw={(S3 / '.cap.src').read_text()!r}")
 check("R3a the band refusal stays loud", "treated as corrupt" in err.getvalue()
-      and "is outside [4, 64]" in err.getvalue(), f"stderr={err.getvalue()!r}")
+      and f"is outside [{wfcommon.SEAT_CAP_FLOOR}, {wfcommon.SEAT_CAP_CEILING}]" in err.getvalue(),
+      f"stderr={err.getvalue()!r}")
 
 # ============ R4: an unrecordable seed WARNS — the row's WARN-silent branch ==
 missing = BUILD / "gone" / "seats"                       # parent absent: write dies ENOENT
@@ -164,6 +166,33 @@ check("R5 an unattributed mint says 'unknown' — absent provenance, never a gue
       f"raw={(S5 / '.cap.src').read_text()!r}")
 check("R5 an absent provenance is absent — never a fabricated default",
       not (BUILD / "seats-none" / ".cap.src").exists())
+
+# ============ R6: mixed generations — an old reader warns and preserves ======
+# est-40zxg.3 SEAT-CAP-MIXED-GENERATION measured law: when the band widens
+# (64 -> 128) a stock runner whose ceiling still reads 64 must NOT corrupt a
+# pool an over-64 candidate minted: its READ path warns and PRESERVES the file
+# bytes (seed=None never writes). The known hazard stays measured, not hidden:
+# a stock ACQUIRE still re-mints an out-of-band .cap down to its own seed (R3),
+# so an operator restoring the cap before a rollback owns that leg.
+S6 = BUILD / "seats6"; S6.mkdir()
+(S6 / ".cap").write_text("100", encoding="utf-8")
+_saved_ceiling = wfcommon.SEAT_CAP_CEILING
+wfcommon.SEAT_CAP_CEILING = 64            # emulate the pre-widening (stock) reader
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    got = wf._seat_pool_cap(S6)           # read-only: no seed offered, no write allowed
+check("R6a a stock (ceiling-64) read of a .cap=100 pool warns, naming the value",
+      "WORKFLOW_SEAT_POOL_WARN" in err.getvalue() and "100" in err.getvalue()
+      and got is None, f"got={got} stderr={err.getvalue()!r}")
+check("R6a and PRESERVES the bytes — a warn is never a silent rewrite",
+      (S6 / ".cap").read_text() == "100", f"now={(S6 / '.cap').read_text()!r}")
+wfcommon.SEAT_CAP_CEILING = _saved_ceiling
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    got = wf._seat_pool_cap(S6)
+check("R6b the widened band reads a recorded 100 as pool truth — silent, bytes untouched",
+      got == 100 and err.getvalue() == "" and (S6 / ".cap").read_text() == "100",
+      f"got={got} stderr={err.getvalue()!r}")
 
 shutil.rmtree(BUILD, ignore_errors=True)
 print("seat_cap_provenance_w2n14: " + ("OK" if ok else "FAILURE(S)"))
