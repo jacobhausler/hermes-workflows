@@ -7877,9 +7877,9 @@ def seat_cap_error(e):
 
 def config_lite_lookup(section_want, key_want):
     """One YAML-lite scalar-key scan of <home>/config.yaml for bare hosts — the
-    shared lookup behind seat_max_seats and cron_bridge's tick_schedule row
-    (est-2ek.1.856; seat_forbidden_models' list-shaped scan is its cousin).
-    Unreadable config reads as None, never fatal."""
+    shape seat_max_seats hand-copied, cron_bridge's tick_schedule row, and the
+    scalar twin of _lite_yaml_list_scan (est-2ek.1.856). Unreadable
+    config reads as None, never fatal."""
     try:
         lines = (hermes_home() / "config.yaml").read_text().splitlines()
     except OSError:
@@ -7898,6 +7898,43 @@ def config_lite_lookup(section_want, key_want):
             if key == key_want and scalar.strip():
                 return scalar.strip().strip("'" + '"')
     return None
+
+
+def _lite_yaml_list_scan(lines, section_want, key_want, malformed_sentinel):
+    """One list-capable YAML-lite scan of config lines for <section_want>:'s
+    <key_want>: — the loop seat_forbidden_models and _substrate_from_config_top
+    each hand-carried (u056; merged w2-083). Comment-stripped lines, blanks and
+    comments skipped; indent 0 names the section (resetting the key), indent 2
+    keys the section (a sibling key closes the list), deeper indent collects
+    `- ` items. Returns ("scalar", value) on the first inline scalar (whitespace-
+    stripped, UNPARSED: flow-list JSON and quote-stripping are the caller's
+    call), else ("list", items) — items stay [] when the key never appears —
+    else (kind "malformed") malformed_sentinel on the first un-listable line
+    under the key: a callable rides the line text, a plain value returns as-is,
+    so each caller answers garbage with its OWN fail shape (a malformed floor is
+    never an empty ban; a malformed substrate is no ladder)."""
+    section = None
+    key = None
+    values = []
+    for raw in lines:
+        line = raw.split(" #", 1)[0]
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        text = line.strip()
+        if indent == 0:
+            section, key = text.partition(":")[0], None
+        elif section == section_want and indent == 2:
+            key, _, scalar = text.partition(":")
+            if key == key_want and scalar.strip():
+                return ("scalar", scalar.strip())
+        elif section == section_want and key == key_want and indent > 2:
+            if text.startswith("- "):
+                values.append(text[2:].strip().strip("'\""))
+            else:
+                return ("malformed", malformed_sentinel(text) if callable(malformed_sentinel)
+                        else malformed_sentinel)
+    return ("list", values)
 
 
 def seat_max_seats(dotenv_reader=None, with_source=False):
@@ -7972,31 +8009,18 @@ def seat_forbidden_models():
         lines = (home / "config.yaml").read_text().splitlines()
     except OSError:
         return []
-    section = key = None
-    values = []
-    for raw in lines:
-        line = raw.split(" #", 1)[0]
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        text = line.strip()
-        if indent == 0:
-            section, key = text.partition(":")[0], None
-        elif section == "model" and indent == 2:
-            key, _, scalar = text.partition(":")
-            if key == "workflows_forbidden_models" and scalar.strip():
-                # Simple flow list is supported; malformed scalar remains malformed.
-                try:
-                    import json
-                    return json.loads(scalar.strip())
-                except (ValueError, TypeError):
-                    return scalar.strip()
-        elif section == "model" and key == "workflows_forbidden_models" and indent > 2:
-            if text.startswith("- "):
-                values.append(text[2:].strip().strip("'\""))
-            else:
-                return text  # malformed list, not an empty ban
-    return values
+    kind, val = _lite_yaml_list_scan(lines, "model", "workflows_forbidden_models",
+                                     lambda t: t)
+    if kind == "malformed":
+        return val                       # malformed list, not an empty ban
+    if kind == "scalar":
+        # Simple flow list is supported; malformed scalar remains malformed.
+        try:
+            import json
+            return json.loads(val)
+        except (ValueError, TypeError):
+            return val
+    return val
 
 # ---------- #116: confidence_substrate — the estate's sanctioned fallback ladder ----------
 # When a node's PINNED confidence route is proved dead at submit the #25 gate
@@ -8057,34 +8081,13 @@ def _substrate_from_config_top(home):
             return (sec.get("confidence_substrate") if isinstance(sec, dict) else None)
     except Exception:
         pass
-    section = None
-    key = None
-    values = []
-    scalar = None
-    for raw in text.splitlines():
-        line = raw.split(" #", 1)[0]
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        t = line.strip()
-        if indent == 0:
-            if section == "workflows" and key == "confidence_substrate":
-                break
-            section, key = t.partition(":")[0], None
-        elif section == "workflows" and indent == 2:
-            k, _, v = t.partition(":")
-            if k == "confidence_substrate":
-                key = k
-                if v.strip():
-                    scalar = v.strip().strip("'\"")
-        elif section == "workflows" and key == "confidence_substrate" and indent > 2:
-            if t.startswith("- "):
-                values.append(t[2:].strip().strip("'\""))
-            else:
-                return None      # lite parser can't answer this shape honestly
-    if scalar is not None:
-        return scalar
-    return values or None
+    kind, val = _lite_yaml_list_scan(text.splitlines(), "workflows",
+                                     "confidence_substrate", None)
+    if kind == "scalar":
+        return val.strip("'\"")
+    if kind == "list":
+        return val or None
+    return None      # lite parser can't answer this shape honestly
 
 def confidence_substrate(home=None):
     """(ordered rungs, source) for the estate's sanctioned fallback substrate.
