@@ -4745,6 +4745,18 @@ def heal_wedged_runner_lock(r, between_check_and_commit=None):
             pass
         os.close(bfd)
 
+def runner_pid(r, pid_path=None):
+    """The ONE wf.pid reader: the recorded runner pid as int, or None when the
+    file is absent, unreadable, or unparseable. No liveness claim and no
+    positivity filter - each caller's pid<=0 policy differs at the corner (the
+    door reaper reaps a 0-pid, the watchdog's corpse read reports None), so
+    that filter stays at the sites this reader replaced: _runner_pid_alive,
+    __init__'s silent-death reaper, and runner_watchdog._corpse_pid."""
+    try:
+        return int(Path(pid_path or Path(r) / "wf.pid").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
 def _runner_pid_alive(r, pid_path=None):
     """A pid is not ownership: verify a live, non-zombie `wf.py run <id>`.
     /proc gives argv and (when readable) the runner's environment; ps supplies macOS/BSD.
@@ -4754,8 +4766,8 @@ def _runner_pid_alive(r, pid_path=None):
     otherwise the 1.0.15 comparison `HERMES_HOME == r.parent.parent` applies verbatim."""
     r = Path(r)
     try:
-        pid = int(Path(pid_path or r / "wf.pid").read_text().strip())
-        if pid <= 0:
+        pid = runner_pid(r, pid_path)
+        if pid is None or pid <= 0:
             return False
         os.kill(pid, 0)
         try:

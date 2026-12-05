@@ -132,11 +132,8 @@ def _append_event(r, event, **fields):
 
 def _corpse_pid(r):
     """The dead holder's pid as `wf.pid` still claims it, or None."""
-    try:
-        pid = int((Path(r) / "wf.pid").read_text().strip())
-    except (OSError, ValueError):
-        return None
-    return pid if pid > 0 else None
+    pid = _COMMON.runner_pid(r)
+    return pid if pid is not None and pid > 0 else None
 
 
 def _lost_lanes(r):

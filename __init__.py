@@ -513,11 +513,7 @@ def _reap_silent_death(r):
     cold and reads remain pure. Best-effort: a reaper that itself throws never
     blocks the resume."""
     try:
-        pid = None
-        try:
-            pid = int((r / "wf.pid").read_text().strip())
-        except (OSError, ValueError):
-            pass
+        pid = _common.runner_pid(r)
         if pid is None or _common.runner_alive(r):
             return   # no pid file = fresh run; alive = nothing to reap
         graph = _common.jload(r / "graph.json") or {}
