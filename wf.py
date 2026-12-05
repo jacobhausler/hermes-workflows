@@ -8722,6 +8722,25 @@ def _cli_display_title_capable(meta):
     return cap
 
 
+def _apply_park_cap(meta, node, index, wall, t0, reasons):
+    # wf159c finding 1 (wall-clamp), the ONE law both run_child sites ride:
+    # after a credential park, the remaining wall IS the per-spawn timeout for
+    # this (node,index) — a park can never buy a fresh full timeout, for the
+    # parked respawn or any later ladder spawn. #11's one-time extend still
+    # stacks on top of the clamp. Returns the possibly-clamped wall; E24: when
+    # it moves the wall it names "park_cap" in reasons (never silent).
+    _rl_cap = (meta.get("_rl_timeout_cap") or {}).get((node["id"], index))
+    if isinstance(_rl_cap, (int, float)):
+        _rem = float(_rl_cap) - t0
+        if _rem <= 0:
+            _rem = 0.05
+        if not isinstance(wall, (int, float)) or wall > _rem:
+            wall = _rem
+            if "park_cap" not in reasons:
+                reasons.append("park_cap")
+    return wall
+
+
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="",
               seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None,
@@ -9098,15 +9117,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # stamp rides AFTER the clamp so the child sees the wall it is actually given;
     # the work-metered resume's min() stacks on this one. Rides ONLY when the
     # retry knob exists: a knob-free run's child env stays byte-identical.
-    _rl_cap = (meta.get("_rl_timeout_cap") or {}).get((node["id"], index))
-    if isinstance(_rl_cap, (int, float)):
-        _rem = float(_rl_cap) - t0
-        if _rem <= 0:
-            _rem = 0.05
-        if not isinstance(wall, (int, float)) or wall > _rem:
-            wall = _rem
-            if "park_cap" not in _clamp_reasons:     # E24: the park moved this spawn's
-                _clamp_reasons.append("park_cap")    # wall — named at the bake, never silent
+    wall = _apply_park_cap(meta, node, index, wall, t0, _clamp_reasons)
     if wall is not None and isinstance(meta.get("retry"), dict):
         env["HERMES_WF_SPAWN_WALL_S"] = str(wall)
     env.pop(_QUIET_DEADLINE_NS_ENV, None)
@@ -9374,15 +9385,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # wall IS the per-spawn timeout for this (node,index) — a park can never
         # buy a fresh full timeout, for the parked respawn or any later ladder
         # spawn. #11's one-time extend still stacks on top of the clamp.
-        _rl_cap = (meta.get("_rl_timeout_cap") or {}).get((node["id"], index))
-        if isinstance(_rl_cap, (int, float)):
-            _rem = float(_rl_cap) - t0
-            if _rem <= 0:
-                _rem = 0.05
-            if not isinstance(wall, (int, float)) or wall > _rem:
-                wall = _rem
-                if "park_cap" not in _clamp_reasons:  # E24 (belt form, same law)
-                    _clamp_reasons.append("park_cap")
+        wall = _apply_park_cap(meta, node, index, wall, t0, _clamp_reasons)  # E24 (belt form, same law)
         # E24 (bd_2026-11-13-42t): the declared timeout is honored or clamped
         # LOUDLY at bake time — an effective wall below the author's number is
         # a node.timeout_clamped event naming declared-vs-effective and every
