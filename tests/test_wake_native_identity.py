@@ -149,6 +149,37 @@ class ReasonBoundary(unittest.TestCase):
         self.assertEqual(native._reason(Exception('session_busy: mid-turn')),
                          'session_busy')
 
+    # --- zap review B1 round 2 on #749: shape is NOT the allowlist ---
+    # Core's rpc_error()/_bounded_reason bounds RECEIVED text by shape only,
+    # so a GatewayRPCError can arrive whose str() is a PAT-shaped alnum token.
+    # _reason must echo only codes the wake protocol NAMES; every other
+    # bounded string is prose and buckets to transport_error, never echoed.
+
+    @staticmethod
+    def rpc_error(text):
+        class GatewayRPCError(Exception):
+            pass
+        return GatewayRPCError(text)
+
+    def test_rpc_error_shape_alone_does_not_mint_a_reason(self):
+        for unlisted in ('CanaryCredential_749_DoNotRetain',
+                         'ghp_749CanaryDeadBeef',
+                         'request_faild'):  # near-miss of an allowlisted floor
+            with self.subTest(unlisted=unlisted):
+                self.assertEqual(native._reason(self.rpc_error(unlisted)), '')
+
+    def test_rpc_error_unlisted_text_is_not_echoed_by_deliver(self):
+        result = self.send(Client(failure=self.rpc_error('ghp_749CanaryDeadBeef')))
+        self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+        self.assertNotIn('749Canary', str(result))
+
+    def test_rpc_error_allowlisted_codes_still_yield_their_names(self):
+        for code in ('permission_denied', 'not_found', 'session_locked',
+                     'session_busy', 'runtime_coordination_required',
+                     'request_failed', 'unknown_method'):
+            with self.subTest(code=code):
+                self.assertEqual(native._reason(self.rpc_error(code)), code)
+
 
 class DiscoveryBoundary(unittest.TestCase):
     def discover(self, state, endpoint=None):

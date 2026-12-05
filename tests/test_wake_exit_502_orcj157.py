@@ -27,6 +27,13 @@ every POST with 502 (est-orcj9.157):
      to AT LEAST 2 attempts under the armed delays (zap review B2 on #749 —
      pre-fix every failed-close site one-shot notify() and the grace covered
      only run.done/run.partial).
+  L4 ENTRY-POINT CRASH NET — a BOOT crash that reaches the __main__
+     `except BaseException` net must ride the SAME _notify_terminal ladder as
+     an ordinary failed close: one POST per armed attempt (first + ladder
+     delays, exactly 3 here) on the ONE crash-generation Idempotency-Key,
+     every row undelivered, the non-zero re-raise intact (zap review B2 round
+     2 on #749 — the net's bare notify() one-shot while ordinary closes got
+     the ladder).
 """
 import json
 import os
@@ -226,6 +233,48 @@ try:
     check("L3d3 the failed-run grace re-drives the SAME instance (one id, one key)",
           len(fail_ids) == 1 and len({s["idem"] for s in fail_posts}) == 1,
           f"ids={fail_ids} posts={fail_posts}")
+
+    # ---------- L4 __main__ crash net: a BOOT crash rides the same ladder ----------
+    # zap review B2 round 2 on #749: the entry-point net (wf.py, the
+    # `except BaseException` around main()) one-shot notify() while every
+    # ordinary failed close went through _notify_terminal — so a crash at
+    # boot against a persistent 502 died with exactly ONE POST and left the
+    # owner deaf. The crash-generation key must survive the ladder (one
+    # instance, no re-mint) and the retry count must match the armed ladder.
+    # The boot crasher is the established fixture from
+    # test_session_wake_matrix_101.py: run.json meta `concurrency: "abc"`
+    # makes main() raise a TypeError OUTSIDE its own try, at __main__.
+    posts.clear()
+    r3 = mk("orcj157-bootcrash", [{"id": "boom", "type": "agent", "goal": "FAILME"}], OWNER)
+    meta3 = json.loads((r3 / "run.json").read_text())
+    meta3["concurrency"] = "abc"
+    (r3 / "run.json").write_text(json.dumps(meta3))
+    p3, log3 = spawn(r3)
+    rc3 = None
+    try:
+        rc3 = p3.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p3.kill()
+    check("L4 the boot crash exits bounded and non-zero (the net still re-raises)",
+          rc3 is not None and rc3 != 0, f"rc={rc3}")
+    ex3 = supervisor_classify(r3)
+    check("L4 census reads the crash verdict from runner_exit.json, not running",
+          str(ex3).startswith("crashed: TypeError:"), f"exit={ex3!r}")
+    w3 = [x for x in wakes(r3) if x.get("event") == "run.failed" and x.get("id")]
+    crash_ids = {x.get("id") for x in w3}
+    crash_posts = [s for s in posts if s["session"] == OWNER["session_id"]]
+    check("L4 the crash wake rode the FULL armed ladder: exactly 3 attempts "
+          "(1 + the two '1,2' delays), never a one-shot",
+          len(crash_posts) == 3, f"posts={crash_posts}")
+    check("L4 every attempt carried the SAME Idempotency-Key — one crash-generation key",
+          len(crash_ids) == 1 and len({s["idem"] for s in crash_posts}) == 1
+          and crash_posts[0]["idem"] in crash_ids,
+          f"ids={crash_ids} posts={crash_posts}")
+    check("L4 all three crash ledger rows stay undelivered with the typed 502 class",
+          len(w3) == 3 and all(x.get("delivered") is False
+                               and x.get("error_class") == "http_status"
+                               and "502" in str(x.get("error", "")) for x in w3),
+          str(w3))
 
     # ---------- L1 config legs: the DEFAULT ladder is bounded too ----------
     e_save = os.environ.pop("WF_WAKE_TERMINAL_DELAYS", None)

@@ -14153,8 +14153,16 @@ if __name__ == "__main__":
         try:                      # catches death OUTSIDE main's try (and re-raises
             write_runner_exit(runs_root() / _rid,  # nothing is swallowed
                               f"crashed: {type(_e).__name__}: {_e}")
-            notify(runs_root() / _rid, "run.failed",  # F6: same transition-only
-                   key=f"crash:g{_crash_gen(runs_root() / _rid)}")
+            # F6: same transition-only notice, and — zap review B2 round 2 on
+            # #749 — the SAME retrying terminal path as every ordinary failed
+            # close. A bare notify() here one-shot the wake: a boot crash at a
+            # persistent-502 owner died with 1 POST / 1 undelivered row while
+            # an ordinary failure re-drove 3 on the armed ladder. _crash_gen
+            # is process-cached, so the whole ladder re-drives the ONE
+            # crash-generation key; the ladder's bounded sleeps delay only the
+            # re-raise, never the crash verdict.
+            _notify_terminal(runs_root() / _rid, "run.failed",
+                             key=f"crash:g{_crash_gen(runs_root() / _rid)}")
         except Exception:
             pass
         raise

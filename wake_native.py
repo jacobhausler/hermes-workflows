@@ -60,10 +60,11 @@ def _same_session(snapshot, sid):
 
 
 # A bounded reason code: the exact shape gateway_client.rpc_error() enforces
-# (alnum + underscore, <= 80 chars). Only a string matching this shape is ever
-# returned by _reason or shipped as deliver()'s `reason` — raw exception prose
-# (which may carry a bearer token) never becomes a reason (secret-leak law,
-# unchanged; test_transport_error_does_not_retain_raw_secret pins it).
+# (alnum + underscore, <= 80 chars). Shape is necessary but NOT sufficient —
+# only a string matching this shape AND listed in RPC_REASON_CODES below is
+# ever returned by _reason or shipped as deliver()'s `reason` — raw exception
+# prose (which may carry a bearer token) never becomes a reason (secret-leak
+# law, unchanged; test_transport_error_does_not_retain_raw_secret pins it).
 _BOUNDED_CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 
 #: Codes the wake may re-drive in-call on a retry-cadence attempt — a named
@@ -72,6 +73,20 @@ _BOUNDED_CODE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 TRANSIENT_REFUSALS = frozenset({
     "session_busy", "runtime_coordination_required", "session_locked",
 })
+
+#: The CLOSED ALLOWLIST of wire reason codes a received GatewayRPCError may
+#: echo into the durable ledger (zap review B1 round 2 on #749). Core's
+#: rpc_error()/_bounded_reason bounds received text by SHAPE only, never by
+#: vocabulary — an owner (or a proxy speaking for one) can hand us a PAT- or
+#: AWS-ID-shaped alnum token as `error.message` and it survives the bound.
+#: So the boundary is membership, not shape: the protocol's own refusal
+#: classes plus core's two named floors — `request_failed` (rpc_error's
+#: documented fallback: a bounded refusal with no name) and `unknown_method`
+#: (JSON-RPC -32601, named by core's own client contract). Any other received
+#: text yields "" from _reason and buckets honestly as transport_error:
+#: retryable, never echoed, never persisted verbatim into wake.jsonl.
+RPC_REASON_CODES = (REFUSAL_REASONS | TRANSIENT_REFUSALS
+                    | frozenset({"request_failed", "unknown_method"}))
 
 
 def _reason(exc):
@@ -89,20 +104,23 @@ def _reason(exc):
     the true code; a bare prose exception yields "" and the caller buckets it
     as transport honestly (bd_2026-11-13-efps).
 
-    The code-carrying branches key on the SOURCE, never on the shape (zap
-    review B1 on #749): `str()` counts as a code only on `GatewayRPCError`
-    (core's `rpc_error()` contract: "only bounded reason codes, never raw
-    remote diagnostics"), and `reason_code` only on `GatewayUnavailableError`
-    (the core type whose attribute names the state verdict). A generic
-    exception whose message happens to be one alnum token — a PAT- or
-    AWS-ID-shaped secret — is PROSE: it yields "" and lands in the honest
-    `transport_error` bucket instead of persisting verbatim into wake.jsonl.
-    The membership-checked head branch stays open to any exception, because
-    there the code must name a known refusal class to count.
+    The code-carrying branches key on the SOURCE and on MEMBERSHIP, never on
+    shape alone (zap review B1 on #749, round 2): `str()` counts as a code
+    only on `GatewayRPCError` (core's `rpc_error()` contract: "only bounded
+    reason codes, never raw remote diagnostics") AND only when it names a
+    code in RPC_REASON_CODES — core bounds the received text by shape, not by
+    vocabulary, so a PAT-shaped `error.message` passes the shape and must
+    still fail membership. `reason_code` counts only on
+    `GatewayUnavailableError` (the core type whose attribute names the state
+    verdict; that value is minted locally by the adapter's discovery, never
+    echoed off the wire, so it stays shape-bounded). A bare prose exception —
+    or a typed RPC error carrying an unlisted token — yields "" and the caller
+    buckets it as transport honestly: retryable, never persisted verbatim
+    (bd_2026-11-13-efps).
     """
     s = str(exc).strip()
     names = {c.__name__ for c in type(exc).__mro__}
-    if "GatewayRPCError" in names and _BOUNDED_CODE.match(s):
+    if "GatewayRPCError" in names and s in RPC_REASON_CODES:
         return s
     rc = getattr(exc, "reason_code", None)
     if ("GatewayUnavailableError" in names and isinstance(rc, str)
