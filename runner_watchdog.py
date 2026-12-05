@@ -68,10 +68,6 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-# run_state vocabulary that is terminal: nothing to revive, nothing to wait
-# for. `partial` is a committed verdict (est-3acn), never orphaned work.
-TERMINAL = frozenset({"done", "partial", "failed", "stopped"})
-
 REDRIVE_NAME = "redrive.request"
 GRANTS_NAME = "retry-window.json"        # wf.RETRY_WINDOW_FILE's shape, one file two ends
 REDRIVE_TTL_S = 3600.0
@@ -276,7 +272,7 @@ def _prune_run_corpses(r, st):
     """One run dir, one tick: a terminal verdict over a not-live runner makes
     `wf.pid` a corpse and any pending continuation moot."""
     removed = []
-    if st["status"] in TERMINAL and not st.get("runner_live"):
+    if st["status"] in _COMMON.TERMINAL_STATUSES and not st.get("runner_live"):
         try:
             (Path(r) / "wf.pid").unlink()
             removed.append(str(Path(r) / "wf.pid"))
@@ -319,7 +315,7 @@ def _prune_lanes(states):
                 if not rid:
                     prune = True                   # an entry with no claim is already a corpse
                 elif rid in states:
-                    prune = (states[rid]["status"] in TERMINAL
+                    prune = (states[rid]["status"] in _COMMON.TERMINAL_STATUSES
                              and not states[rid].get("runner_live"))
                 elif not (root / str(rid)).is_dir() and not (roots[0] / str(rid)).is_dir():
                     prune = True                   # orphaned: a claim whose run dir is gone
@@ -415,7 +411,7 @@ def tick(door=None):
         if not st:
             continue
         states[r.name] = st
-        if st["status"] in TERMINAL:
+        if st["status"] in _COMMON.TERMINAL_STATUSES:
             pruned += _prune_run_corpses(r, st)
             continue
         active += 1
