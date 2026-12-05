@@ -10534,15 +10534,12 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
         al.append({"attempt": len(al), "error_class": r2.get("error_class"), "at": now(),
                    "redrive_lost": True, **_attempt_counts(run, r2)})
         kept = dict(r)
-        kept["attempts_log"] = al
-        kept["attempts"] = (r2.get("spawn") + 1) if isinstance(r2.get("spawn"), int) \
-            else len(al)
+        _merge_attempts(kept, al)   # x066: the ONE fold, not an inline twin
         if r2.get("tree_pids"):            # #61: the re-drive's tree stays in the
             kept["tree_pids"] = sorted(set(kept.get("tree_pids") or [])   # commit-edge
                                        | set(r2["tree_pids"]))            # quiesce set
         return kept
-    r2["attempts_log"] = al
-    r2["attempts"] = (r2.get("spawn") + 1) if isinstance(r2.get("spawn"), int) else len(al) + 1
+    _merge_attempts(r2, al)   # x066: the ONE fold, not an inline twin
     if r.get("banked") is not None and r2.get("banked") is None:
         r2["banked"] = r["banked"]
     if wall_s is not None and r2.get("status") == "failed" \
