@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""est-sy342.4 (#459 G3, PR #790 post-merge HOLD remediation): the rework loop's
+bound, namespace, and recovery law.
+
+The independent review of #790 (receipts/review-pr790.md) held on five faults.
+Each leg below reproduces one at base 9164556 and pins the fix; deleting the
+fix reddens its leg. Driven in-process like tests/test_rework_loop_459.py with
+the door validator unpatched; `python3 tests/fake` children only.
+
+  A  SHARED FIXER IS BOUNDED (MF1): two always-HOLD carriers on one fixer at
+     max_iters=1 settle exhausted exactly once each — a settle must never
+     unlink a node that declares its own rework (that record IS its durable
+     exhaustion fact; unlinked, carriers refill each other forever).
+  B  FACE NAMESPACE (MF2): loop faces live under rework/, so a legal node id
+     `review.rework` (its record is nodes/review.rework.json) neither aliases
+     the carrier `review`'s face nor gets deleted by the loop.
+  C  OPEN FACE IS NOT DONE (MF3a): a runner that dies with a round open leaves
+     the run `interrupted` (never `done` over the face), and `wait` respawns
+     it; the resumed run finishes the missing round and bounded-stops.
+  D  SETTLE INVALIDATES FIRST (MF3b): a crash inside settle lands either way
+     of an INVALIDATE-then-stamp-then-drop order, so a restart can never
+     accept a downstream commit made against the superseded fix generation.
+  E  THE ROUND CHAIN RE-RUNS IN-ROUND (MF4): fix -> mid -> review and
+     fix -> fan-out -> review re-drive the between-nodes INSIDE the round
+     before the re-review (per-round fan-out, #459 G3); the freeze excludes
+     the carrier's own ancestors inside the target cone.
+  F  A SKIPPED CARRIER ENDS THE LOOP (MF5): a carrier whose re-drive lands on
+     `when: false; on_skip: prune` aborts the loop typed (face dropped) and
+     the run closes done honestly — never `graph stuck` behind a face the
+     public read cannot see.
+
+Standalone script (no pytest): python3 tests/test_rework_bounded_790.py
+"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+_spec_iso762 = importlib.util.spec_from_file_location(
+    "wf_spawn_isolation_762", Path(__file__).parent / "fixtures" / "wf_spawn_isolation_762.py")
+assert _spec_iso762 and _spec_iso762.loader
+_iso762 = importlib.util.module_from_spec(_spec_iso762)
+_spec_iso762.loader.exec_module(_iso762)
+pin_env = _iso762.pin_env
+
+FAKE = str(ROOT / "tests" / "fake")
+assert os.path.exists(FAKE), "missing %s -- run from the repo checkout root" % FAKE
+R = Path(os.environ.get("PR790_RUNS") or (ROOT / "runs")).resolve()
+
+
+def teardown(root):
+    if os.environ.get("PR790_KEEP"):
+        (root / "KEEP").write_text("kept for inspection\n")
+        return
+    shutil.rmtree(root, ignore_errors=True)
+
+_spec_wf = importlib.util.spec_from_file_location("wf_rework_bounded_790", ROOT / "wf.py")
+assert _spec_wf and _spec_wf.loader
+wf = importlib.util.module_from_spec(_spec_wf)
+_spec_wf.loader.exec_module(wf)
+WFC = wf.wfcommon
+
+_spec_door = importlib.util.spec_from_file_location("door_rework_bounded_790", ROOT / "__init__.py")
+assert _spec_door and _spec_door.loader
+DOOR = importlib.util.module_from_spec(_spec_door)
+_spec_door.loader.exec_module(DOOR)
+
+fails = 0
+total = 0
+
+
+def check(name, ok, detail=None):
+    global fails, total
+    total += 1
+    print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail and not ok else ""))
+    fails += 0 if ok else 1
+
+
+class Cut(RuntimeError):
+    pass
+
+
+def fresh(rid, graph):
+    if os.environ.get("PR790_KEEP"):
+        root = R / rid
+        if root.exists():
+            teardown(root)
+    else:
+        root = Path(tempfile.mkdtemp(prefix="rework_bounded_790_"))
+    runs = root / "workflows"
+    r = runs / rid
+    r.mkdir(parents=True)
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4}))
+    return root, runs
+
+
+def env_of(root, runs):
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    return env
+
+
+def _cleanup():
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+
+
+def drive(root, runs, rid, hook=None, cut=None):
+    """Run wf.main to completion, or through a Cut raised by the log `hook`
+    (event, calls-so-far); a Cut leaves the run exactly as a crash would.
+    `cut` wraps wf._rework_face_drop instead (the inside-settle crash)."""
+    env = env_of(root, runs)
+    _cleanup()
+    orig_log = wf.log
+    orig_drop = wf._rework_face_drop
+    seen = {}
+
+    def log(p, event, **kw):
+        orig_log(p, event, **kw)
+        if hook:
+            seen[event] = seen.get(event, 0) + 1
+            hook(event, seen[event])
+
+    def drop(p, nid):
+        if cut:
+            cut(p, nid)
+        else:
+            orig_drop(p, nid)
+    wf.log = log
+    wf._rework_face_drop = drop
+    try:
+        with patch.dict(os.environ, env, clear=True):
+            wf.main(rid)
+    except Cut:
+        pass
+    finally:
+        wf.log = orig_log
+        wf._rework_face_drop = orig_drop
+        _cleanup()
+    return env
+
+
+def observe(root, runs, rid):
+    lines = (root / "fake.log").read_text().splitlines() if (root / "fake.log").exists() else []
+    ev_p = runs / rid / "events.jsonl"
+    ev = [json.loads(x) for x in ev_p.read_text().splitlines()] if ev_p.exists() else []
+    return {"status": WFC.run_state(runs / rid)["status"], "lines": lines, "ev": ev}
+
+
+def counts(lines, **subs):
+    return {k: sum(1 for ln in lines if s in ln) for k, s in subs.items()}
+
+
+def ev_named(ev, name):
+    return [e for e in ev if e.get("event") == name]
+
+
+def started_at(ev, node):
+    return [i for i, e in enumerate(ev)
+            if e.get("event") == "node.started" and e.get("node") == node]
+
+
+def rec_of(runs, rid, nid):
+    p = runs / rid / "nodes" / f"{nid}.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def fix_node(goal="FIXIT-work"):
+    return {"id": "fix", "type": "agent", "goal": goal}
+
+
+def rev(nid, tag, holds, mi=1, after=("fix",), **kw):
+    n = {"id": nid, "type": "agent", "after": list(after),
+         "goal": f"REVIEW {tag} VERDICT-SEQ {tag} HOLD={holds} MUSTFIX=mf",
+         "rework": {"to": "fix", "max_iters": mi}}
+    n.update(kw)
+    return n
+
+
+def faces(runs, rid):
+    d = runs / rid / "rework"
+    return sorted(p.name for p in d.glob("*.json")) if d.is_dir() else []
+
+
+def bound_cut(limit):
+    """A log hook that cuts at `limit` opens: an unbounded loop reddens the
+    leg instead of hanging the suite."""
+    def hook(event, n):
+        if event == "node.rework_open" and n >= limit:
+            raise Cut(f"safety cut at rework_open #{n}")
+    return hook
+
+
+def stamp_spy(run_dir, out_key):
+    """Mutate committed child output at the run_child seam: every done `fix`
+    commit carries {out_key: ordinal}; a done `mid` reads the CURRENT fix
+    record's artifact/keep state (the reviewer's version-discipline probe)."""
+    state = {"fix": 0}
+    orig = wf.run_child
+
+    def child(meta, node, *a, **kw):
+        res = orig(meta, node, *a, **kw)
+        if node["id"] == "fix" and res.get("status") == "done":
+            state["fix"] += 1
+            res["output"] = ({out_key: state["fix"]} if out_key == "artifact_version"
+                             else {out_key: state["fix"] == 1})
+        if node["id"] == "mid" and res.get("status") == "done":
+            try:
+                fv = json.loads((run_dir / "nodes" / "fix.json").read_text())["output"]
+            except (OSError, ValueError, KeyError):
+                fv = {}
+            res["output"] = {"checked_version": (fv.get("artifact_version")
+                                                 or fv.get("keep") and 1 or 0)}
+        return res
+    return child
+
+
+# ---------------------------------------------------------------- leg A (MF1)
+# Shared fixer, two always-HOLD carriers, max_iters=1: ONE bounded round each.
+root, runs = fresh("bnd_overlap", [
+    fix_node(),
+    rev("review_a", "a", 999),
+    rev("review_b", "b", 999)])
+try:
+    drive(root, runs, "bnd_overlap", hook=bound_cut(3))
+finally:
+    pass
+o = observe(root, runs, "bnd_overlap")
+ra, rb = rec_of(runs, "bnd_overlap", "review_a"), rec_of(runs, "bnd_overlap", "review_b")
+check("legA opens stop at one round per carrier",
+      len(ev_named(o["ev"], "node.rework_open")) == 2,
+      [e.get("node") for e in ev_named(o["ev"], "node.rework_open")])
+check("legA run closes done", o["status"] == "done", o["status"])
+check("legA both carriers hold the durable exhausted fact",
+      isinstance(ra.get("rework_exhausted"), dict)
+      and isinstance(rb.get("rework_exhausted"), dict),
+      (ra.get("rework_exhausted"), rb.get("rework_exhausted")))
+check("legA each review ran its round-0 commit + its own re-review (2 spawns)",
+      counts(o["lines"], a="REVIEW a", b="REVIEW b") == {"a": 2, "b": 2},
+      counts(o["lines"], a="REVIEW a", b="REVIEW b"))
+check("legA no faces remain", faces(runs, "bnd_overlap") == [], faces(runs, "bnd_overlap"))
+
+# ---------------------------------------------------------------- leg B (MF2)
+# A legal node id `review.rework` must neither alias nor be deleted by the
+# carrier `review`'s face — the face lives in its own directory.
+root, runs = fresh("bnd_collision", [
+    {"id": "review.rework", "type": "echo", "output": {"retained": "ordinary node output"}},
+    fix_node(),
+    rev("review", "c", 1),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+probe = {}
+
+
+def at_open(event, n):
+    if event == "node.rework_open" and n >= 4:
+        raise Cut("safety cut: the collision loop is reopening forever")
+    if event == "node.rework_open" and n == 1 and not probe:
+        r = runs / "bnd_collision"
+        try:
+            probe["record"] = json.loads((r / "nodes" / "review.rework.json").read_text())
+        except (OSError, ValueError):
+            probe["record"] = {}
+        probe["face_at_open"] = (r / "rework" / "review.json").is_file()
+
+
+drive(root, runs, "bnd_collision", hook=at_open)
+o = observe(root, runs, "bnd_collision")
+echo_rec = rec_of(runs, "bnd_collision", "review.rework")
+check("legB the dotted-id record survives the face write (at open: intact)",
+      probe.get("record", {}).get("output", {}).get("retained") == "ordinary node output"
+      and "phase" not in probe.get("record", {}), probe.get("record"))
+check("legB the face lives under rework/ while the round is open",
+      probe.get("face_at_open") is True, probe)
+check("legB the loop ran its one round and settled approved",
+      o["status"] == "done"
+      and (rec_of(runs, "bnd_collision", "review").get("rework") or {}).get("settled") == "approved",
+      (o["status"], rec_of(runs, "bnd_collision", "review").get("rework")))
+check("legB the echo record is intact at the end and no faces remain",
+      echo_rec.get("output", {}).get("retained") == "ordinary node output"
+      and echo_rec.get("status") == "done"
+      and faces(runs, "bnd_collision") == [], echo_rec)
+
+# ---------------------------------------------------------------- leg C (MF3a)
+# Hard exit with a round open: the run must read interrupted, wait must
+# respawn, and the resumed run must finish the round and bounded-stop.
+root, runs = fresh("bnd_hardcut", [
+    fix_node(),
+    rev("review", "d", 999, mi=1)])
+
+
+def cut_first_open(event, n):
+    if event == "node.rework_open" and n == 1:
+        raise Cut("post-restart fixture")
+
+
+drive(root, runs, "bnd_hardcut", hook=cut_first_open)
+r = runs / "bnd_hardcut"
+(r / "runner_exit.json").unlink(missing_ok=True)  # an abrupt exit writes no receipt
+st_cut = WFC.run_state(r)
+check("legC an open face is never a terminal done",
+      st_cut["status"] == "interrupted", st_cut["status"])
+check("legC the face persisted through the cut", faces(runs, "bnd_hardcut") == ["review.json"],
+      faces(runs, "bnd_hardcut"))
+env = env_of(root, runs)
+with patch.dict(os.environ, env, clear=True):
+    with patch.object(DOOR, "_respawn_runner") as rr:
+        DOOR.act_wait({"run_id": "bnd_hardcut", "timeout": 0})
+check("legC wait respawns the run that still owes a round", rr.call_count == 1, rr.call_count)
+drive(root, runs, "bnd_hardcut")
+o = observe(root, runs, "bnd_hardcut")
+_rs = rec_of(runs, "bnd_hardcut", "review")
+check("legC the resumed run completes the missing round and bounded-stops",
+      o["status"] == "done"
+      and (rec_of(runs, "bnd_hardcut", "fix") or {}).get("status") == "done"
+      and (_rs.get("rework") or {}).get("settled") == "exhausted"
+      and counts(o["lines"], fix="FIXIT-work", review="REVIEW d") == {"fix": 2, "review": 2},
+      (o["status"], _rs.get("rework"), counts(o["lines"], fix="FIXIT-work", review="REVIEW d")))
+check("legC no faces remain after the bounded stop", faces(runs, "bnd_hardcut") == [])
+
+# ---------------------------------------------------------------- leg D (MF3b)
+# A crash inside settle (between the face drop and the sibling invalidation
+# at base) must never let a restart accept a commit made against the
+# superseded fix generation.
+root, runs = fresh("bnd_settlecrash", [
+    fix_node(),
+    {"id": "mid", "type": "agent", "after": ["fix"], "goal": "MID-work"},
+    rev("review", "e", 1, mi=1, after=("fix", "mid")),
+    {"id": "report", "type": "agent", "after": ["mid"], "goal": "REPORT-work"}])
+r = runs / "bnd_settlecrash"
+_orig_child = wf.run_child
+_orig_drop = wf._rework_face_drop
+spy = stamp_spy(r, "artifact_version")
+
+
+def drop_then_cut(p, nid):
+    if (Path(p) / "rework" / f"{nid}.json").exists():   # the SETTLING face only
+        _orig_drop(p, nid)
+        raise Cut("after settle drop, before sibling invalidation")
+    _orig_drop(p, nid)
+
+
+wf.run_child = spy
+try:
+    drive(root, runs, "bnd_settlecrash", hook=None, cut=drop_then_cut)
+    drive(root, runs, "bnd_settlecrash")
+finally:
+    wf._rework_face_drop = _orig_drop
+    wf.run_child = _orig_child
+o = observe(root, runs, "bnd_settlecrash")
+_mid = rec_of(runs, "bnd_settlecrash", "mid")
+_fix = rec_of(runs, "bnd_settlecrash", "fix")
+_rs = rec_of(runs, "bnd_settlecrash", "review")
+check("legD resume closes done", o["status"] == "done", o["status"])
+check("legD no stale commit survives under a settled record (mid checked the CURRENT fix)",
+      (_mid.get("output") or {}).get("checked_version")
+      == (_fix.get("output") or {}).get("artifact_version") == 2,
+      (_mid.get("output"), _fix.get("output")))
+check("legD the cut landed inside settle (record stamped approved, one open, downstream re-driven exactly once at settle)",
+      (_rs.get("rework") or {}).get("settled") == "approved"
+      and counts(o["lines"], report="REPORT-work", review="REVIEW e", mid="MID-work")
+      == {"report": 2, "review": 2, "mid": 2}
+      and len(ev_named(o["ev"], "node.rework_open")) == 1,
+      (_rs.get("rework"), counts(o["lines"], report="REPORT-work",
+                                 review="REVIEW e", mid="MID-work")))
+check("legD no faces remain", faces(runs, "bnd_settlecrash") == [])
+
+# ---------------------------------------------------------------- leg E (MF4)
+# Transitive and fan-out BETWEEN the endpoints: the round chain re-runs
+# inside the round; the re-review sees fresh prerequisites.
+root, runs = fresh("bnd_transitive", [
+    fix_node(),
+    {"id": "mid", "type": "agent", "after": ["fix"], "goal": "MID-work"},
+    rev("review", "f", 1, mi=1, after=("mid",)),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+drive(root, runs, "bnd_transitive")
+o = observe(root, runs, "bnd_transitive")
+op = [i for i, e in enumerate(o["ev"]) if e.get("event") == "node.rework_open"]
+mid_st, rev_st = started_at(o["ev"], "mid"), started_at(o["ev"], "review")
+check("legE transitive run closes done with the chain re-reviewed in the round",
+      o["status"] == "done"
+      and len(rev_st) == 2 and len(mid_st) >= 2
+      and op and op[0] < mid_st[1] < rev_st[1],
+      (o["status"], mid_st, rev_st, op))
+check("legE settle re-drives the cone once more and downstream runs once",
+      counts(o["lines"], report="REPORT-work") == {"report": 1}
+      and (rec_of(runs, "bnd_transitive", "review").get("rework") or {}).get("settled") == "approved",
+      (counts(o["lines"], report="REPORT-work"),
+       rec_of(runs, "bnd_transitive", "review").get("rework")))
+check("legE no faces remain", faces(runs, "bnd_transitive") == [])
+
+root, runs = fresh("bnd_fanbetween", [
+    fix_node(),
+    {"id": "fan", "type": "agent", "after": ["fix"], "goal": "fan-work",
+     "fanout": {"items": ["alpha", "beta"], "goal": "member {item}"}},
+    rev("review", "g", 1, mi=1, after=("fan",)),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+drive(root, runs, "bnd_fanbetween")
+o = observe(root, runs, "bnd_fanbetween")
+op = [i for i, e in enumerate(o["ev"]) if e.get("event") == "node.rework_open"]
+items = [i for i, e in enumerate(o["ev"])
+         if e.get("event") == "item.started" and e.get("node") == "fan"]
+rev_st = started_at(o["ev"], "review")
+c = counts(o["lines"], alpha="member alpha", beta="member beta")
+check("legE fan-between closes done with a SECOND full fan-out inside the round",
+      o["status"] == "done" and len(rev_st) == 2
+      and op and len([i for i in items if op[0] < i]) >= 2,
+      (o["status"], rev_st, items, op))
+check("legE both members ran in round 0 and again in the round (and at settle)",
+      c["alpha"] >= 2 and c["beta"] >= 2, c)
+check("legE settled approved, downstream once, no faces",
+      (rec_of(runs, "bnd_fanbetween", "review").get("rework") or {}).get("settled") == "approved"
+      and counts(o["lines"], report="REPORT-work") == {"report": 1}
+      and faces(runs, "bnd_fanbetween") == [],
+      (rec_of(runs, "bnd_fanbetween", "review").get("rework"),
+       counts(o["lines"], report="REPORT-work"), faces(runs, "bnd_fanbetween")))
+
+# ---------------------------------------------------------------- leg F (MF5)
+# The carrier itself prunes on the re-drive: explicit typed abort, honest
+# done, no face left behind.
+root, runs = fresh("bnd_prunecarrier", [
+    fix_node(),
+    rev("review", "h", 1, mi=1, when="out.fix.keep == true", on_skip="prune"),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+r = runs / "bnd_prunecarrier"
+wf.run_child = stamp_spy(r, "keep")
+_orig_child = wf.run_child
+try:
+    drive(root, runs, "bnd_prunecarrier")
+finally:
+    wf.run_child = _orig_child
+o = observe(root, runs, "bnd_prunecarrier")
+ab = ev_named(o["ev"], "node.rework_aborted")
+exit_rec = json.loads((r / "runner_exit.json").read_text()) if (r / "runner_exit.json").exists() else {}
+check("legF a skipped carrier ends the loop typed",
+      len(ab) == 1 and "skip" in str(ab[0].get("why", "")).lower(), ab)
+check("legF the run closes done — not graph stuck — with no face",
+      o["status"] == "done" and exit_rec.get("reason") != "graph stuck"
+      and faces(runs, "bnd_prunecarrier") == [],
+      (o["status"], exit_rec))
+check("legF the carrier committed skipped and its re-review never spawned a child",
+      rec_of(runs, "bnd_prunecarrier", "review").get("status") == "skipped"
+      and counts(o["lines"], review="REVIEW h") == {"review": 1},
+      (rec_of(runs, "bnd_prunecarrier", "review"), counts(o["lines"], review="REVIEW h")))
+
+print(f"\n{total - fails}/{total} checks passed")
+sys.exit(1 if fails else 0)

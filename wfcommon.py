@@ -114,6 +114,28 @@ REWORK_DEFAULT_ITERS = 1
 # the loop fires on "hold", casefold). Engine law, documented in grammar.md.
 REWORK_VERDICT_FIELD = "verdict"
 REWORK_HOLD = "hold"
+# #790 review MF2: the loop's durable face lives in its OWN directory at the
+# run root — `<run>/rework/<carrier>.json`. A node id is a filename stem, so
+# the old face path `nodes/<carrier>.rework.json` was addressable by an
+# ordinary node whose id ended in `.rework` (`review.rework` aliased `review`'s
+# face and the two writers deleted each other). A dot cannot address a
+# directory, so no legal id collides with this layout.
+REWORK_FACE_DIRNAME = "rework"
+
+
+def rework_face_dir(run):
+    """The face directory of a run dir (creator: the runner; reader: the run
+    read model). Faces are committed facts: written atomically, re-derived from
+    bytes at every scheduler pass."""
+    return Path(run) / REWORK_FACE_DIRNAME
+
+
+def open_rework_faces(run):
+    """Paths of every OPEN rework round face. One durable fact shared by the
+    terminal-status read and the replay rule (#790 review MF3a): a run with an
+    open face still owes its round and is never `done`."""
+    d = rework_face_dir(run)
+    return sorted(d.glob("*.json")) if d.is_dir() else []
 
 
 def _after_closure(node, byid_of):
@@ -6624,7 +6646,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         status = "failed"
     elif any(s == "failed" for s in states.values()):
         status = "failed"
-    elif all(s in ("done", "partial", "skipped") for s in states.values()):   # #4: partial closes the run
+    elif all(s in ("done", "partial", "skipped") for s in states.values()) \
+            and not open_rework_faces(r):   # MF3a (#790 review): an open face is unfinished work
         # WF-GRAFT-4: all-settled over a dead-end router is a FAILED close,
         # never a silent idle — the same scan the runner applies pre-finalize.
         status = "failed" if dead_end_forks(graph["nodes"], states,
@@ -6686,7 +6709,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # A validated exit already present before the node reads still outranks
     # stale PID liveness, including pre-existing on_exit recovery claims.
     verdict = str((exit_state or {}).get("reason") or "")
-    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()):
+    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()) \
+            and not open_rework_faces(r):   # MF3a: no success publishes over an unsettled face
         status = "done"
     elif verdict == "stopped":
         status = "stopped"
