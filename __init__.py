@@ -3057,13 +3057,21 @@ def _profile_error(graph):
 
 _TEAM_ARG_CAPS = {"team": 64, "lane_key": 128}
 
+def _team_arg_key_error(key, value):
+    """The ONE capped-string validator behind `team`/`lane_key` (exec W2 w2-004 merge):
+    non-empty string of at most _TEAM_ARG_CAPS[key] characters; returns the error dict or None."""
+    cap = _TEAM_ARG_CAPS[key]
+    if not isinstance(value, str) or not value.strip() or len(value) > cap:
+        return {"error": f"{key} must be a non-empty string of at most {cap} characters"}
+    return None
+
 def _team_args_error(args):
     """1.1 (RATIFY F1/F3): `team` (<=64) and `lane_key` (<=128) are optional non-empty strings."""
-    for key, cap in _TEAM_ARG_CAPS.items():
+    for key in _TEAM_ARG_CAPS:
         if key in args and args[key] is not None:
-            v = args[key]
-            if not isinstance(v, str) or not v.strip() or len(v) > cap:
-                return {"error": f"{key} must be a non-empty string of at most {cap} characters"}
+            err = _team_arg_key_error(key, args[key])
+            if err:
+                return err
     return None
 
 def _identity_stamps(args, graph, lib_name=None):
@@ -3165,9 +3173,7 @@ def _lane_state(key, entry):
             "needs_resume": unfinished and not live, "last_event_ts": _last_event_ts(r)}
 
 def _lane_key_error(key):
-    if not isinstance(key, str) or not key.strip() or len(key) > 128:
-        return {"error": "lane_key must be a non-empty string of at most 128 characters"}
-    return None
+    return _team_arg_key_error("lane_key", key)
 
 WHY_MIN = 80  # #50: the why-not-library receipt floor (charcount)
 
