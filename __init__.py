@@ -128,9 +128,13 @@ def _knob_bake(graph, args):
     A launch carrying NO knob bakes NOTHING (returns empty dicts): the run.json
     key set stays frozen for pre-existing readers, and the runner keeps its own
     DEFAULT_* fallbacks.
-    LAUNCH-ONLY (#580 B1): this bake runs at submit alone — an amend never
-    re-bakes (grammar.md line 7; the response carries knobs_frozen instead),
-    so the launch bake is the whole truth for a run's life.
+    LAUNCH-ONLY (#580 B1; the ONE narration of the launch-frozen law —
+    act_amend's knobs_frozen response just cites this): this bake runs at
+    submit alone — an amend NEVER re-bakes the knob family (grammar.md line 7's
+    promise made code). The runner's hot-reload seam re-reads graph.json only,
+    so a re-baked run.json would disagree with the live scheduler until
+    respawn; the launch bake is the whole truth for a run's life. An amend
+    answers knobs_frozen naming the values that stay in effect.
     A malformed owner cap or retry arg is NOT baked over: it rides back as the
     2nd element (the #42 fail-closed error) so every door refuses, never
     DEFAULTs silently."""
@@ -4953,12 +4957,9 @@ def act_amend(args):
     except Exception:
         pass
     meta = jload(r / "run.json", {}) or {}
-    # #24/#580 B1 (launch-frozen law — grammar.md line 7's promise made code):
-    # an amend NEVER re-bakes the knob family. The runner's hot-reload seam
-    # re-reads graph.json only, so a re-baked run.json would disagree with the
-    # live scheduler until respawn; the launch-time bake STANDS. The response
-    # says so whenever the run launched with baked knobs:
-    # knobs_frozen names the values that stay in effect for this run.
+    # knobs_frozen (law narrated once in the _knob_bake docstring): an amend
+    # never re-bakes, so the response names the launch-baked values that stay
+    # in effect whenever the run launched with baked knobs:
     _knobs_frozen = {k: meta[k] for k in KNOB_META_KEYS if k in meta} or None
     # An author-form amend of a composite run restamps run.json's include truth the
     # same way act_run writes it: the notes/provenance describing THIS graph, not
