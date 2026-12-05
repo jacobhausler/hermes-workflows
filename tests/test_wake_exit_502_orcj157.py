@@ -34,6 +34,14 @@ every POST with 502 (est-orcj9.157):
      every row undelivered, the non-zero re-raise intact (zap review B2 round
      2 on #749 — the net's bare notify() one-shot while ordinary closes got
      the ladder).
+  L5 ONE LADDER PER CRASH GENERATION — a crash INSIDE the scheduler (the
+     inner `except BaseException` in main()) must spend exactly the
+     configured attempts too: the inner net records the crash verdict and
+     re-raises, and the __main__ net is the SOLE owner of the crash-
+     generation retry ladder. Pre-fix both nets ran their own _notify_terminal
+     ladder for the same key, so a persistent 502 doubled the budget: 6 POSTs
+     / 6 undelivered rows against a 3-attempt ladder (zap review B2 round 3 on
+     #749). The delete-the-duplicate law: no guard flag, one call site.
 """
 import json
 import os
@@ -275,6 +283,60 @@ try:
                                and x.get("error_class") == "http_status"
                                and "502" in str(x.get("error", "")) for x in w3),
           str(w3))
+
+    # ---------- L5 inner scheduler crash: ONE ladder per crash generation ----------
+    # zap review B2 round 3 on #749: the inner `except BaseException` net in
+    # main() ran its OWN _notify_terminal ladder and re-raised; the __main__
+    # net then ran the ladder AGAIN for the same crash-generation key, so a
+    # persistent 502 spent 6 POSTs against a 3-attempt budget. The fault is
+    # injected on entry to the scheduler loop (before any dispatch) while the
+    # runner executes under runpy as __main__ — both nets in play, exactly the
+    # production shape (established by the round-2 reviewer probe).
+    posts.clear()
+    r5 = mk("orcj157-innercrash", [{"id": "never", "type": "agent",
+                                    "goal": "not dispatched"}], OWNER)
+    child = (
+        "import runpy, sys\n"
+        "src = sys.argv[1]\n"
+        "def trace(frame, event, arg):\n"
+        "    if (event == 'call' and frame.f_code.co_name == 'loop'\n"
+        "            and frame.f_code.co_filename == src):\n"
+        "        sys.settrace(None)\n"
+        "        raise RuntimeError('L5 synthetic scheduler fault')\n"
+        "    return None\n"
+        "sys.argv = [src, 'run', sys.argv[2]]\n"
+        "sys.settrace(trace)\n"
+        "runpy.run_path(src, run_name='__main__')\n")
+    log5 = open(tmp / "innercrash.runner.log", "w")
+    p5 = subprocess.Popen([sys.executable, "-c", child, str(ROOT / "wf.py"), r5.name],
+                          stdout=log5, stderr=subprocess.STDOUT, env=env(), cwd=str(ROOT))
+    rc5 = None
+    try:
+        rc5 = p5.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p5.kill()
+    check("L5 the inner crash exits bounded and non-zero (the re-raise still reaches the caller)",
+          rc5 is not None and rc5 != 0, f"rc={rc5}")
+    ex5 = supervisor_classify(r5)
+    check("L5 census reads the inner crash verdict from runner_exit.json",
+          ex5 == "crashed: RuntimeError: L5 synthetic scheduler fault", f"exit={ex5!r}")
+    w5 = [x for x in wakes(r5) if x.get("event") == "run.failed" and x.get("id")]
+    crash_ids5 = {x.get("id") for x in w5}
+    crash_posts5 = [s for s in posts if s["session"] == OWNER["session_id"]]
+    check("L5 the crash generation rode exactly the CONFIGURED ladder: 3 POSTs "
+          "(1 + the two '1,2' delays) — one net, not inner+outer doubled",
+          len(crash_posts5) == 3, f"posts={crash_posts5}")
+    check("L5 all attempts share the SAME crash-generation Idempotency-Key, matching the row set",
+          len(crash_ids5) == 1 and len({s["idem"] for s in crash_posts5}) == 1
+          and crash_posts5[0]["idem"] in crash_ids5,
+          f"ids={crash_ids5} posts={crash_posts5}")
+    check("L5 ONE ledger row set: exactly 3 rows, every one undelivered with the typed 502 class",
+          len(w5) == 3 and all(x.get("delivered") is False
+                               and x.get("error_class") == "http_status"
+                               and "502" in str(x.get("error", "")) for x in w5),
+          str(w5))
+    check("L5 the fault preceded dispatch: no node records",
+          not list((r5 / "nodes").glob("*.json")))
 
     # ---------- L1 config legs: the DEFAULT ladder is bounded too ----------
     e_save = os.environ.pop("WF_WAKE_TERMINAL_DELAYS", None)
