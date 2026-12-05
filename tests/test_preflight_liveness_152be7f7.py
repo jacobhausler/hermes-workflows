@@ -84,6 +84,8 @@ class FakeHTTPError(Exception):
 class EscapeLineOnly(Exception):
     """No status attr — str() alone is the oneshot.py:322 escape line (regex path)."""
 
+SERVED = []   # (provider, recorded-model) the double answered — its pseudo-catalog
+
 def fake_call_llm(behavior):
     def call_llm(task=None, provider=None, model=None, messages=None, max_tokens=None,
                  timeout=None, route_info=None, **kw):
@@ -92,6 +94,8 @@ def fake_call_llm(behavior):
         if route_info is not None:
             route_info.update(behavior.get("record",
                                 {"provider": str(provider or ""), "model": str(model or "")}))
+        SERVED.append((str(provider or ""),
+                       str((route_info or {}).get("model") or "")))
         exc = behavior.get("raise_")
         if callable(exc):  # per-route double: exc(provider, model) -> exception or None
             exc = exc(provider, model)
@@ -110,6 +114,10 @@ def set_ping(behavior):
     else:
         double = fake_call_llm(behavior)
         door._import_call_llm = lambda: double
+    # est-sy342.3: echo alone is not alive — the fake endpoint's catalog serves exactly
+    # the models it has answered with (deliberately echo-permissive; the echo-only
+    # TRAP is pinned in test_alias_provider_inheritance.py section 7).
+    door._provider_listing = lambda p: [m for (pp, m) in SERVED if pp == p] or None
 
 def _raise_import_error():
     raise ImportError("No module named 'agent'")

@@ -33,6 +33,10 @@ tests/test_routing_routes.py
 # Alias-versus-literal routing fixture; the mocked route tokens are asserted verbatim.
 tests/test_literal_provider_prefix_46.py
 tests/test_require_route_25.py
+# est-sy342.3: the inherited-provider inheritance fixture — the seat-chain tokens it
+# resolves, overrides and notes ARE the asserted data (field-shape replay; neutralizing
+# them would test nothing — same GUARD class as the fixture block above).
+tests/test_alias_provider_inheritance.py
 tests/test_metrics_0923.py
 tests/test_route_efforts_b3c98b2a.py
 # est-2ek.1.699: ONLY the fixture block — stock core folds '.'->'-' solely for

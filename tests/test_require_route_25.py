@@ -51,6 +51,8 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  {detail}" if detail and not cond else ""))
     fails += 0 if cond else 1
 
+SERVED25 = []
+
 def set_ping(behavior):
     if behavior is None:
         door._import_call_llm = lambda: (_ for _ in ()).throw(ImportError("No module named 'agent'"))
@@ -59,11 +61,16 @@ def set_ping(behavior):
                  timeout=None, route_info=None, **kw):
         if route_info is not None:
             route_info.update(behavior.get("record", {"provider": str(provider or ""), "model": str(model or "")}))
+        SERVED25.append((str(provider or ""), str((route_info or {}).get("model") or "")))
         exc = behavior.get("raise_")
         if exc is not None:
             raise exc
         return "pong"
     door._import_call_llm = lambda: call_llm
+    # est-sy342.3: echo alone is not alive — the fake endpoint's catalog serves exactly
+    # the models it answered with (the echo-only TRAP itself is pinned in
+    # test_alias_provider_inheritance.py section 7).
+    door._provider_listing = lambda p: [m for (pp, m) in SERVED25 if pp == p] or None
 
 class HTTP429(Exception): pass
 
