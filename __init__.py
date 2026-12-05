@@ -5312,42 +5312,38 @@ def act_redrive(args):
                     "them — watch with status/wait; transitions wake the owner session on their own"}
 
 def act_list(_args):
-    roots = [runs_root()]
-    legacy = _common.launch_runs_root()
-    if legacy != roots[0]:
-        roots.append(legacy)   # launch-root runs stay listed: the shared shelf's
-                               # default-seat runs and the pre-profile-fix ids
-    runs, seen = [], set()
+    def _row(r, lock_state):
+        st = run_state(r, telemetry=False, lock_state=lock_state)
+        if not st:
+            return None
+        row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
+               "terminal": _common.run_is_terminal(st["status"]),
+               "gate": (st["held_gate"] or {}).get("id"),
+               "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
+               "runner_live": st["runner_live"]}  # A2 one-read law
+        meta = jload(r / "run.json", {}) or {}
+        # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
+        # on the run.json this loop ALREADY loads (zero extra scans). Absent key or
+        # null = pre-identity run: counts toward total only. The flag rides as
+        # scratch to the LANDED-rows fold below (a dedupe-discarded twin never
+        # counts) and is popped there, so no payload key changes.
+        row["_dispatched"] = bool(meta.get("dispatched_by"))
+        for key in ("lane_key", "team"):
+            if key in meta:
+                row[key] = meta[key]
+        return (st["run_id"], row)
+
+    # The census ritual — roots-merge, iter_run_dirs(reverse=True), the ONE
+    # batch runner_lock_states probe (#44, applied to the door census too),
+    # est-2ek.1.762 realpath-hygiene, est-1n7gx total-order dedupe and
+    # run_summary over the complete census — rides the ONE wfcommon skeleton
+    # (exec x221; the dashboard's _scan_runs shares it).
+    roots, runs, summary = _common.census_scan(runs_root(), _row)
     dispatched_by_set = 0
-    # est-2ek.1.762 census hygiene: enumerate through wfcommon.iter_run_dirs —
-    # unique by RUN-DIR NAME across every scanned root (symlinked/profile
-    # roots multiply hits), never raw per-root iterdir.
-    scanned = _common.iter_run_dirs(roots, reverse=True)
-    # #44 (PR #47 C2 law, applied to the door census too): ONE batch probe child
-    # for the whole listing — run_state consumes the pre-observed lock state
-    # instead of spawning one probe child per row.
-    _lock_states = _common.runner_lock_states(scanned)
-    for r in scanned:
-        st = run_state(r, telemetry=False, lock_state=_lock_states.get(r))
-        if st and st["run_id"] not in seen:
-            seen.add(st["run_id"])
-            row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
-                   "terminal": _common.run_is_terminal(st["status"]),
-                   "gate": (st["held_gate"] or {}).get("id"),
-                   "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
-                   "runner_live": st["runner_live"]}  # A2 one-read law
-            meta = jload(r / "run.json", {}) or {}
-            # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
-            # on the run.json this loop ALREADY loads (zero extra scans). Absent key or
-            # null = pre-identity run: counts toward total only.
-            if meta.get("dispatched_by"):
-                dispatched_by_set += 1
-            for key in ("lane_key", "team"):
-                if key in meta:
-                    row[key] = meta[key]
-            runs.append(row)
-    out = {"runs": runs[:50], **_common.run_summary(
-        runs, live=sum(1 for row in runs if row["runner_live"]))}
+    for row in runs:
+        if row.pop("_dispatched"):
+            dispatched_by_set += 1
+    out = {"runs": runs[:50], **summary}
     # est-2ek.1.280: an EMPTY scan is the silent case the multi-profile papercut
     # burned 10h on (profile-scoped tool writes profiles/<p>/workflows while the
     # API globs the canonical root — both answer []). Emit the scanned roots,

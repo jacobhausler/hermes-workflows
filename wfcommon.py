@@ -7696,6 +7696,60 @@ def run_summary(runs, executed=None, live=None):
         counts["live"] = live
     return {"total": len(runs), "counts": counts}
 
+
+def census_scan(root, make_row, executed_fn=None):
+    """The ONE census-scan skeleton (exec x221): the ritual the door's
+    act_list and the dashboard's _scan_runs each hand-carried — roots-merge
+    (F1 #14: primary root first, the legacy launch root appended when
+    distinct, so launch-root runs stay listed), the ONE enumeration
+    iter_run_dirs(reverse=True) (est-2ek.1.762: unique by realpath across
+    every scanned root, never raw per-root iterdir), ONE batch
+    runner_lock_states probe for the whole census (#44: one probe child +
+    one ledger read, never one probe per row), first-seen dedupe on the row
+    key, and run_summary over the COMPLETE census (callers slice pages).
+
+    make_row(r, lock_state) -> (key, row) | None is the caller's projection
+    (the door's run_state row, the dashboard's _view); it runs once per
+    scanned dir. A row lands only when truthy and its key is unseen —
+    est-1n7gx (collapse-to-one): the order is TOTAL, not traversal luck
+    (iter_run_dirs name-DESCs within each root, names unique per root so the
+    pick key cannot tie; roots ride argument order, resolved first), so the
+    first-seen pick always keeps the resolved-root row; a torn dir never
+    reaches `seen` (no row, no counter), so a valid twin behind it still
+    lands. Rows must carry "status" and "runner_live" (run_summary's joins;
+    liveness is summed as a count over LANDED rows).
+
+    executed_fn (dashboard; est-7ps8 note 2): when supplied, the count of
+    landed dirs it answers true for is supplied to run_summary as `executed`
+    — a torn dir that never lands must not inflate the counter (executed >
+    total was the probe), and the measured zero (including) rides as a
+    supplied count. An omitted executed_fn keeps the count unmeasured: the
+    `executed` key stays absent (run_summary's supplied-versus-unmeasured
+    contract, v1.0.15 key set untouched).
+
+    Returns (roots, runs, summary): `roots` is the merged scan list,
+    resolved-first — callers render roots-on-empty (act_list's public
+    `roots`, est-2ek.1.280) or carry it as the scan record's private key
+    (_scan_runs' `_roots`, rendered by _list_runs)."""
+    roots = [root]
+    legacy = launch_runs_root()
+    if legacy != roots[0]:
+        roots.append(legacy)
+    scanned = iter_run_dirs(roots, reverse=True)
+    lock_states = runner_lock_states(scanned)
+    runs, seen = [], set()
+    executed = None if executed_fn is None else 0
+    for r in scanned:
+        made = make_row(r, lock_states.get(r))
+        if made and made[0] not in seen:
+            seen.add(made[0])
+            if executed_fn is not None and executed_fn(r):
+                executed += 1
+            runs.append(made[1])
+    return roots, runs, run_summary(runs, executed=executed,
+                                    live=sum(1 for row in runs
+                                             if row["runner_live"]))
+
 # ---------- amend preview (the replay-skip law the runner applies, computed ahead) ----------
 
 def _downstream(byid):

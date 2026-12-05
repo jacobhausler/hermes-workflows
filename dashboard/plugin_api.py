@@ -502,52 +502,27 @@ def _scan_runs():
     """The full census: every de-duplicated run VIEW (uncapped), plus the
     whole-census summary. est-ey31s: split out of _list_runs so the route can
     slice pages from ONE scan; response keys are produced by _list_runs."""
-    # F1 #14: merge the legacy launch root the way the door's act_list does — a
-    # pre-fix run opens by URL via _safe_run's find_run fallback and must also
-    # appear in the list. Resolved root wins on id collision.
-    # est-2ek.1.762 census hygiene: enumerate through wfcommon.iter_run_dirs
-    # (unique by REALPATH across every scanned root — a same-named torn stub
-    # in one root no longer hides the valid run in another; est-7ps8), and
-    # report how many rows EXECUTED (logs present).
-    # executed counts ONLY rows that land in `runs` (a valid, de-duplicated
-    # row) — dirs _view rejects never become rows, so they must not inflate
-    # the counter (zap non-blocking note 2). This listing ALWAYS measures:
-    # the actual count — including a measured zero — is supplied to
-    # run_summary, which renders an omitted count as the absent key
-    # (wfcommon.run_summary's supplied-versus-unmeasured contract).
     common = _workflow_common()
-    roots = [_root()]
-    legacy = common.launch_runs_root()
-    if legacy != roots[0]:
-        roots.append(legacy)
-    runs, seen = [], set()
-    executed = 0
-    # #44 (PR #47 round-3 sibling gap): 50 rows used to spawn 50 probe children.
-    # ONE batch probe child + ONE ledger read for the whole census now; _view
-    # consumes the pre-observed per-dir lock state (zero extra probes).
-    scanned = list(common.iter_run_dirs(roots, reverse=True))
-    # est-1n7gx (collapse-to-one law): the row order and the by-id pick-one below
-    # are TOTAL, not traversal luck: iter_run_dirs name-DESCs within each root
-    # (names unique per root — the key cannot tie) and takes roots in argument
-    # order (resolved first, legacy second), so `seen` first-seen dedupe always
-    # keeps the resolved-root row when two physically-distinct dirs carry the
-    # same view id. A torn dir never reaches `seen` (no row, no counter), so a
-    # valid twin behind it still lands.
-    _lock_states = common.runner_lock_states(scanned)
-    for r in scanned:
-        v = _view(r, lock_state=_lock_states.get(r))
-        if v and v["id"] not in seen:
-            seen.add(v["id"])
-            # est-7ps8 (note 2): count EXECUTED only for rows that land in
-            # `runs` — a torn dir that never reaches the list must not
-            # inflate the counter (executed > total was the probe).
-            if run_executed(r):
-                executed += 1
-            runs.append(v)
-    summary = common.run_summary(runs, executed=executed,
-                                 live=sum(v["runner_live"] for v in runs))
+
+    def _row(r, lock_state):
+        v = _view(r, lock_state=lock_state)
+        return None if not v else (v["id"], v)
+
+    # The census ritual — roots-merge, iter_run_dirs(reverse=True), the ONE
+    # batch runner_lock_states probe (#44: the 50-rows-spawn-50-probe children
+    # bug; _view consumes the pre-observed per-dir lock state), the
+    # est-2ek.1.762/est-7ps8 realpath-hygiene enumeration, the est-1n7gx
+    # total-order seen-dedupe and run_summary — rides the ONE wfcommon
+    # skeleton (exec x221; the door's act_list shares it). executed_fn counts
+    # EXECUTED only for LANDED rows (est-7ps8 note 2: a torn dir that never
+    # reaches the list must not inflate the counter — executed > total was the
+    # probe); this listing ALWAYS measures, so the count — including a
+    # measured zero — is supplied (wfcommon.run_summary's
+    # supplied-versus-unmeasured contract).
     # _roots is the scan record's private key: _list_runs renders it as the
     # public `roots` ONLY on an empty census, exactly as before the split.
+    roots, runs, summary = common.census_scan(_root(), _row,
+                                              executed_fn=run_executed)
     return {"_roots": [str(x) for x in roots], "runs": runs, **summary}
 
 
