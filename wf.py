@@ -7646,9 +7646,7 @@ def _core_handoff_snapshot(meta, seat_pids=None):
     seats = {p for p in seat_pids if isinstance(p, int) and p > 0}
     if not seats:
         return 0
-    seen = meta.get("_core_handoff_seen")
-    if seen is None:
-        seen = meta["_core_handoff_seen"] = set()
+    seen = set()
     try:
         rows = _sidecar_read(run)
     except OSError:
