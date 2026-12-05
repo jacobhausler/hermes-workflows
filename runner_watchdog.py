@@ -68,6 +68,10 @@ import os
 import time
 from pathlib import Path
 
+# Terminality has ONE home: the door's predicate (`_COMMON.run_is_terminal`,
+# wfcommon.RUN_TERMINAL). Nothing is mirrored here — `partial` is a committed
+# verdict (est-3acn), never orphaned work, and that law rides the shared set.
+
 REDRIVE_NAME = "redrive.request"
 REDRIVE_TTL_S = 3600.0
 NOTICE = "This notice grants no new scope and revokes no existing authority."
@@ -277,7 +281,7 @@ def _prune_run_corpses(r, st):
     """One run dir, one tick: a terminal verdict over a not-live runner makes
     `wf.pid` a corpse and any pending continuation moot."""
     removed = []
-    if st["status"] in _COMMON.TERMINAL_STATUSES and not st.get("runner_live"):
+    if _COMMON.run_is_terminal(st["status"]) and not st.get("runner_live"):
         try:
             (Path(r) / "wf.pid").unlink()
             removed.append(str(Path(r) / "wf.pid"))
@@ -320,7 +324,7 @@ def _prune_lanes(states):
                 if not rid:
                     prune = True                   # an entry with no claim is already a corpse
                 elif rid in states:
-                    prune = (states[rid]["status"] in _COMMON.TERMINAL_STATUSES
+                    prune = (_COMMON.run_is_terminal(states[rid]["status"])
                              and not states[rid].get("runner_live"))
                 elif not (root / str(rid)).is_dir() and not (roots[0] / str(rid)).is_dir():
                     prune = True                   # orphaned: a claim whose run dir is gone
@@ -412,7 +416,7 @@ def tick(door=None):
         if not st:
             continue
         states[r.name] = st
-        if st["status"] in _COMMON.TERMINAL_STATUSES:
+        if _COMMON.run_is_terminal(st["status"]):
             pruned += _prune_run_corpses(r, st)
             continue
         active += 1
