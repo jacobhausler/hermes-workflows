@@ -1450,6 +1450,7 @@ def _evidence_amendments(run, trigger):
             new_byid = {n["id"]: n for n in (row.get("new") or {}).get("nodes", [])}
             memo_new = {}
             added, removed, changed, unchanged = [], [], [], []
+            changed_rows = []
             for nid, n in new_byid.items():
                 to_efp = efp(new_byid, n, memo=memo_new)
                 if nid not in old_byid:
@@ -1460,7 +1461,15 @@ def _evidence_amendments(run, trigger):
                         from_efp = efp(old_byid, old_byid[nid])
                     except Exception:
                         from_efp = None
-                    (changed if from_efp != to_efp else unchanged).append(nid)
+                    if from_efp != to_efp:
+                        changed.append(nid)
+                        # The boundary row serializes the triple the loop ALREADY
+                        # computed (guarded — the efp cycle law answers '?' and never
+                        # raises, so guarded and unguarded agree): no second efp pass.
+                        changed_rows.append({"id": nid, "from_efp": from_efp,
+                                             "to_efp": to_efp})
+                    else:
+                        unchanged.append(nid)
                 if from_efp is None or from_efp != to_efp:
                     nd = Path(run) / "nodes" / nid.replace("/", "_").replace("\\", "_")
                     nd.mkdir(parents=True, exist_ok=True)
@@ -1474,10 +1483,7 @@ def _evidence_amendments(run, trigger):
                 f.write(json.dumps({"ts": now(), "event": "amendment.applied",
                                     "rev": rev, "trigger": trigger, "added": added,
                                     "removed": removed,
-                                    "changed": [{"id": nid,
-                                                 "from_efp": efp(old_byid, old_byid[nid]),
-                                                 "to_efp": efp(new_byid, new_byid[nid], memo=memo_new)}
-                                                for nid in changed],
+                                    "changed": changed_rows,
                                     "unchanged": unchanged}) + "\n")
             evidenced.add(rev)
             # est-orcj9.364: an amend that rewires the flag CARRIER clears the
@@ -1584,12 +1590,8 @@ def _respawn_attempt_record(run, meta, byid):
         except OSError:
             pass
         # az9: the boot scan IS a reconcile pass — one audit row per respawn
-        # pass and nothing louder. Re-notice dedupe is the wake funnel's law
-        # (notify() settles owner wakes against the ledger tail), not a stamp
-        # this pass keeps. A move found HERE is narrated without an owner
-        # POST: the loud voice of a dead runner is the tick's REAP wake
-        # (E23 — one wake per death scene), and the boundary the re-drive
-        # reaches (the settled-failed branch) owns its own transition notice.
+        # pass and nothing louder. Funnel dedupe, E23 reap-wake, and the
+        # settled-failed branch's notice ownership: law in the block below.
         reconcile_pass(run)
     except Exception:
         meta.setdefault("_effects_valid", [])
@@ -1618,9 +1620,7 @@ def _respawn_attempt_record(run, meta, byid):
 def reconcile_pass(run):
     """ONE reconcile pass over `run` (the law above): exactly one audit row
     (`run.reconcile`) naming the amendment generation the pass read, nothing
-    louder. Whether a re-driven run costs the owner a turn is the funnel's
-    call, not this pass's: the call site's own wake is deduped by notify()
-    against the ledger tail."""
+    louder."""
     log(Path(run), "run.reconcile", rev=_wake_rev(Path(run)))
 
 def _crash_gen(run):
@@ -4327,6 +4327,10 @@ _MODEL404_TOKENS = ("error code: 404", "http 404")
 # naming a cap stays unpinnable, the 0923 law).
 _CAP_TOKENS = ("tool-call limit", "tool call limit", "turn limit",
                "max_turns", "max_iterations_reached(")
+# Collapse-to-one (AGENTS 4c.12): the stdout-pinnable subset is the tuple's
+# first three entries — insertion order IS the contract (see the 0923 law
+# comment above: the last two are report-TEXT-only). Derive, never re-type.
+_STDOUT_CAP_TOKENS = _CAP_TOKENS[:3]
 # The CLOSED set every node.failed (record + event) must carry (sprint101 #3).
 ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "timeout", "transport", "transport_exhausted",
@@ -4580,9 +4584,8 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
                        cue_sink=None):
     """Returns True when THIS spawn may stop checking the counter: either the
     cue was injected now, or the run-level claim already exists (an earlier
-    generation of this (node,index) earned it — respawn idempotence).
-    The claim stamps the EARNING spawn so _steer_bake can tell 'cue belongs to
-    THIS generation' from 'stale cue — drain on respawn' (E14). `cue_sink`
+    generation of this (node,index) earned it — respawn idempotence; the claim
+    stamp itself follows the E14 law above). `cue_sink`
     (fan-out straggler census, WP-20) is a caller-owned set: every (node,index)
     whose cue EXISTS after this call — injected now or claimed by a prior
     generation — is booked there, so the straggler audit row answers
@@ -4646,7 +4649,7 @@ def _quota_note(model, marker, provider=None):
     law, at the stamp seam): the mark names the subscription that died, not the
     bare model name shared across providers — a door-side refusal against a
     different subscription is a false refusal."""
-    import os, re, time, json, tempfile
+    import tempfile
     m = _QUOTA_HORIZON_RE.search((marker or "").lower())
     if m and m.group(2).startswith(("h",)):
         hours = int(m.group(1))
@@ -4719,7 +4722,7 @@ def _classify_rc_output(out):
     if _RATELIMIT_BANNER_RE.search(low):
         return "ratelimit", marker      # est-t0vz (issue #54): credential-window 429 —
                                         # its own bounded park, not the 5s/20s ladder
-    if any(t in low for t in ("tool-call limit", "tool call limit", "turn limit")):
+    if any(t in low for t in _STDOUT_CAP_TOKENS):
         return "cap_exhausted", marker
     if any(t in low for t in _TRANSPORT_TOKENS):
         return "transport", marker
@@ -6559,7 +6562,7 @@ def _kill_registered_children(meta, reason):
             try: os.killpg(os.getpgid(p), signal.SIGKILL)
             except Exception: pass
         dead, still = _wait_pids_dead(pids, _proctree_kill_proof_s(meta))
-        if log is not None and run is not None:
+        if run is not None:      # `log` is the module def — never rebound
             try:
                 log(run, "runner.term_kill", pids=sorted(pids),
                     proof="dead" if dead else "stuck", stuck=still, reason=reason)
@@ -8783,8 +8786,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # WP-20: cue_sink (fan-out items only) is the wave's straggler census
     # `injected` set, owned by the caller like seat_hold: an existing claim
     # from a prior generation is booked, so an already-cued item never reads
-    # as silent on the wave that inherited the claim.
-    if cue_sink is not None and index is not None and _budget_cue_claimed(run, node, index):
+    # as silent on the wave that inherited the claim. ONE stat per call — the
+    # watch-loop cue_alive reuses this read (the claim's only writer,
+    # _budget_cue_inject, first runs inside the watch loop, after that init).
+    _cue_claimed = _budget_cue_claimed(run, node, index)
+    if cue_sink is not None and index is not None and _cue_claimed:
         cue_sink.add(index)
     # #116: harvest validates against the same engine-stripped view as the happy
     # path — a death's fenced answer is not killed for omitting the disclosure.
@@ -9056,7 +9062,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # est-g2xx (B): take a GLOBAL agent seat BEFORE the spawn clock starts (a seat
     # wait must never eat the silence window or the wall). Full = BLOCK, bounded
     # by the node wall; expiry is a typed seat_wait failure, never a blind spawn.
-    _seat_wall = _node_wall(node, meta)
+    _seat_wall = _declared_s
     _seat_w0 = time.time()
     _cancelled = (lambda: meta["_stop"].is_set() or _lane_killed(run, node["id"])
                   or (seat_cancel is not None and seat_cancel.is_set()))
@@ -9426,8 +9432,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 reasons=list(_clamp_reasons) or ["bake"])
         deadline = t0 + wall if wall is not None else float("inf")
         silence_deadline = t0 + first_msg_s if first_msg_s > 0 else None
-        timeout_s = wall if isinstance(wall, (int, float)) \
-            else _node_wall(node, meta)
+        timeout_s = wall if isinstance(wall, (int, float)) else _declared_s
         final_reply = ""
         # #61: live tree accounting — children are attributed to this spawn ONLY
         # while it lives (after death+reap they reparent); the pgid walk reaches the
@@ -9439,7 +9444,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # est-bbfy: pre-cap persist/finish budget cue — one watch per spawn, dead
         # once the run-level claim exists (respawn idempotence via the marker file).
         cue_margin = _budget_cue_margin(meta)
-        cue_alive = not _budget_cue_claimed(run, node, index)
+        cue_alive = not _cue_claimed
         cue_next = 0.0
         cue_home = route.get("profile_home") if route else None
         # HW-CEIL: per-node ceiling enforcement. The sidecar is rewritten per
@@ -9931,7 +9936,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # prose coercion — coerced progress chatter is exactly the lie this gate
     # refuses. Dead-or-empty returns None and every verdict below is the
     # pre-#61 path, byte-identical.
-    _hv_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
+    _hv_schema = harvest_schema   # same engine-stripped view as the happy path (#116)
     # est-c4wx4: answer-first covers this gate too via the one funnel. An
     # exit-0 spawn whose tree outlived the turn is the SAME disease as a wall
     # death — the work is done, the answer is on disk, only the fence is
@@ -10007,7 +10012,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     if parsed is not None and perr is None:
         # #116: the disclosure key is engine-owned (stamped into the record at
         # commit); its absence in a child answer is never a schema failure.
-        errs = validate(parsed, strip_engine_disclosure(schema, (node or {}).get("substrate_substituted")))
+        errs = validate(parsed, _hv_schema)
         valid_answer = not errs
     if valid_answer:
         # healthy: extract_json verdict + an empty tree. Record shape
@@ -11972,7 +11977,7 @@ def _unmet_partial(node, states, released=()):
 
 def _dead_letter(run, failed, byid):
     """est-ij0: per failed node, the committed attempt ledger — error_class,
-    attempts, whether the final capture was empty, attempts_log (each entry now
+    attempts, whether the final capture was empty, attempts_log (each entry
     carries its own tool/api counts), and `last` = the final attempt's counts.
     One state.db read for the run; a missing ledger is reported as such."""
     try:
