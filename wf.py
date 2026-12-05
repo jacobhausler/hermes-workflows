@@ -11278,13 +11278,10 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                             "error_class": rj.get("error_class"),
                                             "ms": rj.get("ms"),
                                             "output": rj.get("output")})
-                        body = json.dumps(payload, ensure_ascii=False, indent=1,
-                                          default=str)
-                        if len(body) > AUTO_INPUTS_CAP:
-                            body = body[:AUTO_INPUTS_CAP] + "\n…[truncated; full records at nodes/]"
-                        goal = (cons_partner.get("goal") or "") + \
-                            f"\n\n## Batch {b} — {len(its)} finished fan-out members (indices {its})\n" \
-                            f"```json\n{body}\n```"
+                        goal = (cons_partner.get("goal") or "") + "\n\n" + _inputs_block(
+                            f"## Batch {b} — {len(its)} finished fan-out members (indices {its})",
+                            payload, AUTO_INPUTS_CAP, indent=1,
+                            marker="…[truncated; full records at nodes/]")
                         sk = skey_for(run, byid, cons_partner, b)
                         log(run, "consolidate.batch.started", node=nid, partner=cons_partner["id"],
                             batch=b, items=its, skey=sk)
@@ -12102,9 +12099,14 @@ def _on_fail_catch(run, rs, states):
 INPUTS_CAP = 12000
 AUTO_INPUTS_CAP = 8000   # #9/#10 lane: per-parent byte cap for auto-injected parents
 
-def _inputs_block(label, val, cap):
-    s = json.dumps(val, ensure_ascii=False, indent=2, default=str)
+def _inputs_block(label, val, cap, indent=2, marker=None):
+    # indent/marker are the batch-payload seam (w2-052 merge): a caller that
+    # must keep legacy goal bytes passes indent=1 and a fixed marker riding
+    # inside the fence; every injection path keeps the defaults byte-identical.
+    s = json.dumps(val, ensure_ascii=False, indent=indent, default=str)
     if len(s) > cap:
+        if marker is not None:
+            return f"{label}\n```json\n{s[:cap]}\n{marker}\n```"
         path = f"nodes/{str(label).split('.')[0]}.json"
         s = (s[:cap]
              + f"\n…[truncated {len(s) - cap} chars; full record at {path}]")
