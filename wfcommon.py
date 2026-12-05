@@ -7943,16 +7943,20 @@ def seat_cap_error(e):
             "the per-run opt-out stays graph/run.json max_seats: 0)")
 
 
-def config_lite_lookup(section_want, key_want):
-    """One YAML-lite scalar-key scan of <home>/config.yaml for bare hosts — the
-    shape seat_max_seats hand-copied, cron_bridge's tick_schedule row, and
-    seat_forbidden_models' list-shaped cousin (est-2ek.1.856). Unreadable
-    config reads as None, never fatal."""
+def config_lite_lookup(section_want, key_want, shape="scalar"):
+    """The ONE YAML-lite key scan of <home>/config.yaml for bare hosts (exec x231
+    merges seat_forbidden_models' bespoke list arm in; est-2ek.1.856). shape
+    "scalar" returns the quoted-stripped value of `key_want: <value>` (first hit
+    wins); shape "list" collects the block-list items under `key_want:` and parses
+    a simple flow list via json (malformed scalar falls back to the raw string),
+    and a malformed list body returns that text — fail-closed, never an empty
+    ban. Unreadable config or a missing key reads as None, never fatal."""
     try:
         lines = (hermes_home() / "config.yaml").read_text().splitlines()
     except OSError:
         return None
-    section = None
+    section = key = None
+    values = []
     for line in lines:
         line = line.split(" #", 1)[0]
         if not line.strip() or line.lstrip().startswith("#"):
@@ -7960,12 +7964,28 @@ def config_lite_lookup(section_want, key_want):
         indent = len(line) - len(line.lstrip())
         text = line.strip()
         if indent == 0:
-            section = text.partition(":")[0]
+            section, key = text.partition(":")[0], None
         elif section == section_want and indent == 2:
             key, _, scalar = text.partition(":")
-            if key == key_want and scalar.strip():
-                return scalar.strip().strip("'" + '"')
-    return None
+            if key != key_want:
+                continue
+            if shape == "scalar":
+                if scalar.strip():
+                    return scalar.strip().strip("'" + '"')
+                continue
+            if scalar.strip():
+                # Simple flow list is supported; malformed scalar remains malformed.
+                try:
+                    import json
+                    return json.loads(scalar.strip())
+                except (ValueError, TypeError):
+                    return scalar.strip()
+        elif section == section_want and key == key_want and indent > 2:
+            if text.startswith("- "):
+                values.append(text[2:].strip().strip("'\""))
+            else:
+                return text  # malformed list, not an empty ban
+    return values if shape == "list" else None
 
 
 def seat_max_seats(dotenv_reader=None, with_source=False):
@@ -8035,36 +8055,12 @@ def seat_forbidden_models():
             return (cfg.get("model") or {}).get("workflows_forbidden_models", [])
     except Exception:
         pass
-    home = hermes_home()
-    try:
-        lines = (home / "config.yaml").read_text().splitlines()
-    except OSError:
-        return []
-    section = key = None
-    values = []
-    for raw in lines:
-        line = raw.split(" #", 1)[0]
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        text = line.strip()
-        if indent == 0:
-            section, key = text.partition(":")[0], None
-        elif section == "model" and indent == 2:
-            key, _, scalar = text.partition(":")
-            if key == "workflows_forbidden_models" and scalar.strip():
-                # Simple flow list is supported; malformed scalar remains malformed.
-                try:
-                    import json
-                    return json.loads(scalar.strip())
-                except (ValueError, TypeError):
-                    return scalar.strip()
-        elif section == "model" and key == "workflows_forbidden_models" and indent > 2:
-            if text.startswith("- "):
-                values.append(text[2:].strip().strip("'\""))
-            else:
-                return text  # malformed list, not an empty ban
-    return values
+    # exec x231: the bespoke bare-CLI list scan merged into config_lite_lookup's
+    # shape="list" arm — one YAML-lite reader for both shapes. A malformed body
+    # reads back as non-empty text (fail-closed, never an empty ban); missing
+    # config or key is the only opt-out (None reads as []).
+    v = config_lite_lookup("model", "workflows_forbidden_models", shape="list")
+    return [] if v is None else v
 
 # ---------- #116: confidence_substrate — the estate's sanctioned fallback ladder ----------
 # When a node's PINNED confidence route is proved dead at submit the #25 gate
