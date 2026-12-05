@@ -988,7 +988,6 @@ def model_preflight(requests, seat_raw):
     error string or None. Exactly one call site (no duplicate resolution logic).
     """
     aliases = dict((seat_raw or {}).get("aliases") or {})
-    default = (seat_raw or {}).get("default")
     dead = {}
     route_errs = []
     for req in requests:
