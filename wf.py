@@ -3499,9 +3499,7 @@ def fmt_goal(text, item, idx):
     and dotted {item.FIELD} both resolve off the item dict; {item}/{index}
     ship the handles; {item.item}/{item.index} and tokens no field answers ship
     verbatim — _dangling_placeholders names those loudly (fb12da4)."""
-    class D(dict):
-        def __missing__(self, k): return "{" + k + "}"
-    fields = D(item) if isinstance(item, dict) else D()
+    fields = dict(item) if isinstance(item, dict) else {}
     if "item" not in fields:
         fields["item"] = item if isinstance(item, str) else json.dumps(item, ensure_ascii=False)
     fields["index"] = idx
