@@ -4,8 +4,9 @@
   BUDGET_CUE_POLL_S — GLOBAL truth multiplied by fan width, no shared
   reader, no backoff; that fold is what ground the field window's state.db
   under ~11 concurrent handles. Round 3's answer — single-flight with the
-  peer WAIT bounded to one tree-watch tick — still held at review: ANY
-  synchronous fold inside the monitor loop delays the next fresh #61 tree
+  peer WAIT bounded to one tree-watch tick — was overruled at round-4
+  review: ANY synchronous fold inside the monitor loop delays the next
+  fresh #61 tree
   watch across a descendant-attach window, and the reviewer's cadence
   fixture answered false-clean `done` beside a live reparented survivor 3/3
   at c1270037 and at its merge tree (main and the no-wait ablation returned
@@ -13,11 +14,13 @@
   moved. The monitor thread now touches ZERO SQLite on the cue path:
   `_cue_metrics` stamps demand and rides the last value a runner-wide
   demand-gated daemon poller published (or honest absence — the cue is
-  advisory, once per run, and re-earns itself next cycle; first observation
-  slips by at most one poll period, margin turns). The poller folds each
-  demanded key at most once per BUDGET_CUE_POLL_S, publishes without
-  holding a lock across the fetch, skips mid-fetch keys, and STOPS folding
-  a key two periods after its last demand stamp — bounded and
+  advisory, once per run, and re-earns itself next cycle; delivery is
+  demand-window-scoped — a stalled fold can only delay the poller thread
+  and starve the advisory cue, never the #61 watch, a stop/wall check or
+  shutdown, and no hard one-period delivery bound is claimed). The poller
+  folds each demanded key at most once per BUDGET_CUE_POLL_S, publishes
+  without holding a lock across the fetch, skips mid-fetch keys, and STOPS
+  folding a key two periods after its last demand stamp — bounded and
   self-cleaning at every scale. Measured on this mechanism (leg B, width-8
   fixture state.db, aligned all-cooking window): state.db opens at bound
   <= 2/s (pre-fix ~8/s width-proportional) and read syscalls well under
