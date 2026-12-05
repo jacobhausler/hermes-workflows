@@ -2936,43 +2936,6 @@ def admission_ledger_errors(graph, run_dir=None):
 # composes with, and the stdlib-only core stays independent of the door (the door
 # delegates here; this module never imports the door).
 
-STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_policy",
-                         "provenance", "grammar", "include",
-                         # est-bwv0h: `params` — the typed launch contract (declaration
-                         # in the row; the graph IS its manifest). Supersedes the #126
-                         # run_context contract for graphs that carry it; co-declaration
-                         # is refused (one contract per graph).
-                         "params",
-                         "concurrency", "item_concurrency",  # #100: optional run-level limits
-                         # #24/#580 B2: the run-level retry ladder knob joins the
-                         # table as a FIRST-CLASS key (was door-only via an
-                         # extra_keys hack — the shelf, measured with the shared
-                         # validate_graph_full, refused what direct submission
-                         # accepted). Shape law stays door-side (_knob_errors).
-                         "retry",
-                         # est-3acn: RunBudget — an optional run-wide token cap
-                         # ({"tokens": N}); enforced pre-dispatch, graceful
-                         # budget_exhausted partial. USD is deliberately NOT a
-                         # key: token-only per the repo cost-trust law
-                         # (issue #124 scope decision 2026-10-14).
-                         "budget",
-                         # est-2ek.1.166: the version handshake — an author may
-                         # declare the minimum plugin version the graph needs;
-                         # a stale runner refuses LOUDLY at arm time, naming both.
-                         "requires_plugin",
-                         # est-2ek.1.158: the node whose output IS the run verdict.
-                         "result", "on_exit",
-                         # WF-GRAFT-1 (est-1f7cn): the graph-wide wake-noise DEFAULT
-                         # ("full" | "quiet" | "silent"); a node's own `wake_tier`
-                         # overrides it. Validated by value below; honored by
-                         # wf._wake_suppression at the notify seam.
-                         "wake_tier",
-                         # #126 (est-syim): machine-readable {run.KEY} binding contract —
-                         # {required?: [ids], defaults?: {id: non-empty str}}; shape
-                         # validated here (run_context_contract_errors), enforced at run
-                         # launch BEFORE any run write (typed missing-key refusal).
-                         "run_context"}
-
 # ---------- #509: door UX on unknown-key refusals (grammar-layer registry) ----------
 # A bare `unknown graph key; allowed: [...]` made a key that EXISTS in a known
 # grammar layer (a newer plugin, a different layer) read the same as pure junk:
@@ -2985,31 +2948,62 @@ STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_poli
 #       the audit), the note says so explicitly;
 #   (c) a near-miss key gets the difflib-mearest accepted suggestion.
 # RELEASE LAW (AGENTS 4d): a new top-level graph key adds a row HERE with the
-# release that first accepts it; the test gate refuses a STRUCTURAL_GRAPH_KEYS
-# member with no row. Values are the first TAG at which acceptance is PROVEN
-# (tag-probe of this set / its predecessors) — never earlier, so the floor a
-# stale door prints is upgrade-sufficient, not a promise the named release
-# might still refuse. Re-derive: probe STRUCTURAL_GRAPH_KEYS membership at
+# release that first accepts it; THIS table is the single structural
+# enumeration — STRUCTURAL_GRAPH_KEYS is derived from its keys below, so a
+# member with no row cannot exist. Values are the first TAG at which acceptance
+# is PROVEN (tag-probe of this key set / its predecessors) — never earlier, so
+# the floor a stale door prints is upgrade-sufficient, not a promise the named
+# release might still refuse. Re-derive: probe the accepted top-level key set at
 # every `git tag` (tests/test_door_ux_509.py cites the recipe).
 GRAPH_KEY_MIN_VERSION = {
     "name": "0.9.0", "nodes": "0.9.0", "description": "0.9.0",
     "defaults": "1.0.1",
     "grammar": "1.1.1",
+    # #100: optional run-level limits (positive integers, validated in
+    # structural_graph_errors).
     "concurrency": "1.1.4", "item_concurrency": "1.1.4",
-    # #24 knob family's retry row: floor is the NEXT feature release (never
+    # #24/#580 B2: the run-level retry ladder knob is a FIRST-CLASS key (was
+    # door-only via an extra_keys hack — the shelf, measured with the shared
+    # validate_graph_full, refused what direct submission accepted). Shape law
+    # stays door-side (_knob_errors). Floor is the NEXT feature release (never
     # earlier than proven — a 1.4.3 door genuinely refuses top-level retry).
     "retry": "1.4.4",
     "include": "1.3.0", "model_policy": "1.3.0", "provenance": "1.3.0",
+    # est-2ek.1.166: the version handshake — an author may declare the minimum
+    # plugin version the graph needs; a stale runner refuses LOUDLY at arm
+    # time, naming both.
     "requires_plugin": "1.3.1",
+    # est-2ek.1.158: the node whose output IS the run verdict.
     "result": "1.3.2",
+    # #129: the agent reserved for terminal cleanup (workflow_nodes excludes it
+    # from the ordinary DAG).
     "on_exit": "1.3.7",
+    # est-3acn: RunBudget — an optional run-wide token cap ({"tokens": N});
+    # enforced pre-dispatch, graceful budget_exhausted partial. USD is
+    # deliberately NOT a key: token-only per the repo cost-trust law
+    # (issue #124 scope decision 2026-10-14).
     "budget": "1.3.9",
+    # est-bwv0h: `params` — the typed launch contract (declaration in the row;
+    # the graph IS its manifest). Supersedes the #126 run_context contract for
+    # graphs that carry it; co-declaration is refused (one contract per graph).
+    # #126 (est-syim): `run_context` — machine-readable {run.KEY} binding
+    # contract ({required?: [ids], defaults?: {id: non-empty str}}); shape
+    # validated in structural_graph_errors (run_context_contract_errors),
+    # enforced at run launch BEFORE any run write (typed missing-key refusal).
     "params": "1.4.0", "run_context": "1.4.0",
-    # WF-GRAFT-1: wake-noise tiers. Floor is the next feature release (never earlier
-    # than proven — a 1.3.x door genuinely refuses this key, so the hint a stale door
-    # prints stays upgrade-sufficient).
+    # WF-GRAFT-1 (est-1f7cn): the graph-wide wake-noise DEFAULT
+    # ("full" | "quiet" | "silent"); a node's own `wake_tier` overrides it.
+    # Validated by value in structural_graph_errors; honored by
+    # wf._wake_suppression at the notify seam. Floor is the next feature
+    # release (never earlier than proven — a 1.3.x door genuinely refuses this
+    # key, so the hint a stale door prints stays upgrade-sufficient).
     "wake_tier": "1.4.0",
 }
+
+# THE single structural enumeration (one table, no drift possible): the closed
+# top-level graph-key set IS the registry's key set. The door's accepted set is
+# this ∪ its own extra_keys (structural_graph_errors).
+STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 
 # The truth of THIS module — what this process loaded. plugin_version() above
 # reads plugin.yaml FROM DISK: file truth. On the reload boundary the two split
