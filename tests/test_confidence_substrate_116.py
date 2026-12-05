@@ -81,6 +81,11 @@ def set_ping(behavior):
             raise exc
         return "pong"
     door._import_call_llm = lambda: call_llm
+    # est-sy342.3 echo alone is not alive: the fake endpoint's catalog serves exactly
+    # the routes it answers on, so alive legs keep proving and dead legs never reach it.
+    door._provider_listing = (lambda p, _b=behavior:
+                              [m for k in _b if isinstance(k, tuple) and k[0] == p
+                               for _pp, m in [k]] or None)
 
 DEAD = {}                                     # everything 429s
 def alive(*routes):                           # named (provider, model) pairs answer

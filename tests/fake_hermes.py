@@ -690,8 +690,9 @@ if _FAKE_MODE == "create_fail":
     # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
     # spawns fail (FAKE_CREATE_FAILS, default always), later spawns answer.
     # Counter keys: per goal line, or ONE shared run counter with
-    # FAKE_CREATE_SHARED=1 (the overlapping-failures pin: the first K spawns
-    # die regardless of which item they carry).
+    # FAKE_CREATE_SHARED=1 uses ONE counter for every goal line (the
+    # storm-cap pin: the first K spawns die regardless of which item they
+    # carry).
     # FAKE_CREATE_API=1 registers a state.db row with api_calls=2 before dying
     # (the contradicting-ledger control: a create death that billed work must
     # stay terminal). FAKE_CREATE_FENCED=1 rides a schema-valid fence along
@@ -703,6 +704,10 @@ if _FAKE_MODE == "create_fail":
     if os.environ.get("FAKE_ATTEMPT_DIR"):
         os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
         _cf_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "cf-" + _cf_key)
+        # (merge 2026-12-05: main's `.gen` generation-claim fix for the
+        # shared counter is subsumed — the claims/ scheme below serializes
+        # EVERY key and resets with the fixture dir, the property both
+        # pins need.)
         # Atomic bump: concurrent lanes read the counter mid-launch, and a bare
         # truncate-write lets a sibling observe the empty window (int('') is a
         # spurious rc=1 death), while a read-then-write bump silently LOSES a
@@ -730,10 +735,11 @@ if _FAKE_MODE == "create_fail":
         if _cf_hold:
             time.sleep(_cf_hold)
         if os.environ.get("FAKE_CREATE_API") == "1":
-            _fake_state_row(2)   # positive ledger evidence -> rung must refuse
+            _fake_state_row(2)   # positive ledger evidence: billed work on a create death
         if os.environ.get("FAKE_CREATE_ROW") == "1":
-            _fake_state_row(0)   # create COMMITTED, zero billing -> the identity
-                                 # join must keep the death terminal (#778 review)
+            _fake_state_row(0)   # create COMMITTED, zero billing -> terminal:
+                                 # a lookup miss cannot prove absence of commit
+                                 # (#787 round 2: the re-drive minted second titles)
         if os.environ.get("FAKE_CREATE_FENCED") == "1":
             print("```json\n" + json.dumps({"result": "answer-on-dead-create"}) + "\n```",
                   flush=True)
@@ -1020,6 +1026,29 @@ if "STEER-" in q:
     sys.exit(0)
 if "LIST:" in q:
     print("```json\n" + json.dumps({"result": ["a", "b", "c"]}) + "\n```")
+    sys.exit(0)
+if "VERDICT-SEQ" in q:      # est-sy342.4 rework-loop tests: a scripted verdict
+    # sequence PER TAG, counted in FAKE_ATTEMPT_DIR (the create_fail pattern).
+    # Prompt token: 'VERDICT-SEQ <tag> HOLD=<k> MUSTFIX=<text>' — the first k
+    # spawns for <tag> answer verdict=hold (carrying must_fix), later spawns
+    # answer verdict=approve. The first line tells the test which verdict was
+    # served so fake.log lines stay machine-readable.
+    _vs_tag = q.split("VERDICT-SEQ")[1].split()[0]
+    _vs_n = int(next((t[5:] for t in q.split() if t.startswith("HOLD=")), "0"))
+    _vs_crash = next((int(t[6:]) for t in q.split() if t.startswith("CRASH=")), None)
+    _vs_mf = next((t[8:] for t in q.split() if t.startswith("MUSTFIX=")), "fix-it")
+    _vs_cnt = 0
+    if os.environ.get("FAKE_ATTEMPT_DIR"):
+        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
+        _vs_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "vs-" + _vs_tag)
+        _vs_cnt = int(open(_vs_p).read()) if os.path.exists(_vs_p) else 0
+        open(_vs_p, "w").write(str(_vs_cnt + 1))
+    if _vs_crash is not None and _vs_cnt >= _vs_crash:
+        sys.exit(1)                     # the (re-)review child dies with no answer
+    if _vs_cnt < _vs_n:
+        print("```json\n" + json.dumps({"verdict": "hold", "must_fix": [_vs_mf + "#r" + str(_vs_cnt + 1)]}) + "\n```")
+    else:
+        print("```json\n" + json.dumps({"verdict": "approve", "must_fix": []}) + "\n```")
     sys.exit(0)
 if "JSON:" in q:   # 'JSON:{...}' on the goal line -> echo that exact object (branch/prune tests)
     line = next(l for l in q.splitlines() if "JSON:" in l)

@@ -181,7 +181,6 @@ def main() -> None:
   # make_public.py; declared source-only in pack.py SOURCE_ONLY_SCRIPTS.
   "gate_lint.py",
   "admission_ledger.py",
-    "retention.py",
   # est-0izi7 (PR #531): the changelog.d fragment assembler is release-commit
   # tooling over the checkout's changelog.d/ — declared source-only in pack.py
   # SOURCE_ONLY_SCRIPTS.

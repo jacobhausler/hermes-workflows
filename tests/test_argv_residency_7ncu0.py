@@ -242,14 +242,18 @@ with tempfile.TemporaryDirectory(prefix="wf-residency-boundary-") as tdir:
     (run / "nodes").mkdir()
     gate = {"id": "probe", "type": "gate", "wait": {
         "until_argv": [str(good)], "every_s": 0.2, "timeout_s": 1}}
-    with patch.dict(os.environ, {"WF_ARGV_STABLE_ROOTS": str(stable)}):
+    with patch.dict(os.environ, {"WF_ARGV_STABLE_ROOTS": str(stable), "WF_PARK_WATCHDOG": "off"}):
         check("wake: resident probe admits before removal", not wfcommon.wait_spec_ok(gate["wait"]))
         good.unlink()
-        with patch.object(wf, "_aux_run", side_effect=RuntimeError("must not spawn")) as spawn:
+        # est-orcj9.233: residency re-validation is submit-time law; the park warns once
+        # and holds — the probe runs (its exit is the legible face) and the park settles
+        # at its own deadline instead of a re-derived precondition kill.
+        with patch.object(wf, "_aux_run", side_effect=RuntimeError("probe ran")) as spawn:
             result = wf.park_gate(run, gate, {gate["id"]: gate}, lambda: None)
         record = json.loads((run / "nodes" / "probe.json").read_text())
-        check("wake: missing entrypoint fails before any subprocess",
-              result == "failed" and not spawn.called
-              and record.get("error_class") == "precondition", record)
+        check("wake: missing entrypoint warns and keeps the park to its deadline",
+              result == "failed" and spawn.called
+              and "timed out" in record.get("error", "")
+              and record.get("error_class") is None, record)
 
 sys.exit(1 if failures else 0)
