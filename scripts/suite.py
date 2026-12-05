@@ -90,20 +90,19 @@ def load_baseline(path):
         raise SystemExit(2)
 
 
-def admission(base_reds, reds, baseline_path=None, present=None):
+def admission(base_reds, reds, baseline_path=None, *, present):
     """Diff red identities base vs fix. An identity match requires BOTH the
     test name and the exit code: the same test dying differently (1 vs 124) is
     a different failure and counts as introduced. A base red that does not
     appear in the fix run AT ALL is `missing` — a deleted test is not a fixed
     test (review F1: `rm` must not launder a base red; the #17 'never
     auto-waives' law covers deletion, so `missing` blocks like a red does).
-    `fixed` therefore requires the test PRESENT (in `present`, the set of every
-    test the fix run executed) AND green. `present` defaults to
-    set(base) | set(reds) for library callers. Zero discovery is a failed
+    `fixed` therefore requires the test PRESENT (in `present`, the required set
+    of every test the fix run executed) AND green. Zero discovery is a failed
     admission (#112): green requires a non-empty present set — a suite that
     ran nothing never reports green."""
     base = dict(base_reds) if base_reds is not None else {}
-    present = set(reds) if present is None else set(present)
+    present = set(present)
     zero_discovery = not present
     base_reds_only = {n: rc for n, rc in base.items() if rc != 0}
     introduced = sorted(n for n, rc in reds.items() if base.get(n) != rc)
