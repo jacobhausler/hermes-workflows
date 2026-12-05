@@ -7777,7 +7777,7 @@ def amend_preview(r, new_nodes):
         st, rec = node_rec(r, n, byid)
         status[n["id"]] = st
         if (rec or {}).get("status") in ("done", "partial"):
-            receipt[n["id"]] = rec["status"]
+            receipt[n["id"]] = rec
         if st == "pending" and (rec or {}).get("status") in ("done", "partial", "failed", "skipped"):
             committed_mismatch.add(n["id"])  # committed but efp-stale
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
@@ -7804,11 +7804,25 @@ def amend_preview(r, new_nodes):
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
     # est-orcj9.141: the receipts this amend would DESTROY — committed
     # done/partial records that fall inside `will_rerun` (def drifted, or
-    # downstream of work that did). The door refuses an un-acked write on a
-    # non-empty set; `failed`/`skipped` records are not acceptances and stay
-    # freely re-drivable (the classic fix-a-failed-node amend needs no ack).
-    invalidate_committed = [{"node": n["id"], "status": receipt[n["id"]]}
-                            for n in new_nodes if n["id"] in will and n["id"] in receipt]
+    # downstream of work that did). Attribution is against the ON-DISK graph:
+    # a record already efp-stale under the current head is the aftermath of an
+    # earlier (already-acked) amend, and a follow-up write — even an inert
+    # annotation — must not re-ack it; the guard catches the moment of
+    # destruction, not its wake. A record that cannot be PROVEN stale against
+    # the old head (unverifiable efp stamp, id absent under old) counts as
+    # newly invalidated: fail closed where attribution is impossible.
+    # The door refuses an un-acked write on a non-empty set; `failed`/`skipped`
+    # records are not acceptances and stay freely re-drivable (the classic
+    # fix-a-failed-node amend needs no ack).
+    _old_byid = {n["id"]: n for n in old_nodes
+                 if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    invalidate_committed = [
+        {"node": n["id"], "status": receipt[n["id"]]["status"]}
+        for n in new_nodes
+        if n["id"] in will and n["id"] in receipt
+        and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
+                 and not record_efp_valid(receipt[n["id"]], _old_byid,
+                                          _old_byid[n["id"]], memo={}))]
     return {"added": added, "removed": removed, "changed": changed,
             "will_rerun": will_rerun, "unchanged": unchanged,
             "will_reset_running": will_reset_running,

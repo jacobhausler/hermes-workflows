@@ -32,6 +32,7 @@ os.environ["HERMES_HOME"] = str(home)
 os.environ["WF_RUNS_ROOT"] = str(home / "workflows")
 door = importlib.import_module("__init__")
 import wf_test_isolation as _iso; _iso.install(door)
+door._respawn_runner = lambda r: None   # no runner side effects: the guard is door-side
 import wfcommon
 
 fails = 0
@@ -153,6 +154,21 @@ nodes = [dict(n) for n in g["nodes"]]
 nodes[1] = {**nodes[1], "output": {"y": 8}}
 out = door.act_amend({"run_id": "r141", "graph": {"name": g["name"], "nodes": nodes}})
 check("failed-record re-drive needs no ack", not out.get("error"), json.dumps(out)[:200])
+
+# 7) aftermath: the guard catches the moment of destruction, not its wake. Once an
+# acked amend has stale-ed the receipts, a follow-up write — even one drifting the
+# doomed node further — needs no re-ack (otherwise every later annotation would
+# re-demand the ack the author already gave).
+fresh({"a": "done", "c": "partial"})
+out = door.act_amend({"run_id": "r141", "graph": drifted(), "accept_invalidate": True})
+check("aftermath setup: acked first drift applies", not out.get("error"), json.dumps(out)[:200])
+g = json.loads((R / "graph.json").read_text())
+nodes = [dict(n) for n in g["nodes"]]
+nodes[1] = {**nodes[1], "output": {"y": 7}}      # inert-looking edit on b
+nodes[2] = {**nodes[2], "output": {"z": 4}}      # drifts the already-doomed c
+out = door.act_amend({"run_id": "r141", "graph": {"name": g["name"], "nodes": nodes}})
+check("aftermath receipts force no re-ack",
+      not out.get("error") and out.get("invalidate_committed") == [], json.dumps(out)[:200])
 
 print(f"\n{'ALL PASS' if not fails else 'FAILED (' + str(fails) + ')'}")
 sys.exit(1 if fails else 0)
