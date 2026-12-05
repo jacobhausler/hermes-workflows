@@ -41,7 +41,8 @@ Named data shapes this tick owns (shapes first, logic below):
                     watchdog.grant_ledger_reset {grants: {<wkey>: <n>}}
                     watchdog.respawn_deferred {signal}   (est-ilnvx: a red
                     admission door defers every respawn to the next tick)
-  retry-window.json {<wkey>: {deadline, attempts, log}}  (wf.py's shape; at
+  retry-window.json {<wkey>: {deadline, attempts, log}}  (shared name
+                    wfcommon.RETRY_WINDOW_FILE, one file two ends; at
                     a reap the tick zeroes ONLY `attempts`: respawn grants
                     die with the runner generation that earned them (P40 —
                     a pre-heal boot's persisted grants once refused a fresh
