@@ -7869,9 +7869,9 @@ def seat_cap_error(e):
 
 def config_lite_lookup(section_want, key_want):
     """One YAML-lite scalar-key scan of <home>/config.yaml for bare hosts — the
-    shape seat_max_seats hand-copied, cron_bridge's tick_schedule row, and
-    seat_forbidden_models' list-shaped cousin (est-2ek.1.856). Unreadable
-    config reads as None, never fatal."""
+    shared lookup behind seat_max_seats and cron_bridge's tick_schedule row
+    (est-2ek.1.856; seat_forbidden_models' list-shaped scan is its cousin).
+    Unreadable config reads as None, never fatal."""
     try:
         lines = (hermes_home() / "config.yaml").read_text().splitlines()
     except OSError:
