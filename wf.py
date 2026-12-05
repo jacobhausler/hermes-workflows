@@ -5511,14 +5511,21 @@ def _child_spoke(lp):
 def _heartbeat_path(lp):
     return lp.with_name(lp.name + ".alive")
 
+def _atomic_json(p, obj):
+    """Plain write+replace publish — no fsynced variant is needed (the fsyncs in
+    this file sit on the APPEND channels, not here). The tmp carries the WRITER's
+    pid so concurrent stampers can never interleave a half-write into each other's
+    tmp before the replace."""
+    tmp = Path(str(p) + f".tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(obj))
+    os.replace(tmp, p)
+
 def _stamp_heartbeat(hb, pid):
     try:
-        tmp = hb.with_name(hb.name + ".tmp")
         # est-g255 P255-3: the observed child's kernel start tick rides the
         # stamp (#80 occupant identity) — a recycled pid can never prove life.
-        tmp.write_text(json.dumps({"pid": int(pid), "ts": round(time.time(), 3),
-                                   "boottime": _proc_boottime(int(pid))}))
-        os.replace(tmp, hb)
+        _atomic_json(hb, {"pid": int(pid), "ts": round(time.time(), 3),
+                          "boottime": _proc_boottime(int(pid))})
     except OSError:
         pass   # evidence only: a failed stamp never kills a spawn
 
