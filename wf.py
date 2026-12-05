@@ -10587,8 +10587,8 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
     cap = _retry_caps(node if cap_node is None else cap_node)[1]
     for _ in range(cap):
         r2 = _bounded_retry(meta, r, respawn, ev, ev_kw, node=node, index=index)
-        if r2 is r or r2 is None:
-            return r if r2 is None else r2
+        if r2 is r:
+            return r
         r = r2
         if r.get("dead_lettered"):
             return r          # #24 one-strike: the metered dead-letter IS the verdict
