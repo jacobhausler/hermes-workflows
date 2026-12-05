@@ -10,7 +10,10 @@ import os
 import shutil
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Event, Lock
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -170,6 +173,67 @@ try:
     check("o-held" not in door._wf_command("orphans"), "after release: /wf orphans no longer lists it")
     check("orphan_at" not in json.loads((r1 / "run.json").read_text()), "revoke clears run.json stamp")
     check(any(x.get("revoked") and x["reason"] == "release" for x in rows()), "revoke row logged (release)")
+
+    # Overlapping closes share a fresh scan, including a repeated close of one owner.
+    for i in range(3):
+        mk(f"batch-{i}", f"sess-batch-{i}", HELD)
+    directory_scan = door._common.iter_run_dirs
+    scans = []
+    four = Barrier(4, timeout=4)
+    def counted(roots):
+        scans.append(tuple(roots))
+        return directory_scan(roots)
+    def close_one(i):
+        four.wait()
+        ow.on_session_finalize(session_id=f"sess-batch-{i}")
+    with patch.object(ow, "_COALESCE_S", .12, create=True), patch.object(door._common, "iter_run_dirs", counted):
+        with ThreadPoolExecutor(4) as pool:
+            list(pool.map(close_one, [0, 1, 2, 2]))
+    check(len(scans) == 1, "four overlapping closes enumerate the shared root once", str(len(scans)))
+    batch_rows = [r for r in rows() if r["run_id"].startswith("batch-")]
+    check(sorted((r["run_id"], r["session_id"]) for r in batch_rows)
+          == [(f"batch-{i}", f"sess-batch-{i}") for i in range(3)],
+          "the scan marks exact owners and emits no duplicate held-gate row", str(batch_rows))
+
+    # A request that arrives after enumeration starts cannot join that scan.
+    mk("batch-old", "sess-batch-old", HELD)
+    held, release = Event(), Event()
+    sequence = Lock()
+    called = []
+    def paused(roots):
+        dirs = directory_scan(roots)
+        with sequence:
+            called.append(dirs)
+            first = len(called) == 1
+        if first:
+            held.set()
+            assert release.wait(8), "test did not release old scan"
+        return dirs
+    with patch.object(door._common, "iter_run_dirs", paused):
+        with ThreadPoolExecutor(2) as pool:
+            in_flight = pool.submit(ow.on_session_finalize, session_id="sess-batch-old")
+            try:
+                assert held.wait(5)
+                mk("batch-late", "sess-batch-late", HELD)
+                pool.submit(ow.on_session_finalize, session_id="sess-batch-late").result(timeout=5)
+                check({r["run_id"] for r in rows()} >= {"batch-late"} and not in_flight.done(),
+                      "a later close reads its own new run without waiting for the held scan")
+            finally:
+                release.set()
+                in_flight.result(timeout=5)
+
+    def unavailable(_roots):
+        raise OSError("fixture directory unavailable")
+    mk("batch-recover", "sess-batch-recover", HELD)
+    with patch.object(ow, "_COALESCE_S", .12), patch.object(door._common, "iter_run_dirs", unavailable):
+        with ThreadPoolExecutor(4) as pool:
+            four.reset()
+            failed_group = [pool.submit(close_one, i) for i in range(4)]
+            for call in failed_group:
+                call.result(timeout=5)
+    ow.on_session_finalize(session_id="sess-batch-recover")
+    check("batch-recover" in {r["run_id"] for r in rows()},
+          "a failed scan releases its callers and the next close scans again")
 
     # --- revoke via stop path (door act_stop, no runner spawn: stub the respawn) ----
     door._resume_after_action = lambda *a, **k: "noop"
