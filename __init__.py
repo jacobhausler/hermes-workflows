@@ -897,16 +897,7 @@ WORKFLOW_SCHEMA = {
     "parameters": WORKFLOW_PARAMS,
 }
 
-# The accepted-argument truth: schema properties plus the minimum act_* read
-# without declaring. doctor_version's plugin_dir is the only live undeclared
-# read; #498's run-arg channel (concurrency/item_concurrency) was retired in
-# SLIM-30 — the graph keys remain the live channel and the est-yka3m stamp is
-# handled only for legacy run.json bytes. This is the declared accepted set
-# for the silent-ignore papercut it names: handle() resolves only `action` and
-# each act_* reads only its own documented keys, so an extra key here rides no
-# code path — it is ignored, never refused (verified: handle({action:list,
-# zzz:1}) returns the list payload; a run-arg concurrency=99 passes dry_run).
-_ARG_KEYS = frozenset(WORKFLOW_PARAMS["properties"]) | {"plugin_dir"} | frozenset(_CONCURRENCY_CAPS)
+# Accepted args are exactly WORKFLOW_PARAMS properties + doctor_version's plugin_dir + the _CONCURRENCY_CAPS keys; an extra key rides no code path and is silently ignored, never refused (live-verified, 80d04a614); #498's run-arg channel (concurrency/item_concurrency) was retired in SLIM-30 — graph keys remain the live channel, the est-yka3m stamp is handled only for legacy run.json bytes.
 
 # ---------- model tiers ----------
 # User-owned vocabulary: plugins.entries.hermes-workflows.settings.models is a dict
