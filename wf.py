@@ -3182,6 +3182,20 @@ def _notify_node_failure(run, node_id):
 # retry ladders. The runner NEVER fabricates a proven row: ok=True is written
 # only from bytes it read itself this instant.
 
+def _gate_demote(rec, error, error_class, receipt_key, receipt_row):
+    """Shared commit-edge demote rebuild (exec x111: the ONE rebuild the
+    effect-receipt and bead-close gates used to carry separately). A proven-fail
+    is rebuilt from scratch — the claim dies, the harvest rides (output, ms).
+    ui2-round4: the demote keeps the metrics block whenever one rides the
+    record (not only when external receipts exist) — a proven-fail still owes
+    the reader the counters it actually measured."""
+    _ui2m = rec.get("metrics") if isinstance(rec.get("metrics"), dict) else None
+    return {"status": "failed", "error": error, "error_class": error_class,
+            receipt_key: receipt_row,
+            **({"metrics": _ui2m} if _ui2m else {}),
+            "output": rec.get("output"), "ms": rec.get("ms")}
+
+
 def _effect_gate(run, node, rec):
     rows = node.get("effects")
     if not rows or rec.get("status") not in ("done", "partial"):
@@ -3219,16 +3233,8 @@ def _effect_gate(run, node, rec):
     if external:
         rec = dict(rec, metrics={**rec.get("metrics", {}), "effect_receipts": external})
     if failures:
-        # ui2-round4: the demote rebuild keeps the metrics block whenever one
-        # rides the record (not only when external receipts exist) — a
-        # proven-fail still owes the reader the counters it actually measured.
-        _ui2m = rec.get("metrics") if isinstance(rec.get("metrics"), dict) else None
-        rec = {"status": "failed",
-               "error": "effect_receipt_unproven: " + "; ".join(failures),
-               "error_class": "effect_receipt",
-               "effect_receipts": proven,
-               **({"metrics": _ui2m} if _ui2m else {}),
-               "output": rec.get("output"), "ms": rec.get("ms")}
+        rec = _gate_demote(rec, "effect_receipt_unproven: " + "; ".join(failures),
+                           "effect_receipt", "effect_receipts", proven)
     return rec
 
 # ---------- bead-close read-back gate (est-13z1) ----------
@@ -3345,16 +3351,15 @@ def _bead_close_gate(node, rec):
     row, reason = _bead_close_readback(store, bid, decl.get("actor"))
     rec = dict(rec, bead_close_receipt=row)
     if not row["ok"]:
-        rec = {"status": "failed",
-               "error": f"bead_close_unproven: {bid}: {reason} — the node's output "
-                        "claims the bead was closed; the runner read the estate "
-                        "store itself and it is not closed (assignee "
-                        f"{row['assignee']!r}). Close it with --actor matching the "
-                        "assignee, or return 'close-pending: <reason>' and never "
-                        "claim closure.",
-               "error_class": "bead_close",
-               "bead_close_receipt": row,
-               "output": rec.get("output"), "ms": rec.get("ms")}
+        rec = _gate_demote(
+            rec,
+            f"bead_close_unproven: {bid}: {reason} — the node's output "
+            "claims the bead was closed; the runner read the estate "
+            "store itself and it is not closed (assignee "
+            f"{row['assignee']!r}). Close it with --actor matching the "
+            "assignee, or return 'close-pending: <reason>' and never "
+            "claim closure.",
+            "bead_close", "bead_close_receipt", row)
     return rec
 
 # ---------- child execution ----------
