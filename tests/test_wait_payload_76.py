@@ -150,4 +150,19 @@ check("terminal run status is done", stt and stt.get("status") == "done", json.d
 check("terminal payload carries outputs without asking for detail",
       stt["nodes"]["a"].get("output") == scout_output
       and stt["nodes"]["b"].get("output") == {"result": "released"}, json.dumps(stt.get("nodes"))[:300])
+
+
+def reader_without_last_record(r, node, *args, **kwargs):
+    if r == run and node["id"] == "b":
+        return "pending", None
+    return read_node(r, node, *args, **kwargs)
+
+
+with (patch.object(door._common, "node_rec", reader_without_last_record),
+      patch.object(door._common, "runner_alive", return_value=False),
+      patch.object(door, "_respawn_runner") as respawn):
+    waiting = door.act_wait({"run_id": rid, "timeout": 0})
+    check("wait does not respawn a run with a valid done receipt and an unreadable node",
+          (waiting.get("runner_exit") or {}).get("reason") == "done" and not respawn.called,
+          f"exit={waiting.get('runner_exit')!r} respawns={respawn.call_count}")
 print("ALL PASS" if not fails else "FAILURES PRESENT"); sys.exit(0 if not fails else 1)
