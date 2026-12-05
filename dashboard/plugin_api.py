@@ -297,8 +297,6 @@ def _view(r, full=False, lock_state=None):
     if st.get("runner_exit"):
         view["runner_exit"] = st["runner_exit"]  # shared read model (wfcommon.run_state)
     if full:
-        import time
-        common = _workflow_common()
         # est-la8m: fold each node's children through its OWN child-DB home
         # (wfcommon.run_child_metrics, the fb-904f seam the door uses) — a bare
         # caller-home fold reads only the launcher's state.db and false-zeros
