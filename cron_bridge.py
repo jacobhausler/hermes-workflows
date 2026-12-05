@@ -83,10 +83,11 @@ def _home():
 
 def _config_tick_schedule(core_config=None):
     """``workflows.tick_schedule`` from config: the caller-injected mapping,
-    else a core-first read (``load_config_readonly``), then a lite top-level
-    scan of ``<home>/config.yaml`` for bare hosts (the seat_max_seats shape —
-    resolved at every use, never baked). A provided ``core_config`` mapping IS
-    the config answer: no scan behind a caller's back."""
+    else a core-first read (``load_config_readonly``), then the ONE lite
+    top-level scan (``wfcommon.config_lite_lookup``) for bare hosts (the
+    seat_max_seats shape — resolved at every use, never baked; x230 merged
+    this site's hand-copied scan into the helper). A provided ``core_config``
+    mapping IS the config answer: no scan behind a caller's back."""
     raw = None
     if core_config is None:
         try:
@@ -99,24 +100,8 @@ def _config_tick_schedule(core_config=None):
         except Exception:
             raw = None
         if raw is None:
-            try:
-                lines = (_home() / "config.yaml").read_text().splitlines()
-            except OSError:
-                lines = []
-            section = None
-            for line in lines:
-                line = line.split(" #", 1)[0]
-                if not line.strip() or line.lstrip().startswith("#"):
-                    continue
-                indent = len(line) - len(line.lstrip())
-                text = line.strip()
-                if indent == 0:
-                    section = text.partition(":")[0]
-                elif section == "workflows" and indent == 2:
-                    key, _, scalar = text.partition(":")
-                    if key == "tick_schedule" and scalar.strip():
-                        raw = scalar.strip().strip("'\"")
-                        break
+            from wfcommon import config_lite_lookup
+            raw = config_lite_lookup("workflows", "tick_schedule")
     elif isinstance(core_config, dict):
         w = core_config.get("workflows")
         if isinstance(w, dict):
