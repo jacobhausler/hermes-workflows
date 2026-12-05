@@ -2072,6 +2072,16 @@ def _wake_deliver(rec, sid, text, tid, owner=None):
         rec["error_class"] = "transport"               # est-mnd B4: class every miss
         return False
 
+# ID hygiene: the ONE sanitizer for identifiers that ride into file names —
+# owns the r'[^A-Za-z0-9_.-]'->'_' substitution the call sites used to carry
+# inline — and the ONE node path stem <id>[.<index>] every on-disk artifact
+# of a (node, item) is named from.
+def _safe_id(s):
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", str(s))
+
+def _node_stem(node, index):
+    return _safe_id(node["id"]) + (f".{index}" if index is not None else "")
+
 # ---------- wake-burst coalescer with trailing re-check (est-zmizd) ----------
 # Ported shape: atbrace:hjs-epl / iw-recon hermes_workflows/hooks.py:50-179
 # (SYNTHESIS.md #12): a cross-process mtime-style debounce so a fan-out /
@@ -2093,7 +2103,7 @@ def _wake_debounce_dir(run):
     return run / "wake-debounce"
 
 def _wake_marker_path(run, event):
-    return _wake_debounce_dir(run) / (re.sub(r"[^A-Za-z0-9_.-]", "_", str(event)) + ".json")
+    return _wake_debounce_dir(run) / (_safe_id(event) + ".json")
 
 def _wake_marker_write(p, st):
     tmp = p.with_name(p.name + ".tmp")
@@ -3610,8 +3620,7 @@ def derived_contract(schema):
             + ", ".join(req) + f" (types: {types}).")
 
 def _spawn_stem(node, index, spawn_no):
-    base = re.sub(r"[^A-Za-z0-9_.-]", "_", str(node["id"]))
-    return f"{base}" + (f".{index}" if index is not None else "") + f".a{spawn_no}"
+    return _node_stem(node, index) + f".a{spawn_no}"
 
 def spawn_log_path(run, node, index, spawn_no):
     d = run / "logs"
@@ -3639,7 +3648,7 @@ def spawn_prompt_path(run, node, index, spawn_no):
 def child_work_dir(run, node, index):
     """A4: every child starts in <run>/work/<node>[.<i>]/. Relative paths land in
     the run dir by construction; the runner's own cwd never matters."""
-    d = run / "work" / (str(node["id"]) + (f".{index}" if index is not None else ""))
+    d = run / "work" / _node_stem(node, index)
     d.mkdir(parents=True, exist_ok=True)
     return d.resolve()   # ABSOLUTE by contract (papercut #10: $HOME-relative doubled trees)
 
@@ -5282,8 +5291,7 @@ def _resume_hint_block(run, node, index, attempts_log=None):
         # the resume inventory and the banked manifest can never disagree about
         # the head of the same bytes.
         wd, work = _work_files(run, node, index)
-        stem = re.sub(r"[^A-Za-z0-9_.-]", "_", str(node["id"])) + \
-            (f".{index}" if index is not None else "")
+        stem = _node_stem(node, index)
         own = re.compile(re.escape(stem) + r"\.a\d+\.log")   # node-exact: x never takes x.audit.a0.log
         # est-1n7gx: TOTAL order — mtime DESC with the spawn/attempt index as the
         # in-name discriminator (attempt DESC: the bigger spawn index is the later
@@ -6091,7 +6099,7 @@ def _seat_acquire(seats, name, cap, bounded_s, on_wait=None, abort=None,
         return time.time() >= t_end or bool(abort and abort())
     anc = _ancestors()                      # fixed for this process's life
     waited = False
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(name))[:60]
+    safe = _safe_id(name)[:60]
     uid = uuid.uuid4().hex[:8]
     enq = time.time()                       # arrival: stable across every retry loop
     own = seats / SEAT_QUEUE_DIR / f"{safe}.{os.getpid()}.{uid}.json"
