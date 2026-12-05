@@ -6535,6 +6535,57 @@ def budget_tokens(m):
     except (TypeError, ValueError):
         return 0
 
+def wake_tally(r):
+    """est-orcj9.27: the run's wake-delivery truth — one count per transition
+    instance, for the door's status/wait `wake` payload and the runner's
+    terminal `wake: N/M delivered` tally. Reads the ledger the wake law already
+    owns: `<run>/wake.jsonl`, with the SAME tri-state reading
+    wf._wake_ledger_read encodes for redrive — `delivered` true = the owner
+    got the instance; null = nowhere-ever (a settled miss); false = try-later
+    (outcome open). A row typed `suppressed` is a recorded decision not to
+    push: a settled non-delivery, neither a delivery nor a miss. Rows are
+    append-time-ordered and a later row for one instance id exists only when
+    the earlier row did not settle that id, so the LAST row of an instance is
+    its current truth (the one collapse rule: a try-later timeout that later
+    delivered counts ONCE, delivered). Rows without an instance id (the
+    notify_prep fail-open row, legacy shapes) name no instance and are
+    ignored. Returns {} when the ledger yields no instance row at all
+    (absent or unreadable): the read model claims nothing (rule 4c.8) and the
+    door omits the payload key. Never raises into a read."""
+    last = {}
+    try:
+        lines = Path(r).joinpath("wake.jsonl").read_text().splitlines()
+    except Exception:
+        return {}
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        ident = rec.get("id")
+        if not ident:
+            continue
+        d = rec.get("delivered")
+        if d is True:
+            cls = "delivered"
+        elif d is None and "delivered" in rec:
+            cls = "missed"           # nowhere-ever: a settled miss
+        elif rec.get("suppressed"):
+            cls = "suppressed"       # a decision not to push
+        else:
+            cls = "unsettled"        # try-later (false), or a legacy row without the key
+        last[str(ident)] = cls
+    if not last:
+        return {}
+    tally = {"delivered": 0, "missed": 0, "unsettled": 0, "suppressed": 0}
+    for cls in last.values():
+        tally[cls] += 1
+    return tally
+
 def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=None):
     """Derived truth of a run dir: status, per-node status, held gate meta.
     status: pending|running|interrupted|held|done|partial|failed|stopped.
@@ -7890,9 +7941,42 @@ def residue(nodes, states, blocked, unconverged, outputs):
     return {"data_dead": data_dead, "order_dead": order_dead, "verdicts": verdicts}
 
 
-def amend_preview(r, new_nodes):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running} for a
-    proposed graph against the run dir's committed graph and node records. Added
+def _author_view(n, defaults):
+    """A node def as the AUTHOR wrote it: the defaults/shape bake stripped off the
+    bytes graph.json actually holds, restricted to the keys the efp rule can see
+    (budget, concurrency and route-policy keys never invalidate a receipt, so they
+    can never gate one either). A key counts as bake-injected when its value equals
+    what graph-level defaults would fill for it — an author who explicitly wrote the
+    defaults value is behaviorally indistinguishable from the fill, so it reads as
+    unset on BOTH sides and an equal-intent compare holds however often the graph
+    was re-baked. `defaults.context` is stripped as the preamble it was baked from
+    (literal head match only; a template preamble carrying {run.KEY} slots is not
+    stripped, which at worst reads an authored preamble reword as an edit — the
+    conservative direction for a gate that refuses writes)."""
+    defaults = defaults or {}
+    out = {}
+    for k, v in n.items():
+        if k in _BUDGET_KEYS or k in _CONCURRENCY_KEYS or k in _POLICY_KEYS:
+            continue
+        pre = defaults.get("context")
+        if k == "context" and isinstance(pre, str) and pre and isinstance(v, str):
+            if v == pre:
+                continue
+            if v.startswith(pre + "\n\n"):
+                v = v[len(pre) + 2:]
+        if k in defaults and defaults[k] is not None and v == defaults[k]:
+            continue
+        out[k] = v
+    return out
+
+
+def amend_preview(r, new_nodes, new_defaults=None):
+    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    invalidate_committed} for a proposed graph against the run dir's committed
+    graph and node records. `new_nodes` are the BAKED replacement defs and
+    `new_defaults` the replacement graph's defaults block (both from the door's
+    resolved graph; defaults may be omitted = none — the author-view compare then
+    runs unstripped). Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only.
@@ -7908,7 +7992,9 @@ def amend_preview(r, new_nodes):
     verify_lanes]` for an amend that also destroyed two running nodes' children. The
     key names the disruption whether or not the def moved; the def-drift class stays
     in `changed` exactly as #18 shipped it."""
-    old_nodes = (jload(r / "graph.json", {}) or {}).get("nodes", [])
+    old_graph = jload(r / "graph.json", {}) or {}
+    old_nodes = old_graph.get("nodes", [])
+    old_defaults = old_graph.get("defaults") or {}
     old_ids = {n["id"] for n in old_nodes
                if isinstance(n, dict) and isinstance(n.get("id"), str)}
     byid = {n["id"]: n for n in new_nodes}
@@ -7919,9 +8005,12 @@ def amend_preview(r, new_nodes):
                and n["id"] not in new_ids]
     kids = _downstream(byid)
     status, committed_mismatch, def_drift, live_reset = {}, set(), set(), set()
+    receipt = {}
     for n in new_nodes:
         st, rec = node_rec(r, n, byid)
         status[n["id"]] = st
+        if (rec or {}).get("status") in ("done", "partial"):
+            receipt[n["id"]] = rec
         if st == "pending" and (rec or {}).get("status") in ("done", "partial", "failed", "skipped"):
             committed_mismatch.add(n["id"])  # committed but efp-stale
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
@@ -7946,9 +8035,53 @@ def amend_preview(r, new_nodes):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
+    # est-orcj9.141 (reworked per the #786 review): the receipts this amend would
+    # DESTROY, classified by WHOSE intent they express. A def edit the amendment
+    # itself makes IS the expressed intent — the documented amended-roster flow
+    # ("change a done node's def, it re-runs") must land with no token, so those
+    # receipts are auto-acked (`ack: "def-edit"`). The compare is field-wise on
+    # AUTHOR bytes (_author_view: the defaults bake stripped, efp-visible keys only),
+    # so defaults re-bake churn registers as NO edit and a defaults-only amend
+    # yields an empty radius and lands. What stays gated (`ack: null`) is
+    # COLLATERAL invalidation: committed done/partial receipts inside the blast
+    # whose own def the amendment did not touch — killed by ancestor drift or
+    # re-pointing — or a committed receipt under an id the old head never had
+    # (fail closed where attribution is impossible). accept_invalidate names
+    # those. The blast for the gate is the AUTHOR-byte blast (edited nodes +
+    # their descendants) intersected with the real baked will_rerun: an efp-inert
+    # "edit" re-runs nothing and gates nothing; churn-only staleness is the
+    # runner's efp law to charge for, not an ack surprise. Attribution is
+    # against the ON-DISK graph head: a record already efp-stale there is the
+    # aftermath of an earlier (already-acked) amend and never re-gates a
+    # follow-up write — the guard catches the moment of destruction, not its
+    # wake. `failed`/`skipped` records are not acceptances and are never gated
+    # (the classic fix-a-failed-node amend needs no ack).
+    _old_byid = {n["id"]: n for n in old_nodes
+                 if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    edited = {n["id"] for n in new_nodes
+              if n["id"] in _old_byid
+              and _author_view(_old_byid[n["id"]], old_defaults)
+              != _author_view(n, new_defaults)}
+    author_blast = set()
+    stack = [nid for nid in (edited | set(added))]
+    while stack:
+        x = stack.pop()
+        if x in author_blast:
+            continue
+        author_blast.add(x)
+        stack.extend(kids.get(x, []))
+    invalidate_committed = [
+        {"node": n["id"], "status": receipt[n["id"]]["status"],
+         "ack": "def-edit" if n["id"] in edited else None}
+        for n in new_nodes
+        if n["id"] in will and n["id"] in author_blast and n["id"] in receipt
+        and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
+                 and not record_efp_valid(receipt[n["id"]], _old_byid,
+                                          _old_byid[n["id"]], memo={}))]
     return {"added": added, "removed": removed, "changed": changed,
             "will_rerun": will_rerun, "unchanged": unchanged,
-            "will_reset_running": will_reset_running}
+            "will_reset_running": will_reset_running,
+            "invalidate_committed": invalidate_committed}
 
 # ---------- seat-level model floor (stdlib-only when core isn't importable) ----------
 
@@ -7957,10 +8090,13 @@ SEAT_CAP_FLOOR = 4         # the smallest cap a raise/override may name (est-2ek
 # The band is a SANITY BRACKET (order-of-magnitude typo refusal), not a capacity
 # model: est-g2xx measured ~13 concurrent seats half-hanging ONE estate's pinned
 # local sglang server (30+ min silent stalls) — a sizing note for local-server
-# hosts to size their own raise, never the band's top. 64 admits deliberate
-# raises (17..64) while real typo shapes (160/444/1600) are still refused a full
-# order of magnitude above the bracket (hw-e65; agreed with downstream review).
-SEAT_CAP_CEILING = 64      # the largest cap config/env may name (est-2ek.1.856, widened hw-e65)
+# hosts to size their own raise, never the band's top. 128 admits the
+# operator-measured 100-ticket pool (est-40zxg.3 probe: the real flock/ticket
+# allocator held 100 synthetic tickets, queued the 101st, admitted it on a
+# release, and drained clean) and every old-band raise (4..64), while real typo
+# shapes (160/444/1600) stay refused (hw-e65 widened to 64; est-40zxg.3 widens
+# to 128 — live >64 qualification rides est-40zxg.14/.15, not this constant).
+SEAT_CAP_CEILING = 128     # the largest cap config/env may name (est-2ek.1.856, widened hw-e65; est-40zxg.3)
 
 
 class SeatCapError(ValueError):
