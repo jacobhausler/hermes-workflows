@@ -1064,10 +1064,13 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
     act_run passes neither.
     """
     tiers = model_tiers()
+    # w2-012: ONE seat-config read per resolution pass (the _model_policy_error shape).
+    # The _seat_aliases/_seat_default wrappers re-invoked a FULL config read per call.
+    seat = _seat_model_cfg()
     table, routes = {}, {}
     # tier TARGETS are seat-owned names: resolution bakes them, so re-resolving a baked
     # def must accept them (idempotence; fb 034849a23af94418).
-    known = set(_seat_aliases()) | ({_seat_default()} - {None}) | set(tiers.values())
+    known = set(seat["aliases"]) | ({seat["default"]} - {None}) | set(tiers.values())
     committed = committed or {}
     requests = []
     for n in nodes:
@@ -1137,11 +1140,11 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         # provider is baked so the runner's --provider matches the alias's own route.
         ip = im = lit_provider = None
         if m and not provider and not frozen and (tier or m in known):
-            ip, im = _alias_provider_pair(requested_model, _seat_model_cfg(), tiers, known)
+            ip, im = _alias_provider_pair(requested_model, seat, tiers, known)
             if ip:
                 n["provider"] = ip
         if (m and not provider and not frozen and not ip and not tier
-                and "/" in m and m not in _seat_aliases()):
+                and "/" in m and m not in seat["aliases"]):
             # est-2ek.1.46: a literal 'provider/model' with no node.provider used to reach the
             # child as a bare `-m provider/model` (seat default route + prefixed id -> HTTP 400)
             # while the alias for the same model worked. Bake the provider the same way aliases
@@ -1149,7 +1152,7 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
             # 'vendor/model' namespace is not a provider claim. `requested` below keeps the
             # author's literal (provider None).
             lp, _, lm = m.partition("/")
-            if lp.strip() and lm.strip() and lp in _seat_provider_ids(tiers):
+            if lp.strip() and lm.strip() and lp in _seat_provider_ids(tiers, seat):
                 ip = lit_provider = n["provider"] = lp
                 n["model"] = m = lm
         eff_provider = provider or ip
@@ -1172,8 +1175,8 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         # seat alias pinned WITH provider fell back to the bare alias ('bigseat' -> HTTP 404 on the
         # liveness ping). Expand the seat alias target for the route/ping when its provider
         # matches the pinned one; a foreign-provider target is left alone (no guessing).
-        if provider and m and not tier and not frozen and m in _seat_aliases():
-            _tp, _, _tm = str(_seat_aliases()[m] or "").partition("/")
+        if provider and m and not tier and not frozen and m in seat["aliases"]:
+            _tp, _, _tm = str(seat["aliases"][m] or "").partition("/")
             if _tm and _tp == provider:
                 route_model = _tm
             elif not _tm and _tp:
@@ -1187,7 +1190,7 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         # route for the PER-ROUTE reasoning check (same target id as the route table).
         requests.append((n["id"], requested_model, provider, n,
                          eff_provider, route_model))
-    pf_err = model_preflight(requests, _seat_model_cfg())
+    pf_err = model_preflight(requests, seat)
     if pf_err:
         return pf_err, None, None
     return None, table, routes
@@ -1683,14 +1686,17 @@ def _seat_model_cfg():
         pass
     return out
 
-def _seat_provider_ids(tiers=None):
+def _seat_provider_ids(tiers=None, seat=None):
     """Provider ids the SEAT itself routes through: the 'provider/' prefix of every seat
     alias and tier target, plus the configured `providers:` keys when hermes_cli is
     importable (stdlib-only hosts fall back to the alias/tier prefixes). Deliberately not
     the core's whole provider catalogue: an aggregator route's 'vendor/model' namespace
-    must not be mistaken for a provider claim (est-2ek.1.46)."""
+    must not be mistaken for a provider claim (est-2ek.1.46). `seat` rides the caller's
+    hoisted _seat_model_cfg() read (w2-012) instead of re-reading the config here; the
+    providers: keys stay a fresh hermes_cli read (it owns that half)."""
     out = set()
-    for target in [*_seat_aliases().values(), *(tiers or {}).values()]:
+    aliases = (seat if seat is not None else _seat_model_cfg())["aliases"]
+    for target in [*aliases.values(), *(tiers or {}).values()]:
         p, sep, rest = str(target).partition("/")
         if sep and p.strip() and rest.strip():
             out.add(p.strip())
@@ -1701,12 +1707,10 @@ def _seat_provider_ids(tiers=None):
         pass
     return out
 
-def _seat_aliases():
-    return _seat_model_cfg()["aliases"]
-
-def _seat_default():
-    return _seat_model_cfg()["default"]
-
+# (w2-012 merge) _seat_aliases()/_seat_default() deleted: thin wrappers re-invoking a
+# FULL config read per call; every resolution pass now hoists one
+# seat = _seat_model_cfg() (the _model_policy_error shape) and reads seat["aliases"] /
+# seat["default"] from it.
 # (est-7m6wv horde) _seat_model_names() deleted: zero callers; the one consumer
 # (_resolve_models) inlines the filtered set plus tier values on purpose.
 
