@@ -3627,8 +3627,7 @@ def spawn_prompt_path(run, node, index, spawn_no):
 def child_work_dir(run, node, index):
     """A4: every child starts in <run>/work/<node>[.<i>]/. Relative paths land in
     the run dir by construction; the runner's own cwd never matters."""
-    base = re.sub(r"[^A-Za-z0-9_.-]", "_", str(node["id"]))
-    d = run / "work" / (base + (f".{index}" if index is not None else ""))
+    d = run / "work" / (str(node["id"]) + (f".{index}" if index is not None else ""))
     d.mkdir(parents=True, exist_ok=True)
     return d.resolve()   # ABSOLUTE by contract (papercut #10: $HOME-relative doubled trees)
 
