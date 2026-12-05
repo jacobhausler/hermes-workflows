@@ -4620,8 +4620,7 @@ def runner_lock_states(runs):
     runs = [Path(x) for x in runs]
     if not runs:
         return {}
-    # Batch child-probe (the one caller of the old _lock_probe_children, inlined
-    # at SLIM-30 WP-30): any failure answers 'unknown' for EVERY entry
+    # Batch child-probe: any failure answers 'unknown' for EVERY entry
     # (fail-closed busy, never free); the empty-batch guard is the caller's
     # `if not runs` above.
     paths = [str(r / "runner.lock") for r in runs]
