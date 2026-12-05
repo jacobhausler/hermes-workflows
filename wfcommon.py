@@ -6405,6 +6405,11 @@ def budget_tokens(m):
     except (TypeError, ValueError):
         return 0
 
+# Typed-exhaustion vocabulary: error_class -> exhaustion reason stamped on the
+# run clock. The node rung and the fan-out item rung share this one map (w2-084).
+EXHAUSTION_REASONS = {"seat_wait": "queue_timeout", "timeout": "work_timeout",
+                      "cap_exhausted": "turn_cap"}
+
 def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=None):
     """Derived truth of a run dir: status, per-node status, held gate meta.
     status: pending|running|interrupted|held|done|partial|failed|stopped.
@@ -6629,8 +6634,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 clock["phase"] = "stopped"
             if states[nid] in ("failed", "partial") and rec.get("error_class") in ("seat_wait", "timeout", "cap_exhausted"):
                 clock["phase"] = "expired"
-                clock["exhaustion_reason"] = {"seat_wait": "queue_timeout", "timeout": "work_timeout",
-                                              "cap_exhausted": "turn_cap"}[rec["error_class"]]
+                clock["exhaustion_reason"] = EXHAUSTION_REASONS[rec["error_class"]]
                 if rec.get("error_class") == "seat_wait":
                     clock["queue_elapsed_s"] = rec["ms"] / 1000 if isinstance(rec.get("ms"), (int, float)) else None
             if held and held.get("id") == nid:
@@ -6656,7 +6660,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                     item = jload(r / "nodes" / f"{nid}.{index}.json", {}) or {}
                     state = item.get("status") if record_efp_valid(item, byid, n) else None
                     if state in ("failed", "partial") and item.get("error_class") in ("seat_wait", "timeout", "cap_exhausted"):
-                        reason = {"seat_wait": "queue_timeout", "timeout": "work_timeout", "cap_exhausted": "turn_cap"}[item["error_class"]]
+                        reason = EXHAUSTION_REASONS[item["error_class"]]
                         group = clock.setdefault("item_expirations", {}).setdefault(reason, {"count": 0})
                         group["count"] += 1
                         if reason == "queue_timeout":
