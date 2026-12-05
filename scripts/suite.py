@@ -72,6 +72,14 @@ def attempt_fields():
     return {'run_attempt': int(_RUN_ATTEMPT)} if _RUN_ATTEMPT and _RUN_ATTEMPT.isdigit() else {}
 
 
+def write_json_atomic(target, obj):
+    """The ONE atomic-JSON write: tmp + os.replace, so a reader never sees a
+    half-written file and a crash mid-write leaves the prior file intact."""
+    tmp = Path(target).with_suffix('.tmp')
+    tmp.write_text(json.dumps(obj, indent=2) + '\n')
+    os.replace(tmp, target)
+
+
 def load_baseline(path):
     """Read a prior ledger into {test: exit}. Contract is exact identities, so
     an unreadable/malformed baseline is a hard error (exit 2), never a silent
@@ -229,18 +237,15 @@ def receipt_tail(_rows, merged=False):
     present = {row['test'] for row in _rows}  # deleted-test detection (F1): executed set
     adm = admission(None if base_reds is None else dict(base_reds), reds,
                     baseline_path=_baseline_path, present=present)
-    tmp = (out / 'admission.json').with_suffix('.tmp')
-    tmp.write_text(json.dumps(adm, indent=2) + '\n')
-    os.replace(tmp, out / 'admission.json')
+    write_json_atomic(out / 'admission.json', adm)
     # ci-speed: completion marker — the ledger alone cannot prove the pass RAN TO
     # THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
     # this marker with total == len(ledger rows); a shard that died mid-pass is RED,
     # never a green slice.
-    tmp = (out / 'done.json').with_suffix('.tmp')
-    tmp.write_text(json.dumps({'complete': True, 'total': len(_rows),
-                               **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
-                               **attempt_fields()}) + '\n')
-    os.replace(tmp, out / 'done.json')
+    write_json_atomic(out / 'done.json',
+                      {'complete': True, 'total': len(_rows),
+                       **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
+                       **attempt_fields()})
     if adm['zero_discovery']:
         print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
     print(f'TOTAL {len(_rows)} FAIL {sum(1 for r in _rows if r["exit"] != 0)}'
@@ -295,9 +300,7 @@ if _merge_dirs:
         raise SystemExit(2)
     _rows.sort(key=lambda r: r['test'])
     out.mkdir(parents=True, exist_ok=True)
-    _tmp = (out / 'exits.json').with_suffix('.tmp')
-    _tmp.write_text(json.dumps(_rows, indent=2) + '\n')
-    os.replace(_tmp, out / 'exits.json')
+    write_json_atomic(out / 'exits.json', _rows)
     receipt_tail(_rows, merged=True)
 
 out.mkdir(parents=True, exist_ok=True)
@@ -306,9 +309,7 @@ ledger = out / 'exits.json'
 # ledger at start instead of appending to a stale dir's rows. Durability is
 # kept: the per-case atomic tmp+os.replace write below persists progress.
 rows = []
-tmp = ledger.with_suffix('.tmp')
-tmp.write_text('[]\n')
-os.replace(tmp, ledger)
+write_json_atomic(ledger, [])
 # review F5: admission.json resets with the ledger — an interrupted re-run must
 # never leave a stale admission.json beside the fresh (partial) ledger.
 (out / 'admission.json').unlink(missing_ok=True)
@@ -381,8 +382,6 @@ for argv in cases:
         log.write_text(f'{type(exc).__name__}: {exc}\n')
         rc = 125
     rows.append({'test': name, 'exit': rc, 'log': str(log)})
-    tmp = ledger.with_suffix('.tmp')
-    tmp.write_text(json.dumps(rows, indent=2) + '\n')
-    os.replace(tmp, ledger)
+    write_json_atomic(ledger, rows)
     print(f'{name}: {rc}', flush=True)
 receipt_tail(rows)
