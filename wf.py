@@ -3146,6 +3146,258 @@ def _notify_node_failure(run, node_id):
     except Exception:
         return None  # observation must never replace a committed verdict
 
+# ---------- bounded rework edges — the scheduler hook (#459 G3, est-sy342.4) ----------
+# A carrier node (solo agent) declares `rework: {to, max_iters?}` naming a solo
+# ANCESTOR agent (validator law). When the carrier's COMMITTED output carries
+# `verdict: "hold"` (REWORK_VERDICT_FIELD, casefold — the rest of the output is
+# the fixer's feedback, verbatim JSON), the scheduler re-drives the named node,
+# then re-runs the carrier, IN THIS RUN, counting rounds against max_iters
+# (default 1, ceiling 8). No hand-authored successor run, no relaunch.
+#
+# Loop state is ONE durable face per carrier — nodes/<carrier>.rework.json —
+# and is re-derived every scheduler pass from committed bytes, exactly like the
+# live-lane provisional override (bd_2026-11-13-oaro): committed bytes stay the
+# ONLY recovery state. Generation detection is a byte hash of the node record
+# being replaced (no clocks, no counters): a face anchors on the hex digest of
+# the exact record the re-drive must supersede.
+#
+#   phase "fixing":    the target's anchored (stale) record reads PENDING to
+#                      the pass head -> the ordinary ready pick re-drives it
+#                      (attempt key advances); the carrier and every other node
+#                      downstream of the target read "running" — an in-loop
+#                      commit releases nothing downstream and relaunches nothing
+#                      while the round is open.
+#   phase "reviewing": symmetric — the carrier's anchored record reads PENDING,
+#                      the fixed target and its fresh output feed the re-review
+#                      through the ordinary outs/inputs path.
+#   transition:        a new record generation lands -> advance the face, or
+#                      SETTLE. Settle stamps the final carrier record
+#                      (`rework: {rounds, settled}`) and drops the face; the
+#                      exhausted stamp (rework_exhausted) is the durable fact
+#                      that a still-standing HOLD never reopens the loop.
+#
+# Feedback rides the ONE steering seam the runner already injects into child
+# prompts ("## Late steering from the orchestrator"), authored by the engine
+# from the face's stored verdict — so a crash-restart re-derives the same
+# injection from bytes. Deaths inside a round follow the ordinary law: a fixer
+# that fails ends the loop (typed node.rework_aborted; the failure owns the
+# run), the retry ladders/partial law are untouched.
+
+REWORK_FACE_KEYS = {"carrier", "to", "max_iters", "round", "phase", "efp",
+                    "fp_rule_version", "replaces", "feedback", "history",
+                    "opened_at"}
+
+def _rework_face_path(run, nid):
+    return Path(run) / "nodes" / f"{nid}.rework.json"
+
+def _rework_face_load(run, nid):
+    f = jload(_rework_face_path(run, nid), None)
+    return f if isinstance(f, dict) else None
+
+def _rework_face_save(run, nid, face):
+    p = _rework_face_path(run, nid)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(face, ensure_ascii=False, default=str))
+    os.replace(tmp, p)   # same atomic law as save_node: a face is a committed fact
+
+def _rework_face_drop(run, nid):
+    try:
+        os.unlink(_rework_face_path(run, nid))
+    except OSError:
+        pass
+
+def _rework_rec_hash(run, nid):
+    """The generation anchor: sha256 of the CURRENT node record bytes (None when
+    no record exists). A re-drive that commits moves the hash; nothing else
+    does. Byte identity is the whole law — no clock, no counter to trust."""
+    try:
+        return hashlib.sha256((Path(run) / "nodes" / f"{nid}.json").read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+def _rework_hold(rec):
+    """The machine verdict: committed output is an object whose REWORK_VERDICT_FIELD
+    string says hold (casefold). Any other shape never fires — fail-open to the
+    ordinary one-shot path, the author's other verdicts just resolve."""
+    out = (rec or {}).get("output")
+    return (isinstance(out, dict)
+            and isinstance(out.get(wfcommon.REWORK_VERDICT_FIELD), str)
+            and out[wfcommon.REWORK_VERDICT_FIELD].strip().lower() == wfcommon.REWORK_HOLD)
+
+def _rework_cone(byid, tgt):
+    """Strictly-downstream-of-`tgt` ids over after-edges (the carrier is inside
+    it by the validator's ancestor law). The freeze set for an open round."""
+    kids = {}
+    for nid, nd in byid.items():
+        for a in nd.get("after") or []:
+            kids.setdefault(a, []).append(nid)
+    seen, stack = set(), list(kids.get(tgt, []))
+    while stack:
+        x = stack.pop()
+        if x in seen:
+            continue
+        seen.add(x)
+        stack.extend(kids.get(x, []))
+    return seen
+
+def _rework_steering(run, nid):
+    """Engine-authored feedback for the fixer re-drive, read from the face bytes
+    at launch — never from memory, so a restarted runner injects the same block.
+    None when this launch is not a rework round."""
+    for carrier in (Path(run) / "nodes").glob("*.rework.json"):
+        face = _rework_face_load(run, carrier.name[: -len(".rework.json")])
+        if (isinstance(face, dict) and face.get("phase") == "fixing"
+                and face.get("to") == nid):
+            return ("REWORK round %s/%s: the review of your previous commit returned "
+                    "verdict=hold. Address every point below (the reviewer's committed "
+                    "output, verbatim); the reviewer runs again on your new commit and "
+                    "must not be relitigated elsewhere.\n```json\n%s\n```"
+                    % (face.get("round"), face.get("max_iters"),
+                       json.dumps(face.get("feedback"), ensure_ascii=False, default=str)))
+    return None
+
+def _rework_settle(run, n, byid, face, settled):
+    """Stamp the final carrier record (`rework: {rounds, settled}` — plus
+    `rework_exhausted` when a HOLD stands at the bound), drop the face, log.
+    The stamp rides save_node (same efp: annotation, not a definition move) and
+    is the durable fact that a standing HOLD never reopens the loop.
+    Everything else in the target's cone loses its in-loop commit: its record is
+    UNLINKED, so the ordinary pending machinery re-drives the whole downstream
+    chain against the loop's final outputs (the amend law in miniature — the
+    inputs moved, the stale verdict goes, the node runs again)."""
+    nid = n["id"]
+    rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
+    rec["rework"] = {"rounds": face["round"], "to": face["to"], "settled": settled}
+    if settled == "exhausted":
+        rec["rework_exhausted"] = {"rounds": face["round"], "to": face["to"]}
+    save_node(run, n, byid, rec)
+    _rework_face_drop(run, nid)
+    for cid in _rework_cone(byid, face["to"]):
+        if cid in (nid, face["to"]):
+            continue
+        try:
+            os.unlink(Path(run) / "nodes" / f"{cid}.json")
+        except OSError:
+            pass
+    log(run, "node.rework_exhausted" if settled == "exhausted" else "node.rework_settled",
+        node=nid, to=face["to"], rounds=face["round"],
+        max_iters=face.get("max_iters"), history=face.get("history"))
+
+def _rework_pass(run, rs, states, outputs, live_ids):
+    """One scheduler pass-head tick of every rework loop: advance faces, override
+    `states` so the ready pick re-drives exactly the node the current phase
+    names, and freeze the round's downstream cone. Mutates `states` in place
+    (deps_ok and every terminal read consult the SAME dict); returns nothing."""
+    if not any(isinstance(n.get("rework"), dict) for n in rs.nodes):
+        return                              # rework-free runs: zero disk touches
+    for n in rs.nodes:
+        rw = n.get("rework")
+        nid = n["id"]
+        if not (isinstance(rw, dict) and n.get("type") == "agent"
+                and isinstance(rw.get("to"), str) and rw.get("to") in rs.byid):
+            continue
+        tgt = rw["to"]
+        face = _rework_face_load(run, nid)
+        cur_efp = efp(rs.byid, n)
+        if face is not None and face.get("efp") != cur_efp:
+            _rework_face_drop(run, nid)   # a definition move re-drives the loop's own
+            face = None                   # nodes (efp law) — the loop restarts clean
+        if face is None:
+            _rec = (jload(run / "nodes" / f"{nid}.json", {}) or {}) \
+                if states.get(nid) == "done" else {}
+            if (states.get(nid) == "done" and _rework_hold(_rec)
+                    and not isinstance(_rec.get("rework_exhausted"), dict)
+                    and not live_ids.get(nid) and not live_ids.get(tgt)):
+                face = {"carrier": nid, "to": tgt,
+                        "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
+                        "round": 1, "phase": "fixing",
+                        "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
+                        "replaces": _rework_rec_hash(run, tgt),
+                        "feedback": _rec.get("output"),
+                        "history": [{"round": 0, "verdict": "hold", "at": now()}],
+                        "opened_at": now()}
+                _rework_face_save(run, nid, face)
+                log(run, "node.rework_open", node=nid, to=tgt, round=1,
+                    max_iters=face["max_iters"])
+            else:
+                continue
+        # Freeze the cone BEFORE the phase branches: an open round releases
+        # nothing downstream — every commit inside the target's cone is
+        # provisional until the loop settles (the carrier included).
+        for cid in _rework_cone(rs.byid, tgt):
+            if cid not in (tgt, nid) and states.get(cid) in ("done", "partial", "skipped"):
+                states[cid] = "running"
+        if face["phase"] == "fixing":
+            if live_ids.get(tgt):
+                states[tgt] = "running"; states[nid] = "running"
+                continue
+            if _rework_rec_hash(run, tgt) == face.get("replaces"):
+                states[tgt] = "pending"      # stale generation: the ready pick re-drives
+                states[nid] = "running"
+                continue
+            st_t = states.get(tgt)
+            if st_t in ("done", "partial"):  # the new fix landed -> re-review
+                face["phase"] = "reviewing"
+                face["replaces"] = _rework_rec_hash(run, nid)
+                _rework_face_save(run, nid, face)
+                states[nid] = "pending"
+                continue
+            if st_t == "failed":             # the fix died: the loop is over, the
+                _rework_face_drop(run, nid)  # ordinary failed-node law owns the run
+                log(run, "node.rework_aborted", node=nid, to=tgt,
+                    round=face["round"], why="rework target failed")
+                continue
+            states[nid] = "running"          # pending/skipped mid-round: hold position
+            continue
+        # phase == "reviewing"
+        if live_ids.get(nid):
+            states[nid] = "running"
+            continue
+        if _rework_rec_hash(run, nid) == face.get("replaces"):
+            states[nid] = "pending"          # stale review generation: re-drive
+            continue
+        _rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
+        _st = states.get(nid)
+        if _st == "failed":
+            _rework_face_drop(run, nid)
+            log(run, "node.rework_aborted", node=nid, to=tgt,
+                round=face["round"], why="re-review failed")
+            continue
+        if _st not in ("done", "partial"):
+            states[nid] = "running"          # mid-ladder provisional: hold position
+            continue
+        face.setdefault("history", []).append(
+            {"round": face["round"], "verdict": "hold" if _rework_hold(_rec) else
+             str((_rec.get("output") or {}).get(wfcommon.REWORK_VERDICT_FIELD, "?")).lower(),
+             "at": now()})
+        if _rework_hold(_rec) and face["round"] < face.get("max_iters",
+                                                           wfcommon.REWORK_DEFAULT_ITERS):
+            face["round"] += 1
+            face["phase"] = "fixing"
+            face["replaces"] = _rework_rec_hash(run, tgt)
+            face["feedback"] = _rec.get("output")
+            _rework_face_save(run, nid, face)
+            # The fixer's just-superseded commit is the new stale anchor: it
+            # reads pending NOW so the same pass re-drives it — a transition
+            # pass that launched nothing would fall through to `graph stuck`.
+            states[tgt] = "pending"
+            states[nid] = "running"
+            log(run, "node.rework_round", node=nid, to=tgt, round=face["round"],
+                max_iters=face["max_iters"])
+            continue
+        _rework_settle(run, n, rs.byid, face,
+                       "exhausted" if _rework_hold(_rec) else "approved")
+        # settled: the face is gone and the cone's stale records are unlinked —
+        # re-derive every cone node NOW so the same pass's ready pick re-drives
+        # the downstream chain (a settle pass that launched nothing would fall
+        # through to `graph stuck`).
+        for cid in _rework_cone(rs.byid, tgt):
+            if cid != nid:
+                st2, _r2 = node_rec(run, rs.byid[cid], rs.byid)
+                states[cid] = st2
+        states[nid] = _st
+
 # ---------- effect-receipt gate (est-pygyy, issue #56) ----------
 # A node whose stated purpose is EXTERNAL publication declares the postconditions
 # the run must be able to PROVE before its `done` stands: `effects: [{file,
@@ -3508,34 +3760,14 @@ def fmt_goal(text, item, idx):
     return re.sub(r"\{([^{}]+)\}", sub, text) if text else ""
 
 _RE_ITEM_FIELD = re.compile(r"\{(?:item\.)?([A-Za-z0-9_]+)\}")
-_RE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
-_RE_FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
 
-def _dangling_placeholders(text, item):
-    """Ordered unique '{NAME}' tokens that survived rendering and resolve to
-    NOTHING at the child. Mirrors fmt_goal's single pass: bare and dotted
-    forms resolve iff FIELD names a key of the item dict, so a verbatim token
-    names a field the item lacks; '{item.index}' is engine-reserved and ships
-    verbatim. Prose braces that can't name a field ({ok, findings}) are
-    skipped so JSON-ish goal text never noise-warns. fb12da4: the wave-2
-    dotted {item.lane} rewrite on items without a lane field shipped the
-    literal to all 14 children — a loud one-line warning at spawn makes that
-    authoring hazard self-diagnosing. Warn only — never fail."""
-    seen = []
-    for m in _RE_PLACEHOLDER.finditer(text or ""):
-        tok, name = m.group(0), m.group(1)
-        if name in ("item", "index"):
-            continue                                    # fmt_goal always resolves these
-        dotted = name.startswith("item.")
-        f = name[5:] if dotted else name
-        if not _RE_FIELD_NAME.fullmatch(f):
-            continue                                    # prose, not a field token
-        if (isinstance(item, dict) and f in item
-                and not (dotted and f in ("item", "index"))):
-            continue                                    # fmt_goal resolves this spelling
-        if tok not in seen:
-            seen.append(tok)
-    return seen
+# (est-orcj9.44) _dangling_placeholders + its two regexes moved to wfcommon so
+# the DOOR can run the same warn-only scan for non-fan-out agent goals; bound
+# off the private instance like validate above, so the fan-out render loop and
+# the unit locks in tests/test_fanout_item_goal.py resolve identically.
+_dangling_placeholders = wfcommon._dangling_placeholders
+_RE_PLACEHOLDER = wfcommon._RE_PLACEHOLDER
+_RE_FIELD_NAME = wfcommon._RE_FIELD_NAME
 
 def _tmpl_item_fields(text):
     """Ordered unique item-field names a fan-out template interpolates: the
@@ -10539,6 +10771,51 @@ def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
                          # fact itself is the evidence — the message was never processed)
     # (est-7m6wv horde) a second standalone stop-guard here was dead — the
     # compound above already returns on stop; deleted.
+    # est-orcj9.383: the clean-lane law (64c6772b / est-2ek.1.660) at the RETRY
+    # seam. A timeout that died mid-write leaves a declared `repo:` lane holding
+    # the dead attempt's uncommitted TRACKED wreckage; the re-drive would execute
+    # onto it and the commit-time `_lane_gate` would refuse the answer anyway —
+    # so the one re-drive burns on a death the runner can PREDICT (field: run
+    # 20261003-031144-fb-fix-2dd8de73-r13, implB a0 wall-died mid-write, a1 died
+    # 'lane dirty after commit-time review'). Probe the SAME scan the boot assert
+    # uses — BEFORE the backoff wait, BEFORE the budget draw, BEFORE the spawn.
+    # Dirty lane -> typed lane_wreckage naming the banking paths, the #131 corpse
+    # pointer and scripts/lane_recover.py; the dead attempt's evidence (banked,
+    # harvest, attempts_log) rides the refusal untouched. Clean lane (or no
+    # `repo:` declaration — scan-free — or git unable to answer — fail open) ->
+    # today's resume, byte-identical.
+    if eclass == "timeout" and node is not None and node.get("repo") is not None:
+        _wreck = _boot_lane_assert(run, [node])
+        if _wreck:
+            o = _wreck[0]
+            log(run, ev + ".retry_refused", error_class="lane_wreckage",
+                reason="clean-lane law at the retry seam: the declared lane still carries the "
+                       "timed-out attempt's uncommitted TRACKED wreckage — the re-drive would die "
+                       "at the commit-time review anyway; bank the WIP, then amend/re-run",
+                offenders=_wreck, **ev_kw)
+            al = list(r.get("attempts_log") or [])
+            entry = {"attempt": len(al), "error_class": eclass, "at": now(),
+                     "retry_refused": "lane_wreckage", **_attempt_counts(run, r)}
+            if r.get("banked") is not None:
+                entry["banked"] = r["banked"]     # D4 law (est-muob): the corpse pointer rides
+            if harvested:
+                entry["harvested"] = True         # est-ggqs: the cap/death stays in the ledger
+            al.append(entry)
+            r = dict(r)
+            r.update(status="failed", error_class="lane_wreckage", attempts_log=al,
+                     attempts=(entry["attempt"] + 1), lane_dirty=o["dirty"],
+                     error=(f"timeout re-drive refused: lane {o['lane']} still carries "
+                            f"{len(o['dirty'])} uncommitted TRACKED change(s) from the dead attempt"
+                            f" ({', '.join(o['dirty'][:5])}) — a blind re-drive would execute onto "
+                            f"that wreckage and the commit-time lane review would refuse it "
+                            f"(incomplete_work); bank the WIP first: `{o['bank_cmd']}` or save a "
+                            f"patch at {o['bank_patch']}; the dead attempt's journaled tool writes "
+                            f"replay with scripts/lane_recover.py --run {Path(run).name}"
+                            f" --node {o['node']}"
+                            + (f"; its work dir is banked at {r['banked']}"
+                               if r.get("banked") else
+                               "; no corpus bank was written (see the node.banked event)")))
+            return r
     # jam-h22/h30: a rate-limited death waits a FULL-JITTER draw (cap 5 s) before
     # the one resume re-drive; every other class keeps the fixed 5.0 s wait.
     rl = _is_rate_limited(r.get("raw"))
@@ -12484,6 +12761,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     deadline = None if hold else t0 + float(w.get("timeout_s", 3600))
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
+    _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
     pk_path = run / "gates" / (f"{gate['id']}.held.json" if hold else f"{gate['id']}.parked.json")
     (run / "gates").mkdir(exist_ok=True)
     pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
@@ -12498,6 +12776,8 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
                "deadline": deadline, "next_at": None, **last, **extra}
+        if _res_warned:
+            rec["residency_warned"] = True
         if watch:
             rec["watch"] = dict(watch)
         tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
@@ -12556,6 +12836,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             t0 = min(t0, float(_pm["started"]))
             wait_until = t0 + float(w.get("wait_s", 0))
             attempt = int(_pm.get("attempt") or 0)
+            _res_warned = bool(_pm.get("residency_warned"))
             if isinstance(_pm.get("deadline"), (int, float)):
                 deadline = float(_pm["deadline"])
         else:
@@ -12655,15 +12936,26 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                 mirror(state="released")
                 return "released"
             else:  # check
-                findings = wfcommon.argv_residency(w["until_argv"])
-                if findings:
-                    error = "wait: nonresident persisted argv: " + "; ".join(
-                        f"{f['entrypoint']} ({f['status']}: {f['detail']})" for f in findings)
-                    save_node(run, gate, byid, {"status": "failed", "error_class": "precondition",
-                                               "error": error, "output": {"residency": findings}})
-                    log(run, "gate.wait_refused", node=gate["id"], error_class="precondition", error=error)
-                    mirror(state="failed", error=error)
-                    return "failed"
+                # est-orcj9.233: strict residency is a SUBMIT-TIME law. The park
+                # re-validates with the door's own lenient call (allow_templates —
+                # submit and check can no longer disagree on template tokens) and a
+                # finding never kills an accepted park: the check-time env is not the
+                # submit-time env (a nightly plugin bump respawns the runner with
+                # WF_ARGV_STABLE_ROOTS repinned, and a probe materialized under the
+                # run's OWN work_root is volatile by segment, not by fate). One
+                # gate.wait_residency_warned per park identity carries the findings,
+                # the active roots and the migration hint; the probe's exit and the
+                # park's own deadline/watchdog own the verdict (never-strand, #475).
+                findings = wfcommon.argv_residency(w["until_argv"], allow_templates=True)
+                if findings and not _res_warned:
+                    _res_warned = True
+                    log(run, "gate.wait_residency_warned", node=gate["id"],
+                        findings=findings,
+                        stable_roots=[str(r) for r in wfcommon.stable_argv_roots()],
+                        hint="residency is a submit-time law; park kept. If the probe path "
+                             "is gone for good, move it under a stable install root "
+                             "(WF_ARGV_STABLE_ROOTS declares additional roots)")
+                    mirror()
                 attempt += 1
                 # est-orcj9.214: the per-attempt kill budget is its own shape, not
                 # the polling cadence. An explicit wait.check_timeout_s wins; absent
@@ -12741,7 +13033,12 @@ def _boot_lane_assert(run, nodes):
     operator (or the bank step of the next attempt) must bank the previous
     attempt's WIP first: `git stash push -m <named>` in the lane, or a patch file
     under <run>/wip/<node>.patch. Returns [] to proceed, else one typed entry per
-    dirty lane naming the files and BOTH banking paths."""
+    dirty lane naming the files and BOTH banking paths. The scan has a SECOND
+    caller since est-orcj9.383: the bounded-retry seam probes a timed-out `repo:`
+    node with this SAME function BEFORE spending the re-drive — a lane still dirty
+    mid-write is the commit-time refusal the re-drive would walk into, so the rung
+    is refused typed (node.retry_refused, error_class lane_wreckage) naming the
+    banking paths, the #131 corpse bank, and scripts/lane_recover.py instead."""
     offenders = []
     for n in nodes:
         if n.get("type") != "agent" or n.get("repo") is None:
@@ -13457,6 +13754,13 @@ def main(run_id):
         return _ready_rank[nid]
 
     def _launch(n, outs):
+        # #459 G3 (est-sy342.4): a rework round's feedback rides the ONE
+        # steering seam — engine-authored, re-read from the face bytes at
+        # launch, so a restarted runner injects the identical block.
+        if any(x.get("rework") for x in rs.nodes):
+            _rw = _rework_steering(run, n["id"])
+            if _rw:
+                steering.setdefault(n["id"], []).append(_rw)
         _live_ids[n["id"]] = _live_ids.get(n["id"], 0) + 1
         def _drive(_n=n):
             try:
@@ -13736,6 +14040,13 @@ def main(run_id):
                     dispatched=tally["dispatched"], consolidated=tally["consolidated"],
                     missing=tally["missing"], batches=len(tally["batches"]))
                 outputs[n["id"]] = tally
+
+        # #459 G3 (est-sy342.4): bounded rework edges. One pass-head tick per
+        # rework loop: advances the face, rewrites `states` so the ordinary
+        # ready pick below re-drives the node the current phase names, and
+        # freezes the round's downstream cone. Pure function of committed
+        # bytes + the live-lane ledger — a restarted runner re-derives it.
+        _rework_pass(run, rs, states, outputs, _live_ids)
 
         m = consume_markers()
         if m == "stopped": return "stopped"
@@ -14406,6 +14717,70 @@ if __name__ == "__main__":
               + ("; scheduled redrive.request consumed"
                  if _rd_out.get("scheduled_redrive") else ""))
         sys.exit(0)
+    # est-orcj9.305: the ONE bounded gc verb rides the SAME door pipeline as
+    # redrive — spec-load the sibling door and call handle({"action": "gc"})
+    # verbatim (one door, one mode law, no second janitor). `wf.py gc` reports
+    # the plan; --apply cuts. The CLI invents no defaults of its own: omitted
+    # windows are the door's documented defaults.
+    if len(sys.argv) >= 2 and sys.argv[1] == "gc":
+        _gc = {"action": "gc"}
+        _gc_json = False
+        for _a in sys.argv[2:]:
+            if _a == "--apply":
+                _gc["apply"] = True
+            elif _a == "--json":
+                _gc_json = True
+            elif _a.startswith(("--grace-days=", "--age-days=", "--cap-bytes=",
+                                "--cold-store=")) or _a.startswith("--runs-root=") \
+                    or _a.startswith("--protect="):
+                _k, _v = _a.split("=", 1)
+                _key = {"--grace-days": "grace_days", "--age-days": "age_days",
+                        "--cap-bytes": "cap_bytes", "--cold-store": "cold_store",
+                        "--runs-root": "runs_roots", "--protect": "protect"}[_k]
+                if _key in ("runs_roots", "protect"):
+                    _gc.setdefault(_key, []).append(_v)
+                else:
+                    _gc[_key] = _v
+            else:
+                print(f"gc: unknown argument {_a!r} (usage: wf.py gc [--apply] "
+                      "[--grace-days=N] [--age-days=N] [--cap-bytes=N] "
+                      "[--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json])")
+                sys.exit(2)
+        _gc_spec = importlib.util.spec_from_file_location(
+            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
+        if _gc_spec is None or _gc_spec.loader is None:
+            print("gc: no door module beside this runner (install the plugin dir, "
+                  "not a lone wf.py copy)")
+            sys.exit(2)
+        _gc_door = importlib.util.module_from_spec(_gc_spec)
+        _gc_spec.loader.exec_module(_gc_door)
+        _gc_out = json.loads(_gc_door.handle(_gc))
+        if not _gc_out.get("ok"):
+            print(f"REFUSED ({_gc_out.get('error_type', 'error')}: {_gc_out.get('error')})")
+            sys.exit(1)
+        if _gc_json:
+            print(json.dumps(_gc_out, ensure_ascii=False, default=str))
+            sys.exit(0)
+        _c = _gc_out["counts"]
+        print(f"gc: applied={_gc_out['applied']} roots={_gc_out['roots']} "
+              f"cold_store={_gc_out['cold_store']} "
+              f"scanned={_c['scanned']} terminal={_c['terminal']} "
+              f"work_cut={_c['work_cut']} whole_cut={_c['whole_cut']} "
+              f"payload_cut={_c['payload_cut']} archive_failed={_c['archive_failed']} "
+              f"in_grace={_c['in_grace']} protected={_c['protected']} "
+              f"live_or_husk={_c['live_or_husk']} non_run_id={_c['non_run_id']} "
+              f"bytes={_gc_out['bytes_reclaimed']} "
+              f"lanes(prunable={_gc_out['prunable_lanes']},pruned={_gc_out['pruned_lanes']})"
+              + (f" cuts_omitted={_gc_out['cuts_omitted']}" if _gc_out["cuts_omitted"] else ""))
+        for _row in _gc_out["cuts"]:
+            print(f"  {_row['cut']:>5} {_row['run_id']} reason={_row['exit_reason']} "
+                  f"bytes={_row['bytes']}"
+                  + (f" archive={_row.get('archive')}" if _row.get("archive") else "")
+                  + (f" ERROR={_row['error']}" if _row.get("error") else ""))
+        for _row in _gc_out["lanes"]:
+            print(f"  lane {_row['verdict']:>16} {_row['path']}"
+                  + (f" pruned={_row['pruned']}" if "pruned" in _row else ""))
+        sys.exit(0)
     # #474: the graph-lint entrypoint for heads with no `workflow` tool in reach
     # (CI, pre-commit, plain shells). Same door pipeline as action=validate — see
     # _cli_validate for the one-pipeline law and the exit-code contract.
@@ -14414,6 +14789,8 @@ if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "run":
         print("usage: wf.py run <run_id> | wf.py validate [--json] <graph.json> "
               "| wf.py release-lock <run_id> | wf.py redrive <run_id> [--mode=<mode>] "
+              "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
+              "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py arm | wf.py tick "
               "| wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"); sys.exit(2)
     # 5c37b19 guard 2 (belt-and-braces): a runner whose cwd was deleted mid-life dies

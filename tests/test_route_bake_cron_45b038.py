@@ -38,6 +38,16 @@ with tempfile.TemporaryDirectory(prefix="wf-route-cron-") as scratch:
     package = home / "fake-core" / "agent"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("")
+    # est-sy342.3: the ping child also consults the provider catalog — the fake core
+    # serves the pinned model (echo-only TRAP pinned in test_alias_provider_inheritance).
+    cli = home / "fake-core" / "hermes_cli"
+    cli.mkdir(parents=True)
+    (cli / "__init__.py").write_text("")
+    (cli / "models.py").write_text('''import json, os
+
+def cached_provider_model_ids(provider, **kw):
+    return json.loads(os.environ.get("WF_FAKE_CATALOG") or '["m-1"]')
+''')
     (package / "auxiliary_client.py").write_text('''import json, os
 
 def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info):
@@ -84,6 +94,13 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
     os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "other", "model": "fallback"})
     wrong = door.act_run({"graph": graph})
     check("different recorded route refused", "FALLBACK LADDER" in wrong.get("error", ""), wrong)
+    del os.environ["WF_FAKE_ROUTE"]
+    os.environ["WF_FAKE_CATALOG"] = json.dumps(["other-model"])
+    echo = door.act_run({"graph": graph})
+    check("subprocess echo-only (catalog omits the echoed model) is NOT alive, still launches",
+          bool(echo.get("run_id")) and echo["routes"]["a"]["liveness"] == "unknown"
+          and "catalog" in echo["routes"]["a"].get("note", ""), echo)
+    del os.environ["WF_FAKE_CATALOG"]
     os.environ["HERMES_WF_HERMES_BIN"] = str(home / "missing-hermes")
     offline = door.act_run({"graph": graph})
     check("missing launcher stays unknown and fail-open", bool(offline.get("run_id"))

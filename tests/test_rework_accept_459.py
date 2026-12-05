@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""#459 G3 (est-vp148): `rework` — grammar-accepted, launch-refused.
+"""#459 G3 (est-vp148 spike; engine wired by est-sy342.4): `rework` is
+GRAMMAR-ACCEPTED AND LAUNCH-ACCEPTED — the full validator law now guards it.
 
-The spike pins the two halves of the contract: the validator accepts the
-SHAPE (so a pack can author bounded rework today and the graph survives
-validate/save), and the launch gate refuses with a typed, zero-write
-error (so nothing silently degrades). Contracts pinned here:
-  (1) a well-formed rework node carries NO validator defect on the key;
-  (2) malformed shapes are refused by name (non-agent carrier, unknown
-      to, self-loop, out-of-range max_iters, fan-out carrier);
-  (3) door._rework_refusal returns None for clean graphs and a typed
-      envelope naming every carrier + engine_loop_not_wired otherwise;
-  (4) the error explicitly points at the zero-writes law and the track.
+The spike pinned acceptance + a typed launch refusal; the loop slice (this
+row) replaced the refusal with the scheduler hook (wf.py `_rework_pass`,
+tests/test_rework_loop_459.py holds the executable end-to-end acceptance).
+What this file keeps pinning is the DOOR LAW, which got stricter:
+  (1) a well-formed rework (solo agent carrier, solo ANCESTOR agent target,
+      max_iters in [1, 8]) carries NO validator defect on the key;
+  (2) malformed shapes are refused by name (non-agent carrier, unknown to,
+      NON-ANCESTOR to, self-loop, out-of-range max_iters, fan-out carrier);
+  (3) the launch refusal is GONE: no `_rework_refusal` remains on the door
+      module, and the key is in the closed agent key set — a run/amend with a
+      well-formed rework passes the door.
 
 Standalone script (no pytest):
   python3 tests/test_rework_accept_459.py
@@ -56,6 +58,12 @@ class ReworkAccept459(unittest.TestCase):
     def test_self_loop_refused(self):
         self.assertTrue(_defs(_nodes({"to": "verdict"})))
 
+    def test_non_ancestor_target_refused(self):
+        # The loop-back edge must run UPSTREAM: a sibling the carrier does not
+        # depend on would re-drive a node whose output the carrier never saw.
+        sib = [{"id": "sibling", "type": "agent", "goal": "parallel work"}]
+        self.assertTrue(_defs(_nodes({"to": "sibling"}, extra=sib)))
+
     def test_max_iters_bounds(self):
         for bad in (0, 9, "3", True, 2.5):
             self.assertTrue(_defs(_nodes({"to": "build", "max_iters": bad})), f"value {bad!r} accepted")
@@ -65,16 +73,13 @@ class ReworkAccept459(unittest.TestCase):
         nodes[1]["fanout"] = {"items": ["a"]}
         self.assertTrue(_defs(nodes))
 
-    def test_refusal_clean_graph_none(self):
-        self.assertIsNone(door._rework_refusal({"name": "x", "nodes": _nodes(None)}))
-
-    def test_refusal_typed_names_carriers(self):
-        out = door._rework_refusal({"name": "x", "nodes": _nodes({"to": "build"})})
-        self.assertIsNotNone(out)
-        self.assertEqual(out["error_type"], "engine_loop_not_wired")
-        self.assertEqual(out["nodes"], ["verdict"])
-        self.assertIn("zero writes", out["error"])
-        self.assertIn("#459", out["error"])
+    def test_launch_refusal_removed(self):
+        # The engine loop is wired: the door no longer refuses the key, and a
+        # well-formed rework graph passes the door validators cleanly.
+        self.assertFalse(hasattr(door, "_rework_refusal"))
+        self.assertIn("rework", wfcommon.AGENT_KEYS)
+        graph = {"name": "loop", "nodes": _nodes({"to": "build", "max_iters": 2})}
+        self.assertIsNone(door._validation_error(graph))
 
 
 if __name__ == "__main__":

@@ -215,6 +215,11 @@ def set_ping(behavior):
             raise exc
         return "pong"
     door._import_call_llm = lambda: call_llm
+    # est-sy342.3: echo alone is not alive — the provider catalog must admit the model.
+    # The record the endpoint answers with IS what its catalog serves here (the
+    # dotted/hyphen identity fold is exactly what this test is about).
+    door._provider_listing = (lambda p, _b=behavior:
+                              [str(_b["record"]["model"])] if _b.get("record") else None)
 
 class HTTP429(Exception): pass
 
