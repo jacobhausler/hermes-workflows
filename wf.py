@@ -8889,9 +8889,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if node.get("display_title"):
             cap = _cli_display_title_capable(meta)
             if cap is None:
-                log(run, "dispatch.fail", node=node["id"], spawn=spawn_no,
-                    detail="display-title capability probe died — failing closed "
-                           "instead of guessing the child CLI's argv shape")
+                # exec(x243): one channel per death — the dispatch.fail twin is
+                # folded into the typed record; the committed node.failed
+                # (error_class=spawn) already names the probe death and the refusal.
                 return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title "
                                        f"capability probe undecidable on launcher "
                                        f"{meta.get('hermes_bin')!r}; refused the spawn")
@@ -8942,9 +8942,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
     if (node.get("display_title") and meta.get("_dt_capable") is False
             and "--display-title" in cmd):
-        log(run, "dispatch.fail", node=node["id"], spawn=spawn_no,
-            detail="labelled argv reached Popen under an old-core measurement — "
-                   "refusing the spawn (fail closed)")
+        # exec(x243): dispatch.fail twin folded into the typed record (see the
+        # probe-death site above) — the node.failed commit is the one channel.
         return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
                                        "reached the argv under a not-capable CLI measurement")
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
