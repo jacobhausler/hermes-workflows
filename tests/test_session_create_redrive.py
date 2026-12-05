@@ -11,16 +11,27 @@ under a launch burst the gateway answers session.create slower than the CLI's
 
 Before this change the class was ladder-TERMINAL: attempts 1, no retry event,
 60 of 104 items dead-lettered in a storm the identical items survived minutes
-later. The engine now runs a dedicated rung (items AND plain nodes):
+later. The engine now runs a dedicated rung (items AND plain nodes) — the
+#778-review shape:
 
+  * NARROW attribution: the trailer alone is cause-blind (the core prints it
+    after ANY GatewayClientError). Only a capture that also carries the CLI's
+    timeout-naming lines feeds ONE transient classification (
+    _create_transient_cause) shared by the rung AND the door ledger; an
+    unattributed create death (explicit refusal, unknown cause) stays terminal
+    on the first attempt — no re-drive, no convoy stamp, no second key;
+  * identity reconciliation: the rung additionally refuses when the dead
+    attempt's OWN title exists in the session store (the #102 join) — a
+    committed create with a lost reply never mints a second session;
   * bounded re-drive — default 4 (create_retry.cap, 0..8; 0 disables), every
     re-drive a FRESH session (fresh skey per respawn, never --continue);
-  * jittered exponential backoff from 20 s, ceiling 300 s, ±20 % (retuned per
-    run through run.json meta `create_retry` — the door's channel);
+  * jittered exponential backoff from 20 s, ceiling 300 s, ±20 %, clamped
+    AFTER the jitter multiplier — a hard ceiling (retuned per run through
+    run.json meta `create_retry` — the door's channel);
   * every re-drive draws the ONE shared per-run retry budget;
-  * door-aware pacing: the whole backoff window is stamped as the run's
-    spawn-pace deadline — further NEW spawns hold at the pace seam (before
-    door and seat) instead of burning the queue;
+  * the rung's ONLY wait is the shared abort-aware _park_wait (stop and fan-out
+    quorum cancel cut it short); there is deliberately NO second run-local
+    pacing poll — the estate-wide admission wait is the door's;
   * fail-closed: a harvest on the record or a dead attempt whose ledger billed
     api/tool calls outranks the rung (terminal as before); past the cap the
     class commits UNRENAMED (never transport_exhausted — the transient ladder
@@ -28,7 +39,7 @@ later. The engine now runs a dedicated rung (items AND plain nodes):
 
 Run: cd tests && python3 test_session_create_redrive.py
 """
-import json, os, re, shutil, subprocess, sys
+import json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -105,6 +116,52 @@ check("unit: out-of-range / wrong-type values fall to defaults, valid ones ride"
       wf._create_retry_conf({"create_retry": {"cap": 9, "base_s": True, "jitter": 0.0}})
       == (4, 20.0, 300.0, 0.0))
 
+# ---- unit: the ONE narrow transient classification (shared by rung + door) ----
+TRIO = ("Gateway connection failed; no local fallback (TimeoutError)\n"
+        "Gateway did not answer session.create\n" + MARKER_A)
+check("unit: trailer + timeout-naming line = transient timeout",
+      wf._create_transient_cause(TRIO) == "timeout")
+check("unit: trailer with only ONE timeout line still attributes",
+      wf._create_transient_cause("Gateway did not answer session.create\n" + MARKER_A) == "timeout")
+check("unit: the trailer ALONE is cause-blind — unknown, not transient",
+      wf._create_transient_cause(MARKER_A) is None)
+check("unit: an explicit refusal plus the trailer is NOT transient",
+      wf._create_transient_cause(
+          "Failed to create titled session on the gateway: permission_denied\n"
+          + MARKER_A) is None)
+check("unit: timeout lines without the trailer attribute nothing",
+      wf._create_transient_cause("Gateway did not answer session.create\nsome other death") is None)
+check("unit: an embedded cause phrase in prose is NOT the pin",
+      wf._create_transient_cause("note: Gateway did not answer session.create, said the CLI\n"
+                                 + MARKER_A) is None)
+
+# ---- unit: the documented ceiling is HARD — jitter clamps after the multiplier ----
+from types import SimpleNamespace as _NS            # noqa: E402  (stdlib, local to this leg)
+from unittest.mock import patch as _patch          # noqa: E402
+from threading import Event as _Ev, Lock as _Lk   # noqa: E402
+_u = RUNS / "scf-clamp"; _u.mkdir(parents=True, exist_ok=True)
+_meta_u = {"_run": _u, "_stop": _Ev(), "_procs_lock": _Lk(),
+           "_retries_left": wf._retry_conf_params({})[1],
+           "create_retry": {"cap": 1, "base_s": 10.0, "ceiling_s": 11.0, "jitter": 0.9}}
+_rec_u = {"status": "failed", "error_class": "session_create_failed",
+          "create_cause": "timeout", "skey": "wf:scf-clamp:a:a0", "attempts": 1}
+with _patch.object(wf, "random", _NS(uniform=lambda a, b: 1.9)), \
+     _patch.object(wf, "_park_wait",
+                   lambda m, s, cancel=None: (m.setdefault("_slept", []).append(s), True)[1]), \
+     _patch.object(wf, "_isolate_prior", lambda m, r, e, k: None):
+    wf._create_retry_rung(_meta_u, dict(_rec_u), lambda: {"status": "failed"},
+                          "node", {"node": "a"})
+_ue = [json.loads(l) for l in (_u / "events.jsonl").read_text().splitlines()]
+_re = [e for e in _ue if e.get("event") == "node.retrying"]
+check("unit: a jitter draw of x1.9 on 10 s clamps to the 11.0 s ceiling, not 19.0 "
+      "(the wait the rung ACTUALLY parks is the bounded one)",
+      len(_re) == 1 and _re[0].get("backoff_s") == 11.0
+      and _meta_u.get("_slept") == [11.0], str(_re) + str(_meta_u.get("_slept")))
+check("unit: the rung stamps no second pacing deadline (the pace poll is gone)",
+      "_create_pace_until" not in _meta_u)
+check("unit: _create_pace_wait is deleted, not orphaned",
+      not hasattr(wf, "_create_pace_wait"))
+
 # ---- membership: its own rung, not the other ladders ----
 check("session_create_failed is in ERROR_CLASSES", "session_create_failed" in wf.ERROR_CLASSES)
 check("it is NOT in the Q4 _RETRYABLE_CLASSES (no ladder burn)",
@@ -143,7 +200,7 @@ retrying = [e for e in evs if e.get("event") == "item.retrying"
             and e.get("error_class") == "session_create_failed"]
 check("e2e item: item.retrying error_class=session_create_failed with backoff (before the wait)",
       len(retrying) == 4 and all(e.get("backoff_s", 0) > 0 and e.get("fresh_session")
-                                 and e.get("paced_run") for e in retrying),
+                                 for e in retrying),
       str(retrying)[:300])
 check("e2e item: item.retry logged the fresh-session re-drive reason",
       sum(1 for e in evs if e.get("event") == "item.retry"
@@ -204,72 +261,167 @@ check("e2e budget: budget=1 -> ONE re-drive, then typed retry_skipped, class kep
               and "session-create" in (e.get("reason") or "") for e in evs4),
       str(rec4)[:300] + " | " + str([e.get("event") for e in evs4]))
 
-# ---- e2e PACING: a create failure must hold FUTURE NEW SPAWNS in the run ------
-# Shape (field-faithful at bench scale): fan-out width 3, item_concurrency=2,
-# ONE shared create-failing counter (FAILS=1). i0 and i1 launch together; one
-# dies at create (the counter race decides which — never index 2), its rung
-# stamps a 10 s run-wide pace window BEFORE sleeping. The survivor finishes
-# instantly and frees its slot at ~0.3 s — INSIDE the window — so i2's FIRST
-# spawn (the third launch, deterministic by construction) must wait at the pace
-# seam (spawn.paced, ~9+ s) instead of burning into the storm. Then the re-drive
-# lands on the deadline and the storm has passed. Deterministic by shape, not
-# by timing luck: whichever of i0/i1 died, i2 always launches mid-window.
-pace_log = HOME / "pace.log"
-r5 = mk("scf-pace", [{"id": "lanes", "type": "agent",
-                      "fanout": {"items": ["p1", "p2", "p3"],
-                                 "goal": "REVIEW pace item {item}", "schema": SCHEMA}}],
-       item_concurrency=2,
-       create_retry={"cap": 4, "base_s": 10.0, "ceiling_s": 40.0, "jitter": 0.0})
-out5 = wf_run("scf-pace", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "1",
-                           "FAKE_CREATE_SHARED": "1",
-                           "FAKE_ATTEMPT_DIR": str(HOME / "att5"),
-                           "FAKE_PACE_LOG": str(pace_log), "WORKFLOW_DOOR": "off"})
+# ---- e2e OVERLAPPING FAILURES: two create deaths in one simultaneous wave --
+# both re-drive independently and exactly once each, drawing the shared budget
+# twice, and the deleted second wait path stays deleted (no spawn.paced event
+# exists anywhere in the stream). Shared counter: WHICH two items die is a
+# race; that both do, and nothing serializes, is the invariant. ----
+r5 = mk("scf-overlap", [{"id": "lanes", "type": "agent",
+                         "fanout": {"items": ["o1", "o2", "o3"],
+                                    "goal": "REVIEW overlap item {item}", "schema": SCHEMA}}],
+       item_concurrency=3, create_retry=dict(FAST))
+out5 = wf_run("scf-overlap", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "2",
+                              "FAKE_CREATE_SHARED": "1",
+                              "FAKE_ATTEMPT_DIR": str(HOME / "att5"), "WORKFLOW_DOOR": "off"})
 rec5 = rec_of(r5, "lanes")
 evs5 = events(r5)
-stamps = [float(l) for l in pace_log.read_text().splitlines() if l.strip()] \
-    if pace_log.exists() else []
-check("e2e pace: all three items DONE after ONE create death (4 spawns)",
-      rec5["status"] == "done" and len(stamps) == 4 and spawns_of("scf-pace") == 4,
-      str(rec5)[:200] + f" stamps={len(stamps)}")
-paced_evts = [e for e in evs5 if e.get("event") == "spawn.paced"]
-check("e2e pace: the third launch (item 2 — the slot-freed NEW spawn) was held "
-      "by the window: spawn.paced index=2, waited_s >= 5",
-      any(e.get("index") == 2 and e.get("waited_s", 0) >= 5.0 for e in paced_evts),
-      str([(e.get("index"), e.get("waited_s")) for e in paced_evts]))
-check("e2e pace: spawn.paced names the held launch (node/index/waited_s)",
-      bool(paced_evts) and all(set(e) >= {"node", "index", "waited_s"} for e in paced_evts))
+check("e2e overlap: all three items DONE after TWO overlapping create deaths (5 spawns)",
+      rec5["status"] == "done" and spawns_of("scf-overlap") == 5, str(rec5)[:200])
 _a = sorted(a.get("attempts") for a in (rec5.get("output") or {}).get("all_results") or [])
-check("e2e pace: exactly ONE item pays attempts 2 (the create death); the paced "
-      "item and the survivor ride attempt 1 — pacing costs the window, not the queue",
-      _a == [1, 1, 2], str(_a))
-check("e2e pace: the paced launch landed on the window edge, not at slot-free "
-      "(both post-death stamps are >= 8 s after the first spawn)",
-      len(stamps) == 4
-      and sorted(s - stamps[0] for s in stamps[2:])[0] >= 8.0,
-      f"spans={[round(s - min(stamps), 2) for s in stamps]}")
+check("e2e overlap: exactly two items pay attempts 2, one rides attempt 1 — "
+      "each death re-drove once, independently", _a == [1, 2, 2], str(_a))
+check("e2e overlap: two item.retrying + two item.retry, zero retry_skipped "
+      "(two draws on the default shared budget)",
+      sum(1 for e in evs5 if e.get("event") == "item.retrying"
+          and e.get("error_class") == "session_create_failed") == 2
+      and sum(1 for e in evs5 if e.get("event") == "item.retry"
+              and e.get("error_class") == "session_create_failed") == 2
+      and not any(e.get("event") == "item.retry_skipped" for e in evs5),
+      str([e.get("event") for e in evs5]))
+check("e2e overlap: the deleted pace seam stayed deleted — no spawn.paced event, "
+      "no run ever stamps a second wait deadline",
+      not any(e.get("event") == "spawn.paced" for e in evs5))
 
-# ---- e2e door LEDGER: a create death stamps convoy (the estate-wide signal) ----
-# Door ON for this run only: prior legs ran door-off so this ledger is pristine.
-# The CLI's verbatim refusal IS convoy proof (the create never stuck at the
-# gateway), so the stamp is `convoy`, never `other` — pre-fix these deaths were
-# INVISIBLE to the door's red signal.
+# ---- e2e STOP: SIGTERM inside the backoff window cuts the rung's ONE wait --
+# short (the shared _park_wait path); the promised re-drive never spawns. ----
+r6s = mk("scf-stop", [{"id": "a", "type": "agent", "goal": "REVIEW scf stop",
+                       "schema": SCHEMA}],
+         create_retry={"cap": 4, "base_s": 30.0, "ceiling_s": 60.0, "jitter": 0.0})
+env6s = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
+             FAKE_LOG=str(HOME / "fake.log"), FAKE_MODE="create_fail",
+             FAKE_CREATE_FAILS="99", FAKE_ATTEMPT_DIR=str(HOME / "att6s"),
+             WORKFLOW_DOOR="off")
+proc6s = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "scf-stop"],
+                          env=env6s, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+_deadline = time.time() + 25
+while time.time() < _deadline:
+    if any(e.get("event") == "node.retrying" for e in events(r6s)):
+        break
+    time.sleep(0.1)
+evs6s = events(r6s)
+check("e2e stop: the rung promised its 30 s backoff BEFORE the wait",
+      any(e.get("event") == "node.retrying"
+          and e.get("error_class") == "session_create_failed"
+          and e.get("backoff_s") == 30.0 for e in evs6s),
+      str([e.get("event") for e in evs6s]))
+proc6s.terminate()                        # the runner's own SIGTERM path (test-owned child)
+proc6s.wait(timeout=30)
+evs6s = events(r6s)
+cnt6s = [f.read_text() for f in (HOME / "att6s").glob("cf-*")]
+# (An external SIGTERM records the death via runner_exit, NOT a run.stopped
+# event — cooperative stop is the marker route; the PIN here is the rung's
+# wait dying with the process and never respawning.)
+check("e2e stop: the wait was cut short — zero re-drive spawns after the promise, "
+      "no node.retry event, the run never closed done",
+      cnt6s == ["1"]
+      and not any(e.get("event") == "node.retry"
+                  and e.get("error_class") == "session_create_failed" for e in evs6s)
+      and json.loads((Path(r6s) / "run.json").read_text()).get("status")
+      not in ("done", "partial"),
+      f"counter={cnt6s} " + str([e.get("event") for e in evs6s]))
+
+# ---- e2e QUORUM CANCEL: a satisfied quorum cuts the parked rung the same way.
+# Three simultaneous lanes, ONE shared-counter create death, the survivors
+# answer instantly — the first commit meets quorum=1 and cancels the rest
+# (whether a survivor spawned before the cancel took effect is a race). The
+# invariant is race-free: the dead lane NEVER re-spawns (no item.retry, and a
+# re-drive would push the shared spawn counter past the lane count). ----
+r7s = mk("scf-quorum", [{"id": "lanes", "type": "agent",
+                         "fanout": {"items": ["q1", "q2", "q3"],
+                                    "goal": "REVIEW quorum item {item}",
+                                    "quorum": 1, "schema": SCHEMA}}],
+         item_concurrency=3,
+         create_retry={"cap": 4, "base_s": 30.0, "ceiling_s": 60.0, "jitter": 0.0})
+out7s = wf_run("scf-quorum", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "1",
+                              "FAKE_CREATE_SHARED": "1",
+                              "FAKE_ATTEMPT_DIR": str(HOME / "att7s"), "WORKFLOW_DOOR": "off"})
+evs7s = events(r7s)
+cnt7s = [f.read_text() for f in (HOME / "att7s").glob("cf-shared")]
+check("e2e quorum: run DONE, the wave stayed <=3 spawns, zero create re-drives — "
+      "the parked lane's wait was cut, never raced (a re-drive would push the "
+      "shared counter past the lane count and add an item.retry)",
+      out7s.startswith("WORKFLOW_DONE scf-quorum") and cnt7s and int(cnt7s[0]) <= 3
+      and not any(e.get("event") == "item.retry"
+                  and e.get("error_class") == "session_create_failed" for e in evs7s),
+      f"counter={cnt7s} out={out7s[:80]} " + str([e.get("event") for e in evs7s])[:300])
+
+# ---- e2e PERMANENT REFUSAL: the core prints the same trailer after ANY
+# GatewayClientError, so without a timeout-naming cause line the death is
+# UNATTRIBUTED — terminal at attempt 1: no re-drive, no key minted. ----
+r5a = mk("scf-refusal", [{"id": "a", "type": "agent", "goal": "REVIEW scf refusal",
+                          "schema": SCHEMA}], create_retry=dict(FAST))
+out5a = wf_run("scf-refusal", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
+                               "FAKE_CREATE_CAUSE": "refusal",
+                               "FAKE_ATTEMPT_DIR": str(HOME / "att5a"), "WORKFLOW_DOOR": "off"})
+rec5a = rec_of(r5a, "a")
+check("e2e refusal: explicit refusal + trailer dies TERMINAL at attempt 1 "
+      "(one spawn, zero retry events, class kept, cause NOT stamped)",
+      rec5a["status"] == "failed" and rec5a.get("error_class") == "session_create_failed"
+      and rec5a.get("attempts") == 1 and spawns_of("scf-refusal") == 1
+      and "create_cause" not in rec5a
+      and not any("retry" in str(e.get("event")) for e in events(r5a)), str(rec5a)[:300])
+
+# ---- e2e COMMITTED CREATE (reply lost): timeout-attributed, yet the dead
+# attempt's own title row EXISTS in the session store (zero billing — the
+# billing row alone was never the proof). Identity reconciliation keeps it
+# terminal: no second session, no second key. ----
+r5b = mk("scf-committed", [{"id": "a", "type": "agent", "goal": "REVIEW scf committed",
+                            "schema": SCHEMA}], create_retry=dict(FAST))
+out5b = wf_run("scf-committed", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
+                                 "FAKE_CREATE_ROW": "1",
+                                 "FAKE_ATTEMPT_DIR": str(HOME / "att5b"), "WORKFLOW_DOOR": "off"})
+rec5b = rec_of(r5b, "a")
+check("e2e committed: timeout-attributed death whose OWN title row is visible "
+      "(create committed, reply lost) is NOT re-driven — one spawn, no second key",
+      rec5b["status"] == "failed" and rec5b.get("error_class") == "session_create_failed"
+      and rec5b.get("attempts") == 1 and spawns_of("scf-committed") == 1
+      and rec5b.get("create_cause") == "timeout"
+      and not any("retry" in str(e.get("event")) for e in events(r5b)), str(rec5b)[:300])
+
+# ---- e2e door LEDGER: an ATTRIBUTED create timeout stamps convoy; the
+# unattributed trailer stamps nothing special (the estate-wide signal and the
+# rung share the ONE classification). Door ON for these two runs only: prior
+# legs ran door-off so this ledger is pristine. ----
 r9 = mk("scf-ledger", [{"id": "a", "type": "agent", "goal": "REVIEW scf ledger",
                         "schema": SCHEMA}], create_retry=dict(FAST))
 out9 = wf_run("scf-ledger", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "1",
                              "FAKE_ATTEMPT_DIR": str(HOME / "att9"),
                              "WORKFLOW_DOOR": "on"})
+r9b = mk("scf-ledger-refusal", [{"id": "a", "type": "agent",
+                                 "goal": "REVIEW scf ledger refusal",
+                                 "schema": SCHEMA}], create_retry=dict(FAST))
+out9b = wf_run("scf-ledger-refusal", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "1",
+                                      "FAKE_CREATE_CAUSE": "refusal",
+                                      "FAKE_ATTEMPT_DIR": str(HOME / "att9b"),
+                                      "WORKFLOW_DOOR": "on"})
 cand = [p for p in HOME.rglob("door.jsonl")]
 dp = cand[0] if cand else None
 rows = [json.loads(l) for l in dp.read_text().splitlines()] if dp else []
 scf_rows = [r0 for r0 in rows if r0.get("runner") == "scf-ledger"]
-check("door ledger: create deaths are stamped outcome=convoy (the marker IS convoy "
-      "proof; pre-fix they landed `other` — invisible to red)",
+ref_rows = [r0 for r0 in rows if r0.get("runner") == "scf-ledger-refusal"]
+check("door ledger: an attributed create timeout is stamped outcome=convoy "
+      "(pre-fix these deaths landed `other` — invisible to red)",
       dp is not None and len(scf_rows) >= 1
       and any(r0.get("outcome") == "convoy" for r0 in scf_rows)
       and not any(r0.get("outcome") == "other" for r0 in scf_rows),
       str(dp) + " " + str(rows)[:300])
+check("door ledger: an unattributed trailer (explicit refusal) is NOT convoy — "
+      "permanent denials keep the estate door green",
+      len(ref_rows) >= 1 and all(r0.get("outcome") != "convoy" for r0 in ref_rows),
+      str(ref_rows)[:300])
 
-# ---- e2e CONTROL: a create death that BILLED work stays terminal (fail-closed) ----
+# ---- e2e CONTROL: a create death whose ledger row BILLED work stays terminal
+# (fail-closed; the visible row is the same identity join, billed or not) ----
 r6 = mk("scf-api", [{"id": "a", "type": "agent", "goal": "REVIEW scf api",
                      "schema": SCHEMA}], create_retry=dict(FAST))
 out6 = wf_run("scf-api", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
