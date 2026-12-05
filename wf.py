@@ -121,6 +121,7 @@ find_run = wfcommon.find_run
 residue = wfcommon.residue
 release_law = wfcommon.release_law
 released_partials = wfcommon.released_partials
+declared_status_is_done = wfcommon.declared_status_is_done
 publisher_gate_check = wfcommon.publisher_gate_check
 suite_proof_token_path = wfcommon.suite_proof_token_path
 confidence_substrate = wfcommon.confidence_substrate
@@ -10649,7 +10650,7 @@ def _harvest_clamp(node, r):
     if not isinstance(hv, dict) or not schema or r.get("error_class") == "left_live_descendants":
         return r
     declared = hv.get("declared_status")
-    if isinstance(declared, str) and declared.strip().lower() not in ("done", "ok", "success", "pass"):
+    if isinstance(declared, str) and not declared_status_is_done(declared):
         return r
     if r.get("remaining"):
         return r

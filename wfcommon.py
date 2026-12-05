@@ -4920,6 +4920,17 @@ def _legacy_chain_unchanged(r, n, byid, memo=None):
         memo[n["id"]] = result
     return result
 
+DECLARED_DONE_STATUSES = ("done", "ok", "success", "pass")
+
+def declared_status_is_done(value):
+    """w2-036: the ONE read law for a child's declared terminal status — a string
+    whose stripped/lowercased form is in the done set. Non-str (e.g. an absent
+    declaration) is NOT "done" here; call sites pair this with their own
+    isinstance guard so a missing declaration stays non-blocking exactly as the
+    three former inline tuples did."""
+    return (isinstance(value, str)
+            and value.strip().lower() in DECLARED_DONE_STATUSES)
+
 def _answer_harvest_valid(n, rec):
     """Honest status (jam-aus): a committed record whose answer validates against the
     node's schema IS an answer, whatever exit the child died with. This is the #4
@@ -4938,7 +4949,7 @@ def _answer_harvest_valid(n, rec):
     if not isinstance(hv, dict):
         return False
     declared = hv.get("declared_status")
-    if isinstance(declared, str) and declared.strip().lower() not in ("done", "ok", "success", "pass"):
+    if isinstance(declared, str) and not declared_status_is_done(declared):
         return False
     out = rec.get("output")
     if not isinstance(out, dict):
@@ -5820,7 +5831,7 @@ def released_partials(nodes, states, recs):
         if rec.get("error_class") == "left_live_descendants":
             continue  # #61: work provably outlived the answer — never release over a live tree (same read law as the validate clamp)
         ds = (rec.get("harvest") or {}).get("declared_status")
-        if isinstance(ds, str) and ds.strip().lower() not in ("done", "ok", "success", "pass"):
+        if isinstance(ds, str) and not declared_status_is_done(ds):
             continue
         out.add(nid)
     return out
