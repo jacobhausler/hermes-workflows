@@ -686,8 +686,35 @@ if _FAKE_MODE == "create_fail":
     if os.environ.get("FAKE_ATTEMPT_DIR"):
         os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
         _cf_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "cf-" + _cf_key)
-        _cf_cnt = int(open(_cf_p).read()) if os.path.exists(_cf_p) else 0
-        open(_cf_p, "w").write(str(_cf_cnt + 1))
+        if _cf_key == "shared":
+            # The pacing pin launches i0/i1 in the same tick; a read-modify-write
+            # counter let BOTH read 0 and both die under shard CPU pressure (the
+            # pace pin saw 5 spawns, no held launch). An O_EXCL generation claim
+            # defines the first spawn even when both are cold-starting; the
+            # per-pid claim files then count deaths exactly. The generation
+            # marker lives OUTSIDE FAKE_ATTEMPT_DIR (which the pin rmtree's per
+            # leg), so a fixture dir reused across invocations self-resets.
+            _cf_dir = os.environ["FAKE_ATTEMPT_DIR"]
+            _cf_gen = _cf_dir.rstrip("/") + ".gen"
+            try:
+                with os.fdopen(os.open(_cf_gen, os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                                       0o644), "w") as _cf_g:
+                    _cf_g.write(str(os.getpid()))
+                _cf_cnt = 0                      # I am the generation's first spawn
+            except FileExistsError:
+                with open(_cf_gen) as _cf_g:
+                    _cf_first = (_cf_g.read().strip() == str(os.getpid()))
+                _cf_cnt = 0 if _cf_first else sum(
+                    1 for n in os.listdir(_cf_dir)
+                    if n.startswith("cf-shared.claim."))
+            try:
+                os.close(os.open(os.path.join(_cf_dir, f"cf-shared.claim.{os.getpid()}"),
+                                 os.O_CREAT | os.O_EXCL, 0o644))
+            except FileExistsError:
+                _cf_cnt = max(_cf_cnt, 1)   # same pid re-invoked: already counted
+        else:
+            _cf_cnt = int(open(_cf_p).read()) if os.path.exists(_cf_p) else 0
+            open(_cf_p, "w").write(str(_cf_cnt + 1))
     if _cf_cnt < int(os.environ.get("FAKE_CREATE_FAILS", "9999")):
         _cf_hold = float(os.environ.get("FAKE_CREATE_HOLD", "0") or 0)
         if _cf_hold:
