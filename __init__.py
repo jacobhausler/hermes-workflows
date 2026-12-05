@@ -509,7 +509,10 @@ def _reap_silent_death(r):
             pid = int((r / "wf.pid").read_text().strip())
         except (OSError, ValueError):
             pass
-        if pid is None or _common.runner_alive(r):
+        # The liveness probe rides the module seam (`runner_alive`, the alias
+        # above), NOT _common directly: the reap is a door respawn path, and a
+        # door that fakes liveness must have its fake seen here too.
+        if pid is None or runner_alive(r):
             return   # no pid file = fresh run; alive = nothing to reap
         graph = _common.jload(r / "graph.json") or {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
