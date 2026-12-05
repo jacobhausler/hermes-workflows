@@ -10748,7 +10748,6 @@ def skey_for(run, byid, node, index=None):
     resume: the nonce makes every spawn (retry after crash, runner respawn,
     amend re-run) a fresh session, so `--continue` can never load a dead
     child's transcript into a new one."""
-    import uuid
     k = wfcommon.skey_base_for(run.name, node['id'], index) + (f":{index}" if index is not None else "")
     return f"{k}:{efp(byid, node)[:8]}.{uuid.uuid4().hex[:6]}"
 
