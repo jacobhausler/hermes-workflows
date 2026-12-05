@@ -9519,9 +9519,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # past its first call. Proven once = disarmed (the wall still bounds it).
                 _tree_watch(proc, tree_seen)
                 if _proof_of_life(lp, proc, hb_path, tree_seen):
-                    if not _child_spoke(lp):
-                        log(run, ("item." if index is not None else "node.") + "proof_of_life",
-                            node=node["id"], index=index, spawn=spawn_no, basis="tool_child")
                     silence_deadline = None
                 else:
                     early_death = True
