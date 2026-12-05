@@ -33,11 +33,17 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
+import importlib.util as _ilu  # fixture loads by PATH (est-4vnq finding-4 shape —
+                               # test_packaging's import-closure probe only knows the
+                               # shipped root/tests/dashboard sys.path)
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE / "fixtures"))
 import wf  # noqa: E402
-from wf_spawn_isolation_762 import launch_env  # noqa: E402
+_spec = _ilu.spec_from_file_location(
+    "wf_spawn_isolation_762", HERE / "fixtures" / "wf_spawn_isolation_762.py")
+_iso = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_iso)
+launch_env = _iso.launch_env
 
 FAILS = []
 
