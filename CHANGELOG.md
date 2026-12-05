@@ -46,7 +46,7 @@
 
 - Preserve `submit_outcome_unknown` from the matching child's turn report. Do not retry or harvest an answer when Hermes cannot confirm which admission owns the submission, including when a replacement runner adopts the child. Give compatible quiet children a per-spawn submit cutoff with time to report before the runner's wall kill.
 
-- Do not report a workflow as done before the status response can account for every settled node. A runner exit that arrives during a status read no longer makes an older node snapshot look complete.
+- Read the runner exit receipt before the node records. A runner that finishes during `status` can no longer mark an earlier node snapshot `done` before its last output appears. Already-recorded terminal verdicts still protect completed runs from being resumed.
 
 ## 2.3.0 — 2026-12-03
 

@@ -6386,6 +6386,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # (PR #47 round-3 sibling gap: 50 rows spawned 50 children).
     _lock_state = lock_state if lock_state is not None else runner_lock_state(r)
     live = runner_alive(r, lock_state=_lock_state)
+    # The writer commits node records before publishing its exit receipt.
+    # Read in reverse order so a new done verdict cannot promote an older
+    # snapshot that missed the last node's output.
+    exit_state = runner_exit_read(r)
     try:
         events_text = (r / "events.jsonl").read_text()
     except (OSError, UnicodeError):
@@ -6519,12 +6523,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                       for row in external_effect_receipts(n, recs[n["id"]]))
     if unreceipted and status == "done":
         status = "failed"  # committed artifacts remain done; publication is owed
-    exit_state = runner_exit_read(r)
-    # A non-success exit can invalidate a node snapshot. A done exit cannot
-    # promote it: the final node may have committed after our read above but
-    # before the exit receipt, leaving a terminal response without its output.
+    # A validated exit already present before the node reads still outranks
+    # stale PID liveness, including pre-existing on_exit recovery claims.
     verdict = str((exit_state or {}).get("reason") or "")
-    if verdict == "stopped":
+    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()):
+        status = "done"
+    elif verdict == "stopped":
         status = "stopped"
     elif verdict == "budget_exhausted":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
