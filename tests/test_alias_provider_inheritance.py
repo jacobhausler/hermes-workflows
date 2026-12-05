@@ -38,6 +38,7 @@ door._CTX = Ctx({"frontier": "sol", "judge2": "openai-codex/gpt-6-luna"})
 door._seat_model_cfg = lambda: {"default": "seat-default", "aliases": {
     "sol": "openai-codex/gpt-6.2-sol", "plain": "plainmodel"}}
 pinged = []
+_REAL_PING = door._ping_route_once   # kept for the liveness-law section below
 door._ping_route_once = lambda p, m: (pinged.append((p, m)), {"liveness": "alive"})[1]
 
 DEF = "inherited-prov"   # the graph's defaults.provider (the field's haus-...)
@@ -134,6 +135,7 @@ check("provider-less resolved unchanged (one hop, provider None)",
 check("provider-less display unchanged", table.get("f") == "sol  (frontier)", table)
 
 # ---- 7. the ping law: an echo-only match cannot be 'alive' ---------------------
+door._ping_route_once = _REAL_PING  # the capture stub above is for the resolver legs only
 _fake_agent = types.ModuleType("agent"); _fake_agent.__path__ = []
 sys.modules.setdefault("agent", _fake_agent)
 

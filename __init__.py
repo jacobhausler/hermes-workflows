@@ -977,6 +977,31 @@ def _alias_provider_pair(requested, seat_raw, tiers, known_names=()):
     so both gates speak one alias vocabulary; semantics byte-identical)."""
     return _common.alias_provider_pair(requested, seat_raw, tiers, known_names)
 
+def _alias_target_chain(requested, seat_raw, tiers, known_names=()):
+    """(provider, model) at the END of the seat's alias/tier chain: the direct
+    target's pair, followed further while the bare target is itself a seat
+    alias/tier (frontier -> sol -> openai-codex/gpt-6.2-sol). The chain is walked
+    HERE (door-side composition over the ONE pair site) because a pinged id that
+    the endpoint will actually bill is the only liveness evidence a name-ignoring
+    endpoint cannot forge (est-sy342.3), and the def's provider must be the one
+    that names that billable model. A chain that never names a provider returns
+    (None, last-bare-target); a cycle ends the walk the same way — no guessing."""
+    name = str(requested or "").strip()
+    seen = set()
+    while name and name not in seen:
+        seen.add(name)
+        tp, tm = _alias_provider_pair(name, seat_raw, tiers, known_names)
+        if tp:
+            return tp, tm
+        nxt = str(tm or "").strip()
+        if not nxt or nxt in seen:
+            return None, (nxt or tm)
+        if nxt not in dict((seat_raw or {}).get("aliases") or {}) \
+                and nxt not in (tiers or {}):
+            return None, nxt
+        name = nxt
+    return None, None
+
 def model_preflight(requests, seat_raw):
     """Pure (no I/O): the FEEDBACK #43 model preflight, run at run/amend submit time
     after the route table is computed and before the first wave (spawn).
@@ -1044,8 +1069,17 @@ _ROUTE_MATCH_KEYS = ("model", "tier", "provider")
 # proof restores verbatim (replay-skip holds across amends); a re-resolved node's
 # bake is dropped and re-proved by this submit's ping (never trusted from the author).
 
-def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | None, dict | None]:
+def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tuple[str | None, dict | None, dict | None]:
     """Resolve tier keys in place and return (error, model_table, routes).
+
+    default_provider (est-sy342.3) is the graph's `defaults.provider`:
+    apply_graph_defaults bakes it into every node def BEFORE resolution, so the def byte
+    alone cannot tell an author pin from an inherited one. Author-law split: an alias/tier
+    target that names a provider OVERRIDES the inherited pin (the chain is the seat's
+    routing word; without the override the bare alias goes to a foreign endpoint — a
+    phantom route that an any-name endpoint pings 'alive'), noted on the route entry; an
+    author pin stays est-55z04 law (matching target expands, foreign target untouched).
+    Graphs with no defaults.provider need nothing — the legacy bake covers them.
 
     Explicit aliases stay unchanged. A literal 'X/Y' with no provider, X a provider the
     seat routes, is split to provider=X, model=Y (est-2ek.1.46); `routes.requested`
@@ -1139,6 +1173,25 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
             ip, im = _alias_provider_pair(requested_model, _seat_model_cfg(), tiers, known)
             if ip:
                 n["provider"] = ip
+        # est-sy342.3: an alias/tier target's provider beats an INHERITED one.
+        # defaults.provider bakes into the def BEFORE resolution, so the bake
+        # above (`not provider`) and the est-55z04 expansion (`not tier`) both
+        # went quiet on a graph that carried a provider — a foreign-provider
+        # chain (frontier -> sol -> openai-codex/gpt-6.2-sol) was sent verbatim
+        # to the inherited endpoint and an any-name endpoint pinged 'alive'.
+        # The chain is the seat's own routing word, so it wins over the
+        # INHERITED pin: bake it and note the override on the route entry. An
+        # AUTHOR-node pin keeps est-55z04 law: a matching pin expands, a
+        # foreign one is left alone (no guessing).
+        tp = tm = override_from = None
+        if provider and m and not frozen and (tier or m in _seat_aliases()):
+            tp, tm = _alias_target_chain(requested_model, _seat_model_cfg(), tiers, known)
+            if tp and tp != provider:
+                if default_provider and provider == default_provider:
+                    override_from = provider
+                    provider = n["provider"] = tp
+                else:
+                    tp = tm = None
         if (m and not provider and not frozen and not ip and not tier
                 and "/" in m and m not in _seat_aliases()):
             # est-2ek.1.46: a literal 'provider/model' with no node.provider used to reach the
@@ -1167,22 +1220,31 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         # the route table — pinged AND reported — speaks the real model id, est-2ek.1.318),
         # else the baked literal. The node def keeps the alias verbatim.
         route_model = im if (tier or m in known) and im else m
-        # est-55z04: an explicit provider SKIPS the alias expansion above (`not provider`), so a
-        # seat alias pinned WITH provider fell back to the bare alias ('bigseat' -> HTTP 404 on the
-        # liveness ping). Expand the seat alias target for the route/ping when its provider
-        # matches the pinned one; a foreign-provider target is left alone (no guessing).
-        if provider and m and not tier and not frozen and m in _seat_aliases():
-            _tp, _, _tm = str(_seat_aliases()[m] or "").partition("/")
-            if _tm and _tp == provider:
-                route_model = _tm
-            elif not _tm and _tp:
-                route_model = _tp
-        routes[n["id"]] = {
-            # requested = what the AUTHOR wrote (an inherited provider is not a request);
-            # resolved = the effective route (alias target, else node def after resolution).
-            "requested": {"provider": provider or None, "model": requested_model or None},
+        # est-55z04 + est-sy342.3: a def that carries a provider pings and REPORTS
+        # the alias/tier chain-end id — never the bare alias the endpoint cannot
+        # resolve. A matching pin expands; an inherited pin was overridden to the
+        # chain's provider above and expands through its new pin; an author-pin
+        # foreign to the chain end stays verbatim (no guessing). The chain-end
+        # walk replaces est-55z04's one-hop alias lookup and its `not tier` gate:
+        # a tier target that is itself an alias (frontier -> sol ->
+        # openai-codex/gpt-6.2-sol) has the SAME phantom as a pinned alias.
+        if provider and m and not frozen:
+            if tm and (tp == provider or tp is None):
+                route_model = tm
+        routes[n["id"]] = ent = {
+            # requested = what the AUTHOR wrote (an inherited provider is not a
+            # request; an override that replaced one still reports the byte the
+            # def carried); resolved = the effective route (alias target, else
+            # node def after resolution).
+            "requested": {"provider": override_from or provider or None,
+                          "model": requested_model or None},
             "resolved": {"provider": n.get("provider") or None, "model": route_model or None},
         }
+        if override_from:
+            # est-sy342.3: the override is LOUD where the route already speaks —
+            # the door's routes entry, the run payload, the dashboard.
+            ent["provider_override"] = {"from": override_from, "to": provider,
+                                        "named_by": tier or requested_model}
         # route for the PER-ROUTE reasoning check (same target id as the route table).
         requests.append((n["id"], requested_model, provider, n,
                          eff_provider, route_model))
@@ -1264,6 +1326,46 @@ def _same_ping_route(ri, provider, model):
     return bool(rp) and rp == lp and (rm == lm or rm == lm.rsplit("/", 1)[-1]
                                       or _common.route_ids_equal((ri or {}).get("model"), lm, lp))
 
+def _provider_listing(provider):
+    """The model ids the provider's catalog SERVES — core's picker primitive
+    (disk-cached, live-probed on miss, never raises here): a list when the provider
+    exposes a catalog, None when it does not or core cannot answer (est-sy342.3:
+    this is what separates a SERVED model from an echoed name)."""
+    try:
+        from hermes_cli.models import cached_provider_model_ids
+        ids = [str(x).strip() for x in (cached_provider_model_ids(provider) or [])
+               if str(x).strip()]
+    except Exception:
+        return None
+    return ids or None
+
+def _served_admits(catalog, provider, model):
+    """True/False when the catalog speaks and answers; None when there is no catalog to
+    compare. Identity folds through the SAME _same_ping_route law, so a qualified catalog
+    entry matches a bare request and vice versa."""
+    if not catalog:
+        return None
+    return any(_same_ping_route({"provider": provider, "model": mid}, provider, model)
+               for mid in catalog)
+
+def _alive_after_echo(provider, model, catalog):
+    """est-sy342.3 ping law: an echo match alone never yields 'alive'. route_info
+    records the SELECTED route, and a name-ignoring endpoint (sglang answers any model
+    string) always echoes what it was asked — so the echo proves nothing unless the
+    provider's own catalog admits the model. Echo + admitted -> alive; echo + omitted,
+    or no catalog to compare -> 'unknown' with the reason (warn-and-surface #152be7f7:
+    never 'dead', never a block)."""
+    adm = _served_admits(catalog, provider, model)
+    if adm is True:
+        return {"liveness": "alive"}
+    if adm is False:
+        return {"liveness": "unknown", "not_listed": True,
+                "note": f"ping answered, but {provider}'s model catalog does not list "
+                        f"{str(model)[:60]!r} — echo-only match, not counted as alive"}
+    return {"liveness": "unknown",
+            "note": f"{provider} exposes no model catalog to compare — an echo-only "
+                    "match cannot be told from a name-ignoring endpoint, not counted as alive"}
+
 _PING_SUBPROCESS = '''import json, sys
 try:
     from agent.auxiliary_client import call_llm
@@ -1273,6 +1375,13 @@ try:
                  messages=[{"role": "user", "content": "ping"}], max_tokens=1,
                  timeout=float(sys.argv[3]), route_info=ri)
         verdict = {"route": ri, "ok": True}
+        try:  # est-sy342.3: the echo alone cannot be trusted — bring the catalog too.
+            from hermes_cli.models import cached_provider_model_ids
+            verdict["catalog"] = [str(x).strip()
+                                  for x in (cached_provider_model_ids(sys.argv[1]) or [])
+                                  if str(x).strip()]
+        except Exception:
+            pass
     except Exception as e:
         import re
         status = getattr(e, "status_code", None)
@@ -1322,7 +1431,7 @@ def _ping_subprocess(provider, model):
             return unknown
         if verdict.get("ok"):
             if _same_ping_route(ri, provider, model):
-                return {"liveness": "alive"}
+                return _alive_after_echo(provider, model, verdict.get("catalog"))
             return {"liveness": "unknown", "wrong_route": True,
                     "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
         status = verdict.get("status")
@@ -1371,7 +1480,7 @@ def _ping_route_once(provider, model):
     if not _same_ping_route(ri, provider, model):
         return {"liveness": "unknown", "wrong_route": True,
                 "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
-    return {"liveness": "alive"}
+    return _alive_after_echo(provider, model, _provider_listing(provider))
 
 def _ping_reachable(model):
     """Weak-law recovery probe for a PROVIDER-LESS quota entry (A5): the same-route
@@ -2703,7 +2812,8 @@ def act_validate(args):
     bad = _profile_error(graph) or _model_policy_error(graph)
     if bad:
         return dict(bad, ok=False)
-    err, _models, routes = _resolve_models(graph["nodes"])
+    err, _models, routes = _resolve_models(graph["nodes"],
+                                           default_provider=(graph.get("defaults") or {}).get("provider"))
     if err:
         return {"ok": False, "error": err,
                 "errors": [{"node": None, "field": "model", "msg": err,
@@ -3559,7 +3669,8 @@ def act_run(args):
     bad = _model_policy_error(graph)
     if bad:
         return bad
-    err, models, routes = _resolve_models(graph["nodes"])
+    err, models, routes = _resolve_models(graph["nodes"],
+                                          default_provider=(graph.get("defaults") or {}).get("provider"))
     if err:
         return {"error": err}
     assert models is not None and routes is not None
@@ -4880,7 +4991,8 @@ def act_amend(args):
     # fb 034849a23af94418: freeze (against the OLD graph, BEFORE resolution) only the
     # nodes that will replay-skip; everything else re-resolves on the current seat.
     _old_byid, _frozen = _frozen_committed(r, old, new["nodes"])
-    err, _models, _routes = _resolve_models(new["nodes"], committed=_old_byid, keep=_frozen)
+    err, _models, _routes = _resolve_models(new["nodes"], committed=_old_byid, keep=_frozen,
+                                            default_provider=(new.get("defaults") or {}).get("provider"))
     if err:
         return {"error": err}
     assert _models is not None and _routes is not None
