@@ -12464,6 +12464,21 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     mirror(state="failed", error=error)
                     return "failed"
                 attempt += 1
+                # est-orcj9.214: the per-attempt kill budget is its own shape, not
+                # the polling cadence. An explicit wait.check_timeout_s wins; absent
+                # it the legacy min(every, 300) cap stands (existing graph bytes
+                # untouched), but the ACTUAL cap is surfaced on every face (parked
+                # mirror, committed gate record, kill text) and clamped to the
+                # remaining park deadline, so one probe can never overshoot the
+                # gate's own timeout_s by a whole budget.
+                _bc = w.get("check_timeout_s")
+                _explicit = (isinstance(_bc, (int, float)) and not isinstance(_bc, bool) and _bc > 0)
+                budget = float(_bc) if _explicit else min(every, 300)
+                if deadline is not None:
+                    budget = min(budget, max(deadline - time.time(), 0.001))
+                _src = ("wait.check_timeout_s" if _explicit
+                        else "cadence cap min(every_s,300) — set wait.check_timeout_s to raise the probe budget")
+                _pt0 = time.time()
                 try:
                     # PR #243 (zap 6017431934): the probe is bound to the run that
                     # OWNS the gate. A nested runner inherits its caller agent's
@@ -12473,12 +12488,25 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     # to the gate's own spawn: re-pin BOTH run-identity pins to this
                     # run — never delete (a probe preferring the env still gets the
                     # RIGHT dir), never inherit.
-                    cp = _aux_run(w["until_argv"], timeout=min(every, 300), cwd=str(run),
+                    cp = _aux_run(w["until_argv"], timeout=budget, cwd=str(run),
                                   env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
                                        "HERMES_WF_RUN_ID": run.name})
-                    last = {"last_exit": cp.returncode, "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
+                    last = {"last_exit": cp.returncode, "check_budget_s": budget,
+                            "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
+                    if cp.returncode is not None and cp.returncode < 0 \
+                            and time.time() - _pt0 >= budget * 0.9:
+                        # _aux_run converts the wall into a -signal returncode with
+                        # the pipes closed, so a budget-killed writeback probe would
+                        # otherwise read as an unexplained -9 with an empty tail —
+                        # the exact 42-deaths shape from the filed papercut. An
+                        # external KILL (OOM reaper) that lands early keeps its
+                        # mystery honestly; only a death at the wall is attributed.
+                        last["stderr_tail"] = (last["stderr_tail"]
+                                               + f"\nprobe killed by signal {-cp.returncode} at the "
+                                                 f"per-attempt budget {budget:.3g}s ({_src})")[-400:]
                 except subprocess.TimeoutExpired:
-                    last = {"last_exit": None, "stdout_tail": "", "stderr_tail": f"check timed out after {min(every, 300)}s"}
+                    last = {"last_exit": None, "check_budget_s": budget, "stdout_tail": "",
+                            "stderr_tail": f"check timed out after {budget}s ({_src})"}
                 except Exception as e:
                     last = {"last_exit": None, "stdout_tail": "", "stderr_tail": f"{type(e).__name__}: {e}"}
                 if last.get("last_exit") == 0:
