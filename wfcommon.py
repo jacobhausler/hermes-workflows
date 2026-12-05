@@ -3171,9 +3171,7 @@ def version_handshake_error(required, runner_version):
         return None                             # absent/invalid handled at validation
     have = version_tuple(runner_version)
     if have is not None:
-        n = max(len(have), len(req))
-        have = have + (0,) * (n - len(have))
-        req = req + (0,) * (n - len(req))
+        have, req = _padded_eq_len(have, req)
         if have >= req:
             return None
     return (f"plugin version handshake failed: this graph declares "
