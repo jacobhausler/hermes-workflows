@@ -3443,11 +3443,10 @@ def run_context_contract_errors(graph):
                     E("run_context.defaults", f"defaults[{k!r}] must be a non-empty string")
     return errs
 
-def structural_graph_errors(graph, extra_keys=()):
+def structural_graph_errors(graph):
     """Graph-level (non-node) defects as [{node:None, field, msg}] — the exact
     checks the door historically ran, moved verbatim so submitted graphs AND each
-    expanded shelf are measured by the SAME rules. `extra_keys` extends the
-    closed top-level key set (the door passes its own additions); `include` is
+    expanded shelf are measured by the SAME rules. `include` is
     always allowed here — the author form carries it by design, and the fused
     output is include-STRIPPED, so the STRUCTURAL_GRAPH_KEYS law holds on
     every submitted surface. Callers compose with validate_graph_errors (the
@@ -3473,10 +3472,10 @@ def structural_graph_errors(graph, extra_keys=()):
                         "row shape {at, old, new} — a ledger OUTPUT. Rule: an amend call "
                         "takes the GRAPH document ({name?, nodes:[...]}) or a patch "
                         "object; replay the row by sending its 'new' half"}]
-    for key in sorted(set(graph) - STRUCTURAL_GRAPH_KEYS - set(extra_keys)):
+    for key in sorted(set(graph) - STRUCTURAL_GRAPH_KEYS):
         # #509: layer hint + reload note + nearest-key on the refusal text;
         # the legacy prefix before the first `;` stays byte-identical.
-        E(key, unknown_graph_key_msg(key, STRUCTURAL_GRAPH_KEYS | set(extra_keys)),
+        E(key, unknown_graph_key_msg(key, STRUCTURAL_GRAPH_KEYS),
           example=_door_example("unknown_graph_key"))
     # #32: a file may state its dialect; absent = wf/1, unknown = refused.
     errs.extend(grammar_errors(graph))
