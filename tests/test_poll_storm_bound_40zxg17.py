@@ -9,52 +9,71 @@ is the state.db fold: every capped item thread re-ran the WHOLE child-metrics
 join every BUDGET_CUE_POLL_S (offline, aligned all-cooking window, width 20
 vs 1: state.db opens 17.0 vs 0.7/s). Cause: no shared reader, no backoff.
 
-The fix (wf.py): _shared_poll bounds the fold runner-wide — one thread per
-period fetches (ONE LOCK PER KEY, held across that key's fetch, so a stalled
-fold is backpressure on its own key's readers only — review #777 P1), the
-rest ride the same value; staleness is capped at the cadence the poller
-already kept, and the cue is advisory once-per-run. The /proc tree-watch leg
-rode this same cache in the first candidate and was REMOVED in review #777
-round 2: a spawn's descendants can attach at ANY later tick, and a watch
-that consumes a snapshot predating the attach loses that ancestry forever
-once the intermediary dies — false-clean `done` with a live detached
-descendant. Fresh reads per watch tick are the correctness floor (#61b B1);
-coalescing them needs a design that preserves while-attached attribution and
-stays open on the bead. The width-proportional FOLD reads (state.db opens,
-fold bytes, concurrent handles) are what this PR closes.
+The fix (wf.py, round 4): the fold reads OFF the monitor path entirely — a
+demand-gated daemon poller per runner folds the child-metrics join once per
+BUDGET_CUE_POLL_S per (run, home) key, and the monitor thread's cue poll is a
+pure in-memory ride (last published value, or honest absence; never a fetch,
+never a wait, never SQLite). Review #777 round 3 bounded the peer WAIT to one
+watch tick and the reviewer still held at round 4: ANY synchronous fold —
+however bounded — delays the next fresh tree watch inside a descendant-attach
+window and can answer false-clean `done` beside a live reparented survivor
+(3/3 at the bounded-wait head; main and the reviewer's no-wait ablation
+returned the correct partial verdict). Refining the wait was refused — the
+fold itself moved out. Demand decays: a completed cue stops stamping, the key
+ages out of the fold window, and the poller stops reading it — bounded and
+self-cleaning at every scale. The /proc tree-watch leg rode this same cache
+in the first candidate and was REMOVED in review #777 round 2: a spawn's
+descendants can attach at ANY later tick, and a watch that consumes a
+snapshot predating the attach loses that ancestry forever once the
+intermediary dies — false-clean `done` with a live detached descendant. Fresh
+reads per watch tick are the correctness floor (#61b B1); coalescing them
+needs a design that preserves while-attached attribution and stays open on
+the bead. The width-proportional FOLD reads (state.db opens, fold bytes,
+concurrent handles) are what this PR closes.
 
 This test pins, deterministically:
-  A  _shared_poll semantics: one fetch per ttl (sequential + concurrent burst,
-     object-identical rides, refetch after expiry, per-key isolation), and the
-     REAL seam _budget_cue_inject: two capped spawns in the same window share
-     ONE child_metrics read yet EACH earns its own cue (read-model truth
-     identical — the fold serves every skey exactly as before).
-  B  End-to-end at width 8 through the real runner: inside an aligned
-     all-cooking window the runner opens state.db <= 2x per second
-     (pre-fix: ~8/s, width-proportional; h2: 24,451 -> 10,039 read
-     syscalls/s once the fold stops multiplying), the fan still settles done,
-     and /proc table probes are REPORTED, not bounded — the ride-less watch
-     walks once per spawn per tick on purpose; leg D pins that floor.
-  C  SQLite-contention regression (review #777): a REAL exclusive
-     rollback-journal writer holds the fixture state.db while TWO cue readers
-     hit the same key — the key's lock serializes them onto ONE bounded grind
-     (3 connects, not 6), and the blocked fold ends honest-absence, never a
-     hang.
-  D  Late-attachment regressions (review #777 round 2) at BOTH real watch
-     seams — _adopt_child and run_child: a descendant chain that attaches
-     AFTER the first watch tick must still be attributed while attached; when
-     the intermediary dies and the survivor reparents out of reach, the
-     verdict is partial / left_live_descendants with the linked descendant
-     reaped, never a clean done. (First-wave shared-snapshot candidates
-     returned done + live descendant here.)
-  E  Blocked sibling monitor (review #777 round 3 must_fix): a SIBLING's
-     monitor holds the same-key fold (delayed by design) while the monitored
-     spawn's real run_child watch loop keeps its cadence; the chain attaches
-     and detaches inside the held-fold window. The fold is advisory, the
-     monitor is not: the verdict must be partial / left_live_descendants,
-     never a done beside the live reparented survivor, and the fold runs
-     exactly once. (The blocking-ride head parks the monitor on the key lock
-     for the whole window and answers done — the reviewer's exact repro.)
+  A  the cue-fold primitive off the monitor path: first poll is DEMAND ONLY
+     (no fetch, honest absence); one fold cycle per due key with every reader
+     riding the object-identical value; a 26-reader burst registers demand
+     and fetches nothing on the reader path; a still-demanded key re-folds one
+     step per cycle; an un-stamped key past the demand window is NOT folded
+     (self-cleaning); per-key isolation. And the REAL seam
+     _budget_cue_inject: the first polls of two capped spawns open ZERO state.db
+     connections and share ONE child_metrics fold once the cycle ran, yet EACH
+     earns its own cue (read-model truth identical — the fold serves every
+     skey exactly as before).
+  B  End-to-end at width 8 through the real runner — this leg drives the REAL
+     daemon poller (no fake clock): inside an aligned all-cooking window the
+     runner opens state.db <= 2x per second (pre-fix: ~8/s,
+     width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
+     stops multiplying), the fan still settles done, and /proc table probes
+     are REPORTED, not bounded — the ride-less watch walks once per spawn per
+     tick on purpose; leg D pins that floor.
+  C  SQLite-contention regression at the REAL seam (review #777 round 4): a
+     REAL exclusive rollback-journal writer holds the fixture state.db while
+     monitor-path cue polls open ZERO connections (the must_fix: the poll
+     neither waits on the fold nor runs it), ONE fold cycle grinds exactly
+     child_metrics' own bounded retries (3 connects, never multiplied by
+     readers) and ENDS honest-absence — never a hang — and when the lock
+     releases the next cycle publishes the fold so each capped spawn earns
+     its cue.
+  D  Late-attachment regressions at BOTH real watch seams — _adopt_child and
+     run_child: a descendant chain that attaches AFTER the first watch tick
+     must still be attributed while attached; when the intermediary dies and
+     the survivor reparents out of reach, the verdict is partial /
+     left_live_descendants with the linked descendant reaped, never a clean
+     done. (First-wave shared-snapshot candidates returned done + live
+     descendant here.)
+  E  Held sibling fold (review #777 round 4 must_fix): the same-key fold is
+     held by a SIBLING on a non-monitor thread across the monitored spawn's
+     whole run_child watch loop — the chain attaches and detaches inside the
+     hold. The monitor path touches no SQLite, so it keeps its fresh-watch
+     cadence: the verdict is partial / left_live_descendants with the
+     survivor reaped, every fold call ran on the sibling thread exactly
+     once, and an aged demand never re-folds. (The bounded-wait head parks
+     the monitor inside the cue poll past the attach window and answers
+     done — the reviewer's cadence repro: 3/3 false-clean at c1270037 and
+     its merge tree, 3/3 correct at main and under the no-wait ablation.)
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
@@ -76,33 +95,49 @@ def check(label, cond, detail=""):
 
 tmp = Path(tempfile.mkdtemp(prefix="pst40zxg17-"))
 try:
-    # ---------- A: the shared-poll primitive + the real cue seam ----------
+    # ---------- A: the cue-fold primitive off the monitor path ----------
+    # Round 4 (review #777): the monitor thread does ZERO SQLite on the cue
+    # path. _cue_metrics publishes demand and rides the poller's last value.
+    # The real daemon thread is pinned end-to-end by leg B — here the fold
+    # cycles are driven by hand so every claim is deterministic.
+    wf._cue_poller_start = lambda: None       # no real thread in fake worlds
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
     calls = []
     def _counting_fetch():
         calls.append(time.monotonic())
         return {"v": len(calls)}
 
-    r1 = wf._shared_poll(("pst", "k1"), 0.05, _counting_fetch)
-    r2 = wf._shared_poll(("pst", "k1"), 0.05, _counting_fetch)
-    check("A1 sequential rides share ONE fetch and return the SAME object",
-          len(calls) == 1 and r1 is r2, f"calls={len(calls)}")
+    r0 = wf._cue_metrics(("pst", "k1"), _counting_fetch)
+    check("A1 first poll is demand only: zero fetches, honest absence",
+          not calls and r0 == {}, f"calls={len(calls)}")
+    wf._cue_fold_due()
+    r1 = wf._cue_metrics(("pst", "k1"), _counting_fetch)
+    r2 = wf._cue_metrics(("pst", "k1"), _counting_fetch)
+    check("A2 one fold cycle per demanded key; readers ride the SAME object",
+          len(calls) == 1 and r1 == {"v": 1} and r1 is r2, f"calls={len(calls)}")
 
     def burst():
-        wf._shared_poll(("pst", "k2"), 0.20, _counting_fetch)
+        wf._cue_metrics(("pst", "k1"), _counting_fetch)
     ths = [threading.Thread(target=burst) for _ in range(16)]
     [t.start() for t in ths]
-    [burst() for _ in range(10)]        # in-process rides alongside the burst
+    [burst() for _ in range(10)]        # in-process demand alongside the burst
     [t.join() for t in ths]
-    check("A2 16-thread concurrent burst fetches ONCE", len(calls) == 2,
-          f"calls={len(calls)}")
-
-    time.sleep(0.12)                    # k1's ttl 0.05 is gone
-    wf._shared_poll(("pst", "k1"), 0.05, _counting_fetch)
-    check("A3 refetch after ttl expiry", len(calls) == 3, f"calls={len(calls)}")
+    check("A3 a 26-reader burst registers demand and fetches NOTHING on the "
+          "reader path (a peer never runs the fold itself — review #777 r4)",
+          len(calls) == 1, f"calls={len(calls)}")
+    wf._cue_fold_due()
+    check("A4 a still-demanded key re-folds one step per cycle (staleness "
+          "stays bounded by the cadence the poller already kept)",
+          len(calls) == 2, f"calls={len(calls)}")
+    wf._cue_fold_due(now_p=time.monotonic() + 2 * wf.BUDGET_CUE_POLL_S + 0.5)
+    check("A5 demand decays: an un-stamped key past the window is NOT folded "
+          "(self-cleaning — completed cues stop paying for reads)",
+          len(calls) == 2, f"calls={len(calls)}")
 
     _home = []
-    wf._shared_poll(("pst", "other"), 30.0, lambda: _home.append(1))
-    check("A4 distinct key keeps its own budget", len(_home) == 1)
+    wf._cue_metrics(("pst", "other"), lambda: _home.append(1))
+    wf._cue_fold_due()
+    check("A6 distinct key keeps its own fold budget", len(_home) == 1)
 
     # the REAL seam: two capped spawns (different node/index) inside ONE period
     run_dir = tmp / "run"
@@ -115,23 +150,30 @@ try:
     real_cm = wf.child_metrics
     wf.child_metrics = _fake_cm
     try:
+        first_a = wf._budget_cue_inject(run_dir, {"id": "na"}, None, "sk-a", None,
+                                        10, 5, spawn_no=1)
+        first_b = wf._budget_cue_inject(run_dir, {"id": "nb"}, None, "sk-b", None,
+                                        10, 5, spawn_no=1)
+        check("A7 the first polls of two capped spawns open ZERO state.db reads"
+              " (demand only — review #777 round 4)",
+              reads["n"] == 0 and not (first_a or first_b), f"reads={reads['n']}")
+        wf._cue_fold_due()                 # what the daemon cycle does
         got_a = wf._budget_cue_inject(run_dir, {"id": "na"}, None, "sk-a", None,
                                       10, 5, spawn_no=1)
         got_b = wf._budget_cue_inject(run_dir, {"id": "nb"}, None, "sk-b", None,
                                       10, 5, spawn_no=1)
     finally:
         wf.child_metrics = real_cm
-    check("A5 two capped spawns share ONE state.db read inside the window",
-          reads["n"] == 1, f"reads={reads['n']}")
-    check("A6 each spawn still earns its OWN cue (read-model truth identical)",
-          got_a and got_b
+    check("A8 one fold cycle serves EVERY capped spawn (one state.db read) and"
+          " each spawn still earns its OWN cue (read-model truth identical)",
+          reads["n"] == 1 and got_a and got_b
           and (run_dir / "budget_cue" / "na").is_file()
           and (run_dir / "budget_cue" / "nb").is_file(),
-          f"a={got_a} b={got_b}")
+          f"reads={reads['n']} a={got_a} b={got_b}")
     _inbox = run_dir / "inbox.jsonl"
     cue_rows = [json.loads(x) for x in _inbox.read_text().splitlines()] \
         if _inbox.exists() else []
-    check("A7 both cue lines carry their own node",
+    check("A9 both cue lines carry their own node",
           {c.get("node") for c in cue_rows if c.get("budget_cue")} == {"na", "nb"},
           json.dumps(cue_rows)[:200])
 
@@ -249,55 +291,76 @@ try:
     check("B4 fan-out still settles done (the bound is cadence, not verdict)",
           rec.get("status") == "done", str(rec.get("status")))
 
-    # ---------- C: SQLite-contention regression (review #777) ----------
-    # A REAL exclusive rollback-journal writer holds the fixture state.db while
-    # TWO cue readers hit the SAME key: ONE bounded grind (3 connects across
-    # BOTH readers, not 6 — the peer never waits on the key lock; it rides
-    # honest-absence WITHOUT touching SQLite, review #777 round 3), and the
-    # blocked fold ENDS (3 attempts x 0.5 s busy timeout + 2 x 0.15 sleep is
-    # child_metrics' own bound), never a hang. With the procsnap key gone,
-    # cross-source isolation has no product subject; per-key independence is
-    # pinned generically at A4.
-    wf._SHARED_POLL.clear()                    # no cross-leg cache rides
+    # ---------- C: SQLite-contention at the real seam (review #777 r4) ----------
+    # A REAL exclusive rollback-journal writer holds the fixture state.db.
+    # The monitor-path cue polls must open ZERO connections (the must_fix:
+    # the poll neither waits on the fold nor runs it); ONE fold cycle grinds
+    # exactly child_metrics' bounded retries (3 connects — the retries are
+    # the fold's own bound, never multiplied by readers) and ENDS
+    # honest-absence, never a hang; when the lock releases the next cycle
+    # publishes the fold and every capped spawn earns its cue.
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
     c_home = tmp / "c-home"
     (c_home / "run").mkdir(parents=True)
     writer = sqlite3.connect(c_home / "state.db")
-    writer.execute("create table sessions (id text, title text)")
+    writer.execute("create table sessions (id text primary key, title text, model text, billing_provider text,"
+                   " input_tokens int, output_tokens int, cache_read_tokens int, reasoning_tokens int,"
+                   " api_call_count int, tool_call_count int, estimated_cost_usd real, last_activity_at real,"
+                   " last_activity_description text, ended_at real, started_at real, expiry_finalized int)")
+    wt0 = time.time()
+    writer.execute("insert into sessions values ('c1','wf:run:child','m','bp',1,1,1,1,9,1,0.0,?,'',null,?,0)",
+                   (wt0, wt0))
     writer.commit()
     writer.execute("begin exclusive")
-    writer.execute("insert into sessions values ('w','wf:c:hold')")
-    reached = threading.Event()
+    writer.execute("insert into sessions values ('c2','wf:c:hold','m','bp',1,1,1,1,1,1,0.0,?,'',null,?,0)",
+                   (wt0, wt0))
     connects = []
     real_connect = sqlite3.connect
     def _spy_connect(*a, **k):
         connects.append(time.monotonic())
-        reached.set()
         return real_connect(*a, **k)
     outs = []
     def _cue(node_id):
         outs.append(wf._budget_cue_inject(c_home / "run", {"id": node_id}, 0,
                                           "wf:run:child", c_home, 10, 3,
                                           spawn_no=1))
+    c_key = ("child_metrics", "run", str(c_home))
     with patch.object(sqlite3, "connect", _spy_connect):
-        t1 = threading.Thread(target=_cue, args=("cnode-a",), daemon=True)
-        t2 = threading.Thread(target=_cue, args=("cnode-b",), daemon=True)
         t_start = time.monotonic()
-        t1.start()
-        assert reached.wait(3), "the cue never reached SQLite"
-        t2.start()                             # arrives MID-grind, on the same key
-        t1.join(8)
-        t2.join(8)
+        _cue("cnode-a"); _cue("cnode-b")
+        check("C1 monitor-path polls open ZERO state.db connections while the "
+              "writer holds (review #777 round 4 must_fix at the real seam: a "
+              "stalled fold delays its own poller thread, never a monitor)",
+              len(connects) == 0 and outs == [False, False],
+              f"connects={len(connects)} out={outs}")
+        f1 = threading.Thread(target=wf._cue_fold_due, daemon=True)
+        f1.start(); f1.join(8)
+        grind_s = time.monotonic() - t_start
+        check("C2 ONE fold cycle under the exclusive lock grinds exactly the "
+              "bounded retries (3 connects, never doubled by the two peers) "
+              "and ENDS honest-absence, never a hang",
+              (not f1.is_alive()) and len(connects) == 3 and grind_s >= 0.3
+              and wf._CUE_PUBLISHED.get(c_key) == {},
+              f"connects={len(connects)} grind_s={grind_s:.2} "
+              f"published={wf._CUE_PUBLISHED.get(c_key, '<missing>')!r}")
+        _cue("cnode-c")                       # still held: still demand-only
+        check("C3 a later poll under the lock adds zero connects and stays "
+              "honest-absence",
+              len(connects) == 3 and outs == [False, False, False],
+              f"connects={len(connects)} out={outs}")
+        writer.rollback()                     # the writer lets go
+        f2 = threading.Thread(target=wf._cue_fold_due, daemon=True)
+        f2.start(); f2.join(8)
+        _cue("cnode-a"); _cue("cnode-b"); _cue("cnode-c")
     cue_s = time.monotonic() - t_start
-    writer.rollback()
     writer.close()
-    check("C1 ONE bounded grind serves both readers (3 connects, not 6; the "
-          "peer rides honest-absence without touching SQLite; review head "
-          "shape: each poller its own storm)",
-          len(connects) == 3, f"connects={len(connects)}")
-    check("C2 the blocked fold still ends honest-absence after its bounded retries "
-          "(both readers return False, never a hang)",
-          outs == [False, False] and cue_s >= 0.3,
-          f"out={outs} cue_s={cue_s:.2f}")
+    check("C4 once the lock releases the next cycle opens ONE connection, "
+          "publishes the fold, and each capped spawn earns its own cue on "
+          "its next poll (a blocked cycle costs no storm and loses no cue)",
+          (not f2.is_alive()) and len(connects) == 4 and outs == [False] * 3 + [True] * 3
+          and all((c_home / "run" / "budget_cue" / f"cnode-{s}.0").is_file()
+                  for s in "abc"),
+          f"connects={len(connects)} out={outs} cue_s={cue_s:.2}")
 
     # ---------- D: late-attachment regressions at both watch seams ----------
     # (review #777 round 2) Deterministic process table + clock; every OS
@@ -409,20 +472,18 @@ try:
               json.dumps({k: reply.get(k) for k in ("status", "error_class")})
               + f" reaped={reaped} survivor_live={survivor in table}")
 
-    # ---------- E: blocked sibling monitor (review #777 round 3 must_fix) ----------
-    # The fold is advisory; the monitor is not. A SIBLING monitor holds the
-    # same-key fold — delayed by construction: the helper->survivor chain
-    # ATTACHES only after the spawn under test has completed its first fresh
-    # watch (the reviewer's late attach rides the park window), and the
-    # intermediary dies once the chain has gone a whole held-fold window
-    # without a watch seeing it. On the blocking-ride head the monitored
-    # monitor parks on the key lock at its first cue poll (cue_next starts at
-    # 0.0), sleeps through the entire attach->detach->reparent sequence, and
-    # answers done beside the live survivor — the reviewer's exact repro. A
-    # bounded-wait fold must instead keep the watch cadence: the verdict is
-    # partial / left_live_descendants with the survivor reaped, and the fold
-    # still runs exactly once (the read reduction is not paid for in waits).
-    wf._SHARED_POLL.clear()                    # no cross-leg cache rides
+    # ---------- E: held sibling fold — monitor touches no SQLite (r4) ----------
+    # Round 3's bounded peer wait (250 ms) still delayed the NEXT fresh tree
+    # watch inside the detach window — the reviewer's cadence fixture answered
+    # `done` 3/3 beside the live reparented survivor where main answered
+    # partial/left_live_descendants 3/3. The remedy is not a better wait: the
+    # monitor path touches no SQLite. Here the fold is HELD by a SIBLING (a
+    # second capped spawn's fold, on a non-monitor thread) across the whole
+    # run of the monitored spawn, attaching the chain late and closing the
+    # window inside the hold; the monitored run_child loop must keep its
+    # fresh-watch cadence untouched. (The bounded-wait head parks the monitor
+    # in its cue poll and answers done — the reviewer's exact repro.)
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
     e_dir = tmp / "e-run"
     (e_dir / "nodes").mkdir(parents=True)
     e_leader, e_helper, e_survivor = 60001, 60002, 60003
@@ -432,29 +493,27 @@ try:
     e_tick = [0.0]
     e_epoch = time.time()
     fold_calls = []
-    fold_entered = threading.Event()           # sibling HOLDS the key lock now
+    fold_entered = threading.Event()           # the sibling HOLDS the fold now
     poll_reached = threading.Event()           # the monitored watch has ticked
     attached = threading.Event()               # the fold attached the chain
-    chain_seen = threading.Event()             # some fresh watch saw the chain
+    chain_seen = threading.Event()             # a fresh watch saw the chain
     detached = threading.Event()               # the fold closed the window
 
     def _held_fold(run_id, home=None):
-        fold_calls.append(1)
+        fold_calls.append(threading.current_thread().name)
         fold_entered.set()
         assert poll_reached.wait(5), "the monitored watch never ticked"
         with e_lock:
             e_table.update({e_helper: (e_leader, e_leader),
                             e_survivor: (e_helper, e_survivor)})   # LATE attach
         attached.set()
-        chain_seen.wait(1.5)                   # head: the parked monitor never
-                                               # watches — the timeout, not
-                                               # the cadence, closes the window
+        assert chain_seen.wait(5), "no fresh watch saw the attached chain"
         with e_lock:
             e_table.pop(e_leader, None)
             e_table.pop(e_helper, None)
             e_table[e_survivor] = (1, e_survivor)                  # reparented
         detached.set()
-        return {}                              # no row for either skey yet
+        return {}                              # no row yet for either skey
 
     def e_snapshot():
         with e_lock:
@@ -471,14 +530,14 @@ try:
         assert e_tick[0] < 3.0, f"no verdict by tick {e_tick[0]}: watch parked?"
         if e_tick[0] == 0.1:
             # The fake clock would spin to the next watch in microseconds;
-            # gate it on the sibling's attach so BOTH heads face the same
-            # world: the chain is attached before the next fresh watch due.
+            # gate it on the sibling's attach so the monitored monitor faces
+            # the same world the reviewer measured: the chain is attached
+            # before the next fresh watch comes due.
             assert attached.wait(2), "the held fold never attached the chain"
         if e_tick[0] == 0.4:
             # And the fold's close (intermediary dies, survivor reparents)
-            # lands before the next poll, on BOTH heads: the head that parked
-            # arrives here only AFTER the release, the fixed head lets the
-            # sibling thread run its detach.
+            # lands before the next poll: a monitor that kept its cadence is
+            # watching when it arrives.
             assert detached.wait(2), "the held fold never closed the window"
 
     def e_quiesce(known, pid, *args):
@@ -508,9 +567,9 @@ try:
              "hermes_bin": str(BUILD / "fake"), "node_timeout": 60}
     eclock = SimpleNamespace(**vars(time))
     eclock.time = lambda: e_epoch + e_tick[0]
-    # monotonic stays REAL here on purpose: the fold wait's bound is wall
-    # time by design, and a frozen fake monotonic would measure the harness,
-    # not the product (a parked-forever head still fails the watch cadence).
+    # monotonic stays REAL-based on purpose: demand stamps are real time, and
+    # a frozen fake monotonic would measure the harness, not the product (a
+    # parked-forever monitor still fails the watch cadence).
     e_real0 = time.monotonic()
     eclock.monotonic = lambda: 10.0 + (time.monotonic() - e_real0)
     eclock.sleep = e_advance
@@ -521,12 +580,16 @@ try:
     real_cm = wf.child_metrics
     wf.child_metrics = _held_fold
     try:
-        # The sibling earns the key lock FIRST (fold_entered = held-and-fetching),
-        # so the monitored monitor's first cue poll is the peer this leg pins.
-        sib = threading.Thread(
-            target=wf._budget_cue_inject,
-            args=(e_dir, {"id": "sib-e"}, 0, "wf:e-run:sib-e:0", None, 10, 5),
-            kwargs={"spawn_no": 1}, daemon=True)
+        # The sibling's cue poll registers the demand (returns False — the
+        # published value does not exist yet); the fold ITSELF is handed to
+        # the poller's work on a named non-monitor thread, so the fold's
+        # thread identity is part of the pin (a monitor thread that ever ran
+        # the fold fails E2).
+        sib_out = wf._budget_cue_inject(
+            e_dir, {"id": "sib-e"}, 0, "wf:e-run:sib-e:0", None, 10, 5,
+            spawn_no=1)
+        sib = threading.Thread(target=wf._cue_fold_due, name="sib-fold",
+                               daemon=True)
         sib.start()
         assert fold_entered.wait(5), "the sibling fold never started"
         with patch.multiple(wf, time=eclock, subprocess=e_sub,
@@ -539,18 +602,27 @@ try:
                     AssertionError("no real process signals allowed"))):
                 ereply = wf.run_child(emeta, enode, {"fan-e": enode}, "ok", "",
                                       dschema, skey="wf:e-run:fan-e:0", index=0)
-        sib.join(10)
+            sib.join(10)
+        # Demand decays when the watch loop ends: a cycle past the window
+        # must add no read (no spin past a completed cue).
+        wf._cue_fold_due(now_p=eclock.monotonic() + 3 * wf.BUDGET_CUE_POLL_S)
     finally:
         wf.child_metrics = real_cm
-    check("E: a sibling's held same-key fold never parks the monitored "
-          "monitor — late attach/detach inside the fold window still yields "
-          "partial/left_live_descendants, survivor reaped, fold ran once",
+    check("E1: a sibling's held same-key fold never parks the monitored "
+          "monitor — late attach/detach inside the hold window still yields "
+          "partial/left_live_descendants with the survivor reaped, never "
+          "done beside a live reparented survivor",
           (ereply["status"], ereply.get("error_class"), e_reaped,
-           e_survivor in e_table, len(fold_calls)) ==
-          ("partial", "left_live_descendants", [e_survivor], False, 1),
+           e_survivor in e_table) ==
+          ("partial", "left_live_descendants", [e_survivor], False),
           json.dumps({k: ereply.get(k) for k in ("status", "error_class")})
-          + f" reaped={e_reaped} survivor_live={e_survivor in e_table}"
-          + f" fold_calls={len(fold_calls)}")
+          + f" reaped={e_reaped} survivor_live={e_survivor in e_table}")
+    check("E2: the sibling poll was demand-only, the fold ran EXACTLY ONCE "
+          "and only on the sibling thread, and aged demand added no re-fold "
+          "(review #777 round 4: the monitor path touches no SQLite — that "
+          "is the whole fix)",
+          sib_out is False and fold_calls == ["sib-fold"],
+          f"fold_calls={fold_calls} sib_out={sib_out}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 
