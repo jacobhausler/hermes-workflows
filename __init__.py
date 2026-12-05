@@ -1270,6 +1270,29 @@ except Exception:
     print(json.dumps({"unavailable": True}))
 '''
 
+def _liveness_from_verdict(verdict, provider, model):
+    """The ONE verdict->annotation mapping (the #25 same-route law), shared by the
+    subprocess and direct ping paths: alive ONLY when core answered on the pinned
+    route, dead ONLY for a dead status ON that route, everything else 'unknown'
+    (fail-open, the launch rides). `verdict` carries caller-preformatted fields —
+    `ok`, `route` (dict), `status`, `note` (credential-redacted, dead statuses
+    prefixed), `retry_after_s` (rides the dead annotation; None when unreadable).
+    NEVER raises."""
+    ri = verdict.get("route") or {}
+    same = _same_ping_route(ri, provider, model)
+    if verdict.get("ok"):
+        if same:
+            return {"liveness": "alive"}
+        return {"liveness": "unknown", "wrong_route": True,
+                "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
+    if verdict.get("status") in _PING_DEAD_STATUSES:
+        if same:
+            return {"liveness": "dead", "retry_after_s": verdict.get("retry_after_s"),
+                    "note": verdict.get("note")}
+        return {"liveness": "unknown",
+                "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
+    return {"liveness": "unknown", "note": verdict.get("note")}
+
 def _ping_subprocess(provider, model):
     """Core-less cron door: use the operator's child launcher's venv Python.
     Missing binary, unrecognised wrapper, failed import, or timeout = unknown.
@@ -1304,21 +1327,13 @@ def _ping_subprocess(provider, model):
         ri = verdict.get("route")
         if not isinstance(ri, dict):
             return unknown
-        if verdict.get("ok"):
-            if _same_ping_route(ri, provider, model):
-                return {"liveness": "alive"}
-            return {"liveness": "unknown", "wrong_route": True,
-                    "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
         status = verdict.get("status")
-        if status in _PING_DEAD_STATUSES and _same_ping_route(ri, provider, model):
-            note = _PING_KEYISH.sub("[redacted]", str(verdict.get("note") or "")[:_PING_NOTE_MAX])
-            return {"liveness": "dead", "retry_after_s": None,
-                    "note": f"HTTP {status}: {note}"}
+        note = _PING_KEYISH.sub("[redacted]", str(verdict.get("note") or "")[:_PING_NOTE_MAX])
         if status in _PING_DEAD_STATUSES:
-            return {"liveness": "unknown",
-                    "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
-        return {"liveness": "unknown", "note":
-                _PING_KEYISH.sub("[redacted]", str(verdict.get("note") or "")[:_PING_NOTE_MAX])}
+            note = f"HTTP {status}: {note}"
+        return _liveness_from_verdict({"ok": bool(verdict.get("ok")), "route": ri,
+                                       "status": status, "note": note,
+                                       "retry_after_s": None}, provider, model)
     except Exception:
         return unknown
 
@@ -1345,17 +1360,10 @@ def _ping_route_once(provider, model):
             st = _ping_status(exc)
         except Exception:
             st = None
-        if st in _PING_DEAD_STATUSES and _same_ping_route(ri, provider, model):
-            return {"liveness": "dead", "retry_after_s": _ping_retry_after(exc),
-                    "note": _ping_note(exc, st)}
-        if st in _PING_DEAD_STATUSES:
-            return {"liveness": "unknown",
-                    "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
-        return {"liveness": "unknown", "note": _ping_note(exc, st)}
-    if not _same_ping_route(ri, provider, model):
-        return {"liveness": "unknown", "wrong_route": True,
-                "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
-    return {"liveness": "alive"}
+        return _liveness_from_verdict(
+            {"ok": False, "route": ri, "status": st, "note": _ping_note(exc, st),
+             "retry_after_s": _ping_retry_after(exc)}, provider, model)
+    return _liveness_from_verdict({"ok": True, "route": ri}, provider, model)
 
 def _ping_reachable(model):
     """Weak-law recovery probe for a PROVIDER-LESS quota entry (A5): the same-route
