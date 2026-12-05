@@ -4888,7 +4888,20 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
             and max_turns > 0) or not skey:
         return True                                  # uncapped/unobservable: nothing to do
     try:
-        m = child_metrics(run.name, home).get(skey)
+        # est-40zxg.17 (review #777 round 4): the join is ONE read per
+        # BUDGET_CUE_POLL_S runner-wide, not one per capped spawn — N live
+        # item threads re-reading the whole state.db fold every second was
+        # the fold half of the read storm (17.0 vs 0.7 state.db opens/s at
+        # width 20 vs 1 offline; the /proc walk half keeps its fresh read —
+        # see _tree_watch). Same fold, same keys. And this poll touches NO
+        # SQLite: it stamps demand and rides the value the demand-gated
+        # daemon poller publishes (_cue_metrics). The poll sits on the child
+        # monitor's watch path; an advisory fold may not park it (round 2
+        # inline ride), may not delay its next fresh watch by any bounded
+        # wait (round 3), and the wait was not refined (round 4) — the fold
+        # itself lives OUTSIDE the monitor path now.
+        m = _cue_metrics(("child_metrics", run.name, str(home or "")),
+                         lambda: child_metrics(run.name, home)).get(skey)
     except Exception:
         return False
     if not m or m.get("api_calls_known") is not True:
@@ -7077,6 +7090,98 @@ PROCREE_KILL_PROOF_S = 15.0  # budget for proving SIGKILL took effect via /proc
 PROCREE_POLL_S = 0.25        # tree-walk cadence while a spawn is live
 PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL (#61c B3)
 
+# ---------- est-40zxg.17: budget-cue fold OFF the monitor path ----------
+# Every per-spawn budget-cue poll re-read GLOBAL truth on its own: the
+# state.db child-metrics join, every BUDGET_CUE_POLL_S. N live fan-out
+# children multiply the identical fold, and the fold is the width-scaling
+# half of the field storm (est-40zxg.17: ~11 concurrent state.db handles,
+# 28/43 item turnovers session_create_failed under one window). Review #777
+# round 3 bounded the PEER WAIT to one watch tick and round 4 still held
+# (receipt review-pr777.md): ANY synchronous fold inside the monitor loop
+# delays the next fresh tree watch across a descendant-attach window and
+# answered false-clean `done` beside a live reparented survivor 3/3 (main
+# returned the correct partial verdict 3/3, and so did the reviewer's
+# no-wait ablation). Refining the wait was refused — the fold itself moved
+# off the child-monitor path. The monitor thread now does ZERO SQLite on
+# the cue path: `_cue_metrics` stamps demand and rides the last published
+# value (or honest absence — the cue is advisory, once per run, and
+# re-earns itself next cycle; first observation slips by at most one poll
+# period, margin turns). The fold runs on ONE runner-wide daemon poller,
+# OUTSIDE every monitor loop, once per BUDGET_CUE_POLL_S per demanded key,
+# publishing without holding a lock across the fetch. Demand decays: a
+# monitor stamps at each cue poll; once the cue completes (or the spawn
+# retires) the stamps stop, the key ages out of the fold window, and the
+# poller stops reading it — bounded and self-cleaning at every scale, with
+# no eviction beyond the one metrics key per (run, home). Values are
+# read-only snapshots; callers must never mutate what comes back. The /proc
+# tree-watch leg rode this same cache in the first candidate and was
+# REMOVED (review #777 round 2): descendants attach at unbounded times over
+# a spawn's life, so any shared snapshot can predate one, and once the
+# intermediary dies that descendant's ancestry is unrecoverable (#61b B1) —
+# a watch must read FRESH every tick. Coalescing that read needs a design
+# that preserves while-attached attribution; est-40zxg.17 keeps it open.
+_CUE_LOCK = threading.Lock()          # dict touch only — never across a fetch
+_CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic)
+_CUE_PUBLISHED = {}                   # key -> last fold value the poller published
+_CUE_FOLDING = set()                  # keys mid-fetch on the poller right now
+_CUE_POLL_STARTED = False
+
+def _cue_metrics(key, fetch):
+    """The monitor-path read: the last value the poller published for this
+    key, or {} (honest absence). Registers demand for the key; never
+    fetches, never waits, never touches SQLite itself — a stalled fold can
+    only delay the poller thread, never the #61 watch, a stop/wall check or
+    a ceiling sample of any monitor. Returned values are read-only."""
+    global _CUE_POLL_STARTED
+    now_p = time.monotonic()
+    with _CUE_LOCK:
+        _CUE_FETCHERS[key] = (fetch, now_p)
+        val = _CUE_PUBLISHED.get(key)
+        start = not _CUE_POLL_STARTED
+        _CUE_POLL_STARTED = True
+    if start:
+        _cue_poller_start()
+    return val if val is not None else {}
+
+def _cue_poller_start():
+    # Seam: fake-clock legs drive the fold cycle by hand and monkeypatch
+    # this; leg B end-to-end witnesses the real thread.
+    threading.Thread(target=_cue_poll_loop, daemon=True,
+                     name="wf-budget-cue-poll").start()
+
+def _cue_fold_due(now_p=None):
+    """One fold cycle: every key demanded within the last
+    2 * BUDGET_CUE_POLL_S (2x so a live reader's stamp can never straddle a
+    cycle boundary and starve — and a dead key stops folding within two
+    periods of its last poll). A stamp from a FUTURE clock (now_p supplied
+    against a shifted clock, as in tests) is not due: the window is an age,
+    not a signed difference. Mid-fetch keys are skipped: ONE slow fold
+    grinds on its own thread, never doubles up, never re-enters. A failed
+    fold keeps the last published value and retries the next cycle."""
+    if now_p is None:
+        now_p = time.monotonic()
+    with _CUE_LOCK:
+        due = [(k, fn) for k, (fn, stamp) in _CUE_FETCHERS.items()
+               if k not in _CUE_FOLDING
+               and 0.0 <= now_p - stamp <= 2 * BUDGET_CUE_POLL_S]
+        _CUE_FOLDING.update(k for k, _ in due)
+    for key, fetch in due:
+        try:
+            val = fetch()
+        except BaseException:
+            val = None
+        finally:
+            with _CUE_LOCK:
+                _CUE_FOLDING.discard(key)
+        if val is not None:
+            with _CUE_LOCK:
+                _CUE_PUBLISHED[key] = val
+
+def _cue_poll_loop():
+    while True:
+        time.sleep(BUDGET_CUE_POLL_S)
+        _cue_fold_due()
+
 def _tree_verdict_error(node_id, spawn_no, pid, live, out):
     """The exit-judged contract, spelled out in the failure itself (#61): a
     progress string is not an exit. Names what was measured (live pids), why the
@@ -7188,7 +7293,12 @@ def _tree_watch(proc, seen):
     them after the reap). The walk is RECURSIVE (#61b B1): a double-fork
     grandchild is found while both generations are attached, not only direct
     children. Best-effort: a /proc hiccup only loses evidence, never a spawn —
-    the judgment pass re-checks the table and fails closed there."""
+    the judgment pass re-checks the table and fails closed there. Every tick
+    reads the table FRESH (review #777 round 2): a descendant can attach at
+    any moment of a spawn's life, and a watch consuming an older snapshot
+    loses that ancestry forever once the intermediary dies — the est-40zxg.17
+    shared-snapshot ride was removed rather than trade false-clean verdicts
+    for read counts."""
     kids = _proc_children_of(proc.pid)
     if kids:
         seen.update(kids)
