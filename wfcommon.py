@@ -796,16 +796,15 @@ def hermes_root(home=None):
     home = Path(home) if home is not None else hermes_home()
     return home.parent.parent if home.parent.name == "profiles" else home
 
-def launcher_profile(home=None):
+def launcher_profile():
     """Launcher identity — NEVER from a graph/run arg. Ranked (#41):
       1. the process's own resolved HERMES_HOME when it is `<root>/profiles/<name>` -> name
       2. else `settings.profile` (owner-declared fallback for env-blind gateways: the
          desktop bridge / a gateway that launches the door without a profile home)
       3. else "default" (byte-identical to the stamp before owner settings shipped)
     Env wins whenever present: an owner setting can only fill the identity the process
-    could not carry, never override one it does. An explicit `home=` is an env-shaped
-    caller (tests, runner_alive) and follows the same ranking."""
-    home = Path(home) if home is not None else hermes_home()
+    could not carry, never override one it does."""
+    home = hermes_home()
     if home.parent.name == "profiles":
         return home.name
     configured = settings_profile()
