@@ -926,6 +926,11 @@ _PREFLIGHT_NOT_LIVENESS = ("preflight proves RESOLUTION, not liveness — a lite
 
 import difflib
 
+def _did_you_mean(name, pool):
+    """ONE near-miss suggester (difflib, n=3): shared by the unknown-model hint in
+    _resolve_models and the library nudge in _from_unknown_error."""
+    return difflib.get_close_matches(str(name or ""), pool, n=3)
+
 def _route_efforts(provider, model):
     """Prefer the core route API; on older cores use the Codex vocabulary for
     openai-codex, otherwise the global set. Guard every host import."""
@@ -1114,7 +1119,7 @@ def _resolve_models(nodes, committed=None, keep=()) -> tuple[str | None, dict | 
         elif "/" in m or m in known or provider:
             pass
         else:
-            near = difflib.get_close_matches(m, sorted(set(tiers) | known), n=3)
+            near = _did_you_mean(m, sorted(set(tiers) | known))
             hint = f" — did you mean {near}?" if near else ""
             return (f"node {n['id']!r}: unknown model {m!r}{hint} — not a tier, alias, or "
                     f"provider/model id; tiers: {sorted(tiers)}; aliases: {sorted(known)}", None, None)
@@ -3324,7 +3329,7 @@ def _from_unknown_error(name):
     Closest names come from the same library walk used by explicit discovery."""
     rows, _skipped, _quarantined = _library_rows()
     names = [r["name"] for r in rows]
-    closest = difflib.get_close_matches(str(name or ""), names, n=3)
+    closest = _did_you_mean(name, names)
     err = (f"no library graph named {name!r}"
            + (f"; closest: {', '.join(closest)}" if closest else
               ("; the library is empty" if not names else "")))
