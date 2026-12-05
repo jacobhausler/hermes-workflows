@@ -1802,9 +1802,7 @@ def _wake_rev(run):
         return 0
 
 def _wake_subject_fields(run, key, node=None, graph=None):
-    """The first-class transition trio (E12, wake-observe/v2): {skey, rev,
-    attempts} as JSON values for every persisted wake row — the dedupe law's
-    own inputs stop being substrings of a double-escaped `|x:{...}` payload.
+    """Fields for the persisted trio row (v2 law: _WAKE_SCHEMA).
     Sources, in authority order: a caller-named JSON payload (the commit
     observer's node.action_required key carries node/efp/skey/attempts/rev);
     else the node subject's own committed record (node_rec — same validity law
