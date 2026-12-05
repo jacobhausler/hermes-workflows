@@ -58,10 +58,13 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     return re.compile("|".join(f"(?:{p})" for p in pats), re.I)
 
 
-EXCLUDE_DIRS = {".git", "__pycache__"}
+# One mechanism decides exclusions. The NAME / NAME/* / */NAME / */NAME/* arms
+# cover every component position the old EXCLUDE_DIRS component check caught for
+# ".git" and "__pycache__", so the pattern set is exactly its semantics.
 EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
-                    "*/__pycache__/*", "__pycache__/*",
-                    "tests/home*", "*.log", "*/.git", "*/.git/*"]
+                    "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
+                    "tests/home*", "*.log",
+                    ".git", ".git/*", "*/.git", "*/.git/*"]
 # (sys-1w0hoy ask 3: the audit is content-decided for extensionless files;
 # a KNOWN text suffix is always audited regardless — see wf166 A1 below.)
 # Committee wf166 + wf166c A1 (P1, twice reopened): the known-text suffix set
@@ -74,9 +77,6 @@ AUDIT_SUFFIXES = {".py", ".js", ".mjs", ".md", ".json", ".yaml", ".yml", ".txt",
 
 
 def excluded(rel: str) -> bool:
-    parts = Path(rel).parts
-    if any(p in EXCLUDE_DIRS for p in parts):
-        return True
     return any(fnmatch.fnmatch(rel, pat) for pat in EXCLUDE_PATTERNS)
 
 
