@@ -9657,7 +9657,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                          f"sidecar carried {_obs_}={_ov} at the sample instant (child tree "
                          f"ended at the seam, {evd['tree_proof']}; never retried)",
                 "error_class": "ceiling_exceeded", "raw": (out or "")[-2000:], "ms": ms,
-                "ceiling": {_ck: _cv}, "ceiling_observed": _ov,
+                # x247: ONE hit field mirroring the ceiling_kill event's
+                # kind/declared/observed (was ceiling + ceiling_observed).
+                "ceiling_hit": {"kind": _ck, "declared": _cv, "observed": _ov},
                 "final": final_reply, **sk, **evd}
     if tclass == "submit_outcome_unknown":
         return _unresolved_submit(out, ms, **{**sk, **evd})
