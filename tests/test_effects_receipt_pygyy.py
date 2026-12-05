@@ -382,7 +382,8 @@ class EffectReceipt(unittest.TestCase):
         with patch.dict(os.environ, {"WF_RUNS_ROOT": str(self.runs)}), \
                 patch.object(door, "run_dir", return_value=r), \
                 patch.object(door, "_spawn_runner", return_value=None):
-            amended = door.act_amend({"run_id": r.name, "graph": graph})
+            amended = door.act_amend({"run_id": r.name, "graph": graph,
+                                      "accept_invalidate": True})
         self.assertNotIn("error", amended, amended)
         self.assertIn("WORKFLOW_DONE", self.wf("er-n"))
         self.assertEqual((art.read_bytes(), art.stat().st_mtime_ns), before)

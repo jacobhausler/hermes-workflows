@@ -7743,8 +7743,9 @@ def residue(nodes, states, blocked, unconverged, outputs):
 
 
 def amend_preview(r, new_nodes):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running} for a
-    proposed graph against the run dir's committed graph and node records. Added
+    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    invalidate_committed} for a proposed graph against the run dir's committed
+    graph and node records. Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only.
@@ -7771,9 +7772,12 @@ def amend_preview(r, new_nodes):
                and n["id"] not in new_ids]
     kids = _downstream(byid)
     status, committed_mismatch, def_drift, live_reset = {}, set(), set(), set()
+    receipt = {}
     for n in new_nodes:
         st, rec = node_rec(r, n, byid)
         status[n["id"]] = st
+        if (rec or {}).get("status") in ("done", "partial"):
+            receipt[n["id"]] = rec["status"]
         if st == "pending" and (rec or {}).get("status") in ("done", "partial", "failed", "skipped"):
             committed_mismatch.add(n["id"])  # committed but efp-stale
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
@@ -7798,9 +7802,17 @@ def amend_preview(r, new_nodes):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
+    # est-orcj9.141: the receipts this amend would DESTROY — committed
+    # done/partial records that fall inside `will_rerun` (def drifted, or
+    # downstream of work that did). The door refuses an un-acked write on a
+    # non-empty set; `failed`/`skipped` records are not acceptances and stay
+    # freely re-drivable (the classic fix-a-failed-node amend needs no ack).
+    invalidate_committed = [{"node": n["id"], "status": receipt[n["id"]]}
+                            for n in new_nodes if n["id"] in will and n["id"] in receipt]
     return {"added": added, "removed": removed, "changed": changed,
             "will_rerun": will_rerun, "unchanged": unchanged,
-            "will_reset_running": will_reset_running}
+            "will_reset_running": will_reset_running,
+            "invalidate_committed": invalidate_committed}
 
 # ---------- seat-level model floor (stdlib-only when core isn't importable) ----------
 

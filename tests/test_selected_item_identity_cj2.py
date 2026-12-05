@@ -270,7 +270,8 @@ try:
     def amend(patch_nodes):
         with patch.object(door, '_resume_after_action', return_value='live'), \
                 patch.object(door, '_route_liveness_ping', return_value=[]):
-            return door.act_amend({'run_id': r.name, 'patch': {'nodes': patch_nodes}})
+            return door.act_amend({'run_id': r.name, 'patch': {'nodes': patch_nodes},
+                                   'accept_invalidate': True})
 
     # -- phase 0: both legacy destinations are open at the actual panel ------
     view0 = api._view(r, full=True)

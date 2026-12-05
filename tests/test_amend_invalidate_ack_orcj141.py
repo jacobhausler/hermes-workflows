@@ -95,7 +95,8 @@ check("refusal is typed", out.get("error_type") == "amend_invalidate_needs_ack",
 check("refusal names both receipts with their statuses",
       "a (done)" in err and "c (partial)" in err, err[:300])
 check("refusal points at the preview and the ack key",
-      "dry_run" in err and "accept_invalidate" in err, err[:300])
+      "dry_run" in err + out.get("hint", "") and "accept_invalidate" in err + out.get("hint", ""),
+      err[:300])
 check("refusal carries the structured set",
       out.get("invalidate_committed") == EXPECT, json.dumps(out)[:200])
 check("refusal wrote NOTHING (graph/amends bytes, no restart marker)",
