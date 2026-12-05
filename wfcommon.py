@@ -106,6 +106,28 @@ RETRY_MODES = ("wall", "work-metered")   # wall = today's ladder (the default)
 RETRY_KEYS = {"mode", "resume_floor_s"}  # closed key set for the retry block
 DEFAULT_RESUME_FLOOR_S = 30              # min wall a work-metered resume may get
 
+# #459 G3 (est-sy342.4): the rework loop's bound when the author omits
+# max_iters. ONE round is the conservative reading of "give it another shot":
+# a graph that wants more payback says so. The ceiling (8) is the validator's.
+REWORK_DEFAULT_ITERS = 1
+# The machine verdict field on a rework carrier's committed output (a string;
+# the loop fires on "hold", casefold). Engine law, documented in grammar.md.
+REWORK_VERDICT_FIELD = "verdict"
+REWORK_HOLD = "hold"
+
+
+def _after_closure(node, byid_of):
+    """Ids reachable from `node` through `after` edges (transitive ancestors).
+    Cycle-safe for not-yet-validated graphs (the cycle defect reports separately)."""
+    seen, stack = set(), list(node.get("after") or [])
+    while stack:
+        a = stack.pop()
+        if a in seen or a not in byid_of:
+            continue
+        seen.add(a)
+        stack.extend(byid_of[a].get("after") or [])
+    return seen
+
 def def_hash(node, rule=FP_RULE_VERSION):
     # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
@@ -782,17 +804,29 @@ def hermes_root(home=None):
     return home.parent.parent if home.parent.name == "profiles" else home
 
 def launcher_profile(home=None):
-    """Launcher identity — NEVER from a graph/run arg. Ranked (#41):
+    """Launcher identity — NEVER from a graph/run arg. Ranked (#41, est-orcj9.288):
       1. the process's own resolved HERMES_HOME when it is `<root>/profiles/<name>` -> name
-      2. else `settings.profile` (owner-declared fallback for env-blind gateways: the
+      2. else env HERMES_PROFILE (env-carrying seats on a root-home gateway: a launcher
+         that exports the seat profile must never stamp "default" into
+         `provenance.owner`/`dispatched_by`). Same safe-name rule as the others
+         (_PROFILE_NAME_BAD), but this stage DEGRADES, never raises: an unsafe name or
+         a ghost home (no `<hermes_root>/profiles/<name>/`) SKIPS the stage. Ambient
+         env is not an owner declaration, so — unlike a ghost settings.profile, which
+         fail-closes at the door (#46 R1) — a stray value must not refuse unrelated
+         saves; it falls through to the ranking below and answers today's bytes.
+      3. else `settings.profile` (owner-declared fallback for env-blind gateways: the
          desktop bridge / a gateway that launches the door without a profile home)
-      3. else "default" (byte-identical to the stamp before owner settings shipped)
+      4. else "default" (byte-identical to the stamp before owner settings shipped)
     Env wins whenever present: an owner setting can only fill the identity the process
     could not carry, never override one it does. An explicit `home=` is an env-shaped
     caller (tests, runner_alive) and follows the same ranking."""
     home = Path(home) if home is not None else hermes_home()
     if home.parent.name == "profiles":
         return home.name
+    env_prof = os.environ.get("HERMES_PROFILE", "").strip()
+    if (env_prof and not _PROFILE_NAME_BAD.search(env_prof)
+            and profile_home(env_prof, home).is_dir()):
+        return env_prof
     configured = settings_profile()
     return configured if configured else "default"
 
@@ -1043,14 +1077,12 @@ AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "prov
               # bounded}, 0..8, default = today's law 2/1). Rides graph
               # `defaults` too; the per-run budget still caps every ladder.
               "retry",
-              # #459 G3 (est-vp148): bounded rework cycle — GRAMMAR ACCEPTANCE ONLY.
-              # `rework:{to, max_iters}` names the node a verdict can send work back
-              # to, with a hard iteration bound. The engine has no loop-back edge yet
-              # (wf/1 is strictly acyclic), so the door REFUSES any launch whose graph
-              # carries this key (error_type engine_loop_not_wired, zero writes). The
-              # slice that wires the loop replaces the refusal with the real thing;
-              # until then a pack can express the shape and get a typed refusal, not a
-              # silent degradation to exit-and-relaunch.
+              # #459 G3 (est-vp148 spike; engine wired by est-sy342.4): bounded
+              # rework cycle — `rework:{to, max_iters?}` names the solo ANCESTOR
+              # agent a `verdict:"hold"` review sends work back to, with a hard
+              # iteration bound ([1, 8], default 1). The scheduler re-drives the
+              # target, then the carrier, in the same run (wf.py `_rework_pass`);
+              # see grammar.md "bounded rework" for the full law.
               "rework",
               # WF-GRAFT-1 (est-1f7cn): wake-noise tier for this node — `full` |
               # `quiet` | `silent`, overriding the graph-level `wake_tier` default.
@@ -2151,10 +2183,12 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 e["node"] = nid
                 errs.append(e)
         if "rework" in n:
-            # #459 G3 spike: shape-only acceptance; the door refuses the LAUNCH
-            # (act_run/act_amend) with error_type engine_loop_not_wired until the
-            # loop slice lands. A malformed value is refused here, by name —
-            # a graph cannot even reach the launch gate carrying junk.
+            # #459 G3 (est-sy342.4): the engine loop is WIRED — the door runs
+            # the full law, not just the shape. A carrier must be a solo agent
+            # pointing at a solo ANCESTOR agent: the scheduler re-drives the
+            # named node, then the carrier, in one run, bounded by max_iters
+            # (default REWORK_DEFAULT_ITERS=1). A fan-out on either end is
+            # refused: the loop re-drives ONE agent lane per round.
             rw = n["rework"]
             if t != "agent":
                 E(nid, "rework", "rework is agent-only (gate/echo/join cannot loop work back)")
@@ -2168,6 +2202,25 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 elif tgt == nid:
                     E(nid, "rework.to", "rework.to must name a DIFFERENT node (self-loops "
                                         "are the retry ladder's job, not a cycle's)")
+                else:
+                    tn = byid_of.get(tgt) or {}
+                    if tn.get("type") != "agent":
+                        E(nid, "rework.to", f"rework.to {tgt!r} must name an agent node "
+                                            "(gates/echo/joins have no re-drive path)")
+                    elif tn.get("fanout"):
+                        E(nid, "rework.to", f"rework.to {tgt!r} names a fan-out node (the "
+                                            "loop re-drives one agent per round; point it at "
+                                            "a solo agent)")
+                    # ancestor law: the carrier must already wait on its target —
+                    # the re-drive chain is fix -> carrier, so `to` rides the
+                    # carrier's after-closure. A non-ancestor target would make
+                    # the back edge the only ordering, which the acyclic
+                    # validator cannot see and the scheduler could not order.
+                    elif tgt not in _after_closure(n, byid_of):
+                        E(nid, "rework.to", f"rework.to {tgt!r} must name an ANCESTOR of "
+                                            f"{nid!r} (in its after-closure): the loop "
+                                            "re-drives the named node, then this carrier, "
+                                            "in the same run")
                 if "max_iters" in rw:
                     mi = rw["max_iters"]
                     if not isinstance(mi, int) or isinstance(mi, bool) or not (1 <= mi <= 8):
@@ -5556,6 +5609,77 @@ def gate_can_pass_skip(node):
     return bool(node.get("when")) and node.get("on_skip") == "pass"
 
 
+_RE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+_RE_FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
+
+def _dangling_placeholders(text, item, fanout=True):
+    """Ordered unique '{NAME}' tokens that survived rendering and resolve to
+    NOTHING at the child. Mirrors fmt_goal's single pass: bare and dotted
+    forms resolve iff FIELD names a key of the item dict, so a verbatim token
+    names a field the item lacks; '{item.index}' is engine-reserved and ships
+    verbatim. Prose braces that can't name a field ({ok, findings}) are
+    skipped so JSON-ish goal text never noise-warns. fb12da4: the wave-2
+    dotted {item.lane} rewrite on items without a lane field shipped the
+    literal to all 14 children — a loud one-line warning at spawn makes that
+    authoring hazard self-diagnosing. Warn only — never fail.
+    (est-orcj9.44: moved here from wf.py so the DOOR can call the same scan
+    for non-fan-out goals; wf.py re-binds the name.) `fanout=False` is the
+    non-render context: with no fmt_goal pass in front of the text, even the
+    engine handles {item}/{index} resolve to NOTHING and must be flagged."""
+    seen = []
+    for m in _RE_PLACEHOLDER.finditer(text or ""):
+        tok, name = m.group(0), m.group(1)
+        if fanout and name in ("item", "index"):
+            continue                                    # fmt_goal always resolves these
+        dotted = name.startswith("item.")
+        f = name[5:] if dotted else name
+        if not _RE_FIELD_NAME.fullmatch(f):
+            continue                                    # prose, not a field token
+        if (isinstance(item, dict) and f in item
+                and not (dotted and f in ("item", "index"))):
+            continue                                    # fmt_goal resolves this spelling
+        if tok not in seen:
+            seen.append(tok)
+    return seen
+
+
+def agent_goal_placeholder_warnings(nodes):
+    """est-orcj9.44: advisory {node, field, msg} rows — a NON-fan-out agent
+    goal carrying a literal {NAME}/{item} token ships it to the prompt
+    verbatim (only the fan-out render runs fmt_goal), and the scan had no
+    non-fan-out caller, so the victim goal rode a live prompt
+    (20261016-113029-ra-pr-light). The door calls this SAME warn-only scan at
+    validate/run; the fan-out path keeps its per-item item.goal_dangling
+    event as the spawn-time channel, so FAN-OUT nodes are skipped here — the
+    wave already self-diagnoses. Warn, never refuse: intentional literal
+    braces stay legal and the row names them. {run.KEY} refs are the binder's
+    surface, not this lint's (a surviving unbound ref already refuses at
+    submit). Accepts a node list or a graph object, like validate_graph_warnings."""
+    if isinstance(nodes, dict):
+        nodes = nodes.get("nodes")
+    rows = []
+    if not isinstance(nodes, list):
+        return rows
+    for n in nodes:
+        if not isinstance(n, dict) or kind(n).spawns is not True:
+            continue
+        if isinstance(n.get("fanout"), dict):
+            continue
+        goal = n.get("goal")
+        if not isinstance(goal, str) or "{" not in goal:
+            continue
+        dangled = _dangling_placeholders(goal, None, fanout=False)
+        if dangled:
+            rows.append({"node": n.get("id"), "field": "goal",
+                         "msg": "dangling placeholder(s) " + ", ".join(dangled)
+                                + " in a plain agent goal — no fan-out renders this "
+                                  "text, so the literal ships to the prompt (drop the "
+                                  "braces, bind via run_context {run.KEY}, or move to "
+                                  "fan-out; intentional literal braces stay legal; "
+                                  "advisory, execution unchanged)"})
+    return rows
+
+
 def validate_graph_warnings(nodes):
     """hw-udg: SEMANTIC lints for the validate action's warnings
     channel — advisory {node, field, msg} rows, NEVER fatal (host-dependent paths
@@ -6388,6 +6512,57 @@ def budget_tokens(m):
         return sum(int(m.get(k) or 0) for k in BUDGET_TOKEN_COUNTERS)
     except (TypeError, ValueError):
         return 0
+
+def wake_tally(r):
+    """est-orcj9.27: the run's wake-delivery truth — one count per transition
+    instance, for the door's status/wait `wake` payload and the runner's
+    terminal `wake: N/M delivered` tally. Reads the ledger the wake law already
+    owns: `<run>/wake.jsonl`, with the SAME tri-state reading
+    wf._wake_ledger_read encodes for redrive — `delivered` true = the owner
+    got the instance; null = nowhere-ever (a settled miss); false = try-later
+    (outcome open). A row typed `suppressed` is a recorded decision not to
+    push: a settled non-delivery, neither a delivery nor a miss. Rows are
+    append-time-ordered and a later row for one instance id exists only when
+    the earlier row did not settle that id, so the LAST row of an instance is
+    its current truth (the one collapse rule: a try-later timeout that later
+    delivered counts ONCE, delivered). Rows without an instance id (the
+    notify_prep fail-open row, legacy shapes) name no instance and are
+    ignored. Returns {} when the ledger yields no instance row at all
+    (absent or unreadable): the read model claims nothing (rule 4c.8) and the
+    door omits the payload key. Never raises into a read."""
+    last = {}
+    try:
+        lines = Path(r).joinpath("wake.jsonl").read_text().splitlines()
+    except Exception:
+        return {}
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        ident = rec.get("id")
+        if not ident:
+            continue
+        d = rec.get("delivered")
+        if d is True:
+            cls = "delivered"
+        elif d is None and "delivered" in rec:
+            cls = "missed"           # nowhere-ever: a settled miss
+        elif rec.get("suppressed"):
+            cls = "suppressed"       # a decision not to push
+        else:
+            cls = "unsettled"        # try-later (false), or a legacy row without the key
+        last[str(ident)] = cls
+    if not last:
+        return {}
+    tally = {"delivered": 0, "missed": 0, "unsettled": 0, "suppressed": 0}
+    for cls in last.values():
+        tally[cls] += 1
+    return tally
 
 def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=None):
     """Derived truth of a run dir: status, per-node status, held gate meta.
@@ -7742,9 +7917,42 @@ def residue(nodes, states, blocked, unconverged, outputs):
     return {"data_dead": data_dead, "order_dead": order_dead, "verdicts": verdicts}
 
 
-def amend_preview(r, new_nodes):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running} for a
-    proposed graph against the run dir's committed graph and node records. Added
+def _author_view(n, defaults):
+    """A node def as the AUTHOR wrote it: the defaults/shape bake stripped off the
+    bytes graph.json actually holds, restricted to the keys the efp rule can see
+    (budget, concurrency and route-policy keys never invalidate a receipt, so they
+    can never gate one either). A key counts as bake-injected when its value equals
+    what graph-level defaults would fill for it — an author who explicitly wrote the
+    defaults value is behaviorally indistinguishable from the fill, so it reads as
+    unset on BOTH sides and an equal-intent compare holds however often the graph
+    was re-baked. `defaults.context` is stripped as the preamble it was baked from
+    (literal head match only; a template preamble carrying {run.KEY} slots is not
+    stripped, which at worst reads an authored preamble reword as an edit — the
+    conservative direction for a gate that refuses writes)."""
+    defaults = defaults or {}
+    out = {}
+    for k, v in n.items():
+        if k in _BUDGET_KEYS or k in _CONCURRENCY_KEYS or k in _POLICY_KEYS:
+            continue
+        pre = defaults.get("context")
+        if k == "context" and isinstance(pre, str) and pre and isinstance(v, str):
+            if v == pre:
+                continue
+            if v.startswith(pre + "\n\n"):
+                v = v[len(pre) + 2:]
+        if k in defaults and defaults[k] is not None and v == defaults[k]:
+            continue
+        out[k] = v
+    return out
+
+
+def amend_preview(r, new_nodes, new_defaults=None):
+    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    invalidate_committed} for a proposed graph against the run dir's committed
+    graph and node records. `new_nodes` are the BAKED replacement defs and
+    `new_defaults` the replacement graph's defaults block (both from the door's
+    resolved graph; defaults may be omitted = none — the author-view compare then
+    runs unstripped). Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only.
@@ -7760,7 +7968,9 @@ def amend_preview(r, new_nodes):
     verify_lanes]` for an amend that also destroyed two running nodes' children. The
     key names the disruption whether or not the def moved; the def-drift class stays
     in `changed` exactly as #18 shipped it."""
-    old_nodes = (jload(r / "graph.json", {}) or {}).get("nodes", [])
+    old_graph = jload(r / "graph.json", {}) or {}
+    old_nodes = old_graph.get("nodes", [])
+    old_defaults = old_graph.get("defaults") or {}
     old_ids = {n["id"] for n in old_nodes
                if isinstance(n, dict) and isinstance(n.get("id"), str)}
     byid = {n["id"]: n for n in new_nodes}
@@ -7771,9 +7981,12 @@ def amend_preview(r, new_nodes):
                and n["id"] not in new_ids]
     kids = _downstream(byid)
     status, committed_mismatch, def_drift, live_reset = {}, set(), set(), set()
+    receipt = {}
     for n in new_nodes:
         st, rec = node_rec(r, n, byid)
         status[n["id"]] = st
+        if (rec or {}).get("status") in ("done", "partial"):
+            receipt[n["id"]] = rec
         if st == "pending" and (rec or {}).get("status") in ("done", "partial", "failed", "skipped"):
             committed_mismatch.add(n["id"])  # committed but efp-stale
         elif st == "pending" and (rec is None or rec.get("status") == "running"):
@@ -7798,9 +8011,53 @@ def amend_preview(r, new_nodes):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
+    # est-orcj9.141 (reworked per the #786 review): the receipts this amend would
+    # DESTROY, classified by WHOSE intent they express. A def edit the amendment
+    # itself makes IS the expressed intent — the documented amended-roster flow
+    # ("change a done node's def, it re-runs") must land with no token, so those
+    # receipts are auto-acked (`ack: "def-edit"`). The compare is field-wise on
+    # AUTHOR bytes (_author_view: the defaults bake stripped, efp-visible keys only),
+    # so defaults re-bake churn registers as NO edit and a defaults-only amend
+    # yields an empty radius and lands. What stays gated (`ack: null`) is
+    # COLLATERAL invalidation: committed done/partial receipts inside the blast
+    # whose own def the amendment did not touch — killed by ancestor drift or
+    # re-pointing — or a committed receipt under an id the old head never had
+    # (fail closed where attribution is impossible). accept_invalidate names
+    # those. The blast for the gate is the AUTHOR-byte blast (edited nodes +
+    # their descendants) intersected with the real baked will_rerun: an efp-inert
+    # "edit" re-runs nothing and gates nothing; churn-only staleness is the
+    # runner's efp law to charge for, not an ack surprise. Attribution is
+    # against the ON-DISK graph head: a record already efp-stale there is the
+    # aftermath of an earlier (already-acked) amend and never re-gates a
+    # follow-up write — the guard catches the moment of destruction, not its
+    # wake. `failed`/`skipped` records are not acceptances and are never gated
+    # (the classic fix-a-failed-node amend needs no ack).
+    _old_byid = {n["id"]: n for n in old_nodes
+                 if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    edited = {n["id"] for n in new_nodes
+              if n["id"] in _old_byid
+              and _author_view(_old_byid[n["id"]], old_defaults)
+              != _author_view(n, new_defaults)}
+    author_blast = set()
+    stack = [nid for nid in (edited | set(added))]
+    while stack:
+        x = stack.pop()
+        if x in author_blast:
+            continue
+        author_blast.add(x)
+        stack.extend(kids.get(x, []))
+    invalidate_committed = [
+        {"node": n["id"], "status": receipt[n["id"]]["status"],
+         "ack": "def-edit" if n["id"] in edited else None}
+        for n in new_nodes
+        if n["id"] in will and n["id"] in author_blast and n["id"] in receipt
+        and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
+                 and not record_efp_valid(receipt[n["id"]], _old_byid,
+                                          _old_byid[n["id"]], memo={}))]
     return {"added": added, "removed": removed, "changed": changed,
             "will_rerun": will_rerun, "unchanged": unchanged,
-            "will_reset_running": will_reset_running}
+            "will_reset_running": will_reset_running,
+            "invalidate_committed": invalidate_committed}
 
 # ---------- seat-level model floor (stdlib-only when core isn't importable) ----------
 
@@ -7809,10 +8066,13 @@ SEAT_CAP_FLOOR = 4         # the smallest cap a raise/override may name (est-2ek
 # The band is a SANITY BRACKET (order-of-magnitude typo refusal), not a capacity
 # model: est-g2xx measured ~13 concurrent seats half-hanging ONE estate's pinned
 # local sglang server (30+ min silent stalls) — a sizing note for local-server
-# hosts to size their own raise, never the band's top. 64 admits deliberate
-# raises (17..64) while real typo shapes (160/444/1600) are still refused a full
-# order of magnitude above the bracket (hw-e65; agreed with downstream review).
-SEAT_CAP_CEILING = 64      # the largest cap config/env may name (est-2ek.1.856, widened hw-e65)
+# hosts to size their own raise, never the band's top. 128 admits the
+# operator-measured 100-ticket pool (est-40zxg.3 probe: the real flock/ticket
+# allocator held 100 synthetic tickets, queued the 101st, admitted it on a
+# release, and drained clean) and every old-band raise (4..64), while real typo
+# shapes (160/444/1600) stay refused (hw-e65 widened to 64; est-40zxg.3 widens
+# to 128 — live >64 qualification rides est-40zxg.14/.15, not this constant).
+SEAT_CAP_CEILING = 128     # the largest cap config/env may name (est-2ek.1.856, widened hw-e65; est-40zxg.3)
 
 
 class SeatCapError(ValueError):

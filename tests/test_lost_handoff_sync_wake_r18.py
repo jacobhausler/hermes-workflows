@@ -319,9 +319,11 @@ finally:
 check("S4a residual liveness flip reports respawned", mode == "respawned", str(mode))
 check("S4a residual liveness flip spawns exactly once", len(_spawns) == 1, str(_spawns))
 
-# ===== scenario 4b: slow owner acts after WAKE_TIMEOUT/dead runner =============
-# Hold the synchronous POST beyond WAKE_TIMEOUT_S (10s). The original runner
-# times out and parks; the later action must use the dead-runner respawn path.
+# ===== scenario 4b: slow owner acts after WAKE_TIMEOUT ==========================
+# Hold the synchronous POST beyond WAKE_TIMEOUT_S (10s). The runner's first
+# terminal-wake attempt times out; since B2 on #749 the exit grace keeps the
+# runner alive re-driving it, so the later action resolves via the dead-runner
+# respawn path OR the live hot-reload path — never an inert park (pinned below).
 FAKE_LOG.write_text("")
 ACTS.write_text("[]")
 POSTS.clear()
@@ -332,10 +334,20 @@ check("S4b wake delivered", wait_for(lambda: any('event="run.failed"' in p for p
 ok, acts = action_rows(1, timeout=45)
 os.environ.pop("R18_HOLD", None)
 check("S4b slow-owner amend accepted ok", ok and acts[-1]["result"].get("ok") is True, acts)
-check("S4b slow-owner action uses respawn path",
-      ok and "respawn" in json.dumps(acts[-1]["result"]).lower(), acts)
+# B2 (zap review on #749) armed the exit-cadence grace on the failed-close
+# wake: the runner SURVIVES the slow owner turn re-driving that POST, so a
+# late action now lands on one of two live paths — the door's bounded respawn
+# (runner already gone by the door's check) or the runner's own hot-reload
+# (marker consumed at the next scheduler pass). Both reach the next terminal
+# boundary with no wait/poll; the R18 invariant this leg exists to pin is
+# anti-inert: no parked runner stranding restart.request on disk.
+r4b = json.dumps(acts[-1]["result"]).lower()
+check("S4b slow-owner action takes respawn or live hot-reload",
+      ok and ("respawn" in r4b or "hot-reload" in r4b), acts)
 done = wait_for(lambda: "run.done" in events(R), 60)
 ev = events(R)
+check("S4b slow-owner handoff consumes the marker (never parked inert)",
+      done and not (R / "restart.request").exists(), str(R))
 check("S4b slow-owner handoff reaches run.done once", done and ev.count("run.done") == 1, ev)
 check("S4b no duplicate admission (node.started == original + one resume)",
       ev.count("node.started") == 2, ev)

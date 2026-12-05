@@ -86,6 +86,12 @@ ALLOW_LIST = {
     ("__init__.py", "agent.auxiliary_client.call_llm"):
         "_import_call_llm raises by design; callers _ping_route_once/_ping_reachable "
         "degrade to liveness: unknown / False",
+    # --- est-sy342.3: the liveness catalog leg uses the picker's own provider
+    # model-listing primitive; no public plugin surface covers it (same class as
+    # the model_switch rows above, which alias_provider_pair already imports).
+    ("__init__.py", "hermes_cli.models.cached_provider_model_ids"):
+        "_provider_listing and the ping child's catalog leg: except Exception -> "
+        "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface

@@ -237,7 +237,7 @@ Read the class, not the prose.
 | `route_substitution_denied` | A post-admission substitution would bill a route other than the proved-alive receipt | Amend the node to the route you accept (or delete the receipts and re-admit through the door ping) |
 | `route_unavailable` | The door's submit ping proved a pinned route dead, or `served_model` contradicts the receipt | Fix the pin/fallback ladder — never a silent re-billing |
 | `schema` | Answer missed the schema after its one correction retry (enum misses included) | Fix the schema or the goal prose; a misspelled verdict never commits |
-| `seat_cap` | The seats knob named a non-integer or a value outside [4, 64]; the door refuses the whole launch | Fix `WORKFLOW_MAX_SEATS` / config `workflows.max_seats` |
+| `seat_cap` | The seats knob named a non-integer or a value outside [4, 128]; the door refuses the whole launch | Fix `WORKFLOW_MAX_SEATS` / config `workflows.max_seats` |
 | `seat_unsupported` | Semaphore full and the host exposes no process-ancestry channel | Set `WORKFLOW_MAX_SEATS=0` on such a host — nested runners there are unsupported |
 | `seat_wait` | No global agent seat freed within the node wall; `exhaustion_reason: queue_timeout`, zero tokens spent | Re-drive when seats free; size waves to the resolved seat cap |
 | `spawn` | Spawn-time death (e.g. the target profile deleted before Popen) | Restore the target profile/consent; never a silent fallback |
