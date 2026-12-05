@@ -2918,15 +2918,6 @@ def _reacquire_terminal_lock(run):
     return True
 
 
-def _proc_boottime_of(pid):
-    """Kernel boottime (field 22) of a pid — the lease identity that survives pid
-    reuse. Reuses _proc_boottime (defined below the seat law); None on any read
-    failure — the lease then degrades to pid-only, never to a fake number."""
-    try:
-        return _proc_boottime(pid)
-    except Exception:
-        return None
-
 def _lease_heartbeat(run):
     """#44: the admitted holder re-stamps runner.lease['at'] (atomic replace).
     A live holder MUST heartbeat; the read model only ever calls a lease DEAD
@@ -2947,7 +2938,7 @@ def _lease_heartbeat(run):
 def _write_lease(run):
     """Admission-side lease stamp: pid + kernel boottime + heartbeat clock."""
     try:
-        rec = {"pid": os.getpid(), "boottime": _proc_boottime_of(os.getpid()),
+        rec = {"pid": os.getpid(), "boottime": _proc_boottime(os.getpid()),
                "at": time.time()}
         tmp = run / f"{wfcommon.RUNNER_LEASE}.{os.getpid()}.tmp"
         tmp.write_text(json.dumps(rec))
