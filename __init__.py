@@ -900,8 +900,6 @@ WORKFLOW_SCHEMA = {
     "parameters": WORKFLOW_PARAMS,
 }
 
-# Accepted args are exactly WORKFLOW_PARAMS properties + doctor_version's plugin_dir + the _CONCURRENCY_CAPS keys; an extra key rides no code path and is silently ignored, never refused (live-verified, 80d04a614); #498's run-arg channel (concurrency/item_concurrency) was retired in SLIM-30 — graph keys remain the live channel, the est-yka3m stamp is handled only for legacy run.json bytes.
-
 # ---------- model tiers ----------
 # User-owned vocabulary: plugins.entries.hermes-workflows.settings.models is a dict
 # {tier: model} with ARBITRARY keys ("worker"/"frontier", "1".."5", whatever the
