@@ -1785,6 +1785,24 @@ def wall_invariant_warnings(graph):
     return rows
 
 
+# W2 w2-065: the ONE admitted schema-keyword set. The door admits exactly
+# what wf.validate() can enforce (plus prompt-only `description`); the
+# refusal banner is DERIVED from this tuple, so the admission set and its
+# message can never drift (the enumeration was hand-copied before the
+# merge). Tuple order IS the banner order — pinned byte-identical by
+# tests/test_schema_enum_107.py, test_schema_min_96.py and
+# tests/test_schema_max_472.py.
+SUPPORTED_SCHEMA_KEYWORDS = ("type", "required", "properties", "items",
+                             "description", "enum", "minItems", "minLength",
+                             "maxItems")
+_UNSUPPORTED_SCHEMA_KEYWORD_MSG = (
+    "unsupported schema keyword; supported: "
+    + ", ".join(SUPPORTED_SCHEMA_KEYWORDS)
+    + " — a constraint the harvester cannot enforce here (integer bounds, "
+      "patterns) belongs in the description prose: an advisory ceiling "
+      "beats a silent pass")
+
+
 def _schema_check(schema, field, report):
     """est-j14j3: the ONE schema-shape law, shared by every door pass. `report(field,
     msg)` receives every defect, so the CALLER owns the node/None binding:
@@ -1814,10 +1832,8 @@ def _schema_check(schema, field, report):
     advisory by admission, never silently dropped."""
     def E(f, m):
         report(f, m)
-    for k in sorted(set(schema) - {"type", "required", "properties", "items",
-                                   "description", "enum", "minItems", "minLength",
-                                   "maxItems"}):
-        E(f"{field}.{k}", "unsupported schema keyword; supported: type, required, properties, items, description, enum, minItems, minLength, maxItems — a constraint the harvester cannot enforce here (integer bounds, patterns) belongs in the description prose: an advisory ceiling beats a silent pass")
+    for k in sorted(set(schema) - set(SUPPORTED_SCHEMA_KEYWORDS)):
+        E(f"{field}.{k}", _UNSUPPORTED_SCHEMA_KEYWORD_MSG)
     if "type" in schema and schema["type"] not in ("object", "array", "string", "number", "integer", "boolean"):
         E(f"{field}.type", "unsupported schema type")
     if "required" in schema and (not isinstance(schema["required"], list)
@@ -8692,8 +8708,9 @@ def _fmt_val(v):
 
 
 def validate(out, schema):
-    """Tiny forgiving validator: type / required / properties / items / enum
-    / minItems / minLength / maxItems.
+    """Tiny forgiving validator over the door's admitted keyword set
+    (SUPPORTED_SCHEMA_KEYWORDS; `description` is a prompt-only annotation,
+    never enforced here).
     E25 (bd_2026-11-13-25t): every emitted error carries the violating JSON
     path and the rejected value (`_fmt_val`) — the wave6 case already named
     missing keys; the law is now universal, so any node.failed text with
