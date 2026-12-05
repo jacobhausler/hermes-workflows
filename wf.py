@@ -10725,7 +10725,9 @@ def _create_retry_rung(meta, r, respawn, ev, ev_kw, cancel=None):
     title must be INVISIBLE in the session store (the #102 join: a visible
     sessions row — billed or not — proves the create COMMITTED and only the
     reply was lost; the same join's honest absence is the timed-out-create
-    shape and passes) and its row must not show api calls or tool calls. The
+    shape and passes; an unreadable store also reads absent, an accepted
+    re-drive, the same honesty the head gate had at api-evidence-None) and its
+    row must not show api calls or tool calls. The
     re-drive is a FRESH spawn: every respawn mints a fresh skey, so the next
     attempt never re-enters a possibly half-committed title — the fleet
     redrive-discipline remedy (WAL starvation / stale skey) built into the
@@ -10784,9 +10786,9 @@ def _create_retry_rung(meta, r, respawn, ev, ev_kw, cancel=None):
             return iso
         redriven += 1
         log(run, ev + ".retry", error_class="session_create_failed",
-            reason="session-create re-drive: the CLI's own notice proves no titled "
-                   "session and no work existed — one fresh-skey spawn after a "
-                   "jittered backoff; this run's new spawns are paced for the window",
+            reason="session-create re-drive: no session row under the dead "
+                   "attempt's title and the CLI named a timeout — one "
+                   "fresh-skey spawn after a bounded jittered backoff",
             fresh_session=True, **ev_kw)
         r = respawn()
     _merge_attempts(r, attempts_log)
