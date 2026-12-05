@@ -997,10 +997,7 @@ def _wake_pointer_str(pairs):
 
 def _wake_owner_text(run_id, event, run_dir=None, failed_node_logs=None, transition=None,
                      pointers=""):
-    """Render the fixed template or catch-all under notify's authority law.
-    The inert pointer fields follow the #501/E10/E13 rule at the notify call;
-    a missing or unresolvable failed_node_logs list is omitted, never invented.
-    """
+    """Render the fixed template or catch-all for an owner wake."""
     body = _WAKE_TEMPLATES.get(event)
     if body is None:
         body = _WAKE_CATCHALL_BODY
