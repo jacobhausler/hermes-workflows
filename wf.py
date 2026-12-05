@@ -9445,8 +9445,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # HW-CEIL: per-node ceiling enforcement. The sidecar is rewritten per
         # child event (node_telemetry.py), so one read-only sample on the cadence
         # the runner already keeps is the whole enforcement cost. EXCEED means
-        # observed > declared; the kill mirrors the wall-kill leg and the record
-        # commits typed ceiling_exceeded (terminal, outside both ladders).
+        # observed > declared; the kill rides the ONE reap owner (_reap_child),
+        # exactly the wall-kill leg, and the record commits typed
+        # ceiling_exceeded (terminal, outside both ladders).
         # Ceilings are PER ATTEMPT: the sidecar is rewritten per attempt (the
         # atomic-rewrite law pinned by test_node_telemetry_sidecar_wqml6), so a
         # re-driven attempt starts fresh and worst-case node exposure is
@@ -9488,7 +9489,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # (the leader itself is already reaped).
                 ceiling_hit = _ceil_sample()
                 if ceiling_hit:
-                    _reap_child()
+                    _reap_child()    # x116 merge: the ONE kill+reap owner
                 break
             now_s = time.time()
             if now_s >= tree_next_watch:
@@ -9504,7 +9505,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 if _ceil_key:
                     ceiling_hit = _ceil_sample()
                     if ceiling_hit:
-                        _reap_child()
+                        _reap_child()    # x116 merge: the ONE kill+reap owner
                         break            # leave the poll loop; judged below like the wall
             if cue_alive and now_s >= cue_next:
                 cue_next = now_s + BUDGET_CUE_POLL_S
@@ -9544,7 +9545,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 continue
             if early_death or now_s >= deadline:
                 timed_out = not early_death
-                _reap_child()            # SIGKILL the group (child is the leader), always reap
+                _reap_child()        # x116 merge: the ONE kill+reap owner
                 break
             time.sleep(0.1)
         if proc is not None:
@@ -9558,8 +9559,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         _clean_exit = True
     except BaseException:
         # est-g255 P255-4: a failure anywhere after Popen (setup or poll) never
-        # leaves a live unsupervised child: kill its group and reap it here;
-        # the finally below then frees the seat and deregisters it.
+        # leaves a live unsupervised child: kill its group and reap it here
+        # (x116 merge: ride the ONE reap owner); the finally below then frees
+        # the seat and deregisters it.
         _reap_child()
         raise
     finally:
