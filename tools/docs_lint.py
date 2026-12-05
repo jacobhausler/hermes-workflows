@@ -336,13 +336,6 @@ def fixture_graph(late_goal="lint-late"):
     }
 
 
-def _jload(p: Path, default=None):
-    try:
-        return json.loads(p.read_text())
-    except (OSError, ValueError):
-        return default
-
-
 def build_fixture(repo: Path, log, cmds=()):
     """Run the scenario; return (run_id, artifacts, relpaths, notes).
 
@@ -443,7 +436,6 @@ def build_fixture(repo: Path, log, cmds=()):
         rc = subprocess.run([sys.executable, str(repo / "wf.py"), "recover", run_id],
                             env=os.environ, capture_output=True, text=True, timeout=30)
         artifacts["recover"] = _jloads(rc.stdout) if rc.returncode == 0 else None
-        artifacts["recover_rc"] = rc.returncode
 
         # study quarantine + shelf: the door's other roots
         sub = door.ACTIONS["submit"]({
@@ -536,7 +528,6 @@ class Resolver:
         self.pool = pool
         self.actions = actions
         self.verbs = verbs
-        self.run_id = run_id
         self.artifacts = artifacts or {}
         self.relpaths = relpaths or []
         self.notes = notes
@@ -576,13 +567,7 @@ class Resolver:
                     return art
                 return None
             for label, d in conts:
-                if anchor in ("events", ) and False:
-                    continue
                 if d.get("event") == anchor or label.endswith("." + anchor) or label == anchor:
-                    return d
-            # anchor as a parent FIELD name: find the dict under that key
-            for label, d in conts:
-                if label.endswith("." + anchor):
                     return d
         # distinctive-key match: any container covering the claimed keys
         for label, d in conts:
