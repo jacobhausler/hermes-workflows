@@ -5529,11 +5529,8 @@ def register(ctx):
             "Unset = seat default. run echoes the resolved {node: model} table.")
     ctx.register_tool(name="workflow", toolset="workflows", schema=WORKFLOW_SCHEMA, handler=handle)
     # STRUCTURAL LAW (P1): every hook registration flows through register() gated
-    # by the owner's config allow-list — the live count comes FROM CONFIG, never
-    # from a literal here or in a test. The one literal register_hook site left in
-    # this body (P3 subagent_stop, below) is what the upstream drift probe
-    # (tests/test_upstream_hook_contract.py) parses; WP-R16 retired the #157 card
-    # shipper's three literal sites with the shipper itself.
+    # by the owner's allow-list, the live count FROM CONFIG never a literal. SLIM-30
+    # retired every quoted register_hook site here: the surface rides the loop below.
     _hooks = _hook_allowlist()
     # PR-4 orphan-held observers (default-on advisory, owner setting
     # `orphan_watch: false` disables; all I/O at hook time, fail-open) and the
