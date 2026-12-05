@@ -34,6 +34,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_lint  # noqa: E402  (#477 — same directory, ships together)
 
 
+def _config_entries(text: str):
+    """Shared line reader for the two scrub config files (scripts/scrub-list.txt
+    and scripts/.scrub-guards): yields (raw, stripped) for content lines,
+    skipping blanks and '#' comments. One strip/skip loop instead of two copies,
+    so a config-format change lands in exactly one place."""
+    for raw in text.splitlines():
+        entry = raw.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        yield raw, entry
+
+
 def load_scrub_list(repo: Path) -> re.Pattern:
     """Core-10 contract: the peer-agreed scrub-grep categories (hostnames, LAN IPs,
     Discord snowflakes, estate/internal vocab, model aliases) live in the committed
@@ -44,10 +56,7 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     pats = [PATTERN.pattern]
     f = repo / SCRUB_LIST_FILE
     if f.exists():
-        for raw in f.read_text(encoding="utf-8").splitlines():
-            entry = raw.strip()
-            if not entry or entry.startswith("#"):
-                continue
+        for raw, entry in _config_entries(f.read_text(encoding="utf-8")):
             try:
                 re.compile(entry, re.I)
             except re.error as e:
@@ -95,10 +104,7 @@ def is_text_file(path: Path) -> bool:
 def load_guards(repo: Path) -> tuple[set[str], set[str], list[re.Pattern]]:
     files, lines, regexes = set(), set(), []
     text = (repo / "scripts" / ".scrub-guards").read_text(encoding="utf-8")
-    for raw in text.splitlines():
-        entry = raw.strip()
-        if not entry or entry.startswith("#"):
-            continue
+    for _, entry in _config_entries(text):
         if entry.startswith("regex:"):
             regexes.append(re.compile(entry[len("regex:"):], re.I))
         elif ":" in entry:
