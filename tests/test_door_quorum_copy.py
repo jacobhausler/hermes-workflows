@@ -4,8 +4,14 @@ lane-mates (0b68087111f35d85 provider sentence, a045f659db56185d cap messaging).
 
 The registered tool-schema description is what the seat reads at authoring time;
 this test pins that door copy to the runner's real behavior:
-  - quorum is OPTIONAL: stragglers are cancelled ONLY when it is set explicitly;
-    with quorum unset the fan-out waits for every item (no default majority).
+  - quorum is OPTIONAL (an authored race; cancelled stragglers ride
+    error_class 'cancelled' and are excluded from the failure math).
+  - est-orcj9.515 re-pin after the 2.0 flip (b40f431a): with no authored policy
+    waves of n>=3 take the zero-loss DEFAULT race (implicit majority n//2+1;
+    UN-STARTED lanes cancel, RUNNING lanes always land); n<=2 and the authored
+    quorum_mode:"all" opt-out wait for every item; quorum_drain_s is the
+    authored bounded drain. The pre-flip copy ("no default — waits for every
+    item") was stale in the other direction once the flip shipped.
   - the provider sentence stays intact (no truncation regression).
   - numeric-bound rejections name both the value and the cap.
 Stdlib-only; prints PASS/FAIL lines; exit 0 = green.
@@ -51,16 +57,21 @@ check("registered selection names independent lanes / human gate / resumable gra
 check("registered selection avoids one or two independent calls",
       "one or two independent calls" in selection, selection)
 
-# (1) quorum copy follows the runner: optional, cancellation only when set,
-#     no default majority anywhere.
+# (1) quorum copy follows the post-flip runner: optional authored race,
+#     zero-loss default race at n>=3, wait-all as the authored opt-out.
 check("quorum copy says OPTIONAL", "quorum (OPTIONAL" in desc,
       desc[desc.find("quorum ("):desc.find("quorum (") + 200] if "quorum (" in desc else "no 'quorum (' segment")
-check("quorum copy: ONLY-when-set cancellation", "ONLY when set" in desc)
-check("quorum copy: unset waits for every item", "waits for every item" in desc)
+check("quorum copy names the authored race", "authored race" in desc)
 check("quorum copy keeps cancelled+failure-math semantics",
       "error_class 'cancelled'" in desc and "excluded from the failure math" in desc)
-check("NO false default-majority claim", "default = majority" not in desc)
-check("NO false floor(n/2) formula", "floor(n/2)" not in desc)
+check("quorum copy names the default race at n>=3",
+      "default race at n>=3" in desc and "n//2+1" in desc)
+check("quorum copy states the zero-loss shape (un-started cancel, running land)",
+      "UN-STARTED lanes cancel" in desc and "RUNNING lanes always land" in desc)
+check("quorum copy: n<=2 and the quorum_mode opt-out wait for every item",
+      "waits for every item" in desc and "quorum_mode" in desc)
+check("quorum copy names the authored drain knob", "quorum_drain_s" in desc)
+check("NO stale pre-flip 'there is NO default' claim", "there is NO default" not in desc)
 
 # (2) provider sentence intact (lane-mate 0b68087111f35d85: alleged truncation).
 PROVIDER_SENT = ("provider (optional explicit Hermes provider paired with model; "
