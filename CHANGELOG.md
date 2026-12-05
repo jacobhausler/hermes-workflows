@@ -1,5 +1,50 @@
 # Changelog
 
+## 2.3.1 — 2026-12-05
+
+- Pass per-node `max_api_calls` ceilings to native gateway turns before they can send to a provider. Require a compatible Hermes CLI and gateway for capped nodes, preserve typed refusals during settlement, and leave uncapped calls unchanged.
+
+- fix(wf): a bare `HTTP <code>` mention in captured output is evidence, never a transient sentinel (est-orcj9.281)
+  The line-scoped transient sentinels used to include the explicit
+  `HTTP 429` / `HTTP 502-504` codes, so ANY capture line quoting an HTTP
+  status — including verdict prose ("no HTTP 503") — committed
+  `failure kind=transient` at rc=0 with all writes landed; two measured
+  waves exhausted the retry budget and stopped on verified-good work.
+  The transport family is now the anchored `API call failed after N
+  retries` line the agent CLI prints (which carries the code anyway)
+  plus the overloaded / usage-limit / connection-reset phrases: HTTP
+  status codes count only inside that anchor, and a rc!=0 death quoting
+  only a bare status line lands deterministic, exactly as the CLI's own
+  exhausted-retry framing decides.
+
+- Resolve workflow run roots once per census instead of once per entry.
+
+- Share a fresh orphan-watch scan across overlapping session closes. Later closes still get a fresh scan.
+
+- fix(wf): an amendment that rewrites the abort flag's carrier node clears abort.json (est-orcj9.364)
+  WF-GRAFT-4's run-dir `abort.json` flag made runs fail closed — first flag
+  wins, survives a runner restart — but the flag also outlived the DEFINITION
+  that died. Field shape: a fan-out resolved to zero items (`fanout_empty` +
+  flag, run FAILED), the amend fixed `fanout.items_from`, the respawned runner
+  booted over the repaired graph and still refused the repaired spawn
+  (`run.spawn_refused error_class=aborted`) until a human deleted abort.json.
+  The sanctioned repair for a dead fan-out was therefore itself blocked by the
+  death it repaired.
+  The amendment-APPLICATION pass (the one that ships
+  `nodes/<id>/amendment-applied.json` + `logs/boundary.log`, at boot and at
+  node-fire) now unlinks `abort.json` and logs `abort.cleared
+  {node, source:"graph.amended", rev, trigger, flag}` when the revision just
+  applied names the flag's node in its APPLIED set (added + efp-moved — exactly
+  the nodes that received amendment-applied.json). First-flag-wins stands for
+  every other case: an amend leaving the flagged def standing (unchanged or
+  removed) keeps the flag, and so does any flag re-set over an already-
+  evidenced revision — the same def would die the same death. Fail-open like
+  the evidence around it: an IO failure leaves the flag standing (the pre-fix
+  status quo), never breaks the application.
+  Tests: tests/test_amended_abort_clear_364.py (unit legs per classification
+  bucket + a two-generation real-runner leg reproducing the incident).
+
+- Preserve `submit_outcome_unknown` from the matching child's turn report. Do not retry or harvest an answer when Hermes cannot confirm which admission owns the submission, including when a replacement runner adopts the child. Give compatible quiet children a per-spawn submit cutoff with time to report before the runner's wall kill.
 ## 2.3.0 — 2026-12-03
 
 - feat(wake): ephemeral test-run marker — WF_TEST_SCRATCH suppresses
