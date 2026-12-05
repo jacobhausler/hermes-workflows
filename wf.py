@@ -4962,6 +4962,19 @@ def _harvest_workdir(run, node, index, schema, spawn_started_ns, out=None):
             "harvest": {"declared_status": declared if isinstance(declared, str) and declared else None,
                         "source": "workdir"}}
 
+def _harvest_on_death(run, node, index, schema, anchor, out):
+    """The ONE death-harvest funnel: #4 stdout fenced harvest first, then the
+    est-c4wx4 answer-first workdir fallback. The precedence — a valid fence in
+    the capture outranks disk, and disk is consulted only when the capture
+    holds none — lives HERE and at every death-harvest site rides this, never
+    re-inlined (six identical two-step sites collapsed, W6 mill). Callers gate
+    the death mode; `cancelled` keeps its own pass (_harvest_cancelled) and
+    does not ride the funnel."""
+    hv = _harvest_death(out, schema)
+    if hv is None:
+        hv = _harvest_workdir(run, node, index, schema, anchor, out)
+    return hv
+
 def _cancel_evidence(run, nid, index, lp):
     """Snapshot after a quorum kill. Byte/file counts are raw disk evidence,
     never proof of agent-visible output (startup banners/scaffolding count too).
@@ -8427,11 +8440,10 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                                   if extended else []),
                        "effective_s": round(deadline - started_epoch, 3)}
         _adopt_phrase = _wall_truth_phrase(_adopt_acct)
-        hv = _harvest_death(out, harvest_schema)
-        if hv is None:                            # est-c4wx4: answer-first workdir adopt
-            # R1 law applies identically HERE: the re-armed-wall capture is a
-            # dead capture too — its declared `## Remaining` rides the adoption.
-            hv = _harvest_workdir(run, node, index, harvest_schema, harvest_anchor, out)
+        # est-c4wx4: answer-first workdir adopt via the one funnel. R1 law
+        # applies identically HERE: the re-armed-wall capture is a dead capture
+        # too — its declared `## Remaining` rides the adoption.
+        hv = _harvest_on_death(run, node, index, harvest_schema, harvest_anchor, out)
         if hv:
             return {"status": "partial", "error": f"adopted child exceeded its re-armed wall "
                     f"({_adopt_phrase}; answer harvested from {_harvest_source(hv)})",
@@ -9675,9 +9687,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         bk = _bank_the_corpse(run, node, index, spawn_no, out)   # #131: the wall-kill banks the corpse
         if bk:
             evd["banked"] = bk
-        hv = _harvest_death(out, harvest_schema)   # #4: a timeout that printed a valid answer keeps it
-        if hv is None:                             # est-c4wx4: answer-first workdir adopt
-            hv = _harvest_workdir(run, node, index, harvest_schema, t0_ns, out)
+        # #4: a timeout that printed a valid answer keeps it; est-c4wx4:
+        # answer-first workdir adopt — the one funnel.
+        hv = _harvest_on_death(run, node, index, harvest_schema, t0_ns, out)
         # #100 golden-solo: the wall stamp rides the death record ONLY when the
         # retry knob exists (it meters the work-metered resume); a knob-free run's
         # node records stay byte-identical to the frozen capture.
@@ -9744,9 +9756,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 sig_name = signal.Signals(signum).name
             except ValueError:
                 sig_name = f"signal {signum}"
-            hv = _harvest_death(out, harvest_schema)
-            if hv is None:                         # est-c4wx4: answer-first workdir adopt
-                hv = _harvest_workdir(run, node, index, harvest_schema, t0_ns, out)
+            # est-c4wx4: answer-first workdir adopt — the one funnel.
+            hv = _harvest_on_death(run, node, index, harvest_schema, t0_ns, out)
             return {"status": "partial" if hv else "failed",
                     "error": f"child terminated: {sig_name} (external: source unknown)",
                     "error_class": "crashed", "death_class": "external_kill",
@@ -9754,9 +9765,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     "raw": (out or "")[-2000:], "ms": ms, "final": final_reply,
                     **(hv or {}), **sk, **evd}
         if tclass == "cap_exhausted":
-            hv = _harvest_death(out, harvest_schema)   # #4: every cap death that "said so precisely" keeps its answer
-            if hv is None:                             # est-c4wx4: answer-first workdir adopt
-                hv = _harvest_workdir(run, node, index, harvest_schema, t0_ns, out)
+            # #4: every cap death that "said so precisely" keeps its answer;
+            # est-c4wx4: answer-first workdir adopt — the one funnel.
+            hv = _harvest_on_death(run, node, index, harvest_schema, t0_ns, out)
             if hv:
                 return {"status": "partial",
                         "error": f"child hit its turn budget: {treason} (max_turns={node.get('max_turns')}; "
@@ -9806,9 +9817,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                              f"same graph dies identically. Marker: {cfg_marker}",
                     "error_class": "config_input", "raw": (out or "")[-2000:], "ms": ms,
                     "final": final_reply, **sk, **evd}
-        hv = _harvest_death(out, harvest_schema)       # #4: rc!=0 with a valid fenced answer on stdout
-        if hv is None:                                 # est-c4wx4: answer-first workdir adopt
-            hv = _harvest_workdir(run, node, index, harvest_schema, t0_ns, out)
+        # #4: rc!=0 with a valid fenced answer on stdout; est-c4wx4:
+        # answer-first workdir adopt — the one funnel.
+        hv = _harvest_on_death(run, node, index, harvest_schema, t0_ns, out)
         if hv:
             return {"status": "partial",
                     "error": f"child exited rc={rc} (answer harvested from {_harvest_source(hv)})",
@@ -9930,14 +9941,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # refuses. Dead-or-empty returns None and every verdict below is the
     # pre-#61 path, byte-identical.
     _hv_schema = strip_engine_disclosure(schema, (node or {}).get("substrate_substituted"))
-    hv = _harvest_death(out, _hv_schema)
-    if hv is None:   # est-c4wx4: answer-first covers this gate too. An exit-0 spawn
-        # whose tree outlived the turn is the SAME disease as a wall death — the work
-        # is done, the answer is on disk, only the fence is missing. Without the
-        # fallback this site answers "progress, not a result" and fails the node
-        # (kind "failed") while a harvestable answer sat in the work dir; with it the
-        # gate routes to `partial` exactly as #61 intends.
-        hv = _harvest_workdir(run, node, index, _hv_schema, t0_ns, out)
+    # est-c4wx4: answer-first covers this gate too via the one funnel. An
+    # exit-0 spawn whose tree outlived the turn is the SAME disease as a wall
+    # death — the work is done, the answer is on disk, only the fence is
+    # missing. Without the fallback this site answers "progress, not a result"
+    # and fails the node (kind "failed") while a harvestable answer sat in the
+    # work dir; with it the gate routes to `partial` exactly as #61 intends.
+    hv = _harvest_on_death(run, node, index, _hv_schema, t0_ns, out)
     tree_note = _account_tree(meta, node, index, spawn_no, proc.pid,
                               tree_seen, bool(hv))
     if tree_note is not None:
