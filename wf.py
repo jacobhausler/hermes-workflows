@@ -12462,8 +12462,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                 if findings:
                     error = "wait: nonresident persisted argv: " + "; ".join(
                         f"{f['entrypoint']} ({f['status']}: {f['detail']})" for f in findings)
-                    save_node(run, gate, byid, {"status": "failed", "error_class": "precondition",
-                                               "error": error, "output": {"residency": findings}})
+                    save_node(run, gate, byid, {"status": "failed", "error_class": "precondition", "error": error, "output": {"residency": findings}})
                     log(run, "gate.wait_refused", node=gate["id"], error_class="precondition", error=error)
                     mirror(state="failed", error=error)
                     return "failed"
