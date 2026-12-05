@@ -3601,13 +3601,10 @@ def _spawn_stem(node, index, spawn_no):
     base = re.sub(r"[^A-Za-z0-9_.-]", "_", str(node["id"]))
     return f"{base}" + (f".{index}" if index is not None else "") + f".a{spawn_no}"
 
-def _spawn_log_name(node, index, spawn_no):
-    return _spawn_stem(node, index, spawn_no) + ".log"
-
 def spawn_log_path(run, node, index, spawn_no):
     d = run / "logs"
     d.mkdir(parents=True, exist_ok=True)
-    return d / _spawn_log_name(node, index, spawn_no)
+    return d / (_spawn_stem(node, index, spawn_no) + ".log")
 
 def _open_spawn_log(lp):
     """est-hls8y: the ONE place a spawn log's open mode is decided — append, so a
