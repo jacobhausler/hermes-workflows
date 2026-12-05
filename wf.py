@@ -6346,18 +6346,6 @@ EXTERNAL_SIGTERM_REASON = "terminated: SIGTERM (external: source unknown)"
 CHILD_BELT_GRACE_S = 5.0   # replacement-runner (adoption) window before belt self-exit
 CHILD_BELT_POLL_S = 0.25
 
-def _pid_really_alive(pid):
-    """os.kill 0 + zombie-aware /proc state: a SIGKILLed runner lingering as an
-    unreaped zombie is DEAD for every purpose of the belt. Unreadable or
-    vanished state on a live os.kill 0 is not death (fail-open on absence,
-    #61b B2 spirit)."""
-    if not _kill0_exists(pid):
-        return False
-    rest = _proc_stat_rest(pid)
-    if not rest or not isinstance(rest, list):   # None/_PROC_ROW_GONE/empty row
-        return True
-    return not rest[0].startswith("Z")
-
 CHILD_BELT_LOCK_CONFIRM_N = 5         # a runner holds runner.lock for its whole life;
 CHILD_BELT_LOCK_CONFIRM_GAP_S = 0.02  # a peer PROBE holds it for microseconds
 
@@ -6415,7 +6403,7 @@ def child_parent_watch(interval=CHILD_BELT_POLL_S, grace_s=CHILD_BELT_GRACE_S):
     run = os.environ.get("HERMES_WF_RUN_DIR")
     gone_since = None
     while True:
-        if _pid_really_alive(runner_pid) or _lane_has_live_runner(run):
+        if _proc_alive(runner_pid) or _lane_has_live_runner(run):
             gone_since = None
         else:
             if gone_since is None:
@@ -6523,10 +6511,10 @@ def _kill_registered_children(meta, reason):
         try: os.killpg(os.getpgid(p), signal.SIGTERM)
         except Exception: pass
     gdead = time.time() + PROCREE_TERM_GRACE_S
-    live = [p for p in pids if _pid_really_alive(p)]
+    live = [p for p in pids if _proc_alive(p)]
     while live and time.time() < gdead:
         time.sleep(0.05)
-        live = [p for p in pids if _pid_really_alive(p)]
+        live = [p for p in pids if _proc_alive(p)]
     if live:
         for p in live:
             try: os.killpg(os.getpgid(p), signal.SIGKILL)
