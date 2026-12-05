@@ -2045,19 +2045,17 @@ def _wake_deliver(rec, sid, text, tid, owner=None):
                      **({"Authorization": f"Bearer {secret}"} if secret else {})})
         with _wake_opener().open(req, timeout=WAKE_TIMEOUT_S) as resp:
             status = getattr(resp, "status", None) or resp.getcode()
-            if 300 <= status < 400:
-                # A redirect is NOT a delivery: nothing followed, nothing
-                # forwarded; probe undelivered so the retry re-drives under
-                # the SAME identity (same Idempotency-Key).
-                rec["error"] = f"HTTP {status} redirect not followed (undelivered)"
-                rec["error_class"] = "redirect"            # est-mnd B4: class every miss
-                return False
             if 200 <= status < 300:
                 return True
             rec["error"] = f"HTTP {status}"
-            rec["error_class"] = "http_status"             # est-mnd B4: class every miss
+            # Belt only: the no-redirect opener hands EVERY non-2xx (each 3xx
+            # included) to HTTPError below, so a bare 3xx can never reach here.
+            rec["error_class"] = "redirect" if 300 <= status < 400 else "http_status"  # est-mnd B4: class every miss
             return False
     except urllib.error.HTTPError as e:
+        # A redirect is NOT a delivery: nothing followed, nothing forwarded;
+        # probe undelivered so the retry re-drives under the SAME identity
+        # (same Idempotency-Key).
         rec["error"] = f"HTTP {e.code}"
         rec["error_class"] = "redirect" if 300 <= e.code < 400 else "http_status"
         return False
