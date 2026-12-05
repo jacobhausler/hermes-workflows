@@ -6136,12 +6136,6 @@ def open_seat_waits(r, events_text=None):
     """{node_id: {(index): {since, cap, spawn}}} for seat waits not yet closed by a
     later child spawn (spawn-ledger), node/item terminal event, or runner (re)start
     / stop. Unreadable files are honest absence (empty), never a raise."""
-    from datetime import datetime
-    def ts(s):
-        try:
-            return datetime.fromisoformat(str(s)).timestamp()
-        except (TypeError, ValueError):
-            return None
     rows = []
     for fname, src in (("events.jsonl", "ev"), ("spawn-ledger.jsonl", "led")):
         try:
@@ -6153,8 +6147,8 @@ def open_seat_waits(r, events_text=None):
                 e = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(e, dict) and ts(e.get("ts")) is not None:
-                rows.append((ts(e["ts"]), 0 if src == "ev" else 1, src, e))
+            if isinstance(e, dict) and _iso_epoch(e.get("ts")) is not None:
+                rows.append((_iso_epoch(e["ts"]), 0 if src == "ev" else 1, src, e))
     rows.sort(key=lambda x: (x[0], x[1]))   # same second: the wait precedes its spawn
     waits = {}
     for _t, _o, src, e in rows:
@@ -6184,7 +6178,6 @@ def open_seat_waits(r, events_text=None):
 def seat_wait_view(per_index, now_s=None):
     """One node's open waits -> {since, age_s, cap, spawn[, waiting]} (oldest wait)."""
     import time as _time
-    from datetime import datetime
     # est-1n7gx (collapse-to-one law): TOTAL pick key — since ASC, str(idx) ASC.
     # The bare min(since) let two waits stamped in the same second fall through to
     # per_index dict-insertion (ledger-scan) order, so the displayed cap/spawn of
@@ -6194,9 +6187,10 @@ def seat_wait_view(per_index, now_s=None):
     # -1) DESC, id DESC (iw-recon runRepository.ts:143/:413).
     oldest = min(per_index.items(),
                  key=lambda kv: (str(kv[1].get("since") or ""), str(kv[0])))[1]
+    start = _iso_epoch(oldest.get("since"))
     try:
-        age = int((now_s if now_s is not None else _time.time())
-                  - datetime.fromisoformat(str(oldest.get("since"))).timestamp())
+        age = None if start is None else \
+            int((now_s if now_s is not None else _time.time()) - start)
     except (TypeError, ValueError):
         age = None
     view = {"since": oldest.get("since"), "age_s": age, "cap": oldest.get("cap"),
