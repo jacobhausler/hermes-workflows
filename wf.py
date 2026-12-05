@@ -12759,24 +12759,6 @@ def _load_watchdog():
     return mod
 
 
-def arm_tick():
-    """est-ip975 PR-2: arm the watchdog tick (the door's post-flock launch tail
-    is the live seam - see _arm_from_launch in __init__.py). Kept as the sync
-    arm for the `arm` verb and tests: delegates through the ONE watchdog
-    loader; every failure mode degrades to a no-op. Arms inline, never forks:
-    the once-offered async_boot fork was POISONED at both ends (cold-cron
-    latency inside the door's lane flock broke claim dedupe; a runner-spawned
-    child is re-adopted by the runner's own #61b census, so an external
-    SIGTERM settles it and attributes the death to the claimed node —
-    gateway_sigterm_detach_6226 C, CI red on the pinned core)."""
-    try:
-        wd = _load_watchdog()
-        if wd is not None:
-            wd.ensure_tick()
-    except Exception:
-        pass
-
-
 def blocked_legibility(nodes, states, blocked):
     """Read-only context for run.blocked: finished work that cannot converge and
     the failed roots upstream of each blocked-pending node. Builds the same
@@ -14133,9 +14115,6 @@ if __name__ == "__main__":
     # est-ip975 PR-2: the watchdog cron entry. PR-1's generated shim execs this
     # exact argument-free line (`wf.py tick`), so the body loads by path on
     # bare stdlib python - no core, no plugin-loader - and prints its census.
-    if len(sys.argv) == 2 and sys.argv[1] == "arm":
-        arm_tick()
-        sys.exit(0)
     if len(sys.argv) == 2 and sys.argv[1] == "tick":
         _wd = _load_watchdog()
         if _wd is None:
@@ -14220,7 +14199,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "run":
         print("usage: wf.py run <run_id> | wf.py validate [--json] <graph.json> "
               "| wf.py release-lock <run_id> | wf.py redrive <run_id> [--mode=<mode>] "
-              "| wf.py recover <run_id> | wf.py arm | wf.py tick "
+              "| wf.py recover <run_id> | wf.py tick "
               "| wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"); sys.exit(2)
     # 5c37b19 guard 2 (belt-and-braces): a runner whose cwd was deleted mid-life dies
     # on the FIRST relative-path/cwd-touching call. HERE is durable — the same dir
