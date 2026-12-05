@@ -495,6 +495,25 @@ def _quorum_death_label(explicit_quorum, quorum, n_items):
     return f"fanout_timeout_majority_unmet (implicit majority {quorum}/{n_items}; quorum not declared)"
 
 
+def _lane_dirty(rp):
+    """ONE git scan shared by the commit-time `_lane_gate` (64c6772b) and the
+    boot-time `_boot_lane_assert` (est-2ek.1.660): returns the tracked-dirty
+    porcelain lines for lane `rp` (empty list = clean, git answered), or None
+    where git itself cannot answer (missing, timeout, unreadable repo — the
+    fail-open leg both callers already had).
+    #61c law: the runner's OWN probe rides _aux_run so its pid is registered
+    in _aux_pids while live — the orphan pool must never mistake a git garnish
+    for an adopted escapee."""
+    try:
+        p = _aux_run(["git", "-C", str(rp), "status", "--porcelain",
+                      "--untracked-files=no"], timeout=10)
+    except Exception:
+        return None                        # git can't answer: fail open
+    if p.returncode != 0:
+        return None
+    return [l for l in p.stdout.splitlines() if l.strip()]
+
+
 def _lane_gate(run, node, r):
     """fb-digest-29d (64c6772b): a node that declares `repo: <path>` owns a git
     lane, and a committed done/partial must mean the lane is CLEAN. The dad50be0
@@ -518,20 +537,9 @@ def _lane_gate(run, node, r):
     rp = Path(str(node["repo"])).expanduser()
     if not rp.is_absolute():
         rp = Path(run) / rp
-    dirty = []
-    try:
-        # #61c: the runner's OWN probe goes through _aux_run so its pid is
-        # registered in _aux_pids while live — the orphan pool must never
-        # mistake a git garnish for an adopted escapee.
-        p = _aux_run(["git", "-C", str(rp), "status", "--porcelain",
-                      "--untracked-files=no"], timeout=10)
-    except Exception:
-        return r                          # git can't answer: fail open, never brick the run
-    if p.returncode != 0:
-        return r
-    dirty = [l for l in p.stdout.splitlines() if l.strip()]
+    dirty = _lane_dirty(rp)
     if not dirty:
-        return r
+        return r                           # clean, or git can't answer: fail open
     r = dict(r)
     r.update(status="failed",
              error_class="incomplete_work",
@@ -12527,18 +12535,9 @@ def _boot_lane_assert(run, nodes):
         rp = Path(str(n["repo"])).expanduser()
         if not rp.is_absolute():
             rp = Path(run) / rp
-        try:
-            # #61c law: the runner's OWN probe rides _aux_run so the orphan pool
-            # never mistakes it for an adopted escapee.
-            p = _aux_run(["git", "-C", str(rp), "status", "--porcelain",
-                          "--untracked-files=no"], timeout=10)
-        except Exception:
-            continue                          # git can't answer: fail open, never brick the run
-        if p.returncode != 0:
-            continue
-        dirty = [l for l in p.stdout.splitlines() if l.strip()]
+        dirty = _lane_dirty(rp)
         if not dirty:
-            continue
+            continue                # clean, or git can't answer: fail open
         offenders.append({"node": n["id"], "lane": str(rp), "dirty": dirty[:20],
                           "bank_patch": str(Path(run) / "wip" / f"{n['id']}.patch"),
                           "bank_cmd": f"git -C {rp} stash push -m redrive:{Path(run).name}:{n['id']}"})
