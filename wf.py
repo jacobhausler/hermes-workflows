@@ -11272,7 +11272,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 else:
                     cell = {"node": cons_partner, "inputs": pinputs,
                             "batch": int(cons_partner["consolidate"].get("batch") or 1),
-                            "pending": [], "finals": [], "inflight": 0,
+                            "pending": [],
                             "lock": threading.Lock(),
                             "pool": ThreadPoolExecutor(max_workers=2,
                                                        thread_name_prefix=f"cell:{nid}")}
@@ -11330,11 +11330,6 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         except Exception as e:
                             rb = {"status": "failed", "error": f"batch worker crashed: {e}",
                                   "error_class": "crashed", "ms": 0, "skey": sk}
-                        with cell["lock"]:
-                            cell["inflight"] -= 1
-                            cell["finals"].append({"batch": b, "items": its,
-                                                   "status": rb["status"],
-                                                   "error_class": rb.get("error_class")})
                         try:
                             commit_item_record(run, cons_partner, byid, b, rb)
                         except Exception as e:
@@ -11354,7 +11349,6 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             return
                         its, cell["pending"] = cell["pending"], []
                         b = _bn[0]; _bn[0] += 1
-                        cell["inflight"] += 1
                         _cell_ledger()   # names what is mid-flight before dispatch
                         cell["pool"].submit(_cell_batch, b, its)
 
