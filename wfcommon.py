@@ -63,6 +63,22 @@ def append_event(run_dir, event, **fields):
     callers that treat an event as diagnostics keep their own OSError guard."""
     append_event_lines(run_dir, [{"ts": now_iso(), "event": event, **fields}])
 
+def iter_event_rows(run_dir):
+    """The ONE events.jsonl row-iterator: yields each line's parsed event dict
+    in file order. Lines that don't parse or aren't a JSON object are skipped
+    (every writer is append_event/append_event_lines, which emits one dict per
+    line — skipping is pure corruption tolerance). OSError propagates: the
+    generator opens lazily on the first next(), so callers guard consumption
+    with their own try/except OSError, same law as the writers' silence."""
+    with open(Path(run_dir) / "events.jsonl", encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                yield row
+
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
 # finished work to buy headroom the author already paid for). Nodes without the

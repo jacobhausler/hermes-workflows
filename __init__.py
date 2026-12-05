@@ -483,15 +483,13 @@ def _death_anchor(r):
     """The death window anchor: the last event ts on the record (the dead
     runner's last heartbeat), else the wf.pid file's mtime. Files only."""
     try:
-        for line in reversed((r / "events.jsonl").read_text().splitlines()):
-            try:
-                ts = json.loads(line).get("ts")
-            except ValueError:
-                continue
-            if isinstance(ts, str) and ts:
-                return ts
+        rows = list(_common.iter_event_rows(r))
     except OSError:
-        pass
+        rows = []
+    for row in reversed(rows):
+        ts = row.get("ts")
+        if isinstance(ts, str) and ts:
+            return ts
     try:
         m = (r / "wf.pid").stat().st_mtime
         return datetime.fromtimestamp(m, tz=timezone.utc).isoformat(timespec="seconds")
@@ -620,11 +618,7 @@ def _reap_silent_death(r):
                                       sort_keys=True)
         seen = set()
         try:
-            for line in (r / "events.jsonl").read_text().splitlines():
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
+            for e in _common.iter_event_rows(r):
                 if e.get("event") == "run.resumed":
                     seen = set()   # a readied replacement re-arms the channel
                 elif e.get("event") in ("runner.reaped", "node.interrupted"):
@@ -3145,14 +3139,10 @@ def _lane_entry(key):
 
 def _last_event_ts(r):
     try:
-        with (r / "events.jsonl").open(encoding="utf-8") as stream:
-            last = None
-            for line in stream:
-                try:
-                    last = json.loads(line).get("ts") or last
-                except (ValueError, TypeError):
-                    continue
-            return last
+        last = None
+        for row in _common.iter_event_rows(r):
+            last = row.get("ts") or last
+        return last
     except OSError:
         return None
 
