@@ -8218,6 +8218,11 @@ def register_job(run, node, byid, pid, artifact, log_path):
            "efp": efp(byid, node), "fp_rule_version": FP_RULE_VERSION,
            "spawn_pid": spawn["pid"], "members": {str(pid): tick}}
     # Exclusive creation: a repeated agent cannot replace accepted live work.
+    # W3-W6 x248 merge: this receipt is the ONE carrier of the registration fact
+    # — the old `job.registered` event kind repeated its pid/artifact/log_path
+    # fields to a stream with zero readers; `status: "registered"` plus the
+    # event-free write below is now the whole record. job.harvested stays: it
+    # marks the runner-side transition the receipt's own rewrite also carries.
     with p.open("x") as f:
         json.dump(rec, f); f.flush(); os.fsync(f.fileno())
     return rec
