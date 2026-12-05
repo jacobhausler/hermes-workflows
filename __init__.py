@@ -1560,7 +1560,6 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
         return None
     if not isinstance(cache, dict) or not cache:
         return None
-    import time as _t
     offline = bool(os.environ.get("WF_QUOTA_CACHE"))
     for n in graph["nodes"]:
         if n.get("type") != "agent" or not n.get("model"):
@@ -1588,7 +1587,7 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
             # a qualified key binds the node's route by IDENTITY, never by raw
             # spelling (spelling never evades). #291 F3's full-id stamps keep
             # binding — the identity comparison absorbs them.
-            if not isinstance(hit, dict) or hit.get("resets_epoch", 0) <= _t.time():
+            if not isinstance(hit, dict) or hit.get("resets_epoch", 0) <= time.time():
                 continue
             if author_provider and "/" not in key:
                 continue
@@ -4102,7 +4101,6 @@ def act_status(args):
     except Exception:
         cm = {}
     if cm or any(v.get("active_spawn") for v in st["nodes"].values()):
-        import time as _t
         # #114 (WF-04): the numeric fold + known/unknown policy is the ONE helper
         # wfcommon.fold_child_metrics (presentation — tokens string, children,
         # scope, cost_usd, heartbeat splice — stays here). api_calls is absent
@@ -4139,7 +4137,7 @@ def act_status(args):
             if current["live"]:
                 la = current["last_activity"]
                 line["live"] = current["live"]
-                line["idle_s"] = int(_t.time() - la) if la is not None else None
+                line["idle_s"] = int(time.time() - la) if la is not None else None
                 line["last"] = current["last_desc"]
                 line["last_tool_at"] = la  # #18: the epoch of the last verified activity
             out["nodes"][nid]["metrics"] = {**out["nodes"][nid].get("metrics", {}), **line}
