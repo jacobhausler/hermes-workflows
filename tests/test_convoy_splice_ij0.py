@@ -73,7 +73,7 @@ class ConvoySpliceRun(unittest.TestCase):
         self.addCleanup(spawn.stop)
 
     def _run(self, graph):
-        started = door._create_run({"graph": graph}, graph, None, {}, {}, [], concurrency_meta={})
+        started = door._create_run({"graph": graph}, graph, None, {}, {}, [], knob_meta={})
         self.assertIn("run_id", started, started)
         rid = started["run_id"]
         p = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", rid],
