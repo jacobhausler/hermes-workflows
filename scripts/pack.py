@@ -582,8 +582,11 @@ def collect_sources() -> list[tuple[str, bytes]]:
 
 
 def _zip_info(name: str, executable: bool = False) -> zipfile.ZipInfo:
+    # Compression method and level ride the per-call writestr kwargs, not the
+    # info: below 3.14 ZipInfo carries no compresslevel field, so the kwargs
+    # are the only channel that holds the level on floor system Pythons
+    # (rule 4c.7) — and writestr applies them to the info either way.
     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-    info.compress_type = zipfile.ZIP_DEFLATED
     info.create_system = 3
     mode = 0o755 if executable else 0o644
     info.external_attr = (stat.S_IFREG | mode) << 16
