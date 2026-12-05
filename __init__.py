@@ -5371,7 +5371,7 @@ def act_doctor_version(args):
     if not yaml_p.is_file():
         return {"error": f"no plugin.yaml under {d}"}
     live = None
-    m = re.search(r"(?m)^version:\s*(\S+)\s*$", yaml_p.read_text(encoding="utf-8", errors="replace"))
+    m = _common.MANIFEST_VERSION_RE.search(yaml_p.read_text(encoding="utf-8", errors="replace"))
     if m:
         live = m.group(1)
     packaged = commit = repo = None

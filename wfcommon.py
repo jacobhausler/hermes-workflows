@@ -3123,6 +3123,24 @@ def result_errors(graph):
 # integer >= comparison) refuses at the door AND at runner boot, naming both
 # versions. Absent key = no check, byte-identical old behavior.
 
+# W2-098 (merge): the plugin.yaml version contract is ONE grammar. pack.py's
+# reader was the strictest (digits/dots class) and wins, end-anchored so a
+# trailing-garbage line is refused, never half-read. Sites that carried looser
+# regexes (`\S+`, quoted) now share this one — tightening, never loosening:
+# every manifest they previously accepted verbatim still parses identically;
+# only shapes that were never release versions (quotes, letters, suffixes)
+# fall to the honest absence each site already handles.
+MANIFEST_VERSION_RE = re.compile(r"(?m)^version:\s*([\d.]+)\s*$")
+
+
+def manifest_version(text):
+    """The version from plugin.yaml bytes (stdlib scan, no YAML dep), or None
+    when the line is absent or not digits/dots. The ONE reader: pack.py, the
+    door's doctor_version, plugin_version() and drift_check all call this."""
+    m = MANIFEST_VERSION_RE.search(text)
+    return m.group(1) if m else None
+
+
 def plugin_version():
     """This plugin's own version — the version: line of plugin.yaml beside this
     module (stdlib scan, no YAML dep). '' when unreadable: an unknown runner
@@ -3133,8 +3151,7 @@ def plugin_version():
         text = (Path(__file__).resolve().parent / "plugin.yaml").read_text()
     except OSError:
         return ""
-    m = re.search(r"(?m)^version:\s*(\S+)\s*$", text)
-    return m.group(1) if m else ""
+    return manifest_version(text) or ""
 
 
 def version_tuple(v):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -14,7 +15,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = re.search(r"^version:\s*([\d.]+)", (ROOT / "plugin.yaml").read_text(), re.M).group(1)  # single source: the manifest
+# W2-098: the version grammar is the ONE reader in wfcommon (pack.py's
+# digits/dots class, end-anchored) — this script, the door and drift_check
+# parse plugin.yaml through it and can never disagree.
+_spec = importlib.util.spec_from_file_location("_pack_wfcommon", ROOT / "wfcommon.py")
+assert _spec is not None and _spec.loader is not None
+_common = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_common)
+VERSION = _common.manifest_version((ROOT / "plugin.yaml").read_text())  # single source: the manifest
+if VERSION is None:
+    raise RuntimeError("plugin.yaml must declare a digits/dots version:")
 PACKAGE_NAME = f"hermes-workflows-{VERSION}"
 
 
@@ -566,7 +576,7 @@ def collect_sources() -> list[tuple[str, bytes]]:
         sources.append((rel.as_posix(), path.read_bytes()))
 
     manifest = dict(sources).get("plugin.yaml", b"").decode("utf-8")
-    if not re.search(rf"(?m)^version:\s*{re.escape(VERSION)}\s*$", manifest):
+    if _common.manifest_version(manifest) != VERSION:
         raise RuntimeError(f"plugin.yaml must declare version {VERSION}")
     return sources
 
