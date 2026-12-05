@@ -1620,6 +1620,28 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
                     f"reset and the cache entry expires on its own.")
     return None
 
+def _submit_preflight(graph, routes, models, skip=()):
+    """ONE submit-law preflight sequence: the mirrored guard call-lists at both
+    submit doors (act_run and act_amend) fused here so the doors cannot drift.
+    Order = the law both doors already followed: the FEEDBACK #152be7f7
+    warn-and-surface liveness ping (annotates `routes` in place; never blocks —
+    every failure path yields liveness='unknown' and the submit proceeds), then
+    the #24 (c) quota-cache refusal (advisory: one recovery ping first, never
+    pings on an offline seat), then the #25 fail-closed pinned-route enforcement
+    (alive-proved nodes bake `route_verified` so the runner holds served_model
+    to it at commit). `skip` = node ids that replay-skip and never spawn: the
+    amend door passes its frozen set (A1), the run door omits it. Returns
+    (liveness_notes, refusal_or_None) with each guard's exact door payload:
+    quota -> {"error": msg}; enforcement -> {"error": msg, "routes": routes}."""
+    notes = _route_liveness_ping(routes)
+    q = _quota_refusal(graph, routes, skip=skip)
+    if q:
+        return notes, {"error": q}
+    r = _route_enforcement(graph, routes, skip=skip, models=models)
+    if r:
+        return notes, {"error": r, "routes": routes}
+    return notes, None
+
 def _seat_model_cfg():
     """The seat's `model:` block ({default, aliases}) — hermes_cli when importable, else a
     stdlib-only read of config.yaml (tests, bare CLI: no hermes_cli, maybe no PyYAML)."""
@@ -3577,21 +3599,12 @@ def act_run(args):
     if err:
         return {"error": err}
     assert models is not None and routes is not None
-    # FEEDBACK #152be7f7: warn-and-surface liveness ping (annotates `routes` in place;
-    # never blocks — every failure path yields liveness='unknown' and the launch).
-    _liveness_notes = _route_liveness_ping(routes)
-    # #24 (c): a model the seat KNOWS is subscription-exhausted refuses the launch
-    # (advisory cache; one recovery ping first, never pings on an offline seat).
-    _q = _quota_refusal(graph, routes)
-    if _q:
-        return {"error": _q}
-    # #25: fail-closed pinned routes — an affirmatively dead or
-    # fallback-ladder-surprised pinned route refuses the launch unless the node
-    # opted into the ladder (require_route: false); alive-proved nodes bake
-    # route_verified so the runner holds served_model to it at commit.
-    _r = _route_enforcement(graph, routes, models=models)
-    if _r:
-        return {"error": _r, "routes": routes}
+    # FEEDBACK #152be7f7 / #24 (c) / #25: the ONE submit-law preflight sequence
+    # (liveness ping, quota-cache refusal, fail-closed route enforcement) —
+    # shared with the amend door, see _submit_preflight.
+    _liveness_notes, _refusal = _submit_preflight(graph, routes, models)
+    if _refusal:
+        return _refusal
     # run dry_run — the amend dry_run shape on the launch path: every gate above
     # (validate, bind, profile, policy, model resolve, quota, route enforcement) has
     # run; return their verdict WITHOUT touching the lane registry, creating a run
@@ -4888,17 +4901,12 @@ def act_amend(args):
     bad = _model_policy_error(new)
     if bad:
         return bad
-    # FEEDBACK #152be7f7: the same warn-and-surface ping at the amend submit (annotates
-    # `_routes` in place; never blocks — the amend applies regardless of ping outcome).
-    _liveness_notes = _route_liveness_ping(_routes)
-    # #24/#25: the same fail-closed gates at the amend submit. Frozen (replay-skip)
+    # FEEDBACK #152be7f7 / #24 (c) / #25: the same ONE submit-law preflight
+    # sequence as the run door, see _submit_preflight. Frozen (replay-skip)
     # nodes keep their committed defs and are never re-gated — they already ran.
-    _q = _quota_refusal(new, _routes, skip=_frozen)
-    if _q:
-        return {"error": _q}
-    _r = _route_enforcement(new, _routes, skip=_frozen, models=_models)
-    if _r:
-        return {"error": _r, "routes": _routes}
+    _liveness_notes, _refusal = _submit_preflight(new, _routes, _models, skip=_frozen)
+    if _refusal:
+        return _refusal
     # Q3 preview — the same replay-skip law the runner applies (wfcommon.efp +
     # node_rec), computed on the RESOLVED defs (what lands in graph.json), read-only.
     # dry_run returns here WITHOUT touching graph.json, amends.jsonl, or the runner.
