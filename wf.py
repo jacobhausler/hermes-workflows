@@ -4555,7 +4555,10 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
             and max_turns > 0) or not skey:
         return True                                  # uncapped/unobservable: nothing to do
     try:
-        m = child_metrics(run.name, home).get(skey)
+        # est-40zxg.17: the watch leg's truth is a cross-thread fold anyway —
+        # take it from the shared per-tick snapshot (one DB fetch per window
+        # across ALL item threads) instead of a per-item fold every second.
+        m = child_metrics(run.name, home, cache=BUDGET_CUE_POLL_S).get(skey)
     except Exception:
         return False
     if not m or m.get("api_calls_known") is not True:

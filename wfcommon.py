@@ -28,7 +28,7 @@ DATA SHAPES — node-record disposition (the total mapping; est-25t / E15):
   (run_state's per-node dict) carries `disposition` so the answer is one field
   read, never a state-table guess.
 """
-import hashlib, json, os, re, shlex, subprocess, sys, time
+import hashlib, json, os, re, shlex, subprocess, sys, threading, time
 from datetime import datetime, timezone
 from collections import namedtuple
 from pathlib import Path
@@ -8200,10 +8200,101 @@ def skey_node_prefixes(run_id, node_id):
 # row for the run; rows fold per node/item across attempts. Deterministic liveness: a
 # running child's api_call_count / tool_call_count / last_activity_at move while it cooks.
 
-def child_metrics(run_id, home=None):
+# bd_2026-12-05-40zxg.17 (runner poll storm): the fold below is run-scoped and
+# byte-stable within a tick, but the watch legs fold it PER ITEM THREAD per
+# poll — a width-20 capped fan paid 20 fresh sqlite opens + schema reads +
+# folds per second on a multi-GB state.db (measured ~9k read syscalls/s),
+# starving the gateway's session.create on the same DB. The cache collapses
+# every opt-in caller inside one window into ONE fetch (single-flight: a
+# concurrent caller during a fetch gets the prior snapshot or fetches once,
+# never a queue). STRICTLY opt-in: cache=False (the default) is the historical
+# every-call path — the pre-dispatch budget meter's no-staleness law ("never
+# cached across dispatches", wf.py._budget_refuse) stays byte-identical.
+# Self-cleaning by construction: entries are bounded in COUNT (evict-oldest),
+# bounded in AGE (METRICS_CACHE_MAX_AGE_S — an expired-old snapshot is never
+# served, so a watch leg can never steer off a stale counter), and every read
+# surface degrades to a fresh fetch on any cache hiccup (fail-open, never
+# locks, never starves its own refill).
+_METRICS_CACHE = {}                     # key -> {key, snap, took, fresh_until, fetching}
+_METRICS_CACHE_LOCK = threading.Lock()
+_METRICS_READS = 0                      # folds served FROM THE DB (test witness)
+METRICS_CACHE_MAX_ENTRIES = 64
+METRICS_CACHE_MAX_AGE_S = 30.0
+
+
+def clear_metrics_cache():
+    with _METRICS_CACHE_LOCK:
+        _METRICS_CACHE.clear()
+
+
+def metrics_cache_reads():
+    return _METRICS_READS
+
+
+def _fetch_child_metrics(run_id, home, have_cache):
+    """The historical fold: ONE read-only sqlite open + fold of the run's
+    sessions rows. `have_cache` is context for the fold's own internals only
+    (currently unused) — the witness hook tests replace is this function."""
+    return _child_metrics_uncached(run_id, home)
+
+
+def child_metrics(run_id, home=None, cache=False):
+    """{skey: metrics} for every child of the run (see below). `cache`: False
+    (default) = fetch every call (the pre-dispatch meter law); a positive
+    number = serve from a shared snapshot for that many seconds — for watch-
+    loop consumers whose truth is a cross-thread fold ANYWAY, bounded per tick
+    instead of per item thread (est-40zxg.17)."""
+    if not cache:
+        return _fetch_child_metrics(run_id, home, False)
+    ttl = float(cache)
+    key = (run_id, str(Path(home) if home else hermes_home()))
+    now = time.monotonic()
+    with _METRICS_CACHE_LOCK:
+        ent = _METRICS_CACHE.get(key)
+        if ent is not None:
+            if now < ent["fresh_until"] and now - ent["took"] <= METRICS_CACHE_MAX_AGE_S:
+                return ent["snap"]
+            if ent["fetching"]:
+                # single-flight: a stale snapshot still inside the age cap
+                # beats a thundering herd; beyond the cap — or while the very
+                # first fetch is still in flight (no snapshot to share yet) —
+                # the caller folds its own read and never queues (bounded,
+                # deadlock-free by construction).
+                if ent["snap"] is not None \
+                        and now - ent["took"] <= METRICS_CACHE_MAX_AGE_S:
+                    return ent["snap"]
+            else:
+                ent["fetching"] = True
+        else:
+            if len(_METRICS_CACHE) >= METRICS_CACHE_MAX_ENTRIES:
+                oldest = min(_METRICS_CACHE, key=lambda k: _METRICS_CACHE[k]["took"])
+                del _METRICS_CACHE[oldest]
+            ent = {"key": key, "snap": None, "took": now,
+                   "fresh_until": now, "fetching": True}
+            _METRICS_CACHE[key] = ent
+    try:
+        snap = _fetch_child_metrics(run_id, home, True)
+    except BaseException:
+        with _METRICS_CACHE_LOCK:
+            if _METRICS_CACHE.get(key) is ent:
+                ent["fetching"] = False
+                if ent["snap"] is None:
+                    del _METRICS_CACHE[key]      # failed placeholder: honest absence
+        raise
+    with _METRICS_CACHE_LOCK:
+        ent["snap"] = snap
+        ent["took"] = time.monotonic()
+        ent["fresh_until"] = ent["took"] + ttl
+        ent["fetching"] = False
+    return snap
+
+
+def _child_metrics_uncached(run_id, home=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
     model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
     import sqlite3
+    global _METRICS_READS
+    _METRICS_READS += 1          # one fold attempt on the DB (test witness)
     home = Path(home) if home else hermes_home()
     db = home / "state.db"
     if not db.exists():
