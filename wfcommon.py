@@ -2449,8 +2449,6 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             and not all(isinstance(it, dict) and isinstance(it.get("goal"), str) for it in items):
                         E(nid, "fanout.goal", "fanout needs a goal template or a goal on every item",
                           example=_door_example("fanout_shape"))
-                    # (moved above: the template type check sits with the other
-                    # fanout checks; this block only reports the missing-goal law)
                     q = fo.get("quorum")
                     if q is not None and (not isinstance(q, int) or isinstance(q, bool) or q < 1):
                         E(nid, "fanout.quorum", "fanout.quorum must be a positive int")
