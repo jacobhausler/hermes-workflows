@@ -4657,7 +4657,6 @@ def _frozen_committed(r, old, new_nodes):
 def _graph_unified_diff(old, new, max_lines=400):
     """est-2del: the diff text inside the confirm surface — unified diff of the
     pretty-printed graphs (stable key order). Capped; cap is named."""
-    import difflib
     def pretty(g):
         return json.dumps(g, indent=2, sort_keys=True, default=str).splitlines()
     d = list(difflib.unified_diff(pretty(old), pretty(new),
