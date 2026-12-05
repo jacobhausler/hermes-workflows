@@ -3241,6 +3241,25 @@ def _effect_gate(run, node, rec):
 
 _BEAD_PENDING_RE = re.compile(r"close[-_ ]?pending", re.I)
 
+def _last_fenced_json(text):
+    """(found, parsed) for the LAST ```json fence in a child capture: found
+    is True only when a fence exists AND its final block parses to a dict
+    (fenced-only, last-fence, dict-only — the ONE accept rule
+    _harvest_death and _schema_failed_answer share so the two can never
+    disagree on a death's harvestability, sys-bknard); parsed is that dict
+    (None otherwise). Bare-prose coercion is NOT harvest: fences only ride
+    this rule."""
+    fences = JSON_FENCE.findall(text or "")
+    if not fences:
+        return False, None
+    try:
+        parsed = json.loads(fences[-1])
+    except Exception:
+        return False, None
+    if not isinstance(parsed, dict):
+        return False, None
+    return True, parsed
+
 def _declares_close_pending(out):
     """True when the committed output carries the honest non-claim token —
     `close-pending` (in any key, in prose, anywhere in the serialized reply).
@@ -4810,14 +4829,8 @@ def _harvest_death(out, schema):
     DECLARED `## Remaining` steps parsed to a list (honest [] when nothing
     was declared), so a harvested partial's unfinished tail is structured
     data the scheduler/read model ride, never prose."""
-    fences = JSON_FENCE.findall(out or "")
-    if not fences:
-        return None
-    try:
-        parsed = json.loads(fences[-1])
-    except Exception:
-        return None
-    if not isinstance(parsed, dict) or validate(parsed, schema):
+    found, parsed = _last_fenced_json(out)
+    if not found or validate(parsed, schema):
         return None
     declared = parsed.get("status")
     return {"output": parsed,
@@ -4828,16 +4841,11 @@ def _schema_failed_answer(out, schema):
     """The #4 harvest DECLINED a PARSEABLE answer: the capture carries a fenced
     json block that parses to a dict but fails the node schema. Returns the
     validate() error list (non-empty), None when no fenced block parses to a
-    dict — mirrors _harvest_death's accept rule exactly (fenced-only, last
-    fence, dict-only) so the two can never disagree (sys-bknard)."""
-    fences = JSON_FENCE.findall(out or "")
-    if not fences:
-        return None
-    try:
-        parsed = json.loads(fences[-1])
-    except Exception:
-        return None
-    if not isinstance(parsed, dict):
+    dict — rides _last_fenced_json, the SAME accept rule _harvest_death uses
+    (fenced-only, last fence, dict-only) so the two can never disagree
+    (sys-bknard)."""
+    found, parsed = _last_fenced_json(out)
+    if not found:
         return None
     return validate(parsed, schema) or None
 
