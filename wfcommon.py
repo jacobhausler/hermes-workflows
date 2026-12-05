@@ -914,6 +914,26 @@ def profile_errors(nodes, launcher=None, profiles_dir=None):
     return errs
 
 
+def _ancestor_closure(nid, seed_after, parents, idset):
+    """Transitive ancestor set of `nid` over `parents` ({id: [direct parent ids]}),
+    seeded with the node's direct-parent list (`seed_after`; None rides parents[nid]).
+    Iterative DFS — a deep chain must not raise the interpreter recursion limit —
+    and ids outside `idset` are ignored, so malformed `after` refs drop out silently
+    (the validators report them as named defects elsewhere). One copy for the five
+    inlined walks that used to live in requires_errors, validate_graph_errors
+    (on_fail / when+inputs / join keys) and admission_ledger_errors (exec W2 w2-082)."""
+    if seed_after is None:
+        seed_after = parents.get(nid) or []
+    closure, stack = set(), list(seed_after)
+    while stack:
+        a = stack.pop()
+        if a in closure or a not in idset:
+            continue
+        closure.add(a)
+        stack.extend(parents.get(a, []))
+    return closure
+
+
 def requires_errors(nodes, parents=None):
     """1.1 (RATIFY F4) structural validation of `requires` on agent/gate nodes, called by
     validate_graph_errors for every typed agent/gate node that carries the key. Returns
@@ -943,13 +963,8 @@ def requires_errors(nodes, parents=None):
             E(nid, "requires", "requires must be a non-empty object "
                                '{"<ancestor>": ["field", "dotted.path", ...]}')
             continue
-        closure, stack = set(), list(parents.get(nid) or n.get("after") or [])
-        while stack:
-            a = stack.pop()
-            if a in closure or a not in idset:
-                continue
-            closure.add(a)
-            stack.extend(parents.get(a, []))
+        closure = _ancestor_closure(nid, parents.get(nid) or n.get("after") or [],
+                                    parents, idset)
         for anc, paths in req.items():
             if not isinstance(anc, str) or anc not in closure:
                 E(nid, "requires", f"requires key {anc!r} is not an ancestor in this node's "
@@ -2589,12 +2604,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "on_skip", "on_skip needs a `when` (nothing else can skip the node)")
         ofk = n.get("on_fail")   # jam-h23: agent-only (closed key set rejected others);
         if ofk is not None:      # non-'skip' value must name an existing, non-ancestor AGENT
-            anc, stack = set(), list(n.get("after", []))
-            while stack:
-                a = stack.pop()
-                if a in anc or a not in idset:
-                    continue
-                anc.add(a); stack.extend(parents[a])
+            anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
             if ofk not in ("skip", "abort"):   # WF-GRAFT-4: 'abort' is the other closed keyword
                 tgt = byid_of.get(ofk) if isinstance(ofk, str) else None
                 if not isinstance(ofk, str) or tgt is None:
@@ -2618,13 +2628,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "wait", "only gate nodes take wait")   # agent: dedicated error pinned by test_validate_0923
         anc = set()
         if (n.get("when") is not None and t in ("gate", "agent")) or n.get("inputs") is not None:   # est-l2ey: agents take `when` too
-            stack = list(n.get("after", []))
-            while stack:
-                a = stack.pop()
-                if a in anc or a not in idset:
-                    continue
-                anc.add(a)
-                stack.extend(parents[a])
+            anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
         ks = n.get("keys")
         if ks is None and t == "join":
             E(nid, "keys", "join node needs keys: {label: '<node_id>.<dotted.path>', ...}")
@@ -2634,12 +2638,7 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             elif not isinstance(ks, dict) or not ks:
                 E(nid, "keys", "join keys must be a non-empty object {label: '<node_id>.<dotted.path>'}")
             else:
-                anc = set(); stack = list(n.get("after", []))
-                while stack:
-                    a = stack.pop()
-                    if a in anc or a not in idset:
-                        continue
-                    anc.add(a); stack.extend(parents[a])
+                anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
                 for label, ref in ks.items():
                     if not isinstance(label, str) or not label.strip():
                         E(nid, "keys", f"join key label {label!r} must be a non-empty string")
@@ -2847,13 +2846,8 @@ def admission_ledger_errors(graph, run_dir=None):
                        f"{src!r}: a source is '<node_id>.<dotted.path>'")
                 continue
             head = src.split(".", 1)[0]
-            closure, stack = set(), list(parents.get(nid) or _after_list(n))
-            while stack:
-                a = stack.pop()
-                if a in closure or a not in idset:
-                    continue
-                closure.add(a)
-                stack.extend(parents.get(a, []))
+            closure = _ancestor_closure(nid, parents.get(nid) or _after_list(n),
+                                        parents, idset)
             if head not in closure:
                 E(nid, f"ledger row {i} source {src!r} head {head!r} is not an ancestor of "
                        f"node {nid!r} (not in its `after` ancestry — only committed "
