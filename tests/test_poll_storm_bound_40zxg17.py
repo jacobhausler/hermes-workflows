@@ -1,25 +1,27 @@
 #!/usr/bin/env python3
-"""est-40zxg.17: the per-item poll-storm bound (one shared poll per tick).
+"""est-40zxg.17: the fan-out budget-cue fold bound (one shared metrics poll
+per tick) — and the #61b B1 freshness law the fold bound may never cross.
 
 Field shape (live v2.3.1, fan width 20): runner at 232% CPU, ~9k read
 syscalls/s, ~9 MB/s, ~11 concurrent state.db handles; the same window's
-session.create pressure killed 28/43 item turnovers. Offline proof at width
-20 vs 1 (fixture HOME, tests/fake children, aligned all-cooking window):
-state.db opens 17.0 vs 0.7/s, /proc io syscr 41,650 vs 2,419/s, CPU 219% vs
-7% of one core. Cause: every fan-out item thread runs its OWN liveness poll
-— the budget-cue state.db join every BUDGET_CUE_POLL_S and the #61 tree-watch
-/proc walk every PROCREE_POLL_S — and both re-read GLOBAL truth, so N live
-children multiply the identical read with no shared reader and no backoff.
+session.create pressure killed 28/43 item turnovers. The width-scaling half
+is the state.db fold: every capped item thread re-ran the WHOLE child-metrics
+join every BUDGET_CUE_POLL_S (offline, aligned all-cooking window, width 20
+vs 1: state.db opens 17.0 vs 0.7/s). Cause: no shared reader, no backoff.
 
-The fix (wf.py): _shared_poll bounds each cadence read runner-wide — one
-thread per period fetches (ONE LOCK PER KEY, held across that key's fetch, so
-a stalled fold never delays an unrelated source — review #777 P1), the rest
-ride the same value; staleness is capped at the cadence the poller already
-kept. The budget cue rides it keyed (run, home); the tree-watch leg rides it
-via _tree_watch_tick: the FIRST observation of a spawn is always a FRESH walk
-(a shared snapshot can predate its descendants — review #777 P1), later ticks
-ride _proc_snapshot_shared(). Verdict/kill paths keep the FRESH-read
-_proc_children_of / _proc_snapshot forms: the bound is cadence, never proof.
+The fix (wf.py): _shared_poll bounds the fold runner-wide — one thread per
+period fetches (ONE LOCK PER KEY, held across that key's fetch, so a stalled
+fold is backpressure on its own key's readers only — review #777 P1), the
+rest ride the same value; staleness is capped at the cadence the poller
+already kept, and the cue is advisory once-per-run. The /proc tree-watch leg
+rode this same cache in the first candidate and was REMOVED in review #777
+round 2: a spawn's descendants can attach at ANY later tick, and a watch
+that consumes a snapshot predating the attach loses that ancestry forever
+once the intermediary dies — false-clean `done` with a live detached
+descendant. Fresh reads per watch tick are the correctness floor (#61b B1);
+coalescing them needs a design that preserves while-attached attribution and
+stays open on the bead. The width-proportional FOLD reads (state.db opens,
+fold bytes, concurrent handles) are what this PR closes.
 
 This test pins, deterministically:
   A  _shared_poll semantics: one fetch per ttl (sequential + concurrent burst,
@@ -29,23 +31,22 @@ This test pins, deterministically:
      identical — the fold serves every skey exactly as before).
   B  End-to-end at width 8 through the real runner: inside an aligned
      all-cooking window the runner opens state.db <= 2x per second
-     (pre-fix: ~8/s, width-proportional), read syscalls stay <= 15,000/s
-     (pre-fix on this host at width 20: 41,650; width-proportional), and
-     /proc table probes stay <= 24/s (pre-fix at width 8: ~53/s; the
-     post-fix floor is 4 shared walks/s x two probes each, plus ONE fresh
-     first-observation walk per spawn at spawn time).
-  C  SQLite-contention regression (review #777 P1): a REAL exclusive
-     rollback-journal writer holding the fixture state.db must not delay the
-     tree-watch /proc read — the fold's stall is backpressure on its own
-     key's readers only. The blocked fold still ends honest-absence after
-     its BOUNDED retries (3 connects).
-  D  Stale-snapshot regression (review #777 P1): at the primitive, the first
-     _tree_watch_tick of a spawn sees a descendant that attached AFTER an
-     unrelated lane seeded the shared snapshot, and the ride leg still costs
-     zero fresh walks; at the real _adopt_child seam, that exact shape —
-     parent+intermediary die right after adoption, the descendant detaches
-     unregistered — must return partial / left_live_descendants with the
-     linked descendant reaped, never a clean done.
+     (pre-fix: ~8/s, width-proportional; h2: 24,451 -> 10,039 read
+     syscalls/s once the fold stops multiplying), the fan still settles done,
+     and /proc table probes are REPORTED, not bounded — the ride-less watch
+     walks once per spawn per tick on purpose; leg D pins that floor.
+  C  SQLite-contention regression (review #777): a REAL exclusive
+     rollback-journal writer holds the fixture state.db while TWO cue readers
+     hit the same key — the key's lock serializes them onto ONE bounded grind
+     (3 connects, not 6), and the blocked fold ends honest-absence, never a
+     hang.
+  D  Late-attachment regressions (review #777 round 2) at BOTH real watch
+     seams — _adopt_child and run_child: a descendant chain that attaches
+     AFTER the first watch tick must still be attributed while attached; when
+     the intermediary dies and the survivor reparents out of reach, the
+     verdict is partial / left_live_descendants with the linked descendant
+     reaped, never a clean done. (First-wave shared-snapshot candidates
+     returned done + live descendant here.)
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
@@ -62,7 +63,7 @@ import wf  # noqa: E402  (the runner module — loads wfcommon itself)
 fails = 0
 def check(label, cond, detail=""):
     global fails
-    print(("PASS " if cond else "FAIL ") + label + (f"  [{detail}]" if detail and not cond else ""))
+    print(("PASS " if cond else "FAIL " ) + label + (f"  [{detail}]" if detail and not cond else ""))
     fails += 0 if cond else 1
 
 tmp = Path(tempfile.mkdtemp(prefix="pst40zxg17-"))
@@ -226,24 +227,29 @@ try:
           f"proc_table_probes/s={walks_s:.1f} (window {dt:.1f}s, width {n_items})")
     check("B1 state.db opens stay <= 2/s at width 8 (pre-fix: ~8/s, width-proportional)",
           opens_s <= 2.0, f"{opens_s:.1f}/s")
-    check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 20: 41650/s)",
+    check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 8: 24451/s, "
+          "width 20: 41650/s — the fold leg; the walk leg h2-measured ~10k/s width-flat)",
           syscr_s <= 15000, f"{syscr_s:.0f}/s")
-    check("B3 /proc table probes stay <= 24/s (two per shared walk at ~4 walks/s; pre-fix width 8: ~53/s)",
-          walks_s <= 24.0, f"{walks_s:.1f}/s")
+    # /proc table probes: REPORTED, not bounded. The ride-less watch walks once
+    # per spawn per tick BY LAW (#61b B1, leg D) — a rate bound here would pin
+    # the removed mechanism, not a correctness property.
+    print(f"  info: proc probes/s={walks_s:.1f} — fresh watch floor is width "
+          f"{n_items}/PROCREE_POLL_S = {n_items / wf.PROCREE_POLL_S:.0f}/s (GIL saturates below)")
     # the bound must never change behavior: the fan still settles done
     rec = json.loads((r / "nodes" / "lanes.json").read_text()) \
         if (r / "nodes" / "lanes.json").exists() else {}
     check("B4 fan-out still settles done (the bound is cadence, not verdict)",
           rec.get("status") == "done", str(rec.get("status")))
 
-    # ---------- C: SQLite-contention regression (review #777 P1) ----------
-    # A REAL exclusive rollback-journal writer holds the fixture state.db.
-    # The budget cue grinds its bounded retries on ITS key's lock; the tree-
-    # watch /proc read rides a different key and must not pay for it — with
-    # the review's one-global-lock shape this read took ~2 s (0.011 s before
-    # the PR; the fold's bound is 3 attempts x 0.5 s busy timeout + 2 x 0.15
-    # sleep, so >= 0.3 s of grinding is guaranteed even if the host's SQLite
-    # returns BUSY faster than its timeout).
+    # ---------- C: SQLite-contention regression (review #777) ----------
+    # A REAL exclusive rollback-journal writer holds the fixture state.db while
+    # TWO cue readers hit the SAME key: the key's fetch lock serializes them
+    # onto ONE bounded grind (3 connects across BOTH readers, not 6 — the
+    # second rides the first's honest-absence value within its ttl), and the
+    # blocked fold ENDS (3 attempts x 0.5 s busy timeout + 2 x 0.15 sleep is
+    # child_metrics' own bound), never a hang. With the procsnap key gone,
+    # cross-source isolation has no product subject; per-key independence is
+    # pinned generically at A4.
     wf._SHARED_POLL.clear()                    # no cross-leg cache rides
     c_home = tmp / "c-home"
     (c_home / "run").mkdir(parents=True)
@@ -253,121 +259,146 @@ try:
     writer.execute("begin exclusive")
     writer.execute("insert into sessions values ('w','wf:c:hold')")
     reached = threading.Event()
-    cue_done = threading.Event()
-    cue_out = []
     connects = []
     real_connect = sqlite3.connect
     def _spy_connect(*a, **k):
         connects.append(time.monotonic())
         reached.set()
         return real_connect(*a, **k)
-    def _cue():
-        try:
-            cue_out.append(wf._budget_cue_inject(c_home / "run", {"id": "cnode"}, 0,
-                                                 "wf:run:child", c_home, 10, 3,
-                                                 spawn_no=1))
-        finally:
-            cue_done.set()
+    outs = []
+    def _cue(node_id):
+        outs.append(wf._budget_cue_inject(c_home / "run", {"id": node_id}, 0,
+                                          "wf:run:child", c_home, 10, 3,
+                                          spawn_no=1))
     with patch.object(sqlite3, "connect", _spy_connect):
-        t_cue = threading.Thread(target=_cue, daemon=True)
+        t1 = threading.Thread(target=_cue, args=("cnode-a",), daemon=True)
+        t2 = threading.Thread(target=_cue, args=("cnode-b",), daemon=True)
         t_start = time.monotonic()
-        t_cue.start()
+        t1.start()
         assert reached.wait(3), "the cue never reached SQLite"
-        t0 = time.monotonic()
-        snap = wf._proc_snapshot_shared()
-        proc_read_s = time.monotonic() - t0
-        grinding = not cue_done.is_set()
-        writer.rollback()
-        writer.close()
-        t_cue.join(8)
+        t2.start()                             # arrives MID-grind, on the same key
+        t1.join(8)
+        t2.join(8)
     cue_s = time.monotonic() - t_start
-    check("C1 a locked metrics fold does not stall the /proc tree read"
-          f" (took {proc_read_s * 1000:.0f} ms; review head: 1968 ms)",
-          proc_read_s < 0.4 and grinding and isinstance(snap, dict) and len(snap) > 0,
-          f"proc_read_s={proc_read_s:.3f} grinding={grinding}")
-    check("C2 the blocked fold still ends honest-absence after its bounded retries",
-          cue_out == [False] and len(connects) == 3 and cue_s >= 0.3,
-          f"out={cue_out} connects={len(connects)} cue_s={cue_s:.2f}")
+    writer.rollback()
+    writer.close()
+    check("C1 the key's lock serializes both readers onto ONE bounded grind "
+          "(3 connects, not 6; review head shape: each poller its own storm)",
+          len(connects) == 3, f"connects={len(connects)}")
+    check("C2 the blocked fold still ends honest-absence after its bounded retries "
+          "(both readers return False, never a hang)",
+          outs == [False, False] and cue_s >= 0.3,
+          f"out={outs} cue_s={cue_s:.2f}")
 
-    # ---------- D: stale-snapshot fresh-first regression (review #777 P1) ----------
-    # D1 at the primitive: an unrelated lane samples the shared /proc table
-    # BEFORE this spawn gains a descendant (frozen monotonic keeps the entry
-    # alive); the spawn's FIRST watch tick must still see the descendant, and
-    # only the SECOND tick may ride the stale value for free.
-    wf._SHARED_POLL.clear()
-    class _FakeProc:
-        pid = 70001
-    table = {1: (0, 1), 70001: (1, 70001)}
-    walks = []
-    def _snap():
-        walks.append(1)
-        return dict(table)
-    clock = SimpleNamespace(**vars(time))
-    clock.monotonic = lambda: 10.0
-    with patch.object(wf, "_proc_snapshot", _snap), patch.object(wf, "time", clock):
-        wf._proc_snapshot_shared()                        # the other lane's sample
-        table[70002] = (70001, 70002)                     # descendant attaches
-        seen_first = set()
-        nxt = wf._tree_watch_tick(_FakeProc(), seen_first, True)
-        check("D1 the first watch tick is a fresh observation "
-              "(a stale shared snapshot cannot suppress #61b B1)",
-              seen_first == {70002} and nxt is False, str(sorted(seen_first)))
-        seen_ride = set()
-        walks_before = len(walks)
-        wf._tree_watch_tick(_FakeProc(), seen_ride, nxt)
-        check("D2 later ticks ride the shared walk (the storm bound survives fresh-first)",
-              seen_ride == set() and len(walks) == walks_before,
-              f"extra_walks={len(walks) - walks_before}")
+    # ---------- D: late-attachment regressions at both watch seams ----------
+    # (review #777 round 2) Deterministic process table + clock; every OS
+    # substitute is stubbed so nothing can signal or reap a real process.
+    # Timeline (both seams): t=0 the watch sees only the leader; the chain
+    # (helper->survivor) ATTACHES AT t=0.29, i.e. after the first watch; the
+    # watch due at t>=0.30 must read the table FRESH and attribute it; at
+    # t=0.40 leader+helper die and the survivor reparents out of the ppid
+    # view. The adoption/spawn must return partial / left_live_descendants
+    # with the linked survivor reaped — a shared-snapshot candidate consumed
+    # an older table here and answered done while the survivor stayed live.
+    leader, helper, survivor = 50001, 50002, 50003
+    answer = '```json\n{"result":"ok"}\n```\n'
+    dnode = {"id": "fan", "type": "agent", "goal": "ok", "timeout": 60}
+    dschema = {"type": "object", "properties": {"result": {"type": "string"}},
+               "required": ["result"]}
 
-        # D3 at the real adopt seam (the reviewer's stale-adoption shape):
-        # pre-attach shared sample cached; adopted child leader+helper+survivor
-        # attach; on the next poll leader and helper die and the survivor
-        # reparents, detached and unregistered — ONLY the while-attached
-        # observation carries its ancestry. The adoption must clean it up and
-        # answer partial/left_live_descendants, never a clean done.
-        leader, helper, survivor = 50001, 50002, 50003
-        run3 = tmp / "d-adopt"
-        (run3 / "nodes").mkdir(parents=True)
-        lp3 = run3 / "adopted.log"
-        lp3.write_text('```json\n{"result":"ok"}\n```\n')
-        table3 = {42000: (1, 42000), leader: (1, leader)}
-        def _snap3():
-            return dict(table3)
-        def _poll3(seconds):
-            assert seconds == 0.1
-            table3.clear()
-            table3.update({42000: (1, 42000), survivor: (1, survivor)})
+    def _late_attach_case(seam):
+        case_dir = tmp / f"d-{seam}"
+        (case_dir / "nodes").mkdir(parents=True)
+        table = {leader: (1, leader)}
+        tick = [0.0]
+        epoch = time.time()
         reaped = []
-        def _quiesce3(known, pid, *args):
+        def snapshot():
+            return dict(table)
+        def seed_sibling():
+            # Another lane's watch samples the table right before OUR late
+            # attach: on a shared-snapshot candidate this stamps the cache
+            # with the chain still missing, and our watch would ride that
+            # stale value; on the fresh-read tree it is just one more walk.
+            getattr(wf, "_proc_snapshot_shared", snapshot)()
+        def advance(seconds):
+            assert seconds == 0.1, seconds
+            tick[0] = round(tick[0] + seconds, 2)
+            assert tick[0] <= 0.5, f"poll did not terminate at tick {tick[0]}"
+            if tick[0] == 0.3:
+                seed_sibling()
+                table.update({helper: (leader, leader),
+                              survivor: (helper, survivor)})   # LATE attach
+            if tick[0] == 0.4:
+                for pid in (leader, helper):
+                    table.pop(pid, None)                       # intermediary dies
+                table[survivor] = (1, survivor)                # reparents away
+            if tick[0] == 0.5:
+                raise AssertionError(
+                    f"no verdict after the detach: status path stuck? reaped={reaped}")
+        def quiesce(known, pid, *args):
             assert pid == leader and survivor in known, \
                 f"quiesce lost the linked descendant: known={sorted(known)} pid={pid}"
             reaped.append(survivor)
-            table3.pop(survivor)
-            return 'dead', []
-        meta3 = {'_run': run3, '_procs': {}, '_stop': threading.Event(),
-                 '_procs_lock': threading.Lock()}
-        clock3 = SimpleNamespace(**vars(time))
-        clock3.monotonic = lambda: 10.0
-        clock3.sleep = _poll3
-        wf._SHARED_POLL.clear()
-        with patch.object(wf, "_proc_snapshot", _snap3), \
-             patch.object(wf, "_proc_alive", lambda pid: pid in table3), \
-             patch.object(wf, "_tree_quiesce", _quiesce3), \
-             patch.object(wf, "time", clock3):
-            wf._proc_snapshot_shared()                    # unrelated lane, pre-attach
-            table3[helper] = (leader, leader)
-            table3[survivor] = (helper, survivor)
-            reply = wf._adopt_child(meta3, {'id': 'fan', 'timeout': 60}, 0,
-                                    {'pid': leader, 'started': datetime.now(timezone.utc).isoformat(),
-                                     'log_path': str(lp3), 'attempt': 0},
-                                    {'type': 'object',
-                                     'properties': {'result': {'type': 'string'}},
-                                     'required': ['result']})
-        check("D3 adopted spawn keeps while-attached attribution (fresh first observation)",
-              (reply['status'], reply.get('error_class'), reaped, survivor in table3) ==
-              ('partial', 'left_live_descendants', [survivor], False),
-              json.dumps({k: reply.get(k) for k in ('status', 'error_class')})
-              + f" reaped={reaped} survivor_live={survivor in table3}")
+            table.pop(survivor)
+            return "dead", []
+        class FakeChild:
+            pid = leader
+            def poll(self):
+                return None if leader in table else 0
+            def kill(self, *a):
+                raise AssertionError("no real process signals allowed")
+        def popen(argv, *, stdout, **kw):
+            assert "chat" in argv and kw["start_new_session"] is True, argv
+            stdout.write(answer)
+            stdout.flush()
+            return FakeChild()
+        meta = {"_run": case_dir, "_spawn_n": {}, "_procs": {},
+                "_procs_lock": threading.Lock(), "_stop": threading.Event(),
+                "hermes_bin": str(BUILD / "fake"), "node_timeout": 60}
+        clock = SimpleNamespace(**vars(time))
+        clock.time = lambda: epoch + tick[0]
+        clock.monotonic = lambda: 10.0 + tick[0]
+        clock.sleep = advance
+        fake_subprocess = SimpleNamespace(**vars(subprocess))
+        fake_subprocess.Popen = popen
+        # The same isolates the reviewer's probe runs with: no seat
+        # semaphore, no admission door — both are runner admission truth,
+        # not the watch path this leg pins. (Resolved fresh at call time.)
+        os.environ["WORKFLOW_MAX_SEATS"] = "0"
+        os.environ["WORKFLOW_DOOR"] = "off"
+        def run_case():
+            if seam == "spawn":
+                return wf.run_child(meta, dnode, {"fan": dnode}, "ok", "", dschema,
+                                    skey="wf:run:fan:0", index=0)
+            log = case_dir / "adopted.log"
+            log.write_text(answer)
+            return wf._adopt_child(meta, dnode, 0,
+                                   {"pid": leader,
+                                    "started": datetime.fromtimestamp(epoch, timezone.utc).isoformat(),
+                                    "log_path": str(log), "attempt": 0},
+                                   dschema)
+        with patch.multiple(wf, time=clock, subprocess=fake_subprocess,
+                            _proc_snapshot=snapshot,
+                            _proc_alive=lambda pid: pid in table,
+                            _tree_quiesce=quiesce):
+            with patch.object(wf.os, "kill", lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("no real process signals allowed"))), \
+                 patch.object(wf.os, "killpg", lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("no real process signals allowed"))):
+                reply = run_case()
+        return reply, reaped, table
+
+    for seam in ("spawn", "adopt"):
+        reply, reaped, table = _late_attach_case(seam)
+        check(f"D-{seam}: a chain attaching AFTER the first watch tick is still "
+              "attributed while attached — partial/left_live_descendants, "
+              "survivor reaped, never a clean done",
+              (reply["status"], reply.get("error_class"), reaped,
+               survivor in table) ==
+              ("partial", "left_live_descendants", [survivor], False),
+              json.dumps({k: reply.get(k) for k in ("status", "error_class")})
+              + f" reaped={reaped} survivor_live={survivor in table}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

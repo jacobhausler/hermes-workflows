@@ -1,36 +1,29 @@
-- fix(wf): one bounded SHARED poll per tick kills the fan-out read storm
-  (est-40zxg.17). Every live fan-out item thread ran its OWN liveness poll —
-  the est-bbfy budget cue re-read the WHOLE state.db child-metrics fold every
-  BUDGET_CUE_POLL_S and the #61 tree watch re-walked the whole /proc table
-  every PROCREE_POLL_S — both GLOBAL truth, so N children multiplied the
-  identical read with no shared reader and no backoff. Offline repro (fixture
-  HOME, tests/fake children, aligned all-cooking window, width 20 vs 1):
-  state.db opens 17.0 vs 0.7/s, /proc io read syscalls 41,650 vs 2,419/s,
-  runner CPU 219 vs 7 % of one core — the field shape (232 % CPU, ~9k
-  reads/s, ~9 MB/s, ~11 concurrent state.db handles, 28/43 item turnovers
-  session_create_failed under the same window; the h2 measurement harness and
-  rows are evidence, not product — kept outside the repo, linked from the PR).
-  Fix: `_shared_poll` holds ONE LOCK PER KEY ACROSS that key's fetch, so
-  exactly one thread per period reads and every other rides that identical
-  value (staleness capped at the cadence the poller already kept); the budget
-  cue rides it keyed (run, home) and the tree-watch leg rides
-  `_proc_snapshot_shared()` — but only AFTER a spawn's FIRST observation:
-  `_tree_watch_tick` always walks FRESH on tick one, because a shared
-  snapshot can be stamped before the descendant exists and the ancestry is
-  unrecoverable once the intermediary reparents (#61b B1, review #777 P1 —
-  a folded stall is backpressure on its own key's readers, never on process
-  monitoring). Read-model truth is byte-identical — same fold, same subtree
-  walk (now the ONE `_subtree_from_snap` home) — and judgment/kill paths keep the
-  fresh-read `_proc_children_of`/`_proc_snapshot` forms: the bound is cadence,
-  never proof. Post-fix width 20 (author's h2 lap): 1.0 opens/s, 3,097 syscr/s,
-  10.2 % CPU; fresh-first adds exactly one walk per spawn, at its first tick.
-  Witnessed by tests/test_poll_storm_bound_40zxg17.py: primitive semantics
-  (one fetch per ttl sequential and concurrent, refetch after expiry, per-key
-  isolation), the real cue seam (two spawns share ONE read yet each still
-  earns its own cue), an end-to-end width-8 leg pinning state.db opens
-  <= 2/s, read syscalls <= 15k/s, /proc table probes <= 24/s in an aligned
-  cooking window — all three red at the old width-proportional rates — and
-  the two review #777 regressions: a REAL exclusive-lock stall on the metrics
-  db must not delay the tree-watch /proc read (leg C), and a shared snapshot
-  seeded before a descendant attaches must not suppress its while-attached
-  attribution (leg D, at the primitive and at the real `_adopt_child` seam).
+- fix(wf): the fan-out budget cue reads the shared state.db child-metrics
+  join ONCE per poll period runner-wide instead of once per capped item
+  (est-40zxg.17). Every live item thread used to re-run the whole fold every
+  BUDGET_CUE_POLL_S — GLOBAL truth multiplied by fan width, no shared reader,
+  no backoff; that fold is what ground the field window's state.db under ~11
+  concurrent handles. `_shared_poll` fetches at most once per period per key
+  (ONE LOCK PER KEY, so a stalled fold is backpressure on its own readers
+  only, never on an unrelated source); the cue's staleness is capped at the
+  cadence it already kept and it stays advisory. Measured at width 20 on
+  this patch (fixture state.db, cue on, aligned all-cooking window,
+  origin/main control legs back-to-back): state.db opens 18–28/s → 1.0/s,
+  read bytes 142–154 MB/s → 9.4 MB/s, read syscalls 43–46k/s → 10.7–11.2k/s.
+  Runner CPU 228–230% → 198–201% of one core: the #61 tree-watch /proc walk
+  is the CPU-dominant half and this patch does NOT coalesce it — review #777
+  round 2 removed the first candidate's shared-snapshot ride because a
+  descendant can attach at any later tick and a watch consuming an older
+  snapshot loses that ancestry forever once the intermediary dies (#61b B1:
+  a false-clean `done` beside a live detached descendant). Every watch tick
+  reads the table FRESH. A walk-side coalescing that preserves while-attached
+  attribution is the remaining half of est-40zxg.17; the bead's
+  <20%-CPU-at-width-20 target stays OPEN. Witnessed by
+  tests/test_poll_storm_bound_40zxg17.py: primitive single-flight semantics,
+  the real cue seam (two spawns share ONE read, each still earns its own
+  cue), a width-8 end-to-end leg pinning state.db opens <= 2/s and read
+  syscalls <= 15k/s (both red at the old width-proportional rates), a
+  same-key exclusive-lock contention leg (ONE bounded grind across both
+  readers, honest-absence, never a hang), and late-attachment regressions at
+  BOTH real watch seams (`_adopt_child` and `run_child`) — those two legs are
+  red at the shared-snapshot head and green here.
