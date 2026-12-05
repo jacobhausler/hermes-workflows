@@ -1492,9 +1492,6 @@ def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
 
 DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "model", "context",
                  "require_route",   # #25: bool — fail-closed pinned routes (see AGENT_KEYS)
-                 # est-2ek.1.164: the transport fallback rungs fill from graph
-                 # defaults like any defaults key (per-node key wins).
-                 "fallback_models",
                  # FB-E1 (est-orcj9.60): the after-partial consumption policy gains a
                  # graph-level default — `defaults.after_partial: true` opts EVERY
                  # agent/gate node into consuming a partial ancestor's harvest, so a
