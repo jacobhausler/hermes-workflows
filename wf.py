@@ -4464,12 +4464,27 @@ _NATIVE_REQUEST_REFUSALS = {
     "provider_request_ceiling_unsupported_route": "config_input",
 }
 
-def _typed_error_class(report_path, *, pid, allow_native_refusal=True):
-    """Classify the quiet turn report, never the child's prose."""
+_TURN_REC_UNSET = object()   # caller has not read the sidecar; the helper reads it itself
+
+
+def _read_turn_report(report_path):
+    """Parse the core -Q turn report sidecar ONCE: the dict, or None when
+    missing/unparsable/not-a-dict (every read failure collapses to None — no
+    caller distinguishes them). Never raises."""
     try:
-        rec = json.loads(report_path.read_text())
+        rec = json.loads(Path(report_path).read_text())
     except Exception:
-        return None, ""
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def _typed_error_class(report_path, *, pid, allow_native_refusal=True, rec=_TURN_REC_UNSET):
+    """Classify the quiet turn report, never the child's prose. A caller that
+    already parsed the sidecar (x113: ONE read feeds classify/tier/reply at the
+    run_child judgment site) passes rec; otherwise the file is read here, as
+    before."""
+    if rec is _TURN_REC_UNSET:
+        rec = _read_turn_report(report_path)
     if not isinstance(rec, dict):
         return None, ""
     reason = str(rec.get("turn_exit_reason") or "")
@@ -4491,7 +4506,7 @@ def _unresolved_submit(out, ms, **evidence):
             "raw": out[-2000:], "ms": ms, **evidence}
 
 
-def _note_turn_tier(run, node_id, report_path):
+def _note_turn_tier(run, node_id, report_path, rec=_TURN_REC_UNSET):
     """Tier self-report (2026-09-24): on a FAILED child, record whether the core
     -Q turn report carried its typed verdict key at all — 'typed' when the
     report is a dict CONTAINING "turn_exit_reason" (value may be empty; an
@@ -4499,14 +4514,14 @@ def _note_turn_tier(run, node_id, report_path):
     or the key is absent). Honest evidence only: this NEVER classifies the
     error itself, and NEVER rewrites an existing file — typed locks forever,
     untyped writes only when no file exists. Atomic write (tmp + replace);
-    best-effort: a tier-note failure must never disturb the run."""
+    best-effort: a tier-note failure must never disturb the run. A caller that
+    already parsed the sidecar (x113) passes rec; otherwise the file is read
+    here, as before."""
     tier = "untyped"
-    try:
-        rec = json.loads(Path(report_path).read_text())
-        if isinstance(rec, dict) and "turn_exit_reason" in rec:
-            tier = "typed"
-    except Exception:
-        pass
+    if rec is _TURN_REC_UNSET:
+        rec = _read_turn_report(report_path)
+    if isinstance(rec, dict) and "turn_exit_reason" in rec:
+        tier = "typed"
     tier_path = Path(run) / "turn_report.tier"
     try:
         if tier_path.exists():
@@ -9140,6 +9155,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     timed_out = early_death = False
     rc = None
     tclass, treason = None, ""
+    _turn_rec = _TURN_REC_UNSET   # x113: ONE parsed sidecar feeds classify/tier/reply
     _clean_exit = False
 
     def _reap_child():
@@ -9533,9 +9549,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             time.sleep(0.1)
         if proc is not None:
             normal_exit = rc is not None and rc >= 0 and not early_death
+            _turn_rec = _read_turn_report(report_path)   # x113: the ONE read per judgment
             tclass, treason = _typed_error_class(
                 report_path, pid=proc.pid,
                 allow_native_refusal=normal_exit and (rc != 0 or node.get("max_api_calls") is not None),
+                rec=_turn_rec,
             )
         _clean_exit = True
     except BaseException:
@@ -9565,12 +9583,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # Record typed refusals and unresolved submissions even if the child reported exit zero.
         if (timed_out or early_death or (rc is not None and rc != 0)
                 or tclass == "submit_outcome_unknown" or tclass in _NATIVE_REQUEST_REFUSALS.values()):
-            _note_turn_tier(run, node["id"], report_path)
-            try:   # #5: the final message rides the death record BEFORE unlink
-                _rep = json.loads(Path(report_path).read_text())
-                final_reply = str(_rep.get("reply") or "") if isinstance(_rep, dict) else ""
-            except Exception:
-                final_reply = ""
+            _note_turn_tier(run, node["id"], report_path, rec=_turn_rec)
+            # #5: the final message rides the death record BEFORE unlink — off the
+            # same single parse (x113); the read never raises, so no try here.
+            _rep = _turn_rec if _turn_rec is not _TURN_REC_UNSET else _read_turn_report(report_path)
+            final_reply = str(_rep.get("reply") or "") if isinstance(_rep, dict) else ""
         try: os.unlink(report_path)
         except OSError: pass
     try:
