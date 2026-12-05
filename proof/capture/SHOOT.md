@@ -1,0 +1,83 @@
+# SHOOT.md — RC11 capture fixture (renders desktop/plugin.js without the app)
+
+A static rig that paints the SHIPPED desktop half — `desktop/plugin.js`, byte-identical,
+no bundler, no transpile — against a stubbed `@hermes/plugin-sdk` and a fixture-grade
+micro-React, with read-model payloads baked from real engine runs. Its job is screenshot
+evidence for the RC11 reskin review: the 27-frame design grammar (canvas, census pills,
+gutter-routed edges, receipt-in-place gates, skeleton/error states) from the code, not a
+mock-up.
+
+## Layout
+
+| Path | Owns |
+|---|---|
+| `index.html` | Entry. Import map resolves `@hermes/plugin-sdk` / `react` / `react/jsx-runtime` to `stubs/`; paints module-eval failures into the page so a blank PNG can't lie about why. |
+| `boot.mjs` | Registers the real plugin against the stub SDK, mounts pane + page + session-strip, answers the REST contract from `mock/payloads.mjs`, runs the scripted interactions (row click, node click, gate option click) per `?state=`, and compiles plugin.js's Tailwind arbitrary-value tokens at boot (the app's Tailwind build is what normally does this). |
+| `stubs/sdk.mjs` | Stub of the SDK surface plugin.js imports. Component shapes follow the ratified node-side stubs in `tests/*.mjs`, upgraded with real DOM output. Query layer answers from the baked payloads; `mode:'pending'` simulates a cold census (the skeleton state). |
+| `stubs/react.mjs`, `stubs/jsx-runtime.mjs` | Micro-React: path-keyed hook cells + an in-place RECONCILING renderer (replace-the-world detaches the observed nodes and the app's measure→setState loop never converges). Fixture-grade: no memo/context, no unmount teardown. |
+| `make-mock.py` | Generator. Runs the REAL engine (wf.py + fake children) under `.gen/` until each demo reaches its designed state, then bakes `dashboard/plugin_api._view/_list_runs` bytes into `mock/payloads.mjs`. `.gen/` is disposable; `payloads.mjs` is the committed artifact. |
+| `mock/payloads.mjs` | The fleet: demo-hold (held gate + answered receipt + 6-item fan-out), demo-incident (failed node + blocked downstream), demo-budge (capped partial), demo-archive (clean finished, cron-owned), demo-scan (finished, unowned). All ids are invented fixture vocabulary. |
+| `shell.css` | Fixture shell (the app chrome the stub areas stand in for). |
+| `shoot.py` | Driver: serves the REPO ROOT over one-shot http.server (ES modules are CORS-blocked on file://), runs the headless Chrome binary, writes one PNG per (state, width) + `manifest.json`. |
+| `probe-cdp.mjs` | CDP diagnostic: dumps svg presence, edge `d` paths, fixture toasts, `__fxlog` flush counts for one URL — use when a shot looks wrong and the PNG doesn't say why. |
+
+## Shot matrix (`?state=`)
+
+state=empty runs the empty census; the rest name their view. Widths 640 (no-wrap
+band) and 1600 (full grammar), heights 900/1000.
+
+| state | shows |
+|---|---|
+| fleet | record page (held run) + pane fleet + composer strip |
+| fleet-expanded | fan-out stack expanded: item cards under the stack |
+| panel | NodePanel drawer over the record (lanes selected) |
+| gate-answered | held gate answered 'approve' — receipt-in-place + ledger line |
+| incident | failed node + blocked downstream, dead-dashed edges |
+| budge | partial run closed at the budget cap (INERT badge) |
+| empty | empty census: pane 'No runs' + page 'Nothing to watch' |
+| skeleton | cold mount: census answers '?', 5×71px skeleton rows ('unavailable, not zero') |
+| directive | `::workflow` directive card in transcript chrome |
+
+## How to shoot
+
+Any Chrome-family binary with old-headless `--screenshot` support
+(chrome / chromium / chrome-headless-shell):
+
+```sh
+CHROME=/path/to/chrome python3 proof/capture/shoot.py --out <dir>
+python3 proof/capture/shoot.py --out <dir> --only fleet-expanded --widths 640
+```
+
+No `$CHROME`? The driver probes PATH, then the usual estate tool-cache glob
+`/opt/hermes/tools/chromium-*/chrome-linux*/chrome`. It exits nonzero if any shot
+failed; every shot is also listed in `<out>/manifest.json` with its url + note.
+
+## Traps (measured here, so the next operator doesn't re-measure)
+
+- file:// DOES load same-origin ESM in Chrome, but keep the http.server path anyway:
+  it is what `shoot.py` uses and it matches how the plugin is served by the app.
+- Virtual time: `--virtual-time-budget=6000` is what lets the boot's rAF interaction
+  ladder (two `afterPaint` hops) land before the capture. Lower it and you photograph
+  a half-staged page, not a bug.
+- The fixture prints a red banner (`.wf-fixture-toast.err`) on any module error —
+  a PNG without one is proof the plugin evaluated clean under the stub. The stub SDK
+  answers `/settings` with `{tray:true}` so the tray-gate atom opens like the real app.
+- Registration shapes ride the REAL contract: the directive's render function lives at
+  `reg.data.render({attrs})` (see plugin.js TRANSCRIPT_DIRECTIVE_AREA registration),
+  and pane/page renders take no args. If the plugin's register() shape moves, boot.mjs
+  is the one place to follow it.
+- ResizeObserver "loop completed with undelivered notifications" is a browser-level
+  async notice that the measure→setState chain also raises in the real app; index.html
+  filters it by law, everything else gets painted.
+- Skeleton rows are SUPPRESSED CONTRAST by design (`--wf-btn-fill` blocks +
+  `--wf-recessed` bars on the recessed panel): a vision pass can read the state as
+  'blank'. The DOM is the receipt — `height:71px` × 10 rows + 'unavailable, not zero'.
+- Regenerating payloads (`make-mock.py`) rewrites `mock/payloads.mjs` timestamps;
+  commit it in the same change if you regenerate.
+
+## Not proven by this fixture
+
+Motion (screenshots are stills; the motion sheet needs the live app), real keyboard
+traversal, the app's own Tailwind build for the ~30 non-arbitrary utility classes the
+shell re-declares in `shell.css`, and anything behind host.navigate routing (the stub
+records the hash only).
