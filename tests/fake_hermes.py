@@ -665,6 +665,74 @@ if "DEADSEAT" in q:
     if _dsp != "NONE":
         print(open(_dsp).read(), flush=True)
     sys.exit(int(os.environ.get("FAKE_RC", "1")))
+if os.environ.get("FAKE_PACE_LOG"):        # est-sy342.2 pacing proof: one wall-clock
+    with open(os.environ["FAKE_PACE_LOG"], "a") as f:   # stamp per spawn, append order
+        f.write("%.3f\n" % time.time())
+if _FAKE_MODE == "create_fail":
+    # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
+    # the titled-session create times out at the gateway — the CLI prints its
+    # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K
+    # spawns fail (FAKE_CREATE_FAILS, default always), later spawns answer.
+    # Counter keys: per goal line, or ONE shared run counter with
+    # FAKE_CREATE_SHARED=1 (the pacing pin: only the first spawn fails).
+    # FAKE_CREATE_API=1 registers a state.db row with api_calls=2 before dying
+    # (the contradicting-ledger control: a create death that billed work must
+    # stay terminal). FAKE_CREATE_FENCED=1 rides a schema-valid fence along
+    # (the harvest-outranks-the-class control).
+    _cf_key = ("shared" if os.environ.get("FAKE_CREATE_SHARED") else
+               "".join(ch for ch in (q.splitlines()[0] if q.strip() else "x")
+                       if ch.isalnum())[:24] or "x")
+    _cf_cnt = 0
+    if os.environ.get("FAKE_ATTEMPT_DIR"):
+        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
+        _cf_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "cf-" + _cf_key)
+        if _cf_key == "shared":
+            # The pacing pin launches i0/i1 in the same tick; a read-modify-write
+            # counter let BOTH read 0 and both die under shard CPU pressure (the
+            # pace pin saw 5 spawns, no held launch). An O_EXCL generation claim
+            # defines the first spawn even when both are cold-starting; the
+            # per-pid claim files then count deaths exactly. The generation
+            # marker lives OUTSIDE FAKE_ATTEMPT_DIR (which the pin rmtree's per
+            # leg), so a fixture dir reused across invocations self-resets.
+            _cf_dir = os.environ["FAKE_ATTEMPT_DIR"]
+            _cf_gen = _cf_dir.rstrip("/") + ".gen"
+            try:
+                with os.fdopen(os.open(_cf_gen, os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                                       0o644), "w") as _cf_g:
+                    _cf_g.write(str(os.getpid()))
+                _cf_cnt = 0                      # I am the generation's first spawn
+            except FileExistsError:
+                with open(_cf_gen) as _cf_g:
+                    _cf_first = (_cf_g.read().strip() == str(os.getpid()))
+                _cf_cnt = 0 if _cf_first else sum(
+                    1 for n in os.listdir(_cf_dir)
+                    if n.startswith("cf-shared.claim."))
+            try:
+                os.close(os.open(os.path.join(_cf_dir, f"cf-shared.claim.{os.getpid()}"),
+                                 os.O_CREAT | os.O_EXCL, 0o644))
+            except FileExistsError:
+                _cf_cnt = max(_cf_cnt, 1)   # same pid re-invoked: already counted
+        else:
+            _cf_cnt = int(open(_cf_p).read()) if os.path.exists(_cf_p) else 0
+            open(_cf_p, "w").write(str(_cf_cnt + 1))
+    if _cf_cnt < int(os.environ.get("FAKE_CREATE_FAILS", "9999")):
+        _cf_hold = float(os.environ.get("FAKE_CREATE_HOLD", "0") or 0)
+        if _cf_hold:
+            time.sleep(_cf_hold)
+        if os.environ.get("FAKE_CREATE_API") == "1":
+            _fake_state_row(2)   # positive ledger evidence -> rung must refuse
+        if os.environ.get("FAKE_CREATE_FENCED") == "1":
+            print("```json\n" + json.dumps({"result": "answer-on-dead-create"}) + "\n```",
+                  flush=True)
+        _cf_title = (args[args.index("--continue") + 1] if "--continue" in args
+                     else "wf:create-fail:a0")
+        print("Gateway connection failed; no local fallback (TimeoutError)", flush=True)
+        print("Gateway did not answer session.create", flush=True)
+        print(f"No session found matching '{_cf_title}' and a new titled "
+              "session could not be created.", flush=True)
+        sys.exit(1)
+    print("```json\n" + json.dumps({"result": "created-on-redrive"}) + "\n```", flush=True)
+    sys.exit(0)
 if _FAKE_MODE == "lease_busy":
     # lease-busy (2026-10-03 field shape): attempt 1 prints the CLI's dead-session
     # banner + the CLI's fail-closed lease notice verbatim and exits 130 (the CLI's
@@ -926,6 +994,29 @@ if "STEER-" in q:
     sys.exit(0)
 if "LIST:" in q:
     print("```json\n" + json.dumps({"result": ["a", "b", "c"]}) + "\n```")
+    sys.exit(0)
+if "VERDICT-SEQ" in q:      # est-sy342.4 rework-loop tests: a scripted verdict
+    # sequence PER TAG, counted in FAKE_ATTEMPT_DIR (the create_fail pattern).
+    # Prompt token: 'VERDICT-SEQ <tag> HOLD=<k> MUSTFIX=<text>' — the first k
+    # spawns for <tag> answer verdict=hold (carrying must_fix), later spawns
+    # answer verdict=approve. The first line tells the test which verdict was
+    # served so fake.log lines stay machine-readable.
+    _vs_tag = q.split("VERDICT-SEQ")[1].split()[0]
+    _vs_n = int(next((t[5:] for t in q.split() if t.startswith("HOLD=")), "0"))
+    _vs_crash = next((int(t[6:]) for t in q.split() if t.startswith("CRASH=")), None)
+    _vs_mf = next((t[8:] for t in q.split() if t.startswith("MUSTFIX=")), "fix-it")
+    _vs_cnt = 0
+    if os.environ.get("FAKE_ATTEMPT_DIR"):
+        os.makedirs(os.environ["FAKE_ATTEMPT_DIR"], exist_ok=True)
+        _vs_p = os.path.join(os.environ["FAKE_ATTEMPT_DIR"], "vs-" + _vs_tag)
+        _vs_cnt = int(open(_vs_p).read()) if os.path.exists(_vs_p) else 0
+        open(_vs_p, "w").write(str(_vs_cnt + 1))
+    if _vs_crash is not None and _vs_cnt >= _vs_crash:
+        sys.exit(1)                     # the (re-)review child dies with no answer
+    if _vs_cnt < _vs_n:
+        print("```json\n" + json.dumps({"verdict": "hold", "must_fix": [_vs_mf + "#r" + str(_vs_cnt + 1)]}) + "\n```")
+    else:
+        print("```json\n" + json.dumps({"verdict": "approve", "must_fix": []}) + "\n```")
     sys.exit(0)
 if "JSON:" in q:   # 'JSON:{...}' on the goal line -> echo that exact object (branch/prune tests)
     line = next(l for l in q.splitlines() if "JSON:" in l)

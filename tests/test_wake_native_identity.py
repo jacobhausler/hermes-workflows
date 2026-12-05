@@ -108,6 +108,79 @@ class AdmissionIdentity(unittest.TestCase):
         self.assertNotIn('private-credential', str(result))
 
 
+class ReasonBoundary(unittest.TestCase):
+    """zap review B1 on #749: the alnum <=80 shape is NOT the secret boundary —
+    the SOURCE is. Only the two core typed exceptions (matched by class name,
+    stdlib-safe duck) may mint a reason from str()/reason_code; a bare
+    credential token on a generic exception must bucket to transport_error."""
+
+    def send(self, client):
+        @asynccontextmanager
+        async def connect(endpoint):
+            yield client
+        with patch.object(native, 'discover', return_value='discovered-endpoint'), patch.object(native, '_connect', connect):
+            return native.deliver(SID, 'workflow transition', 'stable-input-id', '/home')
+
+    def test_bare_credential_token_is_not_a_reason(self):
+        self.assertEqual(
+            native._reason(RuntimeError('CanaryCredential_749_DoNotRetain')), '')
+
+    def test_credential_shaped_failure_buckets_to_transport(self):
+        for secret in ('CanaryCredential_749_DoNotRetain', 'ghp_749CanaryDoNotRetainXYZ'):
+            with self.subTest(secret=secret):
+                result = self.send(Client(failure=RuntimeError(secret)))
+                self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+
+    def test_rpc_error_type_still_yields_its_full_string_code(self):
+        class GatewayRPCError(Exception):
+            pass
+        self.assertEqual(
+            native._reason(GatewayRPCError('runtime_coordination_required')),
+            'runtime_coordination_required')
+
+    def test_unavailable_type_still_yields_its_reason_code(self):
+        class GatewayUnavailableError(Exception):
+            reason_code = 'inaccessible'
+        self.assertEqual(
+            native._reason(GatewayUnavailableError('no ready owner at dial time')),
+            'inaccessible')
+
+    def test_membership_head_branch_still_open_to_any_exception(self):
+        self.assertEqual(native._reason(Exception('session_busy: mid-turn')),
+                         'session_busy')
+
+    # --- zap review B1 round 2 on #749: shape is NOT the allowlist ---
+    # Core's rpc_error()/_bounded_reason bounds RECEIVED text by shape only,
+    # so a GatewayRPCError can arrive whose str() is a PAT-shaped alnum token.
+    # _reason must echo only codes the wake protocol NAMES; every other
+    # bounded string is prose and buckets to transport_error, never echoed.
+
+    @staticmethod
+    def rpc_error(text):
+        class GatewayRPCError(Exception):
+            pass
+        return GatewayRPCError(text)
+
+    def test_rpc_error_shape_alone_does_not_mint_a_reason(self):
+        for unlisted in ('CanaryCredential_749_DoNotRetain',
+                         'ghp_749CanaryDeadBeef',
+                         'request_faild'):  # near-miss of an allowlisted floor
+            with self.subTest(unlisted=unlisted):
+                self.assertEqual(native._reason(self.rpc_error(unlisted)), '')
+
+    def test_rpc_error_unlisted_text_is_not_echoed_by_deliver(self):
+        result = self.send(Client(failure=self.rpc_error('ghp_749CanaryDeadBeef')))
+        self.assertEqual(result, {'outcome': 'retry', 'reason': 'transport_error'})
+        self.assertNotIn('749Canary', str(result))
+
+    def test_rpc_error_allowlisted_codes_still_yield_their_names(self):
+        for code in ('permission_denied', 'not_found', 'session_locked',
+                     'session_busy', 'runtime_coordination_required',
+                     'request_failed', 'unknown_method'):
+            with self.subTest(code=code):
+                self.assertEqual(native._reason(self.rpc_error(code)), code)
+
+
 class DiscoveryBoundary(unittest.TestCase):
     def discover(self, state, endpoint=None):
         package = types.ModuleType('hermes_cli')
