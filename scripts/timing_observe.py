@@ -42,7 +42,6 @@ def _derive_repo():
     """owner/repo of the `origin` remote — the generator must carry NO
     hardcoded repo handle: the publish-scrub forbids shipping one, and a
     derived default survives forks and renames (fail-closed if absent)."""
-    import subprocess
     try:
         url = subprocess.run(['git', 'remote', 'get-url', 'origin'],
                              capture_output=True, text=True, check=True,
@@ -54,7 +53,6 @@ def _derive_repo():
     return m.group('r') if m else None
 
 
-_REPO_DEFAULT = None
 # shard lane completion line inside the gh log prefix
 JOB_RE = re.compile(r'^gates-shard \((?P<i>\d+)/(?P<n>\d+)\)\t(?P<step>[^\t]*)\t'
                     r'(?P<ts>\d{4}-\d{2}-\d{2}T[\d:.]+Z)\s(?P<msg>.*)$')
