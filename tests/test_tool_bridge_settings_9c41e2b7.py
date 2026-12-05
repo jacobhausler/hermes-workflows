@@ -16,6 +16,11 @@ module's import-time state is exactly what a real host would see. Cases:
   (f) env profile + settings.profile -> env wins
   (g) no env + settings.profile      -> consent gate accepts a target that lists it
   (h) no env, no setting             -> 'default', byte-identical
+  (i) env HERMES_PROFILE, root home  -> seat name stamped; env beats settings.profile;
+                                       the resolved profile home still outranks env
+                                       (est-orcj9.288). Ghost/unsafe env names SKIP
+                                       the stage (degrade) — a stray env never refuses
+                                       an unrelated save.
   (+) no model-settable launcher arg exists on the tool schema
 
 Stdlib-only, prints PASS/FAIL lines, exit 0 = green.
@@ -107,8 +112,11 @@ def probe(home, settings=None, mode="ctx", env=None, root=ROOT):
     if mode == "raw":
         home.mkdir(parents=True, exist_ok=True)
         (home / "config.yaml").write_text(yaml_settings(settings) if settings else "{}\n")
+    # est-orcj9.288: HERMES_PROFILE is a resolver input; a lane shell must never
+    # decide an identity case — probes that want an env-carrying seat pass env.
     e = {k: v for k, v in os.environ.items()
-         if k not in ("HERMES_HOME", "WF_RUNS_ROOT", "HERMES_WF_HERMES_BIN", "TB_PROFILE_GATE")}
+         if k not in ("HERMES_HOME", "WF_RUNS_ROOT", "HERMES_WF_HERMES_BIN",
+                      "TB_PROFILE_GATE", "HERMES_PROFILE")}
     e["HERMES_HOME"] = str(home)
     e.update(env or {})
     if e.get("HERMES_HOME") is None:
@@ -158,7 +166,8 @@ try:
             "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
             "print(m.runs_root());print(m.launcher_profile())", str(ref_dir / "wfcommon.py")],
             capture_output=True, text=True, timeout=60,
-            env={k: v for k, v in os.environ.items() if k not in ("HERMES_HOME", "WF_RUNS_ROOT")} | {"HOME": str(fake_home)})
+            env={k: v for k, v in os.environ.items()
+                 if k not in ("HERMES_HOME", "WF_RUNS_ROOT", "HERMES_PROFILE")} | {"HOME": str(fake_home)})
         ref_root, ref_launch = rp.stdout.strip().splitlines()[-2:]
         check("(a) no settings/no env: runs_root == pre-fix resolver's answer (today's bytes)",
               got["runs_root"] == ref_root == got["common_runs_root"], (got["runs_root"], ref_root))
@@ -289,6 +298,51 @@ print("@@" + json.dumps({"before": before, "after": after}))
         check(f"(g) unsafe settings.profile {bad!r} fails closed",
               isinstance(got["launcher"], dict) and "error" in got["list"], (got["launcher"], got["list"]))
 
+    # ---- (i) HERMES_PROFILE env stage (est-orcj9.288) ----------------------
+    # The leak as reported: an env-carrying seat (the estate launcher exports
+    # HERMES_PROFILE into the seat process) on a ROOT-home gateway stamped
+    # provenance.owner="default". The stage ranks between the profiles-path check
+    # and settings.profile (env beats the owner setting) and DEGRADES: an unsafe
+    # name or a ghost home skips the stage — ambient env is not an owner
+    # declaration, so a stray value can never refuse unrelated saves the way a
+    # ghost settings.profile fail-closes (#46 R1).
+    env_seat = estate / "profiles" / "env-seat"
+    env_seat.mkdir()
+    (env_seat / "config.yaml").write_text("{}\n")
+    IENV = {"HERMES_PROFILE": "env-seat"}
+    for mode in ("ctx", "raw"):
+        got = probe(estate, {}, mode=mode, env=IENV)
+        check(f"(i/{mode}) env-carrying seat on a root home stamps its name (the 288 leak)",
+              got["launcher"] == "env-seat", got["launcher"])
+        got = probe(estate, {"profile": "bridge-seat"}, mode=mode, env=IENV)
+        check(f"(i/{mode}) HERMES_PROFILE beats settings.profile (env beats owner setting)",
+              got["launcher"] == "env-seat", got["launcher"])
+        got = probe(estate / "profiles" / "p1", {}, mode=mode, env=IENV)
+        check(f"(i/{mode}) resolved profile home still outranks env (stage order pinned)",
+              got["launcher"] == "p1", got["launcher"])
+    # ghost: skip the stage, fall through — and unrelated saves keep working
+    got = probe(estate, {"profile": "bridge-seat"}, mode="ctx", env={"HERMES_PROFILE": "no-such-seat"})
+    check("(i) ghost HERMES_PROFILE falls through to settings.profile (no refusal)",
+          got["launcher"] == "bridge-seat" and "error" not in got["list"], (got["launcher"], got["list"]))
+    got = probe(estate, {}, mode="ctx", env={"HERMES_PROFILE": "no-such-seat"})
+    check("(i) ghost HERMES_PROFILE, no setting -> 'default' (byte-identical to today)",
+          got["launcher"] == "default", got["launcher"])
+    for bad in ("../evil", "a/b", ".hidden", "x\x01y"):
+        got = probe(estate, {}, mode="ctx", env={"HERMES_PROFILE": bad})
+        check(f"(i) unsafe HERMES_PROFILE {bad!r} skips the stage (degrade, not raise)",
+              got["launcher"] == "default" and "error" not in got["list"], (got["launcher"], got["list"]))
+    # end-to-end: the reported artifact — a shelf re-save must carry the seat name
+    writer_home_i = TMP / "i-home-writer"; writer_home_i.mkdir()
+    (writer_home_i / "profiles" / "env-seat").mkdir(parents=True)
+    writer_scratch_i = TMP / "i-writer-scratch"; writer_scratch_i.mkdir()
+    got = probe(writer_home_i, {}, mode="raw",
+                env={"WF_RUNS_ROOT": str(writer_scratch_i), "TB_PIN_WRITER": "1",
+                     "HERMES_PROFILE": "env-seat"})
+    check("(i) pinned save lands", got["pinned_save"].get("saved") == "tb-pin", got["pinned_save"])
+    entry_i = json.loads((writer_scratch_i / "library" / "tb-pin.json").read_text())
+    check("(i) act_save provenance.owner stamps the env seat (the peer-opinion.json leak class)",
+          (entry_i.get("provenance") or {}).get("owner") == "env-seat", entry_i.get("provenance"))
+
     # ---- (h) no env, no setting -> 'default' byte-identical -----------------
     for mode in ("ctx", "raw"):
         home_h = TMP / f"h-home-{mode}"; home_h.mkdir()
@@ -386,7 +440,7 @@ def parity_probe(home, cfg_text, mode, env=None):
     (home / "config.yaml").write_text(cfg_text)
     base = {k: v for k, v in os.environ.items()
             if k not in ("HERMES_HOME", "WF_RUNS_ROOT", "HERMES_WF_HERMES_BIN",
-                         "TB_PROFILE_GATE", "PYTHONPATH")}
+                         "TB_PROFILE_GATE", "PYTHONPATH", "HERMES_PROFILE")}
     base["HERMES_HOME"] = str(home)
     py = PY_CORE
     if mode == "nocore":
@@ -529,6 +583,24 @@ try:
                 {"door": {"value": str(est3 / "shared")},
                  "runner": {"value": str(est3 / "shared")},
                  "dashboard": {"value": str(est3 / "shared")}})
+    # ---- est-orcj9.288: the HERMES_PROFILE stage agrees on ALL readers ----
+    ihome = TMP2 / "i-prof-home"
+    (ihome / "profiles" / "env-seat").mkdir(parents=True)
+    (ihome / "profiles" / "env-seat" / "config.yaml").write_text("{}\n")
+    parity_case("288 env-carrying root home stamps the seat on ALL readers", ihome,
+                parity_cfg({}),
+                {"HOME": str(fake_home), "HERMES_HOME": str(ihome),
+                 "HERMES_PROFILE": "env-seat"},
+                {"door_launcher": {"value": "env-seat"},
+                 "runner_launcher": {"value": "env-seat"},
+                 "dash_launcher": {"value": "env-seat"}})
+    parity_case("288 ghost env + settings.profile falls through on ALL readers", ihome,
+                parity_cfg({"profile": "env-seat"}),
+                {"HOME": str(fake_home), "HERMES_HOME": str(ihome),
+                 "HERMES_PROFILE": "no-such-seat"},
+                {"door_launcher": {"value": "env-seat"},
+                 "runner_launcher": {"value": "env-seat"},
+                 "dash_launcher": {"value": "env-seat"}})
 finally:
     shutil.rmtree(TMP2, ignore_errors=True)
     if BLOCK_HOME is not None:      # the blocker dir is per-run, never left behind

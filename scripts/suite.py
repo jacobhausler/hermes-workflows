@@ -340,10 +340,16 @@ _NO_SESSION_IDENTITY = {k for k in os.environ
 # session-identity strip above (suite-launched runs need no marker: no owner
 # stamp, no wake).
 _NO_TEST_SCRATCH = {'WF_TEST_SCRATCH', 'WF_TEST_SUITE'}
+# est-orcj9.288: the launcher ranking gained a HERMES_PROFILE stage, so an ambient
+# seat env in a lane shell would decide every launcher-identity test — the same
+# lane-identity-key law as HERMES_SESSION_* above. Tests that want an env-carrying
+# seat set it in their own child env (the tool-bridge probes do).
+_NO_LAUNCHER_IDENTITY = {'HERMES_PROFILE'}
 _base_env = {k: v for k, v in os.environ.items()
              if (not k.startswith('HERMES_WF_') or k in _KEEP_WF_ENV)
              and k not in _NO_SESSION_IDENTITY
              and k not in _NO_TEST_SCRATCH
+             and k not in _NO_LAUNCHER_IDENTITY
              # sys-1w0hoy (ask 1, via #580): strip ambient PYTHONPATH so an
              # agent-terminal/cron leak can never decide suite outcomes.
              and k != 'PYTHONPATH'}
