@@ -7110,9 +7110,10 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # OUTSIDE every monitor loop, once per BUDGET_CUE_POLL_S per demanded key,
 # publishing without holding a lock across the fetch. Demand decays: a
 # monitor stamps at each cue poll; once the cue completes (or the spawn
-# retires) the stamps stop, the key ages out of the fold window, and the
-# poller stops reading it — bounded and self-cleaning at every scale, with
-# no eviction beyond the one metrics key per (run, home). Values are
+# retires) the stamps stop and the next fold cycle EVICTS the key — fetcher
+# and published snapshot together — bounded and self-cleaning at every
+# scale: an idle poller scans an empty table, runs zero SQL, and retains
+# nothing past one demand window. Values are
 # read-only snapshots; callers must never mutate what comes back. The /proc
 # tree-watch leg rode this same cache in the first candidate and was
 # REMOVED (review #777 round 2): descendants attach at unbounded times over
@@ -7121,9 +7122,9 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # a watch must read FRESH every tick. Coalescing that read needs a design
 # that preserves while-attached attribution; est-40zxg.17 keeps it open.
 _CUE_LOCK = threading.Lock()          # dict touch only — never across a fetch
-_CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic)
+_CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic);
+                                      # the fold cycle evicts expired keys
 _CUE_PUBLISHED = {}                   # key -> last fold value the poller published
-_CUE_FOLDING = set()                  # keys mid-fetch on the poller right now
 _CUE_POLL_STARTED = False
 
 def _cue_metrics(key, fetch):
@@ -7154,28 +7155,42 @@ def _cue_fold_due(now_p=None):
     2 * BUDGET_CUE_POLL_S (2x so a live reader's stamp can never straddle a
     cycle boundary and starve — and a dead key stops folding within two
     periods of its last poll). A stamp from a FUTURE clock (now_p supplied
-    against a shifted clock, as in tests) is not due: the window is an age,
-    not a signed difference. Mid-fetch keys are skipped: ONE slow fold
-    grinds on its own thread, never doubles up, never re-enters. A failed
-    fold keeps the last published value and retries the next cycle."""
+    against a shifted clock, as in tests) is not due and not evicted: the
+    window is an age, not a signed difference, and a future stamp is young
+    on the caller's clock. Expired demand is DROPPED here — fetcher and
+    published snapshot together — so an idle poller scans an empty table
+    instead of re-visiting dead keys every period, and the publish is
+    demand-gated: a fold that outlived its demand drops its value rather
+    than resurrecting an orphan snapshot. Cycles never overlap:
+    the only production caller is the one runner-wide poller thread, which
+    folds its due list sequentially — no re-entry state is kept, and ONE
+    slow fold grinds on its own thread and delays only its own next cycle.
+    A failed fold keeps the last published value and retries the next
+    cycle."""
     if now_p is None:
         now_p = time.monotonic()
+    window = 2 * BUDGET_CUE_POLL_S
     with _CUE_LOCK:
-        due = [(k, fn) for k, (fn, stamp) in _CUE_FETCHERS.items()
-               if k not in _CUE_FOLDING
-               and 0.0 <= now_p - stamp <= 2 * BUDGET_CUE_POLL_S]
-        _CUE_FOLDING.update(k for k, _ in due)
+        due = []
+        expired = []
+        for k, (fn, stamp) in _CUE_FETCHERS.items():
+            age = now_p - stamp
+            if 0.0 <= age <= window:
+                due.append((k, fn))
+            elif age > window:
+                expired.append(k)
+        for k in expired:
+            del _CUE_FETCHERS[k]
+            _CUE_PUBLISHED.pop(k, None)
     for key, fetch in due:
         try:
             val = fetch()
         except BaseException:
             val = None
-        finally:
-            with _CUE_LOCK:
-                _CUE_FOLDING.discard(key)
         if val is not None:
             with _CUE_LOCK:
-                _CUE_PUBLISHED[key] = val
+                if key in _CUE_FETCHERS:
+                    _CUE_PUBLISHED[key] = val
 
 def _cue_poll_loop():
     while True:
