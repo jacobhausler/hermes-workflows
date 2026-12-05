@@ -73,8 +73,6 @@ EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
                     "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
                     "tests/home*", "*.log",
                     ".git", ".git/*", "*/.git", "*/.git/*"]
-# (sys-1w0hoy ask 3: the audit is content-decided for extensionless files;
-# a KNOWN text suffix is always audited regardless — see wf166 A1 below.)
 # Committee wf166 + wf166c A1 (P1, twice reopened): the known-text suffix set
 # must cover every text shape the repo actually ships. A NUL-prepend must not
 # buy immunity for a known suffix, and a shipped text extension missing from
@@ -137,11 +135,6 @@ def main() -> int:
     guard_files, guard_lines, guard_regexes = load_guards(repo)
     offences: list[str] = []
     for rel in copied:
-        # The suffix allowlist must never create a blind spot: a shipped
-        # extensionless text file (tests/fake-b1 — observed carrying forbidden
-        # vocabulary while the audit reported 0 hits) is exactly what the audit
-        # exists to catch. Text-ness is decided by content (null-byte sniff,
-        # the git heuristic), not by file name.
         p = repo / rel
         raw = p.read_bytes()
         if p.suffix:
