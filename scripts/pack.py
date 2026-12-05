@@ -309,8 +309,6 @@ INCLUDE_FILES = (
     "examples/basics/smoke.json",
     "plugin.yaml",
     "CHANGELOG.md",
-    "scripts/graph_diagram.py",
-    "scripts/diagram_readme.py",
     "scripts/pack.py",
     "scripts/pr_tag_audit.py",  # est-4vnq: tests/test_pr_tag_audit.py executes it; the shipped suite must not die on a missing helper
     # est-zee7e: tests/test_pin_delta_check_133387.py (shipped via the
