@@ -1935,6 +1935,22 @@ def _wake_identity(run, event, key, graph=None):
     # silent and retries of one decision still dedupe.
     return f"{event}|unmapped:r{rev}"
 
+def _load_sibling(mod_name, fname):
+    """One lazy spec-load of an optional sibling file: None = absent or
+    unloadable — the honest-degradation shape, same law at every site."""
+    try:
+        _p = Path(__file__).resolve().parent / fname
+        if not _p.is_file():
+            return None
+        _spec = importlib.util.spec_from_file_location(mod_name, _p)
+        if _spec is None or _spec.loader is None:
+            return None
+        _mod = importlib.util.module_from_spec(_spec)
+        _spec.loader.exec_module(_mod)
+        return _mod
+    except Exception:
+        return None
+
 _NODE_TELEMETRY = None
 _NODE_TELEMETRY_TRIED = False
 
@@ -1947,18 +1963,7 @@ def _node_telemetry():
     if _NODE_TELEMETRY_TRIED:
         return _NODE_TELEMETRY
     _NODE_TELEMETRY_TRIED = True
-    try:
-        _p = Path(__file__).resolve().parent / "node_telemetry.py"
-        if not _p.is_file():
-            return None
-        _spec = importlib.util.spec_from_file_location("_hermes_workflows_node_telemetry", _p)
-        if _spec is None or _spec.loader is None:
-            return None
-        _mod = importlib.util.module_from_spec(_spec)
-        _spec.loader.exec_module(_mod)
-        _NODE_TELEMETRY = _mod
-    except Exception:
-        _NODE_TELEMETRY = None
+    _NODE_TELEMETRY = _load_sibling("_hermes_workflows_node_telemetry", "node_telemetry.py")
     return _NODE_TELEMETRY
 
 def _wake_tid(run_name, event, disc):
@@ -1977,20 +1982,8 @@ def _native_wake():
     with _WAKE_NATIVE_INIT_LOCK:
         if _WAKE_NATIVE_TRIED:
             return _WAKE_NATIVE
-        try:
-            _p = Path(__file__).resolve().parent / "wake_native.py"
-            if not _p.is_file():
-                return None
-            _spec = importlib.util.spec_from_file_location("_hermes_workflows_wake_native", _p)
-            if _spec is None or _spec.loader is None:
-                return None
-            _mod = importlib.util.module_from_spec(_spec)
-            _spec.loader.exec_module(_mod)
-            _WAKE_NATIVE = _mod
-        except Exception:
-            _WAKE_NATIVE = None
-        finally:
-            _WAKE_NATIVE_TRIED = True
+        _WAKE_NATIVE = _load_sibling("_hermes_workflows_wake_native", "wake_native.py")
+        _WAKE_NATIVE_TRIED = True
         return _WAKE_NATIVE
 
 def _wake_deliver(rec, sid, text, tid, owner=None):
