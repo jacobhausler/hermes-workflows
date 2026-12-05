@@ -3743,26 +3743,12 @@ def run_context_contract(graph, params=None):
     required even if a declaration attempts to mark one optional.
     """
     declared = params if isinstance(params, dict) else {}
-    refs = set()
-    nodes = list(graph.get("nodes") or [])
-    defaults = graph.get("defaults")
-    if isinstance(defaults, dict) and isinstance(defaults.get("context"), str):
-        nodes.append({"context": defaults["context"]})
-    for node in nodes:
-        if isinstance(node, dict):
-            for text in _include_texts(node):
-                refs.update(_INCLUDE_RUN_REF.findall(text))
-    # est-bwv0h: where/by slots are refs too (consumed at the door) — the instantiate
-    # surface and the s12 law must see a gate-driven knob exactly like a text ref.
-    for node in nodes:
-        if not isinstance(node, dict):
-            continue
-        w = node.get("where")
-        if isinstance(w, dict) and isinstance(w.get("param"), str):
-            refs.add(w["param"])
-        b = node.get("by")
-        if isinstance(b, dict):
-            refs.update(k for k in b if isinstance(k, str))
+    # est-7m6wv: one renderer, one enumeration, one law. This surface used to keep a
+    # private re-derivation of the {run.KEY} fold; it now reads the SAME enumeration
+    # the s12 envelope check and the params dead/undeclared laws read, so a by-patch
+    # leaf can never be "referenced" to one law and "dead" to another (est-bwv0h:
+    # where/by slots are refs too — consumed at the door — folded there).
+    refs = set(_run_contract_refer_keys(graph))
     derived = {}
     for key in sorted(refs):
         spec = declared.get(key)
