@@ -12283,6 +12283,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     deadline = None if hold else t0 + float(w.get("timeout_s", 3600))
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
+    _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
     pk_path = run / "gates" / (f"{gate['id']}.held.json" if hold else f"{gate['id']}.parked.json")
     (run / "gates").mkdir(exist_ok=True)
     pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
@@ -12297,6 +12298,8 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
                "deadline": deadline, "next_at": None, **last, **extra}
+        if _res_warned:
+            rec["residency_warned"] = True
         if watch:
             rec["watch"] = dict(watch)
         tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
@@ -12355,6 +12358,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             t0 = min(t0, float(_pm["started"]))
             wait_until = t0 + float(w.get("wait_s", 0))
             attempt = int(_pm.get("attempt") or 0)
+            _res_warned = bool(_pm.get("residency_warned"))
             if isinstance(_pm.get("deadline"), (int, float)):
                 deadline = float(_pm["deadline"])
         else:
@@ -12454,15 +12458,26 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                 mirror(state="released")
                 return "released"
             else:  # check
-                findings = wfcommon.argv_residency(w["until_argv"])
-                if findings:
-                    error = "wait: nonresident persisted argv: " + "; ".join(
-                        f"{f['entrypoint']} ({f['status']}: {f['detail']})" for f in findings)
-                    save_node(run, gate, byid, {"status": "failed", "error_class": "precondition",
-                                               "error": error, "output": {"residency": findings}})
-                    log(run, "gate.wait_refused", node=gate["id"], error_class="precondition", error=error)
-                    mirror(state="failed", error=error)
-                    return "failed"
+                # est-orcj9.233: strict residency is a SUBMIT-TIME law. The park
+                # re-validates with the door's own lenient call (allow_templates —
+                # submit and check can no longer disagree on template tokens) and a
+                # finding never kills an accepted park: the check-time env is not the
+                # submit-time env (a nightly plugin bump respawns the runner with
+                # WF_ARGV_STABLE_ROOTS repinned, and a probe materialized under the
+                # run's OWN work_root is volatile by segment, not by fate). One
+                # gate.wait_residency_warned per park identity carries the findings,
+                # the active roots and the migration hint; the probe's exit and the
+                # park's own deadline/watchdog own the verdict (never-strand, #475).
+                findings = wfcommon.argv_residency(w["until_argv"], allow_templates=True)
+                if findings and not _res_warned:
+                    _res_warned = True
+                    log(run, "gate.wait_residency_warned", node=gate["id"],
+                        findings=findings,
+                        stable_roots=[str(r) for r in wfcommon.stable_argv_roots()],
+                        hint="residency is a submit-time law; park kept. If the probe path "
+                             "is gone for good, move it under a stable install root "
+                             "(WF_ARGV_STABLE_ROOTS declares additional roots)")
+                    mirror()
                 attempt += 1
                 # est-orcj9.214: the per-attempt kill budget is its own shape, not
                 # the polling cadence. An explicit wait.check_timeout_s wins; absent
