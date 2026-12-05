@@ -25,7 +25,9 @@ answer — and are skipped. receipts/ is a historical evidence ledger, not shipp
 doc truth, and is deliberately out of scope.
 
 Exit 1 lists every offender as file:line:<node-id>: option '<s>' not verbatim.
-Import API: collect(root) -> Scan(gates, options_checked, violations). Stdlib only.
+Import API: collect(root) -> Scan(gates, options_checked, violations);
+sorted_violations(scan) is THE ordering every caller lists offenders in.
+Stdlib only.
 """
 from __future__ import annotations
 
@@ -60,6 +62,16 @@ class Scan:
         self.gates = gates
         self.options_checked = options_checked
         self.violations = violations
+
+
+def sorted_violations(scan):
+    """THE offender order, exported so every caller (main here, the refuse path
+    in make_public.py) lists the same sequence from one sort site: total order
+    (rel, line, node) because a file's offenders must stay together and read
+    top-to-bottom; same file:line (JSON) or same snippet (md) keeps discovery
+    order — the sort is stable, so ties ride the walk, never an option-string
+    reshuffle. Each caller keeps its own header, stream and indent."""
+    return sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node))
 
 
 def iter_gate_nodes(obj):
@@ -206,7 +218,7 @@ def collect(root: "str | Path" = "."):
 def main(argv):
     root = argv[1] if len(argv) > 1 else "."
     scan = collect(root)
-    for v in sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node)):
+    for v in sorted_violations(scan):
         print(v)
     print(f"GATE-LINT: {scan.gates} human gates / {scan.options_checked} "
           f"option strings checked — {len(scan.violations)} drift(s)")

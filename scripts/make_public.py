@@ -172,7 +172,7 @@ def main() -> int:
         print("GATE LINT FAILED — option strings not verbatim in gate doc text "
               "(see scripts/gate_lint.py; fix the doc text, never the lint):",
               file=sys.stderr)
-        for v in sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node)):
+        for v in gate_lint.sorted_violations(scan):
             print(f"  {v}", file=sys.stderr)
         return 1
 
