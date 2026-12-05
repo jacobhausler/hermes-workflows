@@ -24,11 +24,6 @@ regex:^Copyright \(c\) \d{4} (Jacob Hausler|jacobhausler)$
 # ---- Core-10 committed scrub list (2026-10-01): GUARD rows for the merged audit ----
 # Classification discipline per docs/PUBLISH-SCRUB.md: GUARD = load-bearing absence
 # -enforcing or fixture identity; kept verbatim. Everything below names the WHY.
-# Frozen golden-solo capture: the runner spawn env_keys list is compared BYTE-FOR-BYTE
-# against the v1.0.15 baseline; the NOMAD_*/env rows are the captured OS environment
-# surface, renaming them would void the golden-solo law (the ban it enforces is on
-# LEAKING these into prompts, not on the capture naming them).
-tests/golden_solo/v1.0.15.json
 # Model-route test fixtures: the alias/tier names ARE the asserted data (resolution,
 # preflight, route-hold, reasoning-effort tests assert the CLI receives exactly these
 # tokens; neutralizing them would test nothing — the PUBLISH-SCRUB GUARD class).
@@ -73,13 +68,6 @@ regex:die 404 \(`opus` → `anthropic/opus` while the alias meant `claude-opus-5
 # graphify semantic community labels naming the dialect's source scripts (carried
 # verbatim by --fix; AST regeneration re-derives the rest of graphify-out).
 regex:Claude-generated cookbook
-regex:Suite hook for the standalone 20-cycle
-# Core-10 #4: the peer clean-run stub carries the PEER-AGREED contract strings
-# verbatim (from: austin-exec estate) — the public contract names the peer whose
-# PASS gates the merge; guarded, not hidden.
-receipts/gated-publish/peer-clean-run.json
-# Core-10 #6: same peer-agreed stub contract for the exchange-run clean-run seat.
-receipts/exchange-run/peer-clean-run.json
 # Core-10 #4 fold (ruling wf-101-disposition): the austin-estate clean-run receipt
 # names the reviewing estate (austin-exec) as its evidence provenance — the peer's
 # identity IS the receipt; guarded, not hidden.
@@ -104,12 +92,6 @@ scripts/scrub-list.txt
 # asserts the AUDITOR refuses this exact token in .yml/.txt; neutralizing it would
 # pin nothing (same GUARD class as the model-route fixtures above).
 tests/test_scrub_yml_166b.py
-# ---- committee wf166d (r2): tests/fake-b1 model-alias line newly SEEN by the audit ----
-# The ratelimit-mode banner the fake child prints carries the model token verbatim
-# because the runner's give-up error must quote the banner back byte-for-byte — the
-# SAME fixture-identity GUARD class as tests/fake_hermes.py's banner (line-guarded,
-# not file-guarded: a future stray model name elsewhere in fake-b1 must still fire).
-tests/fake-b1:137
 # SECURITY.md advisories URL (issue #43 conformance): the private-vulnerability-reporting
 # URL is the documented reporter handle and must ship verbatim; guarded.
 regex:github\.com/jacobhausler/hermes-workflows/security/advisories
@@ -130,7 +112,6 @@ scripts/vendor/archify/renderers/shared/generated-brand-marks.mjs
 # citation/exemption text, not a private string. Line-anchored (not file-guarded) so any
 # future stray hit elsewhere in these files still fires. GUARD, per AGENTS.md rule 4.
 .github/PULL_REQUEST_TEMPLATE.md:6
-.github/workflows/pr-compliance.yml:32
 
 # ---- est-13z1: the bead-close read-back gate (PR #360) ----
 # `bead_close` is the SHIPPED PUBLIC GRAMMAR key and `bd -C <store> show <id> --json`
@@ -178,8 +159,6 @@ regex:haus-docs rules/pr-diagram-standard
 # itself so a stray 'jacobhausler' anywhere else still fires. GUARD per
 # AGENTS.md rule 4 / docs/PUBLISH-SCRUB.md.
 regex:jacobhausler/estate-ci
-# est-clrlx merge-gate test: fixture usernames/handles are audit-guarded inputs, verbatim.
-tests/test_release_merge_gate_clrlx.py
 # ---- hw-83v (2026-10-21): amend-handoff truth test fixture ----
 # GUARD. tests/test_amend_handoff_truth_83v.py feeds a SYNTHETIC config (model
 # aliases + worker/manager/frontier mappings) purely to exercise the amend
@@ -199,24 +178,10 @@ regex:pr_tag_audit\.py --repo jacobhausler/
 # Copyright attribution to the upstream owner is the license; GUARD (load-
 # bearing identity, same class as the PR-author-credit regex guards).
 LICENSE
-# The committed scrub-grep list quotes the banned vocabulary because it IS the
-# ban — self-referential GUARD, exactly scripts/.scrub-guards' own exemption.
-scripts/scrub-list.txt
 # Ratelimit-window fake child: the banner quotes the model alias verbatim
 # because the runner's give-up error must quote it back byte-for-byte — the
 # same GUARD class as tests/fake_hermes.py / tests/test_ratelimit_54.py.
 tests/fake-b1
-# ---- #580 take-over (pre-existing red, sys-asvm0c feed lane): the pr-feed
-# workflow's CHANNEL line routes the PR-open digest to the estate's private
-# Discord feed — the routing id IS the integration's load-bearing config,
-# neutralizing it ships a broken feed (same load-bearing-routing class as the
-# pr-compliance citation rows). Anchored by the CHANNEL token + quoted digits,
-# not by file:LINE (est-867 lesson), so a stray non-id private string in
-# pr-feed.yml still fires. FULL-LINE-ANCHORED (#580 adversary R9-narrow): the
-# exemption covers ONLY a pure routing assignment line — a line that carries
-# this shape plus any other content (e.g. a second forbidden token appended)
-# still fires the audit. GUARD, per docs/PUBLISH-SCRUB.md / AGENTS.md rule 4.
-regex:^\s*CHANNEL:\s*"[0-9]{17,20}"\s*$
 
 # ---- #580 take-over (adversary R9 regression): the NUL-README pin file quotes
 # the forbidden token by role — the probe asserts the AUDITOR refuses this
@@ -233,16 +198,10 @@ tests/test_scrub_nul_readme_580.py
 # write time (capture.mjs provenance serialization law), the content-layer
 # chip stays guarded by the immutability law.
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/contents/01-pane-runs.txt
-tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/contents/02-pane-run-detail.txt
-tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/contents/03-directive-card-full.txt
-tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/contents/04-directive-card.txt
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/identity.json
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/report.json
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-1/manifest.json
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/contents/01-pane-runs.txt
-tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/contents/02-pane-run-detail.txt
-tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/contents/03-directive-card-full.txt
-tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/contents/04-directive-card.txt
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/identity.json
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/report.json
 tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/manifest.json
@@ -251,21 +210,14 @@ tests/proof-harness/captured/bd_2026-11-13-iqf/set-2/manifest.json
 # seat model (composer chip) and the provenance dumps pin capturing-host
 # paths; guards scoped to the evidence tree only.
 tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
-tests/proof-harness/captured/bd_2026-11-13-qri/contents/02-pane-run-detail.txt
 tests/proof-harness/captured/bd_2026-11-13-qri/identity.json
 tests/proof-harness/captured/bd_2026-11-13-qri/report.json
-tests/proof-harness/captured/bd_2026-11-13-qri/manifest.json
 # ---- bd_2026-11-13-33h: ui2-proof historical_snapshot fixture identity ----
 # The graph case's pinned-fixture row must name the estate fixture path
 # VERBATIM: the driver refuses the capture unless the on-disk bytes match the
 # sha256 pin, so placeholder-izing the path would make the real-app proof
 # point at nothing. One anchored row (the fixture line inside cases.json).
 regex:"fixture": "[^"]*ui2/synthesis/fixtures-real/
-# Gate captured set (bd_2026-11-13-qri): the pane column's model chip renders
-# the live seat at capture time; the contents txt is manifest-hash-pinned by
-# the repro law, so renaming the row would void byte identity with
-# manifest.json.captures[]. Fixture identity, load-bearing verbatim.
-tests/proof-harness/captured/bd_2026-11-13-qri/contents/01-pane-runs.txt
 
 # s20-native-composed (proof-harness cli-identity fixtures): verbatim public
 # `hermes --help` text, pinned byte-for-byte (sha256 rows in
