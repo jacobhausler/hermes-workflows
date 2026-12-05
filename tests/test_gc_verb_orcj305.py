@@ -5,8 +5,8 @@ Why (the measured failure): the run lifecycle had no terminal reap-or-commit
 step. finalize() commits verdicts but reaps nothing; scripts/retention.py
 carried the size-cap law with ZERO call sites in the runtime; the estate's
 hand-rolled reaper timed out 2026-12-03 and went silent 2026-12-02, while run
-husks accumulated on every host (gateway ~2.1G/143 terminal dirs, mac face
-84.5 GiB and growing, census est-cjdo4). The escape-hatch line in
+husks accumulated on every host (gateway ~2.1G/143 terminal dirs, a peer seat face
+84.5 GiB and growing, census est-cjdo4; a peer seat face. The escape-hatch line in
 references/operations.md pointed at "a deployment janitor" nobody schedules.
 
 The gc contract pinned here (one verb, bounded, fail-closed toward keeping
@@ -219,18 +219,17 @@ ROOT2 = RUNS / "t3"; ROOT2.mkdir()
 mk_run(ROOT2, "20261201-100000-lanes", age_days=5,
        graph_repos=[str(WT_M), str(WT_D), str(WT_U)])
 lanes_dry = gc(runs_roots=[str(ROOT2)], grace_days=2, age_days=14, apply=False)
-lanes = gc(runs_roots=[str(ROOT2)], grace_days=2, age_days=14, apply=True)
-verdicts = {Path(x["path"]).name: x["verdict"] for x in lanes.get("lanes", [])}
+dry_verdicts = {Path(x["path"]).name: x["verdict"] for x in lanes_dry.get("lanes", [])}
 check("13 lane audit types every declared lane",
-      verdicts.get("wt-merged") == "prunable"
-      and verdicts.get("wt-dirty") == "dirty"
-      and verdicts.get("wt-unmerged") == "unmerged"
-      and any(x["path"] == str(WT_M) for x in lanes_dry.get("lanes", [])),
-      json.dumps(verdicts))
-check("14 dry-run prunes nothing", WT_M.exists() and WT_D.exists() and WT_U.exists()
-      and all(x["verdict"] != "pruned" for x in lanes_dry.get("lanes", [])))
+      dry_verdicts.get("wt-merged") == "prunable"
+      and dry_verdicts.get("wt-dirty") == "dirty"
+      and dry_verdicts.get("wt-unmerged") == "unmerged",
+      json.dumps(dry_verdicts))
+check("14 dry-run prunes nothing", WT_M.exists() and WT_D.exists() and WT_U.exists())
+lanes = gc(runs_roots=[str(ROOT2)], grace_days=2, age_days=14, apply=True)
 check("15 apply prunes ONLY the merged-and-clean worktree; main checkout survives",
-      not WT_M.exists() and WT_D.exists() and WT_U.exists() and LR.exists())
+      not WT_M.exists() and WT_D.exists() and WT_U.exists() and LR.exists()
+      and any(x.get("pruned") is True for x in lanes.get("lanes", [])))
 
 # ---- 16. window law: grace must not outrank age; ints validated ---------------
 bad = gc(runs_roots=[str(ROOT)], grace_days=30, age_days=5)

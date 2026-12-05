@@ -14226,6 +14226,70 @@ if __name__ == "__main__":
               + ("; scheduled redrive.request consumed"
                  if _rd_out.get("scheduled_redrive") else ""))
         sys.exit(0)
+    # est-orcj9.305: the ONE bounded gc verb rides the SAME door pipeline as
+    # redrive — spec-load the sibling door and call handle({"action": "gc"})
+    # verbatim (one door, one mode law, no second janitor). `wf.py gc` reports
+    # the plan; --apply cuts. The CLI invents no defaults of its own: omitted
+    # windows are the door's documented defaults.
+    if len(sys.argv) >= 2 and sys.argv[1] == "gc":
+        _gc = {"action": "gc"}
+        _gc_json = False
+        for _a in sys.argv[2:]:
+            if _a == "--apply":
+                _gc["apply"] = True
+            elif _a == "--json":
+                _gc_json = True
+            elif _a.startswith(("--grace-days=", "--age-days=", "--cap-bytes=",
+                                "--cold-store=")) or _a.startswith("--runs-root=") \
+                    or _a.startswith("--protect="):
+                _k, _v = _a.split("=", 1)
+                _key = {"--grace-days": "grace_days", "--age-days": "age_days",
+                        "--cap-bytes": "cap_bytes", "--cold-store": "cold_store",
+                        "--runs-root": "runs_roots", "--protect": "protect"}[_k]
+                if _key in ("runs_roots", "protect"):
+                    _gc.setdefault(_key, []).append(_v)
+                else:
+                    _gc[_key] = _v
+            else:
+                print(f"gc: unknown argument {_a!r} (usage: wf.py gc [--apply] "
+                      "[--grace-days=N] [--age-days=N] [--cap-bytes=N] "
+                      "[--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json])")
+                sys.exit(2)
+        _gc_spec = importlib.util.spec_from_file_location(
+            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
+        if _gc_spec is None or _gc_spec.loader is None:
+            print("gc: no door module beside this runner (install the plugin dir, "
+                  "not a lone wf.py copy)")
+            sys.exit(2)
+        _gc_door = importlib.util.module_from_spec(_gc_spec)
+        _gc_spec.loader.exec_module(_gc_door)
+        _gc_out = json.loads(_gc_door.handle(_gc))
+        if not _gc_out.get("ok"):
+            print(f"REFUSED ({_gc_out.get('error_type', 'error')}: {_gc_out.get('error')})")
+            sys.exit(1)
+        if _gc_json:
+            print(json.dumps(_gc_out, ensure_ascii=False, default=str))
+            sys.exit(0)
+        _c = _gc_out["counts"]
+        print(f"gc: applied={_gc_out['applied']} roots={_gc_out['roots']} "
+              f"cold_store={_gc_out['cold_store']} "
+              f"scanned={_c['scanned']} terminal={_c['terminal']} "
+              f"work_cut={_c['work_cut']} whole_cut={_c['whole_cut']} "
+              f"payload_cut={_c['payload_cut']} archive_failed={_c['archive_failed']} "
+              f"in_grace={_c['in_grace']} protected={_c['protected']} "
+              f"live_or_husk={_c['live_or_husk']} non_run_id={_c['non_run_id']} "
+              f"bytes={_gc_out['bytes_reclaimed']} "
+              f"lanes(prunable={_gc_out['prunable_lanes']},pruned={_gc_out['pruned_lanes']})"
+              + (f" cuts_omitted={_gc_out['cuts_omitted']}" if _gc_out["cuts_omitted"] else ""))
+        for _row in _gc_out["cuts"]:
+            print(f"  {_row['cut']:>5} {_row['run_id']} reason={_row['exit_reason']} "
+                  f"bytes={_row['bytes']}"
+                  + (f" archive={_row.get('archive')}" if _row.get("archive") else "")
+                  + (f" ERROR={_row['error']}" if _row.get("error") else ""))
+        for _row in _gc_out["lanes"]:
+            print(f"  lane {_row['verdict']:>16} {_row['path']}"
+                  + (f" pruned={_row['pruned']}" if "pruned" in _row else ""))
+        sys.exit(0)
     # #474: the graph-lint entrypoint for heads with no `workflow` tool in reach
     # (CI, pre-commit, plain shells). Same door pipeline as action=validate — see
     # _cli_validate for the one-pipeline law and the exit-code contract.
@@ -14234,6 +14298,8 @@ if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "run":
         print("usage: wf.py run <run_id> | wf.py validate [--json] <graph.json> "
               "| wf.py release-lock <run_id> | wf.py redrive <run_id> [--mode=<mode>] "
+              "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
+              "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py arm | wf.py tick "
               "| wf.py register-job <run_id> <node_id> <pid> <artifact> <log>"); sys.exit(2)
     # 5c37b19 guard 2 (belt-and-braces): a runner whose cwd was deleted mid-life dies

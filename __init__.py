@@ -834,8 +834,8 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held human gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install. Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
-        "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held human gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install; gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
         "from": {"type": "string", "description": "run: library graph name to replay (instead of graph or graph_path)."},
@@ -880,6 +880,13 @@ WORKFLOW_PARAMS = {
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact — mid-run waits carry output pointers (keys+bytes) only, terminal payloads always include outputs."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
+        "apply": {"type": "boolean", "description": "gc (optional, default false): true cuts; the default is a DRY RUN that reports the plan and touches nothing (est-orcj9.305: dry cycle, then applied cycle)."},
+        "grace_days": {"type": "integer", "description": "gc (optional, default 2): a terminal run dir younger than this is left whole (a retry that re-takes the runner lock rides the grace). Must not outrank age_days — a violated window refuses typed (gc_bad_window) and cuts nothing."},
+        "age_days": {"type": "integer", "description": "gc (optional, default 14): a terminal run dir at or past this loses the WHOLE dir (the folded retention.py rule-B age cut); between grace_days and age_days only the depth-2 work/ subtree is cut. Age anchors on the NEWEST package file, never the dir mtime."},
+        "cap_bytes": {"type": "integer", "description": "gc (optional, default 4 GiB): the folded size-cap law (retention.py rule A) — a terminal dir still over cap after the work cut additionally loses payload shapes (*.tar/.tgz/.gz/*.sqlite*/-wal/-shm/*.db/*.zip, backup/ subtrees); small transcript files at the root ride until the age cut."},
+        "runs_roots": {"type": "array", "items": {"type": "string"}, "description": "gc (optional): explicit run roots to scan; omit = the pair list() reads (resolved runs_root + legacy launch root). Only dirs matching the run-id shape ^\\d{8}-\\d{6}- are ever deleted — every other entry (library, dot-state, dash-date residue) is reported, never touched."},
+        "cold_store": {"type": "string", "description": "gc (optional, default <runs_root>/gc-archive): where metadata tars land (one <run-id>.tar.gz + .sha256 sidecar per sealed run, hash verified by re-read BEFORE any deletion). The dir itself is never a scan candidate."},
+        "protect": {"type": "array", "items": {"type": "string"}, "description": "gc (optional): run-dir names to skip whole (the folded pin law); a .owner-held / OWNER_HELD marker inside any run dir protects it with no argument at all."},
     },
     "required": ["action"],
 }
@@ -5389,11 +5396,457 @@ def act_doctor_version(args):
             "drift": bool(packaged is not None and live is not None and packaged != live)}
 
 
+_GC_RUNID_RE = re.compile(r"^\d{8}-\d{6}-")
+_GC_ANCHOR_FILES = ("run.json", "graph.json", "runner_exit.json", "events.jsonl",
+                    "spawn-ledger.jsonl", "run_state.json")
+_GC_PAYLOAD_SUFFIXES = (".tar", ".tgz", ".gz", ".sqlite", ".sqlite3",
+                        "-wal", "-shm", ".db", ".zip")
+_GC_PAYLOAD_DIRS = ("backup",)
+_GC_META_SKIP_SUFFIX = ".corpus"      # corpse-banked work dirs (#131): the mass lives there too
+_GC_META_FILE_CAP = 8 * 1024 * 1024   # one oversized metadata file is skipped, never fatal
+_GC_WORKCUT_STAMP = ".gc-workcut"   # written on apply; a second pass reports the dir reaped, not re-cut
+_GC_REPORT_CAP = 50
+_GC_CUT_CAP = 500
+_GC_DAY = 86400.0
+
+
+def _gc_dir_bytes(path):
+    """Reclaimed-bytes metric per the est-cjdo4 census law: st_blocks*512,
+    symlinks skipped, unreadable entries never abort the walk."""
+    total = 0
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for e in it:
+                    try:
+                        if e.is_symlink():
+                            continue
+                        if e.is_dir(follow_symlinks=False):
+                            stack.append(e.path)
+                        else:
+                            total += e.stat(follow_symlinks=False).st_blocks * 512
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total
+
+
+def _gc_age_days(d):
+    """Age anchor = the NEWEST package file, never the dir mtime (retention.py
+    rule-B law: a payload prune refreshes the dir and must not reset the
+    clock). A dir with no package files anchors on its own mtime."""
+    newest = 0.0
+    for name in _GC_ANCHOR_FILES:
+        try:
+            newest = max(newest, (d / name).stat().st_mtime)
+        except OSError:
+            pass
+    if newest == 0.0:
+        try:
+            newest = d.stat().st_mtime
+        except OSError:
+            return 0.0
+    return max((time.time() - newest) / _GC_DAY, 0.0)
+
+
+def _gc_exit_reason(d):
+    """Terminality is the PRESENCE of runner_exit.json; the reason is recorded,
+    never matched — the stopped/blocked class folds into terminal (est-cjdo4
+    first-census recommendation). A corrupt record still reads terminal."""
+    try:
+        rec = json.loads((d / "runner_exit.json").read_text(encoding="utf-8",
+                                                             errors="replace"))
+    except (OSError, ValueError):
+        return "unreadable"
+    if isinstance(rec, dict) and rec.get("reason") is not None:
+        return str(rec.get("reason"))
+    return "unreadable"
+
+
+def _gc_meta_files(d):
+    """The metadata set to tar: every file in the run dir except the work/
+    subtree, *.corpus/ subtrees, oversized singletons, and lock identity
+    files. Bounded by construction (graph.json, run.json, runner_exit.json,
+    events.jsonl, nodes/ records, logs/, gates/, steer/, fanout-inputs/)."""
+    out, skipped_big = [], 0
+    stack = [d]
+    while stack:
+        cur = stack.pop()
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                if e.is_symlink():
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if e.name == "work" or e.name.endswith(_GC_META_SKIP_SUFFIX):
+                        continue
+                    stack.append(e.path)
+                elif e.name in ("runner.lock", "runner.lease", "wf.pid"):
+                    continue
+                elif e.stat(follow_symlinks=False).st_size > _GC_META_FILE_CAP:
+                    skipped_big += 1
+                else:
+                    out.append(Path(e.path))
+            except OSError:
+                pass
+    return out, skipped_big
+
+
+def _gc_is_payload_name(name):
+    low = name.lower()
+    return any(low.endswith(s) for s in _GC_PAYLOAD_SUFFIXES)
+
+
+def _gc_cut_payloads(d):
+    """Folded size-cap law (retention.py rule A): an over-cap terminal dir
+    additionally loses payload shapes (*.tar/.tgz/.gz/*.sqlite*/-wal/-shm/
+    *.db/*.zip files and backup/ subtrees) wherever they sit outside work/;
+    the small transcript/package files at the root ride until the age cut."""
+    removed = 0
+    stack = [d]
+    while stack:
+        cur = stack.pop()
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            continue
+        for e in entries:
+            try:
+                p = Path(e.path)
+                if p == d:
+                    continue
+                if e.is_dir(follow_symlinks=False):
+                    if e.name == "work":
+                        continue
+                    if e.name in _GC_PAYLOAD_DIRS:
+                        shutil.rmtree(p, ignore_errors=True)
+                        removed += 1
+                    else:
+                        stack.append(e.path)
+                elif e.is_file(follow_symlinks=False) and _gc_is_payload_name(e.name):
+                    p.unlink()
+                    removed += 1
+            except OSError:
+                pass
+    return removed
+
+
+def _gc_tar_metadata(d, cold_store, rid):
+    """Tar the metadata set and VERIFY the sha256 by re-reading the archive and
+    the sidecar before anything is cut (fail-closed toward keeping bytes).
+    Returns (archive_path, sha256, meta_skipped_big) or raises."""
+    import hashlib
+    import tarfile
+    cold_store.mkdir(parents=True, exist_ok=True)
+    arc = cold_store / f"{rid}.tar.gz"
+    side = Path(str(arc) + ".sha256")
+    files, skipped_big = _gc_meta_files(d)
+    with tarfile.open(arc, "w:gz") as tf:
+        for f in sorted(files):
+            tf.add(str(f), arcname=f"{rid}/{f.relative_to(d)}", recursive=False)
+    digest = hashlib.sha256(arc.read_bytes()).hexdigest()
+    side.write_text(f"{digest}  {arc.name}\n", encoding="utf-8")
+    rehash = hashlib.sha256(arc.read_bytes()).hexdigest()
+    reread = side.read_text(encoding="utf-8").split()[0]
+    if rehash != digest or reread != digest:
+        raise ValueError(f"gc: metadata archive hash verification failed for {arc}")
+    return arc, digest, skipped_big
+
+
+def _gc_git(cwd, *argv, timeout=30):
+    try:
+        return subprocess.run(["git", *argv], cwd=str(cwd),
+                              capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _gc_lane_verdict(path_str, run_dir):
+    """Type one declared lane. The verdict is an assessment, never an action:
+    `prunable` means a LINKED worktree that is MERGED and CLEAN (tracked AND
+    untracked); only that combination is ever pruned. Everything else —
+    dirty, unmerged, detached, main checkout, missing, unreadable repo —
+    is reported with its reason and survives."""
+    p = Path(path_str).expanduser()
+    if not p.is_absolute():
+        p = run_dir / p
+    row = {"path": str(p)}
+    try:
+        p = p.resolve()
+    except OSError:
+        pass
+    if not p.is_dir():
+        row["verdict"] = "missing"
+        return row
+    if _gc_git(p, "rev-parse", "--git-dir") is None:
+        row["verdict"] = "not_a_repo"
+        return row
+    st = _gc_git(p, "status", "--porcelain")
+    if st is None:
+        row["verdict"] = "error"
+        row["detail"] = "git status timed out or failed"
+        return row
+    if st.stdout.strip():
+        row["verdict"] = "dirty"
+        row["dirty_files"] = len(st.stdout.strip().splitlines())
+        return row
+    br = _gc_git(p, "rev-parse", "--abbrev-ref", "HEAD")
+    branch = (br.stdout.strip() if br and br.returncode == 0 else "")
+    row["branch"] = branch
+    if not branch or branch == "HEAD":
+        row["verdict"] = "detached"
+        return row
+    target = None
+    for cand in ("origin/HEAD", "refs/heads/main", "refs/heads/master"):
+        probe = _gc_git(p, "rev-parse", "--verify", "-q", cand)
+        if probe is not None and probe.returncode == 0:
+            target = cand
+            break
+    if target is None:
+        row["verdict"] = "unresolvable_target"
+        return row
+    anc = _gc_git(p, "merge-base", "--is-ancestor", "HEAD", target)
+    if anc is None or anc.returncode != 0:
+        row["verdict"] = "unmerged"
+        row["target"] = target
+        return row
+    if not (p / ".git").is_file():
+        row["verdict"] = "main_checkout"
+        return row
+    row["verdict"] = "prunable"
+    row["target"] = target
+    return row
+
+
+def _gc_lane_prune(row):
+    """Remove one prunable linked worktree (registration included) via the
+    repo's own verb — never rm -rf, so the admin dir stays consistent."""
+    p = Path(row["path"])
+    res = _gc_git(p, "worktree", "remove", str(p))
+    if res is not None and res.returncode == 0:
+        row["pruned"] = True
+        return True
+    row["pruned"] = False
+    row["prune_error"] = (res.stderr if res is not None else "git unavailable")[:200]
+    return False
+
+
+def _gc_int_arg(args, name, default):
+    if name not in args or args[name] is None:
+        return default, None
+    v = args[name]
+    try:
+        iv = int(v)
+    except (TypeError, ValueError):
+        return None, (f"gc: {name} must be an integer >= 0 "
+                      f"(got {v!r}) — nothing was cut")
+    if iv < 0:
+        return None, f"gc: {name} must be >= 0 (got {iv}) — nothing was cut"
+    return iv, None
+
+
+def act_gc(args):
+    """The ONE bounded reap-or-commit verb (est-orcj9.305). Default dry-run;
+    apply:true cuts. Deletion is gated THREE ways: only dirs matching the
+    run-id shape ^\\d{8}-\\d{6}-, only dirs whose runner_exit.json is PRESENT
+    (terminality by presence; reason recorded, never matched), only past the
+    grace window. Metadata is tarred with a verified sha256 before any cut;
+    the folded size-cap law additionally prunes payload shapes from over-cap
+    dirs. The lane pass audits worktrees DECLARED in terminal graphs and
+    prunes only MERGED-and-clean linked worktrees. Everything else is
+    reported, never touched — the landmine law (library/, dot-state, dash-date
+    residue survive an unlimited number of passes)."""
+    grace, err = _gc_int_arg(args, "grace_days", 2)
+    if err:
+        return {"error": err, "error_type": "gc_bad_arg"}
+    age, err = _gc_int_arg(args, "age_days", 14)
+    if err:
+        return {"error": err, "error_type": "gc_bad_arg"}
+    cap, err = _gc_int_arg(args, "cap_bytes", 4 * 1024 ** 3)
+    if err:
+        return {"error": err, "error_type": "gc_bad_arg"}
+    if grace > age:
+        return {"error": "gc: grace_days must not outrank age_days — the age cut "
+                         "would be unreachable while work still waits "
+                         f"(grace_days={grace}, age_days={age}); nothing was cut",
+                "error_type": "gc_bad_window"}
+    apply = bool(args.get("apply"))
+    if not isinstance(args.get("protect", []), list) or \
+            not all(isinstance(x, str) for x in args.get("protect", [])):
+        return {"error": "gc: protect must be a list of run-dir names; nothing was cut",
+                "error_type": "gc_bad_arg"}
+    protect = set(args.get("protect") or [])
+    given = args.get("runs_roots")
+    if given is not None and (not isinstance(given, list)
+                              or not all(isinstance(x, str) and x.strip() for x in given)):
+        return {"error": "gc: runs_roots must be a list of directory paths; nothing was cut",
+                "error_type": "gc_bad_arg"}
+    if given:
+        roots = [Path(x).expanduser() for x in given]
+        rel = [str(r) for r in roots if not r.is_absolute()]
+        if rel:
+            return {"error": f"gc: runs_roots must be absolute (got {', '.join(rel)}) "
+                             "— the same fail-closed law as settings.runs_root; "
+                             "nothing was cut",
+                    "error_type": "gc_bad_arg"}
+    else:
+        roots = [_common.runs_root()]
+        legacy = _common.launch_runs_root()
+        if legacy != roots[0]:
+            roots.append(legacy)   # the same pair list() reads: profile-scoped doors
+                                   # must reap the launch-root husks too
+    roots_absent = [str(r) for r in roots if not r.is_dir()]
+    roots = [r for r in roots if r.is_dir()]
+    cold = Path(str(args.get("cold_store") or (roots[0] / "gc-archive"))).expanduser() \
+        if roots else None
+
+    counts = {"scanned": 0, "terminal": 0, "non_run_id": 0, "protected": 0,
+              "live_or_husk": 0, "in_grace": 0, "work_cut": 0, "whole_cut": 0,
+              "payload_cut": 0, "archive_failed": 0, "symlinks_skipped": 0,
+              "already_reaped": 0}
+    report = {"non_run_id": [], "live_or_husk": [], "protected": [],
+              "roots_absent": roots_absent}
+    cuts = []
+    cuts_omitted = 0
+    lane_decls = {}          # path -> {"runs": [ids], "run_dir": Path}
+    seen = set()
+    freed = 0
+    for root in roots:
+        try:
+            entries = sorted(os.scandir(root), key=lambda e: e.name)
+        except OSError:
+            continue
+        for e in entries:
+            if e.name == cold.name:
+                continue
+            if not e.is_dir(follow_symlinks=False):
+                if e.is_dir(follow_symlinks=True):
+                    counts["symlinks_skipped"] += 1
+                continue
+            d = Path(e.path)
+            if d.name in seen:
+                continue
+            seen.add(d.name)
+            counts["scanned"] += 1
+            if not _GC_RUNID_RE.match(d.name):
+                counts["non_run_id"] += 1
+                if len(report["non_run_id"]) < _GC_REPORT_CAP:
+                    report["non_run_id"].append(d.name)
+                continue
+            if (d / _GC_WORKCUT_STAMP).exists():
+                counts["already_reaped"] += 1
+                continue     # work was cut by a prior pass; the age cut still owns this dir
+            if (d / ".owner-held").exists() or (d / "OWNER_HELD").exists():
+                counts["protected"] += 1
+                report["protected"].append({"run_id": d.name, "by": "marker"})
+                continue
+            if d.name in protect:
+                counts["protected"] += 1
+                report["protected"].append({"run_id": d.name, "by": "pin"})
+                continue
+            if not (d / "runner_exit.json").exists():
+                counts["live_or_husk"] += 1
+                if len(report["live_or_husk"]) < _GC_REPORT_CAP:
+                    report["live_or_husk"].append(
+                        {"run_id": d.name, "age_days": round(_gc_age_days(d), 1)})
+                continue
+            counts["terminal"] += 1
+            reason = _gc_exit_reason(d)
+            try:
+                graph = json.loads((d / "graph.json").read_text(
+                    encoding="utf-8", errors="replace"))
+            except (OSError, ValueError):
+                graph = {}
+            for node in (graph.get("nodes") or []):
+                if isinstance(node, dict) and isinstance(node.get("repo"), str) \
+                        and node["repo"].strip():
+                    rp = Path(node["repo"]).expanduser()
+                    if not rp.is_absolute():
+                        rp = d / rp
+                    decl = lane_decls.setdefault(str(rp), {"runs": [], "run_dir": d})
+                    if d.name not in decl["runs"]:
+                        decl["runs"].append(d.name)
+            age_days = _gc_age_days(d)
+            if age_days < grace:
+                counts["in_grace"] += 1
+                continue
+            cut = "whole" if age_days >= age else "work"
+            size = _gc_dir_bytes(d)
+            row = {"run_id": d.name, "cut": cut, "exit_reason": reason,
+                   "age_days": round(age_days, 1), "bytes": size}
+            counts["work_cut" if cut == "work" else "whole_cut"] += 1
+            if apply:
+                try:
+                    arc, digest, meta_big = _gc_tar_metadata(d, cold, d.name)
+                    row["archive"], row["sha256"] = str(arc), digest
+                    if meta_big:
+                        row["meta_skipped_big"] = meta_big
+                except (OSError, ValueError) as exc:
+                    counts["archive_failed"] += 1
+                    row["error"] = str(exc)[:200]
+                    if len(cuts) < _GC_CUT_CAP:
+                        cuts.append(row)
+                    else:
+                        cuts_omitted += 1
+                    continue
+                if cut == "whole":
+                    shutil.rmtree(d, ignore_errors=True)
+                    freed += size
+                else:
+                    work = d / "work"
+                    before = size
+                    if work.is_dir():
+                        shutil.rmtree(work, ignore_errors=True)
+                    if _gc_dir_bytes(d) > cap and _gc_cut_payloads(d):
+                        counts["payload_cut"] += 1
+                    try:
+                        (d / _GC_WORKCUT_STAMP).write_text(
+                            f"{int(time.time())} {row.get('sha256', '')}\n",
+                            encoding="utf-8")
+                    except OSError:
+                        pass
+                    freed += max(before - _gc_dir_bytes(d), 0)
+            if len(cuts) < _GC_CUT_CAP:
+                cuts.append(row)
+            else:
+                cuts_omitted += 1
+
+    lanes = []
+    pruned = 0
+    for path_str in sorted(lane_decls):
+        decl = lane_decls[path_str]
+        row = _gc_lane_verdict(path_str, decl["run_dir"])
+        row["runs"] = decl["runs"]
+        if row["verdict"] == "prunable" and apply:
+            if _gc_lane_prune(row):
+                pruned += 1
+        lanes.append(row)
+
+    out = {"ok": True, "action": "gc", "applied": apply,
+           "roots": [str(r) for r in roots],
+           "cold_store": str(cold) if cold else None,
+           "grace_days": grace, "age_days": age, "cap_bytes": cap,
+           "counts": counts, "bytes_reclaimed": freed if apply else
+           sum(c["bytes"] for c in cuts),
+           "cuts": cuts, "cuts_omitted": cuts_omitted,
+           "report": report,
+           "lanes": lanes,
+           "prunable_lanes": sum(1 for x in lanes if x["verdict"] == "prunable"),
+           "pruned_lanes": pruned}
+    return out
+
+
 ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act_wait, "release": act_release,
            "release_lock": act_release_lock,
            "steer": act_steer, "inbox": act_inbox, "amend": act_amend, "diff": act_diff, "stop": act_stop, "kill": act_kill, "redrive": act_redrive, "list": act_list,
            "save": act_save, "submit": act_submit, "library": act_library,
-           "doctor_version": act_doctor_version, "validate": act_validate}
+           "doctor_version": act_doctor_version, "validate": act_validate, "gc": act_gc}
 
 def handle(args, **kwargs):
     try:
