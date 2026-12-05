@@ -6194,11 +6194,8 @@ def seat_wait_view(per_index, now_s=None):
     oldest = min(per_index.items(),
                  key=lambda kv: (str(kv[1].get("since") or ""), str(kv[0])))[1]
     start = _iso_epoch(oldest.get("since"))
-    try:
-        age = None if start is None else \
-            int((now_s if now_s is not None else _time.time()) - start)
-    except (TypeError, ValueError):
-        age = None
+    age = (int((now_s if now_s is not None else _time.time()) - start)
+           if start is not None else None)
     view = {"since": oldest.get("since"), "age_s": age, "cap": oldest.get("cap"),
             "spawn": oldest.get("spawn")}
     idxs = sorted(i for i in per_index if isinstance(i, int))
