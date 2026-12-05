@@ -47,7 +47,7 @@ incidents that bought each rule.
   atomically with ticket creation — a cancel landing at any earlier moment is
   decided at the creation instant; r3 extended the same poll contract to the
   parent's admit mutex (probe `parent-admit-lock-probes.json`).
-- **est-2ek.1.856 — the band.** Cap resolution bounds the knob to [4, 64] (or the `0`
+- **est-2ek.1.856 — the band.** Cap resolution bounds the knob to [4, 128] (or the `0`
   off-sentinel) through the ONE validator (`wfcommon.seat_max_seats`); an
   invalid value raises typed `seat_cap` before any ticket is written — a
   typo'd cap is never recorded as pool truth and never silently falls back to

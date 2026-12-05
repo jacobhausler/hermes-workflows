@@ -15,7 +15,7 @@ Fix contract:
     > config workflows.max_seats (core-first
     load_config_readonly, stdlib lite-scan on bare hosts) > SEATS_DEFAULT.
     An operator-named cap must be an integer in [SEAT_CAP_FLOOR=4,
-    SEAT_CAP_CEILING=64] or the explicit 0 off-sentinel (the documented
+    SEAT_CAP_CEILING=128] or the explicit 0 off-sentinel (the documented
     est-g255 WORKFLOW_MAX_SEATS=0 guidance); anything else raises
     SeatCapError naming the knob. bool is a typo shape, not a cap.
     There is no per-run graph cap key: the pool's recorded .cap
@@ -90,8 +90,19 @@ check("C1d: cap below the floor (3) raises SeatCapError naming the knob — neve
 got, err = env_cap(32, home=_tmp)
 check("C1e-a: a deliberate raise (32) is admitted by the widened bracket (hw-e65)",
       got == 32 and err is None, f"got={got} err={err}")
-got, err = env_cap(65, home=_tmp)
-check("C1e: cap above the ceiling (65) raises SeatCapError", got is None and err and "65" in err,
+got, err = env_cap(64, home=_tmp)
+check("C1e-b: the old ceiling (64) is a deliberate raise, admitted",
+      got == 64 and err is None, f"got={got} err={err}")
+got, err = env_cap(100, home=_tmp)
+check("C1e-c: the operator-measured 100-seat pool (est-40zxg.3) is admitted",
+      got == 100 and err is None, f"got={got} err={err}")
+got, err = env_cap(128, home=_tmp)
+check("C1e-d: the new ceiling (128) is inclusive", got == 128 and err is None,
+      f"got={got} err={err}")
+_band = f"[{wfc.SEAT_CAP_FLOOR}, {wfc.SEAT_CAP_CEILING}]"
+got, err = env_cap(wfc.SEAT_CAP_CEILING + 1, home=_tmp)
+check(f"C1e: cap above the ceiling ({wfc.SEAT_CAP_CEILING + 1}) raises SeatCapError naming the band",
+      got is None and err and str(wfc.SEAT_CAP_CEILING + 1) in err and _band in err,
       f"got={got} err={err}")
 got, err = env_cap("banana", home=_tmp)
 check("C1f: unparseable cap raises with 'not an integer'",
@@ -115,7 +126,7 @@ with patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": Non
         err = str(e)
 check("C2a: config workflows.max_seats is read on bare hosts (stdlib lite-scan)", got == 6,
       f"got={got} err={err}")
-(_cfg_home / "config.yaml").write_text("model:\n  default: x\n\nworkflows:\n  max_seats: 99\n")
+(_cfg_home / "config.yaml").write_text("model:\n  default: x\n\nworkflows:\n  max_seats: 200\n")
 with patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": None}), \
      patch.dict(os.environ, {"HERMES_HOME": str(_cfg_home)}):
     os.environ.pop("WORKFLOW_MAX_SEATS", None)
@@ -124,8 +135,8 @@ with patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": Non
         got = wfc.seat_max_seats()
     except wfc.SeatCapError as e:
         err = str(e)
-check("C2b: config cap outside [4,64] raises naming config workflows.max_seats",
-      got is None and err and "config workflows.max_seats" in err and "99" in err,
+check(f"C2b: config cap outside {_band} raises naming config workflows.max_seats",
+      got is None and err and "config workflows.max_seats" in err and "200" in err,
       f"got={got} err={err}")
 (_cfg_home / "config.yaml").write_text("model:\n  default: x\n\nworkflows:\n  max_seats: 6\n")
 with patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": None}), \
@@ -186,6 +197,13 @@ with tempfile.TemporaryDirectory(prefix="cap856-door-") as td:
         off = door.act_run({"graph": mini_graph(), "hermes_bin": FAKE})
     check("C3f: WORKFLOW_MAX_SEATS=0 (documented opt-out) still launches — the door must not turn the escape hatch into a refusal",
           bool(off.get("run_id")), json.dumps(off)[:200])
+    with patch.dict(os.environ, HERMES_HOME=td, WF_RUNS_ROOT=str(home / "workflows"),
+                    WORKFLOW_MAX_SEATS="100"), \
+         patch.dict(sys.modules, {"hermes_cli.config": None, "hermes_constants": None}), \
+         patch.object(door, "_spawn_runner"):
+        wide = door.act_run({"graph": mini_graph(), "hermes_bin": FAKE})
+    check("C3g: a 100-seat operator pool (est-40zxg.3) passes the door — the refusal band is not a capacity wall",
+          bool(wide.get("run_id")), json.dumps(wide)[:200])
 
 # ---------- C4: the runner fails the node typed seat_cap, never a blind spawn --
 HOME_R = HERE / "home-856-cap-runner"
