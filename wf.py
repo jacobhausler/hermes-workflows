@@ -8306,7 +8306,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # (time.time_ns() at the Popen instant) — a second-precision `started`
     # cannot disprove a same-second stale file, so it fails closed (None).
     harvest_anchor = _adopt_harvest_anchor(child)
-    wall = node.get("timeout", meta.get("node_timeout", 900))
+    wall = _node_wall(node, meta)
     deadline = started_epoch + wall if wall is not None else float("inf")
     timed_out = cancelled = extended = False
     _adopt_extra_s = 0                       # E24: the ONE adopted grant, if earned
@@ -8662,6 +8662,27 @@ def _stale_spawn_refusal(run, node, byid):
 # record (wall_account) and its prose twin (_wall_truth_phrase) names
 # declared-vs-effective and EVERY grant/clamp that moved the wall — an owner
 # never sees a wall the author didn't write.
+def _node_wall(node, meta):
+    """The wall-resolution law in ONE point: node `timeout` > run meta
+    `node_timeout` > the 900 floor. A numeric value rides through VERBATIM
+    (type and value untouched — E24's wall_account and node.timeout_clamped
+    echo the author's number exactly, so no re-typing here). A present-but-
+    unusable value (non-numeric, bool, None) or a non-positive one degrades
+    to the 900 floor: the guard _ratelimit_park once inlined in its try is
+    the law's, not the park's (x067 fold). The dead-timeout:None=forever-wall
+    shape the deadline-site belts used to ride cannot exist on a runner input:
+    the door validates a node timeout to a number in (0, 86400] and
+    apply_graph_defaults bakes a shape/default preset over any absent-or-null
+    key before the runner ever reads a graph."""
+    raw = (node or {}).get("timeout", meta.get("node_timeout", 900))
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw > 0:
+        return raw
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return 900.0
+    return v if v > 0 else 900.0
+
 def _wall_truth_phrase(acct):
     declared, effective = acct.get("declared_s"), acct.get("effective_s")
     bits = [f"declared {declared}s"]
@@ -8894,10 +8915,10 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     except OSError as e:   # B1 is an add-on: a bake failure must never kill the spawn
         log(run, "steer.bake.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         steer_file, steer_cur, steer_hwm = "", "", 0
-    wall = wall_s if wall_s is not None else node.get("timeout", meta.get("node_timeout", 900))
+    wall = wall_s if wall_s is not None else _node_wall(node, meta)
     # E24: `wall` above is the BAKE starting point; the account keeps the
     # author's declared number separate from every move made against it.
-    _declared_s = node.get("timeout", meta.get("node_timeout", 900))
+    _declared_s = _node_wall(node, meta)
     _clamp_reasons = []
     if wall_s is not None and wall != _declared_s:
         _clamp_reasons.append("resume_wall")     # work-metered resume fare (#24)
@@ -8993,7 +9014,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # est-g2xx (B): take a GLOBAL agent seat BEFORE the spawn clock starts (a seat
     # wait must never eat the silence window or the wall). Full = BLOCK, bounded
     # by the node wall; expiry is a typed seat_wait failure, never a blind spawn.
-    _seat_wall = node.get("timeout", meta.get("node_timeout", 900))
+    _seat_wall = _node_wall(node, meta)
     _seat_w0 = time.time()
     _cancelled = (lambda: meta["_stop"].is_set() or _lane_killed(run, node["id"])
                   or (seat_cancel is not None and seat_cancel.is_set()))
@@ -9376,7 +9397,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         deadline = t0 + wall if wall is not None else float("inf")
         silence_deadline = t0 + first_msg_s if first_msg_s > 0 else None
         timeout_s = wall if isinstance(wall, (int, float)) \
-            else node.get("timeout", meta.get("node_timeout", 900))
+            else _node_wall(node, meta)
         final_reply = ""
         # #61: live tree accounting — children are attributed to this spawn ONLY
         # while it lives (after death+reap they reparent); the pgid walk reaches the
@@ -10125,12 +10146,7 @@ def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
     if r.get("status") != "failed" or r.get("error_class") != "ratelimit":
         return r
     interval, jitfrac = _ratelimit_conf_params(meta)
-    try:
-        wall = float((node or {}).get("timeout", meta.get("node_timeout", 900)))
-    except (TypeError, ValueError):
-        wall = 900.0
-    if not wall or wall <= 0:
-        wall = 900.0
+    wall = _node_wall(node, meta)
     banner = str(r.get("ratelimit_banner") or "")
     bm = _RATELIMIT_BANNER_RE.search(banner) or _RATELIMIT_BANNER_RE.search(str(r.get("raw") or ""))
     model = (bm.group(1).rstrip(".") if bm else None) or \
