@@ -992,6 +992,24 @@ def requires_errors(nodes, parents=None):
 
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
+
+def _reject_unknown(container, allowed, field_fmt, msg_fmt, skip=()):
+    """The ONE unknown-key rejection loop of the closed grammar (exec-W3 x259
+    merge): yields (field, msg) for every key of CONTAINER outside ALLOWED,
+    byte-identical to the seven hand-spelled loops it replaced. FIELD_FMT names
+    the key as `{k}` via literal replacement (an id carrying braces stays
+    inert); MSG_FMT goes through str.format, so `{k}` / `{k!r}` name the key and
+    the allowed set renders as `{allowed}` (Python list repr) or
+    `{allowed_json}` (json.dumps repr). SKIP names keys a dedicated block below
+    reports itself (no double-report): subtracted before the sort, which yields
+    exactly what the old in-loop continue did."""
+    allowed = set(allowed)
+    for k in sorted(set(container) - allowed - set(skip)):
+        yield (field_fmt.replace("{k}", k),
+               msg_fmt.format(k=k, allowed=sorted(allowed),
+                              allowed_json=json.dumps(sorted(allowed))))
+
+
 # Closed grammar (Q2): an unknown key is a REJECTED key, never a silently ignored one.
 # W3 merge (x258): the names every node kind re-declared live ONCE here; each closed
 # set below is this shared core UNION a per-type delta. The four derived values are
@@ -1507,8 +1525,9 @@ def _defaults_errors(d):
         errs.append({"node": None, "field": field, "msg": msg})
     if not isinstance(d, dict):
         return [{"node": None, "field": "defaults", "msg": "defaults must be an object"}]
-    for k in sorted(set(d) - DEFAULTS_KEYS):
-        E(f"defaults.{k}", "unknown key; allowed: " + json.dumps(sorted(DEFAULTS_KEYS)))
+    for field, msg in _reject_unknown(d, DEFAULTS_KEYS, "defaults.{k}",
+                                      "unknown key; allowed: {allowed_json}"):
+        E(field, msg)
     for k, hi in (("timeout", 86400), ("max_turns", 200)):
         v = d.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
@@ -2109,16 +2128,19 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             # ids) still surface below in one pass; only the per-type key grammar
             # (undefined without a type) is skipped via _type_keys below.
         if _type_keys is not None:
-            for k in sorted(set(n) - _type_keys):
-                # dedicated errors below own these keys (clearer messages, no double-report)
-                if t == "agent" and k == "wait":
-                    continue
-                if t == "gate" and k == "inputs":
-                    continue
-                if k in ("after_partial", "order_only"):
-                    continue  # the dedicated blocks below name the key (echo-meaningless / type)
-                E(nid, k, "unknown key; allowed: " + json.dumps(sorted(_type_keys)),
-                  example=_door_example("unknown_node_key"))
+            # dedicated errors below own these keys (clearer messages, no
+            # double-report); after_partial/order_only: the dedicated blocks
+            # below name the key (echo-meaningless / type). The skip set is the
+            # old in-loop continue, hoisted.
+            _owned = {"after_partial", "order_only"}
+            if t == "agent":
+                _owned.add("wait")
+            elif t == "gate":
+                _owned.add("inputs")
+            for field, msg in _reject_unknown(n, _type_keys, "{k}",
+                                              "unknown key; allowed: {allowed_json}",
+                                              skip=_owned):
+                E(nid, field, msg, example=_door_example("unknown_node_key"))
         for a in n.get("after", []):
             if a not in idset:
                 # w1-19: the door's example-and-did-you-mean policy applies to
@@ -2422,10 +2444,9 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "fanout", "fanout must be an object",
                       example=_door_example("fanout_shape"))
                 else:
-                    for k in sorted(set(fo) - FANOUT_KEYS):
-                        E(nid, f"fanout.{k}", "unknown key; allowed: "
-                                              + json.dumps(sorted(FANOUT_KEYS)),
-                          example=_door_example("fanout_shape"))
+                    for field, msg in _reject_unknown(fo, FANOUT_KEYS, "fanout.{k}",
+                                                      "unknown key; allowed: {allowed_json}"):
+                        E(nid, field, msg, example=_door_example("fanout_shape"))
                     if fo.get("items") is None and not fo.get("items_from"):
                         E(nid, "fanout", "fanout needs items or items_from",
                           example=_door_example("fanout_shape"))
@@ -2546,9 +2567,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "consolidate", "consolidate must be an object "
                                           "(keys: " + json.dumps(sorted(CONSOLIDATE_KEYS)) + ")")
                 else:
-                    for k in sorted(set(con) - CONSOLIDATE_KEYS):
-                        E(nid, f"consolidate.{k}", "unknown key; allowed: "
-                                                  + json.dumps(sorted(CONSOLIDATE_KEYS)))
+                    for field, msg in _reject_unknown(con, CONSOLIDATE_KEYS,
+                                                      "consolidate.{k}",
+                                                      "unknown key; allowed: {allowed_json}"):
+                        E(nid, field, msg)
                     _f = con.get("from")
                     if not isinstance(_f, str) or not _f.strip():
                         E(nid, "consolidate.from", "consolidate.from must name the "
@@ -3333,8 +3355,9 @@ def params_errors(graph):
         if not isinstance(d, dict):
             E(f, "declaration must be an object (kind/desc/domain/default)")
             continue
-        for k in sorted(set(d) - PARAM_KEYS):
-            E(f"{f}.{k}", f"unknown key; allowed: {sorted(PARAM_KEYS)}")
+        for field, msg in _reject_unknown(d, PARAM_KEYS, f + ".{k}",
+                                          "unknown key; allowed: {allowed}"):
+            E(field, msg)
         kind_ = d.get("kind")
         if kind_ not in ("pin", "tune"):
             E(f + ".kind", 'kind must be "pin" or "tune"')
@@ -3371,8 +3394,10 @@ def params_errors(graph):
                 E(f"nodes.{nid}.where", "where must be an object {param, in}")
                 w = None
             else:
-                for k in sorted(set(w) - _WHERE_KEYS):
-                    E(f"nodes.{nid}.where.{k}", f"unknown key; allowed: {sorted(_WHERE_KEYS)}")
+                for field, msg in _reject_unknown(w, _WHERE_KEYS,
+                                                  f"nodes.{nid}.where.{{k}}",
+                                                  "unknown key; allowed: {allowed}"):
+                    E(field, msg)
                 ps = w.get("param")
                 dp = p.get(ps) if isinstance(ps, str) and ps in declared else None
                 if dp is None:
@@ -3438,8 +3463,9 @@ def run_context_contract_errors(graph):
         E("run_context", "run_context contract must be a non-empty object "
                          "(required and/or defaults)")
         return errs
-    for key in sorted(set(c) - {"required", "defaults"}):
-        E(f"run_context.{key}", 'unknown key; allowed: ["defaults", "required"]')
+    for field, msg in _reject_unknown(c, {"required", "defaults"}, "run_context.{k}",
+                                      'unknown key; allowed: {allowed_json}'):
+        E(field, msg)
     if "required" in c:
         req = c["required"]
         if (not isinstance(req, list) or not req
