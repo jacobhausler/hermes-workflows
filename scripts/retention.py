@@ -58,14 +58,13 @@ import os
 import re
 import shutil
 import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 GIB = 1024 ** 3
 PACKAGE_FILES = ("run.json", "graph.json", "runner_exit.json", "events.jsonl",
-                 "spawn-ledger.jsonl", "run_state.json")
+                 "spawn-ledger.jsonl")
 PAYLOAD_PATTERNS = (".tar", ".tar.gz", ".tgz", ".gz", ".sqlite", ".sqlite3",
                     "-wal", ".db", ".zip")
 PAYLOAD_DIRS = ("backup",)
@@ -212,8 +211,6 @@ def match_payload_files(d):
                     low = e.name.lower()
                     if any(low.endswith(p) or p in low for p in PAYLOAD_PATTERNS
                            if p.startswith(".") or p.startswith("-")):
-                        hits.append(Path(e.path))
-                    elif low.endswith((".tar", ".tgz")):
                         hits.append(Path(e.path))
             except OSError:
                 pass
