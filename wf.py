@@ -4352,7 +4352,7 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # The spawn already happened, so this is not a preflight
                            # refusal: terminal like budget_exhausted — absent from
                            # every retry/fallback whitelist, outside BOTH ladders.
-                           "ceiling_exceeded",
+                           "ceiling_exceeded", "submit_outcome_unknown",
                            # est-2ek.1.660: a (re-)drive refused at startup because a
                            # declared lane still carries the dead attempt's
                            # uncommitted TRACKED wreckage — bank it, then re-drive.
@@ -4443,7 +4443,7 @@ _NATIVE_REQUEST_REFUSALS = {
     "provider_request_ceiling_unsupported_route": "config_input",
 }
 
-def _typed_error_class(report_path):
+def _typed_error_class(report_path, *, pid, allow_native_refusal=True):
     """Classify the quiet turn report, never the child's prose."""
     try:
         rec = json.loads(report_path.read_text())
@@ -4452,11 +4452,22 @@ def _typed_error_class(report_path):
     if not isinstance(rec, dict):
         return None, ""
     reason = str(rec.get("turn_exit_reason") or "")
+    if reason == "submit_outcome_unknown":
+        if (type(rec.get("pid")) is int and rec["pid"] == pid
+                and type(rec.get("exit_code")) is int and rec["exit_code"] == 1):
+            return reason, reason
+        return None, ""
     if reason in _NATIVE_REQUEST_REFUSALS:
-        return _NATIVE_REQUEST_REFUSALS[reason], reason
+        return (_NATIVE_REQUEST_REFUSALS[reason], reason) if allow_native_refusal else (None, "")
     if any(t in reason.lower() for t in _CAP_TOKENS):
         return "cap_exhausted", reason        # sprint101 #3: was 'max_turns'
     return None, reason
+
+
+def _unresolved_submit(out, ms, **evidence):
+    return {"status": "failed", "error_class": "submit_outcome_unknown",
+            "error": "Submit outcome unknown. Check the existing admission before resubmitting.",
+            "raw": out[-2000:], "ms": ms, **evidence}
 
 
 def _note_turn_tier(run, node_id, report_path):
@@ -6327,6 +6338,8 @@ def _kill_adopted(pid):
 # on that path, which is why it is pinned here.
 
 RUNNER_PID_ENV = "HERMES_WF_RUNNER_PID"      # spawn pin: the runner's own pid
+_QUIET_DEADLINE_NS_ENV = "HERMES_QUIET_DEADLINE_MONOTONIC_NS"
+_QUIET_REPORT_HEADROOM_NS = 2_000_000_000
 # est-6226: the ONE reason string for an external signal death (see
 # _install_runner_term_cleanup). wfcommon.is_external_kill is its single
 # classifier; the reaper/dispatcher must never re-derive it from prose.
@@ -8375,23 +8388,28 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     evd = {"log_path": str(lp), "pid": pid, "started": child.get("started"),
            "spawn": child.get("attempt"), "skey": skey_base, "adopted": True,
            "attempts": (child.get("attempt") or 0) + 1}
-    if cancelled:
-        if _lane_killed(run, nid) and not meta["_stop"].is_set():
-            # est-2lcp8: the adoption seam ends the whole child tree too —
-            # _kill_adopted's killpg cannot reach setsid escapees; quiesce the
-            # attributed descendants and ride the proof on the record.
-            _kt = _lane_kill_endtree(meta, nid, pid=pid, seen=tree_seen)
-            if _kt:
-                evd.update(_kt)
-            return {"status": "failed", "error": "killed by lane kill (action=kill)",
-                    "error_class": "killed", "raw": "", "ms": ms, **evd}
+    if cancelled and _lane_killed(run, nid) and not meta["_stop"].is_set():
+        # est-2lcp8: the adoption seam ends the whole child tree too —
+        # _kill_adopted's killpg cannot reach setsid escapees; quiesce the
+        # attributed descendants and ride the proof on the record.
+        _kt = _lane_kill_endtree(meta, nid, pid=pid, seen=tree_seen)
+        if _kt:
+            evd.update(_kt)
+        return {"status": "failed", "error": "killed by lane kill (action=kill)",
+                "error_class": "killed", "raw": "", "ms": ms, **evd}
+    tclass, treason = _typed_error_class(report_path, pid=pid)
+    if cancelled and tclass != "submit_outcome_unknown":
         return {"status": "failed", "error": "cancelled by stop", "error_class": "cancelled",
                 "raw": "", "ms": ms, **evd}
     try:
         out = lp.read_text(errors="replace")
     except Exception:
         out = ""
-    tclass, treason = _typed_error_class(report_path)
+    if tclass == "submit_outcome_unknown":
+        _note_turn_tier(run, nid, report_path)
+        try: os.unlink(report_path)
+        except OSError: pass
+        return _unresolved_submit(out, ms, **evd)
     final_reply = ""
     try:
         _rep = json.loads(Path(report_path).read_text())
@@ -9057,6 +9075,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "seat_wait", "ms": int((time.time() - _seat_w0) * 1000),
                 "spawn": spawn_no, "attempts": 1, **route}
     t0 = time.time()
+    t0_mono_ns = time.monotonic_ns()
     t0_ns = time.time_ns()      # est-c4wx4 R4: the workdir mtime anchor at platform-fine
                                 # granularity — float seconds cannot disprove a same-second stale file
     # wf159c finding 1 (wall-clamp) READ EARLY + #24 env stamp (take-over graft):
@@ -9075,6 +9094,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 _clamp_reasons.append("park_cap")    # wall — named at the bake, never silent
     if wall is not None and isinstance(meta.get("retry"), dict):
         env["HERMES_WF_SPAWN_WALL_S"] = str(wall)
+    env.pop(_QUIET_DEADLINE_NS_ENV, None)
+    if (isinstance(wall, (float, int)) and not isinstance(wall, bool)
+            and 0 < (span_ns := wall * 1_000_000_000) < (1 << 63)):
+        span_ns = int(span_ns)
+        headroom_ns = min(span_ns // 5, _QUIET_REPORT_HEADROOM_NS)
+        env[_QUIET_DEADLINE_NS_ENV] = str(t0_mono_ns + span_ns - headroom_ns)
     proc = None
     reg_key = None
     hb_path = None
@@ -9496,9 +9521,12 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     pass
                 break
             time.sleep(0.1)
-        if (rc is not None and rc >= 0 and not early_death
-                and (rc != 0 or node.get("max_api_calls") is not None)):
-            tclass, treason = _typed_error_class(report_path)
+        if proc is not None:
+            normal_exit = rc is not None and rc >= 0 and not early_death
+            tclass, treason = _typed_error_class(
+                report_path, pid=proc.pid,
+                allow_native_refusal=normal_exit and (rc != 0 or node.get("max_api_calls") is not None),
+            )
         _clean_exit = True
     except BaseException:
         # est-g255 P255-4: a failure anywhere after Popen (setup or poll) never
@@ -9532,9 +9560,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # (idempotent per pid; a runner dying mid-spawn simply leaves the row
         # open — the exemption hint errs on the side of not-killing).
         ledger_row(meta, "child_end", proc.pid, node=node["id"], index=index, skey=skey)
-        # The typed refusal is a failure even when the child exits zero.
+        # Record typed refusals and unresolved submissions even if the child reported exit zero.
         if (timed_out or early_death or (rc is not None and rc != 0)
-                or tclass in _NATIVE_REQUEST_REFUSALS.values()):
+                or tclass == "submit_outcome_unknown" or tclass in _NATIVE_REQUEST_REFUSALS.values()):
             _note_turn_tier(run, node["id"], report_path)
             try:   # #5: the final message rides the death record BEFORE unlink
                 _rep = json.loads(Path(report_path).read_text())
@@ -9618,6 +9646,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "ceiling_exceeded", "raw": (out or "")[-2000:], "ms": ms,
                 "ceiling": {_ck: _cv}, "ceiling_observed": _ov,
                 "final": final_reply, **sk, **evd}
+    if tclass == "submit_outcome_unknown":
+        return _unresolved_submit(out, ms, **{**sk, **evd})
     if early_death:
         return {"status": "failed",
                 "error": f"early_death: child produced no output within {first_msg_s}s of spawn "

@@ -1,0 +1,1 @@
+Read the runner exit receipt before the node records. A runner that finishes during `status` can no longer mark an earlier node snapshot `done` before its last output appears. Already-recorded terminal verdicts still protect completed runs from being resumed.

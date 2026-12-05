@@ -1,0 +1,30 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "Preserve custody when a prompt reply is lost",
+    "subtitle": "The original prompt may already have run. Use the existing child report to distinguish an unknown submission from ordinary process failure.",
+    "quality_profile": "showcase",
+    "output": "submit-custody.html"
+  },
+  "lanes": [
+    {"id": "old", "label": "OLD: process exit is not evidence of prompt outcome", "variant": "exception"},
+    {"id": "shared", "label": "Shared: one native process owns the original submission"},
+    {"id": "new", "label": "NEW: the report wins over harvest, retry and cancellation"}
+  ],
+  "nodes": [
+    {"id": "child", "lane": "shared", "col": 0, "type": "backend", "label": "Native quiet child", "sublabel": "after the workflow seat is held", "width": 230},
+    {"id": "lost", "lane": "old", "col": 1, "type": "security", "label": "Reply is lost", "sublabel": "exit code and stdout alone", "tag": "root cause", "width": 230},
+    {"id": "old_harvest", "lane": "old", "col": 2, "type": "backend", "label": "Generic settlement", "sublabel": "may retry or harvest a fence", "width": 230},
+    {"id": "cutoff", "lane": "new", "col": 1, "type": "backend", "label": "Fresh monotonic cutoff", "sublabel": "leave time to report before hard wall", "width": 230},
+    {"id": "report", "lane": "new", "col": 2, "type": "database", "label": "PID-bound quiet report", "sublabel": "submit_outcome_unknown", "width": 230},
+    {"id": "terminal", "lane": "new", "col": 3, "type": "security", "label": "Terminal unknown", "sublabel": "no resend, harvest or cancel override", "width": 235}
+  ],
+  "edges": [
+    {"id": "o1", "from": "child", "to": "lost", "label": "lost acknowledgement"},
+    {"id": "o2", "from": "lost", "to": "old_harvest", "label": "ambiguous"},
+    {"id": "n1", "from": "child", "to": "cutoff", "label": "new spawn"},
+    {"id": "n2", "from": "cutoff", "to": "report", "label": "no definitive receipt"},
+    {"id": "n3", "from": "report", "to": "terminal", "label": "same child PID"}
+  ]
+}

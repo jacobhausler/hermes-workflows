@@ -6386,6 +6386,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # (PR #47 round-3 sibling gap: 50 rows spawned 50 children).
     _lock_state = lock_state if lock_state is not None else runner_lock_state(r)
     live = runner_alive(r, lock_state=_lock_state)
+    # The writer commits node records before publishing its exit receipt.
+    # Read in reverse order so a new done verdict cannot promote an older
+    # snapshot that missed the last node's output.
+    exit_state = runner_exit_read(r)
     try:
         events_text = (r / "events.jsonl").read_text()
     except (OSError, UnicodeError):
@@ -6519,12 +6523,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                       for row in external_effect_receipts(n, recs[n["id"]]))
     if unreceipted and status == "done":
         status = "failed"  # committed artifacts remain done; publication is owed
-    exit_state = runner_exit_read(r)
-    # Honest status: the runner's own graph-bound verdict in runner_exit.json
-    # OUTRANKS the pid-liveness guess. A fresh runner deletes the record at boot
-    # (wf.py), so a present, fingerprint-valid record was written by a runner
-    # process that already exited — a recycled/stale pid reading "live" must not
-    # keep a finished run looking running (or an exited one look resumable).
+    # A validated exit already present before the node reads still outranks
+    # stale PID liveness, including pre-existing on_exit recovery claims.
     verdict = str((exit_state or {}).get("reason") or "")
     if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()):
         status = "done"
