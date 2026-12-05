@@ -980,7 +980,7 @@ def _alias_provider_pair(requested, seat_raw, tiers, known_names=()):
 def _alias_target_chain(requested, seat_raw, tiers, known_names=()):
     """(provider, model) at the END of the seat's alias/tier chain: the direct
     target's pair, followed further while the bare target is itself a seat
-    alias/tier (frontier -> sol -> openai-codex/gpt-6.2-sol). The chain is walked
+    alias/tier (topTier -> midAlias -> example-provider/example-model-1). The chain is walked
     HERE (door-side composition over the ONE pair site) because a pinged id that
     the endpoint will actually bill is the only liveness evidence a name-ignoring
     endpoint cannot forge (est-sy342.3), and the def's provider must be the one
@@ -1177,7 +1177,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         # defaults.provider bakes into the def BEFORE resolution, so the bake
         # above (`not provider`) and the est-55z04 expansion (`not tier`) both
         # went quiet on a graph that carried a provider — a foreign-provider
-        # chain (frontier -> sol -> openai-codex/gpt-6.2-sol) was sent verbatim
+        # chain (topTier -> midAlias -> example-provider/example-model-1) was sent verbatim
         # to the inherited endpoint and an any-name endpoint pinged 'alive'.
         # The chain is the seat's own routing word, so it wins over the
         # INHERITED pin: bake it and note the override on the route entry. An
@@ -1226,8 +1226,8 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         # chain's provider above and expands through its new pin; an author-pin
         # foreign to the chain end stays verbatim (no guessing). The chain-end
         # walk replaces est-55z04's one-hop alias lookup and its `not tier` gate:
-        # a tier target that is itself an alias (frontier -> sol ->
-        # openai-codex/gpt-6.2-sol) has the SAME phantom as a pinned alias.
+        # a tier target that is itself an alias (topTier -> midAlias ->
+        # example-provider/example-model-1) has the SAME phantom as a pinned alias.
         if provider and m and not frozen:
             if tm and (tp == provider or tp is None):
                 route_model = tm
