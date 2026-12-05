@@ -1591,12 +1591,14 @@ def _crash_gen(run):
     """Allocate THIS runner process's crash-decision generation: a durable,
     monotonically increasing counter stored in <run>/crash_gen, bumped under an flock
     on <run>/crash_gen.lock with an atomic tmp+os.replace write. One runner process
-    gets ONE generation per run — the inner net and the __main__ net of the same crash
-    reuse the cached value — and the NEXT runner process that crashes gets gen+1 even
-    at an unchanged amendment revision and an identical reason. Identity therefore
-    never carries wall-clock or pid, and never interpolates exception prose. Fail-open
-    (F3): if the file cannot be read or written, fall back to the count of recorded
-    run.failed attempts plus one; wake bookkeeping must never change the run verdict."""
+    gets ONE generation per run: the __main__ crash net mints it and the process cache
+    returns the same value to every later crash notice in this process, so the whole
+    retry ladder re-drives one instance; the NEXT runner process that crashes gets
+    gen+1 even at an unchanged amendment revision and an identical reason. Identity
+    therefore never carries wall-clock or pid, and never interpolates exception prose.
+    Fail-open (F3): if the file cannot be read or written, fall back to the count of
+    recorded run.failed attempts plus one; wake bookkeeping must never change the run
+    verdict."""
     run_key = str(Path(run).resolve())
     if _CRASH_GEN[0] == run_key and _CRASH_GEN[1] is not None:
         return _CRASH_GEN[1]
@@ -13828,10 +13830,14 @@ def main(run_id):
     except BaseException as e:
         reason = f"crashed: {type(e).__name__}: {e}"
         write_runner_exit(run, reason, graph=exit_graph[0])
-        # F6: the crash decision gets one persisted generation before the POST.
-        # Inner and outer nets in this process reuse it; a later runner crash mints
-        # the next generation even when the exception reason and graph rev match.
-        _notify_terminal(run, "run.failed", key=f"crash:g{_crash_gen(run)}")
+        # The crash VERDICT is stamped here, early and with the graph rev; the
+        # terminal WAKE is NOT sent here. The re-raise always reaches the
+        # __main__ net, which is the SOLE owner of the crash-generation retry
+        # ladder (one persisted generation minted before the POST — F6). An
+        # _notify_terminal call here ran a SECOND full ladder for the same
+        # key: under a persistent 502 a scheduler crash spent 6 POSTs on a
+        # 3-attempt budget (zap review B2 round 3 on #749; pinned by the L5
+        # leg of tests/test_wake_exit_502_orcj157.py). One path, one owner.
         raise
     finally:
         # #61c last-resort net (all three exits + crash): a runner-adopted
@@ -14153,14 +14159,19 @@ if __name__ == "__main__":
         try:                      # catches death OUTSIDE main's try (and re-raises
             write_runner_exit(runs_root() / _rid,  # nothing is swallowed
                               f"crashed: {type(_e).__name__}: {_e}")
-            # F6: same transition-only notice, and — zap review B2 round 2 on
-            # #749 — the SAME retrying terminal path as every ordinary failed
-            # close. A bare notify() here one-shot the wake: a boot crash at a
-            # persistent-502 owner died with 1 POST / 1 undelivered row while
-            # an ordinary failure re-drove 3 on the armed ladder. _crash_gen
-            # is process-cached, so the whole ladder re-drives the ONE
-            # crash-generation key; the ladder's bounded sleeps delay only the
-            # re-raise, never the crash verdict.
+            # The ONE terminal-notify ladder per crash generation (zap review
+            # B2 rounds 2+3 on #749). Boot faults land here directly; every
+            # crash caught inside main() re-raises to THIS net, so this is the
+            # only site that notifies a crash — a second _notify_terminal in
+            # main's inner net ran the full budget AGAIN, spending 6 POSTs on
+            # a 3-attempt ladder under a persistent 502 (round-3 HOLD). The
+            # round-2 law stands: a bare notify() here one-shots a boot crash
+            # (1 POST) while every ordinary failed close rides the ladder —
+            # the SAME retrying terminal path, on the ONE crash-generation
+            # key. _crash_gen is process-cached, so the whole ladder re-drives
+            # one instance; the ladder's bounded sleeps delay only the
+            # re-raise, never the crash verdict (main() stamps it early,
+            # before its finally cleanup).
             _notify_terminal(runs_root() / _rid, "run.failed",
                              key=f"crash:g{_crash_gen(runs_root() / _rid)}")
         except Exception:
