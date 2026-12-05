@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """est-orcj9.215: machine-gate callbacks get validated owner routing from the run.
 
-The until_argv probe is a CALLBACK: it acts in the run's name (the Thanos
-request-binding hole, run 20261031-002338-keeper-recover-thanos: a fresh-state
-probe passed but its consumer refused `Missing actual requester binding`,
-because the spawn carried run-identity pins only and the ambient env passed
-unfiltered — the callback could not tell the run's native owner from inherited
-process residue). The platform half of the keeper contract, pinned here at the
-park_gate seam (same harness shape as
+The until_argv probe is a CALLBACK: it acts in the run's name. Incident shape
+(run 20261031-002338-*): a fresh-state probe passed but its consumer refused
+`Missing actual requester binding` — the spawn carried run-identity pins only,
+the ambient env passed unfiltered, and the callback could not tell the run's
+native owner from inherited process residue. The platform half of that
+consumer contract, pinned here at the park_gate seam (same harness shape as
 tests/test_gate_park_residency_lenient_orcj9233.py and the #243 re-pin law):
 
   * the probe env bakes HERMES_WF_OWNER / HERMES_WF_DISPATCHED_BY from the
@@ -22,9 +21,8 @@ tests/test_gate_park_residency_lenient_orcj9233.py and the #243 re-pin law):
     keys into nodes[<id>].parked for status/wait), the committed machine
     answer, and the failed wait outputs.
 
-Seven scenarios, one per law, ported from the keeper consumer tests
-(work/haus-keeper/scripts/test_thanos_request_binding_20261031.py, receipt
-thanos-request-binding-tests-20261031.json, 7/7 OK at incident day).
+Seven scenarios, one per law, ported from the consumer-side binding tests
+banked at incident day (7/7 OK; the estate source paths ride the PR body).
 
 Run: python3 tests/test_gate_owner_routing_orcj215.py
 """
@@ -106,16 +104,16 @@ def pins(env):
              "HERMES_SESSION_ID", "HERMES_WF_RUN_DIR", "HERMES_WF_RUN_ID")}
 
 META_BOUND = {"owner": {"session_id": "sess-a", "ui_session_id": None, "platform": "cli"},
-              "dispatched_by": "keeper"}
+              "dispatched_by": "duty"}
 
 with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     T = Path(tdir).resolve()
     os.environ["HERMES_HOME"] = str(T / "home")   # ambient HERMES_HOME the bake must not touch
 
-    # 1. (keeper: forwards_observed_native_owner_only) A bound run's probe sees
-    #    exactly the run's routing as dedicated pins; HERMES_HOME rides
-    #    ambient untouched; KEEPER_INTERNAL is never set; the committed answer
-    #    carries the provenance record.
+    # 1. (consumer law: forward the observed native owner, only it) A bound
+    #    run's probe sees exactly the run's routing as dedicated pins;
+    #    HERMES_HOME rides ambient untouched; KEEPER_INTERNAL is never set;
+    #    the committed answer carries the provenance record.
     run = mkrun(T, "20990101-000001-bound", META_BOUND)
     res, envs = park(run, [0], {})
     P = pins(envs[0]) if envs else {}
@@ -123,18 +121,18 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     check("bound run: probe env carries the run-owner pin",
           envs and envs[0].get("HERMES_WF_OWNER") == "sess-a", P)
     check("bound run: probe env carries the dispatched_by pin",
-          envs and envs[0].get("HERMES_WF_DISPATCHED_BY") == "keeper", P)
+          envs and envs[0].get("HERMES_WF_DISPATCHED_BY") == "duty", P)
     check("bound run: HERMES_HOME rides ambient (never overridden), no KEEPER_INTERNAL",
           envs and envs[0].get("HERMES_HOME") == str(T / "home")
           and "KEEPER_INTERNAL" not in envs[0], P)
     check("bound run: committed answer carries owner_routing provenance",
           answer(run).get("owner_routing", {}).get("owner") == "sess-a"
-          and answer(run)["owner_routing"].get("dispatched_by") == "keeper",
+          and answer(run)["owner_routing"].get("dispatched_by") == "duty",
           answer(run).get("owner_routing", "<absent>"))
     check("bound run: no conflict event when ambient claims nothing",
           not events(run, "gate.wait_owner_conflict"), events(run))
 
-    # 2. (keeper: ambient conflict disclosed and ignored, not trusted) Ambient
+    # 2. (consumer law: ambient conflict disclosed and ignored, not trusted) Ambient
     #    session identity disagreeing with the run's owner never wins the pin;
     #    the disagreement surfaces as ONE gate.wait_owner_conflict warn.
     run = mkrun(T, "20990101-000002-ambient", META_BOUND)
@@ -152,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     check("ambient conflict: park keeps its verdict (warn never fails the park)",
           (run / "gates" / "probe.json").exists())
 
-    # 3. (keeper: unbound machine gate refused) A run that claims no owner
+    # 3. (consumer law: unbound machine gate refused) A run that claims no owner
     #    bakes an EMPTY pin — explicit honest absence — so the consumer gets
     #    its refuse-unbound binding instead of ambient residue; an ambient
     #    session id on an unbound run is not a conflict, only an empty pin is
@@ -169,7 +167,7 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
           and answer(run)["owner_routing"].get("owner") is None,
           answer(run).get("owner_routing", "<absent>"))
 
-    # 4. (keeper: foreign native owner refused) A probe env inheriting another
+    # 4. (consumer law: foreign native owner refused) A probe env inheriting another
     #    run's owner pin (nested-runner re-pin shape, #243 family) is OVERRIDDEN
     #    by this run's claim and the stale inheritance is disclosed.
     run = mkrun(T, "20990101-000004-inherited", META_BOUND)
@@ -181,13 +179,13 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
           len(wc) == 1 and any(c.get("ambient_key") == "HERMES_WF_OWNER"
                                and c.get("ambient") == "sess-ancestor" for c in wc[0]["conflicts"]), wc)
 
-    # 5. (keeper: foreign observed profile refused) A run launched by the
+    # 5. (consumer law: foreign observed profile refused) A run launched by the
     #    default profile stamps no dispatched_by; an inherited
     #    HERMES_WF_DISPATCHED_BY must not impersonate a dispatcher the run
     #    never had: the pin bakes empty and the conflict is named.
     run = mkrun(T, "20990101-000005-nodisp",
                 {"owner": {"session_id": "sess-a", "ui_session_id": None, "platform": "cli"}})
-    res, envs = park(run, [0], {"HERMES_WF_DISPATCHED_BY": "keeper"})
+    res, envs = park(run, [0], {"HERMES_WF_DISPATCHED_BY": "duty"})
     check("no dispatcher run: pin bakes the empty string over the inherited claim",
           res == "released" and envs[0].get("HERMES_WF_DISPATCHED_BY", "ABSENT") == "", pins(envs[0]))
     wc = events(run, "gate.wait_owner_conflict")
@@ -195,7 +193,7 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
           len(wc) == 1 and any(c.get("ambient_key") == "HERMES_WF_DISPATCHED_BY"
                                and c.get("run_value") == "" for c in wc[0]["conflicts"]), wc)
 
-    # 6. (keeper: ambiguity refused BEFORE registration — the warn-count law)
+    # 6. (consumer law: ambiguity refused BEFORE registration — the warn-count law)
     #    A conflicted park that dies and re-parks warns exactly once across
     #    the park identity: the owner_warned stamp rides the mirror, a respawn
     #    neither re-warns nor strands.
@@ -214,7 +212,7 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
           mirror(run).get("owner_routing", {}).get("owner") == "sess-a"
           and bool(mirror(run)["owner_routing"].get("conflicts")), mirror(run))
 
-    # 7. (keeper: unknown registration never replayed — the verdict-owns-the-
+    # 7. (consumer law: unknown registration never replayed — the verdict-owns-the-
     #    record law) A conflicted check gate that times out commits its death
     #    with the provenance attached; the conflict warn does not outrank the
     #    probe/deadline verdict, and the failed record keeps owner_routing.
