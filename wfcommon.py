@@ -3243,12 +3243,13 @@ def _run_contract_refer_keys(graph):
     for n in nodes:
         if not isinstance(n, dict):
             continue
-        texts = _include_texts(n)
-        fo = n.get("fanout")
-        if isinstance(fo, dict):
-            texts.append(fo.get("goal"))
-            texts += [i.get("goal") for i in fo.get("items", []) if isinstance(i, dict)]
-        for t in texts:
+        # w2-069: the shared _include_text_fields walker already enumerates the
+        # fan-out goal and every item goal — that guard pair is the ONE scalar
+        # fanout.items guard. A local re-append re-scanned the same strings
+        # (non-str goals fell to the isinstance(t, str) filter anyway) and
+        # crashed on an explicit `"items": null` that the door accepts beside
+        # items_from, breaking the #474 typed-refusal contract.
+        for t in _include_texts(n):
             if isinstance(t, str):
                 for m in _RUN_CONTRACT_REF.finditer(t):
                     out.add(m.group(1))
