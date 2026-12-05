@@ -7866,10 +7866,42 @@ def residue(nodes, states, blocked, unconverged, outputs):
     return {"data_dead": data_dead, "order_dead": order_dead, "verdicts": verdicts}
 
 
-def amend_preview(r, new_nodes):
+def _author_view(n, defaults):
+    """A node def as the AUTHOR wrote it: the defaults/shape bake stripped off the
+    bytes graph.json actually holds, restricted to the keys the efp rule can see
+    (budget, concurrency and route-policy keys never invalidate a receipt, so they
+    can never gate one either). A key counts as bake-injected when its value equals
+    what graph-level defaults would fill for it — an author who explicitly wrote the
+    defaults value is behaviorally indistinguishable from the fill, so it reads as
+    unset on BOTH sides and an equal-intent compare holds however often the graph
+    was re-baked. `defaults.context` is stripped as the preamble it was baked from
+    (literal head match only; a template preamble carrying {run.KEY} slots is not
+    stripped, which at worst reads an authored preamble reword as an edit — the
+    conservative direction for a gate that refuses writes)."""
+    defaults = defaults or {}
+    out = {}
+    for k, v in n.items():
+        if k in _BUDGET_KEYS or k in _CONCURRENCY_KEYS or k in _POLICY_KEYS:
+            continue
+        pre = defaults.get("context")
+        if k == "context" and isinstance(pre, str) and pre and isinstance(v, str):
+            if v == pre:
+                continue
+            if v.startswith(pre + "\n\n"):
+                v = v[len(pre) + 2:]
+        if k in defaults and defaults[k] is not None and v == defaults[k]:
+            continue
+        out[k] = v
+    return out
+
+
+def amend_preview(r, new_nodes, new_defaults=None):
     """{added, removed, changed, will_rerun, unchanged, will_reset_running,
     invalidate_committed} for a proposed graph against the run dir's committed
-    graph and node records. Added
+    graph and node records. `new_nodes` are the BAKED replacement defs and
+    `new_defaults` the replacement graph's defaults block (both from the door's
+    resolved graph; defaults may be omitted = none — the author-view compare then
+    runs unstripped). Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
     they descend from added/changed work. Read-only.
@@ -7885,7 +7917,9 @@ def amend_preview(r, new_nodes):
     verify_lanes]` for an amend that also destroyed two running nodes' children. The
     key names the disruption whether or not the def moved; the def-drift class stays
     in `changed` exactly as #18 shipped it."""
-    old_nodes = (jload(r / "graph.json", {}) or {}).get("nodes", [])
+    old_graph = jload(r / "graph.json", {}) or {}
+    old_nodes = old_graph.get("nodes", [])
+    old_defaults = old_graph.get("defaults") or {}
     old_ids = {n["id"] for n in old_nodes
                if isinstance(n, dict) and isinstance(n.get("id"), str)}
     byid = {n["id"]: n for n in new_nodes}
@@ -7926,24 +7960,46 @@ def amend_preview(r, new_nodes):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
-    # est-orcj9.141: the receipts this amend would DESTROY — committed
-    # done/partial records that fall inside `will_rerun` (def drifted, or
-    # downstream of work that did). Attribution is against the ON-DISK graph:
-    # a record already efp-stale under the current head is the aftermath of an
-    # earlier (already-acked) amend, and a follow-up write — even an inert
-    # annotation — must not re-ack it; the guard catches the moment of
-    # destruction, not its wake. A record that cannot be PROVEN stale against
-    # the old head (unverifiable efp stamp, id absent under old) counts as
-    # newly invalidated: fail closed where attribution is impossible.
-    # The door refuses an un-acked write on a non-empty set; `failed`/`skipped`
-    # records are not acceptances and stay freely re-drivable (the classic
-    # fix-a-failed-node amend needs no ack).
+    # est-orcj9.141 (reworked per the #786 review): the receipts this amend would
+    # DESTROY, classified by WHOSE intent they express. A def edit the amendment
+    # itself makes IS the expressed intent — the documented amended-roster flow
+    # ("change a done node's def, it re-runs") must land with no token, so those
+    # receipts are auto-acked (`ack: "def-edit"`). The compare is field-wise on
+    # AUTHOR bytes (_author_view: the defaults bake stripped, efp-visible keys only),
+    # so defaults re-bake churn registers as NO edit and a defaults-only amend
+    # yields an empty radius and lands. What stays gated (`ack: null`) is
+    # COLLATERAL invalidation: committed done/partial receipts inside the blast
+    # whose own def the amendment did not touch — killed by ancestor drift or
+    # re-pointing — or a committed receipt under an id the old head never had
+    # (fail closed where attribution is impossible). accept_invalidate names
+    # those. The blast for the gate is the AUTHOR-byte blast (edited nodes +
+    # their descendants) intersected with the real baked will_rerun: an efp-inert
+    # "edit" re-runs nothing and gates nothing; churn-only staleness is the
+    # runner's efp law to charge for, not an ack surprise. Attribution is
+    # against the ON-DISK graph head: a record already efp-stale there is the
+    # aftermath of an earlier (already-acked) amend and never re-gates a
+    # follow-up write — the guard catches the moment of destruction, not its
+    # wake. `failed`/`skipped` records are not acceptances and are never gated
+    # (the classic fix-a-failed-node amend needs no ack).
     _old_byid = {n["id"]: n for n in old_nodes
                  if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    edited = {n["id"] for n in new_nodes
+              if n["id"] in _old_byid
+              and _author_view(_old_byid[n["id"]], old_defaults)
+              != _author_view(n, new_defaults)}
+    author_blast = set()
+    stack = [nid for nid in (edited | set(added))]
+    while stack:
+        x = stack.pop()
+        if x in author_blast:
+            continue
+        author_blast.add(x)
+        stack.extend(kids.get(x, []))
     invalidate_committed = [
-        {"node": n["id"], "status": receipt[n["id"]]["status"]}
+        {"node": n["id"], "status": receipt[n["id"]]["status"],
+         "ack": "def-edit" if n["id"] in edited else None}
         for n in new_nodes
-        if n["id"] in will and n["id"] in receipt
+        if n["id"] in will and n["id"] in author_blast and n["id"] in receipt
         and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
                  and not record_efp_valid(receipt[n["id"]], _old_byid,
                                           _old_byid[n["id"]], memo={}))]

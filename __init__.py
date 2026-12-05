@@ -856,7 +856,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held human gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; re-running committed done/partial receipts needs accept_invalidate); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install; gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held human gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install; gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -901,7 +901,7 @@ WORKFLOW_PARAMS = {
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
         "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, will_rerun, unchanged, invalidate_committed, graph_diff} ONLY — nothing is written, the runner is not touched. Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
-        "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the committed receipts the write would newly invalidate. When the preview's will_rerun intersects committed done/partial records, the write refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them too: true acks the whole set; a list of node ids must cover every affected id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the set as invalidate_committed without ack; append-only amends need none."},
+        "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact — mid-run waits carry output pointers (keys+bytes) only, terminal payloads always include outputs."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
@@ -5031,7 +5031,7 @@ def act_amend(args):
     # Q3 preview — the same replay-skip law the runner applies (wfcommon.efp +
     # node_rec), computed on the RESOLVED defs (what lands in graph.json), read-only.
     # dry_run returns here WITHOUT touching graph.json, amends.jsonl, or the runner.
-    preview = amend_preview(r, new["nodes"])
+    preview = amend_preview(r, new["nodes"], new.get("defaults"))
     # A live lane is NOT killed by the reload: amendments are consumed every
     # scheduler pass (bd_2026-11-13-oaro — the wave boundary is deleted), so the
     # amend applies at node-fire, within one tick. If recovery needs a fresh
@@ -5048,33 +5048,42 @@ def act_amend(args):
                 "graph_diff": _graph_unified_diff(old, new),
                 "hint": "nothing written — re-run without dry_run to apply"
                         + _rz_note + _liveness_hint_suffix(_liveness_notes)}
-    # est-orcj9.141: the author-error guard. Everything below this line WRITES,
-    # and the rerun blast radius can swallow a committed ACCEPTANCE: a
-    # whole-graph resubmission with reconstructed defs silently invalidates the
-    # done receipts behind it (field incident: an append invalidated two done
-    # nodes' receipts; only the author stopping the run in 16 s preserved them).
-    # A real write whose preview names committed done/partial receipts in
-    # will_rerun therefore REFUSES — before amends.jsonl / graph.json /
-    # restart.request, same ordering as the gates above — unless the call ACKS
-    # exactly them: accept_invalidate:true acks the whole set; a node-id list
-    # must cover every affected id. dry_run above is the preview surface the
-    # refusal points at.
+    # est-orcj9.141 (reworked per the #786 review): the author-error guard, scoped
+    # to COLLATERAL. A def edit the amendment itself makes IS the expressed
+    # intent — the documented amended-roster flow ("change a done node's def, it
+    # re-runs") lands with no token, and rows on def-edited receipts carry the
+    # classification `ack:"def-edit"` through the preview. Defaults re-bake churn
+    # is not an author edit: a defaults-only amend has an empty ack radius and
+    # lands (the efp law may still re-run receipts under churned def-bearing
+    # keys — operations.md §Amend names that consequence; budgets/widths/policy
+    # are efp-inert). What still refuses — before amends.jsonl / graph.json /
+    # restart.request, same ordering as the gates above — is a committed
+    # done/partial receipt the amendment does NOT edit but destroys anyway
+    # (ancestor drift, re-pointing): ack it with accept_invalidate:true (whole
+    # set) or a node-id list naming every collateral id; dry_run above is the
+    # preview surface the refusal points at. Records already stale under the
+    # on-disk head (an earlier acked amend's aftermath) never re-gate.
     _inv = preview.get("invalidate_committed") or []
     _ack = args.get("accept_invalidate")
-    _named = ({str(x) for x in _ack} if isinstance(_ack, list)
-              else {e["node"] for e in _inv} if _ack is True else set())
-    _un = [e for e in _inv if e["node"] not in _named]
+    _named = {str(x) for x in _ack} if isinstance(_ack, list) else set()
+    for e in _inv:
+        if e.get("ack") is None and (_ack is True or e["node"] in _named):
+            e["ack"] = "accept_invalidate"
+    _un = [e for e in _inv if e.get("ack") is None]
     if _un:
         _rows = lambda xs: ", ".join(f"{e['node']} ({e['status']})" for e in xs)
-        return {"error": "amend refused before any write: it would invalidate committed "
-                        + _rows(_inv)
-                        + (" — your accept_invalidate list did not name: " + _rows(_un) + "."
-                           if _named else "."),
+        _msg = ("amend refused before any write: it would invalidate committed "
+                + _rows(_un) + " — receipts your amendment does not edit.")
+        if _named:
+            _msg += " Your accept_invalidate list did not name: " + _rows(_un) + "."
+        return {"error": _msg,
                 "error_type": "amend_invalidate_needs_ack",
                 "invalidate_committed": _inv,
-                "hint": "preview the blast radius with dry_run:true (or action=diff), or ack the "
-                        "invalidation by re-submitting with accept_invalidate:true or "
-                        + json.dumps(sorted(e["node"] for e in _inv))}
+                "hint": "preview the blast radius with dry_run:true (or action=diff); rows "
+                        "marked def-edit are auto-acked by your own def edits. Ack the "
+                        "collateral receipts by re-submitting with accept_invalidate:true or "
+                        + json.dumps(sorted(e["node"] for e in _un))}
+    preview["invalidate_committed"] = _inv   # the applied echo carries the ack classification
     # #19 (est-19k9w): the write site holds the per-run door lock across the
     # whole read-modify-write (the 09-27 alternating-writers shape: two amends
     # each read the old graph, the later replace silently loses the earlier).
