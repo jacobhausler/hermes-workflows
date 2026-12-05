@@ -2052,13 +2052,18 @@ def _expand_includes_at_door(graph):
         if name not in _memo:
             data = base_reader(name)
             # #50: a shelved file is bare graph or the {meta, graph} envelope —
-            # unwrap to the graph here, the same normalizer `from=<name>` uses, so
-            # the resolver's full standalone validation measures THE GRAPH, not
+            # unwrap through _common.library_entry, the ONE shelf normalizer
+            # `from=<name>` already uses (the inline envelope probe here was a
+            # copy of its classification and could drift from it), so the
+            # resolver's full standalone validation measures THE GRAPH, not
             # the envelope wrapper (PR#84 review F-2 made the shelf check strict
-            # enough to refuse an envelope's unknown `meta`/`graph` keys).
-            if isinstance(data, dict) and isinstance(data.get("graph"), dict) \
-                    and not isinstance(data.get("nodes"), list):
-                data = data["graph"]
+            # enough to refuse an envelope's unknown `meta`/`graph` keys). A
+            # shape library_entry itself refuses (not-an-object, ambiguous
+            # both-markers file, empty/malformed nodes) passes through as read:
+            # the resolver still refuses it named, before any write or spawn.
+            entry = _common.library_entry(data)
+            if entry.get("graph") is not None:
+                data = entry["graph"]
             _memo[name] = data
         return _memo[name]
     try:
