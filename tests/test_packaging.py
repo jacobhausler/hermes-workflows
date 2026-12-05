@@ -164,10 +164,6 @@ def main() -> None:
                 # SOURCE_ONLY_TESTS; est-0izi7 cert finding 1 asks for the same
                 # for scripts).
                 test_side_source_only = {"make_public.py", "lane_recover.py",
-  # est-a5obt (PR #414): estate horde generator — speaks bd-store takeover law
-  # at an estate-private store; source-only like make_public.py, declared in
-  # pack.py SOURCE_ONLY_SCRIPTS.
-  "horde_gen.py",
   # est-d2eyc (PR #467, SH-07): estate shelf census — scans the shelf library,
   # run-dir roots, and seat profiles; source-only, declared in pack.py
   # SOURCE_ONLY_SCRIPTS.
