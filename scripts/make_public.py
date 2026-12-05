@@ -26,7 +26,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-GIT = "/usr/bin/git"
 PATTERN = re.compile(r"192\.168|\bhaus\b|callindor|gaidin|rhuidean|jacob|\bnous\b", re.I)
 SCRUB_LIST_FILE = "scripts/scrub-list.txt"
 
@@ -127,7 +126,7 @@ def main() -> int:
         print(f"refusing: target exists and is not empty: {target}", file=sys.stderr)
         return 1
 
-    listed = subprocess.run([GIT, "-C", str(repo), "ls-files"],
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files"],
                             capture_output=True, text=True, check=True).stdout.splitlines()
     copied = [rel for rel in listed if not excluded(rel)]
 
