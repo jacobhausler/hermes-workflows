@@ -6,6 +6,7 @@ get the bytes); detail="full" opts in; terminal payloads are always full.
 """
 import importlib.util, json, os, shutil, sys, time
 from pathlib import Path
+from unittest.mock import patch
 
 BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
 if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
@@ -76,6 +77,29 @@ def live_window(status):
 
 
 st = {}
+run = door.run_dir(rid)
+read_node = door._common.node_rec
+read_run = door.run_state
+
+
+def let_child_finish_after_snapshot(r, node, *args, **kwargs):
+    snap = read_node(r, node, *args, **kwargs)
+    if r == run and node["id"] == "b" and snap[0] == "pending" and not release.exists():
+        release.touch()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if (door._common.runner_exit_read(run) or {}).get("reason") == "done":
+                return snap
+            time.sleep(.02)
+        raise AssertionError("the real runner did not publish its done receipt")
+    return snap
+
+
+def overlapping_read(r, *args, **kwargs):
+    with patch.object(door._common, "node_rec", let_child_finish_after_snapshot):
+        return read_run(r, *args, **kwargs)
+
+
 try:
     for _ in range(80):
         st = door.act_status({"run_id": rid})
@@ -104,6 +128,15 @@ try:
     check("compact payload sheds the committed bytes during the held window",
           cmax + int(0.8 * committed_bytes) <= fmin,
           f"compact={cmax} full={fmin} committed={committed_bytes}")
+    with patch.object(door, "run_state", overlapping_read):
+        overlap = door.act_status({"run_id": rid})
+    assert release.is_file(), f"did not overlap the read and the final commit: {run}"
+    check("a terminal snapshot cannot omit the last child output",
+          overlap["status"] != "done" or (
+              overlap["nodes"]["b"]["status"] == "done"
+              and overlap["nodes"]["b"].get("output") == {"result": "released"}),
+          f"status={overlap['status']} b={overlap['nodes']['b']['status']} "
+          f"output={overlap['nodes']['b'].get('output')!r}")
 finally:
     release.touch()
 
