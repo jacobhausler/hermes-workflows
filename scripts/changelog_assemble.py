@@ -195,6 +195,11 @@ def load(dirn: Path) -> list[tuple[str, str]]:
     return [(stem, entry(p.read_text(encoding="utf-8"))) for stem, p in fragments(dirn)]
 
 
+def _rendered(dirn: Path) -> list[tuple[str, str]]:
+    """load(dirn) minus the refused ('') entries."""
+    return [p for p in load(dirn) if p[1]]
+
+
 def pending_bumps(dirn: Path) -> dict[str, str]:
     """fragment key -> declared bump class (absence of a header means patch)."""
     out: dict[str, str] = {}
@@ -483,7 +488,7 @@ def fold(dirn: Path, changelog: Path, keep: bool = False,
     bad = violations(dirn)
     if bad:
         raise Violation("refusing to fold — " + "; ".join(bad))
-    pairs = [p for p in load(dirn) if p[1]]
+    pairs = _rendered(dirn)
     if not pairs:
         return []
     if not changelog.is_file():
@@ -531,7 +536,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"changelog_assemble: no fragment directory at {dirn}", file=sys.stderr)
         return 2
     if a.verb == "list":
-        print(block([p for p in load(dirn) if p[1]]))
+        print(block(_rendered(dirn)))
         if fragments(dirn):
             cur = resolve_current(a.current or None)
             floor = next_version(cur, worst_bump(pending_bumps(dirn).values())) if cur else None
