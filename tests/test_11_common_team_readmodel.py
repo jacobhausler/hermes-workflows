@@ -83,12 +83,18 @@ check(PE([{"id": "n", "type": "echo", "output": {}, "profile": "ghost"}]) == [],
       "profile on a NON-agent node is left to the closed-key grammar, not double-reported")
 
 # launcher resolution: from HERMES_HOME only, never a graph arg
+# est-orcj9.288: HERMES_PROFILE feeds the stage BELOW the profiles-path check, so
+# these default-identity asserts must not wear a lane shell's seat env (the suite
+# strips it too; this keeps a standalone run from a named seat honest).
+_HF_ENV = os.environ.pop("HERMES_PROFILE", None)
 ph2 = PROOT / "launcher"
 ph2.mkdir(parents=True)
 os.environ["HERMES_HOME"] = str(PROOT / "repo-bot")
 check(wfcommon.launcher_profile() == "repo-bot", "launcher from HERMES_HOME under profiles/")
 os.environ["HERMES_HOME"] = str(BASE / "root")
 check(wfcommon.launcher_profile() == "default", "non-profile HERMES_HOME -> launcher 'default'")
+if _HF_ENV is not None:
+    os.environ["HERMES_PROFILE"] = _HF_ENV
 check(str(wfcommon.profiles_root(BASE / "root" / "profiles" / "x")) == str(PROOT),
       "profiles_root = root/profiles via HERMES_HOME.parent.parent")
 check(str(wfcommon.profiles_root(BASE / "root")) == str(BASE / "root" / "profiles"),
