@@ -80,10 +80,10 @@ globalThis.__stubRuns = [
 ]
 const pane = mod.WorkflowsPane()
 const t = textsOf(pane)
-assert.match(t, /Live 2 · Done 1 · Unowned 1/, 'the census row answers run-derived counts')
+assert.match(t, /Live · 2 \| Done · 1 \| Unowned · 1/, 'the census pill bar answers run-derived counts (RC11 middot law)')
 const asks = buttons(pane).find(b => String(b.props.children).startsWith('Asks'))
 assert.ok(asks, 'Asks is a real affordance (the designed jump), not a sentence')
-assert.equal(String(asks.props.children), 'Asks 1', 'Asks counts unresolved decisions only')
+assert.equal(String(asks.props.children), 'Asks · 1', 'Asks counts unresolved decisions only')
 asks.props.onClick()
 assert.deepEqual(sdkMod.NAVIGATIONS, ['/workflows'], 'Asks jumps to the record where the decision lives')
 assert.match(t, /HELD · 1/, 'the held decision renders in its named section (pills 1:1 with sections)')

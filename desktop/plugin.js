@@ -4141,59 +4141,6 @@ function NodePanel({ detail }) {
 // L3 calls the panel under the old name; one alias keeps its region unchanged.
 const Drawer = NodePanel
 
-/** RC11 (surface: loading): shape beats prose — destination-shaped ghosts,
- *  five 71px two-baseline rows at the row rhythm, static, never a spinner,
- *  never an empty; the note line names the basis. */
-const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
-  padding: '0 16px', borderRadius: 999, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
-  background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
-function SkeletonRows({ rows = 5, h = 71 }) {
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 11, padding: '10px 8px' }, children: [
-    ...Array.from({ length: rows }, (_, i) => jsxs('div', {
-      style: { height: h, borderRadius: 8, background: 'var(--wf-btn-fill)',
-        border: '1px solid var(--wf-hairline)', padding: '10px 12px',
-        display: 'flex', flexDirection: 'column', gap: 8 },
-      children: [
-        jsx('div', { style: { height: 11, width: '55%', borderRadius: 4, background: 'var(--wf-recessed)' } }),
-        jsx('div', { style: { height: 11, width: '32%', borderRadius: 4, background: 'var(--wf-recessed)' } })
-      ]
-    }, `skeleton-${i}`)),
-    jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
-  ] })
-}
-/** RC11: the per-status corner glyph — the state word always rides beside it;
- *  nothing renders as glyph-only. */
-const STATUS_GLYPH = { running: '▸', held: HELD_GLYPH, failed: '!', done: '✓', partial: '◐',
-  interrupted: '!', stopped: '□', skipped: '·', cancelled: '·', budget: '!', pending: '⋯', waiting: '⋯', stale: '!' }
-function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').toLowerCase()] || '⋯' }
-/** RC11 (surface: hygiene strip): the census rides as a pill bar — Live /
- *  Done / Unowned / Asks, each r8 recessed under a hairline with neutral
- *  tabular ink; the Asks pill IS the decision door ('Held — awaiting
- *  {requester}'). The note line names the basis and the numeric law. */
-function HygieneStrip({ census, data, runs, coverage, firstHeld, asksGo }) {
-  const pillBox = { display: 'inline-flex', alignItems: 'baseline', gap: 6, height: 28, padding: '0 10px',
-    borderRadius: 8, background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
-    color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums', fontSize: 11 }
-  const asksTitle = firstHeld?.held_gate
-    ? `Held — awaiting ${gateRequester(firstHeld.held_gate, firstHeld.owner)}`
-    : 'No unresolved decisions'
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px' }, children: [
-    jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 9 }, 'aria-label': 'fleet census — run-derived counts', children: [
-      jsx('span', { style: pillBox, children: `Live ${countCell(census.live, '?')}` }, 'hy-live'),
-      jsx('span', { style: pillBox, children: `Done ${countCell(census.done, '?')}` }, 'hy-done'),
-      jsx('span', { style: pillBox, children: `Unowned ${countCell(census.unowned, '?')}` }, 'hy-unowned'),
-      jsx('button', { type: 'button', disabled: !firstHeld, title: asksTitle, onClick: asksGo,
-        style: { ...pillBox, cursor: firstHeld ? 'pointer' : 'default', opacity: firstHeld ? 1 : 0.55,
-          font: 'inherit' }, children: `Asks ${countCell(census.asks, '?')}` }, 'hy-asks')
-    ] }),
-    jsxs('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' }, children: [
-      data ? `${(runs || []).length} matching runs` : 'runs unknown',
-      ' · All · API counts exact, magnitudes 2 significant figures, missing values —',
-      coverage || ''
-    ] }, 'hy-note')
-  ] })
-}
-
 export function WorkflowsPage() {
   const list = useQuery(listQuery())
   const selId = useValue($selRun)
@@ -4341,6 +4288,60 @@ export function PaneTabTitle() {
   return jsx('span', { children: `WORKFLOWS · ${runningCount(data)}` })
 }
 
+/** RC11 (surface: loading): shape beats prose — destination-shaped ghosts,
+ *  five 71px two-baseline rows at the row rhythm, static, never a spinner,
+ *  never an empty; the note line names the basis. */
+const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
+  padding: '0 16px', borderRadius: 999, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
+  background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
+function SkeletonRows({ rows = 5, h = 71 }) {
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 11, padding: '10px 8px' }, children: [
+    ...Array.from({ length: rows }, (_, i) => jsxs('div', {
+      style: { height: h, borderRadius: 8, background: 'var(--wf-btn-fill)',
+        border: '1px solid var(--wf-hairline)', padding: '10px 12px',
+        display: 'flex', flexDirection: 'column', gap: 8 },
+      children: [
+        jsx('div', { style: { height: 11, width: '55%', borderRadius: 4, background: 'var(--wf-recessed)' } }),
+        jsx('div', { style: { height: 11, width: '32%', borderRadius: 4, background: 'var(--wf-recessed)' } })
+      ]
+    }, `skeleton-${i}`)),
+    jsx('div', { className: 'text-[0.6875rem] text-(--ui-text-tertiary)', children: 'unavailable, not zero' })
+  ] })
+}
+/** RC11: the per-status corner glyph — the state word always rides beside it;
+ *  nothing renders as glyph-only. */
+const STATUS_GLYPH = { running: '▸', held: HELD_GLYPH, failed: '!', done: '✓', partial: '◐',
+  interrupted: '!', stopped: '□', skipped: '·', cancelled: '·', budget: '!', pending: '⋯', waiting: '⋯', stale: '!' }
+function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').toLowerCase()] || '⋯' }
+/** RC11 (surface: hygiene strip): the census rides as a pill bar — Live /
+ *  Done / Unowned / Asks, each r8 recessed under a hairline with neutral
+ *  tabular ink; the Asks pill IS the decision door ('Held — awaiting
+ *  {requester}'). The note line names the basis and the numeric law. */
+function HygieneStrip({ census, data, runs, coverage, firstHeld, asksGo }) {
+  const pillBox = { display: 'inline-flex', alignItems: 'baseline', gap: 6, height: 28, padding: '0 10px',
+    borderRadius: 8, background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
+    color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums', fontSize: 11 }
+  // Cold mount: no payload means unknown, never a zero in costume — the
+  // honest stub geometry ('?') that the pre-RC11 census row shipped.
+  const cell = (n) => data ? countCell(n, '?') : '?'
+  const asksTitle = firstHeld?.held_gate
+    ? `Held — awaiting ${gateRequester(firstHeld.held_gate, firstHeld.owner)}`
+    : 'No unresolved decisions'
+  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px' }, children: [
+    jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 9 }, 'aria-label': 'fleet census — run-derived counts', children: [
+      jsx('span', { style: pillBox, children: `Live · ${cell(census.live)}` }, 'hy-live'),
+      jsx('span', { style: pillBox, children: `Done · ${cell(census.done)}` }, 'hy-done'),
+      jsx('span', { style: pillBox, children: `Unowned · ${cell(census.unowned)}` }, 'hy-unowned'),
+      jsx('button', { type: 'button', disabled: !firstHeld, title: asksTitle, onClick: asksGo,
+        style: { ...pillBox, cursor: firstHeld ? 'pointer' : 'default', opacity: firstHeld ? 1 : 0.55,
+          font: 'inherit' }, children: `Asks · ${cell(census.asks)}` }, 'hy-asks')
+    ] }),
+    jsx('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+      // ONE string: the census attribution is a single ledger line, never a
+      // fragment tree (the same contract the render pins read).
+      children: `${data ? `${(runs || []).length} matching runs` : 'runs unknown'} · All · API counts exact, magnitudes 2 significant figures, missing values —${coverage || ''}` }, 'hy-note')
+  ] })
+}
 /** The fleet row — 2.1 two-baseline re-cut (P26, D18): baseline 1 = identity
  *  (glyph, instance label, demoted template COLUMN, @origin, this-chat);
  *  baseline 2 = the ONE fact to act on at 13px UNABRIDGED — the held question
