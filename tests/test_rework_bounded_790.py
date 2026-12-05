@@ -10,7 +10,11 @@ the door validator unpatched; `python3 tests/fake` children only.
   A  SHARED FIXER IS BOUNDED (MF1): two always-HOLD carriers on one fixer at
      max_iters=1 settle exhausted exactly once each — a settle must never
      unlink a node that declares its own rework (that record IS its durable
-     exhaustion fact; unlinked, carriers refill each other forever).
+     exhaustion fact; unlinked, carriers refill each other forever), and a
+     freeze must never override a sibling carrier's pass state (both faces
+     freezing the other's carrier wedges a shared target permanently; #795
+     followup). The overlap window is PINNED via the run_child seam and both
+     branch orders run — the leg no longer races wall-clock child timing.
   B  FACE NAMESPACE (MF2): loop faces live under rework/, so a legal node id
      `review.rework` (its record is nodes/review.rework.json) neither aliases
      the carrier `review`'s face nor gets deleted by the loop.
@@ -47,6 +51,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -268,28 +273,65 @@ def stamp_spy(run_dir, out_key):
 
 # ---------------------------------------------------------------- leg A (MF1)
 # Shared fixer, two always-HOLD carriers, max_iters=1: ONE bounded round each.
-root, runs = fresh("bnd_overlap", [
-    fix_node(),
-    rev("review_a", "a", 999),
-    rev("review_b", "b", 999)])
-try:
-    drive(root, runs, "bnd_overlap", hook=bound_cut(3))
-finally:
-    pass
-o = observe(root, runs, "bnd_overlap")
-ra, rb = rec_of(runs, "bnd_overlap", "review_a"), rec_of(runs, "bnd_overlap", "review_b")
-check("legA opens stop at one round per carrier",
-      len(ev_named(o["ev"], "node.rework_open")) == 2,
-      [e.get("node") for e in ev_named(o["ev"], "node.rework_open")])
-check("legA run closes done", o["status"] == "done", o["status"])
-check("legA both carriers hold the durable exhausted fact",
-      isinstance(ra.get("rework_exhausted"), dict)
-      and isinstance(rb.get("rework_exhausted"), dict),
-      (ra.get("rework_exhausted"), rb.get("rework_exhausted")))
-check("legA each review ran its round-0 commit + its own re-review (2 spawns)",
-      counts(o["lines"], a="REVIEW a", b="REVIEW b") == {"a": 2, "b": 2},
-      counts(o["lines"], a="REVIEW a", b="REVIEW b"))
-check("legA no faces remain", faces(runs, "bnd_overlap") == [], faces(runs, "bnd_overlap"))
+# The overlap is PINNED, not raced (#795 followup): the second landing
+# carrier's first child blocks at the run_child seam until the scheduler has
+# durably opened the first carrier's face, so the round-in-flight window that
+# used to mutual-freeze the graph is entered on every machine. Both branch
+# orders run — node declaration order decides which carrier's face branch
+# executes first, and the shared-fixer freeze wedged either arrival order.
+def overlap_gate(run_dir, first, second, landed):
+    """run_child wrapper: `second`'s first child returns only after
+    `first`'s face is durably open (the overlap window). `landed` records
+    that the window was really entered — the leg is not silently downgraded
+    to a serial arrival."""
+    orig = wf.run_child
+
+    def child(meta, node, *a, **kw):
+        if node["id"] == second and not landed:
+            face = run_dir / "rework" / f"{first}.json"
+            deadline = time.monotonic() + 30
+            while not face.exists():
+                if time.monotonic() > deadline:
+                    raise Cut(f"overlap gate: {first}'s face never opened")
+                time.sleep(0.005)
+            landed.append(True)
+        return orig(meta, node, *a, **kw)
+    return child
+
+
+def leg_a(rid, nodes, first, second):
+    root, runs = fresh(rid, nodes)
+    landed = []
+    _save_child = wf.run_child
+    wf.run_child = overlap_gate(runs / rid, first, second, landed)
+    try:
+        drive(root, runs, rid, hook=bound_cut(3))
+    finally:
+        wf.run_child = _save_child
+    o = observe(root, runs, rid)
+    ra, rb = rec_of(runs, rid, "review_a"), rec_of(runs, rid, "review_b")
+    check(f"{rid} the overlap window was pinned (sibling face seen open)",
+          landed == [True], landed)
+    check(f"{rid} opens stop at one round per carrier",
+          len(ev_named(o["ev"], "node.rework_open")) == 2,
+          [e.get("node") for e in ev_named(o["ev"], "node.rework_open")])
+    check(f"{rid} run closes done", o["status"] == "done", o["status"])
+    check(f"{rid} both carriers hold the durable exhausted fact",
+          isinstance(ra.get("rework_exhausted"), dict)
+          and isinstance(rb.get("rework_exhausted"), dict),
+          (ra.get("rework_exhausted"), rb.get("rework_exhausted")))
+    check(f"{rid} each review ran its round-0 commit + its own re-review (2 spawns)",
+          counts(o["lines"], a="REVIEW a", b="REVIEW b") == {"a": 2, "b": 2},
+          counts(o["lines"], a="REVIEW a", b="REVIEW b"))
+    check(f"{rid} no faces remain", faces(runs, rid) == [], faces(runs, rid))
+
+
+leg_a("bnd_overlap",
+      [fix_node(), rev("review_a", "a", 999), rev("review_b", "b", 999)],
+      first="review_b", second="review_a")
+leg_a("bnd_overlap_swapped",
+      [fix_node(), rev("review_b", "b", 999), rev("review_a", "a", 999)],
+      first="review_a", second="review_b")
 
 # ---------------------------------------------------------------- leg B (MF2)
 # A legal node id `review.rework` must neither alias nor be deleted by the
