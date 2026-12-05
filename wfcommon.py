@@ -6684,6 +6684,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                       "basis": "observed child-seconds; sum across nodes, items and attempts, not elapsed wall time",
                       "observed_work_s": sum(v["clocks"]["work"]["observed_s"] for v in nodes.values()),
                       "unknown_intervals": sum(unknown_counts) if all(x is not None for x in unknown_counts) else None}
+    # w2-085 merge: ONE run.json parse feeds this out-dict (started/owner) and
+    # the est-3acn budget view below — three jloads of the same file were one
+    # snapshot apart at best; `or {}` keeps the falsy-read fallback verbatim.
+    _run_meta = jload(r / "run.json", {}) or {}
     out = {"run_id": r.name, "name": graph.get("name"), "status": status, "accounting": accounting,
            "failed_nodes": failed_nodes,
            "held_gate": held, "nodes": nodes, "graph": stored_graph,
@@ -6718,15 +6722,14 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                              and not completed_over_dead_node),
                "completed_over_dead_node": completed_over_dead_node}
               if isinstance(exit_state, dict) and exit_state.get("reason") else {}),
-           "started": (jload(r / "run.json", {}) or {}).get("started"),
-           "owner": (jload(r / "run.json", {}) or {}).get("owner"),
+           "started": _run_meta.get("started"),
+           "owner": _run_meta.get("owner"),
            "done": sum(1 for s in states.values() if s in ("done", "skipped", "partial")),   # #4: a harvest counts done
            "skipped": sum(1 for s in states.values() if s == "skipped"), "total": len(graph["nodes"])}
     # est-3acn: RunBudget read view — spent-vs-cap accounting derived here from
     # the SAME child_metrics join the runner enforces against (derive-not-stored,
     # same law as failed_nodes). Honest absence: no caps on this run => no keys
     # at all, the payload is byte-identical to a pre-budget build's.
-    _run_meta = jload(r / "run.json", {}) or {}
     # l8i (instance-label-first law): the display-title resolver needs the
     # instance's label data on every read surface — the launch lane_key the
     # door already stamps into run.json (_identity_stamps, verbatim) and the
