@@ -2376,7 +2376,7 @@ def act_save(args):
         out["save_warnings"] = _warn
     return out
 
-def _library_rows(check=False):
+def _library_rows():
     """#50: THE discovery read for the library — rich rows + honest skips. One walk
     shared by the `library` action and the run from=<unknown> fuzzy nudge, so the
     two can never disagree about what the library holds. Shapes: the 1.1 BARE graph
@@ -2460,25 +2460,9 @@ def _library_rows(check=False):
             prov = graph.get("provenance")
             if isinstance(prov, dict):
                 row.update({k: prov.get(k) for k in ("owner", "source", "source_digest")})
-            if check:
-                # hw-2mb: the stamp is write-time truth — recompute it against the
-                # bytes actually on the shelf so a hand-edited or pre-#126 entry
-                # shows. Opt-in only: without check the rows keep their golden bytes.
-                live = _common.source_digest(graph)
-                stored = prov.get("source_digest") if isinstance(prov, dict) else None
-                row["digest_match"] = bool(stored) and live == stored
-                src = prov.get("source") if isinstance(prov, dict) else None
-                if isinstance(src, str) and src:
-                    try:
-                        sdata = json.loads(Path(src).expanduser().read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        pass  # URL / attribution prose / unreadable: nothing to compare
-                    else:
-                        sgraph = _common.library_entry(sdata).get("graph")
-                        if sgraph is not None:
-                            row["author_source"] = (
-                                "match" if live is not None
-                                and _common.source_digest(sgraph) == live else "drift")
+            # hw-2mb (W3 x016 merge): the per-row digest_match/author_source
+            # recompute is filled by _library_digest_check — the ONE drift walk —
+            # which act_library calls only under check:true; rows stay golden bytes.
             rows.append(row)
     return rows, skipped, quarantined
 
@@ -2499,26 +2483,32 @@ def _lib_entry_path(name):
 
 def _library_digest_check(rows):
     """est-dv8q4 (WOF study council s3_engine, PR-6 shelf tooling): the
-    shelf-vs-author drift verb. For each listed row recompute
-    wfcommon.source_digest over the row's own canonical nodes and compare
-    against the stored provenance.source_digest; when provenance.source
-    resolves to a readable local graph file, recompute from that file's nodes
-    too. A drifted row is a shelf that no longer matches the bytes its author
-    source carries — today only a hand-compare finds it. Read-only: NOTHING
-    mutates; a bare save (source never passed, rule 10) is unstamped-or-not,
-    never a broken shelf, and an unresolvable source names itself rather than
-    fabricating a match (honest degradation). Collapse-to-one: `drifted` is
-    name-ASC — a total order keyed on unique listing names.
-    `ok` is CONFIRMED match only: an unreadable row file lands in `drifted`
-    with recomputed=null (drift is the complement of a confirmed match)."""
+    shelf-vs-author drift verb — and (W3 x016 merge, ex-inline in
+    _library_rows) the ONE per-row provenance fill. For each listed row
+    recompute wfcommon.source_digest over the row's own canonical nodes and
+    compare against the stored provenance.source_digest; when
+    provenance.source resolves to a readable local graph file, recompute from
+    that file's nodes too. The walk MUTATES the row dicts it is handed (in
+    memory, never on disk): every row grows `digest_match` (CONFIRMED match
+    only — an unstamped or unreadable shelf row is False, never a broken
+    shelf) and, when the author source parses to a graph, `author_source`
+    ("match" against the live shelf bytes, else "drift"); digest_match lands
+    before author_source — the exact key order the deleted inline block
+    produced. A drifted row is a shelf that no longer matches the bytes its
+    author source carries — today only a hand-compare finds it. NOTHING on
+    disk mutates; a bare save (source never passed, rule 10) is
+    unstamped-or-not, never a broken shelf, and an unresolvable source names
+    itself rather than fabricating a match (honest degradation;
+    unresolvable_source stays a STAMPED-row count, so an unstamped entry
+    never lands there). Collapse-to-one: `drifted` is name-ASC — a total
+    order keyed on unique listing names. `ok` is CONFIRMED match only: an
+    unreadable row file lands in `drifted` with recomputed=null (drift is the
+    complement of a confirmed match)."""
     checked = ok = unstamped = unresolvable = 0
     drifted = []
     for row in rows:
         stored = row.get("source_digest")
-        if not isinstance(stored, str) or not stored:
-            unstamped += 1
-            continue
-        checked += 1
+        stamped = isinstance(stored, str) and bool(stored)
         recomputed = None
         p = _lib_entry_path(row.get("name"))
         if p is not None:
@@ -2530,6 +2520,7 @@ def _library_digest_check(rows):
             if isinstance(graph, dict):
                 recomputed = _common.source_digest(graph)
         match = None
+        author = None
         src = row.get("source")
         if isinstance(src, str) and src.strip():
             try:
@@ -2538,10 +2529,20 @@ def _library_digest_check(rows):
                 sdata = None
             sgraph = _common.library_entry(sdata).get("graph") if sdata is not None else None
             if isinstance(sgraph, dict):
-                match = _common.source_digest(sgraph) == stored
-            else:
+                sdig = _common.source_digest(sgraph)
+                author = "match" if recomputed is not None and sdig == recomputed else "drift"
+                if stamped:
+                    match = sdig == stored
+            elif stamped:
                 unresolvable += 1
-        if recomputed != stored or match is False:
+        if stamped:
+            checked += 1
+        else:
+            unstamped += 1
+        row["digest_match"] = stamped and recomputed == stored
+        if author is not None:
+            row["author_source"] = author
+        if stamped and (recomputed != stored or match is False):
             drifted.append({"id": row.get("id") or str(row.get("name")),
                             "stored": stored, "recomputed": recomputed,
                             "source_digest_match": match})
@@ -2555,7 +2556,7 @@ def act_library(args):
     if "check" in args and not isinstance(args["check"], bool):
         return {"error": "check must be a boolean"}
     check = bool(args.get("check"))
-    rows, skipped, quarantined = _library_rows(check)
+    rows, skipped, quarantined = _library_rows()
 
     if args.get("name") is not None:
         name = args["name"]
@@ -2566,6 +2567,9 @@ def act_library(args):
         row = next((r for r in rows if r["name"] == name), None)
         if row is None:
             return _from_unknown_error(name)
+        # x016 merge: the drift walk fills this row's digest_match/author_source
+        # IN PLACE, so it must run BEFORE the entry copy below freezes the keys.
+        chk = _library_digest_check([row]) if check else None
         launch = {"action": "run", "from": name}
         # est-kg3y: an UNFILLED required input prints "" (the door refuses an empty
         # value by name). A "<KEY>" placeholder is a non-empty string the door would
@@ -2575,8 +2579,7 @@ def act_library(args):
             launch["run_context"] = {k: v.get("default", "") for k, v in row["params"].items()}
         return {"entry": dict(row, instantiate=launch, unfilled=unfilled,
                               command="workflow " + json.dumps(launch, ensure_ascii=False)),
-                              **({"check": _library_digest_check([row])}
-                                 if check else {})}
+                              **({"check": chk} if check else {})}
     # Preserve the bare-library hint; populated recipes remain optional reuse.
     hinted = "workflow run from=<name> replays one; workflow save graph=... shelves a new one"
     if any(("id" in r) for r in rows):
