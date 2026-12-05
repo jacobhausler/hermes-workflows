@@ -4604,7 +4604,7 @@ def _steer_lines(path, cursor, hwm):
         lines = [l for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
     except OSError:
         return [], 0
-    recs, out = [], []
+    recs = []
     for l in lines:
         try:
             r = json.loads(l)
