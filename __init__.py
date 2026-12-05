@@ -1519,16 +1519,13 @@ def _route_enforcement(graph, routes, skip=(), models=None):
         if not p or not m:
             continue                                  # unpinnable: nothing to hold
         liv = ent.get("liveness")
-        if liv == "dead":
-            if _confidence_substitute(n, ent, f"HTTP-dead: {ent.get('note') or 'ping failed'}"):
+        if liv == "dead" or (liv == "unknown" and ent.get("wrong_route")):
+            _creason = (f"HTTP-dead: {ent.get('note') or 'ping failed'}" if liv == "dead"
+                        else "fallback-ladder surprise")
+            if _confidence_substitute(n, ent, _creason):
                 if models is not None and nid in models:
                     models[nid] = f"{n['provider']}/{n['model']} (confidence_substrate)"
                 liv = "alive"                         # re-enter the bake law below
-        elif liv == "unknown" and ent.get("wrong_route"):
-            if _confidence_substitute(n, ent, "fallback-ladder surprise"):
-                if models is not None and nid in models:
-                    models[nid] = f"{n['provider']}/{n['model']} (confidence_substrate)"
-                liv = "alive"
         if liv == "dead":
             bad.append(f"node {nid!r} pins {p}/{m}: route DEAD at submit "
                        f"({ent.get('note') or 'ping failed'}) — repoint it, or opt into "
@@ -1648,6 +1645,7 @@ def _submit_preflight(graph, routes, models, skip=()):
 def _seat_model_cfg():
     """The seat's `model:` block ({default, aliases}) — hermes_cli when importable, else a
     stdlib-only read of config.yaml (tests, bare CLI: no hermes_cli, maybe no PyYAML)."""
+    _sfm = _common.seat_forbidden_models()          # never raises; single read serves both paths
     try:
         from hermes_cli.config import load_config_readonly
         cfg = load_config_readonly()
@@ -1658,11 +1656,10 @@ def _seat_model_cfg():
             # alias that declares itself but resolves to nothing. Resolution consumers
             # inline their known-name sets (aliases + default + tiers) at _resolve_models.
             return {"default": str(mc["default"]) if mc.get("default") else None, "aliases": al,
-                    "workflows_forbidden_models": _common.seat_forbidden_models()}
+                    "workflows_forbidden_models": _sfm}
     except Exception:
         pass
-    out = {"default": None, "aliases": {},
-           "workflows_forbidden_models": _common.seat_forbidden_models()}
+    out = {"default": None, "aliases": {}, "workflows_forbidden_models": _sfm}
     try:
         home = _common.hermes_home()
         section = None; in_aliases = False
@@ -1853,7 +1850,7 @@ def _lane_shelf_guard(p):
         pass
     sep = os.sep
     def _inside(t, b):
-        return t == b or os.path.dirname(t) == b or t.startswith(b + sep)
+        return t == b or t.startswith(b + sep)
     # CLAUSE A (r5, recon #179 marker 5980900759): the runner bakes
     # HERMES_WF_RUN_DIR as an absolute dir UNDER the runs root it stamps (wf.py
     # spawn env; WF_RUNS_ROOT is in its keep-set forward and wins in both
@@ -1884,8 +1881,8 @@ def _lane_shelf_guard(p):
                   and os.path.abspath(rd) != os.path.abspath(str(raw_root))))
     # r3 raw-string refusals stay (fail-closed): a raw shape that does not even
     # claim the run dir is refused outright, before realpath can rescue it.
-    raw_claims_run = tgt == base_r or tgt_r == base_r or os.path.dirname(tgt) == base_r \
-            or tgt.startswith(base_r + sep) or tgt_r.startswith(base_r + sep)
+    raw_claims_run = (tgt == base_r or tgt_r == base_r
+                      or tgt.startswith(base_r + sep) or tgt_r.startswith(base_r + sep))
     # containment is judged on tgt_r ONLY; the run dir itself under realpath.
     inside_run = _inside(tgt_r, base_r)
     # CLAUSE B (r5, unconditional): tgt_r is judged against realpath(library_root())
@@ -4050,7 +4047,6 @@ def act_status(args):
                      or any((r / "budget_cue").glob(f"{_via}.*"))):
             stop_reason["kind"] = "budget"
     if st.get("runner_exit"):
-        out["runner_exit"] = st["runner_exit"]  # <run>/runner_exit.json or the dead-pid crash note
         # est-6226: an EXTERNAL signal death (gateway-restart wave) is
         # respawn-eligible, not a lane failure — the reaper/dispatcher reads
         # the classification here instead of re-deriving it from prose
@@ -4060,6 +4056,8 @@ def act_status(args):
             out["runner_exit"] = {**st["runner_exit"],
                                   "death_class": "external_kill",
                                   "respawn_eligible": True}
+        else:
+            out["runner_exit"] = st["runner_exit"]  # <run>/runner_exit.json or the dead-pid crash note
     if st["held_gate"]:
         out["gate"] = st["held_gate"]
     for nid, v in st["nodes"].items():
@@ -4198,7 +4196,6 @@ def act_status(args):
     if isinstance(_rid, str) and _rid in out["nodes"] and _common.run_is_terminal(st["status"]):
         # est-3acn: `partial` (RunBudget terminal) reports the declared result
         # too — the capped run's outputs are committed facts, and the owner
-
         # reading `result` is exactly who wants the harvest named.
         out["result"] = {"node": _rid, "status": out["nodes"][_rid]["status"],
                          "output": out["nodes"][_rid].get("output")}
@@ -5039,7 +5036,6 @@ def act_stop(args):
         return bad
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
-
         return {"ok": True, "already": st["status"]}
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
@@ -5091,7 +5087,6 @@ def act_kill(args):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
-
         return {"ok": True, "already": st["status"]}
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
@@ -5207,17 +5202,17 @@ def act_redrive(args):
     refusal = _refusal(run_state(r))
     if refusal:
         return refusal
+    stop_pending = {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
+                                          "resume a stopped run with `run`/`amend`, redrive refuses"}
     if (r / "stop.request").exists():
-        return {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
-                                      "resume a stopped run with `run`/`amend`, redrive refuses"}
+        return stop_pending
     wd = _watchdog_module()
     with _graph_lock(r):
         refusal = _refusal(run_state(r))          # THE authoritative re-read under the door lock
         if refusal:
             return refusal
         if (r / "stop.request").exists():
-            return {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
-                                          "resume a stopped run with `run`/`amend`, redrive refuses"}
+            return stop_pending
         graph = jload(r / "graph.json", {}) or {}
         nodes = [n for n in (graph.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
         byid = {n["id"]: n for n in nodes}
