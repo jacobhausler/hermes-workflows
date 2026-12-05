@@ -165,6 +165,10 @@ suite = (ROOT / "scripts" / "suite.py").read_text()
 check("(E) suite _base_env strips the identity families too (suite-level seat law)",
       "HERMES_SESSION_" in suite and "HERMES_UI_SESSION_" in suite
       and "_NO_SESSION_IDENTITY" in suite)
+# est-orcj9.288: the launcher ranking reads env HERMES_PROFILE, so the suite-level
+# seat law covers it too — strip it and nobody re-forgets it.
+check("(E) suite _base_env strips the launcher seat key HERMES_PROFILE (est-orcj9.288)",
+      "_NO_LAUNCHER_IDENTITY" in suite and "HERMES_PROFILE" in suite)
 
 print(f"DONE golden_seat_no_inherited_identity_862 — {checks - failures}/{checks}"
       + ("" if failures == 0 else f" ({failures} FAIL)"))
