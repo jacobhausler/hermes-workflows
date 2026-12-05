@@ -3277,10 +3277,11 @@ def _notify_node_failure(run, node_id):
 #                      re-drive unlinked it, or a settle) is honest waiting:
 #                      the next commit re-anchors by hash mismatch, so shared
 #                      fixers resolve to one re-drive for every face (MF1).
-#   phase "reviewing": symmetric — the superseded carrier commit rides in the
-#                      face ("snapshot") while its record is unlinked; the
-#                      re-driven chain and the fresh target output feed the
-#                      re-review through the ordinary outs/inputs path. A
+#   phase "reviewing": symmetric — the superseded carrier's commit STATUS
+#                      rides in the face ("snapshot") while its record is
+#                      unlinked; the re-driven chain and the fresh target
+#                      output feed the re-review through the ordinary
+#                      outs/inputs path. A
 #                      carrier that lands `skipped` (its own when pruned the
 #                      re-drive) ends the loop typed (MF5): the face is gone
 #                      and the ordinary skip law owns the run.
@@ -3358,21 +3359,6 @@ def _rework_hold(rec):
     return (isinstance(out, dict)
             and isinstance(out.get(wfcommon.REWORK_VERDICT_FIELD), str)
             and out[wfcommon.REWORK_VERDICT_FIELD].strip().lower() == wfcommon.REWORK_HOLD)
-
-def _rework_ancestors(byid, nid):
-    """Transitive upstream of `nid` along after-edges (what the carrier waits
-    for, joined lanes included) — the round-chain half of MF4: nodes inside the
-    target's cone AND upstream of the carrier are the re-review's prerequisites
-    and must re-run INSIDE the round, not be frozen at their stale commit."""
-    seen, stack = set(), list(byid[nid].get("after") or [])
-    while stack:
-        cur = stack.pop()
-        if cur in seen or cur not in byid:
-            continue
-        seen.add(cur)
-        stack.extend(byid[cur].get("after") or [])
-    return seen
-
 
 def _rework_cone(byid, tgt):
     """Strictly-downstream-of-`tgt` ids over after-edges (the carrier is inside
@@ -3502,21 +3488,25 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             if (states.get(nid) == "done" and _rework_hold(_rec)
                     and not isinstance(_rec.get("rework_exhausted"), dict)
                     and not live_ids.get(nid) and not live_ids.get(tgt)):
-                face = {"carrier": nid, "to": tgt,
+                face = {"to": tgt,
                         "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
                         "round": 1, "phase": "fixing",
-                        "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
+                        "efp": cur_efp,
                         "replaces": _rework_rec_hash(run, tgt),
                         "feedback": _rec.get("output"),
-                        "history": [{"round": 0, "verdict": "hold", "at": now()}],
-                        "opened_at": now()}
+                        "history": [{"round": 0, "verdict": "hold", "at": now()}]}
                 _rework_face_save(run, nid, face)
                 log(run, "node.rework_open", node=nid, to=tgt, round=1,
                     max_iters=face["max_iters"])
             else:
                 continue
         cone = _rework_cone(rs.byid, tgt)
-        inter = (cone & _rework_ancestors(rs.byid, nid)) - {tgt, nid}
+        # The round-chain half of MF4 (what the carrier waits for, joined lanes
+        # included) is wfcommon._after_closure — the ONE ancestor walk the
+        # validator already ships: nodes inside the target's cone AND upstream
+        # of the carrier are the re-review's prerequisites and must re-run
+        # INSIDE the round, not be frozen at their stale commit.
+        inter = (cone & wfcommon._after_closure(rs.byid[nid], rs.byid)) - {tgt, nid}
         # Freeze the cone BEFORE the phase branches: an open round releases
         # nothing downstream — every commit inside the target's cone is
         # provisional until the loop settles (the carrier included), AND a
@@ -3549,14 +3539,11 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
                 states[nid] = "running"      # unlinking (pending alone dies with
                 continue                     # the pass — the unlink IS the state)
-            if st_t in ("done", "partial"):  # the new fix landed -> the round
-                _snap = {"status": states.get(nid),                         # chain RE-RUNS INSIDE the round
-                         "output": (jload(run / "nodes" / f"{nid}.json", {}) or {}).get("output"),
-                         "round": face["round"]}
-                face["phase"] = "reviewing"  # (per-round fan-out, #459 G3): the
-                face["replaces"] = _rework_rec_hash(run, nid)   # carrier's own stale
-                face["snapshot"] = _snap     # commit rides in the face while its
-                # record is invalid — and the UNLINK lands BEFORE the flipped face
+            if st_t in ("done", "partial"):  # the new fix landed -> the round's chain
+                face["phase"] = "reviewing"  # RE-RUNS INSIDE the round (per-round
+                face["replaces"] = _rework_rec_hash(run, nid)   # fan-out, #459 G3): the carrier's
+                face["snapshot"] = {"status": states.get(nid)}  # own stale commit's STATUS rides
+                # in the face while its record is invalid — and the UNLINK lands BEFORE the flipped face
                 # is durable (the MF3b settle law, #795 review MF2): a hard exit in
                 # this window resumes to a re-driven chain, never to a stale in-round
                 # commit certified as current by the re-review downstream of it.
@@ -3620,8 +3607,7 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             face["phase"] = "fixing"
             face["replaces"] = _rework_rec_hash(run, tgt)
             face["feedback"] = _rec.get("output")
-            face["snapshot"] = {"status": _st, "output": _rec.get("output"),
-                                "round": face["round"] - 1}
+            face["snapshot"] = {"status": _st}
             _rework_face_save(run, nid, face)
             # The fixer's just-superseded commit is the new stale anchor and the
             # chain's fresh commit is stale the moment the next round opens: the
@@ -3633,9 +3619,8 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             log(run, "node.rework_round", node=nid, to=tgt, round=face["round"],
                 max_iters=face["max_iters"])
             continue
-        face["snapshot"] = {"status": _st, "output": _rec.get("output"),
-                            "round": face["round"]}
-        _rework_face_save(run, nid, face)    # the settle verdict rides the face
+        face["snapshot"] = {"status": _st}   # the settle verdict rides the face
+        _rework_face_save(run, nid, face)
         _rework_settle(run, n, rs.byid, face,
                        "exhausted" if _pv == "hold" else "approved", inter)
         # settled: the face is gone and the cone's stale records are unlinked —
