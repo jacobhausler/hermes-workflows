@@ -9654,9 +9654,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         evd["tree_proof"] = "dead" if _dead else "stuck"
         if not _dead:
             evd["tree_stuck_pids"] = _stuck
-        log(run, ("item." if index is not None else "node.") + "ceiling_kill",
-            node=node["id"], index=index, spawn=spawn_no, pid=proc.pid,
-            ceiling=_ck, declared=_cv, observed=_ov, proof=evd["tree_proof"])
         return {"status": "failed",
                 "error": f"ceiling_exceeded: node declared {_ck}={_cv}; the telemetry "
                          f"sidecar carried {_obs_}={_ov} at the sample instant (child tree "
