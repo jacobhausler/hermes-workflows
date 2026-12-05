@@ -4274,7 +4274,8 @@ def act_wait(args):
     if resolved_via:   # #58: read convenience only — never spawn a runner from a foreign root
         return _wait_foreign(args, st, resolved_via)
     top_alive = None
-    if st["status"] in ("running", "pending", "interrupted"):
+    if (st["status"] in ("running", "pending", "interrupted")
+            and (st.get("runner_exit") or {}).get("reason") != "done"):
         top_alive = bool(st.get("runner_live"))   # A2 one-read law: THE ONE read
         if not top_alive and st.get("runner_lock") == "wedged":
             # #44 escape hatch (automatic half): the lock says HELD while the
