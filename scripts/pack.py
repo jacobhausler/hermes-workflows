@@ -141,8 +141,9 @@ def _packaged_at(commit: str = "HEAD") -> str:
 
 
 def install_provenance(commit: str) -> bytes:
-    # One sidecar schema (est-opuob): {version, source_commit, packaged_at,
-    # source_repo}. Appended last — readers grow tolerant-first.
+    # One sidecar schema (est-opuob): the dict below is the ONE field list —
+    # names pinned by tests/test_version_truth_159.py (writer V3 + reader V3b).
+    # Appended last — readers grow tolerant-first.
     return (json.dumps(
         {"version": VERSION, "source_commit": commit,
          "packaged_at": _packaged_at(commit), "source_repo": _source_repo()},
