@@ -4983,7 +4983,6 @@ DISPOSITION_BY_STATUS = {
 }
 DISPOSITION_UNKNOWN = "UNKNOWN"
 
-
 def disposition_of(status, error_class=None):
     """Total: (record status, error class) -> terminal disposition. A failed
     record whose error_class says cancelled is CANCELLED (stop != failure, the
