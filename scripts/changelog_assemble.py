@@ -231,13 +231,15 @@ def violations(dirn: Path) -> list[str]:
             bad.append(f"{path.name}: unknown bump class '{bad_cls}' (use bump: patch|minor|major)")
         if body.strip() == "":
             bad.append(f"{path.name}: empty fragment (an entry or nothing — never a blank file)")
+        saw_conflict = saw_heading = False  # one scan, first match per category
         for ln in raw.splitlines():
-            if CONFLICT_MARK.match(ln):
+            if not saw_conflict and CONFLICT_MARK.match(ln):
                 bad.append(f"{path.name}: conflict marker in a fragment (resolve the rebase, not the text)")
-                break
-        for ln in raw.splitlines():
-            if HEADING.match(ln):
+                saw_conflict = True
+            if not saw_heading and HEADING.match(ln):
                 bad.append(f"{path.name}: carries a '##' heading (a fragment is one entry, not a section)")
+                saw_heading = True
+            if saw_conflict and saw_heading:
                 break
         body_lines = body.strip().splitlines()
         for ln in body_lines[1:]:
