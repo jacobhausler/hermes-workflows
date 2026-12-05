@@ -65,7 +65,6 @@ import importlib.util
 import json
 import os
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 REDRIVE_NAME = "redrive.request"
@@ -118,10 +117,6 @@ def _load_door():
 
 
 # ---------- reap scene ----------
-
-def _now_iso():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
 
 def _append_event(r, event, **fields):
     try:
@@ -182,7 +177,7 @@ def _notify_reap(r, pid, lanes, plan):
                 f"Lanes that lost it: "
                 f"{', '.join(lanes) if lanes else 'none claimed a live child'}. "
                 f"Re-drive plan: {plan} {NOTICE}")
-        rec = {"ts": _now_iso(), "event": "runner.reaped", "run_id": Path(r).name,
+        rec = {"ts": _COMMON.now_iso(), "event": "runner.reaped", "run_id": Path(r).name,
                "owner": owner, "id": tid, "text": text, "delivered": False}
         if not sid:
             rec["error"] = "no owner session"
