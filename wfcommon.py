@@ -4420,6 +4420,7 @@ def quote_json_parse_error(text, exc):
 
 PROC_LOCKS_PATH_ENV = "WF_PROC_LOCKS_PATH"   # test seam; default /proc/locks verbatim
 RUNNER_LEASE = "runner.lease"                # admission identity record (wf.py writes)
+RETRY_WINDOW_FILE = "retry-window.json"      # est-9ceqc transient-retry ledger: one file two ends (wf.py writes, watchdog zeroes grants)
 LEASE_STALE_S = 120.0                        # a live runner heartbeats 'at' every loop
 LOCK_PROBE_CHILD = (
     # opens WITHOUT O_CREAT (read-path no-litter law: a missing file is honest

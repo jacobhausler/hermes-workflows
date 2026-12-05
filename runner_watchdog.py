@@ -68,7 +68,6 @@ import time
 from pathlib import Path
 
 REDRIVE_NAME = "redrive.request"
-GRANTS_NAME = "retry-window.json"        # wf.RETRY_WINDOW_FILE's shape, one file two ends
 REDRIVE_TTL_S = 3600.0
 NOTICE = "This notice grants no new scope and revokes no existing authority."
 
@@ -347,7 +346,7 @@ def _reset_grant_ledger(r):
     attempt log survive: per-generation reset stays paced, never unbounded.
     Returns the prior {wkey: attempts} when anything changed, else None —
     a rerun over an already-reset ledger converges to None."""
-    w = _COMMON.jload(Path(r) / GRANTS_NAME)
+    w = _COMMON.jload(Path(r) / _COMMON.RETRY_WINDOW_FILE)
     if not isinstance(w, dict) or not w:
         return None
     prev = {}
@@ -358,7 +357,7 @@ def _reset_grant_ledger(r):
             e["attempts"] = 0
     if not prev:
         return None
-    p = Path(r) / GRANTS_NAME
+    p = Path(r) / _COMMON.RETRY_WINDOW_FILE
     tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
     try:
         tmp.write_text(json.dumps(w))

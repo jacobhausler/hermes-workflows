@@ -4121,7 +4121,7 @@ def _retry_sleep(backoff, i, raw):
 # The wait is polled and stop-aware, lives in the owning node's own lane
 # thread, and never serializes a sibling — the deadline is checked, never
 # slept past a shutdown.
-RETRY_WINDOW_FILE = "retry-window.json"
+RETRY_WINDOW_FILE = wfcommon.RETRY_WINDOW_FILE  # name lives in wfcommon (runner_watchdog reads it via bind)
 _WINDOW_LOCK = threading.Lock()      # the runner's own threads share one file
 
 def _retry_window_key(ev_kw):
