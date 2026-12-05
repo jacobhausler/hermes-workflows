@@ -28,11 +28,11 @@ check("gate_skip_output: byte shape == {gate:'skipped', when:when, _def:fp, fp_r
       and set(W.gate_skip_output(T, P)) == {"gate", "when", "_def", "fp_rule_version"}
       and W.gate_skip_output(None, None) == {"gate": "skipped", "when": None, "_def": None, "fp_rule_version": W.FP_RULE_VERSION}
       and W.gate_skip_output(False, 7)["when"] is False and W.GATE_OUT_SKIP_PASS == frozenset(W.gate_skip_output(None, None)))
-check("gate_committed_fields kind law: human hold == GATE_OUT_COMMON == {answer,at,_def,fp_rule_version,_machine,_ui}; timer wait == COMMON+{waited_s} == GATE_OUT_TIMER; check wait (until_argv) == TIMER+{attempt,last_exit,stdout_tail,stderr_tail} == GATE_OUT_CHECK; wait {} is the timer face",
+check("gate_committed_fields kind law: human hold == GATE_OUT_COMMON == {answer,at,_def,fp_rule_version,_machine,_ui}; timer wait == COMMON+{waited_s} == GATE_OUT_TIMER; check wait (until_argv) == TIMER+{attempt,last_exit,stdout_tail,stderr_tail,check_budget_s} == GATE_OUT_CHECK; wait {} is the timer face",
       W.gate_committed_fields(NO) == W.GATE_OUT_COMMON == frozenset({"answer", "_def", "fp_rule_version", "at", "_machine", "_ui"})
       and W.gate_committed_fields(TI) == W.GATE_OUT_TIMER == W.GATE_OUT_COMMON | {"waited_s"}
       and W.gate_committed_fields(G(wait={})) == W.GATE_OUT_TIMER
-      and W.gate_committed_fields(CK) == W.GATE_OUT_CHECK == W.GATE_OUT_TIMER | frozenset({"attempt", "last_exit", "stdout_tail", "stderr_tail"}))
+      and W.gate_committed_fields(CK) == W.GATE_OUT_CHECK == W.GATE_OUT_TIMER | frozenset({"attempt", "last_exit", "stdout_tail", "stderr_tail", "check_budget_s"}))
 check("skip axis joins EVERY kind: can-pass-skip joins GATE_OUT_SKIP_PASS onto the human/timer/check faces exactly (no more, no less); when-only and when+prune keep that kind's plain release face — no skip keys (a whenless gate never skips; prune publishes nothing)",
       W.gate_committed_fields(SK["no"]) == W.GATE_OUT_COMMON | W.GATE_OUT_SKIP_PASS
       and W.gate_committed_fields(SK["ti"]) == W.GATE_OUT_TIMER | W.GATE_OUT_SKIP_PASS
