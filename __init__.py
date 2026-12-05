@@ -166,7 +166,7 @@ def _model_policy_error(graph):
             continue
         _p, alias_target = _alias_provider_pair(node.get("tier") or requested, seat, tiers, known)
         effective = alias_target or requested
-        candidates = {requested, effective, node.get("model")}
+        candidates = {requested, effective}
         if node.get("provider") and "/" not in str(requested):
             # #291 F1: amend checks policy AFTER resolution, where a baked literal reads
             # {provider: X, model: Y}; the ban on the full 'X/Y' must still bind it.
