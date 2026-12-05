@@ -6841,13 +6841,15 @@ def _proc_boottime(pid):
     A pid's boottime is monotone across PID reuse: a recycled pid shows a
     STRICTLY LATER tick, so 'row.boottime <= live boottime' is the occupant
     identity test (#80 finding 1) — the kernel's own answer to 'is this still
-    the process that registered?'."""
-    rest = _proc_stat_rest(pid)
-    if not isinstance(rest, list):      # None (unreadable) or _PROC_ROW_GONE
-        return None
+    the process that registered?'. None on ANY read failure (the broad catch
+    the ex _proc_boottime_of wrapper carried): callers degrade to pid-only,
+    never to a fake number."""
     try:
+        rest = _proc_stat_rest(pid)
+        if not isinstance(rest, list):      # None (unreadable) or _PROC_ROW_GONE
+            return None
         bt = int(rest[19])
-    except (IndexError, ValueError):
+    except Exception:
         return None
     return bt if bt >= 0 else None
 
