@@ -43,7 +43,8 @@ Named data shapes this tick owns (shapes first, logic below):
                     watchdog.grant_ledger_reset {grants: {<wkey>: <n>}}
                     watchdog.respawn_deferred {signal}   (est-ilnvx: a red
                     admission door defers every respawn to the next tick)
-  retry-window.json {<wkey>: {deadline, attempts, log}}  (wf.py's shape; at
+  retry-window.json {<wkey>: {deadline, attempts, log}}  (shared name
+                    wfcommon.RETRY_WINDOW_FILE, one file two ends; at
                     a reap the tick zeroes ONLY `attempts`: respawn grants
                     die with the runner generation that earned them (P40 —
                     a pre-heal boot's persisted grants once refused a fresh
@@ -67,15 +68,13 @@ import importlib.util
 import json
 import os
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
-# run_state vocabulary that is terminal: nothing to revive, nothing to wait
-# for. `partial` is a committed verdict (est-3acn), never orphaned work.
-TERMINAL = frozenset({"done", "partial", "failed", "stopped"})
+# Terminality has ONE home: the door's predicate (`_COMMON.run_is_terminal`,
+# wfcommon.RUN_TERMINAL). Nothing is mirrored here — `partial` is a committed
+# verdict (est-3acn), never orphaned work, and that law rides the shared set.
 
 REDRIVE_NAME = "redrive.request"
-GRANTS_NAME = "retry-window.json"        # wf.RETRY_WINDOW_FILE's shape, one file two ends
 REDRIVE_TTL_S = 3600.0
 NOTICE = "This notice grants no new scope and revokes no existing authority."
 
@@ -145,10 +144,6 @@ def _wake_funnel():
 
 # ---------- reap scene ----------
 
-def _now_iso():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
 def _append_event(r, event, **fields):
     try:
         _COMMON.append_event(r, event, **fields)
@@ -158,11 +153,8 @@ def _append_event(r, event, **fields):
 
 def _corpse_pid(r):
     """The dead holder's pid as `wf.pid` still claims it, or None."""
-    try:
-        pid = int((Path(r) / "wf.pid").read_text().strip())
-    except (OSError, ValueError):
-        return None
-    return pid if pid > 0 else None
+    pid = _COMMON.runner_pid(r)
+    return pid if pid is not None and pid > 0 else None
 
 
 def _lost_lanes(r):
@@ -222,7 +214,7 @@ def _notify_reap(r, pid, lanes, plan):
                 f"Lanes that lost it: "
                 f"{', '.join(lanes) if lanes else 'none claimed a live child'}. "
                 f"Re-drive plan: {plan} {NOTICE}")
-        rec = {"ts": _now_iso(), "event": "runner.reaped", "run_id": Path(r).name,
+        rec = {"ts": _COMMON.now_iso(), "event": "runner.reaped", "run_id": Path(r).name,
                "owner": owner, "id": tid, "text": text, "delivered": False}
         if not sid:
             rec["error"] = "no owner session"
@@ -246,6 +238,12 @@ def _notify_reap(r, pid, lanes, plan):
 
 # ---------- one-shot continuations (self-expiring) ----------
 
+def _epoch_num(x):
+    """The bool-excluding epoch predicate, minted once: a JSON epoch is an
+    int/float; true/false masquerading as a number is not honoured."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
 def _redrive_ttl_s():
     e = os.environ.get("WF_REDRIVE_TTL_S", "").strip()
     if e:
@@ -258,6 +256,19 @@ def _redrive_ttl_s():
     return REDRIVE_TTL_S
 
 
+def _write_json_atomic(p, obj):
+    """The one json write idiom in this module: land `obj` at `p` via a
+    per-process tmp name plus os.replace. True when the replace landed;
+    False on any OSError (every hook here is fail-open)."""
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
+    try:
+        tmp.write_text(json.dumps(obj))
+        os.replace(tmp, p)
+        return True
+    except OSError:
+        return False
+
+
 def _schedule_redrive(r, reason):
     """The scheduled re-drive: a one-shot continuation with a fixed expiry.
     A refresh inside the window counts tries only - it never extends the
@@ -265,21 +276,14 @@ def _schedule_redrive(r, reason):
     p = Path(r) / REDRIVE_NAME
     row = _COMMON.jload(p)
     now = time.time()
-    if not (isinstance(row, dict) and isinstance(row.get("expires_at"),
-            (int, float)) and not isinstance(row.get("expires_at"), bool)):
+    if not (isinstance(row, dict) and _epoch_num(row.get("expires_at"))):
         row = {"at": now, "expires_at": now + _redrive_ttl_s(),
                "reason": reason, "tries": 1}
         _append_event(r, "watchdog.redrive_scheduled", at=now,
                       expires_at=row["expires_at"], reason=reason)
     else:
         row["tries"] = int(row.get("tries") or 0) + 1
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
-    try:
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, p)
-    except OSError:
-        pass
-    return row
+    _write_json_atomic(p, row)
 
 
 def _drop_redrive(r):
@@ -312,7 +316,7 @@ def _prune_run_corpses(r, st):
     """One run dir, one tick: a terminal verdict over a not-live runner makes
     `wf.pid` a corpse and any pending continuation moot."""
     removed = []
-    if st["status"] in TERMINAL and not st.get("runner_live"):
+    if _COMMON.run_is_terminal(st["status"]) and not st.get("runner_live"):
         try:
             (Path(r) / "wf.pid").unlink()
             removed.append(str(Path(r) / "wf.pid"))
@@ -355,7 +359,7 @@ def _prune_lanes(states):
                 if not rid:
                     prune = True                   # an entry with no claim is already a corpse
                 elif rid in states:
-                    prune = (states[rid]["status"] in TERMINAL
+                    prune = (_COMMON.run_is_terminal(states[rid]["status"])
                              and not states[rid].get("runner_live"))
                 elif not (root / str(rid)).is_dir() and not (roots[0] / str(rid)).is_dir():
                     prune = True                   # orphaned: a claim whose run dir is gone
@@ -390,7 +394,7 @@ def _reset_grant_ledger(r):
     attempt log survive: per-generation reset stays paced, never unbounded.
     Returns the prior {wkey: attempts} when anything changed, else None —
     a rerun over an already-reset ledger converges to None."""
-    w = _COMMON.jload(Path(r) / GRANTS_NAME)
+    w = _COMMON.jload(Path(r) / _COMMON.RETRY_WINDOW_FILE)
     if not isinstance(w, dict) or not w:
         return None
     prev = {}
@@ -401,12 +405,8 @@ def _reset_grant_ledger(r):
             e["attempts"] = 0
     if not prev:
         return None
-    p = Path(r) / GRANTS_NAME
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
-    try:
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, p)
-    except OSError:
+    p = Path(r) / _COMMON.RETRY_WINDOW_FILE
+    if not _write_json_atomic(p, w):
         return None
     return prev
 
@@ -451,7 +451,7 @@ def tick(door=None):
         if not st:
             continue
         states[r.name] = st
-        if st["status"] in TERMINAL:
+        if _COMMON.run_is_terminal(st["status"]):
             pruned += _prune_run_corpses(r, st)
             continue
         active += 1

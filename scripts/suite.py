@@ -72,6 +72,14 @@ def attempt_fields():
     return {'run_attempt': int(_RUN_ATTEMPT)} if _RUN_ATTEMPT and _RUN_ATTEMPT.isdigit() else {}
 
 
+def write_json_atomic(target, obj):
+    """The ONE atomic-JSON write: tmp + os.replace, so a reader never sees a
+    half-written file and a crash mid-write leaves the prior file intact."""
+    tmp = Path(target).with_suffix('.tmp')
+    tmp.write_text(json.dumps(obj, indent=2) + '\n')
+    os.replace(tmp, target)
+
+
 def load_baseline(path):
     """Read a prior ledger into {test: exit}. Contract is exact identities, so
     an unreadable/malformed baseline is a hard error (exit 2), never a silent
@@ -90,20 +98,19 @@ def load_baseline(path):
         raise SystemExit(2)
 
 
-def admission(base_reds, reds, baseline_path=None, present=None):
+def admission(base_reds, reds, baseline_path=None, *, present):
     """Diff red identities base vs fix. An identity match requires BOTH the
     test name and the exit code: the same test dying differently (1 vs 124) is
     a different failure and counts as introduced. A base red that does not
     appear in the fix run AT ALL is `missing` — a deleted test is not a fixed
     test (review F1: `rm` must not launder a base red; the #17 'never
     auto-waives' law covers deletion, so `missing` blocks like a red does).
-    `fixed` therefore requires the test PRESENT (in `present`, the set of every
-    test the fix run executed) AND green. `present` defaults to
-    set(base) | set(reds) for library callers. Zero discovery is a failed
+    `fixed` therefore requires the test PRESENT (in `present`, the required set
+    of every test the fix run executed) AND green. Zero discovery is a failed
     admission (#112): green requires a non-empty present set — a suite that
     ran nothing never reports green."""
     base = dict(base_reds) if base_reds is not None else {}
-    present = set(reds) if present is None else set(present)
+    present = set(present)
     zero_discovery = not present
     base_reds_only = {n: rc for n, rc in base.items() if rc != 0}
     introduced = sorted(n for n, rc in reds.items() if base.get(n) != rc)
@@ -217,6 +224,39 @@ if _baseline_path:
 else:
     base_reds = None
 
+
+def receipt_tail(_rows, merged=False):
+    """ONE shared receipt tail for every pass mode (serial, shard, --merge):
+    fold reds/present -> admission() -> atomic admission.json + done.json ->
+    TOTAL/ADMISSION prints -> exit-code law. `merged` only decorates the TOTAL
+    line; the shard key rides iff --shard was given (parse_args enforces the
+    modes are exclusive, so a merged pass never carries one), and the
+    zero-discovery print is unreachable under --merge (an empty shard is
+    refused before the tail runs)."""
+    reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0}
+    present = {row['test'] for row in _rows}  # deleted-test detection (F1): executed set
+    adm = admission(None if base_reds is None else dict(base_reds), reds,
+                    baseline_path=_baseline_path, present=present)
+    write_json_atomic(out / 'admission.json', adm)
+    # ci-speed: completion marker — the ledger alone cannot prove the pass RAN TO
+    # THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
+    # this marker with total == len(ledger rows); a shard that died mid-pass is RED,
+    # never a green slice.
+    write_json_atomic(out / 'done.json',
+                      {'complete': True, 'total': len(_rows),
+                       **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
+                       **attempt_fields()})
+    if adm['zero_discovery']:
+        print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
+    print(f'TOTAL {len(_rows)} FAIL {sum(1 for r in _rows if r["exit"] != 0)}'
+          f'{" (merged)" if merged else ""}', flush=True)
+    if _baseline_path:
+        print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
+              f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
+    raise SystemExit(1 if (any(r['exit'] != 0 for r in _rows) or adm['missing']
+                           or adm['zero_discovery']) else 0)
+
+
 # --merge fuses shard out-dirs instead of running anything: the ledger IS the
 # contract, and a fused pass must satisfy every serial law (complete, non-empty
 # shards only; disjoint rows; identical admission + exit code).
@@ -260,26 +300,8 @@ if _merge_dirs:
         raise SystemExit(2)
     _rows.sort(key=lambda r: r['test'])
     out.mkdir(parents=True, exist_ok=True)
-    _tmp = (out / 'exits.json').with_suffix('.tmp')
-    _tmp.write_text(json.dumps(_rows, indent=2) + '\n')
-    os.replace(_tmp, out / 'exits.json')
-    reds = {row['test']: row['exit'] for row in _rows if row['exit'] != 0}
-    present = {row['test'] for row in _rows}
-    adm = admission(None if base_reds is None else dict(base_reds), reds,
-                    baseline_path=_baseline_path, present=present)
-    _tmp = (out / 'admission.json').with_suffix('.tmp')
-    _tmp.write_text(json.dumps(adm, indent=2) + '\n')
-    os.replace(_tmp, out / 'admission.json')
-    _tmp = (out / 'done.json').with_suffix('.tmp')
-    _tmp.write_text(json.dumps({'complete': True, 'total': len(_rows),
-                                **attempt_fields()}) + '\n')
-    os.replace(_tmp, out / 'done.json')
-    print(f'TOTAL {len(_rows)} FAIL {sum(1 for r in _rows if r["exit"] != 0)} (merged)', flush=True)
-    if _baseline_path:
-        print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
-              f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
-    raise SystemExit(1 if (any(r['exit'] != 0 for r in _rows) or adm['missing']
-                           or adm['zero_discovery']) else 0)
+    write_json_atomic(out / 'exits.json', _rows)
+    receipt_tail(_rows, merged=True)
 
 out.mkdir(parents=True, exist_ok=True)
 ledger = out / 'exits.json'
@@ -287,9 +309,7 @@ ledger = out / 'exits.json'
 # ledger at start instead of appending to a stale dir's rows. Durability is
 # kept: the per-case atomic tmp+os.replace write below persists progress.
 rows = []
-tmp = ledger.with_suffix('.tmp')
-tmp.write_text('[]\n')
-os.replace(tmp, ledger)
+write_json_atomic(ledger, [])
 # review F5: admission.json resets with the ledger — an interrupted re-run must
 # never leave a stale admission.json beside the fresh (partial) ledger.
 (out / 'admission.json').unlink(missing_ok=True)
@@ -368,30 +388,6 @@ for argv in cases:
         log.write_text(f'{type(exc).__name__}: {exc}\n')
         rc = 125
     rows.append({'test': name, 'exit': rc, 'log': str(log)})
-    tmp = ledger.with_suffix('.tmp')
-    tmp.write_text(json.dumps(rows, indent=2) + '\n')
-    os.replace(tmp, ledger)
+    write_json_atomic(ledger, rows)
     print(f'{name}: {rc}', flush=True)
-reds = {row['test']: row['exit'] for row in rows if row['exit'] != 0}
-present = {row['test'] for row in rows}   # deleted-test detection (F1): executed set
-adm = admission(None if base_reds is None else dict(base_reds), reds,
-                baseline_path=_baseline_path, present=present)
-tmp = (out / 'admission.json').with_suffix('.tmp')
-tmp.write_text(json.dumps(adm, indent=2) + '\n')
-os.replace(tmp, out / 'admission.json')
-# ci-speed: completion marker — the ledger alone cannot prove the pass RAN TO
-# THE END (a SIGKILL leaves a valid, all-green partial ledger). --merge demands
-# this marker with total == len(ledger rows); a shard that died mid-pass is RED,
-# never a green slice.
-tmp = (out / 'done.json').with_suffix('.tmp')
-tmp.write_text(json.dumps({'complete': True, 'total': len(rows),
-                           **({'shard': f'{_shard[0]}/{_shard[1]}'} if _shard else {}),
-                           **attempt_fields()}) + '\n')
-os.replace(tmp, out / 'done.json')
-if adm['zero_discovery']:
-    print(f'suite: zero cases discovered under {root / "tests"} — refusing green', flush=True)
-print(f'TOTAL {len(rows)} FAIL {sum(row["exit"] != 0 for row in rows)}', flush=True)
-if _baseline_path:
-    print(f"ADMISSION introduced={len(adm['introduced'])} pre_existing={len(adm['pre_existing'])} "
-          f"missing={len(adm['missing'])} fixed={len(adm['fixed'])} green={'true' if adm['green'] else 'false'}", flush=True)
-raise SystemExit(1 if (any(row['exit'] != 0 for row in rows) or adm['missing'] or adm['zero_discovery']) else 0)
+receipt_tail(rows)

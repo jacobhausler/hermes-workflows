@@ -63,7 +63,8 @@ def check(name, ok, detail=""):
         failures.append(name)
 
 check("runs_root follows resolved home, not env", hw.runs_root() == PROF / "workflows", hw.runs_root())
-check("seat config sees the profile alias", "seatonly" in hw._seat_aliases(), hw._seat_aliases())
+check("seat config sees the profile alias", "seatonly" in hw._seat_model_cfg()["aliases"],
+      hw._seat_model_cfg()["aliases"])
 check("launcher identity resolves to the profile", hw._common.launcher_profile() == "p1",
       hw._common.launcher_profile())
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -14,7 +15,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = re.search(r"^version:\s*([\d.]+)", (ROOT / "plugin.yaml").read_text(), re.M).group(1)  # single source: the manifest
+# W2-098: the version grammar is the ONE reader in wfcommon (pack.py's
+# digits/dots class, end-anchored) — this script, the door and drift_check
+# parse plugin.yaml through it and can never disagree.
+_spec = importlib.util.spec_from_file_location("_pack_wfcommon", ROOT / "wfcommon.py")
+assert _spec is not None and _spec.loader is not None
+_common = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_common)
+VERSION = _common.manifest_version((ROOT / "plugin.yaml").read_text())  # single source: the manifest
+if VERSION is None:
+    raise RuntimeError("plugin.yaml must declare a digits/dots version:")
 PACKAGE_NAME = f"hermes-workflows-{VERSION}"
 
 
@@ -131,8 +141,9 @@ def _packaged_at(commit: str = "HEAD") -> str:
 
 
 def install_provenance(commit: str) -> bytes:
-    # One sidecar schema (est-opuob): {version, source_commit, packaged_at,
-    # source_repo}. Appended last — readers grow tolerant-first.
+    # One sidecar schema (est-opuob): the dict below is the ONE field list —
+    # names pinned by tests/test_version_truth_159.py (writer V3 + reader V3b).
+    # Appended last — readers grow tolerant-first.
     return (json.dumps(
         {"version": VERSION, "source_commit": commit,
          "packaged_at": _packaged_at(commit), "source_repo": _source_repo()},
@@ -309,8 +320,6 @@ INCLUDE_FILES = (
     "examples/basics/smoke.json",
     "plugin.yaml",
     "CHANGELOG.md",
-    "scripts/graph_diagram.py",
-    "scripts/diagram_readme.py",
     "scripts/pack.py",
     "scripts/pr_tag_audit.py",  # est-4vnq: tests/test_pr_tag_audit.py executes it; the shipped suite must not die on a missing helper
     # est-zee7e: tests/test_pin_delta_check_133387.py (shipped via the
@@ -560,14 +569,17 @@ def collect_sources() -> list[tuple[str, bytes]]:
         sources.append((rel.as_posix(), path.read_bytes()))
 
     manifest = dict(sources).get("plugin.yaml", b"").decode("utf-8")
-    if not re.search(rf"(?m)^version:\s*{re.escape(VERSION)}\s*$", manifest):
+    if _common.manifest_version(manifest) != VERSION:
         raise RuntimeError(f"plugin.yaml must declare version {VERSION}")
     return sources
 
 
 def _zip_info(name: str, executable: bool = False) -> zipfile.ZipInfo:
+    # Compression method and level ride the per-call writestr kwargs, not the
+    # info: below 3.14 ZipInfo carries no compresslevel field, so the kwargs
+    # are the only channel that holds the level on floor system Pythons
+    # (rule 4c.7) — and writestr applies them to the info either way.
     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-    info.compress_type = zipfile.ZIP_DEFLATED
     info.create_system = 3
     mode = 0o755 if executable else 0o644
     info.external_attr = (stat.S_IFREG | mode) << 16

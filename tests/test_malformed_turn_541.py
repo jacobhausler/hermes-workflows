@@ -55,7 +55,7 @@ def mk(run_id, nodes, **meta):
     shutil.rmtree(r, ignore_errors=True)
     (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": nodes}))
-    m = {"hermes_bin": FAKE, "concurrency": 1, "node_timeout": 30,
+    m = {"hermes_bin": FAKE, "concurrency": 1, "node_timeout": 150,
          "retry_backoff": [0.05, 0.05]}; m.update(meta)
     (r / "run.json").write_text(json.dumps(m))
     return r

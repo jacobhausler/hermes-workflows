@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """On-demand, offline checkout drift probe; never fetches or starts a daemon."""
 import argparse
+import importlib.util
 import os
 import re
 import subprocess
@@ -8,6 +9,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# W2-098: the plugin.yaml version grammar is the ONE reader in wfcommon
+# (digits/dots class, end-anchored) — this probe no longer carries its own.
+_spec = importlib.util.spec_from_file_location("_drift_wfcommon", ROOT / "wfcommon.py")
+assert _spec is not None and _spec.loader is not None
+_common = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_common)
 
 
 def drift_report(repo_dir):
@@ -21,12 +28,12 @@ def drift_report(repo_dir):
     try:
         repo = Path(repo_dir).resolve()
         manifest = (repo / "plugin.yaml").read_text()
-        m = re.search(r"(?m)^version:[ \t]*['\"]?(\d+(?:\.\d+)+)['\"]?[ \t]*$", manifest)
-        if not m:
+        version = _common.manifest_version(manifest)
+        if version is None:
             raise ValueError("installed_version_missing_or_invalid")
-        report["installed_version"] = m.group(1)
+        report["installed_version"] = version
         changelog = (repo / "CHANGELOG.md").read_text()
-        if not re.search(r"(?m)^##[ \t]+\[?" + re.escape(m.group(1))
+        if not re.search(r"(?m)^##[ \t]+\[?" + re.escape(version)
                          + r"(?:\]|[ \t]|$)", changelog):
             raise ValueError("changelog_heading_missing")
         # Ignore caller-selected git state and forbid partial-clone lazy fetching.
@@ -53,7 +60,7 @@ def drift_report(repo_dir):
             raise ValueError("commit_log_count_mismatch")
         missing = sum(not re.search(r"\(est-[^)\s]+\)|#\d+\b", msg) for msg in messages)
         report.update(local_only_commits=count, trailers_missing=missing)
-        report["verdict"] = ("version_mismatch" if m.group(1) != latest else
+        report["verdict"] = ("version_mismatch" if version != latest else
                              "trailers_missing" if missing else "local_only" if count else "clean")
     except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"

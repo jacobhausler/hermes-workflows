@@ -71,23 +71,20 @@ def _jobs():
 
 
 def _home():
-    """The hermes home the scripts dir lives under — core-resolved when
-    importable, else ``$HERMES_HOME``, else ``$HOME/.hermes`` (the one law
-    wfcommon's resolvers use, kept stdlib-only here)."""
-    try:
-        from hermes_constants import get_hermes_home
-        return Path(get_hermes_home())
-    except Exception:
-        return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes"))
+    """The hermes home the scripts dir lives under — delegates to
+    ``wfcommon.hermes_home``, the one resolution law (core-resolved when
+    importable, else ``$HERMES_HOME``, else ``$HOME/.hermes``)."""
+    from wfcommon import hermes_home
+    return Path(hermes_home())
 
 
 def _config_tick_schedule(core_config=None):
     """``workflows.tick_schedule`` from config: the caller-injected mapping,
-    else a core-first read (``load_config_readonly``), then the ONE lite
-    top-level scan (``wfcommon.config_lite_lookup``) for bare hosts (the
-    seat_max_seats shape — resolved at every use, never baked; x230 merged
-    this site's hand-copied scan into the helper). A provided ``core_config``
-    mapping IS the config answer: no scan behind a caller's back."""
+    else a core-first read (``load_config_readonly``), then the shared
+    wfcommon.config_lite_lookup scan of ``<home>/config.yaml`` for bare hosts
+    (the seat_max_seats shape — resolved at every use, never baked). A provided
+    ``core_config`` mapping IS the config answer: no scan behind a caller's
+    back."""
     raw = None
     if core_config is None:
         try:

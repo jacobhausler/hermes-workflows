@@ -117,55 +117,62 @@ def _knob_errors(graph):
                                  "msg": "resume_floor_s must be a finite positive number of seconds"})
     return errs
 
-def _knob_bake(graph, args):
-    """#24/hw-23c/#100 — the ONE launch bake for the whole knob family (x011):
-    (knob-meta dict, refusal) from a graph that _knob_errors accepted, plus the
-    run-args channel. Widths ride _concurrency_bake, the ONE clamp truth (owner
-    cap, else the author value clamped to the default); the graph `retry` block
-    and the author args retry_backoff [a, b] / retry_budget N (hw-23c) bake
-    beside them. act_run calls it ONCE at its pre-write site so a malformed
-    knob — width, cap or retry arg — refuses before _create_run mkdirs anything.
-    A launch carrying NO knob bakes NOTHING (returns empty dicts): the run.json
+def _knob_bake(graph, args=None):
+    """#24/#100/hw-23c: THE ONE launch bake — (effective knob meta, error) from a
+    graph that _knob_errors accepted, plus the args-channel retry knobs.
+    Door-written at act_run's pre-write position: a malformed owner cap or retry
+    arg refuses the submit BEFORE _create_run mkdirs anything (the first #497
+    shape baked after mkdir+graph.json, so a refusal orphaned a run dir).
+    A graph carrying NO knob bakes NOTHING (returns an empty dict): the run.json
     key set stays frozen for pre-existing readers, and the runner keeps its own
     DEFAULT_* fallbacks.
-    LAUNCH-ONLY (#580 B1; the ONE narration of the launch-frozen law —
-    act_amend's knobs_frozen response just cites this): this bake runs at
-    submit alone — an amend NEVER re-bakes the knob family (grammar.md line 7's
-    promise made code). The runner's hot-reload seam re-reads graph.json only,
-    so a re-baked run.json would disagree with the live scheduler until
-    respawn; the launch bake is the whole truth for a run's life. An amend
-    answers knobs_frozen naming the values that stay in effect.
-    A malformed owner cap or retry arg is NOT baked over: it rides back as the
-    2nd element (the #42 fail-closed error) so every door refuses, never
-    DEFAULTs silently."""
-    baked, cap_err = _concurrency_bake(graph)
-    if cap_err:
-        return {}, cap_err
-    knob = {}
-    if any(_common.owner_setting(s) is not None
-           for s in ("max_concurrency", "max_item_concurrency")) \
-            or any(k in graph for k in ("concurrency", "item_concurrency", "retry")):
+    LAUNCH-ONLY (#580 B1): this bake runs at submit alone — an amend never
+    re-bakes (grammar.md line 7; the response carries knobs_frozen instead),
+    so the launch bake is the whole truth for a run's life.
+    A malformed owner cap is NOT baked over: it rides back as the 2nd element
+    (the #42 fail-closed error) so every door refuses, never DEFAULTs silently.
+    The knob family's top-level shapes are frozen upstream by _knob_errors
+    (widths positive int, retry a validated object) and the post-bake
+    intermediates (defaults baking, params materialization, {run.KEY} binding)
+    rewrite node defs only — so one bake beside the admission gates sees the
+    same truth the pre-write merge used to recompute."""
+    effective = {}
+    args = args or {}
+    has_cap = any(_common.owner_setting(s) is not None
+                  for s in ("max_concurrency", "max_item_concurrency"))
+    if has_cap or any(k in graph for k in ("concurrency", "item_concurrency", "retry")):
+        # #100 item 4: widths ride _concurrency_bake, the ONE clamp truth (owner
+        # cap, else the author value clamped to the default). A triggered family
+        # bakes BOTH widths (defaults included): the applied values are the
+        # whole truth, never raw author widths.
+        baked, _cap_err = _concurrency_bake(graph)
+        if _cap_err:
+            return None, _cap_err
         for key, dflt in (("concurrency", _common.DEFAULT_CONCURRENCY),
                           ("item_concurrency", _common.DEFAULT_ITEM_CONCURRENCY)):
-            knob[key] = baked.get(key, dflt)
-        if isinstance(graph.get("retry"), dict):
-            knob["retry"] = dict(graph["retry"])
+            effective[key] = (baked or {}).get(key, dflt)
+    if isinstance(graph.get("retry"), dict):
+        effective["retry"] = dict(graph["retry"])
+    # hw-23c: the door owns run.json meta; the runner has read retry_backoff /
+    # retry_budget from it since #5/Q4 but the door never wrote them — the knobs
+    # were test-only in practice. Bake the run args (validated) so an author can
+    # reach them: retry_backoff [a, b] seconds, retry_budget N per-run draws.
     if "retry_backoff" in args:
         v = args["retry_backoff"]
         if (isinstance(v, list) and len(v) == 2
                 and all(type(x) in (int, float) and not isinstance(x, bool) and x >= 0
                         for x in v)):
-            knob["retry_backoff"] = [float(v[0]), float(v[1])]
+            effective["retry_backoff"] = [float(v[0]), float(v[1])]
         else:
-            return {}, {"error": "retry_backoff must be a 2-element list of "
-                                 "non-negative numbers [first, second]"}
+            return None, {"error": "retry_backoff must be a 2-element list of "
+                                   "non-negative numbers [first, second]"}
     if "retry_budget" in args:
         v = args["retry_budget"]
         if type(v) is int and v >= 0:
-            knob["retry_budget"] = v
+            effective["retry_budget"] = v
         else:
-            return {}, {"error": "retry_budget must be a non-negative integer"}
-    return knob, None
+            return None, {"error": "retry_budget must be a non-negative integer"}
+    return effective, None
 
 # (est-7m6wv horde) the door's once-duplicate GRAPH_KEYS table is GONE: the live
 # unknown-graph-key law is wfcommon.STRUCTURAL_GRAPH_KEYS, enforced once in
@@ -398,6 +405,10 @@ _common.set_owner_setting_reader(_owner_setting_read)
 _CONCURRENCY_CAPS = {"concurrency": ("max_concurrency", 4),
                      "item_concurrency": ("max_item_concurrency", 8)}
 
+# est-40zxg w2-006: the door's retry bake is folded into _knob_bake (the ONE
+# launch bake, so run.json keeps one merged slot) — no standalone _retry_bake.
+# #787 deleted the unreleased create_retry rung and its knob with it, so nothing
+# create-rung-specific rides this channel.
 def _concurrency_bake(graph):
     baked = {}
     for key, (setting, default) in _CONCURRENCY_CAPS.items():
@@ -476,15 +487,13 @@ def _death_anchor(r):
     """The death window anchor: the last event ts on the record (the dead
     runner's last heartbeat), else the wf.pid file's mtime. Files only."""
     try:
-        for line in reversed((r / "events.jsonl").read_text().splitlines()):
-            try:
-                ts = json.loads(line).get("ts")
-            except ValueError:
-                continue
-            if isinstance(ts, str) and ts:
-                return ts
+        rows = list(_common.iter_event_rows(r))
     except OSError:
-        pass
+        rows = []
+    for row in reversed(rows):
+        ts = row.get("ts")
+        if isinstance(ts, str) and ts:
+            return ts
     try:
         m = (r / "wf.pid").stat().st_mtime
         return datetime.fromtimestamp(m, tz=timezone.utc).isoformat(timespec="seconds")
@@ -508,14 +517,7 @@ def _reap_silent_death(r):
     cold and reads remain pure. Best-effort: a reaper that itself throws never
     blocks the resume."""
     try:
-        pid = None
-        try:
-            pid = int((r / "wf.pid").read_text().strip())
-        except (OSError, ValueError):
-            pass
-        # The liveness probe rides the module seam (`runner_alive`, the alias
-        # above), NOT _common directly: the reap is a door respawn path, and a
-        # door that fakes liveness must have its fake seen here too.
+        pid = _common.runner_pid(r)
         if pid is None or runner_alive(r):
             return   # no pid file = fresh run; alive = nothing to reap
         graph = _common.jload(r / "graph.json") or {}
@@ -616,11 +618,7 @@ def _reap_silent_death(r):
                                       sort_keys=True)
         seen = set()
         try:
-            for line in (r / "events.jsonl").read_text().splitlines():
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
+            for e in _common.iter_event_rows(r):
                 if e.get("event") == "run.resumed":
                     seen = set()   # a readied replacement re-arms the channel
                 elif e.get("event") in ("runner.reaped", "node.interrupted"):
@@ -1101,10 +1099,13 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
     act_run passes neither.
     """
     tiers = model_tiers()
+    # w2-012: ONE seat-config read per resolution pass (the _model_policy_error shape).
+    # The _seat_aliases/_seat_default wrappers re-invoked a FULL config read per call.
+    seat = _seat_model_cfg()
     table, routes = {}, {}
     # tier TARGETS are seat-owned names: resolution bakes them, so re-resolving a baked
     # def must accept them (idempotence; fb 034849a23af94418).
-    known = set(_seat_aliases()) | ({_seat_default()} - {None}) | set(tiers.values())
+    known = set(seat["aliases"]) | ({seat["default"]} - {None}) | set(tiers.values())
     committed = committed or {}
     requests = []
     for n in nodes:
@@ -1174,7 +1175,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         # provider is baked so the runner's --provider matches the alias's own route.
         ip = im = lit_provider = None
         if m and not provider and not frozen and (tier or m in known):
-            ip, im = _alias_provider_pair(requested_model, _seat_model_cfg(), tiers, known)
+            ip, im = _alias_provider_pair(requested_model, seat, tiers, known)
             if ip:
                 n["provider"] = ip
         # est-sy342.3: an alias/tier target's provider beats an INHERITED one.
@@ -1188,8 +1189,8 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         # AUTHOR-node pin keeps est-55z04 law: a matching pin expands, a
         # foreign one is left alone (no guessing).
         tp = tm = override_from = None
-        if provider and m and not frozen and (tier or m in _seat_aliases()):
-            tp, tm = _alias_target_chain(requested_model, _seat_model_cfg(), tiers, known)
+        if provider and m and not frozen and (tier or m in seat["aliases"]):
+            tp, tm = _alias_target_chain(requested_model, seat, tiers, known)
             if tp and tp != provider:
                 if default_provider and provider == default_provider:
                     override_from = provider
@@ -1197,7 +1198,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
                 else:
                     tp = tm = None
         if (m and not provider and not frozen and not ip and not tier
-                and "/" in m and m not in _seat_aliases()):
+                and "/" in m and m not in seat["aliases"]):
             # est-2ek.1.46: a literal 'provider/model' with no node.provider used to reach the
             # child as a bare `-m provider/model` (seat default route + prefixed id -> HTTP 400)
             # while the alias for the same model worked. Bake the provider the same way aliases
@@ -1205,7 +1206,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
             # 'vendor/model' namespace is not a provider claim. `requested` below keeps the
             # author's literal (provider None).
             lp, _, lm = m.partition("/")
-            if lp.strip() and lm.strip() and lp in _seat_provider_ids(tiers):
+            if lp.strip() and lm.strip() and lp in _seat_provider_ids(tiers, seat):
                 ip = lit_provider = n["provider"] = lp
                 n["model"] = m = lm
         eff_provider = provider or ip
@@ -1241,8 +1242,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
             # def carried); resolved = the effective route (alias target, else
             # node def after resolution).
             "requested": {"provider": override_from or provider or None,
-                          "model": requested_model or None},
-            "resolved": {"provider": n.get("provider") or None, "model": route_model or None},
+                          "model": requested_model or None},            "resolved": {"provider": n.get("provider") or None, "model": route_model or None},
         }
         if override_from:
             # est-sy342.3: the override is LOUD where the route already speaks —
@@ -1252,7 +1252,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         # route for the PER-ROUTE reasoning check (same target id as the route table).
         requests.append((n["id"], requested_model, provider, n,
                          eff_provider, route_model))
-    pf_err = model_preflight(requests, _seat_model_cfg())
+    pf_err = model_preflight(requests, seat)
     if pf_err:
         return pf_err, None, None
     return None, table, routes
@@ -1642,16 +1642,13 @@ def _route_enforcement(graph, routes, skip=(), models=None):
         if not p or not m:
             continue                                  # unpinnable: nothing to hold
         liv = ent.get("liveness")
-        if liv == "dead":
-            if _confidence_substitute(n, ent, f"HTTP-dead: {ent.get('note') or 'ping failed'}"):
+        if liv == "dead" or (liv == "unknown" and ent.get("wrong_route")):
+            _creason = (f"HTTP-dead: {ent.get('note') or 'ping failed'}" if liv == "dead"
+                        else "fallback-ladder surprise")
+            if _confidence_substitute(n, ent, _creason):
                 if models is not None and nid in models:
                     models[nid] = f"{n['provider']}/{n['model']} (confidence_substrate)"
                 liv = "alive"                         # re-enter the bake law below
-        elif liv == "unknown" and ent.get("wrong_route"):
-            if _confidence_substitute(n, ent, "fallback-ladder surprise"):
-                if models is not None and nid in models:
-                    models[nid] = f"{n['provider']}/{n['model']} (confidence_substrate)"
-                liv = "alive"
         if liv == "dead":
             bad.append(f"node {nid!r} pins {p}/{m}: route DEAD at submit "
                        f"({ent.get('note') or 'ping failed'}) — repoint it, or opt into "
@@ -1687,7 +1684,6 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
         return None
     if not isinstance(cache, dict) or not cache:
         return None
-    import time as _t
     offline = bool(os.environ.get("WF_QUOTA_CACHE"))
     for n in graph["nodes"]:
         if n.get("type") != "agent" or not n.get("model"):
@@ -1715,7 +1711,7 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
             # a qualified key binds the node's route by IDENTITY, never by raw
             # spelling (spelling never evades). #291 F3's full-id stamps keep
             # binding — the identity comparison absorbs them.
-            if not isinstance(hit, dict) or hit.get("resets_epoch", 0) <= _t.time():
+            if not isinstance(hit, dict) or hit.get("resets_epoch", 0) <= time.time():
                 continue
             if author_provider and "/" not in key:
                 continue
@@ -1750,6 +1746,7 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
 def _seat_model_cfg():
     """The seat's `model:` block ({default, aliases}) — hermes_cli when importable, else a
     stdlib-only read of config.yaml (tests, bare CLI: no hermes_cli, maybe no PyYAML)."""
+    _sfm = _common.seat_forbidden_models()          # never raises; single read serves both paths
     try:
         from hermes_cli.config import load_config_readonly
         cfg = load_config_readonly()
@@ -1760,11 +1757,10 @@ def _seat_model_cfg():
             # alias that declares itself but resolves to nothing. Resolution consumers
             # inline their known-name sets (aliases + default + tiers) at _resolve_models.
             return {"default": str(mc["default"]) if mc.get("default") else None, "aliases": al,
-                    "workflows_forbidden_models": _common.seat_forbidden_models()}
+                    "workflows_forbidden_models": _sfm}
     except Exception:
         pass
-    out = {"default": None, "aliases": {},
-           "workflows_forbidden_models": _common.seat_forbidden_models()}
+    out = {"default": None, "aliases": {}, "workflows_forbidden_models": _sfm}
     try:
         home = _common.hermes_home()
         section = None; in_aliases = False
@@ -1788,14 +1784,17 @@ def _seat_model_cfg():
         pass
     return out
 
-def _seat_provider_ids(tiers=None):
+def _seat_provider_ids(tiers=None, seat=None):
     """Provider ids the SEAT itself routes through: the 'provider/' prefix of every seat
     alias and tier target, plus the configured `providers:` keys when hermes_cli is
     importable (stdlib-only hosts fall back to the alias/tier prefixes). Deliberately not
     the core's whole provider catalogue: an aggregator route's 'vendor/model' namespace
-    must not be mistaken for a provider claim (est-2ek.1.46)."""
+    must not be mistaken for a provider claim (est-2ek.1.46). `seat` rides the caller's
+    hoisted _seat_model_cfg() read (w2-012) instead of re-reading the config here; the
+    providers: keys stay a fresh hermes_cli read (it owns that half)."""
     out = set()
-    for target in [*_seat_aliases().values(), *(tiers or {}).values()]:
+    aliases = (seat if seat is not None else _seat_model_cfg())["aliases"]
+    for target in [*aliases.values(), *(tiers or {}).values()]:
         p, sep, rest = str(target).partition("/")
         if sep and p.strip() and rest.strip():
             out.add(p.strip())
@@ -1806,12 +1805,10 @@ def _seat_provider_ids(tiers=None):
         pass
     return out
 
-def _seat_aliases():
-    return _seat_model_cfg()["aliases"]
-
-def _seat_default():
-    return _seat_model_cfg()["default"]
-
+# (w2-012 merge) _seat_aliases()/_seat_default() deleted: thin wrappers re-invoking a
+# FULL config read per call; every resolution pass now hoists one
+# seat = _seat_model_cfg() (the _model_policy_error shape) and reads seat["aliases"] /
+# seat["default"] from it.
 # (est-7m6wv horde) _seat_model_names() deleted: zero callers; the one consumer
 # (_resolve_models) inlines the filtered set plus tier values on purpose.
 
@@ -1821,6 +1818,17 @@ def runs_root():
     """ONE resolver (wfcommon.runs_root): `settings.runs_root` (owner, #42) > `WF_RUNS_ROOT`
     > `<hermes_home>/workflows`. Read at call time — no restart."""
     return _common.runs_root()
+
+def _legacy_twin_roots(resolved, subdir=None):
+    """ONE shared resolved-then-legacy root pair (F1 #14 law): the resolved root
+    first, its launch-root twin second, collapsed to one when they are the same
+    dir. Every site that probes resolved-then-legacy (library shelf, lane
+    registry, run census) takes its roots from here — the pair shape is never
+    re-typed per site, so the sites can never drift apart again."""
+    legacy = _common.launch_runs_root()
+    if subdir:
+        legacy /= subdir
+    return [resolved] if legacy == resolved else [resolved, legacy]
 
 def run_dir(run_id):
     """Strict: no silent normalization — ids double as directory names.
@@ -1881,28 +1889,18 @@ def library_root():
     return runs_root() / "library"
 
 def _library_roots():
-    """Resolved library root first; the launch-root library second (F1 #14).
-    On a shared host the launch root IS the estate's shared shelf — every
-    default-seat save lands there and pre-profile-fix saves live there; both
-    stay readable/replayable from a scoped seat. Saves from a profile-scoped
-    seat go to its resolved root."""
-    roots = [library_root()]
-    legacy = _common.launch_runs_root() / "library"
-    if legacy != roots[0]:
-        roots.append(legacy)
-    return roots
+    """Resolved library root first; the launch-root library second (F1 #14,
+    via _legacy_twin_roots). On a shared host the launch root IS the estate's
+    shared shelf — every default-seat save lands there and pre-profile-fix
+    saves live there; both stay readable/replayable from a scoped seat. Saves
+    from a profile-scoped seat go to its resolved root."""
+    return _legacy_twin_roots(library_root(), "library")
 
 LIB_OK = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 _GENERAL_PREFIX = "general/"
-# est-qeul: the tag grammar is ONE source (wfcommon) — save validated writes and
-# the canonical read fold in library_entry can never drift apart again. These
-# stay as the door's own names (schema text/docs reference them); they alias the
-# shared module's values, no copies.
-TAG_OK = _common.TAG_OK
-TAGS_MAX = _common.TAGS_MAX
-TAG_RE = _common.TAG_RE
-TAG_FACETS = _common.TAG_FACETS
-TAG_LEN = _common.TAG_LEN
+# est-qeul: the tag grammar is ONE source (wfcommon). The door's TAG_* names
+# were dead aliases of the shared module's values and are gone (exec W2);
+# call sites use _common or _norm_tags below.
 DESC_MAX = _common.DESC_MAX
 
 def _norm_tags(tags):
@@ -1953,7 +1951,7 @@ def _lane_shelf_guard(p):
         pass
     sep = os.sep
     def _inside(t, b):
-        return t == b or os.path.dirname(t) == b or t.startswith(b + sep)
+        return t == b or t.startswith(b + sep)
     # CLAUSE A (r5, recon #179 marker 5980900759): the runner bakes
     # HERMES_WF_RUN_DIR as an absolute dir UNDER the runs root it stamps (wf.py
     # spawn env; WF_RUNS_ROOT is in its keep-set forward and wins in both
@@ -1984,8 +1982,8 @@ def _lane_shelf_guard(p):
                   and os.path.abspath(rd) != os.path.abspath(str(raw_root))))
     # r3 raw-string refusals stay (fail-closed): a raw shape that does not even
     # claim the run dir is refused outright, before realpath can rescue it.
-    raw_claims_run = tgt == base_r or tgt_r == base_r or os.path.dirname(tgt) == base_r \
-            or tgt.startswith(base_r + sep) or tgt_r.startswith(base_r + sep)
+    raw_claims_run = (tgt == base_r or tgt_r == base_r
+                      or tgt.startswith(base_r + sep) or tgt_r.startswith(base_r + sep))
     # containment is judged on tgt_r ONLY; the run dir itself under realpath.
     inside_run = _inside(tgt_r, base_r)
     # CLAUSE B (r5, unconditional): tgt_r is judged against realpath(library_root())
@@ -2031,9 +2029,10 @@ def _lib_read(name):
             if packaged != p and packaged.exists():
                 return packaged
         elif LIB_OK.match(n):
-            legacy = _common.launch_runs_root() / "library" / f"{n}.json"
-            if legacy != p and legacy.exists():
-                return legacy
+            for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
+                legacy = twin / f"{n}.json"
+                if legacy.exists():
+                    return legacy
     return p
 
 def _lib_rel_name(p):
@@ -2478,10 +2477,7 @@ def act_save(args):
     # (est-2ek.1.245 T2b: binding points are the cure, never a new warning).
     if data is not graph:
         contract = _common.run_context_contract(_expanded, params)
-        if contract["missing"]:
-            _warn.append("s12 uncontracted run_context refs: " + ", ".join(contract["missing"]))
-        if contract["dead"]:
-            _warn.append("s12 dead declared params: " + ", ".join(contract["dead"]))
+        _s12_contract_warnings(contract, _warn)
         # est-bwv0h: a hand-passed envelope that disagrees with the graph's typed
         # params block is a drift seed — warn (the block is the truth; the envelope
         # is display).
@@ -2492,6 +2488,16 @@ def act_save(args):
     if _warn:
         out["save_warnings"] = _warn
     return out
+
+def _s12_contract_warnings(contract, into):
+    """est-kg3y s12: THE emitter for the contract-disagreement warnings — the save
+    door and act_validate's envelope lint both call it, so the two sites can never
+    drift in wording. Plain strings appended missing-then-dead; a contract with
+    nothing to say appends nothing (clean responses keep their golden bytes)."""
+    if contract["missing"]:
+        into.append("s12 uncontracted run_context refs: " + ", ".join(contract["missing"]))
+    if contract["dead"]:
+        into.append("s12 dead declared params: " + ", ".join(contract["dead"]))
 
 def _library_rows():
     """#50: THE discovery read for the library — rich rows + honest skips. One walk
@@ -2803,10 +2809,7 @@ def act_validate(args):
         entry = _common.library_entry(graph)
         if "graph" in entry:
             contract = _common.run_context_contract(entry["graph"], (entry.get("meta") or {}).get("params"))
-            if contract["missing"]:
-                warnings.append("s12 uncontracted run_context refs: " + ", ".join(contract["missing"]))
-            if contract["dead"]:
-                warnings.append("s12 dead declared params: " + ", ".join(contract["dead"]))
+            _s12_contract_warnings(contract, warnings)
             graph = entry["graph"]
     bad = _validation_error(graph, run_dir=_rd)
     if bad:
@@ -2905,8 +2908,11 @@ def _lifecycle_notice(rid):
     """Optional presentation, never an execution or reply prerequisite."""
     return f'{_card(rid)} — optional desktop card; plain text and run_id also work'
 
-_RUN_REF = re.compile(r"\{run\.([^{}]*)\}")
-_RUN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+# w2-005 merge: ONE copy of the {run.KEY} ref/key regexes lives in wfcommon
+# (_INCLUDE_RUN_REF / _INCLUDE_RUN_KEY) — the door binds the same objects rather
+# than re-compiling duplicate literals the runner could drift from.
+_RUN_REF = _common._INCLUDE_RUN_REF
+_RUN_KEY = _common._INCLUDE_RUN_KEY
 
 
 def _bind_run_context(graph, binding, *, library_sourced=False):
@@ -3181,13 +3187,21 @@ def _profile_error(graph):
 
 _TEAM_ARG_CAPS = {"team": 64, "lane_key": 128}
 
+def _team_arg_key_error(key, value):
+    """The ONE capped-string validator behind `team`/`lane_key` (exec W2 w2-004 merge):
+    non-empty string of at most _TEAM_ARG_CAPS[key] characters; returns the error dict or None."""
+    cap = _TEAM_ARG_CAPS[key]
+    if not isinstance(value, str) or not value.strip() or len(value) > cap:
+        return {"error": f"{key} must be a non-empty string of at most {cap} characters"}
+    return None
+
 def _team_args_error(args):
     """1.1 (RATIFY F1/F3): `team` (<=64) and `lane_key` (<=128) are optional non-empty strings."""
-    for key, cap in _TEAM_ARG_CAPS.items():
+    for key in _TEAM_ARG_CAPS:
         if key in args and args[key] is not None:
-            v = args[key]
-            if not isinstance(v, str) or not v.strip() or len(v) > cap:
-                return {"error": f"{key} must be a non-empty string of at most {cap} characters"}
+            err = _team_arg_key_error(key, args[key])
+            if err:
+                return err
     return None
 
 def _identity_stamps(args, graph, lib_name=None):
@@ -3240,25 +3254,21 @@ def _lane_entry(key):
     # winning file refuses typed rather than falling through to the twin — the
     # refusal is part of the order, not a hole in it.
     stem = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
-    entry = jload(_lane_paths(key)[0])
+    resolved = _lane_paths(key)[0]
+    entry = jload(resolved)
     if entry is None:
-        legacy = _common.launch_runs_root() / "lanes" / f"{stem}.json"
-        if legacy != _lane_paths(key)[0]:
-            entry = jload(legacy)
+        for twin in _legacy_twin_roots(resolved.parent, "lanes")[1:]:
+            entry = jload(twin / f"{stem}.json")
     if entry is not None and entry.get("lane_key") != key:
         return None, {"error": "lane_key hash collision"}
     return entry, None
 
 def _last_event_ts(r):
     try:
-        with (r / "events.jsonl").open(encoding="utf-8") as stream:
-            last = None
-            for line in stream:
-                try:
-                    last = json.loads(line).get("ts") or last
-                except (ValueError, TypeError):
-                    continue
-            return last
+        last = None
+        for row in _common.iter_event_rows(r):
+            last = row.get("ts") or last
+        return last
     except OSError:
         return None
 
@@ -3289,9 +3299,7 @@ def _lane_state(key, entry):
             "needs_resume": unfinished and not live, "last_event_ts": _last_event_ts(r)}
 
 def _lane_key_error(key):
-    if not isinstance(key, str) or not key.strip() or len(key) > 128:
-        return {"error": "lane_key must be a non-empty string of at most 128 characters"}
-    return None
+    return _team_arg_key_error("lane_key", key)
 
 WHY_MIN = 80  # #50: the why-not-library receipt floor (charcount)
 
@@ -3554,13 +3562,12 @@ def act_run(args):
                                               _common.plugin_version())
         if _vh:
             return {"error": _vh}
-    # The ONE launch bake for the whole knob family (x011 merge of the #24
-    # widths, the #100 clamp and the hw-23c/est-mcwq6 retry args): every knob —
-    # width, owner cap, retry_backoff/retry_budget — is validated HERE, before
-    # _create_run mkdirs anything (the first #497 shape baked inside
-    # _create_run, AFTER mkdir+graph.json, so a refusal orphaned a run dir).
-    # The returned dict is merged into meta ONCE, keeping run.json
-    # byte-identical for a knob-free launch.
+    # #24/#100/hw-23c: THE ONE launch bake — widths, graph retry ladder, and the
+    # args-channel retry knobs all bake here, at the door, BEFORE any write: a
+    # malformed owner cap or retry arg is refused before _create_run mkdirs
+    # anything (the first #497 shape baked inside _create_run, AFTER
+    # mkdir+graph.json, so a refusal orphaned a run dir). The returned dict is
+    # merged into meta at one slot, keeping run.json byte-identical.
     knob_meta, bad = _knob_bake(graph, args)
     if bad:
         return bad
@@ -3898,12 +3905,16 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     if str(os.environ.get("WF_TEST_SCRATCH") or "").strip() == "1":
         _suite = str(os.environ.get("WF_TEST_SUITE") or "").strip()[:120]
         meta["ephemeral_test"] = {"suite": _suite or None}
+    # #24/#100/hw-23c: the ONE launch bake (act_run's _knob_bake, beside every
+    # other admission gate and BEFORE any write) arrives as knob_meta: owner-
+    # clamped widths, the graph retry ladder, and the args-channel retry knobs.
+    # Absent knobs => empty dict => no keys land => run.json byte-identical to
+    # a pre-knob build; the merge slot preserves key order. (The second, late
+    # _knob_bake recompute this slot once shared the merge with is gone: the
+    # knob family's top-level shapes are frozen by _knob_errors upstream, and
+    # the post-bake intermediates rewrite node defs only, so one bake at the
+    # door is the same truth the pre-write merge used to recompute.)
     if knob_meta:
-        # The whole knob family (widths + graph retry + retry args, x011): ONE
-        # dict, baked and validated at the act_run pre-write site, merged ONCE —
-        # the second (end-of-function) _knob_bake merge it replaces could only
-        # re-state the clamp truth already here, never correct it. Absent knobs
-        # => no keys => run.json byte-identical to pre-fix.
         meta.update(knob_meta)
     # est-3acn: RunBudget bake beside concurrency — the graph-root cap becomes
     # run.json meta.budget at submit (the submit-time truth; like concurrency it
@@ -4043,13 +4054,6 @@ def _require_run(args):
         return None, {"error": "unknown run_id"}
     return r, None
 
-def _seats_root():
-    """hw-6og (1/4): the seats pool THIS door can see — the same resolution the
-    runner uses (WF_SEATS_DIR, else the resolved runs root's .seats). The
-    seats_view payload carries `dir`, so a cross-root read stays visible."""
-    d = os.environ.get("WF_SEATS_DIR", "")
-    return Path(d) if d else _common.runs_root() / ".seats"
-
 def act_status(args):
     if args.get("lane_key") is not None:
         key = args["lane_key"]
@@ -4097,7 +4101,7 @@ def act_status(args):
         # numbers come from the shared ledger tail, parsed once per read; an
         # unreadable ledger reports signal "unknown", never a fabricated value
         # (4c.8). Absent the opt-in key, the payload is byte-identical.
-        out["door"] = _common.door_view(_seats_root() / _common.DOOR_FILE_NAME)
+        out["door"] = _common.door_view(_common.door_ledger_path())
     if "accounting" in st:
         out["accounting"] = st["accounting"]
     if "budget" in st:
@@ -4171,7 +4175,6 @@ def act_status(args):
                      or any((r / "budget_cue").glob(f"{_via}.*"))):
             stop_reason["kind"] = "budget"
     if st.get("runner_exit"):
-        out["runner_exit"] = st["runner_exit"]  # <run>/runner_exit.json or the dead-pid crash note
         # est-6226: an EXTERNAL signal death (gateway-restart wave) is
         # respawn-eligible, not a lane failure — the reaper/dispatcher reads
         # the classification here instead of re-deriving it from prose
@@ -4181,6 +4184,8 @@ def act_status(args):
             out["runner_exit"] = {**st["runner_exit"],
                                   "death_class": "external_kill",
                                   "respawn_eligible": True}
+        else:
+            out["runner_exit"] = st["runner_exit"]  # <run>/runner_exit.json or the dead-pid crash note
     if st["held_gate"]:
         out["gate"] = st["held_gate"]
     for nid, v in st["nodes"].items():
@@ -4255,7 +4260,6 @@ def act_status(args):
     except Exception:
         cm = {}
     if cm or any(v.get("active_spawn") for v in st["nodes"].values()):
-        import time as _t
         # #114 (WF-04): the numeric fold + known/unknown policy is the ONE helper
         # wfcommon.fold_child_metrics (presentation — tokens string, children,
         # scope, cost_usd, heartbeat splice — stays here). api_calls is absent
@@ -4292,7 +4296,7 @@ def act_status(args):
             if current["live"]:
                 la = current["last_activity"]
                 line["live"] = current["live"]
-                line["idle_s"] = int(_t.time() - la) if la is not None else None
+                line["idle_s"] = int(time.time() - la) if la is not None else None
                 line["last"] = current["last_desc"]
                 line["last_tool_at"] = la  # #18: the epoch of the last verified activity
             out["nodes"][nid]["metrics"] = {**out["nodes"][nid].get("metrics", {}), **line}
@@ -4320,7 +4324,6 @@ def act_status(args):
     if isinstance(_rid, str) and _rid in out["nodes"] and _common.run_is_terminal(st["status"]):
         # est-3acn: `partial` (RunBudget terminal) reports the declared result
         # too — the capped run's outputs are committed facts, and the owner
-
         # reading `result` is exactly who wants the harvest named.
         out["result"] = {"node": _rid, "status": out["nodes"][_rid]["status"],
                          "output": out["nodes"][_rid].get("output")}
@@ -5205,7 +5208,6 @@ def act_stop(args):
         return bad
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
-
         return {"ok": True, "already": st["status"]}
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
@@ -5257,7 +5259,6 @@ def act_kill(args):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
-
         return {"ok": True, "already": st["status"]}
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
@@ -5373,17 +5374,17 @@ def act_redrive(args):
     refusal = _refusal(run_state(r))
     if refusal:
         return refusal
+    stop_pending = {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
+                                          "resume a stopped run with `run`/`amend`, redrive refuses"}
     if (r / "stop.request").exists():
-        return {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
-                                      "resume a stopped run with `run`/`amend`, redrive refuses"}
+        return stop_pending
     wd = _watchdog_module()
     with _graph_lock(r):
         refusal = _refusal(run_state(r))          # THE authoritative re-read under the door lock
         if refusal:
             return refusal
         if (r / "stop.request").exists():
-            return {"ok": False, "error": "stop pending — the run was stopped, not left failed; "
-                                          "resume a stopped run with `run`/`amend`, redrive refuses"}
+            return stop_pending
         graph = jload(r / "graph.json", {}) or {}
         nodes = [n for n in (graph.get("nodes") or []) if isinstance(n, dict) and n.get("id")]
         byid = {n["id"]: n for n in nodes}
@@ -5544,7 +5545,7 @@ def act_doctor_version(args):
     if not yaml_p.is_file():
         return {"error": f"no plugin.yaml under {d}"}
     live = None
-    m = re.search(r"(?m)^version:\s*(\S+)\s*$", yaml_p.read_text(encoding="utf-8", errors="replace"))
+    m = _common.MANIFEST_VERSION_RE.search(yaml_p.read_text(encoding="utf-8", errors="replace"))
     if m:
         live = m.group(1)
     packaged = commit = repo = None
@@ -6148,11 +6149,8 @@ def register(ctx):
             "Unset = seat default. run echoes the resolved {node: model} table.")
     ctx.register_tool(name="workflow", toolset="workflows", schema=WORKFLOW_SCHEMA, handler=handle)
     # STRUCTURAL LAW (P1): every hook registration flows through register() gated
-    # by the owner's config allow-list — the live count comes FROM CONFIG, never
-    # from a literal here or in a test. The one literal register_hook site left in
-    # this body (P3 subagent_stop, below) is what the upstream drift probe
-    # (tests/test_upstream_hook_contract.py) parses; WP-R16 retired the #157 card
-    # shipper's three literal sites with the shipper itself.
+    # by the owner's allow-list, the live count FROM CONFIG never a literal. SLIM-30
+    # retired every quoted register_hook site here: the surface rides the loop below.
     _hooks = _hook_allowlist()
     # PR-4 orphan-held observers (default-on advisory, owner setting
     # `orphan_watch: false` disables; all I/O at hook time, fail-open) and the
