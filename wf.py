@@ -8159,9 +8159,12 @@ def register_job(run, node, byid, pid, artifact, log_path):
     if own is not None:                  # non-None own already proves spawn truthy
         own.add(spawn["pid"])
     caller, ancestry = os.getpid(), set()
-    while caller > 0 and caller not in ancestry and len(ancestry) < 100:
+    # ancestry reads ride _ppid_of (the ONE home; est-1n7gx dedup): a vanished
+    # row now ends the walk as None instead of raising, and the verification
+    # below still refuses registration — spawn pid missing from ancestry.
+    while caller is not None and caller > 0 and caller not in ancestry and len(ancestry) < 100:
         ancestry.add(caller)
-        caller = int(Path(f"/proc/{caller}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        caller = _ppid_of(caller)
         if spawn and caller == spawn["pid"]:
             ancestry.add(caller)
             break
