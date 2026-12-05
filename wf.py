@@ -9144,6 +9144,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     def _reap_child():
         # est-g255 r2 R3: the ONE kill+reap owner for every failure after a
         # successful Popen — registration, heartbeat setup, poll loop alike.
+        # x107 (W6): the HW-CEIL kill, the wall/early-death expiry kill and the
+        # outer-fault kill were byte-identical inline copies of this body; all
+        # three now call here. The child is its own group leader
+        # (start_new_session): SIGKILL the group, fall back to the bare pid,
+        # and ALWAYS reap (communicate collects the zombie and closes pipes).
         if proc is None:
             return
         try:
@@ -9453,17 +9458,6 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                     return (_ck, _cv, _obs_, _ov)
             return None
 
-        def _ceil_kill(_p):
-            try:
-                os.killpg(os.getpgid(_p.pid), signal.SIGKILL)  # group leader
-            except Exception:
-                try: _p.kill()
-                except Exception: pass
-            try:
-                _p.communicate(timeout=10)  # always reap
-            except Exception:
-                pass
-
         # #18 child liveness (replaces the blind blocking communicate): poll the
         # spawn log — a child that has written NOTHING by silence_deadline never
         # got past its first API call (frontporch-rem died after 732 s blind).
@@ -9477,7 +9471,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # (the leader itself is already reaped).
                 ceiling_hit = _ceil_sample()
                 if ceiling_hit:
-                    _ceil_kill(proc)
+                    _reap_child()
                 break
             now_s = time.time()
             if now_s >= tree_next_watch:
@@ -9493,7 +9487,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 if _ceil_key:
                     ceiling_hit = _ceil_sample()
                     if ceiling_hit:
-                        _ceil_kill(proc)
+                        _reap_child()
                         break            # leave the poll loop; judged below like the wall
             if cue_alive and now_s >= cue_next:
                 cue_next = now_s + BUDGET_CUE_POLL_S
@@ -9533,15 +9527,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 continue
             if early_death or now_s >= deadline:
                 timed_out = not early_death
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)  # child is the group leader
-                except Exception:
-                    try: proc.kill()
-                    except Exception: pass
-                try:
-                    proc.communicate(timeout=10)  # always reap
-                except Exception:
-                    pass
+                _reap_child()            # SIGKILL the group (child is the leader), always reap
                 break
             time.sleep(0.1)
         if proc is not None:
@@ -9555,15 +9541,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # est-g255 P255-4: a failure anywhere after Popen (setup or poll) never
         # leaves a live unsupervised child: kill its group and reap it here;
         # the finally below then frees the seat and deregisters it.
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except Exception:
-            try: proc.kill()
-            except Exception: pass
-        try:
-            proc.communicate(timeout=10)
-        except Exception:
-            pass
+        _reap_child()
         raise
     finally:
         _deregister()             # est-g255 r2 R3: the key captured at insert
