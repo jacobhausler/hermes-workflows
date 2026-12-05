@@ -6513,6 +6513,57 @@ def budget_tokens(m):
     except (TypeError, ValueError):
         return 0
 
+def wake_tally(r):
+    """est-orcj9.27: the run's wake-delivery truth — one count per transition
+    instance, for the door's status/wait `wake` payload and the runner's
+    terminal `wake: N/M delivered` tally. Reads the ledger the wake law already
+    owns: `<run>/wake.jsonl`, with the SAME tri-state reading
+    wf._wake_ledger_read encodes for redrive — `delivered` true = the owner
+    got the instance; null = nowhere-ever (a settled miss); false = try-later
+    (outcome open). A row typed `suppressed` is a recorded decision not to
+    push: a settled non-delivery, neither a delivery nor a miss. Rows are
+    append-time-ordered and a later row for one instance id exists only when
+    the earlier row did not settle that id, so the LAST row of an instance is
+    its current truth (the one collapse rule: a try-later timeout that later
+    delivered counts ONCE, delivered). Rows without an instance id (the
+    notify_prep fail-open row, legacy shapes) name no instance and are
+    ignored. Returns {} when the ledger yields no instance row at all
+    (absent or unreadable): the read model claims nothing (rule 4c.8) and the
+    door omits the payload key. Never raises into a read."""
+    last = {}
+    try:
+        lines = Path(r).joinpath("wake.jsonl").read_text().splitlines()
+    except Exception:
+        return {}
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except Exception:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        ident = rec.get("id")
+        if not ident:
+            continue
+        d = rec.get("delivered")
+        if d is True:
+            cls = "delivered"
+        elif d is None and "delivered" in rec:
+            cls = "missed"           # nowhere-ever: a settled miss
+        elif rec.get("suppressed"):
+            cls = "suppressed"       # a decision not to push
+        else:
+            cls = "unsettled"        # try-later (false), or a legacy row without the key
+        last[str(ident)] = cls
+    if not last:
+        return {}
+    tally = {"delivered": 0, "missed": 0, "unsettled": 0, "suppressed": 0}
+    for cls in last.values():
+        tally[cls] += 1
+    return tally
+
 def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=None):
     """Derived truth of a run dir: status, per-node status, held gate meta.
     status: pending|running|interrupted|held|done|partial|failed|stopped.

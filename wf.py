@@ -2652,6 +2652,22 @@ def _notice_drop_suffix(run):
         pass
     return ""
 
+def _wake_tally_suffix(run):
+    """est-orcj9.27: the terminal line's delivered truth — ' wake: N/M
+    delivered': N delivered transition instances of M the run recorded a
+    notice for (the wfcommon.wake_tally law: tri-state, dedupe by instance
+    id). Suppressed rows count in the denominator — a non-delivery by
+    decision — and the status 'wake' payload carries the per-class split.
+    A run that recorded no wake at all (no owner lane; an unreadable ledger
+    that yields no instance) claims nothing: no suffix, never a 0/0."""
+    try:
+        t = wfcommon.wake_tally(run)
+        if not t:
+            return ""
+        return f" wake: {t.get('delivered', 0)}/{sum(t.values())} delivered"
+    except Exception:
+        return ""
+
 def _notice_route_probe(owner):
     """(reachable, error_class) for one owner stamp at admission time.
     A platform-native lane has no legacy endpoint to probe; the local/absent
@@ -14477,7 +14493,10 @@ def finalize(run, graph, status):
     # die un-woken behind run.done/failed; a delivered instance dedupes to zero POSTs.
     _wake_refire_pending(run, graph=graph, force=True)
     _notify_terminal(run, f"run.{status}", nodes)
-    emit(f"WORKFLOW_{status.upper()} {run.name}" + _notice_drop_suffix(run))
+    # est-orcj9.27: the tally rides AFTER the terminal wake, so the verdict line
+    # reports its own delivery; E11's last-miss class keeps its tail.
+    emit(f"WORKFLOW_{status.upper()} {run.name}"
+         + _wake_tally_suffix(run) + _notice_drop_suffix(run))
 
 
 def _notify_terminal(run, event, nodes=None, key=None, graph=None):
