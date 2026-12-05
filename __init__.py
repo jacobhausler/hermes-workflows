@@ -3920,13 +3920,6 @@ def _require_run(args):
         return None, {"error": "unknown run_id"}
     return r, None
 
-def _seats_root():
-    """hw-6og (1/4): the seats pool THIS door can see — the same resolution the
-    runner uses (WF_SEATS_DIR, else the resolved runs root's .seats). The
-    seats_view payload carries `dir`, so a cross-root read stays visible."""
-    d = os.environ.get("WF_SEATS_DIR", "")
-    return Path(d) if d else _common.runs_root() / ".seats"
-
 def act_status(args):
     if args.get("lane_key") is not None:
         key = args["lane_key"]
@@ -3974,7 +3967,7 @@ def act_status(args):
         # numbers come from the shared ledger tail, parsed once per read; an
         # unreadable ledger reports signal "unknown", never a fabricated value
         # (4c.8). Absent the opt-in key, the payload is byte-identical.
-        out["door"] = _common.door_view(_seats_root() / _common.DOOR_FILE_NAME)
+        out["door"] = _common.door_view(_common.door_ledger_path())
     if "accounting" in st:
         out["accounting"] = st["accounting"]
     if "budget" in st:
