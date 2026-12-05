@@ -46,11 +46,10 @@ _FENCE = re.compile(r"^```[ \t]*[A-Za-z0-9_-]*[ \t]*\n(.*?)^```[ \t]*$",
 
 
 class Violation:
-    __slots__ = ("rel", "line", "node", "option", "kind")
+    __slots__ = ("rel", "line", "node", "option")
 
-    def __init__(self, rel, line, node, option, kind):
-        self.rel, self.line, self.node, self.option, self.kind = \
-            rel, line, node, option, kind
+    def __init__(self, rel, line, node, option):
+        self.rel, self.line, self.node, self.option = rel, line, node, option
 
     def __str__(self):
         return (f"{self.rel}:{self.line}:{self.node}: option {self.option!r} "
@@ -153,7 +152,7 @@ def lint_json_text(rel, raw):
         gates += 1
         opts_checked += len(opts)
         for o in check_node(node):
-            out.append(Violation(rel, 1, node.get("id", "?"), o, "json"))
+            out.append(Violation(rel, 1, node.get("id", "?"), o))
     return out, gates, opts_checked
 
 
@@ -176,7 +175,7 @@ def lint_md_text(rel, raw):
                 opts_checked += len(opts)
                 line = _line_of(raw, block_at + block.find(slice_))
                 for o in check_node(g):
-                    out.append(Violation(rel, line, g.get("id", "?"), o, "md"))
+                    out.append(Violation(rel, line, g.get("id", "?"), o))
     return out, gates, opts_checked
 
 
