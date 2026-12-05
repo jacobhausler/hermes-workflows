@@ -3314,6 +3314,7 @@ def _run_contract_refer_keys(graph):
 
 PARAM_KEYS = {"kind", "desc", "domain", "default"}
 _WHERE_KEYS = {"param", "in"}
+RUN_CONTEXT_KEYS = {"required", "defaults"}  # closed key set for the run_context contract block
 
 def params_errors(graph):
     """est-bwv0h: defects for the optional top-level `params` CONTRACT block — the typed
@@ -3463,7 +3464,7 @@ def run_context_contract_errors(graph):
         E("run_context", "run_context contract must be a non-empty object "
                          "(required and/or defaults)")
         return errs
-    for field, msg in _reject_unknown(c, {"required", "defaults"}, "run_context.{k}",
+    for field, msg in _reject_unknown(c, RUN_CONTEXT_KEYS, "run_context.{k}",
                                       'unknown key; allowed: {allowed_json}'):
         E(field, msg)
     if "required" in c:
