@@ -4332,131 +4332,45 @@ _CAP_TOKENS = ("tool-call limit", "tool call limit", "turn limit",
 # comment above: the last two are report-TEXT-only). Derive, never re-type.
 _STDOUT_CAP_TOKENS = _CAP_TOKENS[:3]
 # The CLOSED set every node.failed (record + event) must carry (sprint101 #3).
+# The ONE per-class text (signature -> where it surfaces -> the one documented
+# repair) is references/death-table.md: exactly one row per member of this set,
+# pinned BOTH ways by tests/test_docs_hw-3c2.py — a class added without a row,
+# or an invented row, fails the build. AGENTS.md §3d cites this set as THE
+# closed set, so tests/test_error_classes_exhaustive_vb65.py refuses a committed
+# class ever falling out of it (observed-only pins miss unwalked paths). The
+# tags below name only the bead that minted each class; the law rides the row.
 ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            "timeout", "transport", "transport_exhausted",
-                           "fatal_quota", "ratelimit", "route_unavailable",
-                           # E21: the deterministic account-state 429, with or
-                           # without a reset horizon — quota_exhausted carries
-                           # {identity, reset} and never consumes the attempt
-                           # cap. fatal_quota remains the class name of
-                           # historical records (same law, older spelling).
-                           "quota_exhausted",
+                           "fatal_quota",  # #24 — historical spelling of the quota law (records keep it; see quota_exhausted)
+                           "ratelimit",  # #54
+                           "route_unavailable",  # #25
+                           "quota_exhausted",  # E21 — deterministic account-state 429; carries {identity, reset}, never consumes the attempt cap
                            "incomplete_work", "early_death", "cancelled",
                            "schema", "spawn", "inputs", "killed",
-                           # sys-bknard: rc!=0 death whose capture carries a fenced
-                           # answer that PARSES but fails the node schema (the #4
-                           # harvest declined a parseable answer). Terminal like
-                           # `schema` — the answer defect is the child's own, not
-                           # a transport wound; the error text names the validate()
-                           # errors instead of dead-session CLI noise.
-                           "answer_schema_invalid",
+                           "answer_schema_invalid",  # the #4 harvest declined a parseable answer; terminal like schema
                            "quorum", "fanout_empty", "crashed", "unknown",
-                           # est-13z1: the node's output claims an estate bead was
-                           # closed; the runner read the store itself (`bd show`)
-                           # and it is NOT closed. A proven-fail like
-                           # effect_receipt/lane_wreckage — never retried, since
-                           # the store says what it says.
-                           "bead_close",
-                           # est-byft8: a queued spawn refused at the Popen instant
-                           # because an amend/delete moved its effective fingerprint
-                           # while it waited for a seat; the scheduler reloads and re-drives.
-                           "stale_graph",
-                           # est-3acn: a spawn refused at the run_child seam BEFORE
-                           # submit because the run/node RunBudget (tokens-only cap;
-                           # USD excluded per the cost-trust law, issue #124) had no
-                           # headroom left. Terminal: outside every retry/fallback
-                           # whitelist; the runner finalizes a graceful `partial`
-                           # and budget_ledger.json names what never launched.
-                           "budget_exhausted",
-                           # HW-CEIL (fix/node-call-ceilings): a node that declared
-                           # max_api_calls / max_input_tokens EXCEEDED its ceiling
-                           # while live — the runner sampled the telemetry sidecar
-                           # at its existing poll seam, killed the child tree (the
-                           # same death proof the wall-kill gives) and committed this
-                           # typed death naming the ceiling and the observed value.
-                           # The spawn already happened, so this is not a preflight
-                           # refusal: terminal like budget_exhausted — absent from
-                           # every retry/fallback whitelist, outside BOTH ladders.
-                           "ceiling_exceeded", "submit_outcome_unknown",
-                           # est-2ek.1.660: a (re-)drive refused at startup because a
-                           # declared lane still carries the dead attempt's
-                           # uncommitted TRACKED wreckage — bank it, then re-drive.
-                           "lane_wreckage",
-                           # est-imp1z (WF-GRAFT-2): the child's self-reported
-                           # node_outcome token declares failure — the node's
-                           # own verdict outranks the exit code. Deterministic by
-                           # definition: outside BOTH retry ladders.
-                           "declared_failure",
-                           # est-ilnvx: the W0 admission door refused the spawn
-                           # before Popen — create-rate red past the bounded
-                           # park (or a wall too short to afford one). The
-                           # seat_wait twin: the child never existed; the door
-                           # ledger and status seats:true say why.
-                           "door_wait",
-                           # est-2ek.1.856 (B3): the seat-cap knob (WORKFLOW_MAX_SEATS
-                           # env / config workflows.max_seats) named a non-integer or
-                           # a value outside [4, 64]. The door refuses the whole launch
-                           # with it; a runner that sees it flip invalid mid-run fails
-                           # the node with it. Operator input error: never retried,
-                           # never silently defaulted.
-                           "seat_cap",
-                           # committed by the seat floor / policy gate
-                           # (wf forbidden_model sites) and by unmet input deps
-                           # (_fail_precondition). AGENTS.md cites this set as
-                           # THE closed set — it must be exhaustive; the static
-                           # pin tests/test_error_classes_exhaustive_vb65.py
-                           # fails the build if a committed class ever falls
-                           # out of it (the B1-class pin only sees OBSERVED
-                           # classes, so an unwalked path slipped through).
-                           "forbidden_model", "precondition",
-                           # est-2ek.1.765: a fan-out aggregate REFUSED done
-                           # because the canonical per-item records on disk do
-                           # not back its claimed completion (missing, frozen at
-                           # the spawn-time running record, efp-invalid, or the
-                           # committed output diverges from all_results).
-                           "item_record",
-                           # est-2ek.1.541: rc!=0 death whose reply IS serialized
-                           # tool-call markup rendered as text — typed, not generic unknown.
-                           "malformed_turn",
-                           # est-g2xx: the global agent-seat semaphore stayed full
-                           # past the node wall — typed, never a blind spawn.
-                           "seat_wait",
-                           # est-g255 P255-5: semaphore full and no process-
-                           # ancestry channel (/proc or ps) to prove nested
-                           # lending — refused typed, never a silent deadlock.
-                           "seat_unsupported",
-                           # #61: an attempt that exited while its own process group
-                           # still held live backgrounded work — terminal, in BOTH ladders.
-                           "left_live_descendants",
-                           # est-tmuu: a deterministic provider/alias config death (see
-                           # _CONFIG_INPUT_WINDOW_MS) — terminal, in BOTH ladders.
-                           "config_input", "session_create_failed",
-                           # est-2ek.1.641: a spawn refused BEFORE submit because the
-                           # lane carries a proved-alive receipt for another model —
-                           # post-admission route substitution is a denial, never a
-                           # silent re-billing (runs 20261004-070649-zap-night-*).
-                           "route_substitution_denied",
-                           # #483: a spawn refused BEFORE the child starts because the
-                           # node's pinned provider/model cannot be expressed in this
-                           # host's launch argv (profile-less AND the -m/--provider
-                           # creation overrides absent from the argv). The legacy
-                           # path spawned bare, served the seat default silently, and
-                           # died post-work at the _route_hold billing gate. Terminal:
-                           # deterministic on argv + host state — outside every retry
-                           # ladder, same posture as budget_exhausted.
-                           "route_inexpressible",
-                           # lease-busy: rc=130 death on the CLI's session-lease wait
-                           # (see _is_lease_busy) — bounded transient, one FRESH-session
-                           # re-drive, never terminal on a lease collision.
-                           "lease_busy",
-                           # est-pygyy (#56): a node declaring `effects` effect-receipt
-                           # postconditions committed failed because the runner could
-                           # not PROVE them at the commit edge (artifact missing/empty/
-                           # digest-mismatch under the run dir). A proven-fail: never
-                           # retryable — the same graph dies identically until the
-                           # artifact actually lands; the run never reaches run.done
-                           # over a false publication.
-                           "effect_receipt"))
+                           "bead_close",  # est-13z1 — proven-fail: the store says what it says
+                           "stale_graph",  # est-byft8
+                           "budget_exhausted",  # est-3acn — tokens-only cap (USD refused, issue #124); terminal, graceful `partial`
+                           "ceiling_exceeded",  # HW-CEIL — telemetry sample over a declared ceiling; terminal, outside BOTH ladders
+                           "submit_outcome_unknown",
+                           "lane_wreckage",  # est-2ek.1.660 — startup twin of the lane commit gate
+                           "declared_failure",  # est-imp1z (WF-GRAFT-2) — the child's own verdict outranks rc
+                           "door_wait",  # est-ilnvx — the W0 admission door refused before Popen
+                           "seat_cap",  # est-2ek.1.856 (B3) — operator input error: never retried, never defaulted
+                           "forbidden_model",  # seat floor / policy gate (wf forbidden_model sites)
+                           "precondition",  # unmet input deps (_fail_precondition)
+                           "item_record",  # est-2ek.1.765 — per-item records do not back the claimed done
+                           "malformed_turn",  # est-2ek.1.541 — tool-call-as-text, typed not generic unknown
+                           "seat_wait",  # est-g2xx — seat semaphore full past the node wall
+                           "seat_unsupported",  # est-g255 — no process-ancestry channel to prove nested lending
+                           "left_live_descendants",  # #61 — exited with live backgrounded work in its group
+                           "config_input",  # est-tmuu — see _CONFIG_INPUT_WINDOW_MS; terminal, in BOTH ladders
+                           "session_create_failed",
+                           "route_substitution_denied",  # est-2ek.1.641 — post-admission substitution is a denial, never silent re-billing
+                           "route_inexpressible",  # #483 — the pin cannot ride this host's launch argv; terminal, same posture as budget_exhausted
+                           "lease_busy",  # see _is_lease_busy (two-fact pin) — bounded transient, one FRESH-session re-drive
+                           "effect_receipt"))  # est-pygyy (#56) — proven-fail at the commit edge; the run never reaches run.done over a false publication
 _AGENT_FAIL_PREFIX = "hermes -z: agent failed:"
 # turn_failure_copy.py ends every non-retryable failure with a fixed-format trailer
 # `Provider said: <summary>`; api_error_summary.py:73 formats the summary as
