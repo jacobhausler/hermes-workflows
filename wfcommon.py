@@ -7933,10 +7933,13 @@ SEAT_CAP_FLOOR = 4         # the smallest cap a raise/override may name (est-2ek
 # The band is a SANITY BRACKET (order-of-magnitude typo refusal), not a capacity
 # model: est-g2xx measured ~13 concurrent seats half-hanging ONE estate's pinned
 # local sglang server (30+ min silent stalls) — a sizing note for local-server
-# hosts to size their own raise, never the band's top. 64 admits deliberate
-# raises (17..64) while real typo shapes (160/444/1600) are still refused a full
-# order of magnitude above the bracket (hw-e65; agreed with downstream review).
-SEAT_CAP_CEILING = 64      # the largest cap config/env may name (est-2ek.1.856, widened hw-e65)
+# hosts to size their own raise, never the band's top. 128 admits the
+# operator-measured 100-ticket pool (est-40zxg.3 probe: the real flock/ticket
+# allocator held 100 synthetic tickets, queued the 101st, admitted it on a
+# release, and drained clean) and every old-band raise (4..64), while real typo
+# shapes (160/444/1600) stay refused (hw-e65 widened to 64; est-40zxg.3 widens
+# to 128 — live >64 qualification rides est-40zxg.14/.15, not this constant).
+SEAT_CAP_CEILING = 128     # the largest cap config/env may name (est-2ek.1.856, widened hw-e65; est-40zxg.3)
 
 
 class SeatCapError(ValueError):
