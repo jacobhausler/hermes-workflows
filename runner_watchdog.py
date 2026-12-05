@@ -216,6 +216,19 @@ def _redrive_ttl_s():
     return REDRIVE_TTL_S
 
 
+def _write_json_atomic(p, obj):
+    """The one json write idiom in this module: land `obj` at `p` via a
+    per-process tmp name plus os.replace. True when the replace landed;
+    False on any OSError (every hook here is fail-open)."""
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
+    try:
+        tmp.write_text(json.dumps(obj))
+        os.replace(tmp, p)
+        return True
+    except OSError:
+        return False
+
+
 def _schedule_redrive(r, reason):
     """The scheduled re-drive: a one-shot continuation with a fixed expiry.
     A refresh inside the window counts tries only - it never extends the
@@ -230,12 +243,7 @@ def _schedule_redrive(r, reason):
                       expires_at=row["expires_at"], reason=reason)
     else:
         row["tries"] = int(row.get("tries") or 0) + 1
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
-    try:
-        tmp.write_text(json.dumps(row))
-        os.replace(tmp, p)
-    except OSError:
-        pass
+    _write_json_atomic(p, row)
 
 
 def _drop_redrive(r):
@@ -358,11 +366,7 @@ def _reset_grant_ledger(r):
     if not prev:
         return None
     p = Path(r) / _COMMON.RETRY_WINDOW_FILE
-    tmp = p.with_name(f"{p.name}.{os.getpid()}.wd.tmp")
-    try:
-        tmp.write_text(json.dumps(w))
-        os.replace(tmp, p)
-    except OSError:
+    if not _write_json_atomic(p, w):
         return None
     return prev
 
