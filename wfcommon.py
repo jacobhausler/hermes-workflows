@@ -7639,7 +7639,7 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-    facts["steer"] = _steer_state(Path(r), str(nid))
+    facts["steer"] = _steer_state(Path(r), name)
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
         facts["profile_home"] = rec.get("profile_home") or "unknown"
@@ -7662,12 +7662,16 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["stale_because"] = sb
     return facts
 
-def _steer_state(r, nid):
-    """B1 + #17 evidence read model for one node: queued = lines addressed to the
-    node in the run inbox; baked = how many its LATEST spawn copied into its bake
-    file; consumed = how far the spawn's cursor advanced (inbox pulls; also
-    echoed as `delivered` for existing readers). All derived from files only —
-    no model self-report is trusted."""
+def _steer_state(r, name):
+    """B1 + #17 evidence read model for one node/item record, keyed by the
+    COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
+    names the per-spawn bake files): queued = lines addressed to the node in
+    the run inbox; baked = how many its LATEST spawn copied into its bake
+    file (`steer/<name>.a<k>.jsonl` — the composed name is what makes a
+    fan-out lane's own bake files visible); consumed = how far the spawn's
+    cursor advanced (inbox pulls; also echoed as `delivered` for existing
+    readers). All derived from files only — no model self-report is
+    trusted."""
     try:
         raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     except OSError:
@@ -7678,12 +7682,12 @@ def _steer_state(r, nid):
             m = json.loads(l)
         except Exception:
             continue
-        if m.get("node") == nid and m.get("text") is not None and m.get("cmd") != "kill":
+        if m.get("node") == name and m.get("text") is not None and m.get("cmd") != "kill":
             addressed += 1
     baked = delivered = 0
     if (r / "steer").is_dir():
-        files = sorted((r / "steer").glob(f"{nid}.a*.jsonl"),
-                       key=lambda p: int(p.name[len(nid) + 2:-len(".jsonl")] or 0))
+        files = sorted((r / "steer").glob(f"{name}.a*.jsonl"),
+                       key=lambda p: int(p.name[len(name) + 2:-len(".jsonl")] or 0))
         spawn_rec = files[-1] if files else None
     else:
         spawn_rec = None
