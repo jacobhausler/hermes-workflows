@@ -3624,8 +3624,6 @@ def _run_ref_scan(graph, safe_nodes):
         return out
 
     errs = []
-    if safe_nodes is None and isinstance(graph, dict):
-        safe_nodes = graph.get("nodes")   # an input without nodes has none to scan
     for node in safe_nodes or []:         # (E25/s36: the TypeError that named no rule)
         if not isinstance(node, dict):
             continue
