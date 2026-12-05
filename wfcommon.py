@@ -6183,7 +6183,6 @@ def open_seat_waits(r, events_text=None):
 
 def seat_wait_view(per_index, now_s=None):
     """One node's open waits -> {since, age_s, cap, spawn[, waiting]} (oldest wait)."""
-    import time as _time
     # est-1n7gx (collapse-to-one law): TOTAL pick key — since ASC, str(idx) ASC.
     # The bare min(since) let two waits stamped in the same second fall through to
     # per_index dict-insertion (ledger-scan) order, so the displayed cap/spawn of
@@ -6194,7 +6193,7 @@ def seat_wait_view(per_index, now_s=None):
     oldest = min(per_index.items(),
                  key=lambda kv: (str(kv[1].get("since") or ""), str(kv[0])))[1]
     start = _iso_epoch(oldest.get("since"))
-    age = (int((now_s if now_s is not None else _time.time()) - start)
+    age = (int((now_s if now_s is not None else time.time()) - start)
            if start is not None else None)
     view = {"since": oldest.get("since"), "age_s": age, "cap": oldest.get("cap"),
             "spawn": oldest.get("spawn")}
@@ -6257,7 +6256,6 @@ def _wall_meter(n, active, extends):
     One word: over-p95 (elapsed at/over either bound) / near-wall (>80 % of
     either) / on-track. Honest absence (#128/R2 law): no parseable started, or
     no bound at all => NO key — never a fabricated number."""
-    import time as _time
     starts = [t for t in (_iso_epoch(a.get("started")) for a in active) if t is not None]
     if not starts:
         return None
@@ -6277,7 +6275,7 @@ def _wall_meter(n, active, extends):
     bounds = [b for b in (wall_s, p95) if b is not None]
     if not bounds:
         return None
-    elapsed = int(_time.time() - started)
+    elapsed = int(time.time() - started)
     over = any(elapsed >= b for b in bounds)
     near = any(elapsed > WALL_NEAR_RATIO * b for b in bounds)
     return {"elapsed_s": elapsed, "wall_s": wall_s, "p95_s": p95,
@@ -6636,8 +6634,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         if states[n["id"]] == "done" and _died_but_harvested(n, recs[n["id"]])]
     accounting = {}
     if telemetry:
-        import time as _time
-        clock_now = _time.time()
+        clock_now = time.time()
         ledger, ledger_coverage = _clock_ledger(r, nodes)
         ledger_available = ledger_coverage["status"] == "read"
         for n in graph["nodes"]:
@@ -8274,7 +8271,6 @@ def child_metrics(run_id, home=None):
     # rekeyed panel false-zeroed its metrics (KeyError item_metrics
     # downstream). The honest-absence contract stands — a DB that never yields
     # still folds to {} — but only after a BOUNDED wait, never on first lock.
-    import time as _time
     rows = None
     for _attempt in range(3):
         try:
@@ -8310,7 +8306,7 @@ def child_metrics(run_id, home=None):
             break
         except sqlite3.OperationalError:
             rows = None
-            _time.sleep(0.15)
+            time.sleep(0.15)
         except Exception:
             return {}
     if rows is None:
