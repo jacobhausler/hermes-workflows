@@ -95,8 +95,6 @@ def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
     except OSError:
         return []
     lines = data.decode("utf-8", "replace").splitlines()
-    if size > window:
-        lines = lines[1:]  # the cut may split the first line; the fragment never parses
     out = []
     for line in lines[-limit:]:
         try:

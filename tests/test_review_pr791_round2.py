@@ -152,6 +152,44 @@ def case_x222(tmp):
             WFC.open = wfcommon_open
 
 
+def case_x222_edge(tmp):
+    """Round-2 must_fix: the hook's window must treat its first bytes like main's
+    reader did — a whole `gate.held` starting exactly at the cut is a journal row
+    and must reach the hook; only a genuinely cut fragment (which never parses)
+    is lost. Three fixtures identical except the gate's byte distance to the
+    window edge, driven through the hook's own decision function held_gate()."""
+    run = Path(tmp) / "run-edge"
+    run.mkdir()
+    ow = _load("ow_x222e", ROOT / "orphan_watch.py")
+    ow.bind(WFC)
+    gate = b'{"event":"gate.held","node":"approve","question":"Ready?"}\n'
+    tick = b'{"event":"tick","pad":""}\n'
+    prefix = b'{"event":"run.started"}\n'
+    global READS
+    wfcommon_open = getattr(WFC, "open", None)
+    WFC.open = _counting_open
+    try:
+        for skew, label in ((-1, "1 byte inside"), (0, "exactly at the cutoff"),
+                            (1, "1 byte outside")):
+            tail = tick.replace(b'""', b'"' + b"x" * (65_536 + skew - len(gate) - len(tick)) + b'"')
+            data = prefix + gate + tail
+            (run / "events.jsonl").write_bytes(data)
+            READS = []
+            got = (ow.held_gate(run) or {}).get("gate_id")
+            read_one = sum(READS) == 65_536  # the fixed window, never widened
+            if skew == 1:
+                check(got is None, f"x222 gate {label}: fragment skipped, no gate (main agrees)")
+            else:
+                check(got == "approve", f"x222 gate {label}: intact row reaches the hook (main stamps)")
+                if skew == 0:
+                    check(read_one, f"x222 at the cutoff the hook still reads exactly one 64 KiB window ({sum(READS)})")
+    finally:
+        if wfcommon_open is None:
+            del WFC.open
+        else:
+            WFC.open = wfcommon_open
+
+
 # ---------- x066: a lost re-drive counts in the lifetime attempts ----------
 
 def case_x066(tmp):
@@ -212,7 +250,7 @@ def case_x231(tmp):
 
 def main():
     with tempfile.TemporaryDirectory(prefix="pr791r2-") as tmp:
-        for fn in (case_x112, case_x222, case_x066, case_x231):
+        for fn in (case_x112, case_x222, case_x222_edge, case_x066, case_x231):
             try:
                 fn(tmp)
             except Exception as exc:
