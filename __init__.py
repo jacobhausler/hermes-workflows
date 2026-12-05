@@ -117,31 +117,62 @@ def _knob_errors(graph):
                                  "msg": "resume_floor_s must be a finite positive number of seconds"})
     return errs
 
-def _knob_bake(graph):
-    """#24: (effective values, cap-error) from a graph that _knob_errors
-    accepted. Door-written. A graph carrying NO knob bakes NOTHING (returns
-    empty dicts): the run.json key set stays frozen for pre-existing readers,
-    and the runner keeps its own DEFAULT_* fallbacks.
+def _knob_bake(graph, args=None):
+    """#24/#100/hw-23c: THE ONE launch bake — (effective knob meta, error) from a
+    graph that _knob_errors accepted, plus the args-channel retry knobs.
+    Door-written at act_run's pre-write position: a malformed owner cap or retry
+    arg refuses the submit BEFORE _create_run mkdirs anything (the first #497
+    shape baked after mkdir+graph.json, so a refusal orphaned a run dir).
+    A graph carrying NO knob bakes NOTHING (returns an empty dict): the run.json
+    key set stays frozen for pre-existing readers, and the runner keeps its own
+    DEFAULT_* fallbacks.
     LAUNCH-ONLY (#580 B1): this bake runs at submit alone — an amend never
     re-bakes (grammar.md line 7; the response carries knobs_frozen instead),
     so the launch bake is the whole truth for a run's life.
     A malformed owner cap is NOT baked over: it rides back as the 2nd element
-    (the #42 fail-closed error) so every door refuses, never DEFAULTs silently."""
+    (the #42 fail-closed error) so every door refuses, never DEFAULTs silently.
+    The knob family's top-level shapes are frozen upstream by _knob_errors
+    (widths positive int, retry a validated object) and the post-bake
+    intermediates (defaults baking, params materialization, {run.KEY} binding)
+    rewrite node defs only — so one bake beside the admission gates sees the
+    same truth the pre-write merge used to recompute."""
+    effective = {}
+    args = args or {}
     has_cap = any(_common.owner_setting(s) is not None
                   for s in ("max_concurrency", "max_item_concurrency"))
-    if not has_cap and not any(k in graph for k in ("concurrency", "item_concurrency", "retry")):
-        return {}, None
-    effective = {}
-    # #100 item 4: widths ride _concurrency_bake, the ONE clamp truth (owner cap,
-    # else the author value clamped to the default). The later _knob_bake merge in
-    # act_run would otherwise overwrite the clamp-channel merge with raw author widths.
-    baked, _cap_err = _concurrency_bake(graph)
-    for key, dflt in (("concurrency", _common.DEFAULT_CONCURRENCY),
-                      ("item_concurrency", _common.DEFAULT_ITEM_CONCURRENCY)):
-        effective[key] = (baked or {}).get(key, dflt)
+    if has_cap or any(k in graph for k in ("concurrency", "item_concurrency", "retry")):
+        # #100 item 4: widths ride _concurrency_bake, the ONE clamp truth (owner
+        # cap, else the author value clamped to the default). A triggered family
+        # bakes BOTH widths (defaults included): the applied values are the
+        # whole truth, never raw author widths.
+        baked, _cap_err = _concurrency_bake(graph)
+        if _cap_err:
+            return None, _cap_err
+        for key, dflt in (("concurrency", _common.DEFAULT_CONCURRENCY),
+                          ("item_concurrency", _common.DEFAULT_ITEM_CONCURRENCY)):
+            effective[key] = (baked or {}).get(key, dflt)
     if isinstance(graph.get("retry"), dict):
         effective["retry"] = dict(graph["retry"])
-    return effective, _cap_err
+    # hw-23c: the door owns run.json meta; the runner has read retry_backoff /
+    # retry_budget from it since #5/Q4 but the door never wrote them — the knobs
+    # were test-only in practice. Bake the run args (validated) so an author can
+    # reach them: retry_backoff [a, b] seconds, retry_budget N per-run draws.
+    if "retry_backoff" in args:
+        v = args["retry_backoff"]
+        if (isinstance(v, list) and len(v) == 2
+                and all(type(x) in (int, float) and not isinstance(x, bool) and x >= 0
+                        for x in v)):
+            effective["retry_backoff"] = [float(v[0]), float(v[1])]
+        else:
+            return None, {"error": "retry_backoff must be a 2-element list of "
+                                   "non-negative numbers [first, second]"}
+    if "retry_budget" in args:
+        v = args["retry_budget"]
+        if type(v) is int and v >= 0:
+            effective["retry_budget"] = v
+        else:
+            return None, {"error": "retry_budget must be a non-negative integer"}
+    return effective, None
 
 # (est-7m6wv horde) the door's once-duplicate GRAPH_KEYS table is GONE: the live
 # unknown-graph-key law is wfcommon.STRUCTURAL_GRAPH_KEYS, enforced once in
@@ -373,30 +404,6 @@ _common.set_owner_setting_reader(_owner_setting_read)
 # constrains runs whose graph omitted the key. No optional key is baked otherwise.
 _CONCURRENCY_CAPS = {"concurrency": ("max_concurrency", 4),
                      "item_concurrency": ("max_item_concurrency", 8)}
-
-def _retry_bake(args):
-    """hw-23c: the door owns run.json meta; the runner has read retry_backoff /
-    retry_budget from it since #5/Q4 but the door never wrote them — the knobs
-    were test-only in practice. Bake the run args (validated) so an author can
-    reach them: retry_backoff [a, b] seconds, retry_budget N per-run draws."""
-    baked = {}
-    if "retry_backoff" in args:
-        v = args["retry_backoff"]
-        if (isinstance(v, list) and len(v) == 2
-                and all(type(x) in (int, float) and not isinstance(x, bool) and x >= 0
-                        for x in v)):
-            baked["retry_backoff"] = [float(v[0]), float(v[1])]
-        else:
-            return None, {"error": "retry_backoff must be a 2-element list of "
-                                   "non-negative numbers [first, second]"}
-    if "retry_budget" in args:
-        v = args["retry_budget"]
-        if type(v) is int and v >= 0:
-            baked["retry_budget"] = v
-        else:
-            return None, {"error": "retry_budget must be a non-negative integer"}
-    return baked, None
-
 
 def _concurrency_bake(graph):
     baked = {}
@@ -3427,15 +3434,13 @@ def act_run(args):
                                               _common.plugin_version())
         if _vh:
             return {"error": _vh}
-    concurrency_meta, bad = _concurrency_bake(graph)
-    if bad:
-        return bad
-    # hw-23c (est-mcwq6 parity): the retry knobs bake AT THE DOOR, beside
-    # concurrency — a malformed retry arg is refused here, before _create_run
-    # mkdirs anything (the first #497 shape baked inside _create_run, AFTER
+    # #24/#100/hw-23c: THE ONE launch bake — widths, graph retry ladder, and the
+    # args-channel retry knobs all bake here, at the door, BEFORE any write: a
+    # malformed owner cap or retry arg is refused before _create_run mkdirs
+    # anything (the first #497 shape baked inside _create_run, AFTER
     # mkdir+graph.json, so a refusal orphaned a run dir). The returned dict is
-    # merged into meta at the same slot, keeping run.json byte-identical.
-    retry_meta, bad = _retry_bake(args)
+    # merged into meta at one slot, keeping run.json byte-identical.
+    knob_meta, bad = _knob_bake(graph, args)
     if bad:
         return bad
     name = args.get("name", graph.get("name", "workflow"))
@@ -3629,16 +3634,14 @@ def act_run(args):
                     superseded_orphan = incumbent["run_id"]
             out = _create_run(args, graph, lib_name, models, routes, _liveness_notes, path,
                               includes=_includes, include_notes=_include_notes,
-                              concurrency_meta=concurrency_meta, retry_meta=retry_meta,
-                              binding=_binding)
+                              knob_meta=knob_meta, binding=_binding)
             if superseded_orphan:
                 out["superseded_orphan"] = superseded_orphan
         _arm_from_launch(out)   # OUTSIDE the flock — see _arm_from_launch's law
         return out
     out = _create_run(args, graph, lib_name, models, routes, _liveness_notes,
                       includes=_includes, include_notes=_include_notes,
-                      concurrency_meta=concurrency_meta, retry_meta=retry_meta,
-                      binding=_binding)
+                      knob_meta=knob_meta, binding=_binding)
     _arm_from_launch(out)
     return out
 
@@ -3713,7 +3716,7 @@ def _prove_run_dir(r, extra_dirs=()):
 
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
-                *, concurrency_meta=None, retry_meta=None, includes=None, include_notes=None, binding=None):
+                *, knob_meta=None, includes=None, include_notes=None, binding=None):
     """Under the lane flock: complete run dir, atomic registry entry, then spawn."""
     name = graph["name"]
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + "".join(
@@ -3769,16 +3772,17 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     if str(os.environ.get("WF_TEST_SCRATCH") or "").strip() == "1":
         _suite = str(os.environ.get("WF_TEST_SUITE") or "").strip()[:120]
         meta["ephemeral_test"] = {"suite": _suite or None}
-    if concurrency_meta:
-        meta.update(concurrency_meta)
-    # hw-23c (est-mcwq6): author-reachable retry knobs, VALIDATED AT THE DOOR
-    # before any write — the bake runs in act_run beside _concurrency_bake and
-    # arrives as retry_meta (parity with the sibling; the first #497 shape
-    # baked here, after mkdir+graph.json, so a malformed arg orphaned a run
-    # dir while the comment claimed the door law). Absent args => no keys =>
-    # run.json byte-identical to pre-fix; the merge slot preserves key order.
-    if retry_meta:
-        meta.update(retry_meta)
+    # #24/#100/hw-23c: the ONE launch bake (act_run's _knob_bake, beside every
+    # other admission gate and BEFORE any write) arrives as knob_meta: owner-
+    # clamped widths, the graph retry ladder, and the args-channel retry knobs.
+    # Absent knobs => empty dict => no keys land => run.json byte-identical to
+    # a pre-knob build; the merge slot preserves key order. (The second, late
+    # _knob_bake recompute this slot once shared the merge with is gone: the
+    # knob family's top-level shapes are frozen by _knob_errors upstream, and
+    # the post-bake intermediates rewrite node defs only, so one bake at the
+    # door is the same truth the pre-write merge used to recompute.)
+    if knob_meta:
+        meta.update(knob_meta)
     # est-3acn: RunBudget bake beside concurrency — the graph-root cap becomes
     # run.json meta.budget at submit (the submit-time truth; like concurrency it
     # does NOT ride amends — a capped run's ceiling is what its owner admitted).
@@ -3829,10 +3833,6 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
         meta["includes"] = includes
     if include_notes:
         meta["include_notes"] = include_notes
-    # #24 knob family: bake the EFFECTIVE widths + retry mode. Absent knobs =>
-    # no keys land (legacy shape).
-    _eff, _ = _knob_bake(graph)   # a malformed cap was refused upstream
-    meta.update(_eff)
     (r / "run.json").write_text(json.dumps(meta))
     # AUTHORITY LAW (owner ruling, PR#97 review): every owner-facing automatic wake
     # is RUNNER-AUTHORED protocol text; graph-authored prose (gate questions etc.)

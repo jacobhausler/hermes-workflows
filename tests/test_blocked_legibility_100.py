@@ -57,7 +57,7 @@ class BlockedLegibility100(unittest.TestCase):
             {"id": "unrelated", "type": "echo", "output": 4},
         ]}
         started = door._create_run({"graph": graph}, graph, None, {}, {}, [],
-                                   concurrency_meta={})
+                                   knob_meta={})
         self.assertIn("run_id", started, started)
         run_id = started["run_id"]
         r = self.runs / run_id
