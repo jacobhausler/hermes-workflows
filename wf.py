@@ -2222,9 +2222,6 @@ GATE_HOLD_TEXT_CLAMP = 2000         # a hold notice is terse; full text lives in
 def _notice_path(run, name):
     return run / NOTICE_DIRNAME / name
 
-def _notice_read(p, default=None):
-    return jload(p, default)
-
 def _notice_write(p, doc):
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
@@ -2343,7 +2340,7 @@ def _notice_funnel(run, event, key, node, graph):
             # set re-notices zero times).
             cur = {"ids": ids, "efps": efps, "rev": _wake_rev(run),
                    "crash_gen": _notice_crash_gen(key)}
-            base = _notice_read(_notice_path(run, "failed_set.json"), {}) or {}
+            base = jload(_notice_path(run, "failed_set.json"), {}) or {}
             prev = base.get("state") if isinstance(base.get("state"), dict) else None
             if prev == cur:
                 return "failed_set_unchanged", {}
@@ -2357,7 +2354,7 @@ def _notice_funnel(run, event, key, node, graph):
             ident = _notice_state_identity(run, key, node=node, graph=graph)
             if ident is None:
                 return None, {}
-            seen = (_notice_read(_notice_path(run, "state_seen.json"), {}) or {}).get("ids") or []
+            seen = (jload(_notice_path(run, "state_seen.json"), {}) or {}).get("ids") or []
             if ident in seen:
                 return "state_identity_delivered", {}
             return None, {"__state_identity": ident}
@@ -2377,7 +2374,7 @@ def _notice_funnel_after_deliver(run, event, funnel):
                           {"state": funnel["__base"], "at": now()})
         elif event == "node.action_required" and funnel.get("__state_identity"):
             p = _notice_path(run, "state_seen.json")
-            ids = (_notice_read(p, {}) or {}).get("ids") or []
+            ids = (jload(p, {}) or {}).get("ids") or []
             ident = funnel["__state_identity"]
             _notice_write(p, {"ids": [ident] + [i for i in ids if i != ident][:NOTICE_SEEN_CAP]})
     except Exception:
@@ -2439,7 +2436,7 @@ def _notice_cascade(run, node_id, rec, byid, key):
     pre-funnel per-commit notice: the coalescer never eats a transition."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = _notice_read(p, {}) or {}
+        doc = jload(p, {}) or {}
         if not isinstance(doc, dict):
             doc = {}
         now_s = time.time()
@@ -2487,7 +2484,7 @@ def _notice_cascade_state(run, node_id):
     count pointer); None when unresolvable (pointer omission, never a 0-lie
     about a store we could not read)."""
     try:
-        e = (_notice_read(_notice_path(run, "cascade.json"), {}) or {}).get(node_id)
+        e = (jload(_notice_path(run, "cascade.json"), {}) or {}).get(node_id)
         if not isinstance(e, dict):
             return None
         members = [m for m in (e.get("members") or []) if isinstance(m, str)]
@@ -2501,7 +2498,7 @@ def _notice_cascade_reopen(run, node_id):
     under the same instance id until the tri-state row settles."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = _notice_read(p, {}) or {}
+        doc = jload(p, {}) or {}
         e = doc.get(node_id) if isinstance(doc, dict) else None
         if isinstance(e, dict):
             e["notified"] = False
@@ -2516,7 +2513,7 @@ def _cascade_drain(run, graph=None):
     the terminal flush — the same points the trailing re-checks use."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = _notice_read(p, None)
+        doc = jload(p, None)
         if not isinstance(doc, dict) or not doc:
             return
         dirty = False
