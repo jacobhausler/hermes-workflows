@@ -3648,6 +3648,18 @@ def _new_ancestor_dirs(p):
 # may ride back to the caller. The proof treats absence as failure, never skip.
 _DURABLE_RUN_FILES = ("graph.json", "run.json", "wake_protocol")
 
+def _raise_if_run_dir_vanished(r):
+    """est-2ek.1.199: the ONE vanished-check (exec x013) — raise the phantom-shape
+    RuntimeError unless the run dir still exists under its durable root. Called
+    by _prove_run_dir and again by _create_run AFTER the spawn; both seams raise
+    the same text (f-string interpolation of a Path renders exactly str(path))."""
+    if not r.is_dir():
+        raise RuntimeError(
+            f"run dir proof FAILED: run dir vanished after launch — attempted path "
+            f"{r} is not a directory under the durable runs root {r.parent}; "
+            "no run was durably created (check the launch path's root resolution, "
+            "esp. a stub/non-registering door carrying settings.runs_root)")
+
 def _prove_run_dir(r, extra_dirs=()):
     """est-2ek.1.199: the door's durability proof for a fresh run dir, run
     BEFORE the runner spawns and BEFORE the run_id rides back to the caller.
@@ -3659,7 +3671,8 @@ def _prove_run_dir(r, extra_dirs=()):
     extra_dirs (link durability — a fsynced file in an un-fsynced dir can
     vanish with the dir on crash; `mkdir(parents=True)` can create the root
     AND its ancestors, so each newly created entry needs its own sync). Then
-    VERIFY the dir still exists under the resolved durable root — the phantom
+    VERIFY the dir still exists under the resolved durable root (the shared
+    _raise_if_run_dir_vanished check) — the phantom
     shape is a run_id whose dir is not under the root the estate census walks.
     Any failure raises RuntimeError naming the ATTEMPTED PATH (loud, per the
     postmortem ticket: never a phantom run_id). handle() turns the raise into
@@ -3688,12 +3701,7 @@ def _prove_run_dir(r, extra_dirs=()):
         raise RuntimeError(
             f"run dir proof FAILED (fsync) at attempted path {attempted}: "
             f"{type(e).__name__}: {e} — run not launched-proof; do not resume by id")
-    if not r.is_dir():
-        raise RuntimeError(
-            f"run dir proof FAILED: run dir vanished after launch — attempted path "
-            f"{attempted} is not a directory under the durable runs root {root}; "
-            "no run was durably created (check the launch path's root resolution, "
-            "esp. a stub/non-registering door carrying settings.runs_root)")
+    _raise_if_run_dir_vanished(r)
 
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
@@ -3842,15 +3850,11 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # retry must not duplicate work that already began).
     _prove_run_dir(r, extra_dirs=_new_dirs)
     _spawn_runner(r)
-    # Re-check AFTER the spawn: a dir that vanished while/just after the runner
-    # started is still the phantom shape (the door's own writes are already
-    # proved and synced at this point; only an external removal lands here).
-    if not r.is_dir():
-        raise RuntimeError(
-            f"run dir proof FAILED: run dir vanished after launch — attempted path "
-            f"{r} is not a directory under the durable runs root {r.parent}; "
-            "no run was durably created (check the launch path's root resolution, "
-            "esp. a stub/non-registering door carrying settings.runs_root)")
+    # Re-check AFTER the spawn via the ONE shared helper: a dir that vanished
+    # while/just after the runner started is still the phantom shape (the door's
+    # own writes are already proved and synced at this point; only an external
+    # removal lands here).
+    _raise_if_run_dir_vanished(r)
     out = {"run_id": rid, "models": models, "routes": routes, "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
