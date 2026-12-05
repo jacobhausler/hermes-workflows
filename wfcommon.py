@@ -782,17 +782,29 @@ def hermes_root(home=None):
     return home.parent.parent if home.parent.name == "profiles" else home
 
 def launcher_profile(home=None):
-    """Launcher identity — NEVER from a graph/run arg. Ranked (#41):
+    """Launcher identity — NEVER from a graph/run arg. Ranked (#41, est-orcj9.288):
       1. the process's own resolved HERMES_HOME when it is `<root>/profiles/<name>` -> name
-      2. else `settings.profile` (owner-declared fallback for env-blind gateways: the
+      2. else env HERMES_PROFILE (env-carrying seats on a root-home gateway: a launcher
+         that exports the seat profile must never stamp "default" into
+         `provenance.owner`/`dispatched_by`). Same safe-name rule as the others
+         (_PROFILE_NAME_BAD), but this stage DEGRADES, never raises: an unsafe name or
+         a ghost home (no `<hermes_root>/profiles/<name>/`) SKIPS the stage. Ambient
+         env is not an owner declaration, so — unlike a ghost settings.profile, which
+         fail-closes at the door (#46 R1) — a stray value must not refuse unrelated
+         saves; it falls through to the ranking below and answers today's bytes.
+      3. else `settings.profile` (owner-declared fallback for env-blind gateways: the
          desktop bridge / a gateway that launches the door without a profile home)
-      3. else "default" (byte-identical to the stamp before owner settings shipped)
+      4. else "default" (byte-identical to the stamp before owner settings shipped)
     Env wins whenever present: an owner setting can only fill the identity the process
     could not carry, never override one it does. An explicit `home=` is an env-shaped
     caller (tests, runner_alive) and follows the same ranking."""
     home = Path(home) if home is not None else hermes_home()
     if home.parent.name == "profiles":
         return home.name
+    env_prof = os.environ.get("HERMES_PROFILE", "").strip()
+    if (env_prof and not _PROFILE_NAME_BAD.search(env_prof)
+            and profile_home(env_prof, home).is_dir()):
+        return env_prof
     configured = settings_profile()
     return configured if configured else "default"
 
