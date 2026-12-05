@@ -12008,6 +12008,41 @@ PUBLISHER_REFUSAL = ("publisher_ungated: {nid} declares publication side effects
                      "suite_proof: true and committing done)")
 
 
+def _publisher_refusal(run, node, byid):
+    """Typed publisher refusal shared by the echo and spawn commit edges
+    (est-2ek.1.603): check the capability gate and, on refusal, fail-commit
+    TYPED once (_fail_precondition owns the attempts=0 record and the
+    node.failed event). True means refused — the caller marks its own states
+    view failed and moves on. The third publisher site (_run_on_exit) builds
+    a failed rec inline instead of fail-committing: left bespoke by design."""
+    ok, missing = publisher_gate_check(run, node, byid)
+    if ok:
+        return False
+    why = PUBLISHER_REFUSAL.format(
+        nid=node["id"], missing=", ".join(missing) if missing
+        else "no suite_proof node in this node's after-ancestry")
+    _fail_precondition(run, node, byid, [why])
+    return True
+
+
+def _boundary_commit(run, node, byid, rec, attempts=0):
+    """The gate->save->demote triple every zero-spawn commit edge owes
+    (est-pygyy #56 + est-ikeon est-13z1): the effect-receipt gate and the
+    bead-close read-back gate ride BEFORE the commit; a demoted record saves
+    typed-failed and logs node.failed (attempts is the site's own spawn
+    count: echo/skip-pass 0, consolidate 1). The demote branch is
+    gate-agnostic (`status != done`, error_class with the `effect_receipt`
+    default), so no site-specific branch changes; the success-path event line
+    stays at the caller. Returns the saved record."""
+    rec = _effect_gate(run, node, rec)
+    rec = _bead_close_gate(node, rec)
+    save_node(run, node, byid, rec)
+    if rec["status"] != "done":
+        log(run, "node.failed", node=node["id"], error=rec["error"],
+            error_class=rec.get("error_class", "effect_receipt"), attempts=attempts)
+    return rec
+
+
 def _mint_suite_proof(run, node, rec, byid):
     """est-2ek.1.603: a declared proof producer that committed done writes its
     durable token (node id + the committed efp — the same stamp save_node puts on
@@ -13410,23 +13445,16 @@ def main(run_id):
                 # est-2ek.1.603: an echo commits WITHOUT a spawn, so the publisher
                 # gate rides the echo commit path too — a declared publisher echo
                 # with no valid proof token fails typed and never commits.
-                ok, missing = publisher_gate_check(run, n, rs.byid)
-                if not ok:
-                    why = PUBLISHER_REFUSAL.format(
-                        nid=n["id"], missing=", ".join(missing) if missing
-                        else "no suite_proof node in this node's after-ancestry")
-                    _fail_precondition(run, n, rs.byid, [why])
+                if _publisher_refusal(run, n, rs.byid):
                     states[n["id"]] = "failed"
                     continue
-                # est-pygyy (#56): the receipt gate rides the echo commit path too
-                # (same boundary-commit law as the publisher gate above).
-                _erec = _effect_gate(run, n, {"status": "done", "output": n.get("output"),
-                                              "ms": 0})
-                _erec = _bead_close_gate(n, _erec)   # est-13z1: an echo's close claim is read back too
-                save_node(run, n, rs.byid, _erec)
+                # est-pygyy (#56) + est-13z1: the receipt gate and the bead-close
+                # read-back ride the echo commit path too (shared boundary-commit
+                # triple — same law as the publisher gate above; an echo's close
+                # claim is read back from the store).
+                _erec = _boundary_commit(run, n, rs.byid,
+                                         {"status": "done", "output": n.get("output"), "ms": 0})
                 if _erec["status"] != "done":
-                    log(run, "node.failed", node=n["id"], error=_erec["error"],
-                        error_class=_erec.get("error_class", "effect_receipt"), attempts=0)
                     states[n["id"]] = "failed"
                     continue
                 log(run, "node.done", node=n["id"], echo=True)
@@ -13522,18 +13550,18 @@ def main(run_id):
             # solo/aggregate/echo paths — a declared `effects` row is proven from
             # bytes here or the commit demotes (the #56 law; the tally is honest
             # about the wave, it is not proof of a publication postcondition).
-            _crec = _effect_gate(run, n, {"status": "done", "output": tally, "ms": 0})
-            _crec = _bead_close_gate(n, _crec)   # est-13z1: the partner is a commit edge too — a consolidate node's close claim is read back from the store (the fourth-path gap)
-            save_node(run, n, rs.byid, _crec)
+            # est-13z1: the partner is a commit edge too — a consolidate node's
+            # close claim is read back from the store (the fourth-path gap). The
+            # demote event rides the shared triple; this site keeps its own
+            # attempts kv (1) exactly as before.
+            _crec = _boundary_commit(run, n, rs.byid,
+                                     {"status": "done", "output": tally, "ms": 0}, attempts=1)
             states[n["id"]] = _crec["status"]
             if _crec["status"] == "done":
                 log(run, "node.done", node=n["id"], consolidate=True,
                     dispatched=tally["dispatched"], consolidated=tally["consolidated"],
                     missing=tally["missing"], batches=len(tally["batches"]))
                 outputs[n["id"]] = tally
-            else:
-                log(run, "node.failed", node=n["id"], error=_crec["error"],
-                    error_class=_crec.get("error_class", "effect_receipt"), attempts=1)
 
         m = consume_markers()
         if m == "stopped": return "stopped"
@@ -13685,12 +13713,7 @@ def main(run_id):
                 # est-2ek.1.603: the publisher gate is checked BEFORE any Popen —
                 # a declared publisher without a verified suite proof token dies
                 # TYPED pre-execution and never spawns (the publish never runs).
-                ok, missing = publisher_gate_check(run, n, rs.byid)
-                if not ok:
-                    why = PUBLISHER_REFUSAL.format(
-                        nid=n["id"], missing=", ".join(missing) if missing
-                        else "no suite_proof node in this node's after-ancestry")
-                    _fail_precondition(run, n, rs.byid, [why])
+                if _publisher_refusal(run, n, rs.byid):
                     states[n["id"]] = "failed"   # this pass's own view sees the verdict
                     continue
                 missing = _unmet_requires(n, outputs, prov) if n.get("requires") else []
@@ -13721,35 +13744,23 @@ def main(run_id):
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))
                     if not _passed:
                         if str(n.get("on_skip", "prune")).lower() == "pass":
-                            # est-0lxnh (#56 law): the skip-pass done-commit is a
-                            # boundary commit and rides the receipt gate, exactly
-                            # like the echo edge above — a node declaring effects
-                            # can NEVER book done with zero measured rows, and a
-                            # false predicate guarantees the artifact was never
-                            # written. Unproven rows DEMOTE the commit to typed
-                            # failed (error_class effect_receipt, never retried).
-                            # Effects-free nodes pass through UNTOUCHED (the gate
-                            # is a no-op without `effects`): byte-identical for
-                            # every existing on_skip:pass graph.
-                            # est-ikeon (est-13z1 law): the bead-close gate rides
-                            # this edge too — the census applies BOTH boundary
-                            # gates at every commit edge, and a false predicate
-                            # guarantees the node never ran, so a `bead_close`
+                            # est-0lxnh (#56 law) + est-ikeon (est-13z1 law): the
+                            # skip-pass done-commit is a boundary commit riding
+                            # BOTH gates through the shared triple — a node
+                            # declaring effects can NEVER book done with zero
+                            # measured rows, and a false predicate guarantees the
+                            # artifact was never written and any `bead_close`
                             # declaration here is a close claim with zero work
                             # behind it, read back from the store or demoted.
-                            # The demote branch below is gate-agnostic
-                            # (`status != done`, `error`, `error_class` with an
-                            # `effect_receipt` default), so no branch changes.
-                            _srec = _effect_gate(run, n, {"status": "done",
-                                                         "output": {"agent": "skipped"},
-                                                         "ms": 0})
-                            _srec = _bead_close_gate(n, _srec)
-                            save_node(run, n, rs.byid, _srec)
+                            # Unproven rows DEMOTE the commit to typed failed
+                            # (error_class effect_receipt, never retried);
+                            # effects-free nodes pass through UNTOUCHED (the
+                            # gates are no-ops without `effects`): byte-identical
+                            # for every existing on_skip:pass graph.
+                            _srec = _boundary_commit(
+                                run, n, rs.byid,
+                                {"status": "done", "output": {"agent": "skipped"}, "ms": 0})
                             if _srec["status"] != "done":
-                                log(run, "node.failed", node=n["id"],
-                                    error=_srec["error"],
-                                    error_class=_srec.get("error_class", "effect_receipt"),
-                                    attempts=0)
                                 states[n["id"]] = "failed"
                                 continue
                             log(run, "agent.skipped", node=n["id"], mode="pass")
