@@ -333,6 +333,16 @@ def tag_state(name: str, repo: Path) -> dict:
     return {"state": "origin", "peeled": peeled or plain, "detail": f"origin refs/tags/{name}"}
 
 
+def _floor_of(dirn: Path, cur: str | None) -> str | None:
+    """The version the next cut must reach at least: next_version over the worst
+    declared bump in `dirn`, or None when the current version is unknown or no
+    fragment carries an entry (unknown, never invented)."""
+    bumps = pending_bumps(dirn)
+    if not (cur and bumps):
+        return None
+    return next_version(cur, worst_bump(bumps.values()))
+
+
 def resolve_current(current: str | None) -> str:
     """plugin.yaml's version (the single source pack.py reads too) unless an
     explicit --current overrides it; '' when unreadable."""
@@ -397,7 +407,7 @@ def release_plan(dirn: Path, repo: Path, current: str | None = None,
     bad = violations(dirn)
     bumps = pending_bumps(dirn)
     worst = worst_bump(bumps.values()) if bumps else None
-    floor = next_version(cur, worst or "patch") if (cur and bumps) else None
+    floor = _floor_of(dirn, cur)
     head = head_sha(repo)
     declared = tag_state(f"v{cur}", repo) if cur else {"state": "unknown", "peeled": None,
                                                        "detail": "current version unreadable"}
@@ -446,7 +456,7 @@ def fold_gate(dirn: Path, repo: Path, current: str) -> None:
     not as a push refusal someone 'fixes' with `git tag -f`). An unverifiable
     origin WARNS and proceeds — `plan` is the strict inventory gate; fold must
     stay runnable at 03:00Z in a lane clone."""
-    floor = next_version(current, worst_bump(pending_bumps(dirn).values()))
+    floor = _floor_of(dirn, current)
     if not floor:
         return
     st = tag_state(f"v{floor}", repo)
