@@ -8163,7 +8163,7 @@ def register_job(run, node, byid, pid, artifact, log_path):
     run = Path(run).resolve()
     spawn = active_child(run, node, byid)
     own = _subtree_of(spawn["pid"]) if spawn else None
-    if own is not None and spawn:
+    if own is not None:                  # non-None own already proves spawn truthy
         own.add(spawn["pid"])
     caller, ancestry = os.getpid(), set()
     while caller > 0 and caller not in ancestry and len(ancestry) < 100:
