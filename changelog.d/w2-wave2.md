@@ -3,5 +3,8 @@
   `scripts/suite.py`, `scripts/pack.py`, `tools/docs_lint.py` and friends); two rows
   dropped on suite reds (w2-010 fused-preflight signature, w2-101 pack-list pair), one
   superseded by main's #783 (w2-079, the `launcher_profile(home=)` param is live again).
-  Net -77 lines by `git diff --shortstat main..w2/apply` at the tip; every row is verified
-  by its lane's targeted suites plus the merged 6-shard CI gate.
+  Net -38 lines across 23 files by `git diff --shortstat origin/main...HEAD` at this tip
+  (re-measured after the #789 review: two rows reverted — the door's shelf unwrap and the
+  `runner_exit` fp-rule stamp guard — and main's #787 deletes the unreleased `create_retry`
+  knob, so the wave's deletion is smaller than the -77 it first measured); every row is
+  verified by its lane's targeted suites plus the merged 8-shard CI gate.
