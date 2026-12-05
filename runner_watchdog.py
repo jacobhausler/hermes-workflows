@@ -204,6 +204,12 @@ def _notify_reap(r, pid, lanes, plan):
 
 # ---------- one-shot continuations (self-expiring) ----------
 
+def _epoch_num(x):
+    """The bool-excluding epoch predicate, minted once: a JSON epoch is an
+    int/float; true/false masquerading as a number is not honoured."""
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
 def _redrive_ttl_s():
     e = os.environ.get("WF_REDRIVE_TTL_S", "").strip()
     if e:
@@ -223,8 +229,7 @@ def _schedule_redrive(r, reason):
     p = Path(r) / REDRIVE_NAME
     row = _COMMON.jload(p)
     now = time.time()
-    if not (isinstance(row, dict) and isinstance(row.get("expires_at"),
-            (int, float)) and not isinstance(row.get("expires_at"), bool)):
+    if not (isinstance(row, dict) and _epoch_num(row.get("expires_at"))):
         row = {"at": now, "expires_at": now + _redrive_ttl_s(),
                "reason": reason, "tries": 1}
         _append_event(r, "watchdog.redrive_scheduled", at=now,
