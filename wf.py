@@ -4609,11 +4609,6 @@ def _budget_cue_inject(run, node, index, skey, home, max_turns, margin, steer_fi
         cue_sink.add(index)
     return True
 
-def _quota_cache_path():
-    """#24 (b): seat-local memory of models known to be subscription-exhausted.
-    ONE resolver lives in wfcommon (shared with the door's refusal gate)."""
-    return wfcommon.quota_cache_path()
-
 def _quota_note(model, marker, provider=None):
     """#24 (b): record model -> reset horizon from a quota_exhausted marker
     (#24-era class name: fatal_quota; same law, E21 widens the phrase set).
@@ -4633,7 +4628,7 @@ def _quota_note(model, marker, provider=None):
         hours = max(int(m.group(1)) / 60.0, 1.0 / 60)   # short stamp, never zero
     else:
         hours = 6
-    p = _quota_cache_path()
+    p = wfcommon.quota_cache_path()
     try:
         data = json.loads(p.read_text()) if p.exists() else {}
         if not isinstance(data, dict): data = {}
