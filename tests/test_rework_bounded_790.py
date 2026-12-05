@@ -80,6 +80,15 @@ _spec_door = importlib.util.spec_from_file_location("door_rework_bounded_790", R
 assert _spec_door and _spec_door.loader
 DOOR = importlib.util.module_from_spec(_spec_door)
 _spec_door.loader.exec_module(DOOR)
+# Leg H writes through the door IN-PROCESS (the amend), so this file owes the #71
+# writer contract: `WF_RUNS_ROOT` alone is not a sandbox — the plugin's
+# `settings.runs_root` outranks it, and a ctx-less door raw-reads the lane's own
+# config.yaml, so a lane on a production host would amend into the estate shelf.
+# Neutralize that second door at the resolver (tests/wf_test_isolation.py answers
+# `runs_root` from the env pin the legs already carry).
+sys.path.insert(0, str(Path(__file__).parent))
+import wf_test_isolation as _iso790
+_iso790.install(DOOR)
 
 fails = 0
 total = 0
