@@ -6520,15 +6520,11 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     if unreceipted and status == "done":
         status = "failed"  # committed artifacts remain done; publication is owed
     exit_state = runner_exit_read(r)
-    # Honest status: the runner's own graph-bound verdict in runner_exit.json
-    # OUTRANKS the pid-liveness guess. A fresh runner deletes the record at boot
-    # (wf.py), so a present, fingerprint-valid record was written by a runner
-    # process that already exited — a recycled/stale pid reading "live" must not
-    # keep a finished run looking running (or an exited one look resumable).
+    # A non-success exit can invalidate a node snapshot. A done exit cannot
+    # promote it: the final node may have committed after our read above but
+    # before the exit receipt, leaving a terminal response without its output.
     verdict = str((exit_state or {}).get("reason") or "")
-    if verdict == "done" and not unreceipted and not any(s == "failed" for s in states.values()):
-        status = "done"
-    elif verdict == "stopped":
+    if verdict == "stopped":
         status = "stopped"
     elif verdict == "budget_exhausted":
         # est-3acn: the runner's own capped-out verdict — a graceful partial
