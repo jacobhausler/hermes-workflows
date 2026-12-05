@@ -8220,7 +8220,6 @@ def register_job(run, node, byid, pid, artifact, log_path):
     # Exclusive creation: a repeated agent cannot replace accepted live work.
     with p.open("x") as f:
         json.dump(rec, f); f.flush(); os.fsync(f.fileno())
-    log(run, "job.registered", node=node["id"], pid=pid, artifact=str(artifact), log_path=str(log_path))
     return rec
 
 
