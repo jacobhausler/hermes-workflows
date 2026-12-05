@@ -244,7 +244,6 @@ def _schedule_redrive(r, reason):
         os.replace(tmp, p)
     except OSError:
         pass
-    return row
 
 
 def _drop_redrive(r):
