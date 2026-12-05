@@ -3522,34 +3522,14 @@ def fmt_goal(text, item, idx):
     return re.sub(r"\{([^{}]+)\}", sub, text) if text else ""
 
 _RE_ITEM_FIELD = re.compile(r"\{(?:item\.)?([A-Za-z0-9_]+)\}")
-_RE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
-_RE_FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
 
-def _dangling_placeholders(text, item):
-    """Ordered unique '{NAME}' tokens that survived rendering and resolve to
-    NOTHING at the child. Mirrors fmt_goal's single pass: bare and dotted
-    forms resolve iff FIELD names a key of the item dict, so a verbatim token
-    names a field the item lacks; '{item.index}' is engine-reserved and ships
-    verbatim. Prose braces that can't name a field ({ok, findings}) are
-    skipped so JSON-ish goal text never noise-warns. fb12da4: the wave-2
-    dotted {item.lane} rewrite on items without a lane field shipped the
-    literal to all 14 children — a loud one-line warning at spawn makes that
-    authoring hazard self-diagnosing. Warn only — never fail."""
-    seen = []
-    for m in _RE_PLACEHOLDER.finditer(text or ""):
-        tok, name = m.group(0), m.group(1)
-        if name in ("item", "index"):
-            continue                                    # fmt_goal always resolves these
-        dotted = name.startswith("item.")
-        f = name[5:] if dotted else name
-        if not _RE_FIELD_NAME.fullmatch(f):
-            continue                                    # prose, not a field token
-        if (isinstance(item, dict) and f in item
-                and not (dotted and f in ("item", "index"))):
-            continue                                    # fmt_goal resolves this spelling
-        if tok not in seen:
-            seen.append(tok)
-    return seen
+# (est-orcj9.44) _dangling_placeholders + its two regexes moved to wfcommon so
+# the DOOR can run the same warn-only scan for non-fan-out agent goals; bound
+# off the private instance like validate above, so the fan-out render loop and
+# the unit locks in tests/test_fanout_item_goal.py resolve identically.
+_dangling_placeholders = wfcommon._dangling_placeholders
+_RE_PLACEHOLDER = wfcommon._RE_PLACEHOLDER
+_RE_FIELD_NAME = wfcommon._RE_FIELD_NAME
 
 def _tmpl_item_fields(text):
     """Ordered unique item-field names a fan-out template interpolates: the

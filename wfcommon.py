@@ -5556,6 +5556,77 @@ def gate_can_pass_skip(node):
     return bool(node.get("when")) and node.get("on_skip") == "pass"
 
 
+_RE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+_RE_FIELD_NAME = re.compile(r"[A-Za-z0-9_]+")
+
+def _dangling_placeholders(text, item, fanout=True):
+    """Ordered unique '{NAME}' tokens that survived rendering and resolve to
+    NOTHING at the child. Mirrors fmt_goal's single pass: bare and dotted
+    forms resolve iff FIELD names a key of the item dict, so a verbatim token
+    names a field the item lacks; '{item.index}' is engine-reserved and ships
+    verbatim. Prose braces that can't name a field ({ok, findings}) are
+    skipped so JSON-ish goal text never noise-warns. fb12da4: the wave-2
+    dotted {item.lane} rewrite on items without a lane field shipped the
+    literal to all 14 children — a loud one-line warning at spawn makes that
+    authoring hazard self-diagnosing. Warn only — never fail.
+    (est-orcj9.44: moved here from wf.py so the DOOR can call the same scan
+    for non-fan-out goals; wf.py re-binds the name.) `fanout=False` is the
+    non-render context: with no fmt_goal pass in front of the text, even the
+    engine handles {item}/{index} resolve to NOTHING and must be flagged."""
+    seen = []
+    for m in _RE_PLACEHOLDER.finditer(text or ""):
+        tok, name = m.group(0), m.group(1)
+        if fanout and name in ("item", "index"):
+            continue                                    # fmt_goal always resolves these
+        dotted = name.startswith("item.")
+        f = name[5:] if dotted else name
+        if not _RE_FIELD_NAME.fullmatch(f):
+            continue                                    # prose, not a field token
+        if (isinstance(item, dict) and f in item
+                and not (dotted and f in ("item", "index"))):
+            continue                                    # fmt_goal resolves this spelling
+        if tok not in seen:
+            seen.append(tok)
+    return seen
+
+
+def agent_goal_placeholder_warnings(nodes):
+    """est-orcj9.44: advisory {node, field, msg} rows — a NON-fan-out agent
+    goal carrying a literal {NAME}/{item} token ships it to the prompt
+    verbatim (only the fan-out render runs fmt_goal), and the scan had no
+    non-fan-out caller, so the victim goal rode a live prompt
+    (20261016-113029-ra-pr-light). The door calls this SAME warn-only scan at
+    validate/run; the fan-out path keeps its per-item item.goal_dangling
+    event as the spawn-time channel, so FAN-OUT nodes are skipped here — the
+    wave already self-diagnoses. Warn, never refuse: intentional literal
+    braces stay legal and the row names them. {run.KEY} refs are the binder's
+    surface, not this lint's (a surviving unbound ref already refuses at
+    submit). Accepts a node list or a graph object, like validate_graph_warnings."""
+    if isinstance(nodes, dict):
+        nodes = nodes.get("nodes")
+    rows = []
+    if not isinstance(nodes, list):
+        return rows
+    for n in nodes:
+        if not isinstance(n, dict) or kind(n).spawns is not True:
+            continue
+        if isinstance(n.get("fanout"), dict):
+            continue
+        goal = n.get("goal")
+        if not isinstance(goal, str) or "{" not in goal:
+            continue
+        dangled = _dangling_placeholders(goal, None, fanout=False)
+        if dangled:
+            rows.append({"node": n.get("id"), "field": "goal",
+                         "msg": "dangling placeholder(s) " + ", ".join(dangled)
+                                + " in a plain agent goal — no fan-out renders this "
+                                  "text, so the literal ships to the prompt (drop the "
+                                  "braces, bind via run_context {run.KEY}, or move to "
+                                  "fan-out; intentional literal braces stay legal; "
+                                  "advisory, execution unchanged)"})
+    return rows
+
+
 def validate_graph_warnings(nodes):
     """hw-udg: SEMANTIC lints for the validate action's warnings
     channel — advisory {node, field, msg} rows, NEVER fatal (host-dependent paths

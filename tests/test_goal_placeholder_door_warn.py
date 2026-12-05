@@ -157,8 +157,11 @@ if _dp is not None:
     spec = importlib.util.spec_from_file_location("orcj944_wf", ROOT / "wf.py")
     wf = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(wf)
-    check("unit: wf._dangling_placeholders re-binds to the SAME moved function",
-          wf._dangling_placeholders is _dp)
+    check("unit: wf re-exports the moved scan — same answers through the runner's private instance",
+          wf._dangling_placeholders("go {lane} {index} {item}", item) == []
+          and wf._dangling_placeholders("go {item.nope}", item) == ["{item.nope}"]
+          and wf._dangling_placeholders("Fix {item} at {index}", None, fanout=False)
+              == _dp("Fix {item} at {index}", None, fanout=False))
 
 print("FAILURES" if fails else "ALL PASS")
 sys.exit(1 if fails else 0)
