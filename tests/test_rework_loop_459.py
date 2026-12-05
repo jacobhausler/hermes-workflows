@@ -159,7 +159,7 @@ check("leg1 carrier stamped settled approved",
       (_rs.get("rework") or {}).get("rounds") == 1, _rs.get("rework"))
 check("leg1 no exhausted stamp", "rework_exhausted" not in _rs)
 check("leg1 loop face dropped after settle",
-      not (runs / "loop_resolve1" / "nodes" / "review.rework.json").exists())
+      not (runs / "loop_resolve1" / "rework" / "review.json").exists())
 check("leg1 one open + one settled event, no round events",
       len(ev_named(ev, "node.rework_open")) == 1 and
       len(ev_named(ev, "node.rework_settled")) == 1 and
@@ -203,7 +203,7 @@ check("leg3 node.rework_exhausted event logged",
       len(ev_named(ev, "node.rework_exhausted")) == 1)
 check("leg3 downstream still runs exactly once", c["report"] == 1, c)
 check("leg3 face dropped at the bounded stop",
-      not (runs / "loop_exhaust" / "nodes" / "review.rework.json").exists())
+      not (runs / "loop_exhaust" / "rework" / "review.json").exists())
 
 # ---------------------------------------------------------------- leg 4
 # The re-review dies mid-loop: the loop aborts, the face goes, the ordinary
@@ -219,7 +219,7 @@ check("leg4 downstream never ran", c["report"] == 0, c)
 check("leg4 node.rework_aborted event logged",
       len(ev_named(ev, "node.rework_aborted")) == 1)
 check("leg4 face dropped with the failed carrier",
-      not (runs / "loop_abort" / "nodes" / "review.rework.json").exists())
+      not (runs / "loop_abort" / "rework" / "review.json").exists())
 
 # ---------------------------------------------------------------- leg 5
 # Cone freeze + re-drive: `check` (after the fixer, sibling of the carrier)

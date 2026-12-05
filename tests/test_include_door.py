@@ -26,6 +26,9 @@ import convention as tests/test_library.py). Covers the door lane of the design:
    and the merge is noted in run.json include_notes.
  - D14 expansion and provenance read each shelf entry ONCE (memoized reader: a
    shelf mutated between the passes can never stamp a digest of other bytes).
+ - D20 a SAVED include-only composite is a legal shelf entry: `save` writes the
+   {meta, graph} envelope around `nodes: []` (no local nodes is the whole point of a
+   composite), so the door's unwrap must not refuse an empty local node list.
  - D19 gate options[] and wait.until_argv[] join the seed-render/survivor
    surface: unseeded refuses, seeded RENDERS into the committed bytes (the old
    nested write-back only knew fanout), shelf bytes immutable, include-free
@@ -607,6 +610,36 @@ if r.get("run_id"):
     n19p = next(n for n in g19p["nodes"] if n["id"] == "g")
     check("D19b plain gate options committed byte-verbatim",
           n19p.get("options") == ["yes {run.NOTHING}", "no"], json.dumps(n19p)[:160])
+    call(action="stop", run_id=r["run_id"])
+
+# ---------- D20: a SAVED include-only composite stays includable ---------------
+# The producer writes `{"meta":…, "graph":{…, "nodes":[]}}` for a composite that has
+# no local nodes, so the reader cannot treat an empty local node list as a shape it
+# never writes: the envelope would stay wrapped and the resolver would refuse the
+# parent at `include:<alias>` on `meta`/`graph` as unknown graph keys.
+check("D20 save accepts a leaf and an include-only composite",
+      call(action="save", graph={"name": "d20-leaf", "nodes": [
+               {"id": "answer", "type": "echo", "output": "leaf bytes"}]},
+           name="d20-leaf").get("saved") == "d20-leaf"
+      and call(action="save", graph={"name": "d20-composite", "nodes": [],
+                                     "include": [{"as": "leaf", "use": "d20-leaf"}]},
+               name="d20-composite", description="Include-only composite").get("saved")
+      == "d20-composite")
+check("D20 the saved composite bytes are the envelope with nodes:[]",
+      json.loads((LIB / "d20-composite.json").read_text())["graph"]["nodes"] == [])
+_orig_spawn20 = hw._spawn_runner
+hw._spawn_runner = lambda rr: 0        # persistence-only: graph.json is the artifact under test
+try:
+    r = call(action="run", graph={"name": "d20-parent", "nodes": [
+                 {"id": "ack", "type": "echo", "output": "parent bytes"}],
+             "include": [{"as": "outer", "use": "d20-composite"}]})
+finally:
+    hw._spawn_runner = _orig_spawn20
+check("D20 parent including the saved composite launches", bool(r.get("run_id")), json.dumps(r)[:300])
+if r.get("run_id"):
+    g20 = {n["id"] for n in json.loads((ROOT / r["run_id"] / "graph.json").read_text())["nodes"]}
+    check("D20 the nested include flattens into the committed graph",
+          g20 == {"ack", "outer__leaf__answer"}, sorted(g20))
     call(action="stop", run_id=r["run_id"])
 
 shutil.rmtree(HOME, ignore_errors=True)
