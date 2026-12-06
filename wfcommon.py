@@ -6219,29 +6219,43 @@ def _spawn_rec_identity(rec):
     _verify_spawn_rec — this is that same code, split, not a second copy):
     status=running + a live non-zombie pid + the recorded skey title present in
     the process's argv (the PID-reuse guard, NEVER relaxed here either).
-    Returns the identity dict or None."""
+    Returns the identity dict or None. The dict also carries `ppid` (the live
+    process's PARENT pid, est-sy342.38) whenever the platform can read it —
+    the amend preview uses it to attribute a running child to the run's CURRENT
+    runner; an unreadable ppid is absent, never guessed (unknown identity is not
+    proof of an active parent)."""
     if not isinstance(rec, dict) or rec.get("status") != "running":
         return None
     pid, skey = rec.get("pid"), rec.get("skey")
     if not isinstance(pid, int) or pid <= 0 or not isinstance(skey, str) or not skey:
         return None
     title = skey if "#a" in skey or not isinstance(rec.get("attempt"), int) else f"{skey}#a{rec['attempt']}"
+    ppid = None
     try:
         os.kill(pid, 0)
         try:
             stat_text = Path(f"/proc/{pid}/stat").read_text()
-            state = stat_text.rsplit(")", 1)[1].split()[0]
+            fields = stat_text.rsplit(")", 1)[1].split()
+            state = fields[0]
+            # stat field 4 (after the comm-with-parens shift) is the parent pid.
+            ppid = int(fields[1])
             cmd = Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace").replace("\0", " ")
         except OSError:  # macOS/BSD: verify state and identity without procfs.
             row = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "stat=", "-o", "command="],
                                  capture_output=True, text=True, check=True, timeout=2).stdout
             state, cmd = row.strip().split(None, 1)
+            try:
+                ppid = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)],
+                                          capture_output=True, text=True, check=True,
+                                          timeout=2).stdout.strip())
+            except (OSError, ValueError, subprocess.SubprocessError):
+                ppid = None   # ps without a ppid column: absent, never guessed
         if state.startswith("Z") or title not in cmd.split():
             return None
     except (OSError, IndexError, ValueError, subprocess.SubprocessError):
         return None  # unknown identity is not proof of an active child
     return {**{k: rec[k] for k in ("pid", "started", "attempt", "log_path") if k in rec},
-            "skey": title}
+            "skey": title, **({"ppid": ppid} if isinstance(ppid, int) and ppid > 0 else {})}
 
 
 def spawn_record_live(r, nid):
@@ -8210,26 +8224,52 @@ def _author_view(n, defaults):
 
 def amend_preview(r, new_nodes, new_defaults=None):
     """{added, removed, changed, will_rerun, unchanged, will_reset_running,
-    invalidate_committed} for a proposed graph against the run dir's committed
+    will_keep_running, runner_live?, invalidate_committed} for a proposed graph
+    against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
     `new_defaults` the replacement graph's defaults block (both from the door's
     resolved graph; defaults may be omitted = none — the author-view compare then
     runs unstripped). Added
     nodes are work; changed committed records plus their downstream nodes also rerun.
     Unchanged done records replay-skip. Other never-committed nodes stay out unless
-    they descend from added/changed work. Read-only.
+    they descend from added/changed work. Read-only (the runner liveness probe is a
+    non-blocking flock read; no files are written).
 
-    `will_reset_running` (#366): every node whose on-disk record is a LIVE SPAWN
-    record (status="running") at amend time. `node_rec` reads that record as pending
-    (running is never a commit), so the restart/reload this amend triggers RESETS the
-    node whatever its def says — and outside the fan-out branch the live child is
-    never adopted, so its in-flight work dies and re-runs from zero. Such a node used
-    to appear NOWHERE in this response (def-identical, so not `changed`; never
-    committed, so not `unchanged`; not downstream, so not in `will_rerun`), which let
-    the door answer `changed:[effect_receipts] will_rerun:[effect_receipts,
-    verify_lanes]` for an amend that also destroyed two running nodes' children. The
-    key names the disruption whether or not the def moved; the def-drift class stays
-    in `changed` exactly as #18 shipped it."""
+    `will_reset_running` (#366, certained by est-sy342.38): every node whose
+    on-disk record is a LIVE SPAWN record (status="running") that this applied
+    amend really RESETS. `node_rec` reads that record as pending (running is
+    never a commit), so a re-drive RESETS the node whatever its def says — and
+    outside the fan-out branch the live child is never adopted, so its in-flight
+    work dies and re-runs from zero. Such a node used to appear NOWHERE in this
+    response (def-identical, so not `changed`; never committed, so not
+    `unchanged`; not downstream, so not in `will_rerun`), which let the door
+    answer `changed:[effect_receipts] will_rerun:[effect_receipts,
+    verify_lanes]` for an amend that also destroyed two running nodes' children.
+    The key names the disruption whether or not the def moved; the def-drift
+    class stays in `changed` exactly as #18 shipped it.
+
+    #366 named every live record unconditionally; #809's followup (this key's
+    response-semantics change) splits the class by what the RUNNING ENGINE
+    actually does, so a pure append neither over-alarms nor under-promises:
+      * RESET is real (stays in `will_reset_running`) when the def moved (the
+        record is efp-invalid under the new graph — its result re-runs from
+        zero), when the recorded child is not verifiably live (dead spawn
+        record — the re-drive re-runs it), when the runner is NOT live (a pure
+        append only lands via a fresh-runner recovery, which re-drives each
+        node at its first pass and reaps prior-generation survivors where still
+        alive), or when the live child is parented OUTSIDE the current runner
+        (a cross-generation orphan the next pass reaps at the respawn seam).
+      * The lane is KEPT (moves to the new `will_keep_running`) only when the
+        runner is live AND the child is verifiably live (the ONE spawn-record
+        verification law) AND parented to that very runner (recorded `ppid` ==
+        wf.pid) AND its def is unchanged. The continuous scheduler's live-lane
+        exclusion (`_live_ids`, "lane already live: never re-launch") keeps
+        those lanes across the hot reload; their commits land normally.
+    `runner_live` (the observed liveness, per the ONE liveness law) rides the
+    response ONLY when running records were observed, so the two lists and the
+    certainty they carry are self-describing. On platforms without a readable
+    parent the child is NOT promised kept: unknown attribution counts as reset
+    (keep every real reset visible)."""
     old_graph = jload(r / "graph.json", {}) or {}
     old_nodes = old_graph.get("nodes", [])
     old_defaults = old_graph.get("defaults") or {}
@@ -8242,7 +8282,12 @@ def amend_preview(r, new_nodes, new_defaults=None):
                if isinstance(n, dict) and isinstance(n.get("id"), str)
                and n["id"] not in new_ids]
     kids = _downstream(byid)
-    status, committed_mismatch, def_drift, live_reset = {}, set(), set(), set()
+    status, committed_mismatch, def_drift, live_reset, live_keep = {}, set(), set(), set(), set()
+    # est-sy342.38: ONE liveness observation per preview (same call the door's
+    # status read uses), taken lazily only if a live record shows up below.
+    _live_seen = []          # running records observed; truthy => probe once
+    _runner_live = None      # tri-state: None = never probed
+    _runner_rpid = None
     receipt = {}
     for n in new_nodes:
         st, rec = node_rec(r, n, byid)
@@ -8256,7 +8301,21 @@ def amend_preview(r, new_nodes, new_defaults=None):
             # the reset class is named below regardless of def drift; the def compare
             # is only about #18 (a model/provider-only edit must not preview as no-work).
             if isinstance(rec, dict) and rec.get("status") == "running":
-                live_reset.add(n["id"])   # #366: a live child this amend resets, def or no def
+                _live_seen.append(n["id"])
+                if _runner_live is None:
+                    _runner_live = runner_alive(r)
+                    _runner_rpid = runner_pid(r) if _runner_live else None
+                # #366 + est-sy342.38: KEEP only the intersection of four proofs
+                # — runner live, child verifiably live under the ONE law (which
+                # includes efp-validity: a moved def never keeps), child parented
+                # to that very runner (ppid readable and equal). Anything else
+                # is a reset this apply really makes.
+                ident = (_verify_spawn_rec(n, byid, rec)
+                         if _runner_live and _runner_rpid else None)
+                if ident and ident.get("ppid") == _runner_rpid:
+                    live_keep.add(n["id"])
+                else:
+                    live_reset.add(n["id"])   # #366: a live child this amend resets, def or no def
             old = next((o for o in old_nodes if isinstance(o, dict) and o.get("id") == n["id"]), None)
             if isinstance(old, dict) and def_hash(old) != def_hash(n):
                 def_drift.add(n["id"])
@@ -8273,6 +8332,7 @@ def amend_preview(r, new_nodes, new_defaults=None):
     unchanged = [n["id"] for n in new_nodes
                  if status[n["id"]] in ("done", "skipped", "partial") and n["id"] not in will]
     will_reset_running = [n["id"] for n in new_nodes if n["id"] in live_reset]
+    will_keep_running = [n["id"] for n in new_nodes if n["id"] in live_keep]
     # est-orcj9.141 (reworked per the #786 review): the receipts this amend would
     # DESTROY, classified by WHOSE intent they express. A def edit the amendment
     # itself makes IS the expressed intent — the documented amended-roster flow
@@ -8319,6 +8379,11 @@ def amend_preview(r, new_nodes, new_defaults=None):
     return {"added": added, "removed": removed, "changed": changed,
             "will_rerun": will_rerun, "unchanged": unchanged,
             "will_reset_running": will_reset_running,
+            "will_keep_running": will_keep_running,
+            # est-sy342.38: the certainty split is self-describing — the two
+            # lists mean reset-vs-kept ONLY relative to the runner state
+            # observed at admission. Rides when any live record was seen.
+            **({"runner_live": bool(_runner_live)} if _live_seen else {}),
             "invalidate_committed": invalidate_committed}
 
 # ---------- seat-level model floor (stdlib-only when core isn't importable) ----------

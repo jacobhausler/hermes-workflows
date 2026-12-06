@@ -5077,17 +5077,35 @@ def act_amend(args):
     # node_rec), computed on the RESOLVED defs (what lands in graph.json), read-only.
     # dry_run returns here WITHOUT touching graph.json, amends.jsonl, or the runner.
     preview = amend_preview(r, new["nodes"], new.get("defaults"))
-    # A live lane is NOT killed by the reload: amendments are consumed every
-    # scheduler pass (bd_2026-11-13-oaro — the wave boundary is deleted), so the
-    # amend applies at node-fire, within one tick. If recovery needs a fresh
-    # runner instead, the preview's live records identify work that may need a
-    # new spawn.
+    # est-sy342.38 (PR #809 followup): the reset class is CERTAINED by the
+    # runner state the preview observed — no "may", no silent survival.
+    # will_reset_running names only real resets (moved def / dead spawn record
+    # / child outside the current runner / ANY live record on a dead runner —
+    # recovery boots a fresh runner, its first pass re-drives each node and the
+    # respawn seam reaps prior-generation survivors with proof).
+    # will_keep_running names the opposite class and is honest about why: the
+    # live runner's OWN verifiable children under unchanged defs survive the
+    # hot reload (the continuous scheduler's `_live_ids` anti-relaunch law).
+    # The door promises survival ONLY under the live runner (a pure append a
+    # live runner consumes kills nothing); it never promises a live worker
+    # survives an apply whose recovery will reset it.
     _rz = preview.get("will_reset_running") or []
-    _rz_note = (f" — {len(_rz)} RUNNING node(s) at admission: {', '.join(_rz)}. "
-                "The amend applies at node-fire (≤1 scheduler tick); unchanged commits replay-skip; "
-                "a moved def re-drives the node (the live child's record is efp-invalid — the "
-                "respawn seam kills prior-generation survivors with proof). "
-                "Recovery with a fresh runner may reset live work.") if _rz else ""
+    _rk = preview.get("will_keep_running") or []
+    _rz_note = ""
+    if _rz or _rk:
+        _parts = []
+        if _rz:
+            _why = ("the runner is not live — a fresh-runner recovery re-runs each from zero and "
+                    "reaps in-flight prior-generation children; live workers do NOT survive this apply"
+                    if not preview.get("runner_live") else
+                    "their defs moved, their spawn records are dead, or their children sit outside "
+                    "the live runner — the live runner re-drives each at its next pass")
+            _parts.append(f"{len(_rz)} RUNNING node(s) WILL be reset: {', '.join(_rz)} ({_why})")
+        if _rk:
+            _parts.append(f"{len(_rk)} RUNNING lane(s) kept: {', '.join(_rk)} — the live runner's own "
+                          "children under unchanged defs; the hot reload never re-launches them and "
+                          "their commits land normally")
+        _rz_note = " — " + "; ".join(_parts) + "."
     if args.get("dry_run"):
         return {"ok": True, "dry_run": True, "models": _models, "routes": _routes, **preview,
                 "graph_diff": _graph_unified_diff(old, new),
