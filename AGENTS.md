@@ -214,7 +214,8 @@ publication guards, and crash recovery.
   `node.banked` with `error` and never changes the timeout verdict.
 - Output clip / inputs budget knobs: `WORKFLOW_OUTPUT_CLIP`, `WORKFLOW_INPUTS_BUDGET` (est-x92v7).
 - A run with unfinished work and no live runner is `interrupted`. Inspect committed
-  outputs, then `wait` to resume — finished nodes replay-skip by fingerprint.
+  outputs (`status detail="full"` — the default payload carries output pointers), then
+  `wait` to resume — finished nodes replay-skip by fingerprint.
 - **Partial-rescue law (#134):** the sole recovery state of a run is the committed
   `nodes/*.json` done-set parsed against the CURRENT `graph.json` — validity is
   the `efp` each record carries recomputed against the live defs, so editing the
