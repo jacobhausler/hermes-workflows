@@ -78,6 +78,21 @@ Legs:
       leg also caps total scheduler passes (snapshot-only re-passes consume
       mid-pass retirements, so the run cannot pass-storm). Red at ad26bc64,
       green at origin/main.
+  (g) a SECOND-ROUND review APPROVE and an independent lead lane retire
+      inside the pass that reads them (lap-6 must_fix (a) of
+      review-pr811-lap6). The rework face was frozen the pass before exactly
+      for this window, so the hold is not eligible in the forced pass — and
+      the pass must not park the later-declared machine gate on the snapshot
+      alone: its synchronous park (pumped or not) defers the newly eligible
+      hold until the wait's own deadline, and under this forcing the run
+      ends `failed` at the timeout while origin/main serves the hold after
+      1 s and closes `done`. The staleness test at the states loop's end
+      re-passes the tick BEFORE any blocking decision; the re-derived pass
+      sees the settled APPROVE, parks the hold in turn, then the machine
+      gate with its pump. Behavior only: event order decides pass/fail, all
+      latches are bounded at 60 s, no sleep decides anything, and the pass
+      cap pins termination (every re-pass consumes a real retirement).
+      Red at 72b288b6, green at origin/main.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -569,6 +584,172 @@ leg_deferred("receipt", lambda run: {
     "until_argv": [sys.executable, "-c", CHECK_DONE,
                    str(run / "nodes/publish.json")],
     "every_s": 1, "timeout_s": 9})
+
+# --------------------------------------------- leg (g): settle before machine park
+# est-sy342.29 lap-6 must_fix (a) (review-pr811-lap6): the port of the
+# reviewer's forcing. A round-1 APPROVE carrier and an independent lead lane
+# retire DURING the pass that reads them (before-read on the re-driven
+# carrier). The pass whose snapshot holds those lanes must not carry any
+# blocking decision past the retirement: the rework face pin (correctly) keeps
+# the hold ineligible in the forced pass, and if the pass then lets the
+# later-declared machine gate win the pick, its synchronous park defers the
+# newly eligible hold until the wait's deadline — head 72b288b6 ends
+# `failed` at the timeout where origin/main serves the hold after 1 s and
+# closes `done`. The staleness test re-passes the tick before ANY blocking
+# decision; the re-derived pass parks the hold in turn, then the machine gate
+# with its pump. Event order decides pass/fail; every latch is bounded at 60 s
+# and the pass cap pins termination (each re-pass consumes one real
+# retirement). Red at 72b288b6, green at origin/main.
+GG = [{"id": "fix", "type": "agent", "goal": "FIXIT-work"},
+      {"id": "review", "type": "agent", "after": ["fix"],
+       "goal": "REVIEW r5 VERDICT-SEQ r5 HOLD=1 MUSTFIX=mf",
+       "rework": {"to": "fix", "max_iters": 2}},
+      {"id": "lead", "type": "agent", "goal": "LEAD-work"},
+      {"id": "hold", "type": "gate", "after": ["review"],
+       "question": "Proceed?", "options": ["go", "stop"],
+       "hold_timeout": 1, "default_option": "go"},
+      {"id": "wait", "type": "gate", "after": ["lead"]},
+      {"id": "publish", "type": "agent", "after": ["hold"],
+       "goal": "PUBLISH-work"}]
+
+
+def drive_settle(root, runs, rid, graph):
+    """Lap-6 forcing: park `lead`'s first child and the round-1 (APPROVE)
+    child of `review` (the round-0 HOLD child returns normally so the face
+    opens), then release BOTH and await both retirements at the FIRST
+    `_sched_tick` read of review after its re-drive (two submitted review
+    lanes). No record and no decision is replaced; no sleep decides
+    anything."""
+    r = runs / rid
+    graph[4]["wait"] = {"until_argv": [sys.executable, "-c", CHECK_DONE,
+                                       str(r / "nodes/publish.json")],
+                        "every_s": 1, "timeout_s": 8}
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    armed = {n: threading.Event() for n in ("lead", "review")}
+    release = {n: threading.Event() for n in armed}
+    futs = {"lead": [], "review": []}
+    forced = []
+    calls = []
+    real_tpe = wf.ThreadPoolExecutor
+    orig_child, orig_rec = wf.run_child, wf.node_rec
+
+    class _Pool(real_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            if fn.__name__ == "_drive" and fn.__defaults__ \
+                    and fn.__defaults__[0]["id"] in futs:
+                futs[fn.__defaults__[0]["id"]].append(fut)
+            return fut
+
+    def child(meta, node, *a, **kw):
+        res = orig_child(meta, node, *a, **kw)
+        nid = node["id"]
+        if nid == "lead" or (nid == "review" and res["status"] == "done"
+                             and not wf._rework_hold(res)):
+            assert not armed[nid].is_set(), f"duplicate {nid} answer"
+            assert res["status"] == "done", res
+            armed[nid].set()
+            if not release[nid].wait(60):
+                raise AssertionError(
+                    f"legG: parked lane {nid} never released within 60s — the "
+                    "node_rec forcing hook never reached the re-driven "
+                    "carrier's pass-head read")
+        return res
+
+    def record(run, node, byid, *a, **kw):
+        fr = sys._getframe(1)
+        if (fr.f_code.co_name == "_sched_tick" and node["id"] == "review"
+                and len(futs["review"]) == 2 and not forced):
+            loc = fr.f_locals
+            assert not loc["pump_mode"], "legG: forcing fired inside a pump pass"
+            assert dict(loc["_live_ids"]) == {"review": 1, "lead": 1}, \
+                f"legG: both victim lanes must be live at the forced pass head: {loc['_live_ids']}"
+            for nid in ("lead", "review"):
+                if not armed[nid].wait(60):
+                    raise AssertionError(
+                        f"legG: lane {nid} never armed within 60s — its "
+                        "parked child never produced the expected answer")
+                release[nid].set()
+                futs[nid][-1].result(timeout=60)
+            out = orig_rec(run, node, byid, *a, **kw)
+            assert out[0] == "done" and out[1]["output"]["verdict"] == "approve" \
+                and not loc["_live_ids"], out
+            forced.append(loc["_pass_no"][0])
+            return out
+        return orig_rec(run, node, byid, *a, **kw)
+
+    def profile(frame, event, arg):
+        if frame.f_code.co_name == "_sched_tick" and event == "call":
+            calls.append(1)
+            assert len(calls) < 100, \
+                "legG: pass storm — staleness re-passes must consume retirements"
+
+    err = None
+    try:
+        sys.setprofile(profile)
+        with patch.object(wf, "ThreadPoolExecutor", _Pool), \
+                patch.object(wf, "run_child", child), \
+                patch.object(wf, "node_rec", record), \
+                patch.dict(os.environ, env, clear=True):
+            wf.main(rid)
+    except AssertionError as exc:
+        err = str(exc)
+    finally:
+        sys.setprofile(None)
+        wf.run_child, wf.node_rec = orig_child, orig_rec
+        wf.ThreadPoolExecutor = real_tpe
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    return bool(forced), err
+
+
+root, runs = fresh("settle_before_park")
+forced_once, gerr = drive_settle(root, runs, "settle_before_park", GG)
+o = observe(root, runs, "settle_before_park")
+settled = ev_ix(o["ev"], "node.rework_settled", node="review")
+held = ev_ix(o["ev"], "gate.held", node="hold")
+auto = ev_ix(o["ev"], "gate.auto_released", node="hold")
+wpark = ev_ix(o["ev"], "gate.parked", node="wait")
+wtimeout = ev_ix(o["ev"], "gate.wait_timeout", node="wait")
+wrel = [i for i in ev_ix(o["ev"], "gate.released", node="wait")
+        if o["ev"][i].get("by") == "check"]
+pstart = ev_ix(o["ev"], "node.started", node="publish")
+check("legG the second-round APPROVE and the lead retire were really forced "
+      "mid-pass (hook fired, both lanes retired)",
+      forced_once and gerr is None, gerr)
+check("legG the settled APPROVE is announced exactly once, never as a hold",
+      len(settled) == 1 and all(o["ev"][i].get("verdict") != "hold"
+                                for i in settled),
+      (settled, [o["ev"][i].get("verdict") for i in settled]))
+check("legG the due hold was served BEFORE the later-declared machine gate "
+      "parked, publish started while that gate pumped, and the gate released "
+      "on the real publish receipt (missing or misordered: node.rework_settled@%s "
+      "gate.held@%s gate.auto_released@%s gate.parked@%s node.started publish@%s "
+      "gate.released by=check@%s, gate.wait_timeout@%s)"
+      % (settled, held, auto, wpark, pstart, wrel, wtimeout),
+      len(held) == len(auto) == len(wpark) == len(wrel) == len(pstart) == 1
+      and not wtimeout
+      and settled[0] < held[0] < auto[0] < wpark[0] < pstart[0] < wrel[0],
+      {"settled": settled, "held": held, "auto": auto, "wait_park": wpark,
+       "wait_timeout": wtimeout, "publish_started": pstart, "wait_release": wrel})
+c = counts(o["lines"], fix="FIXIT-work", review="REVIEW r5", lead="LEAD-work",
+           publish="PUBLISH-work")
+check("legG honest totals: two fixer and two reviewer starts, one lead, one "
+      "publish, run closes done",
+      c == {"fix": 2, "review": 2, "lead": 1, "publish": 1}
+      and o["status"] == "done", (c, o["status"]))
+shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)
