@@ -3492,6 +3492,34 @@ def _rework_settle(run, n, byid, face, settled, inter=()):
         node=nid, to=face["to"], rounds=face["round"],
         max_iters=face.get("max_iters"), history=face.get("history"))
 
+def _rework_freeze_ids(byid, m):
+    """The ids an open rework round of carrier `m` freezes. ONE predicate,
+    read both by the in-branch freeze and by the pass-end re-assert below
+    (r808 must_fix (d)): the target's strict after-cone, minus the round's own
+    machinery (the target, the carrier, the round chain — its records are
+    invalidated at every transition, so a committed chain node is a FRESH
+    in-round commit), and minus a carrier of the SAME fixer (#795 followup,
+    r804 must_fix 2: its pass state is owned by its own face branch inside
+    this same pass, and on a shared target each face froze the other's carrier
+    — the mutual freeze wedged CI leg A; settle already keeps a carrier's
+    record, the freeze must keep its state too. A carrier on a DIFFERENT
+    target STAYS frozen: its target isn't moving, but its own re-review
+    mid-round would certify a superseded sibling — main held it; the probe
+    caught the head approving v2 of 3)."""
+    tgt = m["rework"]["to"]
+    cone = _rework_cone(byid, tgt)
+    inter = (cone & _rework_ancestors(byid, m["id"])) - {tgt, m["id"]}
+    out = []
+    for cid in cone:
+        if cid in (tgt, m["id"]) or cid in inter:
+            continue
+        _crw = (byid.get(cid) or {}).get("rework")
+        if isinstance(_crw, dict) and _crw.get("to") == tgt:
+            continue
+        out.append(cid)
+    return out
+
+
 def _rework_pass(run, rs, states, outputs, live_ids):
     """One scheduler pass-head tick of every rework loop: advance faces, override
     `states` so the ready pick re-drives exactly the node the current phase
@@ -3536,31 +3564,12 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         # nothing downstream — every commit inside the target's cone is
         # provisional until the loop settles (the carrier included), AND a
         # fresh pending descendant may not launch mid-round either (its
-        # inputs live inside the round). The round chain (`inter`) is exempt
-        # (MF4): its records are invalidated at every transition, so a
-        # committed chain node is a FRESH in-round commit — exactly what the
-        # carrier's dependency check must see as done. Transitions carry the
-        # staleness in the RECORDS (unlink), not in pass memory: the
-        # scheduler re-derives `states` from disk every pass and only this
-        # dict is the truth.
-        for cid in cone:
-            if cid in (tgt, nid) or cid in inter:
-                continue
-            # A CARRIER OF THE SAME FIXER is exempt from a sibling's freeze
-            # (#795 followup, r804 must_fix 2): its pass state is owned by its
-            # own face branch inside this same pass, and on a shared target
-            # each face froze the other's carrier (A's branch flips B's just-
-            # committed re-review verdict to running so B cannot settle; B's
-            # branch flips A's restored pending to running so A cannot
-            # re-drive) and the mutual freeze wedged CI leg A. Settle already
-            # keeps a carrier's record (3463); the freeze must keep its state
-            # too. A carrier on a DIFFERENT target STAYS frozen: its target
-            # isn't moving, but its own re-review mid-round would certify a
-            # superseded sibling (main held it; the probe caught the head
-            # approving v2 of 3).
-            _crw = (rs.byid.get(cid) or {}).get("rework")
-            if isinstance(_crw, dict) and _crw.get("to") == tgt:
-                continue
+        # inputs live inside the round). The skip set and its history (the
+        # same-fixer exemption, the round-chain exemption) live in
+        # `_rework_freeze_ids`; the pass-end re-assert there applies the SAME
+        # predicate at the edge this pass's decisions are consumed (r808
+        # must_fix (d)).
+        for cid in _rework_freeze_ids(rs.byid, n):
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
         if face["phase"] == "fixing":
@@ -3682,6 +3691,32 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 st2, _r2 = node_rec(run, rs.byid[cid], rs.byid)
                 states[cid] = st2
         states[nid] = _st
+    # r808 must_fix (d): the freeze must also be honored at the CONSUME edge.
+    # The dict the ready pick reads when this pass returns is the one every
+    # face branch above just mutated — and a carrier's own branch legitimately
+    # restores ITS state to `pending` (the fixing->reviewing flip's unlink, the
+    # re-drive arm) even when a sibling's in-branch freeze already ran this
+    # pass. An already-open different-target carrier therefore undid the
+    # foreign freeze from inside its own branch, launched its re-review mid-
+    # round, and settled an approval made against the generation the sibling's
+    # loop was replacing (r808 cross-open: certified v2 while the run closed
+    # over v3 — MF1 then preserved that provisional commit as its durable
+    # fact). Re-assert the same `_rework_freeze_ids` predicate over the
+    # finished dict — one predicate, one boundary, no second mechanism and no
+    # new knob. Only the launch-intent (`pending`) is restored: done/skipped/
+    # failed commits cannot spawn, and the settle-side re-derive of committed
+    # truth stays honest — a frozen mid-round carrier simply re-drives after
+    # the sibling's round settles, against the final generation.
+    for n in rs.nodes:
+        _rw = n.get("rework")
+        if not (isinstance(_rw, dict) and n.get("type") == "agent"
+                and isinstance(_rw.get("to"), str) and _rw.get("to") in rs.byid):
+            continue
+        if _rework_face_load(run, n["id"]) is None:
+            continue
+        for cid in _rework_freeze_ids(rs.byid, n):
+            if states.get(cid) == "pending":
+                states[cid] = "running"
 
 # ---------- effect-receipt gate (est-pygyy, issue #56) ----------
 # A node whose stated purpose is EXTERNAL publication declares the postconditions

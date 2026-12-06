@@ -53,6 +53,22 @@ the door validator unpatched; `python3 tests/fake` children only.
      must not publish run.done with a face still open. The re-review child is
      pinned to retire INSIDE the settling pass — the commit/retire ordering
      that false-greened the author leg at head (its repeats 3 and 6).
+  K  AN ALREADY-OPEN FOREIGN CARRIER DOES NOT UNDO THE FREEZE (r808 must_fix
+     d): a different-target carrier whose face opened BEFORE the sibling's must
+     still honor the foreign freeze at the consume edge — its face branch
+     restores its own pass state to pending after the sibling's in-branch
+     freeze ran, and at 2ab262ee its re-review launched mid-round and the
+     approval that settled certified the fixer generation the sibling's loop
+     was replacing (certified v2, run closed over v3). The pin lands the
+     foreign round-0 second and the carrier's fixer re-drive under the open
+     sibling face; both declaration orders run.
+  L  BOTH SHARED-FIXER ROUND-0 REVIEWS COMMIT BEFORE EITHER FACE (#806 port,
+     test-only): the two round-0 children release together (the concurrent
+     arrival #806's CI storm entered) and the checks assert BOTH DURABLE
+     COMMITS are visible in the same pre-face scheduler pass — #806's barrier
+     aligned callback returns, not commits. Its production change (open-face
+     carriers exempt from the cone freeze) is deliberately NOT ported (r808
+     rejected it); the leg stands on the #804 same-fixer exemption.
 
 Standalone script (no pytest): python3 tests/test_rework_bounded_790.py
 """
@@ -246,6 +262,24 @@ def _committed_out(run_dir, nid):
     except (OSError, ValueError, KeyError):
         return {}
     return out if isinstance(out, dict) else {}
+
+
+def _wait_committed(run_dir, nid, want=("done", "failed"), deadline=30.0, msg=None):
+    """Block until `nid`'s record carries a terminal (committed) status — the
+    launch-time `running` placeholder is NOT a durable commit. Returns the
+    status, or None on deadline (the caller's bounded wait, never a hang)."""
+    end = time.monotonic() + deadline
+    while time.monotonic() < end:
+        try:
+            st = json.loads((run_dir / "nodes" / f"{nid}.json").read_text()).get("status")
+        except (OSError, ValueError):
+            st = None
+        if st in want:
+            return st
+        time.sleep(0.005)
+    if msg:
+        raise Cut(msg)
+    return None
 
 
 def stamp_spy(run_dir, out_key):
@@ -682,7 +716,14 @@ def _ct_child(meta, node, *a, **kw):
         _ct_state[f"b{_ct_state['b']}_entry"] = {
             "fix_version": _committed_out(r, "fix").get("artifact_version"),
             "a_face_open": (r / "rework" / "review_a.json").exists()}
-    return _ct_gate(meta, node, *a, **kw)
+    _res = _ct_gate(meta, node, *a, **kw)
+    if _nid == "review_b" and _res.get("status") == "done":
+        # r808 hardening: book the fixer generation the COMMITTED approval
+        # actually read at commit edge — the durable record is the verdict,
+        # the launch-instant entry snapshot is not.
+        _res["output"] = dict(_res.get("output") or {},
+                              checked_version=_committed_out(r, "fix").get("artifact_version"))
+    return _res
 
 
 wf.run_child = _ct_child
@@ -703,8 +744,9 @@ check("bnd_crosstarget B's re-drive started only after A's round settled",
       len(_ex) == 1 and len(_bs) == 2 and _bs[1] > _ex[0], (_ex, _bs))
 check("bnd_crosstarget B never re-reviewed under an open sibling face",
       _entry.get("a_face_open") is False, _ct_state)
-check("bnd_crosstarget B certified the fixer's FINAL version (>= v3: A's rounds all landed; the entry equals what stands at close)",
-      _entry.get("fix_version") == _final_v and _final_v >= 3, (_entry, _final_v))
+check("bnd_crosstarget the committed approval certifies the fixer's FINAL generation (r808 hardening: the durable record, not the entry snapshot; >= v3: A's rounds all landed)",
+      (_committed_out(r, "review_b").get("checked_version") == _final_v
+       and _final_v >= 3), (_committed_out(r, "review_b"), _final_v, _entry))
 check("bnd_crosstarget run closes done, no faces, both carriers stamped",
       o["status"] == "done" and faces(runs, "bnd_crosstarget") == []
       and isinstance(rec_of(runs, "bnd_crosstarget", "review_a").get("rework_exhausted"), dict)
@@ -779,18 +821,53 @@ def _sl_child(meta, node, *a, **kw):
 
 wf.run_child = _sl_child
 
+# r808 hardening: a bounded RETIREMENT ACKNOWLEDGEMENT replaces the 0.2 s
+# sleep. The scheduler runs each lane through a ThreadPoolExecutor and
+# `_drive`'s finally pops the live-lane ledger before the future completes —
+# so watching the wrapped executor's future for review_b's re-review lane is
+# a direct witness of retirement, not a probabilistic cover.
+_TPE_INSTANCES = []
+_OrigTPE_J = wf.ThreadPoolExecutor
+
+
+class _WatchingTPE(_OrigTPE_J):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.futs = {}
+        _TPE_INSTANCES.append(self)
+
+    def submit(self, fn, *a, **kw):
+        f = super().submit(fn, *a, **kw)
+        _n = (getattr(fn, "__kwdefaults__", None) or {}).get("_n")
+        if _n is None:
+            _d = getattr(fn, "__defaults__", None) or ()
+            _n = _d[0] if _d and isinstance(_d[0], dict) else {}
+        self.futs.setdefault(str(_n.get("id", "?")), []).append(f)
+        return f
+
+
+wf.ThreadPoolExecutor = _WatchingTPE
+
 
 def _sl_hook(event, n):
     bound_cut(3)(event, n)                      # safety: opens stay at 2
     if event == "node.rework_exhausted" and n == 1:
         _sl_release.set()
-        time.sleep(0.2)                         # the child lands + retires HERE
+        _lane = _TPE_INSTANCES[-1].futs.get("review_b", [])
+        if len(_lane) < 2:
+            raise Cut("legJ: the released re-review lane never launched")
+        _end = time.monotonic() + 30
+        while not _lane[1].done():              # the re-review lane
+            if time.monotonic() > _end:
+                raise Cut("legJ: the re-review lane never retired")
+            time.sleep(0.005)
 
 
 try:
     drive(root, runs, "bnd_settlelive", hook=_sl_hook)
 finally:
     wf.run_child = _save_child
+    wf.ThreadPoolExecutor = _OrigTPE_J
 o = observe(root, runs, "bnd_settlelive")
 _sl_exit = json.loads((r / "runner_exit.json").read_text()) if (r / "runner_exit.json").exists() else {}
 check("bnd_settlelive the overlap window was pinned (B's round-0 landed mid-round)",
@@ -809,6 +886,216 @@ check("bnd_settlelive honest close: fix x3 exactly (initial + A's round re-drive
       and sum(1 for e in o["ev"] if e.get("event") == "run.done") == 1
       and _sl_exit.get("reason") == "done",
       (counts(o["lines"], f="FIXIT-work", b="REVIEW b"), _sl_exit))
+
+
+# ---------------------------------------------------------------- leg K (r808 MF-d)
+# THE CROSS-OPEN SHAPE of leg I: review_b (carrier on `alt`) opens its face
+# FIRST, then review_a (carrier on `fix`) opens and its round starts replacing
+# the fixer generation. B's own face branch restores B's pass state to pending
+# after A's in-branch freeze ran, so at 2ab262ee B's re-review launched while
+# both faces were open and its approval certified v2 while A's loop drove the
+# final to v3 — and the settled approval stood (report booked 2/3, run.done).
+# The pins force the captured interleaving deterministically: A's round-0 child
+# returns only after B's face is durable (A lands second, ordinary concurrent
+# HOLD arrivals), and B's `alt` re-drive returns only after A's face exists AND
+# A's round-0 commit is durable — so B's fixing->reviewing flip always runs
+# under an open foreign face. Both declaration orders run: the original order
+# is the red at 2ab262ee (freeze runs, the flip undoes it, the ready pick
+# launches); the swapped order pins that branch order must not decide the law.
+def _xo_wait(path, msg, deadline=30.0):
+    end = time.monotonic() + deadline
+    while not Path(path).exists():
+        if time.monotonic() > end:
+            raise Cut(f"legK pin: {msg}")
+        time.sleep(0.005)
+
+
+def leg_crossopen(rid, nodes):
+    root, runs = fresh(rid, nodes)
+    r = runs / rid
+    _xo = {"fix": 0, "alt": 0, "a": 0, "b": 0}
+    _save_child = wf.run_child
+
+    def _xo_child(meta, node, *a, **kw):
+        _nid = node["id"]
+        _who = {"fix": "fix", "alt": "alt", "review_a": "a", "review_b": "b"}.get(_nid)
+        if _who:
+            _xo[_who] += 1
+        if _nid == "fix":
+            _res = _save_child(meta, node, *a, **kw)
+            if _res.get("status") == "done":
+                _res["output"] = {"artifact_version": _xo["fix"]}
+            return _res
+        if _nid == "review_a" and _xo["a"] == 1:
+            _xo_wait(r / "rework" / "review_b.json",
+                     "review_b's face never opened (round-0 order pin)")
+        elif _nid == "alt" and _xo["alt"] == 2:
+            # A's face file existing IS the proof its round-0 hold committed
+            # durably (the open branch read that record), so one pin suffices.
+            _xo_wait(r / "rework" / "review_a.json",
+                     "review_a's face never opened before B's flip")
+        if _nid == "review_b":
+            if _xo["b"] == 2:
+                _xo["b2_entry"] = {"a_face_open": (r / "rework" / "review_a.json").exists(),
+                                   "fix_version": _committed_out(r, "fix").get("artifact_version")}
+            _res = _save_child(meta, node, *a, **kw)
+            if _res.get("status") == "done":
+                # r808: the durable approval books the fixer generation it
+                # READ at commit edge — the child answers verdict/must_fix
+                # only, so the seam stamps the version the same way a real
+                # reviewer cites the artifact it reviewed.
+                _res["output"] = dict(_res.get("output") or {},
+                                      certified_version=_committed_out(r, "fix").get(
+                                          "artifact_version"))
+            return _res
+        return _save_child(meta, node, *a, **kw)
+
+    wf.run_child = _xo_child
+    try:
+        drive(root, runs, rid, hook=bound_cut(3))    # safety: opens stay at 2
+    finally:
+        wf.run_child = _save_child
+    o = observe(root, runs, rid)
+    _ev = o["ev"]
+    _sett = [i for i, e in enumerate(_ev)
+             if e.get("event") in ("node.rework_exhausted", "node.rework_settled")
+             and e.get("node") == "review_a"]
+    _bs = started_at(_ev, "review_b")
+    _fin_v = _committed_out(r, "fix").get("artifact_version")
+    _brec = rec_of(runs, rid, "review_b")
+    check(f"{rid} the cross-open window was pinned (A landed second; B flipped under A's open face)",
+          _xo["a"] == 3 and _xo["b"] == 2 and _xo["alt"] == 2, _xo)
+    check(f"{rid} B's re-review launched only after A's round closed",
+          len(_sett) == 1 and len(_bs) == 2 and _bs[1] > _sett[0], (_sett, _bs))
+    check(f"{rid} B's re-review never started under the open foreign face",
+          _xo.get("b2_entry", {}).get("a_face_open") is False, _xo.get("b2_entry"))
+    check(f"{rid} the COMMITTED approval certifies the fixer's final generation (v2-under-v3 = the incident)",
+          (_brec.get("output") or {}).get("certified_version") == _fin_v and _fin_v >= 3,
+          (_brec.get("output"), _fin_v, _xo.get("b2_entry")))
+    check(f"{rid} run closes done, no faces, A exhausted and B approved",
+          o["status"] == "done" and faces(runs, rid) == []
+          and isinstance(_brec.get("rework"), dict)
+          and (_brec.get("rework") or {}).get("settled") == "approved"
+          and isinstance(rec_of(runs, rid, "review_a").get("rework_exhausted"), dict),
+          (o["status"], _brec.get("rework")))
+    check(f"{rid} bounded spawns: fix x3, alt x2, review_a x3 (round-0 + two re-reviews), review_b x2, report x1",
+          counts(o["lines"], f="FIXIT-work", a="REVIEW a", b="REVIEW b",
+                 alt="ALT-work", report="REPORT-work")
+          == {"f": 3, "a": 3, "b": 2, "alt": 2, "report": 1},
+          counts(o["lines"], f="FIXIT-work", a="REVIEW a", b="REVIEW b",
+                 alt="ALT-work", report="REPORT-work"))
+
+
+leg_crossopen("bnd_crossopen", [
+    fix_node(),
+    {"id": "alt", "type": "agent", "goal": "ALT-work"},
+    rev("review_a", "a", 999, mi=2),
+    {"id": "review_b", "type": "agent", "after": ["fix", "alt"],
+     "goal": "REVIEW b VERDICT-SEQ b HOLD=1 MUSTFIX=mf",
+     "rework": {"to": "alt", "max_iters": 1}},
+    {"id": "report", "type": "agent", "after": ["review_a", "review_b"], "goal": "REPORT-work"}])
+leg_crossopen("bnd_crossopen_swapped", [
+    fix_node(),
+    {"id": "alt", "type": "agent", "goal": "ALT-work"},
+    {"id": "review_b", "type": "agent", "after": ["fix", "alt"],
+     "goal": "REVIEW b VERDICT-SEQ b HOLD=1 MUSTFIX=mf",
+     "rework": {"to": "alt", "max_iters": 1}},
+    rev("review_a", "a", 999, mi=2),
+    {"id": "report", "type": "agent", "after": ["review_a", "review_b"], "goal": "REPORT-work"}])
+
+# ---------------------------------------------------------------- leg L (#806 port, test-only)
+# #806's leg I (bnd_livelock): two shared-fixer carriers whose round-0 reviews
+# RELEASE TOGETHER before either opens a face. #806's barrier aligned the
+# run_child callback returns; r808 asked for the durable fact: the second
+# round-0 child returns only once the FIRST carrier's committed record is on
+# disk, and the scheduler's first face-open decision is gated (via the
+# _rework_hold seam the open branch itself reads) until BOTH round-0 commits
+# are durable — so the pre-face pass necessarily saw both reviews. The
+# production change #806 shipped alongside (open-face carriers exempt from the
+# cone freeze) is NOT ported — r808 rejected it; this leg passes on the #804
+# same-fixer exemption.
+root, runs = fresh("bnd_livelock", [
+    fix_node(),
+    rev("review_a", "a", 999),
+    rev("review_b", "b", 999)])
+r = runs / "bnd_livelock"
+_orig_child_l = wf.run_child
+_orig_hold_l = wf._rework_hold
+_lk = {"at_first_open": None}
+_lk_barrier = threading.Barrier(2)
+
+
+def _lockstep_round0(meta, node, *a, **kw):
+    """Both round-0 review callbacks return together (the barrier, as in
+    #806's leg), and the SECOND claimant returns only once the FIRST
+    claimant's committed record is durable on disk — so the commit ORDER is
+    pinned claim-first, and the hold gate below pins the face decision to
+    after BOTH commits."""
+    res = _orig_child_l(meta, node, *a, **kw)
+    if node["id"] in ("review_a", "review_b") and not _lk.get("second_seen"):
+        try:
+            _lk_barrier.wait(timeout=60)        # release both callbacks together
+        except threading.BrokenBarrierError:
+            pass                                # a child died early; the checks speak
+        if _lk.setdefault("first", node["id"]) == node["id"]:
+            return res                          # first claimant: return, commit
+        _lk["second_seen"] = True
+        _wait_committed(r, _lk["first"],
+                        msg="legL: the first carrier's commit never became durable")
+    return res
+
+
+def _hold_gate_l(rec):
+    """The scheduler's face-open branch calls _rework_hold on the candidate
+    record; blocking HERE (scheduler thread, pre-face) until the SIBLING
+    carrier's round-0 commit is durable is the deterministic guarantee that
+    both committed reviews are visible in the same pre-face pass — a commit
+    cannot block (unlike a child waiting on its own lane), because lanes
+    commit themselves outside the scheduler."""
+    out = _orig_hold_l(rec)
+    if out and _lk["at_first_open"] is None and not _lk.get("gate_done"):
+        for _other in ("review_a", "review_b"):
+            _wait_committed(r, _other, want=("done",), deadline=30.0,
+                            msg=f"legL: {_other}'s round-0 commit never landed pre-face")
+        _lk["gate_done"] = True
+    return out
+
+
+wf.run_child = _lockstep_round0
+wf._rework_hold = _hold_gate_l
+try:
+    def _l_hook(event, n):
+        bound_cut(3)(event, n)
+        if event == "node.rework_open" and n == 1 and _lk["at_first_open"] is None:
+            _lk["at_first_open"] = {
+                nid: (rec_of(runs, "bnd_livelock", nid).get("status"),
+                      _committed_out(r, nid).get("verdict"))
+                for nid in ("review_a", "review_b")}
+    drive(root, runs, "bnd_livelock", hook=_l_hook)
+finally:
+    wf.run_child = _orig_child_l
+    wf._rework_hold = _orig_hold_l
+o = observe(root, runs, "bnd_livelock")
+ra, rb = rec_of(runs, "bnd_livelock", "review_a"), rec_of(runs, "bnd_livelock", "review_b")
+check("bnd_livelock both committed round-0 reviews were visible BEFORE the first face (r808: durable commits, not callback returns)",
+      isinstance(_lk["at_first_open"], dict)
+      and _lk["at_first_open"].get("review_a") == ("done", "hold")
+      and _lk["at_first_open"].get("review_b") == ("done", "hold"),
+      _lk.get("at_first_open"))
+check("bnd_livelock bounded round opens once per carrier",
+      len(ev_named(o["ev"], "node.rework_open")) == 2,
+      [e.get("node") for e in ev_named(o["ev"], "node.rework_open")])
+check("bnd_livelock run closes done — no mutually-frozen carriers",
+      o["status"] == "done", o["status"])
+check("bnd_livelock both carriers hold the durable exhausted fact",
+      isinstance(ra.get("rework_exhausted"), dict)
+      and isinstance(rb.get("rework_exhausted"), dict),
+      (ra.get("rework_exhausted"), rb.get("rework_exhausted")))
+check("bnd_livelock each review ran its round-0 commit + its own re-review (2 spawns)",
+      counts(o["lines"], a="REVIEW a", b="REVIEW b") == {"a": 2, "b": 2},
+      counts(o["lines"], a="REVIEW a", b="REVIEW b"))
+check("bnd_livelock no faces remain", faces(runs, "bnd_livelock") == [],
+      faces(runs, "bnd_livelock"))
 
 
 print(f"\n{total - fails}/{total} checks passed")
