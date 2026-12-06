@@ -52,6 +52,16 @@ mirrored rules):
     third). The fact is the ledger the engine already writes
     (wf.item_had_started — no new stored field, no boot-kind plumbing); the
     runs 4-5 cancellation is the same predicate read the other way.
+  S cutoff-source law (run 7, cycle-4 hold): the C exemption is scoped by the
+    RECORDED SOURCE of the quorum bit, never by the timing of this leg's dispatch.
+    A bit latched by a replayed seed (a receipt banked in a prior generation)
+    cannot speak to a running-marker leg; a bit latched by a LIVE completion on
+    this boot — even one that lands BEFORE a queued leg ever reaches its dispatch,
+    which at width 1 is the normal order — is the same cutoff main honors, and the
+    marker-carrying leg lands `cancelled`, never spawned. The settle that FIRST
+    reaches cutoff records the source once, in memory, under the wave's results
+    lock (no persisted field, no wait, no retry, no knob). A cancelled-at-quorum
+    pending item is NOT a preserved receipt — nothing stands for it.
   A re-run law, drift INVALIDATION (run 3): drift the fan's own def (amend's
     mechanism) and every leg record turns stale — the run reads interrupted
     (the failed verdict itself went stale with the graph), the resume boot
@@ -398,8 +408,166 @@ check("C2 the recovery cost NOTHING to the preserved legs: item.started fired on
       and all(rec_sha(r6, f"f.{i}") == sha6_before[i] for i in (0, 1)),
       str(sorted(started_indices_since(r6, mark))))
 
+# ============ run 7: the cutoff is judged by SOURCE, not by dispatch timing
+# (cycle-4 hold; the reviewer's width-1 boundary forcing — review-fx40c-lap6.md,
+# work/r40c/boundary.py) ============
+# Six-item static fan at width 1, explicit numeric quorum 3, quorum_drain_s 0.
+# The first pass leaves items 0,1 committed done and item 2 create-failed, and
+# dies mid item 3 — at the pre-Popen started marker (S-A: pid null, child log
+# empty, ZERO child calls) and at the finalize instant (S-B: pid proven, answer
+# already in the child log). The resume boot replays 0,1 (count 2 < 3), re-
+# drives item 2, and item 2's answer — a LIVE completion on this boot — latches
+# the quorum bit at count 3 BEFORE item 3's dispatch ever runs. The bit's source
+# is not a replayed receipt, so the running-marker leg must land exactly where
+# origin/main's cancelled straggler lands: cancelled, never spawned. At
+# ecaec3b7 the cancel view's dispatch-instant snapshot masked this live bit and
+# the leg really spawned (boundary2-head.log: starts [2,3], cancelled [4,5] —
+# main starts [0,1,2] and cancels [3,4,5]). S-C keeps the OTHER half alive at
+# width 1: when the bit's source IS replay (the #765 shape with the recovery
+# width forced to 1, so the two seeds latch the majority before the interrupted
+# leg is serialized to dispatch), the running-marker leg must still RECOVER.
+def src_fan(prefix):
+    f = fan_nodes()[0]
+    f["fanout"].pop("quorum_mode")           # racing wave, explicit cutoff
+    f["fanout"]["items"] = [{"q": f"{prefix}{i} " + ("DurableDone" if i in (0, 1, 3) else "DurableFail")}
+                            for i in range(6)]
+    f["fanout"].update(quorum=3, quorum_drain_s=0)
+    return [f]
+
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "DurableFail"   # first pass: 0,1 answer; 2 dies at create
+FAKELOG = Path(os.environ["FAKE_LOG"])
+def child_calls(token):
+    return FAKELOG.read_text().count(token) if FAKELOG.exists() else 0
+
+# --- S-A: crash AT the started marker — pre-Popen, no exec, no session (the
+# review: "the marker written before Popen also cannot by itself prove a
+# session opened"; recovery must NOT depend on that distinction) ---
+SHIM = HOME / "marker-shim.py"
+SHIM.write_text(
+    "import os, sys\n"
+    "sys.path.insert(0, os.environ['FX40_BUILD'])\n"
+    "import wf\n"
+    "_w = wf.write_spawn_record\n"
+    "def _m(run, node, byid, index, *a, **k):\n"
+    "    _w(run, node, byid, index, *a, **k)\n"
+    "    if node.get('id') == 'f' and index == 3:\n"
+    "        os.environ['WF_TEST_KILL_AT_SPAWN_MARKER'] = '1'\n"
+    "wf.write_spawn_record = _m\n"
+    "wf.main(sys.argv[1])\n")
+r7a = mk("fx40-src-marker", src_fan("zeta"), item_concurrency=1)
+p7a = subprocess.run([sys.executable, str(SHIM), "fx40-src-marker"],
+                     env=dict(os.environ, FX40_BUILD=str(BUILD)),
+                     capture_output=True, text=True, timeout=180)
+rec7a3 = rec(r7a, "f.3")
+check("S-A0 the marker-crash setup holds: 0,1 done, 2 create-failed, item 3 sits at the "
+      "PRE-POPEN started marker — pid null, child log empty, zero child calls",
+      p7a.returncode < 0 and "WORKFLOW_" not in (p7a.stdout + p7a.stderr)
+      and rec(r7a, "f.0")["status"] == "done" and rec(r7a, "f.1")["status"] == "done"
+      and rec(r7a, "f.2").get("error_class") == "session_create_failed"
+      and rec7a3["status"] == "running" and rec7a3.get("pid") is None
+      and Path(rec7a3["log_path"]).read_bytes() == b"" and child_calls("zeta3") == 0,
+      f"rc={p7a.returncode} " + json.dumps(rec7a3)[:160])
+sha7a = {i: rec_sha(r7a, f"f.{i}") for i in (0, 1)}
+os.environ["FAKE_CREATE_FAIL_IF"] = "NoSuchToken"        # every launched create answers now
+mark = n_events(r7a)
+out7a = boot("fx40-src-marker", timeout=180)
+settle("fx40-src-marker", {"done", "failed"})
+check("S-A1 (cycle-4 hold, wrong launch) the resume starts EXACTLY the re-driven failed leg 2 — "
+      "item 3's marker must not survive the cutoff this boot's own completions reached "
+      "(red at ecaec3b7: started [2, 3], boundary2-head.log)",
+      started_indices_since(r7a, mark) == {2}, str(sorted(started_indices_since(r7a, mark))))
+check("S-A2 item 3 committed the cancel verdict (failed/cancelled, no output) — a cancelled "
+      "at-quorum pending item is NOT a preserved receipt",
+      rec(r7a, "f.3")["status"] == "failed"
+      and rec(r7a, "f.3").get("error_class") == "cancelled"
+      and rec(r7a, "f.3").get("output") is None, json.dumps(rec(r7a, "f.3"))[:200])
+check("S-A3 the cancel cost nothing else: 4 and 5 cancel too, the run is done over the three "
+      "banked/landed outputs, records f.0/f.1 stayed byte-frozen, and item 3 never ran a child "
+      "across the whole run",
+      "WORKFLOW_DONE" in out7a and rec(r7a, "f")["status"] == "done"
+      and all(rec(r7a, f"f.{i}").get("error_class") == "cancelled" for i in (3, 4, 5))
+      and rec(r7a, "f.2")["status"] == "done" and rec(r7a, "f.2").get("output") is not None
+      and all(rec_sha(r7a, f"f.{i}") == sha7a[i] for i in (0, 1))
+      and child_calls("zeta3") == 0,
+      json.dumps({i: (rec(r7a, f"f.{i}")["status"], rec(r7a, f"f.{i}").get("error_class")) for i in range(6)}))
+
+# --- S-B: crash at the FINALIZE instant — answer harvested, commit never landed
+# (the reviewer's injected-ENOSPC shape, same cutoff source) ---
+os.environ["FAKE_CREATE_FAIL_IF"] = "DurableFail"       # first pass again: 2 must die at create
+r7b = mk("fx40-src-commit", src_fan("omega"), item_concurrency=1)
+p7b = boot("fx40-src-commit", want_proc=True, timeout=180,
+           extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "3"})
+rec7b3 = rec(r7b, "f.3")
+check("S-B0 the finalize-crash setup holds: item 3's answer is in its child log while its "
+      "record still sits at the started marker (pid proven — recovery never reads the pid)",
+      p7b.returncode < 0 and rec(r7b, "f.0")["status"] == "done"
+      and rec(r7b, "f.1")["status"] == "done"
+      and rec(r7b, "f.2").get("error_class") == "session_create_failed"
+      and rec7b3["status"] == "running" and bool(rec7b3.get("pid"))
+      and '"result"' in Path(rec7b3["log_path"]).read_text()   # answer harvested (mode-canonical body)
+      and child_calls("omega3") == 1,
+      f"rc={p7b.returncode} " + json.dumps(rec7b3)[:160])
+sha7b = {i: rec_sha(r7b, f"f.{i}") for i in (0, 1)}
+os.environ["FAKE_CREATE_FAIL_IF"] = "NoSuchToken"
+mark = n_events(r7b)
+out7b = boot("fx40-src-commit", timeout=180)
+settle("fx40-src-commit", {"done", "failed"})
+check("S-B1 (cycle-4 hold, wrong launch) the live cutoff cancels the interrupted-but-answered "
+      "leg too: started EXACTLY {2} — main parity (boundary2 'terminal-interrupted-live-quorum': "
+      "head started [2,3]; main cancelled [3,4,5])",
+      started_indices_since(r7b, mark) == {2}, str(sorted(started_indices_since(r7b, mark))))
+check("S-B2 item 3 lands failed/cancelled with NO output and no second child call — the prior "
+      "generation's harvest is dropped by the cutoff exactly as main drops it, and the "
+      "preserved seeds stay byte-frozen",
+      "WORKFLOW_DONE" in out7b and rec(r7b, "f")["status"] == "done"
+      and rec(r7b, "f.3")["status"] == "failed"
+      and rec(r7b, "f.3").get("error_class") == "cancelled"
+      and rec(r7b, "f.3").get("output") is None
+      and child_calls("omega3") == 1
+      and all(rec_sha(r7b, f"f.{i}") == sha7b[i] for i in (0, 1)),
+      json.dumps({i: (rec(r7b, f"f.{i}")["status"], rec(r7b, f"f.{i}").get("error_class")) for i in range(6)}))
+
+# --- S-C: the REPLAY-sourced cutoff still exempts the marker leg, even when the
+# wave serializes so the bit latches BEFORE the leg's dispatch (the #765 shape
+# re-driven at recovery width 1 — run 6's guarantee judged by source at width 1) ---
+os.environ.pop("FAKE_MODE", None)
+os.environ.pop("FAKE_CREATE_FAIL_IF", None)
+r7c = mk("fx40-src-replay", [{"id": "f", "type": "agent", "goal": "GOAL-FX40 src base",
+                              "schema": SCHEMA,
+                              "fanout": {"items": [{"goal": f"GOAL-FX40 src {i} reply QSLEEP {s}"}
+                                                   for i, s in ((0, "0.6"), (1, "0.6"), (2, "2.0"))],
+                                         "goal": "GOAL-FX40 src {q}"},
+                              "retry": {"transient": 0}}], item_concurrency=3)
+p7c = boot("fx40-src-replay", want_proc=True, timeout=120,
+           extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+check("S-C0 the width-3 crash setup holds: 0,1 committed done; item 2 carries the started "
+      "marker with its answer already harvested (the #765 corpse)",
+      p7c.returncode < 0 and rec(r7c, "f.0")["status"] == "done"
+      and rec(r7c, "f.1")["status"] == "done" and rec(r7c, "f.2")["status"] == "running",
+      f"rc={p7c.returncode}")
+meta7c = json.loads((r7c / "run.json").read_text())
+meta7c["item_concurrency"] = 1                    # recovery boot SERIALIZES the wave
+(r7c / "run.json").write_text(json.dumps(meta7c))
+sha7c = {i: rec_sha(r7c, f"f.{i}") for i in (0, 1)}
+mark = n_events(r7c)
+out7c = boot("fx40-src-replay", timeout=180)
+settle("fx40-src-replay", {"done", "failed"})
+check("S-C1 (cycle-4 preservation) with the seeds latched at majority BEFORE the serialized "
+      "dispatch, the bit's source is REPLAY — the marker leg still RECOVERS: started EXACTLY {2}",
+      started_indices_since(r7c, mark) == {2}, str(sorted(started_indices_since(r7c, mark))))
+check("S-C2 the recovery lands the third output: item 2 done with its answer, the aggregate "
+      "done with THREE items, and the two replayed records stayed byte-frozen",
+      "WORKFLOW_DONE" in out7c and rec(r7c, "f.2")["status"] in ("done", "partial")
+      and rec(r7c, "f.2").get("output") is not None and rec(r7c, "f")["status"] == "done"
+      and len((rec(r7c, "f").get("output") or {}).get("items") or []) == 3
+      and all(rec_sha(r7c, f"f.{i}") == sha7c[i] for i in (0, 1)),
+      json.dumps({"item2": rec(r7c, "f.2").get("status"), "agg": rec(r7c, "f").get("status"),
+                  "n_items": len((rec(r7c, "f").get("output") or {}).get("items") or [])}))
+
 # teardown: stop anything still live so no daemon outlives the file
-for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash"):
+for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
+             "fx40-src-marker", "fx40-src-commit", "fx40-src-replay"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
