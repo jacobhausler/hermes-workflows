@@ -2711,19 +2711,38 @@ def _notice_miss(run, event, rec, deferred):
                         and r.get("tid") == rec.get("id")):
                     r["outcome"] = "dropped"
         p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
-        # `notice_event` (not `event`): log() spreads kwargs OVER the event
-        # name — an `event=` kwarg would rename the miss row into a duplicate
-        # of the notice's own lifecycle line and confuse every events reader.
-        if deferred:
+    except Exception:
+        return                      # nothing durable: the channels name nothing
+    # est-qcoa9 (the _notice_abandon r5 law, mirrored): the marker is durable
+    # now, so the two report channels are isolated PER CHANNEL — a faulted
+    # log() (events.jsonl unwritable) must not forfeit the stdout naming for
+    # a row already marked dropped/deferred, and a faulted stdout must not
+    # forfeit the events name; one report fault forfeits its own line only.
+    # A marker that never became durable names NOTHING: the channels report
+    # recorded losses, not hoped-for ones.
+    # `notice_event` (not `event`): log() spreads kwargs OVER the event
+    # name — an `event=` kwarg would rename the miss row into a duplicate
+    # of the notice's own lifecycle line and confuse every events reader.
+    if deferred:
+        try:
             log(run, "notice.deferred", notice_event=event, error_class=cls,
                 retry_handle=rec.get("id"))
+        except Exception:
+            pass
+        try:
             emit(f"WORKFLOW_NOTICE_DEFERRED {run.name} {event} {cls} "
                  f"retry={rec.get('id')}")
-        else:
+        except Exception:
+            pass
+    else:
+        try:
             log(run, "notice.drop", notice_event=event, error_class=cls)
+        except Exception:
+            pass
+        try:
             emit(f"WORKFLOW_NOTICE_DROP {run.name} {event} {cls}")
-    except Exception:
-        pass
+        except Exception:
+            pass
 
 def _notice_settle(run, tid):
     """est-sy342.22: a deferral that later delivered RESOLVES in the marker —
