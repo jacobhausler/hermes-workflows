@@ -9324,22 +9324,26 @@ def _cli_display_title_capable(meta):
     # flag token in the help text. Any death (timeout, non-zero, unreadable
     # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
     # of guessing. One probe per runner, cached in meta like the clamp cache.
-    cap = meta.get("_dt_capable")
-    if cap is None:
-        try:
-            r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
-                               capture_output=True, text=True, timeout=30, input="")
-            # rc==0 with the exact token = capable; rc==0 without it = a genuinely
-            # pre-feature CLI (argparse help always exits 0, so a clean table with
-            # no flag is a real negative). ANY other outcome (non-zero help = a
-            # broken CLI that would die on every invocation, timeout, unreadable
-            # bin) is undecidable — the caller refuses the spawn rather than
-            # guessing, and the answer is cached so the refusal is once, not a
-            # retry storm.
-            cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
-        except Exception:
-            cap = None
-        meta["_dt_capable"] = cap
+    # The cache distinguishes NEVER-PROBED from cached-UNKNOWN by key
+    # membership (est-sy342.12: a `meta.get(...) is None` read made the cached
+    # unknown indistinguishable from unset, so every refusal re-ran the bounded
+    # probe — the comment promised once, the code delivered a retry per call).
+    if "_dt_capable" in meta:
+        return meta["_dt_capable"]
+    try:
+        r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
+                           capture_output=True, text=True, timeout=30, input="")
+        # rc==0 with the exact token = capable; rc==0 without it = a genuinely
+        # pre-feature CLI (argparse help always exits 0, so a clean table with
+        # no flag is a real negative). ANY other outcome (non-zero help = a
+        # broken CLI that would die on every invocation, timeout, unreadable
+        # bin) is undecidable — the caller refuses the spawn rather than
+        # guessing, and the answer is cached so the refusal is once, not a
+        # retry storm.
+        cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
+    except Exception:
+        cap = None
+    meta["_dt_capable"] = cap
     return cap
 
 
