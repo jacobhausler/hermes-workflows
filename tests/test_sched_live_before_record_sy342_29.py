@@ -7,7 +7,7 @@ in the launch-side filters — while a lane's worker thread (`_drive`) commits i
 record and only THEN pops its live-id in `finally`. A lane that committed and
 retired between those two reads looked 'pending and not live' and the pass
 launched the node a second time. Root cause of the tests/test_rework_bounded_790.py
-CI flake and of must_fix (b) in the Sol HOLD on PR #808.
+CI flake and of must_fix (b) in the reviewer HOLD on PR #808.
 
 This file forces that ordering DETERMINISTICALLY (no sleeps) and pins the
 corrected law. The forcing seam replaces no record and no decision — it only
