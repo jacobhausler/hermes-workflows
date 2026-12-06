@@ -5469,6 +5469,11 @@ def act_redrive(args):
                 # the wave then re-launches and re-fails (the 2026-12-06
                 # gauntlet incident).
                 _pres_legs, _failed_legs = _common.fan_item_replay_scan(r, byid, n, memo=memo)
+                # (the scan scopes preservation to STATIC rosters — on an
+                # items_from roster the values live in an upstream record's
+                # output and can move under a byte-identical efp, so nothing
+                # is claimed preserved and the wave re-launches every leg:
+                # cj2 leg D / #692-F; the deletes are roster-shape agnostic)
                 for _stem, _irec in _pres_legs.items():
                     preserved.append({"node": nid, "item": _stem,
                                       "status": _irec["status"], "at": _receipt_at(_irec),

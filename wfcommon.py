@@ -5053,11 +5053,19 @@ def fan_item_replay_scan(r, byid, node, memo=None):
     every nodes/<id>.<i>.json whose status is done/partial/skipped AND that
     passes record_efp_valid — node_rec's ONE validity rule, so an
     amend/drift-invalidated leg is in neither set and re-runs (stale ==
-    pending, overwrite allowed by the same law). `failed` lists the record
-    paths whose committed status is failed (the redrive verb's delete set; a
-    plain resume re-drives them by the #7 law). A failed+cancelled leg is
-    `failed` here: the redrive deletes it, a resume re-drives it — both re-run
-    it, matching node_rec's stop-is-not-failure demotion.
+    pending, overwrite allowed by the same law). PRESERVATION is scoped to a
+    STATIC roster (fanout.items is the def's own list, so the efp covers the
+    item VALUES): on a DYNAMIC roster (items_from) the values come from an
+    upstream RECORD's output, which can move under a byte-identical efp
+    (bd_2026-11-13-cj2 leg D: a producer re-run re-expands the roster under
+    the same def), so an efp-current done leg does not prove it answered THIS
+    generation's item and nothing is preserved — every leg re-launches under
+    a fresh captured pair, the #692-F behavior those cj2 tests pin. `failed`
+    lists the record paths whose committed status is failed, for every roster
+    shape (the redrive verb's delete set; a plain resume re-drives them by
+    the #7 law). A failed+cancelled leg is `failed` here: the redrive deletes
+    it, a resume re-drives it — both re-run it, matching node_rec's
+    stop-is-not-failure demotion.
 
     Both lists preserve the scan order: sorted() over the record filenames —
     lexicographic on the stem, the total order the door's `preserved`
@@ -5065,6 +5073,7 @@ def fan_item_replay_scan(r, byid, node, memo=None):
     naming it keeps the receipt bytes stable)."""
     r = Path(r)
     preserved, failed = {}, []
+    static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
     for p in sorted((r / "nodes").glob(f"{node['id']}.[0-9]*.json")):
         irec = jload(p)
         if not isinstance(irec, dict) or not irec:
@@ -5073,7 +5082,8 @@ def fan_item_replay_scan(r, byid, node, memo=None):
             continue                       # stale: pending by node_rec's own law
         st = irec.get("status")
         if st in ("done", "partial", "skipped"):
-            preserved[p.stem[len(node["id"]) + 1:]] = irec
+            if static_roster:
+                preserved[p.stem[len(node["id"]) + 1:]] = irec
         elif st == "failed":
             failed.append(p)
     return preserved, failed
