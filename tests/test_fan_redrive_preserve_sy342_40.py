@@ -43,6 +43,15 @@ mirrored rules):
     does. started is exactly {2} — for the numeric quorum 4 AND the implicit
     majority. A replayed leg never skips the cancel and launches one extra
     child past where main cancels.
+  C crash-recovery law (run 6, cycle-3 hold): the cancel a replayed leg fires may
+    drop only a leg that NEVER STARTED. A leg whose own record still carries the
+    spawn-time started marker (status `running`, no commit) had already left the
+    queue when the runner died — its work is spent, so the resume RE-DRIVES it and
+    the aggregate lands every output (width 3: two committed winners plus one
+    harvested-but-uncommitted leg = three outputs, not a done over a cancelled
+    third). The fact is the ledger the engine already writes
+    (wf.item_had_started — no new stored field, no boot-kind plumbing); the
+    runs 4-5 cancellation is the same predicate read the other way.
   A re-run law, drift INVALIDATION (run 3): drift the fan's own def (amend's
     mechanism) and every leg record turns stale — the run reads interrupted
     (the failed verdict itself went stale with the graph), the resume boot
@@ -107,10 +116,14 @@ def mk(rid, graph_nodes=None, item_concurrency=6):
          "item_concurrency": item_concurrency, "retry_backoff": [0.05, 0.05]}))
     return r
 
-def boot(rid, timeout=180):
-    return subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", rid],
-                          env=dict(os.environ, HERMES_HOME=str(HOME)),
-                          capture_output=True, text=True, timeout=timeout).stdout.strip()
+def boot(rid, timeout=180, want_proc=False, extra_env=None):
+    # want_proc/extra_env (cycle 3, crash leg): the leg needs the return code (the
+    # runner SIGKILLs itself at the finalize hook) and a per-boot env. Plain
+    # callers keep the old contract — the stripped stdout.
+    p = subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", rid],
+                       env=dict(os.environ, HERMES_HOME=str(HOME), **(extra_env or {})),
+                       capture_output=True, text=True, timeout=timeout)
+    return p if want_proc else p.stdout.strip()
 
 def events(r):
     try:
@@ -331,8 +344,62 @@ for _tag, _fo, _label in (("fx40-q4", {"quorum": 4}, "numeric quorum 4"),
           f"certification (hold 1 on this shape too)",
           all(rec_sha(r4, f"f.{i}") == sha4_before[i] for i in (0, 1, 3)))
 
+# ============ run 6: CRASH RECOVERY — a replayed leg cancels only a NEVER-STARTED
+# leg (cycle-3 hold) ============
+# The reviewer's width-3 forcing (review-fx40b-lap6.md; work/r40b/force-765-crash.py):
+# a three-item racing fan at width 3, the runner SIGKILLed at item 2's finalize
+# instant. Items 0 and 1 are committed done; item 2's answer is already harvested
+# in its child log while its canonical record still sits at the spawn-time
+# `running` status. On the resume boot the two replayed legs reach the implicit
+# majority (2 of 3) BEFORE item 2 is dispatched. At d5ae4391 that pre-latched
+# cancel cancelled the interrupted leg and the wave reported done with TWO
+# outputs; origin/main and 14fd85af recover it and land three. The fact that tells
+# the two legs apart is ALREADY on the ledger: f.2's record carries the started
+# marker (write_spawn_record's spawn record, booked before the exec), while a
+# genuinely queued leg has no file at all — or a committed failed fact the redrive
+# verb deletes, which is how the runs 4-5 legs keep cancelling 4 and 5. Started
+# means RECOVER; never-started means the cancel owns it. ONE predicate
+# (wf.item_had_started), no new stored field.
+os.environ.pop("FAKE_MODE", None)          # honest children: every create answers
+os.environ.pop("FAKE_CREATE_FAIL_IF", None)
+r6 = mk("fx40-crash", [{"id": "f", "type": "agent", "goal": "GOAL-FX40 crash base",
+                        "schema": SCHEMA,
+                        "fanout": {"items": [{"goal": f"GOAL-FX40 crash {i} reply QSLEEP {s}"}
+                                             for i, s in ((0, "0.6"), (1, "0.6"), (2, "2.0"))],
+                                   "goal": "GOAL-FX40 crash {q}"},
+                        "retry": {"transient": 0}}], item_concurrency=3)
+p6 = boot("fx40-crash", want_proc=True, timeout=120,
+          extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "2"})
+rec6 = {i: rec(r6, f"f.{i}") for i in range(3)}
+check("C0 the crash setup holds: the runner died at item 2's finalize, 0/1 committed done, and "
+      "item 2's record is the SPAWN-TIME started marker with its answer already in its child log",
+      p6.returncode < 0 and "WORKFLOW_" not in (p6.stdout + p6.stderr)
+      and rec6[0]["status"] == "done" and rec6[1]["status"] == "done"
+      and rec6[2]["status"] == "running"
+      and bool(rec6[2].get("pid")) and bool(rec6[2].get("started"))
+      and '"result": "ok"' in Path(rec6[2]["log_path"]).read_text(),
+      f"rc={p6.returncode} statuses={[rec6[i]['status'] for i in range(3)]}")
+sha6_before = {i: rec_sha(r6, f"f.{i}") for i in (0, 1)}
+mark = n_events(r6)
+out6 = boot("fx40-crash", timeout=180)
+settle("fx40-crash", {"done", "failed"})
+agg6 = rec(r6, "f")
+check("C1 (cycle-3 hold) the resume RECOVERS the interrupted leg: item 2 commits done with its "
+      "answer and the aggregate lands THREE outputs (d5ae4391 cancelled it and shipped two)",
+      "WORKFLOW_DONE" in out6 and rec(r6, "f.2")["status"] in ("done", "partial")
+      and rec(r6, "f.2").get("output") is not None and agg6["status"] == "done"
+      and len((agg6.get("output") or {}).get("items") or []) == 3,
+      json.dumps({"item2": rec(r6, "f.2").get("status"),
+                  "out2": rec(r6, "f.2").get("output"), "agg": agg6.get("status"),
+                  "n_items": len(((agg6.get("output") or {}).get("items") or []))}))
+check("C2 the recovery cost NOTHING to the preserved legs: item.started fired only for the "
+      "interrupted leg and the two committed records stayed byte-frozen",
+      started_indices_since(r6, mark) == {2}
+      and all(rec_sha(r6, f"f.{i}") == sha6_before[i] for i in (0, 1)),
+      str(sorted(started_indices_since(r6, mark))))
+
 # teardown: stop anything still live so no daemon outlives the file
-for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj"):
+for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)

@@ -4321,6 +4321,58 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
     tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str))
     os.replace(tmp, p)  # atomic: a reader never sees a half-written spawn record
 
+
+# ---------- est-sy342.40 cycle 3: started vs. never-queued, as ONE ledger test ----------
+
+def item_had_started(run, node, index):
+    """The ONE test that separates a fan leg the previous runner left MID-FLIGHT
+    from one that never left the queue.
+
+    True when the leg's own record file `nodes/<node>.<index>.json` still sits at
+    the SPAWN-TIME status `running`: write_spawn_record books that file with the
+    started marker BEFORE the exec, and node_rec treats any status outside
+    done/failed as pending — never a commit — so the file IS the proof that this
+    item's work was already spent. A quorum cancel may drop a leg only while it
+    has no such proof; a mid-flight leg is RECOVERED by the resume (the #765 crash
+    shape: two committed winners plus one harvested-but-uncommitted leg must land
+    THREE outputs, not a done aggregate over a cancelled third). False means the
+    leg never started — no file at all, or a committed fact including the
+    `failed/cancelled` straggler record the redrive verb deletes — and the cancel
+    owns it exactly as before (cycle-2 hold 2). Deliberately NO efp check: a stale
+    spawn record is pending under node_rec's stale==pending law and re-runs on
+    every reading, so launching it is main's behavior either way."""
+    rec = jload(run / "nodes" / f"{_node_file(node, index)}.json")
+    return isinstance(rec, dict) and rec.get("status") == "running"
+
+
+class _PredatedQuorumCancel:
+    """The cancel VIEW a recovered fan leg rides (est-sy342.40 cycle 3).
+
+    Every pre-spawn gate — the spawn-section check, the persisted retry-window
+    wait, the admission door, the seat wait — and the post-SIGKILL classifier read
+    ONE shared wave Event. A quorum bit that was ALREADY latched when this leg
+    began its dispatch cannot be about it: that bit belongs to the legs that never
+    started, and this one started in the generation that died. So the view reports
+    the stop bit plus the quorum bit, masked out when the bit was already set at
+    this leg's dispatch instant (snapshot at construction, never re-read — a
+    replayed seed re-arms the same state on every settle, so a "changed since
+    born" test would race the wave's own dispatch order).
+
+    The cost is narrow and honest: on a wave whose flag was already latched, this
+    leg stops treating the flag as a gate signal, so a LATER author-funded
+    drain-window kill of it lands as its raw death (harvest preserved, per-handle
+    `_wf_quorum_cancel` intent still booked by the setter) instead of the
+    `cancelled` label. No forcing asks for that shape; masking the bit is what
+    makes the recovery leg deterministic."""
+    __slots__ = ("_stop", "_quorum", "_predated")
+
+    def __init__(self, stop_ev, quorum_ev):
+        self._stop, self._quorum = stop_ev, quorum_ev
+        self._predated = quorum_ev.is_set()
+
+    def is_set(self):
+        return self._stop.is_set() or (self._quorum.is_set() and not self._predated)
+
 # ---------- est-2ek.1.765: the canonical per-item COMMIT (single writer) ----------
 # Defect (evidence run 20261006-191154-zap-priority-peer-queue): the fan-out
 # aggregate committed done with COMPLETE all_results while every canonical
@@ -12546,6 +12598,13 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # fan_item_replay_scan — one computation, no disagreement). An
                 # amend/drift-invalidated leg is not in the map (stale == pending,
                 # node_rec's law) and re-runs, overwriting its stale record by design.
+                # Seeding runs the completion transition, so a replayed done leg
+                # counts for quorum and fires the cancel exactly where a live answer
+                # would — and that cancel reaches only legs that NEVER STARTED
+                # (item_had_started, below): a leg a crash left mid-flight is
+                # RECOVERED, and a genuinely queued straggler lands a `cancelled`
+                # record — a straggler, not a preserved receipt (nothing was banked
+                # for it).
                 _replay = replay_preserved.get(str(i))
                 if _replay is not None:
                     _row = {"status": _replay.get("status"), "item": item,
@@ -12613,7 +12672,21 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # sprint101 #12: per-item prompt = node goal + item goal, so the
                     # shared mission travels with every item (no 'unused' placeholder).
                     goal = node["goal"] + "\n\n" + goal
-                if meta["_stop"].is_set() or fo_cancel.is_set() or _lane_killed(run, nid):
+                # est-sy342.40 cycle 3 — THE predicate, read ONCE here at entry to
+                # this item's work: a leg whose own record still carries the
+                # spawn-time `running` status (item_had_started) had ALREADY
+                # STARTED when the previous runner died. A replayed done leg that
+                # reaches quorum on this resume boot may cancel only a leg that
+                # never left the queue, so such a leg is RECOVERED, not cancelled,
+                # and rides _PredatedQuorumCancel: the flag latched by its own
+                # wave's replay cannot speak to it. On a first boot no record is
+                # this shape, so an ordinary queued straggler — and a same-boot
+                # ladder retry — still cancel exactly where main cancels
+                # (cycle-2 hold 2). `stop` and a lane kill outrank recovery.
+                _recovered_leg = item_had_started(run, node, i)
+                _leg_cancel = fo_cancel if not _recovered_leg else \
+                    _PredatedQuorumCancel(meta["_stop"], fo_cancel)
+                if meta["_stop"].is_set() or _leg_cancel.is_set() or _lane_killed(run, nid):
                     r = {"status": "failed", "item": item, "error": "stopped before launch",
                          "error_class": "killed" if _lane_killed(run, nid) else "cancelled",
                          "attempts": 0, "attempts_log": [], "ms": 0}
@@ -12649,14 +12722,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 def _book_launch():
                     launch_ts[i] = time.time()
                 def _spawn(resume_preamble="", **kw):
-                    spent = _honor_retry_window(meta, nid, i, cancel=fo_cancel,
+                    spent = _honor_retry_window(meta, nid, i, cancel=_leg_cancel,
                                                 node=node)   # est-9ceqc: resume honors the persisted window; est-9qhpf: the bound gates EVERY first spawn
                 # rebase-union @wake-147: #582 metered **kw + est-9qhpf spent-gate both preserved
                     if _lane_killed(run, nid):
                         return {"status": "failed", "error": "killed by lane kill before launch",
                                 "error_class": "killed", "ms": 0,
                                 **(_lane_kill_endtree(meta, nid) or {})}
-                    if meta["_stop"].is_set() or fo_cancel.is_set():
+                    if meta["_stop"].is_set() or _leg_cancel.is_set():
                         return {"status": "failed", "error": "cancelled at quorum",
                                 "error_class": "cancelled", "ms": 0}
                     # 790c6ad ADOPT-NOT-RESPAWN: on a resumed runner the item's
@@ -12709,7 +12782,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return run_child(meta, node, byid, goal, node.get("context", ""),
                                      fo.get("schema") or node.get("schema"), steering=steering,
                                      skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
-                                     seat_cancel=fo_cancel, seat_hold=held,
+                                     seat_cancel=_leg_cancel, seat_hold=held,
                                      seat_admit_lock=lock,
                                      cue_sink=census["injected"], **kw)
                 def spawn(resume_preamble="", **kw):
@@ -12724,7 +12797,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return r
                 try:
                     r = _drive_retry_ladders(meta, spawn, "item", {"node": nid, "index": i},
-                                             node, cancel=fo_cancel)
+                                             node, cancel=_leg_cancel)
                 except Exception as e:
                     r = {"status": "failed", "error": f"worker crashed: {type(e).__name__}: {e}",
                          "error_class": "crashed", "ms": 0}
