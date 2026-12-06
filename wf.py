@@ -7325,15 +7325,17 @@ def _cue_fold_due(now_p=None):
     against a shifted clock, as in tests) is not due and not evicted: the
     window is an age, not a signed difference, and a future stamp is young
     on the caller's clock. Expired demand is DROPPED here — fetcher and
-    published snapshot together — so an idle poller scans an empty table
-    instead of re-visiting dead keys every period, and the publish is
-    demand-gated: a fold that outlived its demand drops its value rather
-    than resurrecting an orphan snapshot. Cycles never overlap:
-    the only production caller is the one runner-wide poller thread, which
-    folds its due list sequentially — no re-entry state is kept, and ONE
-    slow fold grinds on its own thread and delays only its own next cycle.
-    A failed fold keeps the last published value and retries the next
-    cycle."""
+    published snapshot together — when a cycle OBSERVES the expiry, not at
+    the expiry instant: an idle poller scans an empty table instead of
+    re-visiting dead keys every period. Cycles never overlap: the only
+    production caller is the one runner-wide poller thread, which folds its
+    due list sequentially — no re-entry state is kept and no concurrent
+    evictor exists, so the publish needs no membership guard; a fold that
+    outlived its demand publishes, and the next expiry scan evicts that
+    snapshot (a long in-flight fold may therefore publish just before the
+    following scan). ONE slow fold grinds on its own thread and delays only
+    its own next cycle. A failed fold keeps the last published value and
+    retries the next cycle."""
     if now_p is None:
         now_p = time.monotonic()
     window = 2 * BUDGET_CUE_POLL_S
@@ -7356,8 +7358,7 @@ def _cue_fold_due(now_p=None):
             val = None
         if val is not None:
             with _CUE_LOCK:
-                if key in _CUE_FETCHERS:
-                    _CUE_PUBLISHED[key] = val
+                _CUE_PUBLISHED[key] = val
 
 def _cue_poll_loop():
     while True:
