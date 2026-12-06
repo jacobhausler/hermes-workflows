@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""est-sy342.29: the scheduler pass must read the LIVE ledger BEFORE records.
+
+The continuous scheduler pass (wf.py `_sched_tick`) built `states` by reading
+every node's committed record, and read the live-lane ledger `_live_ids` later,
+in the launch-side filters — while a lane's worker thread (`_drive`) commits its
+record and only THEN pops its live-id in `finally`. A lane that committed and
+retired between those two reads looked 'pending and not live' and the pass
+launched the node a second time. Root cause of the tests/test_rework_bounded_790.py
+CI flake and of must_fix (b) in the reviewer HOLD on PR #808.
+
+This file forces that ordering DETERMINISTICALLY (no sleeps) and pins the
+corrected law. The forcing seam replaces no record and no decision — it only
+controls scheduling:
+
+  * a `run_child` wrapper parks a victim's FIRST child after the fake has
+    produced its answer but before the commit — the record stays a running
+    claim (node_rec law reads it 'pending') while the lane holds its live-id;
+  * a bounded `node_rec` hook fires the first time a pass reads a parked
+    victim's record as pending: it releases the parked victim and waits for
+    the lane's retirement, observed by a ThreadPoolExecutor.submit wrapper
+    whose event fires AFTER `_drive` returns — i.e. after the `finally` pop.
+    The hook returns the original (pending) read unchanged, so the pass stands
+    exactly where the race lives: stale 'pending' in `states`, the id already
+    gone from the ledger;
+  * a parked SHARED-FIXER sibling is released only at a later pass-head,
+    before its own record read, at the first read of a node whose target
+    record is not committed-done (the round's invalidation) — so its retirement
+    lands while the shield is up and the leg pins the victim, not the sibling;
+  * the leg then counts genuine child starts in fake.log.
+
+Legs:
+  (a) PLAIN two-node graph, no rework key anywhere: the forced node must start
+      EXACTLY ONCE. At origin/main it starts twice — the bead's stop-condition
+      probe that the diagnosis is not rework-specific.
+  (b) the captured shared-fixer graph from the incident
+      (est-m6n1b/fails/it1/bnd_overlap/workflows/bnd_overlap/graph.json, copied
+      verbatim below; same shape as leg A of tests/test_rework_bounded_790.py)
+      in BOTH declaration orders, review_b the forced victim (the reviewer's
+      harness), review_a parked until the invalidation: each reviewer starts
+      EXACTLY TWICE (round 0 plus one re-review), NEVER THREE.
+
+Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
+fresh scratch HOME per leg (issue #651 residency).
+
+Standalone script (no pytest): python3 tests/test_sched_live_before_record_sy342_29.py
+"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+_spec_iso762 = importlib.util.spec_from_file_location(
+    "wf_spawn_isolation_762", Path(__file__).parent / "fixtures" / "wf_spawn_isolation_762.py")
+assert _spec_iso762 and _spec_iso762.loader
+_iso762 = importlib.util.module_from_spec(_spec_iso762)
+_spec_iso762.loader.exec_module(_iso762)
+pin_env = _iso762.pin_env
+
+FAKE = str(ROOT / "tests" / "fake")
+assert os.path.exists(FAKE), "missing %s -- run from the repo checkout root" % FAKE
+
+_spec_wf = importlib.util.spec_from_file_location("wf_sched_29", ROOT / "wf.py")
+assert _spec_wf and _spec_wf.loader
+wf = importlib.util.module_from_spec(_spec_wf)
+_spec_wf.loader.exec_module(wf)
+WFC = wf.wfcommon
+
+fails = 0
+total = 0
+
+
+def check(name, ok, detail=None):
+    global fails, total
+    total += 1
+    print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail and not ok else ""))
+    fails += 0 if ok else 1
+
+
+class Cut(RuntimeError):
+    pass
+
+
+# ------------------------------------------------------------- forcing harness
+class Force:
+    """Park the FIRST child of every id in `victims` (released-and-retirement-
+    waited at the victim's own first pending pass-head read) and of every id in
+    `siblings` (released-and-awaited only once `shield`'s record reads
+    not-done — the shared-fixer round's invalidation is up). The executor seam
+    observes retirement as `_drive` returning, i.e. after its `finally` popped
+    the live-id. No record and no scheduler decision is replaced."""
+
+    def __init__(self, victims, siblings, shield, start_cap):
+        self.victims = set(victims)
+        self.siblings = set(siblings)
+        self.shield = shield
+        self.start_cap = start_cap          # unbounded-loop guard
+        self.parked = {}                    # id -> (release_ev, retire_ev)
+        self.retire_by_tid = {}             # worker tid -> retire_ev
+        self.starts = {}                    # id -> node.started count
+        self.fired = False
+        self.shielded = False
+        self.retired_clean = True
+        self._real_tpe = wf.ThreadPoolExecutor
+        self._orig_node_rec = wf.node_rec
+
+    def _wait_retire(self, nid, rel, ret):
+        rel.set()
+        if not ret.wait(timeout=30):
+            raise Cut(f"force: lane {nid} never retired")
+
+    # -- executor seam: retirement = _drive fully returned (finally pop done) --
+    def tracked_executor(self, *a, **kw):
+        outer = self
+
+        class _TPE:
+            def __init__(self):
+                self._ex = outer._real_tpe(*a, **kw)
+
+            def submit(self, fn, *sa, **skw):
+                def traced():
+                    try:
+                        return fn(*sa, **skw)
+                    finally:
+                        ev = outer.retire_by_tid.pop(threading.get_ident(), None)
+                        if ev is not None:
+                            ev.set()
+                return self._ex.submit(traced, *sa, **skw)
+
+            def __getattr__(self, name):
+                return getattr(self._ex, name)
+        return _TPE()
+
+    # -- run_child seam: park the victim's/sibling's first child pre-commit --
+    def run_child_wrapper(self, orig):
+        outer = self
+        parked_once = set()
+
+        def child(meta, node, *a, **kw):
+            res = orig(meta, node, *a, **kw)
+            nid = node["id"]
+            if nid in (outer.victims | outer.siblings) and nid not in parked_once:
+                parked_once.add(nid)
+                rel, ret = threading.Event(), threading.Event()
+                outer.retire_by_tid[threading.get_ident()] = ret
+                outer.parked[nid] = (rel, ret)
+                if not rel.wait(timeout=30):
+                    outer.retired_clean = False
+                    raise Cut(f"force: parked lane {nid} never released")
+            return res
+        return child
+
+    # -- node_rec seam: the bounded force (raises on the SCHEDULER thread; a
+    #    Cut inside a lane worker would be swallowed at _retire) --
+    def node_rec_wrapper(self):
+        outer = self
+
+        def rec(r, n, byid, *a, **kw):
+            nid = n["id"]
+            if outer.starts.get(nid, 0) >= outer.start_cap:
+                raise Cut(f"force: {nid} started {outer.starts[nid]} times (start cap)")
+            # A parked sibling waits for the shield: the round's invalidation
+            # of `shield` (record gone or not committed-done at this instant).
+            if nid in outer.siblings and nid in outer.parked and not outer.shielded:
+                srec = wf.jload(r / "nodes" / f"{outer.shield}.json") or {}
+                if srec.get("status") not in ("done", "partial"):
+                    outer.shielded = True
+                    outer._wait_retire(nid, *outer.parked.pop(nid))
+            out = outer._orig_node_rec(r, n, byid, *a, **kw)
+            if (nid in outer.victims and nid in outer.parked and not outer.fired
+                    and out[0] == "pending"):
+                # parked = the child answered but the lane has NOT committed:
+                # this pass reads the running claim (or an absent record),
+                # node_rec lawfully maps it to 'pending'. That read is the
+                # race instant — release and let the retirement land NOW,
+                # mid-pass, and hand the pass back its original stale read.
+                outer.fired = True
+                rel, ret = outer.parked.pop(nid)
+                outer._wait_retire(nid, rel, ret)
+            return out
+        return rec
+
+    # -- log seam: count genuine starts for the cap --
+    def log_wrapper(self, orig):
+        outer = self
+
+        def log(p, event, **kw):
+            orig(p, event, **kw)
+            if event == "node.started":
+                nid = kw.get("node")
+                outer.starts[nid] = outer.starts.get(nid, 0) + 1
+        return log
+
+
+def drive_forced(root, runs, rid, graph, victims, siblings=(), shield=None,
+                 start_cap=6):
+    """Run wf.main with the force installed."""
+    r = runs / rid
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    f = Force(victims, siblings, shield, start_cap)
+    orig_log, orig_child = wf.log, wf.run_child
+    wf.ThreadPoolExecutor = f.tracked_executor
+    wf.log = f.log_wrapper(orig_log)
+    wf.run_child = f.run_child_wrapper(orig_child)
+    wf.node_rec = f.node_rec_wrapper()
+    try:
+        with patch.dict(os.environ, env, clear=True):
+            wf.main(rid)
+    except Cut as c:
+        print(f"CUT at {rid}: {c}")
+        f.retired_clean = False
+    finally:
+        wf.log, wf.run_child, wf.node_rec = orig_log, orig_child, f._orig_node_rec
+        wf.ThreadPoolExecutor = f._real_tpe
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    return f
+
+
+def observe(root, runs, rid):
+    lines = (root / "fake.log").read_text().splitlines() if (root / "fake.log").exists() else []
+    ev_p = runs / rid / "events.jsonl"
+    ev = [json.loads(x) for x in ev_p.read_text().splitlines()] if ev_p.exists() else []
+    return {"status": WFC.run_state(runs / rid)["status"], "lines": lines, "ev": ev}
+
+
+def counts(lines, **subs):
+    return {k: sum(1 for ln in lines if s in ln) for k, s in subs.items()}
+
+
+def ev_named(ev, name):
+    return [e for e in ev if e.get("event") == name]
+
+
+def fresh(rid):
+    root = Path(tempfile.mkdtemp(prefix="sched_live_29_"))
+    runs = root / "workflows"
+    r = runs / rid
+    r.mkdir(parents=True)
+    return root, runs
+
+
+# --------------------------------------------------------------- leg (a): plain
+# Two plain agent nodes, NO rework key anywhere. The forced node `a` must start
+# exactly once; at origin/main the mid-pass commit+retire makes it look
+# 'pending and not live' at the ready filter and it starts twice.
+root, runs = fresh("plain_ab")
+nodes_a = [{"id": "a", "type": "agent", "goal": "A-plain-work"},
+           {"id": "b", "type": "agent", "after": ["a"], "goal": "B-plain-work"}]
+f = drive_forced(root, runs, "plain_ab", nodes_a, victims=["a"])
+o = observe(root, runs, "plain_ab")
+check("legA the commit/retire window was really forced (hook fired, lane retired)",
+      f.fired and f.retired_clean, (f.fired, f.retired_clean))
+check("legA the forced node started exactly once",
+      counts(o["lines"], a="A-plain-work", b="B-plain-work") == {"a": 1, "b": 1},
+      counts(o["lines"], a="A-plain-work", b="B-plain-work"))
+check("legA run closes done", o["status"] == "done", o["status"])
+shutil.rmtree(root, ignore_errors=True)
+
+# ------------------------------------------- leg (b): captured shared-fixer graph
+# Verbatim literal of est-m6n1b/fails/it1/bnd_overlap/workflows/bnd_overlap/
+# graph.json (the incident's captured shared-fixer graph; same shape as leg A of
+# tests/test_rework_bounded_790.py). Both carriers always HOLD at max_iters=1:
+# each reviewer's honest total is 2 starts (round 0 + one re-review). review_b is
+# the forced victim (the reviewer's adversary forced exactly this node);
+# review_a stays parked until the round's invalidation of `fix` shields it, so
+# the leg pins the victim's double launch, never the sibling's timing luck.
+BND = {"nodes": [
+    {"id": "fix", "type": "agent", "goal": "FIXIT-work"},
+    {"id": "review_a", "type": "agent", "after": ["fix"],
+     "goal": "REVIEW a VERDICT-SEQ a HOLD=999 MUSTFIX=mf",
+     "rework": {"to": "fix", "max_iters": 1}},
+    {"id": "review_b", "type": "agent", "after": ["fix"],
+     "goal": "REVIEW b VERDICT-SEQ b HOLD=999 MUSTFIX=mf",
+     "rework": {"to": "fix", "max_iters": 1}}]}
+
+
+def leg_b(rid, nodes):
+    root, runs = fresh(rid)
+    f = drive_forced(root, runs, rid, nodes,
+                     victims=["review_b"], siblings=["review_a"], shield="fix")
+    o = observe(root, runs, rid)
+    face_dir = runs / rid / "rework"
+    left = sorted(p.name for p in face_dir.glob("*.json")) if face_dir.is_dir() else []
+    check(f"{rid} the commit/retire window was really forced (hook fired, lanes retired)",
+          f.fired and f.shielded and f.retired_clean,
+          (f.fired, f.shielded, f.retired_clean))
+    check(f"{rid} each reviewer starts exactly twice (round 0 + one re-review), never three",
+          counts(o["lines"], a="REVIEW a", b="REVIEW b") == {"a": 2, "b": 2},
+          counts(o["lines"], a="REVIEW a", b="REVIEW b"))
+    check(f"{rid} both carriers open exactly one round",
+          len(ev_named(o["ev"], "node.rework_open")) == 2,
+          [e.get("node") for e in ev_named(o["ev"], "node.rework_open")])
+    check(f"{rid} run closes done", o["status"] == "done", o["status"])
+    check(f"{rid} no faces remain at settle", left == [], left)
+    shutil.rmtree(root, ignore_errors=True)
+
+
+leg_b("bnd_force_original", BND["nodes"])
+_swapped = [BND["nodes"][0], BND["nodes"][2], BND["nodes"][1]]
+leg_b("bnd_force_swapped", _swapped)
+
+print(f"{total - fails}/{total} checks passed")
+sys.exit(1 if fails else 0)
