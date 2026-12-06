@@ -289,6 +289,41 @@ with redirect_stdout(io.StringIO()):
 check("the settled attempt dedupes: nowhere-ever, zero POSTs",
       v3b2 == "delivered" and QUEUE == ["retry"], str(v3b2))
 
+# ---------------- 3c. a prep raise: an unsent instance keeps its first wake ----
+# est-sy342.46 r1 (zap adversary): the carry publishes at the DELIVERY boundary,
+# not at identity resolution. A raise between tid resolution and the
+# _wake_deliver hand-off — an invalid-UTF-8 wake_protocol stamp: the proto
+# read_text catches only OSError — returns undelivered with ZERO POSTs, and the
+# exhausted ladder must settle nothing: settling the never-sent id would let
+# the dedupe law swallow this instance's first real wake (the probe reports
+# delivered with zero sends — the PR's own law inverted). The removed scan got
+# this shape right by construction: a prep row carries no id, so the scan could
+# never see an unsent instance.
+r3c = mk_run("defer-prep-fault")
+(r3c / "wake_protocol").write_bytes(b"\xff\xfe-not-a-valid-utf8-stamp")
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = ""    # last-boundary shape: one attempt
+_p0 = len(POSTED)
+QUEUE[:] = ["deliver"]                       # an eligible instance WOULD post
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v3c = wf._notify_terminal(r3c, "run.failed", key="gen-unsent", nodes=NODES)
+w3c = wake_rows(r3c)
+check("a prep raise is reported undelivered, id-less, zero POSTs, no settle row",
+      v3c == "undelivered" and len(POSTED) == _p0 and QUEUE == ["deliver"]
+      and len(w3c) == 1 and w3c[0].get("error_class") == "notify_prep"
+      and "id" not in w3c[0]
+      and not any(x.get("delivered") is None for x in w3c), str(w3c))
+(r3c / "wake_protocol").write_text("runner-authored/v1")     # repaired stamp
+with redirect_stdout(io.StringIO()):
+    v3c1 = wf.notify(r3c, "run.failed", key="gen-unsent")
+check("the never-delivered generation keeps first-wake eligibility: one real POST",
+      v3c1 == "delivered" and len(POSTED) == _p0 + 1
+      and POSTED[-1]["outcome"] == "deliver"
+      and wake_rows(r3c)[-1].get("id") == POSTED[-1]["tid"]
+      and wake_rows(r3c)[-1].get("delivered") is True,
+      f"{v3c1} {POSTED[-1:]} {wake_rows(r3c)[-1:]}")
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]

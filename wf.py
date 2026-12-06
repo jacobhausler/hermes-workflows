@@ -2953,12 +2953,16 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     or the coalescer's trailing re-check. A miss with a re-drive armed says
     notice.deferred with the retry handle; any other miss says notice.drop,
     the loss main reported.
-    `tid_out` (optional dict) receives THIS call's attempted instance id under
-    `tid_out["tid"]` the moment the identity resolves — before the funnel,
-    before the POST, before any ledger write. The terminal ladder carries it
+    `tid_out` (optional dict) receives the instance id AT THE DELIVERY BOUNDARY
+    under `tid_out["tid"]` — the moment the attempt is handed to
+    `_wake_deliver`, not when the identity resolves. An attempt that raises in
+    preparation (a corrupt stamp, any prep catch-all) POSTS nothing and never
+    rides the carry. The terminal ladder carries it
     into the settle seam (est-sy342.46): the id a send attempted is what the
     settle stamps, and the probe may not re-derive it from wake.jsonl, because
-    a dead append erases exactly the row a re-derive would need.
+    a dead append erases exactly the row a re-derive would need. The dict
+    persists across rungs: each rung that reaches delivery refreshes it, so the
+    id settled is the last one actually handed to delivery.
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
@@ -2991,8 +2995,6 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             # WORKFLOW_WAKE_RECORD_FAILED). Silence here was the gravity hole.
             print(f"WORKFLOW_WAKE_UNMAPPED_EVENT {run.name} {_wake_safe(event)}")
         tid = _wake_tid(run.name, event, disc)
-        if tid_out is not None:
-            tid_out["tid"] = tid
         trio = _wake_subject_fields(run, key, node=node, graph=graph)
         _rows, settled = _wake_ledger_read(run)
         if tid in settled:
@@ -3073,6 +3075,12 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             rec.update(gate_lf)          # E13: the row itself carries the gate subject
         if event not in _WAKE_TEMPLATES:
             rec["catchall"] = True      # probe row is typed: template vs catch-all distinguishable
+        if tid_out is not None:
+            tid_out["tid"] = tid       # the DELIVERY boundary: the id actually
+                                       # handed to _wake_deliver (est-sy342.46 r1) —
+                                       # a prep raise POSTs nothing and never rides
+                                       # the carry, so an unsent instance stays
+                                       # eligible for its first real wake
         rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner)   # tri-state row mirrors the outcome
         _wake_append(run, rec)
         # est-mnd (E10/E11): a SETTLED outcome (delivered or nowhere-ever —
