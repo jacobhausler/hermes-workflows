@@ -114,7 +114,12 @@ deferred then landed is not a miss):
 `WORKFLOW_DONE <run> wake: 1/2 delivered notice_drop=<class>` and
 `WORKFLOW_FAILED <run> (root) wake: 0/2 delivered notice_drop=<class>`
 (E11: a run that could not tell its owner never looks silently done, or
-silently blocked, from outside).
+silently blocked, from outside). STOP PRECEDENCE (r807c): when the recheck
+before that drain consumed an accepted stop, `WORKFLOW_STOPPED` has already
+printed, the run did not end failed, and the failed-close line is not
+printed — the drain still settles every open deferral, but the last
+lifecycle line on stdout stays `WORKFLOW_STOPPED` (a stale failure line
+after the true verdict contradicts `runner_exit.json`).
 
 `NoticeRouteStamp` — `notice_route.json`:
 `{"reachable": <bool>, "error_class": <str|null>, "at": "<iso>"}` — written ONCE

@@ -36,6 +36,7 @@ Run: cd tests && python3 test_notice_deferred_handoff_sy342.py
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -106,7 +107,7 @@ class FakeNative:
             raise AssertionError("POST without a scripted outcome")
         act = QUEUE.pop(0)
         if callable(act):
-            act = act() or "retry"             # the amend door lands INSIDE the send
+            act = act(text) or "retry"             # the amend door lands INSIDE the send
         POSTED.append({"tid": tid, "outcome": act})
         if act == "deliver":
             return {"outcome": "delivered", "admission_id": "adm-fake-1",
@@ -189,7 +190,7 @@ check("stdout carries exactly one drop line, naming the loss",
 
 # ---------------- 3. amend mid-send: settle the ATTEMPTED id (must_fix 2) ------
 r3 = mk_run("defer-amend")
-def _amend_mid_send():
+def _amend_mid_send(_text=None):
     (r3 / "graph.json").write_text(json.dumps(
         {"name": "defer-amend", "nodes": NODES + [{"id": "extra", "type": "echo",
                                                    "output": "y"}]}))
@@ -431,7 +432,7 @@ check("a deferral that lands adds nothing to the suffix: the blocked line "
 # 8c. a deferral whose retry IS armed (a reload re-passes the loop, so
 # another pass WILL run): the REPASS gate skips the boundary drain and the
 # next pass head honors the re-drive — the drop is reported nowhere.
-def _restart_mid_send():
+def _restart_mid_send(_text=None):
     (RUNS / "defer-blocked-repass" / "restart.request").write_text("")
     return "refused"
 r8c = _drive_blocked_close("defer-blocked-repass",
@@ -467,6 +468,49 @@ check("a blocked exit with no unresolved loss prints the tally without a "
       and marker(r8d[0])
       and all(m.get("outcome") == "delivered" for m in marker(r8d[0])),
       str(_FAILED8D) + " " + str(marker(r8d[0])))
+
+# 8e. r807c must_fix: a STOP accepted DURING the failed close outranks the
+# failure line. The same blocked-by-failed fixture; every actionable re-drive
+# delivers, and the terminal run.failed send carries the stop door's marker
+# (the real act_stop writes stop.request while that send is in flight — the
+# reviewer's r807c shape), so the close's `_recheck_or` consumes it:
+# run.stopped lands, WORKFLOW_STOPPED prints, and the last-boundary drain
+# still settles the deferrals. The run did NOT end failed: 9e4cc354 printed
+# a stale `WORKFLOW_FAILED ... (root) wake: ...` AFTER the stopped verdict,
+# making the last lifecycle line contradict runner_exit.reason. The law:
+# WORKFLOW_STOPPED is the last lifecycle line on every close that can
+# consume a stop; a stopped exit reports STOPPED only.
+_STOP_WRITES = []
+def _stop_on_terminal(text):
+    m = re.search(r' event="([^"]+)" ', text)
+    if m and m.group(1) == "run.failed" and not _STOP_WRITES:
+        _STOP_WRITES.append(1)
+        (RUNS / "defer-blocked-stop" / "stop.request").write_text("")
+    return "deliver"
+r8e = _drive_blocked_close("defer-blocked-stop",
+                           ["retry"] + [_stop_on_terminal] * 5)
+_LIFE8E = [l for l in r8e[2].splitlines()
+           if l.startswith(("WORKFLOW_FAILED ", "WORKFLOW_DONE ",
+                            "WORKFLOW_STOPPED "))]
+check("a stop accepted during the failed close settles the run STOPPED: "
+      "the stop marker rode exactly one run.failed send, was consumed "
+      "(marker gone, run.stopped logged, runner_exit says stopped) — and "
+      "stdout's lifecycle lines are STOPPED ONLY: WORKFLOW_STOPPED is the "
+      "LAST lifecycle line, no WORKFLOW_FAILED follows the true verdict",
+      r8e[1] == "stopped" and len(_STOP_WRITES) == 1
+      and POSTED[0]["outcome"] == "retry"
+      and all(p["outcome"] == "deliver" for p in POSTED[1:])
+      and not (r8e[0] / "stop.request").exists()
+      and any(e["event"] == "run.stopped" for e in events(r8e[0]))
+      and json.loads((r8e[0] / "runner_exit.json").read_text())["reason"]
+      == "stopped"
+      and _LIFE8E == [f"WORKFLOW_STOPPED {r8e[0].name}"],
+      f"{r8e[1]} {_LIFE8E}")
+check("the stopped close settles every deferral (no marker row is left "
+      "promised once the runner returns)",
+      marker(r8e[0]) and all(m.get("outcome") == "delivered"
+                             for m in marker(r8e[0])),
+      str(marker(r8e[0])))
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))

@@ -2631,7 +2631,7 @@ def _cascade_drain(run, graph=None, retry_queued=None):
     except Exception:
         pass
 
-def _notice_last_boundary_drain(run, graph):
+def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=None):
     """est-sy342.22 (r807 must_fix a): finalize's two last-boundary drains as
     ONE call, so a deferral never outlives the machinery that promised its
     re-drive. Every open cascade record and every armed trailing re-check
@@ -2644,12 +2644,20 @@ def _notice_last_boundary_drain(run, graph):
     that shares its exit code path (aborted, blocked-by-failed, dead end,
     effect receipt, graph stuck) — placed AFTER the `_recheck_or` REPASS
     gate, because a reload means another pass WILL run and its pass-head
-    drain keeps those deferrals genuinely armed. Each of those returns then
-    emits its `WORKFLOW_FAILED` line with `_wake_verdict_suffix` AFTER this
-    drain, the same order finalize keeps, so the blocked verdict states the
-    wake truth the drain just settled (r807b)."""
+    drain keeps those deferrals genuinely armed. A failed-close caller also
+    hands in its line `close_detail` and the settled `_recheck_or` verdict:
+    the helper then emits `WORKFLOW_FAILED <run><detail>` with
+    `_wake_verdict_suffix` AFTER this drain, the same order finalize keeps,
+    so the blocked verdict states the wake truth the drain just settled
+    (r807b). STOP PRECEDENCE (r807c): when the recheck consumed an accepted
+    stop, the recheck already emitted `WORKFLOW_STOPPED` and the run did NOT
+    end failed — the drain still settles the deferrals, but no failure line
+    follows, so `WORKFLOW_STOPPED` stays the LAST lifecycle line on stdout
+    at every close that can consume a stop."""
     _cascade_drain(run, graph=graph, retry_queued=False)
     _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
+    if close_detail is not None and close_verdict != "stopped":
+        emit(f"WORKFLOW_FAILED {run.name}{close_detail}" + _wake_verdict_suffix(run))
 
 def _notice_class_of_error(err):
     e = str(err or "")
@@ -14670,8 +14678,8 @@ def main(run_id):
             _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
             _v = _recheck_or(f"aborted by {_ab.get('node')}")
             if _v is _REPASS: continue
-            _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
-            emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})" + _wake_verdict_suffix(run))
+            _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                run, rs.graph, f" (aborted by {_ab.get('node')})", _v)
             return _v
         failed = [n for n in rs.nodes if states[n["id"]] == "failed"]
         if failed:
@@ -14700,8 +14708,8 @@ def main(run_id):
             # restart/stop written by amend/stop before taking the parked verdict.
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
-            _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
-            emit(f"WORKFLOW_FAILED {run_id} ({','.join(n['id'] for n in failed)})" + _wake_verdict_suffix(run))
+            _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                run, rs.graph, f" ({','.join(n['id'] for n in failed)})", _v)
             return _v
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
@@ -14715,8 +14723,8 @@ def main(run_id):
                 _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
                 _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
                 if _v is _REPASS: continue
-                _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
-                emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})" + _wake_verdict_suffix(run))
+                _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                    run, rs.graph, f" (dead end at fork {','.join(_forks)})", _v)
                 return _v
             unreceipted = []
             for n in rs.nodes:
@@ -14737,16 +14745,16 @@ def main(run_id):
                 _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
                 _v = _recheck_or("blocked by effect receipt " + ",".join(unreceipted))
                 if _v is _REPASS: continue
-                _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
-                emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})" + _wake_verdict_suffix(run))
+                _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                    run, rs.graph, f" (effect receipt {','.join(unreceipted)})", _v)
                 return _v
             finalize(run, rs.graph, "done")
             return "done"
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
         if _v is _REPASS: continue
-        _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
-        emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)" + _wake_verdict_suffix(run))
+        _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+            run, rs.graph, " (graph stuck — check after/refs)", _v)
         return _v
 
     def loop():
