@@ -4345,33 +4345,42 @@ def item_had_started(run, node, index):
     return isinstance(rec, dict) and rec.get("status") == "running"
 
 
-class _PredatedQuorumCancel:
-    """The cancel VIEW a recovered fan leg rides (est-sy342.40 cycle 3).
+class _ReplaySourcedQuorumCancel:
+    """The cancel VIEW a recovered fan leg rides (est-sy342.40 cycle 3, SOURCED
+    in cycle 4 — the review forcing at ecaec3b7 proved the dispatch-time snapshot
+    was the wrong predicate).
 
     Every pre-spawn gate — the spawn-section check, the persisted retry-window
     wait, the admission door, the seat wait — and the post-SIGKILL classifier read
-    ONE shared wave Event. A quorum bit that was ALREADY latched when this leg
-    began its dispatch cannot be about it: that bit belongs to the legs that never
-    started, and this one started in the generation that died. So the view reports
-    the stop bit plus the quorum bit, masked out when the bit was already set at
-    this leg's dispatch instant (snapshot at construction, never re-read — a
-    replayed seed re-arms the same state on every settle, so a "changed since
-    born" test would race the wave's own dispatch order).
+    ONE shared wave Event. The exemption this view implements is about the bit's
+    SOURCE, never about its timing: a quorum bit latched by the wave's own
+    REPLAYED seeds is a decision of receipts banked in a previous generation,
+    and it cannot speak to a leg whose work was already spent in that
+    generation — such a leg is RECOVERED (the #765 width-3 shape). A bit latched
+    by a LIVE completion on THIS boot is the same cutoff origin/main honors, even
+    when it lands BEFORE the queued leg ever reaches its dispatch: at width 1 the
+    third live answer routinely predates the fourth dispatch, and an explicit
+    rerun has zero replayed winners to blame (the review forcing: main cancels
+    3/4/5 there; a snapshot-at-dispatch view exempted 3 and really spawned it).
+    So the view reads the recorded source cell — written exactly once, by the
+    first settle that reaches cutoff, under the same results lock that sets the
+    bit, and MONOTONIC (None -> bool, never re-flipped), so a live re-read races
+    nothing and no dispatch ordering can spoof it.
 
-    The cost is narrow and honest: on a wave whose flag was already latched, this
+    The cost is narrow and honest: on a wave whose cutoff came from replay, this
     leg stops treating the flag as a gate signal, so a LATER author-funded
     drain-window kill of it lands as its raw death (harvest preserved, per-handle
     `_wf_quorum_cancel` intent still booked by the setter) instead of the
-    `cancelled` label. No forcing asks for that shape; masking the bit is what
-    makes the recovery leg deterministic."""
-    __slots__ = ("_stop", "_quorum", "_predated")
+    `cancelled` label. No forcing asks for that shape; exempting the
+    replay-sourced bit is what makes the recovery leg deterministic."""
+    __slots__ = ("_stop", "_quorum", "_from_replay")
 
-    def __init__(self, stop_ev, quorum_ev):
-        self._stop, self._quorum = stop_ev, quorum_ev
-        self._predated = quorum_ev.is_set()
+    def __init__(self, stop_ev, quorum_ev, from_replay):
+        self._stop, self._quorum, self._from_replay = stop_ev, quorum_ev, from_replay
 
     def is_set(self):
-        return self._stop.is_set() or (self._quorum.is_set() and not self._predated)
+        return self._stop.is_set() or (self._quorum.is_set()
+                                       and self._from_replay[0] is not True)
 
 # ---------- est-2ek.1.765: the canonical per-item COMMIT (single writer) ----------
 # Defect (evidence run 20261006-191154-zap-priority-peer-queue): the fan-out
@@ -12226,6 +12235,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     drain_timer["t"] = t
                     t.start()
             fo_cancel = threading.Event()
+            # est-sy342.40 cycle 4: the SOURCE of the quorum bit — None until a
+            # settle reaches cutoff; True if that settle was a REPLAYED seed,
+            # False if it was a LIVE answer. ONE in-memory cell, written by the
+            # first cutoff-reaching settle under the same results lock that sets
+            # fo_cancel, monotonic, never persisted, never re-flipped. The cancel
+            # VIEW a recovered leg rides asks this — not whether the bit predates
+            # this leg's dispatch, which at width 1 is only an ordering accident.
+            cancel_from_replay = [None]
             done_count = [0]
             # est-fanout-straggler (sys-nxrhxo): the wave-local cohort ledger.
             # launch_ts books the ACTUAL spawn instant per item (a retry/re-drive
@@ -12573,6 +12590,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                         # race drops zero completed answers.
                         if (race and done_count[0] >= quorum
                                 and any(x is None for x in results)):
+                            if cancel_from_replay[0] is None:
+                                # est-sy342.40 cycle 4: the FIRST settle to reach
+                                # cutoff decides the bit's source — a replayed
+                                # seed or a live answer — before this same branch
+                                # arms the drain window or fires the cancel. The
+                                # seed row carries "replayed": True (one(), the
+                                # single seed site); a live answer never does.
+                                cancel_from_replay[0] = bool(r.get("replayed"))
                             _full = (explicit_quorum is not None
                                      or drain_window["s"] is not None)
                             if _full and drain_window["s"] > 0:
@@ -12672,20 +12697,27 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # sprint101 #12: per-item prompt = node goal + item goal, so the
                     # shared mission travels with every item (no 'unused' placeholder).
                     goal = node["goal"] + "\n\n" + goal
-                # est-sy342.40 cycle 3 — THE predicate, read ONCE here at entry to
-                # this item's work: a leg whose own record still carries the
+                # est-sy342.40 cycle 3/4 — THE predicate, read ONCE here at entry
+                # to this item's work: a leg whose own record still carries the
                 # spawn-time `running` status (item_had_started) had ALREADY
-                # STARTED when the previous runner died. A replayed done leg that
-                # reaches quorum on this resume boot may cancel only a leg that
-                # never left the queue, so such a leg is RECOVERED, not cancelled,
-                # and rides _PredatedQuorumCancel: the flag latched by its own
-                # wave's replay cannot speak to it. On a first boot no record is
-                # this shape, so an ordinary queued straggler — and a same-boot
-                # ladder retry — still cancel exactly where main cancels
-                # (cycle-2 hold 2). `stop` and a lane kill outrank recovery.
+                # STARTED when the previous runner died. Such a leg is RECOVERED,
+                # not cancelled — but only against a cutoff the wave's REPLAYED
+                # seeds themselves reached: it rides _ReplaySourcedQuorumCancel,
+                # which honors the recorded source cell (cancel_from_replay), not
+                # this dispatch's timing. A quorum latched by a LIVE completion on
+                # this boot cancels a marker-carrying straggler exactly like any
+                # other un-started leg (cycle-4 hold: at width 1 the third live
+                # answer predates the fourth dispatch; an explicit rerun has no
+                # replayed winners at all). On a first boot no record is this
+                # shape, so an ordinary queued straggler — and a same-boot ladder
+                # retry — still cancel exactly where main cancels (cycle-2 hold 2).
+                # `stop` and a lane kill outrank recovery; the pid in the record
+                # is never the deciding fact (an interruption can land between the
+                # marker and the pid write, or between Popen and the session).
                 _recovered_leg = item_had_started(run, node, i)
                 _leg_cancel = fo_cancel if not _recovered_leg else \
-                    _PredatedQuorumCancel(meta["_stop"], fo_cancel)
+                    _ReplaySourcedQuorumCancel(meta["_stop"], fo_cancel,
+                                               cancel_from_replay)
                 if meta["_stop"].is_set() or _leg_cancel.is_set() or _lane_killed(run, nid):
                     r = {"status": "failed", "item": item, "error": "stopped before launch",
                          "error_class": "killed" if _lane_killed(run, nid) else "cancelled",
