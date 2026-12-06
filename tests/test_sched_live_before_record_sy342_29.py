@@ -747,7 +747,7 @@ shutil.rmtree(root, ignore_errors=True)
 # same forcing point; nothing else about the graphs differs.
 
 # ------------------------------------------------------------- leg (h): partial-gate
-PG = [{"id": "tail", "type": "agent", "goal": "CAPHARV"},
+PG = [{"id": "tail", "type": "agent", "goal": "OK tail"},
       {"id": "lead", "type": "agent", "goal": "LEAD-work"},
       {"id": "hold", "type": "gate", "after": ["tail"], "after_partial": True,
        "question": "Proceed?", "options": ["go", "stop"],
@@ -757,7 +757,7 @@ PG = [{"id": "tail", "type": "agent", "goal": "CAPHARV"},
 
 
 def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
-                  drain_join=(), fake_mode=None, vacate_fn=None):
+                  drain_join=(), child_results=None, vacate_fn=None):
     """Reviewer's r29/retirement-windows.py forcings in this file's harness.
 
     Parked lanes block at their FIRST launch and are released only when the
@@ -806,8 +806,11 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
     err = [None]
 
     def child(meta, node, *a, **kw):
-        res = orig_child(meta, node, *a, **kw)
         nid = node["id"]
+        if child_results is not None and nid in child_results:
+            res = dict(child_results[nid])
+        else:
+            res = orig_child(meta, node, *a, **kw)
         if nid in armed and not armed[nid].is_set():
             want = vacate_fn(nid, res) if vacate_fn else "done"
             assert res["status"] == want, \
@@ -860,9 +863,6 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
                        WF_ALLOW_CONFLICT="1"), runs, home=root)
     env["FAKE_LOG"] = str(root / "fake.log")
     env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
-    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
-    if fake_mode:
-        env.update(FAKE_MODE=fake_mode, FAKE_NO_PROGRESS="1")
     with patch.object(wf, "ThreadPoolExecutor", _Pool), \
             patch.object(wf, "run_child", child), \
             patch.object(wf, "node_rec", record), \
@@ -887,9 +887,18 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
     return root, runs, bool(fired), err[0]
 
 
+# Leg H starts at the child-result boundary. Harvest itself is exercised by
+# test_harvest_cap_retry_ggqs.py; this leg tests what the scheduler does with
+# the resulting final partial. The runner still commits and retires both lanes.
 root, runs, h_forced, herr = drive_windows(
     "partial_gate_29", [dict(n) for n in PG], parked=["tail", "lead"],
-    victims=["tail"], wait_at=True, fake_mode="cap_harvest_ggqs",
+    victims=["tail"], wait_at=True,
+    child_results={
+        "tail": {"status": "partial", "error_class": "cap_exhausted", "ms": 0,
+                 "harvest": {"declared_status": None}, "remaining": [],
+                 "output": {"result": "census-complete"}},
+        "lead": {"status": "done", "ms": 0, "output": {"result": "ready"}},
+    },
     vacate_fn=lambda nid, res: "partial" if nid == "tail" else "done")
 o = observe(root, runs, "partial_gate_29")
 held = ev_ix(o["ev"], "gate.held", node="hold")
