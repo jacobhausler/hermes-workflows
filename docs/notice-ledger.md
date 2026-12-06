@@ -100,9 +100,12 @@ miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
 the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
 exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
 ATTEMPTED instance also gains a wake-ledger settle row (`delivered:null`,
-`error_class:"retry_exhausted"`, the id of the last try-later row — never a
-recomputed identity, so a generation an amend minted mid-send still gets its
-wake). Every miss writes an `events.jsonl` row (`notice.deferred`/
+`error_class:"retry_exhausted"`, the id the last send carried — handed across
+the send boundary, never scanned back out of the ledger or recomputed: a dead
+append erases the attempted row and a scan would settle some older open row,
+while a recompute would stamp a generation an amend minted mid-send, so the
+amended generation still gets its own wake). Every miss writes an
+`events.jsonl` row (`notice.deferred`/
 `notice.drop`; subject under `notice_event` — never `event=`, which `log()`
 would spread over the row's own event name into a lifecycle duplicate) and a
 field-loud stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run>
