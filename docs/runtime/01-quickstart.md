@@ -25,7 +25,7 @@ fails with "No such file or directory" until the first submit.
 
 ## The graph
 
-Three nodes: one draft agent, one human gate with two options, one publish
+Three nodes: one draft agent, one operator gate with two options, one publish
 agent that only runs if the answer was `ship`. The branch lives in the graph,
 not in hope: the publish node carries a `when` predicate that reads the gate's
 answer, so `hold` settles that arm with zero spawns (grammar:
@@ -248,7 +248,7 @@ names this same surface).
 | `steer/<node>[.<i>].a<n>.jsonl` + `.cursor` | runner at spawn | the per-spawn bake of addressed steering lines + its read cursor |
 | `quarantine/<node>[.<i>].jsonl` | runner | durable #61 tree-quarantine rows, one per kill/reap/fail-closed instant; shipped in 1.4.12, layout final |
 | `gates/<id>.held.json` | runner at the hold | the efp-stamped hold marker — the fact the gate is parked, before any answer |
-| `gates/<id>.json` | door on `release` (tool or UI answer) | human-gate answers |
+| `gates/<id>.json` | door on `release` (tool or UI answer) | operator-gate answers |
 | `wake.jsonl` | runner | every owner-wake attempt with its tri-state `delivered` field; no rows when the run carries no chat owner |
 | `logs/<id>.a<n>.log` | runner | per-attempt child stdout (the `log_path` the records name); attempt numbering starts at 0 |
 | `nodes/<id>[.<i>].corpus/` | runner | the banked corpse of a wall-killed lane (`work/`, `stdout_tail.txt`, `manifest.json`) — death-table row `timeout` |

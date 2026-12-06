@@ -4,7 +4,7 @@
 Run dir: $HERMES_HOME/workflows/<run_id>/
   graph.json     frozen plan          run.json      meta (hermes_bin, name, concurrency...)
   events.jsonl   append-only log      nodes/<id>.json  finished node results (efp-guarded)
-  gates/<id>.json  human gate answers inbox.jsonl     steering / kill lines dropped by the owner
+  gates/<id>.json  operator gate answers inbox.jsonl     steering / kill lines dropped by the owner
   stop.request / restart.request  marker files dropped by the owner      wf.pid  live runner pid
   side_effects.jsonl  committed side-effect journal — `wf.py recover <run>`
                       reads it back as {applied[], torn[], unprovable[], safe_redrive[]} (E16)
@@ -934,8 +934,9 @@ _WAKE_TEMPLATES = {
                             "cooperative and amendments apply at node-fire (within one scheduler "
                             "tick). This notice grants "
                             "no new scope and revokes no existing authority.",
-    "gate.held": "The workflow is HELD at a human gate. Status contains the question "
-                 "and options; release requires the human's decision. Your other work under "
+    "gate.held": "The workflow is HELD at an operator gate: you launched this run, so the "
+                 "gate is yours to answer. Status contains the question and options; decide "
+                 "and release. Your other work under "
                  "the existing mandate continues. This notice grants no new scope and "
                  "revokes no existing authority.",
     "run.failed": "The workflow execution FAILED. Status contains failed nodes, exit "
@@ -13229,7 +13230,7 @@ def build_inputs(run, node, outputs):
         n = gbyid.get(a)
         # ANSWERED-only: an `on_skip: pass` gate commits done with {"gate":"skipped",
         # "when":…} and NO answer key — nothing was decided, so nothing flows. Only
-        # records carrying a real "answer" (human, timer, check, auto_release) inject.
+        # records carrying a real "answer" (operator, timer, check, auto_release) inject.
         if n is None or n.get("type") != "gate" or a in injected or a not in outputs \
                 or not (isinstance(outputs[a], dict) and "answer" in outputs[a]):
             continue
@@ -13275,18 +13276,18 @@ def _prune_cascade_commit(run, byid, nodes, states):
 
 
 def _settle_park_hold(run, gate, byid, hm, reason):
-    """Settle a parked human-gate hold failed, loudly (park watchdog). The loud
+    """Settle a parked operator-gate hold failed, loudly (park watchdog). The loud
     notice is the run's own run.failed wake (B3 identity, one-shot by law); this
     commits the typed gate death and the events.jsonl verdict line."""
     watch = hm.get("watch") or {}
     _bs = watch.get("blocked_since")
     held_s = int(time.time() - _bs) if isinstance(_bs, (int, float)) else -1
-    err = (f"park-watchdog: human gate {gate['id']} held for {held_s}s"
+    err = (f"park-watchdog: operator gate {gate['id']} held for {held_s}s"
            + (f" with {watch.get('strikes')} consecutive undelivered owner wakes"
               if reason == "strikes" else "")
            + "; settling the gate failed instead of holding forever")
     save_node(run, gate, byid, {"status": "failed", "error": err})
-    log(run, "gate.watchdog_settled", node=gate["id"], reason=reason, kind="human-hold",
+    log(run, "gate.watchdog_settled", node=gate["id"], reason=reason, kind="operator-hold",
         strikes=int(watch.get("strikes", 0) or 0), blocked_s=held_s)
 
 
@@ -13354,7 +13355,7 @@ def gate_owner_routing(run):
 
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
-    until_argv check, and the human hold (kind="hold" — sprint101 #14):
+    until_argv check, and the operator hold (kind="hold" — sprint101 #14):
     hold_timeout expiry, default_option auto-release, gate.expired ONCE, the
     keep-holding wait under the park-watchdog floor. Zero tokens. Returns
     'released' | 'failed' | 'stopped' | 'reloaded' | 'held' (an exiting hold
@@ -13363,7 +13364,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     poll — the continuous-scheduler pass that keeps sibling work flowing while
     this gate parks; a pump-consumed marker or an out-of-band settle unwinds
     the park instead of freezing the run. The
-    answer lands in gates/<id>.json exactly like a human answer (a human
+    answer lands in gates/<id>.json exactly like an operator answer (an operator
     `release` pre-empts any park), efp-stamped so amend invalidates it. The
     wait mirror is gates/<id>.parked.json; the hold's mirror IS its read face,
     gates/<id>.held.json (gate.held / WORKFLOW_HELD logged at the caller)."""
@@ -13514,7 +13515,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         m = consume_markers()
         if m in ("stopped", "reloaded"):
             return m
-        if gate_answer_valid(run, gate, byid) is not None:   # a human pre-empted the park
+        if gate_answer_valid(run, gate, byid) is not None:   # the operator pre-empted the park
             return "released"
         if pump is not None:
             # bd_2026-11-13-oaro: a parked gate does not freeze the run. The
@@ -13549,7 +13550,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             return "failed"
         if now >= next_check:
             if kind == "hold":
-                # sprint101 #14: at expiry default_option releases like a human
+                # sprint101 #14: at expiry default_option releases like the operator
                 # answer (gate.auto_released); else gate.expired logs ONCE and
                 # the wait rides the persisted floor (tour-demo: 9.3 h).
                 _hs = int(now - hm["since"])
@@ -14721,7 +14722,7 @@ def main(run_id):
             # used to decide this one job twice).
             try:
                 cond = when_true(gate, outputs)
-            except Exception as e:  # broken 'when' FAILS SAFE: hold for the human
+            except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
             if not cond:
@@ -14837,7 +14838,7 @@ def main(run_id):
                 res = park_gate(run, gate, rs.byid, consume_markers, kind="hold")
                 if res == "stopped": return "stopped"
                 if res == "held": return f"held at {gate['id']}"
-                continue   # top of loop: the answer reads exactly like a human release
+                continue   # top of loop: the answer reads exactly like an operator release
 
         # bd_2026-11-13-oaro: the live-lane exclusion is the continuous
         # scheduler's own anti-double-spawn law — a node whose retry ladder is

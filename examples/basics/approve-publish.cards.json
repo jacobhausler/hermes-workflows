@@ -1,7 +1,7 @@
 {
   "cards": [
     {"dot": "cyan", "title": "Why it works", "items": [
-      "The minimal human-in-the-loop shape: an agent drafts, a person decides, grammar enforces that the arms are mutually exclusive",
+      "The minimal operator-in-the-loop shape: an agent drafts, the operator decides, grammar enforces that the arms are mutually exclusive",
       "Complementary when-predicates + prune make the dead arm vanish instead of hanging the run",
       "Fastest contract lap for testing gate answer plumbing end to end"
     ]},

@@ -13,7 +13,7 @@ metadata:
 
 - **Launch:** `workflow{action:"run", graph:<object>}` (or `graph_path`, `from:"<library-name>"`) → `run_id`; END YOUR TURN — `gate.held`/`run.done`/`run.failed`/`run.partial` wakes return you.
 - **Read:** `workflow{action:"status", run_id:<id>}` → `next` (do what it says), per-node `disposition`, `failed_nodes[].error_class`; `wait` blocks inline and is the only revive verb.
-- **Gate:** `workflow{action:"release", run_id, gate_id, answer}` answers a held human gate.
+- **Gate:** `workflow{action:"release", run_id, gate_id, answer}` answers a held operator gate.
 - **Re-plan:** `workflow{action:"amend", graph|patch}` replaces the plan mid-run; `diff` is the forced dry-run preview.
 - **Pre-check:** `workflow{action:"validate", graph:<object>}` — the door's whole validation, zero writes, no liveness ping; CLI: `python3 wf.py validate <graph.json>`.
 
@@ -24,7 +24,7 @@ recorded durably (`_ui` provenance on the gate receipt) and never touches a comp
 itself resumes — the parked runner commits it at the gate, else re-drive `wait`/`release`. Before disabling
 the plugin, list runs and stop each live run with `workflow{action:"stop",run_id:<id>}`.
 
-Use the `workflow` tool when a task needs independent lanes, a human gate, or a
+Use the `workflow` tool when a task needs independent lanes, an operator gate, or a
 resumable graph; for one or two independent calls, delegate instead. The authoring
 agent owns the graph and its side effects; the dashboard is a reader, not an executor.
 
@@ -59,7 +59,7 @@ launch a replacement or mutate configuration.
   machine waits use `gate.wait`. Agents and gates share bounded `when`/`on_skip`: a false
   predicate prunes the node and exclusively dependent arms (agents spawn nothing);
   `on_skip:"pass"` lets descendants run. Malformed or non-ancestor-head predicates are refused
-  before write/spawn; echo/join reject both; `when` heads are hyphen-free (`out.<id>.answer`). Route arms on `out.<gate>.answer` — any other field name resolves to None and prunes the arm SILENTLY (green run, zero wake). Probes read `out.<gate>.answer` too: `_machine: "auto_release"` marks a default, not a human. Examples `approve-publish`, `branch-on-verdict`: [grammar](references/grammar.md).
+  before write/spawn; echo/join reject both; `when` heads are hyphen-free (`out.<id>.answer`). Route arms on `out.<gate>.answer` — any other field name resolves to None and prunes the arm SILENTLY (green run, zero wake). Probes read `out.<gate>.answer` too: `_machine: "auto_release"` marks a default, not an operator answer. Examples `approve-publish`, `branch-on-verdict`: [grammar](references/grammar.md).
 - `profile` runs a node AS a named teammate: DELEGATION, not isolation — same UID, target's SOUL/memory/
   `.env`/tools; its `workflow_team.json` lists the launcher in `accept_from`; `default` is never a target; a
   provider-less node needs the target's `config.yaml` to complete the route — `model.provider` beside `model.default` or a typed pre-spawn refusal carrying the fix shape (`auto` passes).

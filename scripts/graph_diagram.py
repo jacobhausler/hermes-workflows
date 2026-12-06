@@ -126,7 +126,7 @@ def derive(graph, cards, rel_graph):
                                           else f"every {n['wait'].get('every_s', '?')}s"
                                           if isinstance(n.get("wait"), dict) else "timed wait", 3)
             else:
-                node["tag"] = "human hold"
+                node["tag"] = "operator hold"
                 node["sublabel"] = phrase(n.get("question") or goal, 4)
             if n.get("when"):
                 node["tag"] = "branch"

@@ -2,7 +2,7 @@
 
 ## The state it names
 
-A run is **orphan-held** when it is parked at a human gate (`gate.held` in
+A run is **orphan-held** when it is parked at an operator gate (`gate.held` in
 `events.jsonl`, no later release/skip, no `run.stopped`) and the session that
 launched it (`run.json` `owner.session_id`) has ended. Nobody is listening for
 that gate any more, so without this the run waits silently until it ages out of
@@ -16,7 +16,7 @@ the card window.
 - `run.json` carries an advisory `orphan_at` stamp (removed on revoke).
 - `workflow status` / `wait`: `orphan_held: true`, `waiting_on: {gate_id, since}`,
   and a `{"action":"stop","note":"owner session died; stop or re-attach"}` row
-  FIRST in `next`. The `release` row stays: a human can still answer.
+  FIRST in `next`. The `release` row stays: the operator can still answer.
 - `/wf orphans` lists unrevoked rows with the gate question.
 
 ## How it is detected
