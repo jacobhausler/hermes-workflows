@@ -3511,19 +3511,36 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             _rec = (jload(run / "nodes" / f"{nid}.json", {}) or {}) \
                 if states.get(nid) == "done" else {}
             if (states.get(nid) == "done" and _rework_hold(_rec)
-                    and not isinstance(_rec.get("rework_exhausted"), dict)
-                    and not live_ids.get(nid) and not live_ids.get(tgt)):
-                face = {"carrier": nid, "to": tgt,
-                        "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
-                        "round": 1, "phase": "fixing",
-                        "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
-                        "replaces": _rework_rec_hash(run, tgt),
-                        "feedback": _rec.get("output"),
-                        "history": [{"round": 0, "verdict": "hold", "at": now()}],
-                        "opened_at": now()}
-                _rework_face_save(run, nid, face)
-                log(run, "node.rework_open", node=nid, to=tgt, round=1,
-                    max_iters=face["max_iters"])
+                    and not isinstance(_rec.get("rework_exhausted"), dict)):
+                if live_ids.get(nid) or live_ids.get(tgt):
+                    # est-sy342.29 (lap-5 review must_fix): the live bit is
+                    # the pass-head snapshot, yet this pass's states read
+                    # already saw the HOLD commit — the lane retired between
+                    # the snapshot and the read. ONE pass, ONE verdict on that
+                    # record: defer the open to the pass that sees the lane
+                    # retired, and until then the fresh done is INVISIBLE to
+                    # dependants — exactly the mechanism the in-round live
+                    # branches below use. The carrier (and the pinned target)
+                    # go 'running'; the cone freeze runs on the way past this
+                    # branch; the settle wakes the next pass, which opens for
+                    # real and releases the cone together with the round.
+                    # Without the pin, the ready pick releases the cone off
+                    # the HOLD and settle runs it again on the APPROVE.
+                    states[nid] = "running"
+                    if live_ids.get(tgt):
+                        states[tgt] = "running"
+                else:
+                    face = {"carrier": nid, "to": tgt,
+                            "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
+                            "round": 1, "phase": "fixing",
+                            "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
+                            "replaces": _rework_rec_hash(run, tgt),
+                            "feedback": _rec.get("output"),
+                            "history": [{"round": 0, "verdict": "hold", "at": now()}],
+                            "opened_at": now()}
+                    _rework_face_save(run, nid, face)
+                    log(run, "node.rework_open", node=nid, to=tgt, round=1,
+                        max_iters=face["max_iters"])
             else:
                 continue
         cone = _rework_cone(rs.byid, tgt)
@@ -3556,6 +3573,10 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 continue
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
+        if face is None:
+            continue        # round-0 open deferred on the pass-head live pin
+                            # (carrier/target pinned above); the cone freeze
+                            # already hid every fresh in-cone commit this pass
         if face["phase"] == "fixing":
             if live_ids.get(tgt):
                 states[tgt] = "running"; states[nid] = "running"
@@ -14308,11 +14329,46 @@ def main(run_id):
         # folded since the last boundary.
         _cascade_drain(run, graph=rs.graph)
 
+        # est-sy342.29: ONE snapshot of the live ledger at the pass head,
+        # BEFORE the pass's first record read. A lane's `_drive` commits its
+        # record and only then pops its live-id (`finally`), so a pass that
+        # reads records first and the ledger later can watch a lane commit
+        # AND retire mid-pass and then read it as 'pending and not live' —
+        # launching it a second time. Reading the ledger FIRST makes the two
+        # orderings agree: live-at-snapshot lanes are excluded from this
+        # pass's launch-side decisions (their settle wakes a follow-up pass —
+        # the future completes, and the quiescence guards below refuse any
+        # terminal verdict while the snapshot holds ids); a lane NOT in the
+        # snapshot retired before it, so its commit landed before the pop
+        # that removed the id and every record read below sees that commit.
+        # No lock, no sleep, no knob. INVARIANT (est-sy342.29): a snapshot-only
+        # belief — this map nonempty while the fresh `_live()` and the `_maybe`
+        # predicate below read empty, i.e. every live-at-pass-head lane
+        # retired mid-pass — NEVER makes a decision that outlives or blocks
+        # the pass. Pass-scoped uses may join the snapshot to their fresh
+        # reads — the provisional/rework states pins, the launch exclusion,
+        # the terminal quiescence veto, and a park's pump ATTACHMENT: all are
+        # discarded at the pass end and none can strand work (the pump is
+        # re-derivation itself). A decision that survives the pass — a hold
+        # deferral into `_deferred_holds` — must be justified by fresh reads
+        # alone; where only the snapshot argued for it, the hold arm returns
+        # `pass` and the next pass re-derives from a fresh snapshot, so a due
+        # hold keeps its turn BEFORE any later-declared gate parks.
+        # Termination: every such re-pass consumes at least one mid-pass
+        # retirement, one launch retires at most once, so snapshot-only
+        # re-passes are bounded by the number of lanes the run launches.
+        # No timer, no unrelated future, no new knob.
+        _live_snap = dict(_live_ids)
+
         states, outputs, prov = {}, {}, {}
         _capped = []   # est-3acn: nodes whose COMMITTED record carries the RunBudget death
         for n in rs.nodes:
             st, rec = node_rec(run, n, rs.byid)
-            if st in ("partial", "failed") and _live_ids.get(n["id"]):
+            # est-sy342.29: the snapshot, not the live dict — the provisional
+            # verdict must be ordered WITH this iteration's record read; a
+            # mid-pass retire would otherwise settle a provisional record the
+            # pass itself read BEFORE the lane's final commit landed.
+            if st in ("partial", "failed") and _live_snap.get(n["id"]):
                 # bd_2026-11-13-oaro: a lane whose retry ladder is still live
                 # carries PROVISIONAL records — the harvest-on-death partial is
                 # the retry seam, not a verdict, and a mid-ladder failed is a
@@ -14356,12 +14412,16 @@ def main(run_id):
         # run.partial fact; the runner_exit verdict `budget_exhausted` rides
         # main()'s write at exit — run_state reads both and reports
         # status=partial + the derived budget view.
-        if _capped and not _live():
+        if _capped and not _live() and not _live_snap:
             # bd_2026-11-13-oaro: the RunBudget close stays QUIESCENT (the old
             # wave barrier used to guarantee it by draining first): a cap death
             # while siblings run defers the graceful close to the pass where
             # nothing is live — states re-derives the cap every pass, so the
             # verdict cannot be missed.
+            # est-sy342.29: the snapshot joins the quiescence — a lane that
+            # retired mid-pass reads 'pending' in this pass's stale `states`
+            # and would be named in `never_launched` although it launched and
+            # settled; the close rides the next (truly quiescent) pass.
             never = [n["id"] for n in rs.nodes if states[n["id"]] == "pending"]
             close_budget_ledger(run, meta, _capped, never)
             # exec(x245): one channel per closure — the run.budget_exhausted
@@ -14556,7 +14616,13 @@ def main(run_id):
         # ready pick below re-drives the node the current phase names, and
         # freezes the round's downstream cone. Pure function of committed
         # bytes + the live-lane ledger — a restarted runner re-derives it.
-        _rework_pass(run, rs, states, outputs, _live_ids)
+        # est-sy342.29: the rework pass reads records (jload / _rework_rec_hash)
+        # directly, so its live-lane gates take the pass-head snapshot: a
+        # mid-pass retire stays pinned 'running' this pass exactly so the
+        # ready pick cannot double-launch the fixer (the leg-G shape). An
+        # invalidated (unlinked) record is NOT revived: a node not in
+        # `_live_snap` re-drives exactly as before.
+        _rework_pass(run, rs, states, outputs, _live_snap)
 
         m = consume_markers()
         if m == "stopped": return "stopped"
@@ -14594,13 +14660,18 @@ def main(run_id):
             if not cond:
                 _gate_skip_commit(run, gate, rs.byid)
                 continue
-            # "Can work still move?" is the ONE predicate both park-deferral
-            # arms read: a lane live now, or a node this run can launch below
-            # (a park entered while work is movable MUST pump — otherwise the
-            # gate would freeze spawns the wave never blocked).
+            # "Can work still move?" is the ONE predicate both park arms read
+            # (pass-head invariant, above): a lane live now, or a node THIS
+            # pass can actually launch — the launch filter's own readiness, so
+            # a lane that retired mid-pass never defers anything on its stale
+            # 'pending' illusion (the filter below refuses to relaunch it and
+            # its truth arrives next pass). A park entered while work moves
+            # MUST pump; the snapshot term of the pump arg keeps that law for
+            # mid-pass retirements, whose fresh records may yet unlock spawns
+            # the pump pass will see.
             _maybe = [n for n in rs.nodes if kind(n).spawns is True
                       and states[n["id"]] == "pending"
-                      and not _live_ids.get(n["id"])
+                      and not _live_snap.get(n["id"])
                       and not n.get("consolidate")
                       and deps_ok(n) and deps_res(n)]
             if gate.get("wait"):
@@ -14622,7 +14693,7 @@ def main(run_id):
                 _parked_gates.add(gate["id"])
                 try:
                     res = park_gate(run, gate, rs.byid, consume_markers,
-                                    pump=(_pump if (_live() or _maybe) else None))
+                                    pump=(_pump if (_live() or _maybe or _live_snap) else None))
                 finally:
                     _parked_gates.discard(gate["id"])
                 if res == "stopped": return "stopped"
@@ -14683,10 +14754,19 @@ def main(run_id):
                 # gate is not starved behind it, and the hold re-enters its
                 # park point below the moment the run goes quiescent. The
                 # predicate is "anything can still move", not "anything is
-                # moving": work this very pass is about to launch counts
-                # (parking before it would strand siblings the hold must not
-                # touch).
+                # moving": work this very pass can launch counts (parking
+                # before it would strand siblings the hold must not touch).
+                # Only fresh reads justify it — this decision outlives the
+                # pass (pass-head invariant, above).
                 _deferred_holds.add(gate["id"])
+            elif _live_snap:
+                # est-sy342.29 lap-6 must_fix: snapshot-only belief — every
+                # lane this map calls live retired mid-pass. Deferring would
+                # keep the hold out of the pick while a later-declared machine
+                # gate parks (pump-less once the snapshot goes fresh-empty) and
+                # the due hold waits on an unrelated deadline. Re-derive: the
+                # next pass takes a fresh snapshot and the hold parks in turn.
+                return "pass"
             else:
                 # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
                 # the automatic owner wake is RUNNER-AUTHORED protocol text only —
@@ -14712,8 +14792,14 @@ def main(run_id):
         # window), and a pass that re-derived readiness without the ledger
         # would launch it a second time. The wave never needed the check; the
         # barrier WAS the check.
+        # est-sy342.29: the exclusion reads the PASS-HEAD snapshot (invariant,
+        # above) — this filter runs LATER than the states loop, so the current
+        # dict alone would re-launch a lane whose retire this pass's `states`
+        # read missed; not-in-snapshot means it retired before the pass began
+        # and the states read already saw its commit. The pass cannot
+        # disagree with its own records.
         ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
-                 and not _live_ids.get(n["id"])        # lane already live: never re-launch
+                 and not _live_snap.get(n["id"])       # lane live at pass head: never re-launch
                  and not n.get("consolidate")          # est-fanout-cell: pass-head commit above
                  and deps_ok(n) and deps_res(n)]
         if ready and _abort_flag(run):
@@ -14803,12 +14889,17 @@ def main(run_id):
             # COMMIT, not when a wave happens to drain.
             return "pass"
 
-        if _live():
+        if _live() or _live_snap:
             # bd_2026-11-13-oaro: terminal quiescence is now EXPLICIT, not a
             # wave artifact. A lane is still live, so nothing closes here —
             # no abort verdict, no fail-close, no finalize. The settle that
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
+            # est-sy342.29: the snapshot joins the veto (invariant, above) —
+            # a mid-pass retire leaves `states` stale and the terminal checks
+            # could mis-close the run. No lost wakeup: `_await_any()` returns
+            # at once on a complete/empty future set and the next pass reads
+            # the commit.
             return "pass"
         if pump_mode:
             # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached
