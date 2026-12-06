@@ -1,5 +1,117 @@
 # Changelog
 
+## 2.4.1 — 2026-12-06
+
+- fix(door): a dirty-lane verdict now rides `amend`/`wait`/`status` instead of
+  hiding in `events.jsonl` (est-sy342.21). `workflow amend` on an interrupted
+  run with a dirty lane now answers with `lane_wreckage:[{node,lane,dirty,
+  bank_patch,bank_cmd}]` — the boot refusal's shape — `applies` names the
+  BLOCKED re-drive, and the hint leads with the bank command instead of
+  promising that continuation is automatic; the lifecycle is unchanged (respawn
+  still attempted, graph swap still durable). The boot's wreckage scan moved to
+  the shared `wfcommon.lane_wreckage_scan` and is scoped to will-rerun lanes
+  (`skip_committed=True`, filtered by the ONE `node_rec` validity rule): a
+  replay-skipped node's post-commit dirt no longer holds the run hostage, while
+  a def-drifted verdict reads pending and stays scanned; the retry seam keeps
+  the unscoped scan because there the node IS about to re-run. A dead
+  interrupted run refuses fresh: `status` gains a `lane_wreckage` key,
+  `explain` names the blocker, and the `next` row carries `blocked_by` plus the
+  exact `git stash push` command (or the `wip/<node>.patch` path) — bank the
+  WIP and the same read returns a bare `wait`. Door and boot call the SAME
+  function; scan-free and fail-open laws hold at every call site. Witnessed by
+  tests/test_lane_verdict_door_sy34221.py (17/17, boot scope in-process through
+  `wf.main`).
+
+- refactor(wf): the cue publish path lost its membership guard and the
+  synthetic A10 test leg (est-sy342.23). The poller thread is the ONLY
+  fetcher-map eviction owner, so the `_cue_fold_due` publish-membership guard
+  was an unreachable branch: publish is now unconditional, and the docstring
+  describes eviction honestly — expiry is dropped when the NEXT cycle observes
+  it, not at the expiry instant, and a long in-flight fold may publish just
+  before the following scan. No behavior change for any caller (net -6 lines);
+  A5 still pins the real eviction contract in
+  tests/test_poll_storm_bound_40zxg17.py.
+
+- fix(wf): the session-close hook's tail read is now explicit against concurrent appends
+  (est-sy342.30, #791 round-3 follow-up). `wfcommon.tail_events` sampled the
+  size once, sought to `size - window`, then read to EOF, so a racing appender
+  inflated the hook's one 64 KiB budget (1,114,163 bytes measured at base for a
+  65,536 contract) and moved what "the tail" resolved to mid-read. Every read
+  now takes at most `window` bytes at the anchored offset: the caller budget is
+  a hard per-read cap and post-sample appends land in the next call's
+  snapshot. Quiescent-file behavior is byte-identical; tests/
+  test_review_pr791_round3.py pins the hook path, the uncapped ladder's
+  per-read window schedule, and per-call liveness (RED at base). No new knobs.
+
+- A parked machine gate (`wait`) no longer freezes the rest of the run's spawning. The
+  pump pass re-picked the still-pending parked gate and returned before the spawn stage,
+  so a ready wait gate stopped EVERY new launch until it settled (field-proven 2026-12-06,
+  run 20261206-122549-lap-5: zero `node.started` for 184 s after `gate.parked`): the pump
+  now looks past the gate its own park parked and falls through to the spawn stage; a hold
+  announced inside a pump pass defers exactly like the outer-path rule; and a pump pass
+  never takes a quiescent verdict around a live park (no finalize, no `graph stuck` from
+  inside the pass). The gate still commits at its own deadline mid-run, its own descendants
+  still wait, and the re-park still anchors to the first park — the documented continuous-
+  scheduling law (grammar.md, `park_gate`) is now what the code does. No new knob. Pinned
+  by tests/test_parked_gate_pump_sy34231.py (red-first at d148d05c, per-hunk mutation
+  matrix in the PR).
+
+- A fan item whose child dies `session_create_failed` now rides the node's
+  transient retry ladder instead of dead-lettering the roster at attempt 1, and a
+  fresh create failure is VISIBLE to the admission door. Field-proven 2026-12-06
+  (live 2.3.1, runs 20261206-140624-gateway-gil-diet-r4 et al.): at a full gateway,
+  titled creates fail in bursts that clear minutes later — 13 failed creates in 8
+  minutes across three runs — every fan burned its queue one item per ~34 s at
+  attempts=1, and `status seats:true` stayed green the whole storm because the
+  ledger stamped create deaths `other`. This reverses #787's terminal contract on
+  fresh evidence: the trailer death is STRUCTURAL zero tool calls, so a missing
+  state.db row is the shape of the death, not replay risk (`_STRUCTURAL_ZERO_CLASSES`
+  excuses the lookup miss for this class ONLY); positive billed-row evidence
+  (api_calls > 0) still keeps the death terminal, `retry {"transient": 0}` still
+  opts the author out, and #778's deleted rung/classifier/knob stay deleted — the
+  re-drive is the EXISTING ladder. Every create death now stamps the door ledger
+  `create_failed` — the two-sided pin on a FAST (<=60 s, the convoy wall) rc!=0
+  capture; a slow death proves the create was alive (door signal: >=1 amber, >=3
+  red, convoy semantics unmoved, `door_view` gains `create_recent` additively) —
+  and sets the RUN's refill hold: the one gate point (`_door_gate_wait`, every
+  spawn path) starts no new spawn of the run inside the backoff window — the
+  instant fan refill that fed the burst is now paced by the run's own schedule,
+  deterministically (no rate-limit jitter dice; a hold park also debits the
+  visit's red-park budget, and the door's park helper moved to the monotonic
+  clock like every other park owner). No new knob. Pinned by
+  tests/test_fan_create_retry_scf34.py (red-on-main at 3c1a352d) and the reworked
+  tests/test_session_create_terminal_scf.py; death-table, door docs, and the
+  runtime incidents class table updated.
+
+- fix(amend): the pure-append answer on live lanes is now CERTAIN, not hedged
+  (est-sy342.38, PR #809 review follow-up). `will_reset_running` had named every
+  RUNNING spawn record at admission ("Recovery with a fresh runner MAY reset
+  live work") — wrong in both directions: a live runner consumes an append at
+  node-fire and its own live lanes ride the hot reload (the `_live_ids`
+  anti-relaunch law never re-launches a running node), while a dead runner's
+  recovery re-drives each record for certain (first pass re-spawns, the respawn
+  seam reaps prior-generation survivors with proof; the solo branch never
+  adopts). The preview now splits the class: `will_reset_running` names only
+  real resets (moved def, dead spawn record, child parented outside the current
+  runner, or any live record under a dead runner), a new `will_keep_running`
+  names the lanes the live runner keeps, and `runner_live` rides whenever a
+  live record was observed so the pair is self-describing. `_spawn_rec_identity`
+  gained `ppid` (procfs/ps, absent never guessed) — unknown parentage counts as
+  reset, so every real reset stays visible and survival is promised only where
+  the engine proves it. #366's naming holds byte-shape for the dead-runner
+  class its fixtures used. New tests/test_amend_reset_semantics_sy34238.py
+  pins all seven classes plus the door note wording (17/17, RED at base: the
+  key split and the certainties); the original live run was never amended.
+
+- known issue (unchanged since 2.4.0): rework loops — a run can settle while a
+  sibling rework round is still live, and a reviewer whose fixer differs can
+  certify a fixer version that a later round supersedes. Fix in review: #808.
+
+- known issue (unchanged since 2.4.0): the continuous scheduler can launch a
+  node a second time when its lane commits and retires in the middle of a
+  scheduling pass (est-sy342.29). Seen under CI load with instant fake
+  children; no duplicate launch was found in a 188-run field scan. Present
+  since v2.2.0. Fix in review: #811.
 ## 2.4.0 — 2026-12-06
 
 - feat(wf,validate): `wait.check_timeout_s` — machine-gate probe budget
