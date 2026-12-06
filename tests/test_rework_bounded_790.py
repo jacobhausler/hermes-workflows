@@ -38,6 +38,15 @@ the door validator unpatched; `python3 tests/fake` children only.
      ONE terminal predicate (the runner's and the read model's) closes such a
      run `done` — otherwise `status` reads `interrupted` forever and `wait` /
      the watchdog respawn the runner without bound.
+  I  THE TWO-CARRIER FREEZE IS NOT A DEADLOCK (est-m6n1b, CI shard storm on
+     PR #802): when the two carriers' round-0 commits land inside ONE scheduler
+     pass window (the loaded-shard case), the transition pass must not let each
+     carrier's cone freeze mask the OTHER carrier's re-drive or its completed
+     re-review — masked pairs freeze each other every pass, one re-review never
+     launches, no settle is ever observed, and the run exits `interrupted`
+     (`graph stuck`) over two open faces. The leg pins the same-window commit
+     with a lockstep barrier so the race reddens the base tree without
+     waiting on a loaded machine.
 
 Standalone script (no pytest): python3 tests/test_rework_bounded_790.py
 """
@@ -47,6 +56,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -590,6 +600,55 @@ with patch.dict(os.environ, env, clear=True):
 check("legH wait on the closed run is terminal, not a respawn loop",
       w.get("status") == "done" and rr.call_count == 0,
       (w.get("status"), rr.call_count, faces(runs, "bnd_amendorphan")))
+
+# ---------------------------------------------------------------- leg I (est-m6n1b)
+# The shard-storm shape of leg A: two carriers on one shared fixer whose
+# round-0 reviews commit inside the same scheduler pass window. The barrier
+# makes that window deterministic instead of load-dependent: both round-0
+# children finish lockstep, so the pass that flips BOTH faces to `reviewing`
+# runs every time — and the two carriers' cone freezes must then never mask
+# each other's re-drive (pending launch) or completed re-review (settle read).
+root, runs = fresh("bnd_livelock", [
+    fix_node(),
+    rev("review_a", "a", 999),
+    rev("review_b", "b", 999)])
+_orig_child_i = wf.run_child
+_gate = threading.Barrier(2)
+_round0 = {"left": 2}
+
+
+def lockstep_round0(meta, node, *a, **kw):
+    res = _orig_child_i(meta, node, *a, **kw)
+    if node["id"] in ("review_a", "review_b") and _round0["left"]:
+        _round0["left"] -= 1
+        try:
+            _gate.wait(timeout=60)   # the second round-0 completion releases both
+        except threading.BrokenBarrierError:
+            pass                     # a child died early; the checks below speak
+    return res
+
+
+wf.run_child = lockstep_round0
+try:
+    drive(root, runs, "bnd_livelock")
+finally:
+    wf.run_child = _orig_child_i
+o = observe(root, runs, "bnd_livelock")
+ra, rb = rec_of(runs, "bnd_livelock", "review_a"), rec_of(runs, "bnd_livelock", "review_b")
+check("legI bounded round opens once per carrier",
+      len(ev_named(o["ev"], "node.rework_open")) == 2,
+      [e.get("node") for e in ev_named(o["ev"], "node.rework_open")])
+check("legI run closes done — no mutually-frozen carriers",
+      o["status"] == "done", o["status"])
+check("legI both carriers hold the durable exhausted fact",
+      isinstance(ra.get("rework_exhausted"), dict)
+      and isinstance(rb.get("rework_exhausted"), dict),
+      (ra.get("rework_exhausted"), rb.get("rework_exhausted")))
+check("legI each review ran its round-0 commit + its own re-review (2 spawns)",
+      counts(o["lines"], a="REVIEW a", b="REVIEW b") == {"a": 2, "b": 2},
+      counts(o["lines"], a="REVIEW a", b="REVIEW b"))
+check("legI no faces remain", faces(runs, "bnd_livelock") == [],
+      faces(runs, "bnd_livelock"))
 
 print(f"\n{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)

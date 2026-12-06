@@ -3531,6 +3531,20 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         for cid in cone:
             if cid in (tgt, nid) or cid in inter:
                 continue
+            if _rework_face_path(run, cid).exists():
+                # A sibling carrier with an OPEN face is not a fresh pending
+                # descendant — it is part of THIS round (the per-round fan-out
+                # law above is exactly that both carriers' re-reviews run inside
+                # the window). Masking its state to `running` strands the pair:
+                # a carrier whose branch just set its re-drive to pending never
+                # launches, a carrier whose re-review completed is read as
+                # mid-ladder forever and never settles — each pass the two
+                # freezes mask each other, zero launches, and the run exits
+                # `graph stuck` over two open faces (CI shard storm on the
+                # est-sy342.12 PR: tally {a:1, b:2}, faces kept, no exhausted
+                # stamp). The cid's own face branch below owns its state this
+                # pass; the freeze holds position for everyone else only.
+                continue
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
         if face["phase"] == "fixing":
