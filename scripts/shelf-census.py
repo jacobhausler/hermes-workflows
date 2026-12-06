@@ -60,9 +60,6 @@ HERMES_HOME_DEFAULT = _hermes_home_default()
 WF_ROOT_DEFAULT = os.path.join(HERMES_HOME_DEFAULT, "workflows")
 OUT_DEFAULT = os.path.join(HERMES_HOME_DEFAULT, "work", "shelf-census", "latest.json")
 
-CELLS_20261016 = [  # archived cell rows (library-archive/cells-<census-id>/, fixture F1-03)
-]
-
 
 def load_row(path):
     """Return (name, node_ids, kind_tags, meta) for a shelf row in either form."""

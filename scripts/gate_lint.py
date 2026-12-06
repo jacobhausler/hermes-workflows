@@ -25,7 +25,9 @@ answer — and are skipped. receipts/ is a historical evidence ledger, not shipp
 doc truth, and is deliberately out of scope.
 
 Exit 1 lists every offender as file:line:<node-id>: option '<s>' not verbatim.
-Import API: collect(root) -> Scan(gates, options_checked, violations). Stdlib only.
+Import API: collect(root) -> Scan(gates, options_checked, violations);
+sorted_violations(scan) is THE ordering every caller lists offenders in.
+Stdlib only.
 """
 from __future__ import annotations
 
@@ -44,11 +46,10 @@ _FENCE = re.compile(r"^```[ \t]*[A-Za-z0-9_-]*[ \t]*\n(.*?)^```[ \t]*$",
 
 
 class Violation:
-    __slots__ = ("rel", "line", "node", "option", "kind")
+    __slots__ = ("rel", "line", "node", "option")
 
-    def __init__(self, rel, line, node, option, kind):
-        self.rel, self.line, self.node, self.option, self.kind = \
-            rel, line, node, option, kind
+    def __init__(self, rel, line, node, option):
+        self.rel, self.line, self.node, self.option = rel, line, node, option
 
     def __str__(self):
         return (f"{self.rel}:{self.line}:{self.node}: option {self.option!r} "
@@ -60,6 +61,16 @@ class Scan:
         self.gates = gates
         self.options_checked = options_checked
         self.violations = violations
+
+
+def sorted_violations(scan):
+    """THE offender order, exported so every caller (main here, the refuse path
+    in make_public.py) lists the same sequence from one sort site: total order
+    (rel, line, node) because a file's offenders must stay together and read
+    top-to-bottom; same file:line (JSON) or same snippet (md) keeps discovery
+    order — the sort is stable, so ties ride the walk, never an option-string
+    reshuffle. Each caller keeps its own header, stream and indent."""
+    return sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node))
 
 
 def iter_gate_nodes(obj):
@@ -141,7 +152,7 @@ def lint_json_text(rel, raw):
         gates += 1
         opts_checked += len(opts)
         for o in check_node(node):
-            out.append(Violation(rel, 1, node.get("id", "?"), o, "json"))
+            out.append(Violation(rel, 1, node.get("id", "?"), o))
     return out, gates, opts_checked
 
 
@@ -164,7 +175,7 @@ def lint_md_text(rel, raw):
                 opts_checked += len(opts)
                 line = _line_of(raw, block_at + block.find(slice_))
                 for o in check_node(g):
-                    out.append(Violation(rel, line, g.get("id", "?"), o, "md"))
+                    out.append(Violation(rel, line, g.get("id", "?"), o))
     return out, gates, opts_checked
 
 
@@ -206,7 +217,7 @@ def collect(root: "str | Path" = "."):
 def main(argv):
     root = argv[1] if len(argv) > 1 else "."
     scan = collect(root)
-    for v in sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node)):
+    for v in sorted_violations(scan):
         print(v)
     print(f"GATE-LINT: {scan.gates} human gates / {scan.options_checked} "
           f"option strings checked — {len(scan.violations)} drift(s)")

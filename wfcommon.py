@@ -79,6 +79,48 @@ def iter_event_rows(run_dir):
             if isinstance(row, dict):
                 yield row
 
+_EVENTS_TAIL_WINDOW = 64 * 1024
+
+def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
+    """The ONE tail-parseable-JSONL reader for <run>/events.jsonl (the read-side
+    mirror of append_event_lines, the single writer): the last `limit` event
+    dicts, in file order. Reads a bounded byte window from the end (64 KB,
+    doubling only while `max_bytes` allows and until `limit` whole lines are
+    visible, capped by the file size) — never the whole file on big runs.
+    `max_bytes` is the CALLER's I/O budget (x222 review): the default one
+    64 KiB window is the session-close hook's original fixed read; pass
+    max_bytes=None for the file-size-bound doubling (the dashboard's budget —
+    a caller budget, not a user-facing knob). A truncated or garbled line is
+    skipped (only a torn write or a concurrent append can produce one).
+    Missing/unreadable file -> []. Decoded with errors="replace": one bad byte
+    degrades the tail, never kills a caller. Shared by the dashboard events
+    surface and orphan_watch's held-gate scan."""
+    p = Path(run_dir) / "events.jsonl"
+    try:
+        size = p.stat().st_size
+        window = _EVENTS_TAIL_WINDOW
+        while True:
+            with open(p, "rb") as f:
+                f.seek(max(0, size - window))
+                data = f.read()
+            if size <= window or data.count(b"\n") > limit:
+                break
+            if max_bytes is not None and window >= max_bytes:
+                break
+            window *= 2
+    except OSError:
+        return []
+    lines = data.decode("utf-8", "replace").splitlines()
+    out = []
+    for line in lines[-limit:]:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(ev, dict):
+            out.append(ev)
+    return out
+
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
 # finished work to buy headroom the author already paid for). Nodes without the
@@ -1055,11 +1097,33 @@ def requires_errors(nodes, parents=None):
 
 ID_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
+
+def _reject_unknown(container, allowed, field_fmt, msg_fmt, skip=()):
+    """The ONE unknown-key rejection loop of the closed grammar (exec-W3 x259
+    merge): yields (field, msg) for every key of CONTAINER outside ALLOWED,
+    byte-identical to the seven hand-spelled loops it replaced. FIELD_FMT names
+    the key as `{k}` via literal replacement (an id carrying braces stays
+    inert); MSG_FMT goes through str.format, so `{k}` / `{k!r}` name the key and
+    the allowed set renders as `{allowed}` (Python list repr) or
+    `{allowed_json}` (json.dumps repr). SKIP names keys a dedicated block below
+    reports itself (no double-report): subtracted before the sort, which yields
+    exactly what the old in-loop continue did."""
+    allowed = set(allowed)
+    for k in sorted(set(container) - allowed - set(skip)):
+        yield (field_fmt.replace("{k}", k),
+               msg_fmt.format(k=k, allowed=sorted(allowed),
+                              allowed_json=json.dumps(sorted(allowed))))
+
+
 # Closed grammar (Q2): an unknown key is a REJECTED key, never a silently ignored one.
+# W3 merge (x258): the names every node kind re-declared live ONCE here; each closed
+# set below is this shared core UNION a per-type delta. The four derived values are
+# identical to the hand-listed literals they replace.
+_NODE_SHARED_KEYS = {"id", "type", "after"}
 # `tier` is in the agent set because _resolve_models stamps it at run/amend (test_tiers
 # locks it) and the runner re-validates saved graphs — the door must never reject a
 # graph it baked itself. `reasoning` is validated per node (Q5).
-AGENT_KEYS = {"id", "type", "after", "goal", "context", "schema", "model", "provider",
+AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provider",
               "max_turns", "timeout", "inputs", "fanout", "reasoning",
               # HW-CEIL (fix/node-call-ceilings): per-node call/token ceilings,
               # validated like the other numeric budget knobs (non-negative int).
@@ -1195,7 +1259,7 @@ HARVEST_POLICIES = ("strict", "validate")   # est-ggqs: agent `harvest_policy` v
 #            author then owns polling) is recorded, not woken.
 # No tier governs run.done / run.failed / run.partial — see wf._TIERED_WAKE_EVENTS.
 WAKE_TIERS = ("full", "quiet", "silent")
-GATE_KEYS = {"id", "type", "after", "question", "options", "context", "when", "wait", "on_skip",
+GATE_KEYS = _NODE_SHARED_KEYS | {"question", "options", "context", "when", "wait", "on_skip",
              "default_option", "hold_timeout",
              # est-bwv0h: door-time parameter seam — presence gate + conditional patch
              "where", "by",
@@ -1209,7 +1273,7 @@ GATE_KEYS = {"id", "type", "after", "question", "options", "context", "when", "w
              # (`silent` = the author owns polling it; `quiet` deliberately does NOT
              # silence a hold — a held gate asks for an action, not an observation).
              "wake_tier"}
-ECHO_KEYS = {"id", "type", "after", "output",
+ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # est-bwv0h: door-time parameter seam (see GATE_KEYS).
              "where", "by",
              # est-2ek.1.603: an echo commits at the wave boundary WITHOUT a spawn, so
@@ -1276,7 +1340,7 @@ _SHA_OK = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 # pattern's only consumer (the wf.py bind est-libks pinned beside the
 # commit-edge gate died with the gate).
 _RE_BC_ITEM_TOKEN = re.compile(r"\{[A-Za-z0-9_]+\}")
-JOIN_KEYS = {"id", "type", "after", "keys", "wait"}
+JOIN_KEYS = _NODE_SHARED_KEYS | {"keys", "wait"}
 # ONE table for node kinds: closed key-set + the schedule hook. `spawns` is True
 # (agent: spawn a child when ready), False (gate: hold at the wave boundary), None
 # (echo: commit `output` verbatim at the boundary, zero tokens). Scheduling and
@@ -1422,7 +1486,7 @@ def grammar_errors(graph):
                         + f" (absent = {GRAMMAR_DEFAULT!r})"}]
     return []
 FANOUT_KEYS = {"items", "items_from", "goal", "schema", "quorum", "quorum_drain_s", "ledger",
-               "precheck_argv", "quorum_mode"}
+               "quorum_mode"}
 # ---------- est-fanout-cell (sys-96dcod): the [fan + consolidate] cell ----------
 # Owner directive (2026-10-10): a standard unit pairing WITH the fan so operators
 # get wave-consolidation — finished members flow into consolidation while the
@@ -1534,9 +1598,6 @@ def straggler_verdict(now_ts, finish_ts, launch_ts, durations_s, open_idx, *,
 
 DEFAULTS_KEYS = {"schema", "timeout", "max_turns", "reasoning", "provider", "model", "context",
                  "require_route",   # #25: bool — fail-closed pinned routes (see AGENT_KEYS)
-                 # est-2ek.1.164: the transport fallback rungs fill from graph
-                 # defaults like any defaults key (per-node key wins).
-                 "fallback_models",
                  # FB-E1 (est-orcj9.60): the after-partial consumption policy gains a
                  # graph-level default — `defaults.after_partial: true` opts EVERY
                  # agent/gate node into consuming a partial ancestor's harvest, so a
@@ -1567,8 +1628,9 @@ def _defaults_errors(d):
         errs.append({"node": None, "field": field, "msg": msg})
     if not isinstance(d, dict):
         return [{"node": None, "field": "defaults", "msg": "defaults must be an object"}]
-    for k in sorted(set(d) - DEFAULTS_KEYS):
-        E(f"defaults.{k}", "unknown key; allowed: " + json.dumps(sorted(DEFAULTS_KEYS)))
+    for field, msg in _reject_unknown(d, DEFAULTS_KEYS, "defaults.{k}",
+                                      "unknown key; allowed: {allowed_json}"):
+        E(field, msg)
     for k, hi in (("timeout", 86400), ("max_turns", 200)):
         v = d.get(k)
         if v is not None and (not isinstance(v, (int, float)) or isinstance(v, bool)
@@ -2177,16 +2239,19 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
             # ids) still surface below in one pass; only the per-type key grammar
             # (undefined without a type) is skipped via _type_keys below.
         if _type_keys is not None:
-            for k in sorted(set(n) - _type_keys):
-                # dedicated errors below own these keys (clearer messages, no double-report)
-                if t == "agent" and k == "wait":
-                    continue
-                if t == "gate" and k == "inputs":
-                    continue
-                if k in ("after_partial", "order_only"):
-                    continue  # the dedicated blocks below name the key (echo-meaningless / type)
-                E(nid, k, "unknown key; allowed: " + json.dumps(sorted(_type_keys)),
-                  example=_door_example("unknown_node_key"))
+            # dedicated errors below own these keys (clearer messages, no
+            # double-report); after_partial/order_only: the dedicated blocks
+            # below name the key (echo-meaningless / type). The skip set is the
+            # old in-loop continue, hoisted.
+            _owned = {"after_partial", "order_only"}
+            if t == "agent":
+                _owned.add("wait")
+            elif t == "gate":
+                _owned.add("inputs")
+            for field, msg in _reject_unknown(n, _type_keys, "{k}",
+                                              "unknown key; allowed: {allowed_json}",
+                                              skip=_owned):
+                E(nid, field, msg, example=_door_example("unknown_node_key"))
         for a in n.get("after", []):
             if a not in idset:
                 # w1-19: the door's example-and-did-you-mean policy applies to
@@ -2511,10 +2576,9 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "fanout", "fanout must be an object",
                       example=_door_example("fanout_shape"))
                 else:
-                    for k in sorted(set(fo) - FANOUT_KEYS):
-                        E(nid, f"fanout.{k}", "unknown key; allowed: "
-                                              + json.dumps(sorted(FANOUT_KEYS)),
-                          example=_door_example("fanout_shape"))
+                    for field, msg in _reject_unknown(fo, FANOUT_KEYS, "fanout.{k}",
+                                                      "unknown key; allowed: {allowed_json}"):
+                        E(nid, field, msg, example=_door_example("fanout_shape"))
                     if fo.get("items") is None and not fo.get("items_from"):
                         E(nid, "fanout", "fanout needs items or items_from",
                           example=_door_example("fanout_shape"))
@@ -2636,9 +2700,10 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "consolidate", "consolidate must be an object "
                                           "(keys: " + json.dumps(sorted(CONSOLIDATE_KEYS)) + ")")
                 else:
-                    for k in sorted(set(con) - CONSOLIDATE_KEYS):
-                        E(nid, f"consolidate.{k}", "unknown key; allowed: "
-                                                  + json.dumps(sorted(CONSOLIDATE_KEYS)))
+                    for field, msg in _reject_unknown(con, CONSOLIDATE_KEYS,
+                                                      "consolidate.{k}",
+                                                      "unknown key; allowed: {allowed_json}"):
+                        E(nid, field, msg)
                     _f = con.get("from")
                     if not isinstance(_f, str) or not _f.strip():
                         E(nid, "consolidate.from", "consolidate.from must name the "
@@ -3010,43 +3075,6 @@ def admission_ledger_errors(graph, run_dir=None):
 # composes with, and the stdlib-only core stays independent of the door (the door
 # delegates here; this module never imports the door).
 
-STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_policy",
-                         "provenance", "grammar", "include",
-                         # est-bwv0h: `params` — the typed launch contract (declaration
-                         # in the row; the graph IS its manifest). Supersedes the #126
-                         # run_context contract for graphs that carry it; co-declaration
-                         # is refused (one contract per graph).
-                         "params",
-                         "concurrency", "item_concurrency",  # #100: optional run-level limits
-                         # #24/#580 B2: the run-level retry ladder knob joins the
-                         # table as a FIRST-CLASS key (was door-only via an
-                         # extra_keys hack — the shelf, measured with the shared
-                         # validate_graph_full, refused what direct submission
-                         # accepted). Shape law stays door-side (_knob_errors).
-                         "retry",
-                         # est-3acn: RunBudget — an optional run-wide token cap
-                         # ({"tokens": N}); enforced pre-dispatch, graceful
-                         # budget_exhausted partial. USD is deliberately NOT a
-                         # key: token-only per the repo cost-trust law
-                         # (issue #124 scope decision 2026-10-14).
-                         "budget",
-                         # est-2ek.1.166: the version handshake — an author may
-                         # declare the minimum plugin version the graph needs;
-                         # a stale runner refuses LOUDLY at arm time, naming both.
-                         "requires_plugin",
-                         # est-2ek.1.158: the node whose output IS the run verdict.
-                         "result", "on_exit",
-                         # WF-GRAFT-1 (est-1f7cn): the graph-wide wake-noise DEFAULT
-                         # ("full" | "quiet" | "silent"); a node's own `wake_tier`
-                         # overrides it. Validated by value below; honored by
-                         # wf._wake_suppression at the notify seam.
-                         "wake_tier",
-                         # #126 (est-syim): machine-readable {run.KEY} binding contract —
-                         # {required?: [ids], defaults?: {id: non-empty str}}; shape
-                         # validated here (run_context_contract_errors), enforced at run
-                         # launch BEFORE any run write (typed missing-key refusal).
-                         "run_context"}
-
 # ---------- #509: door UX on unknown-key refusals (grammar-layer registry) ----------
 # A bare `unknown graph key; allowed: [...]` made a key that EXISTS in a known
 # grammar layer (a newer plugin, a different layer) read the same as pure junk:
@@ -3059,38 +3087,69 @@ STRUCTURAL_GRAPH_KEYS = {"name", "nodes", "description", "defaults", "model_poli
 #       the audit), the note says so explicitly;
 #   (c) a near-miss key gets the difflib-mearest accepted suggestion.
 # RELEASE LAW (AGENTS 4d): a new top-level graph key adds a row HERE with the
-# release that first accepts it; the test gate refuses a STRUCTURAL_GRAPH_KEYS
-# member with no row. Values are the first TAG at which acceptance is PROVEN
-# (tag-probe of this set / its predecessors) — never earlier, so the floor a
-# stale door prints is upgrade-sufficient, not a promise the named release
-# might still refuse. Re-derive: probe STRUCTURAL_GRAPH_KEYS membership at
+# release that first accepts it; THIS table is the single structural
+# enumeration — STRUCTURAL_GRAPH_KEYS is derived from its keys below, so a
+# member with no row cannot exist. Values are the first TAG at which acceptance
+# is PROVEN (tag-probe of this key set / its predecessors) — never earlier, so
+# the floor a stale door prints is upgrade-sufficient, not a promise the named
+# release might still refuse. Re-derive: probe the accepted top-level key set at
 # every `git tag` (tests/test_door_ux_509.py cites the recipe).
 GRAPH_KEY_MIN_VERSION = {
     "name": "0.9.0", "nodes": "0.9.0", "description": "0.9.0",
     "defaults": "1.0.1",
     "grammar": "1.1.1",
+    # #100: optional run-level limits (positive integers, validated in
+    # structural_graph_errors).
     "concurrency": "1.1.4", "item_concurrency": "1.1.4",
-    # #24 knob family's retry row: floor is the NEXT feature release (never
+    # #24/#580 B2: the run-level retry ladder knob is a FIRST-CLASS key (was
+    # door-only via an extra_keys hack — the shelf, measured with the shared
+    # validate_graph_full, refused what direct submission accepted). Shape law
+    # stays door-side (_knob_errors). Floor is the NEXT feature release (never
     # earlier than proven — a 1.4.3 door genuinely refuses top-level retry).
     "retry": "1.4.4",
     "include": "1.3.0", "model_policy": "1.3.0", "provenance": "1.3.0",
+    # est-2ek.1.166: the version handshake — an author may declare the minimum
+    # plugin version the graph needs; a stale runner refuses LOUDLY at arm
+    # time, naming both.
     "requires_plugin": "1.3.1",
+    # est-2ek.1.158: the node whose output IS the run verdict.
     "result": "1.3.2",
+    # #129: the agent reserved for terminal cleanup (workflow_nodes excludes it
+    # from the ordinary DAG).
     "on_exit": "1.3.7",
+    # est-3acn: RunBudget — an optional run-wide token cap ({"tokens": N});
+    # enforced pre-dispatch, graceful budget_exhausted partial. USD is
+    # deliberately NOT a key: token-only per the repo cost-trust law
+    # (issue #124 scope decision 2026-10-14).
     "budget": "1.3.9",
+    # est-bwv0h: `params` — the typed launch contract (declaration in the row;
+    # the graph IS its manifest). Supersedes the #126 run_context contract for
+    # graphs that carry it; co-declaration is refused (one contract per graph).
+    # #126 (est-syim): `run_context` — machine-readable {run.KEY} binding
+    # contract ({required?: [ids], defaults?: {id: non-empty str}}); shape
+    # validated in structural_graph_errors (run_context_contract_errors),
+    # enforced at run launch BEFORE any run write (typed missing-key refusal).
     "params": "1.4.0", "run_context": "1.4.0",
-    # WF-GRAFT-1: wake-noise tiers. Floor is the next feature release (never earlier
-    # than proven — a 1.3.x door genuinely refuses this key, so the hint a stale door
-    # prints stays upgrade-sufficient).
+    # WF-GRAFT-1 (est-1f7cn): the graph-wide wake-noise DEFAULT
+    # ("full" | "quiet" | "silent"); a node's own `wake_tier` overrides it.
+    # Validated by value in structural_graph_errors; honored by
+    # wf._wake_suppression at the notify seam. Floor is the next feature
+    # release (never earlier than proven — a 1.3.x door genuinely refuses this
+    # key, so the hint a stale door prints stays upgrade-sufficient).
     "wake_tier": "1.4.0",
 }
+
+# THE single structural enumeration (one table, no drift possible): the closed
+# top-level graph-key set IS the registry's key set. The door's accepted set is
+# this ∪ its own extra_keys (structural_graph_errors).
+STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 
 # The truth of THIS module — what this process loaded. plugin_version() above
 # reads plugin.yaml FROM DISK: file truth. On the reload boundary the two split
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.3.1"
+CODE_VERSION = "2.4.0"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -3384,6 +3443,7 @@ def _run_contract_refer_keys(graph):
 
 PARAM_KEYS = {"kind", "desc", "domain", "default"}
 _WHERE_KEYS = {"param", "in"}
+RUN_CONTEXT_KEYS = {"required", "defaults"}  # closed key set for the run_context contract block
 
 def params_errors(graph):
     """est-bwv0h: defects for the optional top-level `params` CONTRACT block — the typed
@@ -3425,8 +3485,9 @@ def params_errors(graph):
         if not isinstance(d, dict):
             E(f, "declaration must be an object (kind/desc/domain/default)")
             continue
-        for k in sorted(set(d) - PARAM_KEYS):
-            E(f"{f}.{k}", f"unknown key; allowed: {sorted(PARAM_KEYS)}")
+        for field, msg in _reject_unknown(d, PARAM_KEYS, f + ".{k}",
+                                          "unknown key; allowed: {allowed}"):
+            E(field, msg)
         kind_ = d.get("kind")
         if kind_ not in ("pin", "tune"):
             E(f + ".kind", 'kind must be "pin" or "tune"')
@@ -3463,8 +3524,10 @@ def params_errors(graph):
                 E(f"nodes.{nid}.where", "where must be an object {param, in}")
                 w = None
             else:
-                for k in sorted(set(w) - _WHERE_KEYS):
-                    E(f"nodes.{nid}.where.{k}", f"unknown key; allowed: {sorted(_WHERE_KEYS)}")
+                for field, msg in _reject_unknown(w, _WHERE_KEYS,
+                                                  f"nodes.{nid}.where.{{k}}",
+                                                  "unknown key; allowed: {allowed}"):
+                    E(field, msg)
                 ps = w.get("param")
                 dp = p.get(ps) if isinstance(ps, str) and ps in declared else None
                 if dp is None:
@@ -3530,8 +3593,9 @@ def run_context_contract_errors(graph):
         E("run_context", "run_context contract must be a non-empty object "
                          "(required and/or defaults)")
         return errs
-    for key in sorted(set(c) - {"required", "defaults"}):
-        E(f"run_context.{key}", 'unknown key; allowed: ["defaults", "required"]')
+    for field, msg in _reject_unknown(c, RUN_CONTEXT_KEYS, "run_context.{k}",
+                                      'unknown key; allowed: {allowed_json}'):
+        E(field, msg)
     if "required" in c:
         req = c["required"]
         if (not isinstance(req, list) or not req
@@ -3958,6 +4022,18 @@ def _ledger_ref_rewrite(row, map_head):
         return dict(row, source=_r(row["source"]))
     return row
 
+
+def _fanout_ledger_rewrite(fo, map_head):
+    """Shared include-pass ledger rewrite: when `fo` is a fanout dict carrying a
+    ledger LIST, return a copy with every row rewritten through `map_head`;
+    otherwise return None (nothing to rewrite). ONE shape check for both include
+    passes (shelf/child namespacing and parent refs) so the sixth id-ref surface
+    keeps namespacing in lockstep from a single site."""
+    if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        return dict(fo, ledger=[_ledger_ref_rewrite(r, map_head) for r in fo["ledger"]])
+    return None
+
+
 def _rewrite_child_head(h, ns):
     """Map one ref head inside the included subtree: internal -> namespaced,
     anything else kept (child-standalone validation rejects true danglers first)."""
@@ -4036,12 +4112,11 @@ def _include_namespace_child(child, alias, library_name):
         if isinstance(n.get("requires"), dict):
             n["requires"] = {ns.get(k, k): v for k, v in n["requires"].items()}
         fo = n.get("fanout")
-        if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        _led = _fanout_ledger_rewrite(fo, lambda h: ns.get(h, h))
+        if _led is not None:
             # #85: ledger rows carry '<node_id>.<path>' source refs — the sixth
             # id-ref surface, namespaced in lockstep with after/inputs/requires.
-            n["fanout"] = dict(fo, ledger=[_ledger_ref_rewrite(r, lambda h: ns.get(h, h))
-                                           for r in fo["ledger"]])
-            fo = n["fanout"]
+            n["fanout"] = fo = _led
         if isinstance(fo, dict) and isinstance(fo.get("items_from"), str) \
                 and fo.get("items") is None:
             head, _, rest = fo["items_from"].partition(".")
@@ -4335,12 +4410,11 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
                              for k, v in n["requires"].items()}
         fo = n.get("fanout")
         new_item_head = None
-        if isinstance(fo, dict) and isinstance(fo.get("ledger"), list):
+        _led = _fanout_ledger_rewrite(fo, lambda h: map_site(nid, "fanout.ledger", h))
+        if _led is not None:
             # #85: ledger source heads are parent refs at the include boundary —
             # mapped like inputs/requires (the sixth id-ref surface, in lockstep).
-            fo = dict(fo, ledger=[_ledger_ref_rewrite(r, lambda h: map_site(nid, "fanout.ledger", h))
-                                  for r in fo["ledger"]])
-            n["fanout"] = fo
+            fo = n["fanout"] = _led
         if isinstance(fo, dict) and isinstance(fo.get("items_from"), str) \
                 and fo.get("items") is None:
             head, _, rest = fo["items_from"].partition(".")
@@ -5698,8 +5772,15 @@ def wait_spec_ok(w):
 
 # Lint the publishing shapes, not the separate gate mirror: a pass-skip
 # commits done and publishes the skip record, while prune publishes nothing.
+# owner_routing (est-orcj9.215, advisory aligned at est-sy342.17): every
+# MACHINE answer carries the run's routing record — timer and check parks
+# always, a human hold via the default_option expiry arm — so the key is
+# common to all three kind faces. The record's own `via` field keeps a real
+# until_argv callback ("callback") distinguishable from the timer/auto-
+# release rides ("timer"/"auto_release") that carry routing as plain
+# run-owner metadata without ever dispatching a probe.
 GATE_OUT_COMMON = frozenset({"answer", "_def", "fp_rule_version", "at",
-                             "_machine", "_ui"})
+                             "_machine", "_ui", "owner_routing"})
 
 
 def gate_skip_output(when, fingerprint):
@@ -7990,6 +8071,60 @@ def run_summary(runs, executed=None, live=None):
     if live is not None:
         counts["live"] = live
     return {"total": len(runs), "counts": counts}
+
+
+def census_scan(root, make_row, executed_fn=None):
+    """The ONE census-scan skeleton (exec x221): the ritual the door's
+    act_list and the dashboard's _scan_runs each hand-carried — roots-merge
+    (F1 #14: primary root first, the legacy launch root appended when
+    distinct, so launch-root runs stay listed), the ONE enumeration
+    iter_run_dirs(reverse=True) (est-2ek.1.762: unique by realpath across
+    every scanned root, never raw per-root iterdir), ONE batch
+    runner_lock_states probe for the whole census (#44: one probe child +
+    one ledger read, never one probe per row), first-seen dedupe on the row
+    key, and run_summary over the COMPLETE census (callers slice pages).
+
+    make_row(r, lock_state) -> (key, row) | None is the caller's projection
+    (the door's run_state row, the dashboard's _view); it runs once per
+    scanned dir. A row lands only when truthy and its key is unseen —
+    est-1n7gx (collapse-to-one): the order is TOTAL, not traversal luck
+    (iter_run_dirs name-DESCs within each root, names unique per root so the
+    pick key cannot tie; roots ride argument order, resolved first), so the
+    first-seen pick always keeps the resolved-root row; a torn dir never
+    reaches `seen` (no row, no counter), so a valid twin behind it still
+    lands. Rows must carry "status" and "runner_live" (run_summary's joins;
+    liveness is summed as a count over LANDED rows).
+
+    executed_fn (dashboard; est-7ps8 note 2): when supplied, the count of
+    landed dirs it answers true for is supplied to run_summary as `executed`
+    — a torn dir that never lands must not inflate the counter (executed >
+    total was the probe), and the measured zero (including) rides as a
+    supplied count. An omitted executed_fn keeps the count unmeasured: the
+    `executed` key stays absent (run_summary's supplied-versus-unmeasured
+    contract, v1.0.15 key set untouched).
+
+    Returns (roots, runs, summary): `roots` is the merged scan list,
+    resolved-first — callers render roots-on-empty (act_list's public
+    `roots`, est-2ek.1.280) or carry it as the scan record's private key
+    (_scan_runs' `_roots`, rendered by _list_runs)."""
+    roots = [root]
+    legacy = launch_runs_root()
+    if legacy != roots[0]:
+        roots.append(legacy)
+    scanned = iter_run_dirs(roots, reverse=True)
+    lock_states = runner_lock_states(scanned)
+    runs, seen = [], set()
+    executed = None if executed_fn is None else 0
+    for r in scanned:
+        made = make_row(r, lock_states.get(r))
+        if made and made[0] not in seen:
+            seen.add(made[0])
+            if executed_fn is not None and executed_fn(r):
+                executed += 1
+            runs.append(made[1])
+    return roots, runs, run_summary(runs, executed=executed,
+                                    live=sum(1 for row in runs
+                                             if row["runner_live"]))
 
 # ---------- amend preview (the replay-skip law the runner applies, computed ahead) ----------
 

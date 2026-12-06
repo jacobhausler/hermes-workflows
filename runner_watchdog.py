@@ -32,8 +32,10 @@ module. What lands here is the body that shim reaches:
 Named data shapes this tick owns (shapes first, logic below):
   wake.jsonl row   {ts, event: "runner.reaped", run_id, owner,
                     id: "<run>|runner.reaped|<dead pid>", delivered,
-                    text, error?}          (one row per death scene, deduped
-                    by id; text carries the v1.4.10 bidirectional notice)
+                    text, error?, schema, key}  (one row per death scene,
+                    deduped by id, persisted through wf._wake_append — the
+                    ledger's ONE funnel; text carries the v1.4.10
+                    bidirectional notice)
   redrive.request  {at, expires_at, reason, tries}   (run dir; epoch
                     seconds; one-shot, self-expiring)
   events.jsonl     watchdog.redrive_scheduled {at, expires_at, reason}
@@ -118,6 +120,26 @@ def _load_door():
     door = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(door)
     return door
+
+
+_WAKE_APPEND = None
+
+
+def _wake_funnel():
+    """The ONE wake.jsonl append funnel: wf.py's `_wake_append`, bound lazily
+    by-path (the same sibling law as _load_door; lazy so a tick that never
+    reaps never pays the runner's import). Routing the reap receipt through
+    the funnel gives every ledger row the shared schema stamp, the `key`
+    read-compat alias, bearer redaction, and the never-raises record-write
+    law — this module must not keep its own slice of the append."""
+    global _WAKE_APPEND
+    if _WAKE_APPEND is None:
+        spec = importlib.util.spec_from_file_location(
+            "_hw_watchdog_wf", Path(__file__).resolve().parent / "wf.py")
+        assert spec is not None and spec.loader is not None
+        _WAKE_APPEND = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_WAKE_APPEND)
+    return _WAKE_APPEND._wake_append
 
 
 # ---------- reap scene ----------
@@ -205,8 +227,10 @@ def _notify_reap(r, pid, lanes, plan):
                                     if isinstance(out, dict) else "native: bad receipt")
             except Exception as exc:
                 rec["error"] = f"wake-prep: {type(exc).__name__}"
-        with open(Path(r) / "wake.jsonl", "a") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if not _wake_funnel()(Path(r), rec):
+            # x112 review: the funnel reports the write outcome — no row, no
+            # 'recorded'. Main returned 'failed' here; honest degradation.
+            return "failed"
         return "delivered" if rec["delivered"] else "recorded"
     except Exception:
         return "failed"

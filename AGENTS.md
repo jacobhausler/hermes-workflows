@@ -185,87 +185,11 @@ publication guards, and crash recovery.
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
-  `budget_exhausted` (est-3acn): a RunBudget cap refused the spawn BEFORE submit and billed nothing;
-  the cap law — tokens-only, the capped-commit boundary gates (est-ps8i9), and
-  `budget_cause=budget_exhausted` on gate-demotes (est-6ig3s) — is in references/operations.md.
-  `seat_wait` (est-g2xx): no global agent seat (`WORKFLOW_MAX_SEATS`) freed within the node wall — the spawn never happened.
-  `door_wait`: the W0 admission door refused the spawn before Popen (create
-  RATE bound; `WORKFLOW_DOOR=off` fail-open).
-  `seat_unsupported` (est-g255): the semaphore was full and the host exposes no process-ancestry
-  channel (neither `/proc` nor `ps`), so a nested runner cannot prove which held seat is its own
-  lending ancestor — refused at once instead of deadlocking to `seat_wait`; nested runners on such
-  a host are unsupported (set `WORKFLOW_MAX_SEATS=0` there). A fan-out item waiting on a seat when
-  `quorum` is met ends `cancelled` and never spawns.
-  `seat_cap` (est-2ek.1.856): the seat-cap knob (`WORKFLOW_MAX_SEATS` env or config
-  `workflows.max_seats`) named a non-integer, or a value outside [4, 128] that is not the
-  explicit `0` off-sentinel. The door refuses the
-  whole launch before any write or spawn; an already-running runner fails the node. Never
-  retried, never silently defaulted to `SEATS_DEFAULT`.
-  `left_live_descendants` (#61): process-tree liveness law — believed-empty groups,
-  recursive re-adoption, unreadable /proc fail-closed, and the #448 reaped verdicts are
-  folded for the hint cap: [references/example-tour.md](references/example-tour.md)
-  §Class notes: left_live_descendants.
-  `stale_graph` (est-byft8): a spawn that queued on the global agent seat and reached
-  the Popen instant AFTER an amend moved its effective fingerprint is refused typed —
-  the queued definition never launches. The comparison is the replay-skip efp law
-  itself (budgets are not work: a timeout/max_turns-only amend never refuses), so a
-  reload would re-drive exactly the nodes the guard refuses. The scheduler consumes
-  `restart.request` within one tick (bd_2026-11-13-oaro), reloads, and re-drives the
-  node under the CURRENT
-  definition; the refusal releases its seat ticket and is outside both retry ladders.
-  An unreadable `graph.json` at the check fails OPEN (the guard catches detected
-  staleness, never invents a death).
-  `config_input` (est-tmuu, window retimed by est-f6a4i): a child that dies rc!=0
-  within ~3.5 s of spawn (`WF_CONFIG_INPUT_WINDOW_MS` retimes the window) AND whose capture carries a provider/alias config-error marker (`Unknown
-  provider '<alias>' …`) is a deterministic INPUT error, not transient transport — the node
-  fails on the FIRST attempt (the class is outside both retry ladders, the respawn budget is
-  never burned) and the error names the fix: the node's provider pin or the seat config.
-  `fatal_quota` (#24): a 429 whose own text carries a reset horizon beyond the run's
-  reach — fails on the FIRST attempt (the retry ladder cannot beat a multi-day reset)
-  and stamps the model into the seat quota cache; the door then refuses a launch on
-  that model until the horizon passes (one recovery ping first).
-  `lease_busy`: a child that exited rc=130 with the CLI's own fail-closed lease notice
-  (`Stopped waiting for another Hermes process on this session. Your message was not
-  processed.`) lost the session-lease race — another Hermes process held the session
-  for the whole CLI lease wait (~30 min field-measured) and the message never reached
-  the model. A pure collision, never a verdict on the work: ONE bounded re-drive as a
-  FRESH session under the next attempt key (`#a{n+1}`, never `--continue` of the busy
-  one — that lease belongs to someone else), preceded by `node.retrying
-  error_class=lease_busy` and the 5 s bounded backoff. The tool-progress gate is
-  inverted here on purpose: the CLI's notice PROVES nothing of the attempt ran, so the
-  replay-safety evidence the other bounded classes need cannot exist; a harvestable
-  fenced answer still outranks the class (#4 harvest law runs first). A rc=130 death
-  WITHOUT the notice keeps its existing classification untouched.
-  `ratelimit` (#54): a credential-window 429 — the child's stdout carries the CLI's
-  own `... credentials are rate-limited for <model> ...` banner. Classified BEFORE
-  transport/fatal_quota (the banner wins even when quota phrases co-occur: this death
-  never stamps the quota cache — the seat is fine, the credential window is closed).
-  The node PARKS at jittered ~5-minute intervals (300 s ± 20% default; run.json
-  meta keys `ratelimit_interval`/`ratelimit_jitter`). The wall is a real
-  bound: a park fires only when the WORST-CASE jittered wait (interval × (1 + jitter))
-  plus a real respawn window (≥ 15% of the wall, floor 0.25 s) still fit inside it —
-  otherwise zero parks — the deadline is rechecked after the wait, and every spawn
-  after a park is CLAMPED to the remaining wall (a park can never buy a fresh full
-  timeout). A banner death discovered AFTER a ladder respawn reaches the same park
-  (the transient ladder hands it over, attempts included). The wait also observes the
-  fan-out quorum cancel: a satisfied quorum never waits out a parked straggler.
-  Each park emits `node.retrying error_class=ratelimit backoff_s=N`;
-  give-up commits the verbatim banner as the error text (plus `ratelimit_banner`) so
-  a dispatcher can switch model instead of requeue.
-  `route_unavailable` (#25): a pinned route the door's ping affirmatively proved dead
-  or answered-from-the-fallback-ladder (submit refusal), or a committed served_model
-  that contradicts the door's alive-proof (commit hold) — never silent fallback billing.
-  `incomplete_work` (digest 29d / 64c6772b): a node with `repo: <lane>` committed done/partial while
-  the lane still had uncommitted TRACKED changes — the runner refuses the false hand-off and the
-  record carries `lane_dirty` porcelain; commit in the lane, then amend/re-run re-drives the node.
-  `lane_wreckage` (est-2ek.1.660): the boot-time twin of the lane gate — a (re-)drive whose graph
-  declares `repo:` lanes is checked at STARTUP (`git status --porcelain --untracked-files=no`, the
-  #80 boot-sweep shape: admission blocked BEFORE any Popen, never a silent continue). A dirty lane
-  refuses the re-drive — the child would execute onto the dead attempt's uncommitted wreckage and
-  false-green on it hours later. The typed failure names the dirty files and both banking paths:
-  `git stash push -m redrive:<run>:<node>` in the lane, or a patch at `<run>/wip/<node>.patch`.
-  Bank the WIP and the re-drive proceeds; untracked files never block, git-unable lanes fail open,
-  and an undeclared lane is never scanned (scan-free law).
+  Per-class law — signature -> where it surfaces -> the one documented repair —
+  is [references/death-table.md](references/death-table.md): the ONE per-class
+  text, one row per class, pinned to the code both ways
+  (`tests/test_docs_hw-3c2.py`); the classes grouped by kind:
+  [docs/runtime/03-incidents.md](docs/runtime/03-incidents.md).
 - A child that dies after printing a valid fenced answer (rc≠0, wall, cap) is committed as
   `status: partial` with the death cause kept as `error_class`; the harvest stays readable, but a
   plain after-edge does NOT release onto it — the descendant fails typed `blocked_by_partial_ancestor`

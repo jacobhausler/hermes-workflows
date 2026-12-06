@@ -52,7 +52,7 @@ all 14 lines. Allow-listed via the `exhaust` guard pattern.
 
 ## Publish-tree exclusions (scripts/make_public.py)
 
-Current set (verified against `EXCLUDE_DIRS`/`EXCLUDE_PATTERNS` in
+Current set (verified against `EXCLUDE_PATTERNS` in
 `scripts/make_public.py`, not the 2026-09-24 pass-time state):
 `docs/PUBLISH-SCRUB.md`, `.git/`, `__pycache__`, `tests/home*`, `*.log`.
 `.github/`, `.gitignore` and `examples/**` now SHIP (the pass-time
