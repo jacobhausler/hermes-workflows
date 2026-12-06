@@ -82,7 +82,7 @@ outp = rec.get("output") or {}
 check("#12b wait-all: cancelled_items carries no value (nothing was cancelled)",
       not outp.get("cancelled_items") and outp.get("failed_items") == 0,
       json.dumps(outp)[:200])
-check("#12b wait-all: all 3 items committed", len(outp.get("items") or []) == 3,
+check("#12b wait-all: all 3 items committed", len(wfcommon.fan_items_view(outp)) == 3,   # est-sy342.42 derived view
       json.dumps(outp)[:200])
 check("#12b wait-all: run done, no node.failed",
       out.startswith("WORKFLOW_DONE c3-wait-all")
@@ -98,7 +98,7 @@ rec = json.loads((r / "nodes/fan.json").read_text())
 outp = rec.get("output") or {}
 check("#12b wait-all + one death: node commits done with failed_items == 1",
       rec.get("status") == "done" and outp.get("failed_items") == 1
-      and len(outp.get("items") or []) == 2, json.dumps(rec)[:250])
+      and len(wfcommon.fan_items_view(outp)) == 2, json.dumps(rec)[:250])   # est-sy342.42 derived view
 check("#12b wait-all + one death: cancelled_items carries no value, run done",
       not outp.get("cancelled_items") and out.startswith("WORKFLOW_DONE c3-partial"),
       json.dumps(outp)[:200])
