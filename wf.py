@@ -2911,7 +2911,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         return [], {}
 
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
-           retry_queued=None):
+           retry_queued=None, tid_out=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
     (tests, CLI, tool hosts without a session env) writes NOTHING — the door's
     silent degradation, unchanged. The transition instance (B3 law) is a
@@ -2953,6 +2953,12 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     or the coalescer's trailing re-check. A miss with a re-drive armed says
     notice.deferred with the retry handle; any other miss says notice.drop,
     the loss main reported.
+    `tid_out` (optional dict) receives THIS call's attempted instance id under
+    `tid_out["tid"]` the moment the identity resolves — before the funnel,
+    before the POST, before any ledger write. The terminal ladder carries it
+    into the settle seam (est-sy342.46): the id a send attempted is what the
+    settle stamps, and the probe may not re-derive it from wake.jsonl, because
+    a dead append erases exactly the row a re-derive would need.
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
@@ -2985,6 +2991,8 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             # WORKFLOW_WAKE_RECORD_FAILED). Silence here was the gravity hole.
             print(f"WORKFLOW_WAKE_UNMAPPED_EVENT {run.name} {_wake_safe(event)}")
         tid = _wake_tid(run.name, event, disc)
+        if tid_out is not None:
+            tid_out["tid"] = tid
         trio = _wake_subject_fields(run, key, node=node, graph=graph)
         _rows, settled = _wake_ledger_read(run)
         if tid in settled:
@@ -15240,39 +15248,43 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     if graph is None and nodes is not None:
         graph = {"nodes": nodes}
     delays = _wake_terminal_retry_delays()
-    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays))
+    carried = {}
+    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays),
+                 tid_out=carried)
     if out == "undelivered":
         for i, delay in enumerate(delays):
             time.sleep(delay)
             out = notify(run, event, key=key, graph=graph,
-                         retry_queued=i + 1 < len(delays))
+                         retry_queued=i + 1 < len(delays), tid_out=carried)
             if out != "undelivered":
                 break
     if out == "undelivered":
-        _notify_terminal_exhausted(run, event)
+        _notify_terminal_exhausted(run, event, carried.get("tid"))
     return out
 
 
-def _notify_terminal_exhausted(run, event):
+def _notify_terminal_exhausted(run, event, tid):
     """est-sy342.22: the exit ladder ran out — SETTLE the instance that was
-    ATTEMPTED. The id comes back from the ladder's LAST try-later wake row,
-    never recomputed from the current graph: an amend landing during the
-    final send mints a generation that was never attempted, and stamping IT
-    closes the wrong row and dedupes the new generation's first wake (r807
-    must_fix 2 — main sends it). The settle row (delivered:None, error_class
-    retry_exhausted) closes the open row under the ledger's dedupe law, so an
-    owner reading wake.jsonl alone sees the final observed outcome on a run
-    with no boundary left. The LOSS itself was already named on marker/events/
-    stdout by the final attempt, whose retry_queued=False said nothing more
-    will re-drive. Fail-open: no attempted id, no settle row — the miss stays
-    visible as a try-later row exactly as before this seam."""
+    ATTEMPTED. The id is the one the LAST send carried, handed through the
+    ladder's `tid_out` seam; est-sy342.46 removed the ledger scan that used to
+    re-derive it. A scan settles the WRONG instance when a dead append left
+    the attempted row never recorded (WORKFLOW_WAKE_RECORD_FAILED): the stamp
+    rides an older open row, closes its retry path, and the instance the send
+    actually attempted stays nowhere in the probe (r807d carried follow-up,
+    reproduced by the append-fault adversarial). Never recomputed from the
+    current graph either: an amend landing during the final send mints a
+    generation that was never attempted, and stamping IT closes the wrong row
+    and dedupes the new generation's first wake (r807 must_fix 2 — main sends
+    it). The settle row (delivered:None, error_class retry_exhausted) closes
+    the open row under the ledger's dedupe law, so an owner reading wake.jsonl
+    alone sees the final observed outcome on a run with no boundary left. The
+    LOSS itself was already named on marker/events/stdout by the final
+    attempt, whose retry_queued=False said nothing more will re-drive.
+    Fail-open: no attempted id, no settle row — the miss stays visible as a
+    try-later row exactly as before this seam."""
+    if tid is None:
+        return
     try:
-        rows, _ = _wake_ledger_read(run)
-        tid = next((r.get("id") for r in reversed(rows)
-                    if r.get("event") == event and r.get("delivered") is False
-                    and r.get("id")), None)
-        if tid is None:
-            return
         _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
                            "id": tid, "delivered": None,
                            "error": "terminal retry ladder exhausted",
