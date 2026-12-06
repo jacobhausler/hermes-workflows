@@ -112,7 +112,9 @@ last boundary for that instance: any row still `deferred` under the settled id
 flips to `dropped` with it (`_notice_abandon`) — an id-less later miss can
 never name it to flip, and a deferral may not outlive the runner. That flip
 names itself like any other loss (`notice.drop` event, field-loud
-`WORKFLOW_NOTICE_DROP` stdout line, the flipped row's own fields). Every miss writes an
+`WORKFLOW_NOTICE_DROP` stdout line, the flipped row's own fields; the naming
+is isolated per row and per channel — a faulted report line forfeits only its
+own line, never a later row's event). Every miss writes an
 `events.jsonl` row (`notice.deferred`/
 `notice.drop`; subject under `notice_event` — never `event=`, which `log()`
 would spread over the row's own event name into a lifecycle duplicate) and a

@@ -1787,12 +1787,14 @@ def _wake_append(run, rec):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return True
     except OSError as e:              # probe un-writable: loud on stderr, never fatal
-        try:                          # est-sy342.46 r4 (R6): the REPORT may die
+        try:                          # est-sy342.46 r4/r5 (R6): the REPORT may die
             print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
                   file=sys.stderr, flush=True)
-        except OSError:               # (EPIPE at runner shutdown); a dying
-            pass                      # report must not relabel the attempt —
-        return False                  # the never-raises law IS the contract
+        except Exception:             # any stream fault — ValueError on a CLOSED
+            pass                      # stream is not an OSError subclass (r5); a
+        return False                  # dying report must not relabel the
+                                      # attempt. The never-raises law IS the
+                                      # contract; a diagnostic never changes it.
 
 def _wake_rev(run):
     """Durable amendment generation: how many graph.amended events the run's own
@@ -2776,10 +2778,19 @@ def _notice_abandon(run, tid):
             # would, from the row's own fields, after the durable write. The
             # ordinary path flipped its rows inside _notice_miss already, so
             # this fires only for the abandonment and never duplicates.
+            # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
+            # forfeits its own line only; every flipped row's events.jsonl
+            # name is attempted regardless of an earlier stdout fault.
             for r in flipped:
                 cls = r.get("class") or "unknown"
-                log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
-                emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+                try:
+                    log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+                except Exception:
+                    pass
+                try:
+                    emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+                except Exception:
+                    pass
     except Exception:
         pass
 

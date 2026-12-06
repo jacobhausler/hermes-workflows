@@ -458,6 +458,94 @@ check("accepted delivery + dead append + dead report: verdict stays delivered,"
       and marker(r3f) == [],
       f"{v3f} {POSTED[_p3f:]} {wake_rows(r3f)} {marker(r3f)}")
 
+# ---- 3g (r5 R6/R7): the never-raises law must survive the CLOSED-stream
+# class, and abandonment naming must be isolated per row and channel.
+# (a) two deferrals under the one attempted id + a stdout fault on the FIRST
+# WORKFLOW_NOTICE_DROP line: the second row's events.jsonl name must survive
+# the first row's stdout death (b3e0225 aborts the loop — one event, zero
+# lines; the fix reports 2 events, the fault counted, both rows dropped).
+# (b) the §3f twin where the report stream is CLOSED, not broken: a closed
+# text stream raises ValueError (no OSError relation), so the r4 guard alone
+# still escapes into notify's broad handler — accepted wake re-labeled, the
+# adapter re-entered, delivered id tombstoned. Red-first at b3e0225. ----
+class _OneDropFault(io.StringIO):
+    def __init__(self):
+        super().__init__()
+        self.faults = 0
+    def write(self, s):
+        if s.startswith("WORKFLOW_NOTICE_DROP") and not self.faults:
+            self.faults += 1
+            raise BlockingIOError(11, "simulated one-shot stdout fault on a drop line")
+        return super().write(s)
+
+class _ClosedErr(io.TextIOBase):
+    def write(self, *a):
+        raise ValueError("simulated closed stream")
+    def flush(self):
+        raise ValueError("simulated closed stream")
+
+r3g = mk_run("defer-name-fault")
+_p3g = len(POSTED)
+_buf3g = _OneDropFault()
+_real_deliver_3g = wf._wake_deliver
+_att3g = []
+def _transport_3g(rec, sid, text, tid, owner=None):
+    _att3g.append(tid)
+    if len(_att3g) == 3:
+        raise OSError(32, "simulated: final rung never returned a disposition")
+    rec["error_class"] = ["native_retry", "transport_error"][len(_att3g) - 1]
+    return False
+wf._wake_deliver = _transport_3g
+try:
+    with redirect_stdout(_buf3g):
+        v3g = wf._notify_terminal(r3g, "run.failed", key="gen-name",
+                                  graph={"nodes": []})
+finally:
+    wf._wake_deliver = _real_deliver_3g
+ev3g = miss_events(r3g)
+_mk3g = marker(r3g)
+check("3g abandonment survives a stdout fault per row and channel: BOTH rows' "
+      "notice.drop events land despite the first drop-line fault; both marker "
+      "rows dropped; the fault itself counted (silent-safe miss)",
+      len(_mk3g) == 2 and all(r.get("outcome") == "dropped" for r in _mk3g)
+      and len([e for e in ev3g if e["event"] == "notice.drop"]) == 2
+      and _buf3g.faults == 1
+      and len(set(_att3g)) == 1
+      and all(r.get("tid") == _att3g[0] for r in _mk3g),
+      f"{v3g} {ev3g} {_mk3g} faults={_buf3g.faults}")
+check("3g exactly ONE drop line reaches stdout — the faulted first write is "
+      "gone, the healthy second row's line lands (pre-fix: zero lines)",
+      sum(1 for l in _buf3g.getvalue().splitlines()
+          if l.startswith("WORKFLOW_NOTICE_DROP")) == 1, _buf3g.getvalue()[:200])
+r3g2 = mk_run("defer-closed-stderr")
+_p3g2 = len(POSTED)
+QUEUE[:] = ["deliver", "deliver"]
+_real_open_g = builtins.open
+class _FailAppendG:
+    def __init__(self):
+        self.armed = True
+    def __call__(self, path, mode="r", *a, **kw):
+        if self.armed and str(path).endswith("wake.jsonl") and mode == "a":
+            self.armed = False
+            raise OSError(28, "simulated ENOSPC at the disposition append")
+        return _real_open_g(path, mode, *a, **kw)
+_gf = _FailAppendG()
+builtins.open = _gf
+_real_err_g = sys.stderr
+sys.stderr = _ClosedErr()
+try:
+    with redirect_stdout(io.StringIO()):
+        v3g2 = wf._notify_terminal(r3g2, "run.failed", key="gen-closed", nodes=NODES)
+finally:
+    sys.stderr = _real_err_g
+    builtins.open = _real_open_g
+check("3g closed stderr (ValueError class, not OSError): accepted wake stays "
+      "delivered, exactly one POST, zero ledger rows (no tombstone of the "
+      "delivered id), no deferral",
+      v3g2 == "delivered" and len(POSTED) == _p3g2 + 1 and len(QUEUE) == 1
+      and wake_rows(r3g2) == [] and marker(r3g2) == [],
+      f"{v3g2} {POSTED[_p3g2:]} {wake_rows(r3g2)} {marker(r3g2)}")
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]
