@@ -137,10 +137,9 @@ class Force:
     observes retirement as `_drive` returning, i.e. after its `finally` popped
     the live-id. No record and no scheduler decision is replaced."""
 
-    def __init__(self, victims, siblings, shield, start_cap, mode="after-read"):
+    def __init__(self, victims, siblings, start_cap, mode="after-read"):
         self.victims = list(dict.fromkeys(victims))   # declaration order
         self.siblings = set(siblings)
-        self.shield = shield
         self.mode = mode                    # retire vs the victim's record read
         self.start_cap = start_cap          # unbounded-loop guard
         self.parked = {}                    # id -> (release_ev, retire_ev)
@@ -295,7 +294,7 @@ class Force:
         return log
 
 
-def drive_forced(root, runs, rid, graph, victims, siblings=(), shield=None,
+def drive_forced(root, runs, rid, graph, victims, siblings=(),
                  start_cap=6, mode="after-read"):
     """Run wf.main with the force installed."""
     r = runs / rid
@@ -309,7 +308,7 @@ def drive_forced(root, runs, rid, graph, victims, siblings=(), shield=None,
         os.close(wf._LOCK_FD)
         setattr(wf, "_LOCK_FD", None)
     wf._EXIT_WRITTEN[0] = False
-    f = Force(victims, siblings, shield, start_cap, mode)
+    f = Force(victims, siblings, start_cap, mode)
     orig_log, orig_child = wf.log, wf.run_child
     wf.ThreadPoolExecutor = f.tracked_executor
     wf.log = f.log_wrapper(orig_log)
@@ -377,8 +376,9 @@ shutil.rmtree(root, ignore_errors=True)
 # tests/test_rework_bounded_790.py). Both carriers always HOLD at max_iters=1:
 # each reviewer's honest total is 2 starts (round 0 + one re-review). review_b is
 # the forced victim (the reviewer's adversary forced exactly this node);
-# review_a stays parked until the round's invalidation of `fix` shields it, so
-# the leg pins the victim's double launch, never the sibling's timing luck.
+# review_a stays parked until its round opens — the release rides the
+# `node.rework_open` latch — so the leg pins the victim's double launch,
+# never the sibling's timing luck.
 BND = {"nodes": [
     {"id": "fix", "type": "agent", "goal": "FIXIT-work"},
     {"id": "review_a", "type": "agent", "after": ["fix"],
@@ -392,7 +392,7 @@ BND = {"nodes": [
 def leg_b(rid, nodes):
     root, runs = fresh(rid)
     f = drive_forced(root, runs, rid, nodes,
-                     victims=["review_b"], siblings=["review_a"], shield="fix")
+                     victims=["review_b"], siblings=["review_a"])
     o = observe(root, runs, rid)
     face_dir = runs / rid / "rework"
     left = sorted(p.name for p in face_dir.glob("*.json")) if face_dir.is_dir() else []

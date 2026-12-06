@@ -14444,13 +14444,11 @@ def main(run_id):
         # freezes the round's downstream cone. Pure function of committed
         # bytes + the live-lane ledger — a restarted runner re-derives it.
         # est-sy342.29: the rework pass reads records (jload / _rework_rec_hash)
-        # directly, so its live-lane gates take the pass-head snapshot: a lane
-        # that retired mid-pass must stay pinned 'running' for THIS pass (its
-        # fresh commit is invisible to the states read that preceded the
-        # retirement), exactly so the ready pick below cannot double-launch the
-        # fixer (the leg-G forcing shape: three fixer starts, one round). A
-        # deliberately invalidated record is NOT revived by the snapshot: an
-        # unlinked node that is not in `_live_snap` re-drives exactly as before.
+        # directly, so its live-lane gates take the pass-head snapshot: a
+        # mid-pass retire stays pinned 'running' this pass exactly so the
+        # ready pick cannot double-launch the fixer (the leg-G shape). An
+        # invalidated (unlinked) record is NOT revived: a node not in
+        # `_live_snap` re-drives exactly as before.
         _rework_pass(run, rs, states, outputs, _live_snap)
 
         m = consume_markers()
@@ -14621,20 +14619,12 @@ def main(run_id):
         # window), and a pass that re-derived readiness without the ledger
         # would launch it a second time. The wave never needed the check; the
         # barrier WAS the check.
-        # est-sy342.29: the exclusion reads the PASS-HEAD snapshot, not the
-        # live dict. This filter runs LATER than the pass-head states loop,
-        # so a lane that retired mid-pass arrives here in one of two shapes:
-        # its read preceded the commit — `states` says 'pending' while the
-        # current dict already says 'not live', which is the second launch
-        # the snapshot pin refuses; the settle wakes the next pass and sees
-        # the commit — or its read followed the commit — `states` says the
-        # fresh record, the filter cannot re-launch a non-pending node, and
-        # `_rework_pass` hides that record from dependants in any pass whose
-        # face opening the same pin defers. Not-in-snapshot => it retired
-        # before the pass began, so its record was already committed when
-        # the states loop read it (commit precedes the pop in `_drive`) and
-        # this filter sees the truth. Either way the pass cannot disagree
-        # with its own records.
+        # est-sy342.29: the exclusion reads the PASS-HEAD snapshot (invariant,
+        # above) — this filter runs LATER than the states loop, so the current
+        # dict alone would re-launch a lane whose retire this pass's `states`
+        # read missed; not-in-snapshot means it retired before the pass began
+        # and the states read already saw its commit. The pass cannot
+        # disagree with its own records.
         ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
                  and not _live_snap.get(n["id"])       # lane live at pass head: never re-launch
                  and not n.get("consolidate")          # est-fanout-cell: pass-head commit above
@@ -14732,14 +14722,11 @@ def main(run_id):
             # no abort verdict, no fail-close, no finalize. The settle that
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
-            # est-sy342.29: the snapshot joins the guard. A lane live at the
-            # pass head that retired mid-pass left this pass's `states`
-            # reading it 'pending' (the record was written AFTER the states
-            # read); without the veto, the terminal checks below could close
-            # the run `graph stuck` / mis-report the settle. No lost wakeup:
-            # the lane's future is complete (or `_live()` above holds), and
-            # loop()'s `_await_any()` returns at once on a complete future —
-            # the next pass re-derives from the now-visible commit.
+            # est-sy342.29: the snapshot joins the veto (invariant, above) —
+            # a mid-pass retire leaves `states` stale and the terminal checks
+            # could mis-close the run. No lost wakeup: `_await_any()` returns
+            # at once on a complete/empty future set and the next pass reads
+            # the commit.
             return "pass"
         if pump_mode:
             # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached
