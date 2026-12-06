@@ -16,9 +16,12 @@
   advisory, once per run, and re-earns itself next cycle; first observation
   slips by at most one poll period, margin turns). The poller folds each
   demanded key at most once per BUDGET_CUE_POLL_S, publishes without
-  holding a lock across the fetch, skips mid-fetch keys, and STOPS folding
-  a key two periods after its last demand stamp — bounded and
-  self-cleaning at every scale. Measured on this mechanism (leg B, width-8
+  holding a lock across the fetch, folds its due list on the one poller
+  thread so cycles cannot overlap, and DROPS a key — fetcher and published
+  snapshot together — once its demand ages past two periods, so an idle
+  poller scans an empty table and retains nothing — bounded and
+  self-cleaning at every scale, with no eviction debt (est-sy342.10).
+  Measured on this mechanism (leg B, width-8
   fixture state.db, aligned all-cooking window): state.db opens at bound
   <= 2/s (pre-fix ~8/s width-proportional) and read syscalls well under
   the 15k/s bound; the width-20 fixture legs of earlier laps (18–28/s →
@@ -34,8 +37,9 @@
   est-40zxg.17; the bead's <20%-CPU-at-width-20 target stays OPEN.
   Witnessed by tests/test_poll_storm_bound_40zxg17.py: demand-only first
   polls, one fold per cycle per demanded key with object-identical rides,
-  demand decay (an un-read key stops being folded — no spin past completed
-  cues), the real cue seam (two spawns' first polls open ZERO reads and
+  demand decay (an un-read key is EVICTED — fetcher and snapshot gone, no
+  spin past completed cues), the real cue seam (two spawns' first polls
+  open ZERO reads and
   share ONE fold, each still earns its own cue), a width-8 end-to-end leg
   driving the REAL daemon thread and pinning state.db opens <= 2/s and
   read syscalls <= 15k/s (both red at the old width-proportional rates), a
