@@ -111,6 +111,7 @@ active_child = wfcommon.active_child
 admission_ledger_errors = wfcommon.admission_ledger_errors   # #85: artifact-admission guard at runner re-validation
 FP_RULE_VERSION = wfcommon.FP_RULE_VERSION
 record_efp_valid = wfcommon.record_efp_valid
+fan_item_replay_scan = wfcommon.fan_item_replay_scan   # est-sy342.40: the ONE leg scan
 seat_forbidden_models = wfcommon.seat_forbidden_models
 seat_max_seats = wfcommon.seat_max_seats
 SeatCapError = wfcommon.SeatCapError
@@ -12426,7 +12427,38 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                         setattr(p, "_wf_quorum_cancel", True)
                                     except Exception:
                                         pass
+            # est-sy342.40: the wave's replay-skip map — computed ONCE here, by the
+            # same scan the door's redrive receipt enumerates (and by the same
+            # record_efp_valid node_rec certifies), so a re-drive cannot promise a
+            # preserved leg that this dispatch then re-launches. Failed and stale
+            # legs are absent from the map and launch as before.
+            replay_preserved, _ = fan_item_replay_scan(run, byid, node)
             def one(i, item):
+                # est-sy342.40 REPLAY-SKIP: a leg that already committed done/partial/
+                # skipped under the CURRENT effective fingerprint is never re-launched —
+                # the wave seeds its result row from the committed record and returns.
+                # No item.started, no seat, no spawn, no commit: the record's bytes are
+                # the preserved fact (redrive's receipt names it preserved through the
+                # same fan_item_replay_scan — one computation, no disagreement). An
+                # amend/drift-invalidated leg is not in the map (stale == pending,
+                # node_rec's law) and re-runs, overwriting its stale record by design.
+                _replay = replay_preserved.get(str(i))
+                if _replay is not None:
+                    _row = {"status": _replay.get("status"), "item": item,
+                            "output": _replay.get("output"),
+                            "error": _replay.get("error"),
+                            "error_class": _replay.get("error_class"),
+                            "ms": _replay.get("ms", 0),
+                            "attempts": _replay.get("attempts", 0),
+                            "attempts_log": _replay.get("attempts_log", []),
+                            "skey": _replay.get("skey"),
+                            "replayed": True}
+                    with lock:
+                        results[i] = _row
+                        if _row["status"] == "done":
+                            done_count[0] += 1   # a committed done leg counts for quorum
+                            # exactly as its fresh-answer twin would on a first pass
+                    return
                 # an item's own `goal` wins over the fan-out template (papercut 2026-09-22:
                 # items[].goal was silently ignored, children got the placeholder template)
                 own = (item.get("goal") if isinstance(item, dict) and isinstance(item.get("goal"), str) and item["goal"].strip()
