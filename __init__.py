@@ -881,7 +881,7 @@ WORKFLOW_PARAMS = {
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
-        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact — mid-run waits carry output pointers (keys+bytes) only, terminal payloads always include outputs."},
+        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only; terminal payloads always include outputs."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx; est-sy342.34: create_failed outcomes arm the storm signal too, counted in create_recent). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
         "plugin_dir": {"type": "string", "description": "doctor_version only: the plugin directory to read plugin.yaml/install.json from (default: this install's own dir). No other action reads it."},
         "apply": {"type": "boolean", "description": "gc (optional, default false): true cuts; the default is a DRY RUN that reports the plan and touches nothing (est-orcj9.305: dry cycle, then applied cycle)."},
@@ -4215,9 +4215,12 @@ def act_status(args):
         if sm:
             out["nodes"][nid]["steer"] = sm
         # mid-run repeat waits were re-shipping every committed output each tick
-        # (feedback #76: 91% of a real wait payload). Terminal payload always full;
-        # running payload compact unless detail=full.
-        show_out = full or st["status"] not in ("running", "pending")
+        # (feedback #76: 91% of a real wait payload; est-sy342.41: 98.7% of a
+        # HELD run's status payload). The rule is the read model's ONE terminal
+        # truth (wfcommon.RUN_TERMINAL), not a second list of status names:
+        # terminal payload always full; every non-terminal status (running,
+        # pending, held, interrupted) is compact unless detail=full.
+        show_out = full or _common.run_is_terminal(st["status"])
         if rec and v["status"] in ("done", "partial"):   # #4: partial output ships like done (harvest carries the death cause)
             out["nodes"][nid]["output"] = rec.get("output") if show_out else _output_pointer(rec)
             out["nodes"][nid]["ms"] = rec.get("ms")
