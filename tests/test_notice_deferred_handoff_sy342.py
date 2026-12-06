@@ -657,6 +657,51 @@ check("3h every closed deferral is named where losses are read: the final "
       and buf3h.getvalue().count("WORKFLOW_NOTICE_DROP") == 3,
       f"{miss_events(r3h)} {buf3h.getvalue()[:250]}")
 
+# ---- 3j (r7 B1/B2): the closing leg must exist on EVERY terminal exit, and
+# the ledger view must not lag the marker. r6's abandonment fired only on the
+# EXHAUSTED exit, and its settle row named only the LAST carried id: replay
+# the A→(amend)→B shape with B=delivered and B=unavailable — A's deferrals
+# stranded `deferred` with unsettled=1 on both, and even on B=retry the
+# marker said `dropped` while A's LEDGER row stayed try-later (wake_tally
+# unsettled=1, no runner left). Fix: per-id settle rows on the exhausted leg
+# and a resolve leg on the other two exits. Reads BOTH views: marker rows AND
+# wfcommon.wake_tally. Red-first at e133fb72. ----
+def _amend_j(run):
+    def _hook(_text=None):
+        (run / "graph.json").write_text(json.dumps(
+            {"name": run.name, "nodes": NODES + [{"id": "extra", "type": "echo",
+                                                  "output": "y"}]}))
+        (run / "events.jsonl").open("a").write(
+            json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+    return _hook
+
+for _exit, _tok, _want in (("delivered", "deliver",
+                            {"delivered": 1, "missed": 1, "unsettled": 0,
+                             "suppressed": 0}),
+                           ("nowhere", "unavailable",
+                            {"delivered": 0, "missed": 2, "unsettled": 0,
+                             "suppressed": 0}),
+                           ("exhausted", "retry",
+                            {"delivered": 0, "missed": 2, "unsettled": 0,
+                             "suppressed": 0})):
+    rj = mk_run("defer-exit-" + _exit)
+    QUEUE[:] = ["retry", _amend_j(rj), _tok]
+    with redirect_stdout(io.StringIO()):
+        vj = wf._notify_terminal(rj, "run.failed", nodes=NODES)
+    _idA = POSTED[-3]["tid"]
+    _idB = POSTED[-1]["tid"]
+    _rowsj = [r for r in wake_rows(rj) if r.get("id") == _idA]
+    check(f"3j {_exit} exit closes the SUPERSEDED id on BOTH views: A's "
+          "marker rows left no deferral, A carries a settle row in the "
+          f"ledger, tally {_want}",
+          _idA != _idB
+          and not any(r.get("outcome") == "deferred"
+                      and r.get("event") == "run.failed" for r in marker(rj))
+          and _rowsj and _rowsj[-1].get("delivered") is None
+          and _rowsj[-1].get("error_class") == "retry_exhausted"
+          and wfcommon.wake_tally(rj) == _want,
+          f"{vj} {marker(rj)} {_rowsj[-1:]} {wfcommon.wake_tally(rj)}")
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]

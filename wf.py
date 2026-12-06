@@ -15344,6 +15344,28 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     if out == "undelivered":
         _notify_terminal_exhausted(run, event, carried.get("tid"),
                                    carried.get("tids"))
+    else:
+        # est-sy342.46 r7 (B1): the settle is the last boundary for EVERY
+        # deferral this ladder carried, on EVERY terminal exit — not only the
+        # exhausted one. A delivered/nowhere-ever exit settles its OWN id
+        # (disposition row + _notice_settle / _notice_miss); any EARLIER id an
+        # amend recomputed away ends here too, or its promise outlives the
+        # runner with nothing armed. Ids the ladder never carried (cascade
+        # records, trailing re-checks) stay the last-boundary drain's — §8/§8b.
+        _ids = [t for t in dict.fromkeys((carried.get("tids") or [])
+                                        + [carried.get("tid")]) if t]
+        _prior = _ids[:-1]
+        for t in _prior:                    # ledger view: close the open row
+            try:                            # under the dedupe law, per id
+                _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                                   "id": t, "delivered": None,
+                                   "error": "terminal ladder closed the instance "
+                                            f"(exit={out})",
+                                   "error_class": "retry_exhausted"})
+            except Exception:
+                pass
+        if _prior:
+            _notice_abandon(run, set(_prior))
     return out
 
 
@@ -15368,16 +15390,26 @@ def _notify_terminal_exhausted(run, event, tid, tids=None):
     try-later row exactly as before this seam. The settle is also the LAST
     boundary for the marker side: every deferral this ladder carried — the
     earlier tids a mid-ladder amend recomputed included — resolves to
-    `dropped` here (est-sy342.46 r3/r6; _notice_abandon)."""
+    `dropped` here (est-sy342.46 r3/r6; _notice_abandon). r7: the settle rows
+    cover EVERY carried id (the ledger view must not lag the marker), and the
+    delivered/nowhere-ever exits gained the same closing leg in
+    _notify_terminal — no terminal exit may leave a ladder-owned deferral
+    open."""
     if tid is None:
         return
-    try:
-        _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
-                           "id": tid, "delivered": None,
-                           "error": "terminal retry ladder exhausted",
-                           "error_class": "retry_exhausted"})
-    except Exception:
-        pass
+    # est-sy342.46 r7 (B2): EVERY id this ladder carried gets the settle row,
+    # not just the last — a marker that says `dropped` while the ledger row
+    # stays try-later splits the two persisted views, and wake_tally then
+    # reports unsettled=1 with no runner left to settle it. Rows land in carry
+    # order; the last id (the one the final send attempted) rides last.
+    for t in [x for x in dict.fromkeys(list(tids or []) + [tid]) if x]:
+        try:
+            _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                               "id": t, "delivered": None,
+                               "error": "terminal retry ladder exhausted",
+                               "error_class": "retry_exhausted"})
+        except Exception:
+            pass
     _notice_abandon(run, set(tids or []) | {tid})  # est-sy342.46 r3/r6: the
                                # settle IS the last boundary for every deferral
                                # this ladder carried — each resolves to dropped
