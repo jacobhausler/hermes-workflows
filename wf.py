@@ -3421,13 +3421,28 @@ def _rework_invalidate(run, states, cids):
         states[cid] = "pending"
 
 
+def _rework_open_carrier(run, byid, cid):
+    """True while `cid` declares a rework loop AND its face is open: it is a
+    live carrier, mid-round. Its pass state belongs to its own face branch and
+    its on-disk commit is provisional round work (MF3a). Shared predicate for
+    the two cone re-derives — settle's and the abort unfreeze's (#804 review
+    must_fix 1): re-deriving a live carrier from its provisional record
+    overwrote the `running` its own branch set this pass, and a settle landing
+    inside its commit/retire window false-finalized the run over its open
+    face. A settled carrier's face is already dropped (re-derive sees the
+    stamped truth); an amend orphan (rework key gone) reverts to plain cone
+    law (#790 r2 MF1, leg H)."""
+    return (isinstance((byid.get(cid) or {}).get("rework"), dict)
+            and _rework_face_load(run, cid) is not None)
+
+
 def _rework_unfreeze(run, rs, states, cone, nid):
     """An aborted loop restores the honest records it froze at pass head (the
     settle path has its own re-derive loop; aborts must not leave the pass
     state dict lying — the boundary check would call a committed sibling
     `running` and close the run `graph stuck` over a settled board)."""
     for cid in cone:
-        if cid == nid:
+        if cid == nid or _rework_open_carrier(run, rs.byid, cid):
             continue
         st2, _r2 = node_rec(run, rs.byid[cid], rs.byid)
         states[cid] = st2
@@ -3531,17 +3546,20 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         for cid in cone:
             if cid in (tgt, nid) or cid in inter:
                 continue
-            # MF1's law, applied to the freeze (#795 followup): a node that
-            # declares its OWN rework loop is a carrier, and its pass state is
-            # owned by its own face branch inside this same pass. A sibling
-            # carrier's freeze must not touch it — on a shared target each
-            # face froze the other's carrier (A's branch flips B's just-
+            # A CARRIER OF THE SAME FIXER is exempt from a sibling's freeze
+            # (#795 followup, r804 must_fix 2): its pass state is owned by its
+            # own face branch inside this same pass, and on a shared target
+            # each face froze the other's carrier (A's branch flips B's just-
             # committed re-review verdict to running so B cannot settle; B's
             # branch flips A's restored pending to running so A cannot
-            # re-drive) and the mutual freeze wedged the graph permanently.
-            # Settle already keeps a carrier's record (3463); the freeze must
-            # keep its state too.
-            if isinstance((rs.byid.get(cid) or {}).get("rework"), dict):
+            # re-drive) and the mutual freeze wedged CI leg A. Settle already
+            # keeps a carrier's record (3463); the freeze must keep its state
+            # too. A carrier on a DIFFERENT target STAYS frozen: its target
+            # isn't moving, but its own re-review mid-round would certify a
+            # superseded sibling (main held it; the probe caught the head
+            # approving v2 of 3).
+            _crw = (rs.byid.get(cid) or {}).get("rework")
+            if isinstance(_crw, dict) and _crw.get("to") == tgt:
                 continue
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
@@ -3654,9 +3672,13 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         # re-derive every cone node NOW so the same pass's ready pick re-drives
         # the downstream chain (a settle pass that launched nothing would fall
         # through to `graph stuck`). Carriers that kept their record (MF1)
-        # re-derive to their committed truth.
+        # re-derive to their committed truth — EXCEPT a sibling still mid-
+        # round (open face): its branch already set this pass's state, and its
+        # on-disk commit is provisional round work, not a verdict to launder
+        # into `done` (#804 review must_fix 1 — the stomp behind the false
+        # run.done under an open review_b.json).
         for cid in cone:
-            if cid != nid:
+            if cid != nid and not _rework_open_carrier(run, rs.byid, cid):
                 st2, _r2 = node_rec(run, rs.byid[cid], rs.byid)
                 states[cid] = st2
         states[nid] = _st
@@ -13973,6 +13995,7 @@ def main(run_id):
     _pass_no = [0]
     _announced_holds = set()
     _deferred_holds = set()    # plain holds announced while lanes live
+    _face_pumps = [0]          # #804 mf1: bounded terminal-pass pumps over an open face
     _POLL_S = 0.25
 
     def _retire():
@@ -14581,6 +14604,22 @@ def main(run_id):
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
             return _v
+        if wfcommon.open_rework_faces(run, rs.nodes):
+            # MF3a's law, mirrored into the runner (#804 review must_fix 1):
+            # an open face is unfinished work, so a quiescent pass closes
+            # NOTHING here — neither `done` nor `graph stuck` — while a
+            # carrier's round is owed; the read model already refuses to call
+            # such a run terminal, and the incident was exactly a `run.done`
+            # emitted under a live sibling's face. Pump one more pass: the
+            # pass head gives that face its branch (consume, re-drive, or
+            # typed abort). Bounded: three consecutive terminal passes with a
+            # face that advances nothing fall through to the ordinary verdict
+            # — an un-advanceable face must not livelock the pump, and the
+            # fall-through is no less honest than the head's behavior.
+            if _face_pumps[0] < 3:
+                _face_pumps[0] += 1
+                return "pass"
+        _face_pumps[0] = 0
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
                 rs.nodes, states,

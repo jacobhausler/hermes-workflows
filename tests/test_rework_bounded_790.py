@@ -42,6 +42,17 @@ the door validator unpatched; `python3 tests/fake` children only.
      ONE terminal predicate (the runner's and the read model's) closes such a
      run `done` — otherwise `status` reads `interrupted` forever and `wait` /
      the watchdog respawn the runner without bound.
+  I  A DIFFERENT-TARGET CARRIER STAYS FROZEN (#804 review must_fix 2): the
+     freeze exemption covers only a carrier that shares the open round's
+     fixer. A carrier reworking a different node still sits in the fixer's
+     after-cone, and a mid-round re-drive there commits an approval against a
+     superseded version; main held it until the round settled (final version).
+  J  A SETTLE NEVER CLOSES OVER A SIBLING'S OPEN FACE (#804 review must_fix 1):
+     the settle-side re-derive must not overwrite the sibling carrier's live
+     pass state with its provisional (in-loop) on-disk commit, and the runner
+     must not publish run.done with a face still open. The re-review child is
+     pinned to retire INSIDE the settling pass — the commit/retire ordering
+     that false-greened the author leg at head (its repeats 3 and 6).
 
 Standalone script (no pytest): python3 tests/test_rework_bounded_790.py
 """
@@ -51,6 +62,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -632,6 +644,172 @@ with patch.dict(os.environ, env, clear=True):
 check("legH wait on the closed run is terminal, not a respawn loop",
       w.get("status") == "done" and rr.call_count == 0,
       (w.get("status"), rr.call_count, faces(runs, "bnd_amendorphan")))
+
+# ---------------------------------------------------------------- leg I (r804 MF2)
+# A CARRIER ON A DIFFERENT TARGET STAYS FROZEN by a sibling's open round. The
+# #804 head exempted every declared carrier from the freeze, and the shared-
+# fixer probe caught the cost: the different-target carrier re-drove mid-round
+# and its re-review committed an approval against a SUPERSEDED fixer version
+# (r804 must_fix 2). Main froze it until the round settled and it certified the
+# final version — the exemption must stay same-target only. The report node is
+# not scenery: it keeps the pass that settles review_a from finalizing over
+# review_b's frozen round-0 commit (the shape main's probe exercised: the
+# re-review certifies the FINAL version).
+root, runs = fresh("bnd_crosstarget", [
+    fix_node(),
+    {"id": "alt", "type": "agent", "goal": "ALT-work"},
+    rev("review_a", "a", 999, mi=2),
+    {"id": "review_b", "type": "agent", "after": ["fix", "alt"],
+     "goal": "REVIEW b VERDICT-SEQ b HOLD=999 MUSTFIX=mf",
+     "rework": {"to": "alt", "max_iters": 1}},
+    {"id": "report", "type": "agent", "after": ["review_b"], "goal": "REPORT-work"}])
+r = runs / "bnd_crosstarget"
+_ct_state = {"fix": 0, "b": 0}
+_save_child = wf.run_child
+_ct_gate = overlap_gate(r, "review_a", "review_b", _ct_landed := [])
+
+
+def _ct_child(meta, node, *a, **kw):
+    _nid = node["id"]
+    if _nid == "fix":
+        _res = _ct_gate(meta, node, *a, **kw)
+        if _res.get("status") == "done":
+            _ct_state["fix"] += 1
+            _res["output"] = {"artifact_version": _ct_state["fix"]}
+        return _res
+    if _nid == "review_b":
+        _ct_state["b"] += 1
+        _ct_state[f"b{_ct_state['b']}_entry"] = {
+            "fix_version": _committed_out(r, "fix").get("artifact_version"),
+            "a_face_open": (r / "rework" / "review_a.json").exists()}
+    return _ct_gate(meta, node, *a, **kw)
+
+
+wf.run_child = _ct_child
+try:
+    drive(root, runs, "bnd_crosstarget", hook=bound_cut(4))  # safety: opens stay at 2
+finally:
+    wf.run_child = _save_child
+o = observe(root, runs, "bnd_crosstarget")
+_ev = o["ev"]
+_ex = [i for i, e in enumerate(_ev)
+       if e.get("event") == "node.rework_exhausted" and e.get("node") == "review_a"]
+_bs = started_at(_ev, "review_b")
+_entry = _ct_state.get("b2_entry", {})
+_final_v = _committed_out(r, "fix").get("artifact_version")
+check("bnd_crosstarget the overlap window was pinned (B's round-0 landed mid-round)",
+      _ct_landed == [True], _ct_landed)
+check("bnd_crosstarget B's re-drive started only after A's round settled",
+      len(_ex) == 1 and len(_bs) == 2 and _bs[1] > _ex[0], (_ex, _bs))
+check("bnd_crosstarget B never re-reviewed under an open sibling face",
+      _entry.get("a_face_open") is False, _ct_state)
+check("bnd_crosstarget B certified the fixer's FINAL version (>= v3: A's rounds all landed; the entry equals what stands at close)",
+      _entry.get("fix_version") == _final_v and _final_v >= 3, (_entry, _final_v))
+check("bnd_crosstarget run closes done, no faces, both carriers stamped",
+      o["status"] == "done" and faces(runs, "bnd_crosstarget") == []
+      and isinstance(rec_of(runs, "bnd_crosstarget", "review_a").get("rework_exhausted"), dict)
+      and isinstance(rec_of(runs, "bnd_crosstarget", "review_b").get("rework_exhausted"), dict),
+      (o["status"], faces(runs, "bnd_crosstarget")))
+check("bnd_crosstarget bounded spawns: alt x2 (B's round spends its one re-drive), review_a x3 (round-0 + its two round re-reviews), review_b x2 (round-0 + its own re-review), report once after every settle; fix x3 or x4 (each open round re-drives A's fixer; the re-anchor seam may let the settle-side re-drive land an extra fixer round — the version checks below, not this count, are the discipline under test)",
+      counts(o["lines"], f="FIXIT-work", a="REVIEW a", b="REVIEW b",
+             alt="ALT-work", report="REPORT-work")
+      in ({"f": 3, "a": 3, "b": 2, "alt": 2, "report": 1},
+          {"f": 4, "a": 3, "b": 2, "alt": 2, "report": 1}),
+      counts(o["lines"], f="FIXIT-work", a="REVIEW a", b="REVIEW b",
+             alt="ALT-work", report="REPORT-work"))
+
+
+# ---------------------------------------------------------------- leg J (r804 MF1)
+# A SETTLE OVER A LIVE SIBLING ROUND. Both carriers share the fixer (the
+# exempt lane); review_b is DECLARED FIRST so its branch precedes review_a's
+# re-derive when A settles. B's re-review child is blocked at the run_child
+# seam and released exactly at A's node.rework_exhausted log, so its commit and
+# lane retirement land INSIDE the settle pass — the ordering that false-greened
+# the author leg at head (repeats 3 and 6, r804 must_fix 1): the settle
+# re-derive overwrote B's live `running` with B's provisional on-disk `done`,
+# every state read done, and the runner emitted run.done with review_b.json
+# still open (status `interrupted` over a dead runner). A's own re-review is
+# held until B's re-drive exists, so the race is entered by construction, not
+# by timing luck.
+root, runs = fresh("bnd_settlelive", [
+    fix_node(),
+    rev("review_b", "b", 999),      # declared FIRST: B's branch precedes
+    rev("review_a", "a", 999)])
+r = runs / "bnd_settlelive"
+_sl_started, _sl_release = threading.Event(), threading.Event()
+_sl_state = {"a": 0, "b": 0, "fix": 0}
+_save_child = wf.run_child
+_sl_gate = overlap_gate(r, "review_a", "review_b", _sl_landed := [])
+
+
+def _sl_child(meta, node, *a, **kw):
+    _nid = node["id"]
+    if _nid == "review_a":
+        _sl_state["a"] += 1
+        if _sl_state["a"] == 2:
+            if not _sl_started.wait(30):        # B's re-drive must exist first
+                raise Cut("legJ: the sibling carrier never re-drove")
+            return {"status": "done", "output": {"verdict": "hold",
+                                                 "must_fix": ["mf#ra"]}, "ms": 1}
+    elif _nid == "review_b":
+        _sl_state["b"] += 1
+        if _sl_state["b"] == 1:
+            return _sl_gate(meta, node, *a, **kw)
+        _sl_started.set()
+        if not _sl_release.wait(30):
+            raise Cut("legJ: the settling carrier never reached its bound")
+        return {"status": "done", "output": {"verdict": "hold",
+                                             "must_fix": ["mf#rb"]}, "ms": 1}
+    if _nid == "fix" and _sl_state["fix"] == 2:
+        # Determinism pin (the re-anchor seam): A's round-1 fixer re-drive may
+        # not commit until B's round-0 hold is durable, so B's face always
+        # opens against a LANDED v2 and spends exactly its own re-drive (fix
+        # x3 total) — the order-dependent 2-vs-3 spawn count is the incident's
+        # own signature and gets pinned out, not asserted around.
+        _sl_state["fix"] += 1
+        deadline = time.monotonic() + 30
+        while not (r / "nodes" / "review_b.json").exists():
+            if time.monotonic() > deadline:
+                raise Cut("legJ: B's round-0 commit never landed")
+            time.sleep(0.005)
+    elif _nid == "fix":
+        _sl_state["fix"] += 1
+    return _sl_gate(meta, node, *a, **kw)
+
+
+wf.run_child = _sl_child
+
+
+def _sl_hook(event, n):
+    bound_cut(3)(event, n)                      # safety: opens stay at 2
+    if event == "node.rework_exhausted" and n == 1:
+        _sl_release.set()
+        time.sleep(0.2)                         # the child lands + retires HERE
+
+
+try:
+    drive(root, runs, "bnd_settlelive", hook=_sl_hook)
+finally:
+    wf.run_child = _save_child
+o = observe(root, runs, "bnd_settlelive")
+_sl_exit = json.loads((r / "runner_exit.json").read_text()) if (r / "runner_exit.json").exists() else {}
+check("bnd_settlelive the overlap window was pinned (B's round-0 landed mid-round)",
+      _sl_landed == [True], _sl_landed)
+check("bnd_settlelive run closes done with no face left (false done = the incident)",
+      o["status"] == "done" and faces(runs, "bnd_settlelive") == [],
+      (o["status"], faces(runs, "bnd_settlelive")))
+check("bnd_settlelive both carriers hold durable settled facts",
+      isinstance(rec_of(runs, "bnd_settlelive", "review_a").get("rework_exhausted"), dict)
+      and isinstance(rec_of(runs, "bnd_settlelive", "review_b").get("rework_exhausted"), dict),
+      [(e.get("event"), e.get("node")) for e in o["ev"]][-3:])
+check("bnd_settlelive B re-drove exactly twice (no false-done relaunch)",
+      _sl_state["b"] == 2 and _sl_state["a"] == 2, _sl_state)
+check("bnd_settlelive honest close: fix x3 exactly (initial + A's round re-drive [pinned to B's round-0 commit] + B's own re-drive), one run.done, exit reason done",
+      counts(o["lines"], f="FIXIT-work", b="REVIEW b") == {"f": 3, "b": 1}
+      and sum(1 for e in o["ev"] if e.get("event") == "run.done") == 1
+      and _sl_exit.get("reason") == "done",
+      (counts(o["lines"], f="FIXIT-work", b="REVIEW b"), _sl_exit))
+
 
 print(f"\n{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)
