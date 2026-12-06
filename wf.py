@@ -1786,15 +1786,16 @@ def _wake_append(run, rec):
         with open(run / "wake.jsonl", "a") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return True
-    except OSError as e:              # probe un-writable: loud on stderr, never fatal
-        try:                          # est-sy342.46 r4/r5 (R6): the REPORT may die
+    except Exception as e:            # est-sy342.46 r6 (R6): the APPEND itself
+        try:                          # may die ANY way — OSError (ENOSPC,
             print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
                   file=sys.stderr, flush=True)
-        except Exception:             # any stream fault — ValueError on a CLOSED
-            pass                      # stream is not an OSError subclass (r5); a
-        return False                  # dying report must not relabel the
-                                      # attempt. The never-raises law IS the
-                                      # contract; a diagnostic never changes it.
+        except Exception:             # EPIPE, CLOSED-stream ValueError) or a
+            pass                      # UnicodeEncodeError from a non-UTF-8
+        return False                  # locale (ValueError class, not OSError).
+                                      # Any append fault, like any report
+                                      # fault, must never change the delivery
+                                      # disposition the caller already earned.
 
 def _wake_rev(run):
     """Durable amendment generation: how many graph.amended events the run's own

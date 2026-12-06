@@ -546,6 +546,49 @@ check("3g closed stderr (ValueError class, not OSError): accepted wake stays "
       and wake_rows(r3g2) == [] and marker(r3g2) == [],
       f"{v3g2} {POSTED[_p3g2:]} {wake_rows(r3g2)} {marker(r3g2)}")
 
+# ---- 3i (r6 R6): the APPEND itself is one layer deeper of the same law.
+# Under a non-UTF-8 default locale the ledger's f.write raises UnicodeEncode-
+# Error (a ValueError, no OSError relation): the OSError-only append guard let
+# it escape into notify's prep handler, re-labeling an ACCEPTED wake — and
+# THIS head's carry turns the relabel into a FALSE TOMBSTONE of the delivered
+# id (a delta the base never had: base mislabels too, but settles nothing).
+# A non-serializable field is the deterministic stand-in for the locale fault:
+# the same error class through the same seam, without interpreter env games.
+# Red-first at 51bf7cc9 (guard = except OSError); green with the widened
+# guard: delivered, ONE POST, zero ledger rows, no deferral, the miss loud on
+# stderr. ----
+r3i = mk_run("defer-encode-fault")
+_p3i = len(POSTED)
+_real_open_i = builtins.open
+class _FailAppendI:
+    def __init__(self):
+        self.armed = True
+    def __call__(self, path, mode="r", *a, **kw):
+        if self.armed and str(path).endswith("wake.jsonl") and mode == "a":
+            self.armed = False
+            raise UnicodeEncodeError("ascii", "\u2014", 0, 1,
+                                     "simulated C-locale ledger fault")
+        return _real_open_i(path, mode, *a, **kw)
+builtins.open = _FailAppendI()
+_real_err_i = sys.stderr
+_errbuf_i = io.StringIO()
+sys.stderr = _errbuf_i
+QUEUE[:] = ["deliver", "deliver"]
+try:
+    with redirect_stdout(io.StringIO()):
+        v3i = wf._notify_terminal(r3i, "run.failed", key="gen-locale", nodes=NODES)
+finally:
+    sys.stderr = _real_err_i
+    builtins.open = _real_open_i
+check("3i UnicodeEncodeError at the append (ValueError class): accepted wake "
+      "stays delivered, exactly one POST, zero ledger rows (NO false "
+      "tombstone of the delivered id), no deferral, and the record failure "
+      "is loud on stderr",
+      v3i == "delivered" and len(POSTED) == _p3i + 1 and len(QUEUE) == 1
+      and wake_rows(r3i) == [] and marker(r3i) == []
+      and "WORKFLOW_WAKE_RECORD_FAILED" in _errbuf_i.getvalue(),
+      f"{v3i} {POSTED[_p3i:]} {wake_rows(r3i)} {marker(r3i)} {_errbuf_i.getvalue()[:120]}")
+
 # ---------------- 3h (r6): a tid-CHANGING amend mid-ladder strands NOTHING -----
 # est-sy342.46 r6 (the deep reconcile at 0c9ac1d): the r3 abandonment named only
 # the tid carried in tid_out, so a deferral armed under tid A, followed by an
