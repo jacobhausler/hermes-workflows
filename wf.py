@@ -3552,16 +3552,29 @@ def _rework_steering(run, nid, nodes):
                        json.dumps(face.get("feedback"), ensure_ascii=False, default=str)))
     return None
 
+def _rework_record_unlink(run, cid):
+    """Unlink one node's WHOLE committed ledger: the aggregate record AND its
+    fan-out item records (nodes/<id>.<i>.json — the stem shape
+    wfcommon.fan_item_replay_scan reads). est-sy342.40: the wave now consults
+    that scan for replay-preservation, so an invalidation that dropped only
+    `<id>.json` left the round-0 done legs standing as preserved truth and the
+    round's re-fan seeded instead of running (test_rework_bounded_790 legE).
+    The node's fact lives in two file shapes; one hand must drop both."""
+    _nd = Path(run) / "nodes"
+    for _p in [_nd / f"{cid}.json", *_nd.glob(f"{cid}.[0-9]*.json")]:
+        try:
+            os.unlink(_p)
+        except OSError:
+            pass
+
+
 def _rework_invalidate(run, states, cids):
     """Unlink the committed records of `cids` and read the pass-state PENDING,
     so the SAME pass's ordinary ready pick re-drives them (the settle mechanism,
     reused for the round chain — a transition pass that launched nothing would
     fall through to `graph stuck`)."""
     for cid in cids:
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
+        _rework_record_unlink(run, cid)
         states[cid] = "pending"
 
 
@@ -3607,10 +3620,7 @@ def _rework_settle(run, n, byid, face, settled, inter=()):
         if cid in (nid, face["to"]) or cid in inter \
                 or isinstance((byid.get(cid) or {}).get("rework"), dict):
             continue
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
+        _rework_record_unlink(run, cid)
     rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
     rec["rework"] = {"rounds": face["round"], "to": face["to"], "settled": settled}
     if settled == "exhausted":
