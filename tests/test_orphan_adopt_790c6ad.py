@@ -147,7 +147,7 @@ check("single harvest proof: the stub was invoked exactly 4 times in TOTAL",
       fake_log.exists() and len(fake_log.read_text().splitlines()) == 4,
       str(fake_log.read_text().splitlines() if fake_log.exists() else "<no fake log>"))
 node = wfcommon.jload(r / "nodes" / "fan.json") or {}
-merged = ((node.get("output") or {}).get("items")) or []
+merged = wfcommon.fan_items_view(node.get("output") or {})   # est-sy342.42 derived view
 check("node fan committed done with all 4 adopted answers",
       node.get("status") == "done" and len(merged) == 4
       and all(any(("done:do the thing for " + it) in (x.get("result") or "") for x in merged)
