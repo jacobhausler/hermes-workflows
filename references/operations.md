@@ -215,8 +215,10 @@ the child's verdict, not the gateway's, and a death past 60 s proves the
 create lived; a titled-session create refusal NEVER stamps convoy from the
 capture: the trailer is cause-blind, the core prints it after ANY
 GatewayClientError and keeps the cause in its own log), `create_failed` (a
-death TYPED session_create_failed at judgment — est-sy342.34: the titled-create
-death is the very shape the storm window exists for, and under the #787 contract
+death TYPED session_create_failed at judgment on a FAST (<=60 s, the convoy
+wall) rc!=0 capture — a slow death proves the create was alive whatever it died
+of — est-sy342.34: the titled-create death is the very shape the storm window
+exists for, and under the #787 contract
 it stamped `other` and a create storm left the door reading green while fans
 dead-lettered their rosters), `other`.
 A PURE estimator over the <=128 KB

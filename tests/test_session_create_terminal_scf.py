@@ -141,6 +141,29 @@ check("the structural-zero exception names ONLY the create death",
 check("it is NOT in _BOUNDED_RETRY_CLASSES (no tool-progress re-drive)",
       "session_create_failed" not in wf._BOUNDED_RETRY_CLASSES)
 
+# ---- unit (review round): the LEDGER predicate is narrower than the ladder —
+# every exclusion branch pinned at the helper so a refactor cannot silently
+# widen what arms the estate create-storm signal ----
+_SC = "banner\n" + MARKER_A
+check("predicate: fast rc=1 trailer death with no report is a ledger create death",
+      wf._scf_ledger_death(_SC, 1, 500, None, False) is True)
+check("predicate: a SLOW death (past the 60 s convoy wall) is not — the create "
+      "was alive whatever it died of (echoed-trailer billed child can't arm red)",
+      wf._scf_ledger_death(_SC, 1, 61_000, None, False) is False)
+check("predicate: rc=0 is not (the answer arrived)",
+      wf._scf_ledger_death(_SC, 0, 500, None, False) is False)
+check("predicate: a typed turn-report class owns its death (child's, not gateway's)",
+      wf._scf_ledger_death(_SC, 1, 500, "crashed", False) is False)
+check("predicate: our lane kill is not a create death",
+      wf._scf_ledger_death(_SC, 1, 500, None, True) is False)
+check("predicate: no marker, no stamp",
+      wf._scf_ledger_death("plain rc1", 1, 500, None, False) is False)
+check("hold schedule: the rung is the deterministic ladder value, ceiling-clamped",
+      wf._hold_delay({"base": 2.0, "ceiling": 30}, 0) == 2.0
+      and wf._hold_delay({"base": 2.0, "ceiling": 30}, 3) == 16.0
+      and wf._hold_delay({"base": 2.0, "ceiling": 30}, 10) == 30.0
+      and wf._hold_delay([1.0, 2.0, 4.0], 9) == 4.0)
+
 # ---- unit: the shared _park_wait is bounded on a MONOTONIC clock and a
 # started park is interruptible by stop AND by quorum cancel (the #787 round-2
 # law, untouched by the reversal; pinned at the helper so every park owner
