@@ -86,7 +86,7 @@ assert.ok(asks, 'Asks is a real affordance (the designed jump), not a sentence')
 assert.equal(String(asks.props.children), 'Asks · 1', 'Asks counts unresolved decisions only')
 asks.props.onClick()
 assert.deepEqual(sdkMod.NAVIGATIONS, ['/workflows'], 'Asks jumps to the record where the decision lives')
-assert.match(t, /HELD · 1/, 'the held decision renders in its named section (pills 1:1 with sections)')
+assert.match(t, /Held · 1/, 'RC11 (01/23 band law): the held decision renders under the sentence-case group band (pills 1:1 with sections)')
 
 // -- 3. cold mount: unknown data answers 'runs unknown', zero fabricated ------
 globalThis.__stubRuns = undefined

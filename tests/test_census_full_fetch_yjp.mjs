@@ -350,7 +350,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
     'an unknown-total cap clip is VISIBLE, without claiming unread rows')
   assert.doesNotMatch(texts(tree), /more exist/,
     'a reached page cap is not an existence proof (recover-the-four review HOLD)')
-  assert.match(texts(tree), /FINISHED · 3000/, 'the loaded rows stay rendered — truncation hides them neither')
+  assert.match(texts(tree), /Finished · 3000/, 'RC11 sentence-case band: the loaded rows stay rendered — truncation hides them neither')
 }
 {
   // The cap under a lying total: ONE honest disclosure (loaded of total), no

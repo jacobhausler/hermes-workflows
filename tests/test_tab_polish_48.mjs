@@ -154,7 +154,11 @@ assert.equal(NODE_TONE.pending, NODE_TONE.waiting, "'waiting' (ask vocabulary) a
 // 2.1 (D10/D11): the pulseMs/gate/breathe COLUMNS LEAVE the table with the
 // keyframes they named — the colour/calm laws are untouched; admitted motion
 // rides the registered --dur-* sheet, not per-row literals.
-const REQUIRED_FIELDS = ['color', 'borderColor', 'shadow', 'calm', 'ui']
+// RC11 (16-sparse, parity lap): the shadow column leaves the same way — the
+// glow branch is deleted, not layered. NodeCard renders boxShadow:'none'
+// beside a computed glow nobody read; card motion is the admitted glyph
+// pulse only, so a glow FIELD could only ever fork a lie.
+const REQUIRED_FIELDS = ['color', 'borderColor', 'calm', 'ui']
 for (const s of new Set(CARD_STATES)) {
   for (const f of REQUIRED_FIELDS) {
     assert.ok(f in NODE_TONE[s], `NODE_TONE.${s} carries '${f}'`)
@@ -163,8 +167,10 @@ for (const s of new Set(CARD_STATES)) {
 // intensity axis: the calm column is the SAME table entry's second column
 {
   const t = NODE_TONE.running
-  assert.ok(typeof t.color === 'string' && t.color.includes('--ui-accent'), 'running colour rides the accent theme var')
-  assert.ok(typeof t.shadow === 'string' && t.shadow.length > 0, 'running carries a glow shadow')
+  assert.ok(typeof t.color === 'string' && t.color.includes('--wf-status-running'),
+    'running colour rides the RC11 accent floor (the generation blue, mapped at theme-var level)')
+  assert.ok(!('shadow' in t) && !('shadowHover' in t),
+    'RC11 (16-sparse): the glow columns are gone — motion at a card is the admitted glyph pulse, never a shadow')
   assert.ok(!('pulseMs' in t) && !('gate' in t) && !('breathe' in t),
     '2.1: the pulse period LEFT the table for the registered --dur-pulse-* tokens')
   assert.equal(t.calm, false, 'running is not calm')
@@ -176,19 +182,20 @@ for (const s of new Set(CARD_STATES)) {
   assert.ok(!/keyframes wf-gate-nag|keyframes wf-breathe/.test(mod.MOTION_CSS),
     'the 1600ms nag and the pending breathe are deleted, not shimmed')
 }
-// terminal calm is a HARD law: shadow null AND calm for EVERY terminal state
-// in the table, not only the three the issue names (2.1: the pulseMs column
-// is gone with the keyframes it named — calm is enforced by the empty motion).
+// terminal calm is a HARD law: NO glow field AND calm for EVERY terminal
+// state in the table, not only the three the issue names (2.1: the pulseMs
+// column is gone with the keyframes it named — calm is enforced by the empty
+// motion; RC11: the shadow column left the same way).
 for (const s of ['done', 'failed', 'stopped', 'skipped']) {
   assert.ok(NODE_TONE[s], `NODE_TONE covers terminal '${s}' too`)
-  assert.equal(NODE_TONE[s].shadow, null, `${s}: flat — no glow (shadow null)`)
+  assert.ok(!('shadow' in NODE_TONE[s]), `${s}: flat — the glow column is deleted, not layered`)
   assert.ok(!('pulseMs' in NODE_TONE[s]) && !('gate' in NODE_TONE[s]) && !('breathe' in NODE_TONE[s]),
     `${s}: no motion fields survive to fork a period`)
   assert.equal(NODE_TONE[s].calm, true, `${s} is calm`)
 }
-// failed stays LOUD at a glance: a red-tinted static glow (not the shadow
-// field, which the calm law pins to null — the loudness rides borderColor)
-assert.ok(NODE_TONE.failed.borderColor.includes('--ui-danger'), 'failed keeps the danger tint')
+// failed stays LOUD at a glance: a red-tinted static border (not a glow,
+// which is gone — the loudness rides borderColor)
+assert.ok(NODE_TONE.failed.borderColor.includes('--wf-status-failed'), 'failed keeps the rose tint')
 assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_TONE.failed.borderColor),
   'failed tint is a real red colour (rgba()/color-mix), not a bare var')
 
@@ -203,10 +210,17 @@ assert.ok(/rgba?\(/.test(NODE_TONE.failed.borderColor) || /color-mix/.test(NODE_
   const done = { id: 'r', name: 'r', status: 'done', started: '2026-09-26T04:00:00Z', updated: '2026-09-26T04:05:00Z' }
   assert.equal(mod.pillModel(live).tone, NODE_TONE.running, 'pillModel(running).tone IS the table entry (parity)')
   assert.equal(mod.pillModel(done).tone, NODE_TONE.done, 'pillModel(done).tone IS the table entry (parity)')
-  // no palette fork: the pill's colour equals the historical EDGE_TONE value
+  // no palette fork: wire colours equal the EDGE_TONE value; the WORD tones
+  // RC11 splits onto the registered --wf-status-* floors (16/19/23 packs:
+  // text on #0d1014 measures differently than a 1px stroke). Both roles stay
+  // extracted from a token table — never invented inline at a call site.
   const edgeToneSrc = decl('EDGE_TONE')
+  const stateTokSrc = decl('WF_STATE_TOKENS')
+  const wordFloor = { running: '--wf-status-running', held: '--wf-status-held', failed: '--wf-status-failed' }
   for (const s of ['running', 'done', 'held', 'failed', 'pending']) {
-    assert.ok(edgeToneSrc.includes(NODE_TONE[s].color), `NODE_TONE.${s}.color equals the EDGE_TONE.${s} value (extracted, not invented)`)
+    const floor = wordFloor[s]
+    assert.ok(floor ? stateTokSrc.includes(floor) : edgeToneSrc.includes(NODE_TONE[s].color),
+      `NODE_TONE.${s}.color equals its registered tone source (extracted, not invented)`)
   }
   // 2b. Dot keeps its ui tone, and it rides the table: running keeps the
   // animate-pulse span (pre-existing behaviour), every other state renders
@@ -347,10 +361,12 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.equal(failedCard.props.style.borderColor, NODE_TONE.failed.borderColor, 'failed keeps the red tint so a dead node reads loud')
   const stoppedCard = render(cardProps(NODES[0], { status: 'stopped', ms: 1200 }, null))
   assert.ok((!stoppedCard.props.style.boxShadow || stoppedCard.props.style.boxShadow === 'none') && !stoppedCard.props.style.animation, 'stopped is calm flat')
-  // hover lift + stronger selected ring (inline styles only)
+  // RC11 (16-sparse, parity lap): the hover LIFT is deleted, not layered —
+  // the frame carries no translateY at a card and no shadow deepening; the
+  // admitted motion at a card is the glyph pulse only.
   const hov = render(cardProps(NODES[0], STATES.gen, null, false, true))
-  assert.ok(/translateY\(-\d+(?:\.\d+)?px\)/.test(hov.props.style.transform || ''), 'hover lifts the card (translateY)')
-  assert.equal(hov.props.style.boxShadow, 'none', 'RC11 (F3): hover moves through the LIFT only — no shadow deepening')
+  assert.ok(!hov.props.style.transform, 'hover does not lift — the translateY is gone with the glow it rode')
+  assert.equal(hov.props.style.boxShadow, 'none', 'RC11 (F3): hover deepens nothing — cards declare no shadow, ever')
   const sel = render(cardProps(NODES[0], STATES.gen, null, true))
   assert.equal(sel.props.style.boxShadow, 'none', 'RC11: selection is a SURFACE, not an inset ring (the pill-law converged here too)')
   assert.equal(sel.props.style.background, 'var(--wf-selected)', 'selected card rides the SELECTED surface token')
@@ -450,7 +466,7 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   const ps = mod.PolishStyles()
   const styleEl = render(ps)
   assert.equal(styleEl.type, 'style', 'PolishStyles renders a <style> element')
-  assert.match(String(styleEl.props.href), /hermes-workflows\.\d+\.css$/, 'href carries a numeric version for React 19 href-precedence dedupe')
+  assert.match(String(styleEl.props['data-href']), /hermes-workflows\.\d+\.css$/, 'RC11: the digest identity rides data-href (a real href would LINK the sheet and kill its children); the numeric shape survives')
   const css = styleEl.props.children
   const mediaAt = css.indexOf('prefers-reduced-motion')
   const kfAt = css.indexOf('@keyframes')
@@ -492,7 +508,9 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   assert.ok(page, 'WorkflowsPage renders with a selected run')
   // RC11 (F3): the gradient plate is deleted — the header rides ONE 1px rule
   // in the state accent (the keyed model still drives its colour, rows above).
-  const bars = findBy(page, n => n.props?.style?.height === 1 && /var\(--ui-/.test(String(n.props.style.background)))
+  // RC11 parity lap: state accents moved onto the registered --wf-status-*
+  // floors — the rule must read a registered tone var, either family.
+  const bars = findBy(page, n => n.props?.style?.height === 1 && /var\(--(?:ui|wf)-/.test(String(n.props.style.background)))
   assert.ok(bars.length >= 1, 'the tab header strip renders the state-keyed 1px accent rule (no gradient plate)')
   const stripText = textOf(page)
   assert.ok(stripText.includes('my run'), 'strip names the run')
@@ -588,7 +606,10 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
 
   // F3 · Dot's running branch consults the table BEFORE its early return.
   const dot = canary.Dot({ status: 'running' })
-  assert.equal(dot.props.style.background, CANARY.running.color,
+  // RC11 (22/parity): the running identity is the chevron GLYPH — text wears
+  // the tone via color, the retired dot wore it via background. The law binds
+  // unchanged: perturbing the table moves the rendered glyph.
+  assert.equal(dot.props.style.color, CANARY.running.color,
     'F3: Dot(running) colour IS NODE_TONE.running.color at render time (no frozen bg-(--ui-accent) early-return)')
   assert.ok(!/animate-|wf-pulse/.test(dot.props.className), '2.1: bare Dot(running) is static (unknown activity); the colour law above still binds')
 

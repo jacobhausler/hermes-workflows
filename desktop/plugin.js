@@ -716,8 +716,11 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
         style: {
           display: 'inline-flex', alignItems: 'center', gap: 4, height: size === 'sm' ? 18 : 22, padding: '0 7px',
           fontSize: size === 'sm' ? 10 : 11, lineHeight: 1, whiteSpace: 'nowrap', cursor: 'pointer',
-          border: `1px solid ${on ? 'var(--ui-accent)' : tone}`, borderRadius: 999,
-          background: on ? 'var(--ui-bg-secondary, transparent)' : 'transparent',
+          // RC11 chip family (10-fanstrip): r~6 rects on the pressed-fill
+          // tier — the r999 stadium and the superseded --ui-bg-secondary
+          // active fill are deleted (active state is the measured #171c24).
+          border: `1px solid ${on ? 'var(--wf-accent)' : tone}`, borderRadius: 6,
+          background: on ? 'var(--wf-elevated)' : 'transparent',
           color: r.status === 'pending' || r.status === 'skipped' || r.status === 'stopped' || r.status === 'cancelled' ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
           textDecoration: r.status === 'skipped' ? 'line-through' : 'none'
         },
@@ -882,16 +885,21 @@ export function Dot({ status, act }) {
   if (status === 'running') {
     // The running branch consults the ONE table BEFORE its early return:
     // the accent rides an inline style read from NODE_TONE.running.color at
-    // render time, so perturbing the table moves this dot too.
-    // 2.1 (D7/G8-075, P18 fresh/quiet gate): the pulse is ADMITTED through the
-    // shared allocator on registered timing — only KNOWN activity pulses
-    // (<=5 s fresh, >5 s quiet), stored `running` alone never does, and the
-    // words beside the glyph carry the state without the motion.
+    // render time, so perturbing the table moves this glyph too.
+    // RC11 (22-reduced-motion §4/§7-1, parity lap): the running identity is
+    // the thin U+203A chevron the frame paints — the 6px pulse DOT is the
+    // superseded generation and is deleted, not layered. 2.1 (D7/G8-075,
+    // P18 fresh/quiet gate): the pulse stays ADMITTED through the shared
+    // allocator on registered timing — only KNOWN activity pulses (<=5 s
+    // fresh, >5 s quiet), stored `running` alone never does, and the words
+    // beside the glyph carry the state without the motion.
     const p = glyphPulse((act && act.id) || 'anon', act && act.idle, act && act.ts)
     return jsx('span', {
       'aria-hidden': true,
-      className: `inline-block size-1.5 shrink-0 rounded-full${p.cls ? ' ' + p.cls : ''}`,
-      style: { background: (NODE_TONE.running || NODE_TONE.pending).color, animationDelay: p.delay }
+      className: `shrink-0${p.cls ? ' ' + p.cls : ''}`,
+      style: { color: (NODE_TONE.running || NODE_TONE.pending).color, animationDelay: p.delay,
+        fontSize: '0.8125rem', fontWeight: 700, lineHeight: 1 },
+      children: STATUS_GLYPH.running
     })
   }
   // #48: the ui tone column of the ONE table is the single source (the old
@@ -2000,7 +2008,7 @@ export function RunTray({ runs, sid, trayOpen, trayRef, onToggleHeader, onToggle
   ]
   const bucket = (title, list) => [
     title ? jsx('span', {
-      style: { fontSize: 11, letterSpacing: '0.08em', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
+      style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', color: 'var(--ui-text-tertiary)', padding: '2px 8px 0' },
       children: `${title} · ${list.length}`
     }, `bucket-${title}`) : null,
     ...list.flatMap(rowNode)
@@ -2207,7 +2215,7 @@ export function gateAnswerFor(detail, def, st) {
  *  provenance, never touches a composer, and never resumes — the owning
  *  agent drives the runner. An {ok:false} door answer is an ERROR, not a
  *  successful mutation (api() throws; the options stay retryable). */
-export function GateActions({ runId, gate, owner, answered, events }) {
+export function GateActions({ runId, gate, owner, answered, events, modal = false }) {
   const qc = useQueryClient()
   const [recorded, setRecorded] = useState(null) // {answer, at} — this write, pre-refetch
   const [failed, setFailed] = useState(null)
@@ -2255,7 +2263,25 @@ export function GateActions({ runId, gate, owner, answered, events }) {
     questionRef.current.focus()
     questionRef.current.scrollIntoView?.({ block: 'nearest' })
   })
-  const head = [
+  // RC11 (03 §7.7 touch law): the two-tier 44px control family. The PRIMARY
+  // tier is a white-5% fill under an accent-16% border (the frame-measured
+  // #0e0f12 on #020408 / #1f2636), r8, 13px primary label — it replaces the
+  // host Button xs 0.6875rem options, the delta cited on 03/06/14/17/19/22/23.
+  // The GHOST tier swaps the panel-identical fill and the neutral hairline
+  // (the toast's action row, the receipt's jump control) — one system, two
+  // tiers, no per-site geometry forks.
+  const control44 = {
+    cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 8, padding: '0 12px',
+    fontSize: 13, fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)', width: '100%',
+    textAlign: modal ? 'center' : 'left'
+  }
+  const btnPrimary = { ...control44, background: 'color-mix(in srgb, #fff 5%, transparent)',
+    border: '1px solid color-mix(in srgb, var(--wf-accent) 16%, transparent)' }
+  const btnGhost = { ...control44, background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)' }
+  // In the modal the dialog chrome already carries the question heading and
+  // the requester line — repeating them inside the action block is double
+  // speech; the inline card keeps the full head.
+  const head = modal ? [] : [
     gate.question ? jsx('div', { ref: questionRef, tabIndex: -1,
       // RC11 (F3): the question is a decision, not fine print — 16px.
       className: 'leading-snug text-(--ui-text-secondary)',
@@ -2286,32 +2312,132 @@ export function GateActions({ runId, gate, owner, answered, events }) {
         dwell ? box('text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)', `held ${dwell}`) : null,
         box('text-[0.6875rem] text-(--ui-text-tertiary)',
           'Nothing restarted. The UI answer path records only — verified against the tested isolated runner; a live scheduler may consume the answer when it next checks.'),
-        jsx(Button, {
-          size: 'xs', variant: 'outline', className: 'w-full justify-start text-[0.6875rem]',
-          onClick: gateViewAction(runId, gate.id).onClick, children: 'View exact gate'
+        jsx('button', {
+          type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
+          style: btnGhost, children: 'View exact gate'
         }, 'view-gate')
       ]
     })
   }
   const opts = (gate.options || []).map(opt =>
-    jsx(
-      Button,
-      { size: 'xs', variant: 'outline', className: 'w-full justify-start text-[0.6875rem]', disabled: mut.isPending, onClick: () => mut.mutate(opt), children: opt },
-      opt
-    )
+    jsx('button', { type: 'button', disabled: mut.isPending, onClick: () => mut.mutate(opt), style: btnPrimary, children: opt }, opt)
   )
   return jsxs('div', {
-    className: 'flex flex-col border-t border-(--ui-stroke-secondary)',
-    style: { gap: 4, padding: '6px 8px 8px' },
+    className: modal ? '' : 'flex flex-col border-t border-(--ui-stroke-secondary)',
+    style: modal ? { display: 'flex', flexDirection: 'column', gap: 8 } : { gap: 4, padding: '6px 8px 8px' },
     children: [
       ...head,
-      ...opts,
+      // RC11 (03 modal anatomy): the options ride equal-width columns,
+      // 1fr|1fr at 12px gap — the frame's two-button answer door; the inline
+      // card keeps its stacked column.
+      jsxs('div', {
+        style: modal
+          ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }
+          : { display: 'flex', flexDirection: 'column', gap: 4 },
+        children: opts
+      }, 'gate-opts'),
       mut.isPending ? box('text-[0.6875rem] text-(--ui-text-tertiary)', 'Saving answer…') : null,
       failed ? box('text-[0.6875rem] text-(--ui-danger, var(--ui-text-secondary))', `Gate answer failed · ${failed}`) : null,
       // Fail-closed on an options-less hold: the reason shows, no buttons are
       // invented, and the hold never renders as a silent nothing.
       opts.length ? null : box('text-[0.6875rem] text-(--ui-text-tertiary)', 'No answer options recorded.')
     ]
+  })
+}
+
+/** RC11 (06-toast overlay): the held-gate ARRIVAL notice — the plugin's one
+ *  app-drawn toast, position:fixed bottom-right at the measured 28/28px
+ *  inset, 440×165, r10 (2px tighter than the modal's durable surface),
+ *  inset fill, and the receipt-border recipe for the calm-amber outline:
+ *  the same color-mix law the answer receipt rides, not the old 26% card
+ *  glow. Three text lines at ~33px pitch: the requester-bearing heading
+ *  (MF-A — never a fabricated persona), the verbatim question, and the
+ *  ledger-law line; then the 44px ghost row: `View exact gate` (MF-B — the
+ *  one label across toast and ledger) and `Dismiss`. Laws: NONMODAL (zero
+ *  scrim, zero focus trap, no shadow block — the amber hairline is the only
+ *  z-separation) and SUPPRESS-NOT-ERASE (Dismiss hides the notice; the held
+ *  row and the ledger entry survive — the toast never resolves attention by
+ *  fading silently, the durable copy lives in the fleet). The superseded
+ *  per-kind notify msg-map era is gone: one component shape, one amber
+ *  literal, one border recipe. */
+function HeldToast({ run, onDismiss, onView }) {
+  const gate = run.held_gate || {}
+  const btn = { cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 8, padding: '0 12px',
+    fontSize: 13, fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)',
+    background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)' }
+  return jsxs('div', {
+    role: 'status', 'data-wf-toast': 'held',
+    style: {
+      position: 'fixed', right: 28, bottom: 28, zIndex: 55, width: 440, maxWidth: 'calc(100vw - 56px)',
+      boxSizing: 'border-box', minHeight: 165, borderRadius: 10, padding: 19,
+      background: 'var(--wf-recessed)',
+      border: '1px solid color-mix(in srgb, #ebbd76 45%, var(--wf-recessed))',
+      display: 'flex', flexDirection: 'column', gap: 14
+    },
+    children: [
+      // MF-A: the heading attributes the SEED requester; the ◇ stays
+      // copy-neutral inside the bordered surface (the border carries the
+      // status, the copy carries the meaning).
+      jsx('div', { style: { fontSize: 13, fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)' },
+        children: `${HELD_GLYPH} Held · ${gateRequester(gate, run.owner)}` }, 'tt-head'),
+      jsx('div', { style: { fontSize: 13, fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)',
+        whiteSpace: 'normal' }, children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'tt-question'),
+      jsx('div', { style: { fontSize: 11, color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums' },
+        children: `Live hold · ${run.id} / ${gate.id || 'gate'} · durable copy lives in the fleet ledger — Dismiss suppresses, never erases` }, 'tt-note'),
+      jsxs('div', { style: { display: 'flex', gap: 8, marginTop: 'auto' }, children: [
+        jsx('button', { type: 'button', style: btn, onClick: onView, children: 'View exact gate' }, 'tt-view'),
+        jsx('button', { type: 'button', style: btn, onClick: onDismiss, children: 'Dismiss' }, 'tt-dismiss')
+      ] })
+    ]
+  })
+}
+
+/** RC11 (03-gate-held overlay): the gate-answer dialog — the 640px door the
+ *  Asks pill opens. Panel #020408 (the recess the modal rides), r10, the
+ *  calm-amber 1px border (same recipe as the toast — one border law), a
+ *  CAPS seed badge pill (accent 4% fill / 20% border), run/gate/requester
+ *  line, the question as a 22px heading, the 40×40 r8 close, and the answer
+ *  options as the modal-layout GateActions (equal-width 44px buttons, the
+ *  frame's 1fr|1fr grid at 12px gap). The veil is --wf-scrim, the registered
+ *  rgba(13,16,20,.75) — measured from this very frame's background. Motion
+ *  law: the dialog appears immediately (expand 0ms), no scale/opacity tween. */
+function GateModal({ run, onClose }) {
+  const gate = run.held_gate || {}
+  return jsx('div', {
+    role: 'dialog', 'aria-modal': true, 'aria-label': 'Gate answer', 'data-wf-modal': 'gate',
+    onClick: e => { if (e.target === e.currentTarget) onClose() },
+    style: { position: 'fixed', inset: 0, zIndex: 60, display: 'flex',
+      alignItems: 'center', justifyContent: 'center', background: 'var(--wf-scrim)' },
+    children: jsxs('div', {
+      style: { width: 640, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box',
+        background: 'var(--wf-recessed)', borderRadius: 10, padding: 25,
+        border: '1px solid color-mix(in srgb, #ebbd76 45%, var(--wf-recessed))',
+        display: 'flex', flexDirection: 'column', gap: 10 },
+      children: [
+        jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }, children: [
+          jsx('span', {
+            style: { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase',
+              color: 'var(--ui-text-secondary)', padding: '4px 8px', borderRadius: 6,
+              background: 'color-mix(in srgb, var(--wf-accent) 4%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--wf-accent) 20%, transparent)' },
+            children: `${HELD_GLYPH} gate held` }, 'gm-badge'),
+          jsx('button', {
+            type: 'button', 'aria-label': 'Close', onClick: onClose,
+            style: { width: 40, height: 40, flexShrink: 0, borderRadius: 8, cursor: 'pointer',
+              background: 'color-mix(in srgb, #fff 5%, transparent)',
+              border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-tertiary)', fontSize: 16 },
+            children: '×' }, 'gm-close')
+        ] }),
+        jsx('div', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
+          children: `run ${run.id} · gate ${gate.id || 'unknown'} · requester ${gateRequester(gate, run.owner)}` }, 'gm-line'),
+        jsx('div', { style: { fontSize: 22, fontWeight: 700, lineHeight: 1.25, color: 'var(--ui-text-primary, #dbe0e5)' },
+          children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'gm-question'),
+        jsx(GateActions, {
+          runId: run.id, owner: run.owner, answered: run.answered_gates || null, events: null, modal: true,
+          gate: Object.assign({ id: gate.id, question: gate.question, options: gate.options, context: gate.context }, {})
+        })
+      ]
+    })
   })
 }
 
@@ -3301,7 +3427,7 @@ export function GraphView({ detail }) {
           jsx('button', {
             type: 'button', title: 'Toggle reduced motion for this plugin',
             onClick: () => { motionBridge.setManual?.(!(motionBridge.alloc?.()?.stats?.().reduced ?? false)); setInstrumentTick(v => v + 1) },
-            style: { cursor: 'pointer', height: 28, padding: '0 12px', fontSize: 11, borderRadius: 999,
+            style: { cursor: 'pointer', height: 28, padding: '0 12px', fontSize: 11, borderRadius: 8,
               border: '1px solid var(--wf-hairline)', background: 'transparent', color: 'var(--ui-text-tertiary)' },
             children: `reduced · ${(motionBridge.alloc?.()?.stats?.() ?? {}).reduced ? 'manual' : 'auto'}`
           }, 'reduced'),
@@ -3679,7 +3805,7 @@ function TrailBar({ detail }) {
     jsxs('div', {
       style: { display: 'flex', alignItems: 'center', gap: 6, height: 33, padding: '0 16px',
         borderBottom: '1px solid var(--wf-rule)', fontSize: 'var(--wf-micro-label)',
-        letterSpacing: '0.10em', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' },
+        letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' },
       children: [
         jsx('span', { children: crumbs[0] }), jsx('span', { 'aria-hidden': true, children: '›' }),
         jsx('span', { children: crumbs[1] }), jsx('span', { 'aria-hidden': true, children: '›' }),
@@ -3804,7 +3930,7 @@ export function DivePanel({ detail, def, name, storedId, thinking, note = 'no re
         jsxs('div', {
           style: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
           children: [
-            jsx('span', { style: { fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
+            jsx('span', { style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }, children: picked != null ? `FANOUT · SINGLE CHILD ${def.id}.${picked.index}` : 'NODE SESSION' }),
             jsx('span', { style: { fontWeight: 600 }, children: `${name} → conversation` }),
             onClose ? jsx('button', {
               type: 'button', style: { marginLeft: 'auto', cursor: 'pointer', background: 'none', border: 'none', padding: 0, color: 'inherit' },
@@ -4275,7 +4401,7 @@ export function WorkflowsPage() {
                   // stadium badge says so in the receipt border, no retry lie.
                   d.status === 'partial'
                     ? jsx('span', { title: 'no retry available on this path — the record closed at its cap',
-                        style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', borderRadius: 999,
+                        style: { fontSize: 11, letterSpacing: 'var(--wf-micro-track)', borderRadius: 6,
                           border: '1px solid color-mix(in srgb, #ebbd76 40%, var(--ui-bg-primary, #0d1014))',
                           padding: '0 8px', color: 'var(--ui-text-tertiary)', background: 'var(--wf-recessed)' },
                         children: 'INERT · budget' })
@@ -4343,7 +4469,7 @@ export function PaneTabTitle() {
  *  five 71px two-baseline rows at the row rhythm, static, never a spinner,
  *  never an empty; the note line names the basis. */
 const RETRY_PILL = { cursor: 'pointer', height: 'var(--wf-touch)', minHeight: 'var(--wf-touch)',
-  padding: '0 16px', borderRadius: 999, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
+  padding: '0 16px', borderRadius: 8, font: 'inherit', fontSize: 11, alignSelf: 'flex-start',
   background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-secondary)' }
 function SkeletonRows({ rows = 5, h = 71 }) {
   return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 11, padding: '10px 8px' }, children: [
@@ -4524,17 +4650,48 @@ export function WorkflowsPane() {
   // its exact status. (RC11: the model is computed from the SEARCH-filtered
   // set further below — one fleetModel site, census and sections agree.)
   const owned = new Set(ownedRuns(runs, runtimeSid, storedSid).map(r => r.id))
+  // RC11 (03/06 overlay pack): the Asks pill opens the 640px answer dialog
+  // (the frame's one Asks-reachable door); a NEWLY held gate surfaces as the
+  // one arrival toast. A cold mount never toasts pre-existing holds — the
+  // durable attention for those already lives in the Held section. Dismiss
+  // suppresses per-gate (history survives); the toast never fades silently.
+  const [askRun, setAskRun] = useState(null)
+  const [toastKey, setToastKey] = useState(null)
+  const [dismissedToast, setDismissedToast] = useState(() => new Set())
+  const seenHeld = useRef(null)
+  const heldKey = r => `${r.id}:${r.held_gate?.id || ''}`
+  useEffect(() => {
+    const keys = new Set(runs.filter(r => r && r.status === 'held').map(heldKey))
+    const prev = seenHeld.current
+    seenHeld.current = keys
+    if (!prev) return
+    const fresh = [...keys].filter(k => !prev.has(k) && !dismissedToast.has(k))
+    if (fresh.length && !toastKey) setToastKey(fresh[0])
+  }, [runs, dismissedToast, toastKey])
+  // The dialog follows the live row: once the census shows the hold released
+  // (answered here or in another chat), the door closes; a row that merely
+  // paged out of the loaded window keeps its snapshot open.
+  useEffect(() => {
+    if (!askRun) return
+    const live = runs.find(r => r && r.id === askRun.id)
+    if (live && live.status !== 'held') setAskRun(null)
+  }, [runs, askRun])
+  const toastRun = toastKey ? runs.find(r => r && r.status === 'held' && heldKey(r) === toastKey) : null
+  const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
+  const openAskDoor = run => {
+    const gateId = run.held_gate?.id
+    setAskRun(run)
+    if (gateId) {
+      markNavFocus(`ask:${run.id}:${gateId}`)
+      gateViewAction(run.id, gateId).onClick()
+    }
+  }
   const jumpToAsk = () => {
     if (!firstHeld) return
-    const gateId = firstHeld.held_gate?.id
-    if (gateId) {
-      markNavFocus(`ask:${firstHeld.id}:${gateId}`)
-      gateViewAction(firstHeld.id, gateId).onClick()
-    } else {
-      $selRun.set(firstHeld.id)
-      $selNode.set(null)
-      host.navigate('/workflows')
-    }
+    if (firstHeld.held_gate?.id) return openAskDoor(firstHeld)
+    $selRun.set(firstHeld.id)
+    $selNode.set(null)
+    host.navigate('/workflows')
   }
   // The census counts are the backend's full-census numbers (wfcommon
   // run_summary); absent means unknown, never a fabricated zero. When the
@@ -4609,8 +4766,10 @@ export function WorkflowsPane() {
           children: `${title} · ${list.length}` }, title),
         // Row-separator hairline (01: #1a1f2d between rows, none above the
         // first row after a band): the + sibling rule rides the ONE sheet.
-        ...list.map(r => jsx('div', { className: 'wf-fleet-row' },
-          jsx(PaneRow, { run: r, thisChat: owned.has(r.id) }, r.id), `row-${title}-${r.id}`))
+        // React's jsx(type, props, key) takes NO positional children — the
+        // row element rides props.children or the wrapper renders empty.
+        ...list.map(r => jsx('div', { className: 'wf-fleet-row',
+          children: jsx(PaneRow, { run: r, thisChat: owned.has(r.id) }, r.id) }, `row-${title}-${r.id}`))
       ]
     : [])
   const anyRows = fleet.held.length + fleet.interrupted.length + fleet.running.length + fleet.finished.length
@@ -4653,12 +4812,14 @@ export function WorkflowsPane() {
               : null
           ])
       : error
-        ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px' }, children: [
+        // content spreads into the pane body — every branch of this ternary
+        // is an ARRAY (a single element throws 'content is not iterable').
+        ? [jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 8px' }, children: [
             box('text-sm font-semibold text-(--ui-danger, var(--ui-text-secondary))', 'Workflows unavailable'),
             box('text-[0.6875rem] text-(--ui-text-tertiary)', String(error?.message || error)),
             jsx('button', { type: 'button', title: 'Retry', onClick: retry, style: RETRY_PILL, children: 'Retry' })
-          ] }, 'census-error')
-        : jsx(SkeletonRows, {}, 'loading')
+          ] }, 'census-error')]
+        : [jsx(SkeletonRows, {}, 'loading')]
   const micro = { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }
   return box(
     'wf-rc11-root flex h-full min-h-0 flex-col',
@@ -4691,7 +4852,16 @@ export function WorkflowsPane() {
         'flex flex-col gap-0.5 px-1 pb-2',
         [filterBand, matchingLine, ...content]
       )
-    })
+    }),
+    // RC11 overlay pack (03/06): the arrival toast is nonmodal (no scrim);
+    // the answer dialog is the one scrimmed surface. Both ride fixed
+    // positioning, out of the pane's flex flow by construction.
+    toastRun ? jsx(HeldToast, {
+      run: toastRun,
+      onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); setToastKey(null) },
+      onView: () => { setToastKey(null); openAskDoor(toastRun) }
+    }, 'held-toast') : null,
+    modalRun ? jsx(GateModal, { run: modalRun, onClose: () => setAskRun(null) }, 'gate-modal') : null
   )
 }
 

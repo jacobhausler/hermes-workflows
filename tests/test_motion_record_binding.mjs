@@ -77,19 +77,19 @@ const pluginBytes = realFs.readFileSync(path.join(here, '..', 'desktop', 'plugin
 const SEED_ID = '20990101-100000-covr'          // seed_fixture.py --start 0 --prefix covr
 const SEED_NAME = 'covr-000'
 const WRONG_ID = '20990101-999999-covr'
-const baseShaped = "export function PolishStyles() { return { type: 'style', props: { 'data-plugin': 'hermes-workflows', href: 'hermes-workflows.3.css' } } }\n"
+const baseShaped = "export function PolishStyles() { return { type: 'style', props: { 'data-plugin': 'hermes-workflows', 'data-href': 'hermes-workflows.3.css' } } }\n"
 const noEmit = 'export const x = 1\n'
 const unparsable = 'const A = 1; const A = 2;\nexport {}\n'
 const liveAttrs = await cap.emittedRecordStyle(pluginBytes)   // derived, never a literal
-assert.deepEqual(liveAttrs, { 'data-plugin': 'hermes-workflows', href: liveAttrs.href })
-assert.match(String(liveAttrs.href), /^hermes-workflows\.\d+\.css$/)
+assert.deepEqual(liveAttrs, { 'data-plugin': 'hermes-workflows', 'data-href': liveAttrs['data-href'] })
+assert.match(String(liveAttrs['data-href']), /^hermes-workflows\.\d+\.css$/)
 // Drift fixture: change one media-query token in the SOURCE copy so its
 // emission re-versions — the staged copy keeps the digest the page carries.
 const driftBytes = pluginBytes.replaceAll('prefers-reduced-motion', 'prefers-reduced-motionz')
 const driftAttrs = await cap.emittedRecordStyle(driftBytes)
-assert.notEqual(driftAttrs.href, liveAttrs.href, 'drift fixture must re-version the emission')
-const staleAttrs = { 'data-plugin': 'hermes-workflows', href: 'hermes-workflows.3.css' }
-const foreignAttrs = { 'data-plugin': 'someone-else', href: liveAttrs.href }
+assert.notEqual(driftAttrs['data-href'], liveAttrs['data-href'], 'drift fixture must re-version the emission')
+const staleAttrs = { 'data-plugin': 'hermes-workflows', 'data-href': 'hermes-workflows.3.css' }
+const foreignAttrs = { 'data-plugin': 'someone-else', 'data-href': liveAttrs['data-href'] }
 
 // -- offline DOM/IPC seam ------------------------------------------------------
 function stubDom(styleEls, recEls) {

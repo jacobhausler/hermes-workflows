@@ -88,8 +88,8 @@ walk(tree, el => {
 assert.equal(rows.length, 14, `every row renders — saw ${rows.length}`)
 // 2.1 (D21): the sections are the fleet buckets — the UNCAPPED law moved
 // with them (no pane-level cap, no fold, every row of every section renders).
-assert.ok(labels.includes('RUNNING · 2'), `running section intact: ${labels}`)
-assert.ok(labels.includes('FINISHED · 10') && labels.includes('HELD · 2'),
+assert.ok(labels.includes('Running · 2'), `running section intact: ${labels}`)
+assert.ok(labels.includes('Finished · 10') && labels.includes('Held · 2'),
   `fleet sections uncapped: ${labels}`)
 assert.equal(showAll, 0, 'no show-all affordance may exist at any count')
 
