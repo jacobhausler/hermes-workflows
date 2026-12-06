@@ -110,7 +110,9 @@ while a recompute would stamp a generation an amend minted mid-send, so the
 amended generation still gets its own wake). The settle is also the marker's
 last boundary for that instance: any row still `deferred` under the settled id
 flips to `dropped` with it (`_notice_abandon`) — an id-less later miss can
-never name it to flip, and a deferral may not outlive the runner. Every miss writes an
+never name it to flip, and a deferral may not outlive the runner. That flip
+names itself like any other loss (`notice.drop` event, field-loud
+`WORKFLOW_NOTICE_DROP` stdout line, the flipped row's own fields). Every miss writes an
 `events.jsonl` row (`notice.deferred`/
 `notice.drop`; subject under `notice_event` — never `event=`, which `log()`
 would spread over the row's own event name into a lifecycle duplicate) and a

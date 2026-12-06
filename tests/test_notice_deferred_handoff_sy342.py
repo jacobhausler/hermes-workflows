@@ -400,6 +400,13 @@ check("mixed-rung shape: undelivered, one POST, settle rides the carried id",
       and wake_rows(r3e)[-1].get("id") == tid3e, f"{v3e} {wake_rows(r3e)}")
 check("the settle closes the stranded deferral as dropped (ledger contract)",
       len(mk3e) == 1 and mk3e[0]["outcome"] == "dropped", str(marker(r3e)))
+_e3e = [e for e in miss_events(r3e) if e.get("event") == "notice.drop"]
+check("the abandonment names the loss where losses are read: one notice.drop"
+      " event from the flipped row's own fields, one WORKFLOW_NOTICE_DROP line",
+      len(_e3e) == 1 and _e3e[0].get("notice_event") == "run.failed"
+      and _e3e[0].get("error_class") == "native_retry"
+      and buf.getvalue().count("WORKFLOW_NOTICE_DROP") == 1,
+      f"{miss_events(r3e)} {buf.getvalue()[:200]}")
 _p3e = len(POSTED)
 QUEUE[:] = ["deliver", _poison]     # poison stands guard: a real POST means the
                                     # dedupe law failed, not just a marker issue
@@ -407,9 +414,49 @@ with redirect_stdout(io.StringIO()):
     v3e1 = wf.notify(r3e, "run.failed", key="gen-mixed")
 check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs,"
       " and the marker holds no open deferral",
-      v3e1 == "delivered" and len(POSTED) == _p3e and len(QUEUE) == 2
+      v3e1 == "delivered" and len(POSTED) == _p3e0 + 1
       and not any(r.get("outcome") == "deferred" for r in marker(r3e)),
       f"{v3e1} {POSTED[-3:]} {marker(r3e)}")
+
+# ---------------- 3f. a dying REPORT may not relabel an accepted delivery ------
+# est-sy342.46 r4 (R6/R8, zap adversary): _wake_append's never-raises law IS
+# the contract, but the WORKFLOW_WAKE_RECORD_FAILED report inside its
+# `except OSError` can itself raise (EPIPE on stderr during runner shutdown).
+# The raise escaped into notify's broad handler — an accepted wake read as a
+# prep failure, the carry re-armed the ladder (a second POST of a delivered
+# notice), and exhaustion tombstoned retry_exhausted under the DELIVERED id:
+# the false-miss-at-the-settle-boundary class this PR exists to kill.
+r3f = mk_run("defer-report-fault")
+_real_open_f = builtins.open
+_fault_f = [False]
+def _fail_append_f(path, mode="r", *a, **kw):
+    if _fault_f[0] and path == r3f / "wake.jsonl" and mode == "a":
+        _fault_f[0] = False
+        raise OSError(28, "simulated failed wake append")
+    return _real_open_f(path, mode, *a, **kw)
+class _PipeDead:
+    def write(self, *a, **kw):
+        raise BrokenPipeError(32, "simulated EPIPE on the report")
+    def flush(self, *a, **kw):
+        raise BrokenPipeError(32, "simulated EPIPE on the report flush")
+_p3f = len(POSTED)
+QUEUE[:] = ["deliver", "deliver"]                # a re-drive would POST a SECOND
+_fault_f[0] = True                               # time; the fix leaves it unused
+builtins.open = _fail_append_f
+_real_err_f = sys.stderr
+sys.stderr = _PipeDead()
+try:
+    with redirect_stdout(io.StringIO()):
+        v3f = wf._notify_terminal(r3f, "run.failed", key="gen-report", nodes=NODES)
+finally:
+    sys.stderr = _real_err_f
+    builtins.open = _real_open_f
+check("accepted delivery + dead append + dead report: verdict stays delivered,"
+      " exactly one POST, no prep row, no tombstone, no deferral",
+      v3f == "delivered" and len(POSTED) == _p3f + 1 and len(QUEUE) == 1
+      and wake_rows(r3f) == []
+      and marker(r3f) == [],
+      f"{v3f} {POSTED[_p3f:]} {wake_rows(r3f)} {marker(r3f)}")
 
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")

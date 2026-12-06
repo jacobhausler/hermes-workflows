@@ -1787,9 +1787,12 @@ def _wake_append(run, rec):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return True
     except OSError as e:              # probe un-writable: loud on stderr, never fatal
-        print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
-              file=sys.stderr, flush=True)
-        return False
+        try:                          # est-sy342.46 r4 (R6): the REPORT may die
+            print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
+                  file=sys.stderr, flush=True)
+        except OSError:               # (EPIPE at runner shutdown); a dying
+            pass                      # report must not relabel the attempt —
+        return False                  # the never-raises law IS the contract
 
 def _wake_rev(run):
     """Durable amendment generation: how many graph.amended events the run's own
@@ -2753,19 +2756,30 @@ def _notice_abandon(run, tid):
     raised id-less, no subsequent miss can name the tid and flip it (the flip
     loop lives in _notice_miss) — the marker would promise a re-drive forever
     that the dedupe law already forbids. Close those rows as dropped
-    alongside the settle append. Fail-open like every marker write."""
+    alongside the settle append, naming each loss on events.jsonl and stdout
+    exactly like _notice_miss does (est-sy342.46 r4: a flip the loss-readers
+    cannot see is a silent loss). Fail-open like every marker write."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        dirty = False
+        flipped = []
         for r in rows:
             if (isinstance(r, dict) and r.get("outcome") == "deferred"
                     and r.get("tid") == tid):
                 r["outcome"] = "dropped"
-                dirty = True
-        if dirty:
+                flipped.append(r)
+        if flipped:
             p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+            # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
+            # silent loss — name each closed deferral exactly like _notice_miss
+            # would, from the row's own fields, after the durable write. The
+            # ordinary path flipped its rows inside _notice_miss already, so
+            # this fires only for the abandonment and never duplicates.
+            for r in flipped:
+                cls = r.get("class") or "unknown"
+                log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+                emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
     except Exception:
         pass
 
