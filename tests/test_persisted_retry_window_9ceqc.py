@@ -102,25 +102,57 @@ tup = wf._retry_conf_params({"retry_backoff": [0.05, 0.1]})[0]
 check("explicit tuple still honored", tuple(tup) == (0.05, 0.1), tup)
 
 # U5 the window persists around the sleep and clears once the node settles done
+# (#611): the deadline/respawn relation is walked on a FAKE CLOCK — virtual
+# time advances only through the engine's own sleep() — so the pin is exact
+# and load-insensitive. The old two-sided wall-clock bound
+# (-0.15 <= deadline - respawn_t <= 0.08) reddened on loaded runners AFTER the
+# deadline was correctly honored: the overshoot bound measured scheduler and
+# fs delay, not the persisted contract. The guarantees it stood in for are now
+# pinned directly: the persisted deadline equals the scheduled delay, and the
+# respawn happens at-or-after that deadline (never early).
 run5 = fresh_run("u5")
 snap = {}
 _orig_calls = wf._attempt_api_calls
 wf._attempt_api_calls = lambda *a, **k: 0
+
+class _FakeClock:
+    """Virtual clock for the backoff seam: time() reads virtual time and
+    sleep() advances it; every other attribute (gmtime, strftime, monotonic,
+    ...) delegates to the real module, so untouched paths keep real behavior."""
+    def __init__(self):
+        self._t = time.time()
+    def time(self):
+        return self._t
+    def sleep(self, s):
+        if s <= 0:
+            raise RuntimeError("backoff seam received non-positive sleep: virtual"
+                               " time would not advance (est-mwxun, #611)")
+        self._t += s
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+clock5 = _FakeClock()
 try:
     meta5 = unit_meta(run5, retry_backoff=[0.05, 0.05])
     def respawn5(**kw):
         if (run5 / "retry-window.json").exists():
             snap["window"] = json.loads((run5 / "retry-window.json").read_text())
-        snap["t"] = time.time()
+        snap["t"] = clock5.time()
         return {"status": "done", "output": {"x": 1}, "spawn": 1}
-    rec = wf._transient_retry(meta5, {"status": "failed", "error_class": "transport",
-                                      "error": "boom", "ms": 1},
-                              respawn5, "node", {"node": "n"}, node={"id": "n"})
+    t5 = clock5.time()
+    wf.time = clock5
+    try:
+        rec = wf._transient_retry(meta5, {"status": "failed", "error_class": "transport",
+                                          "error": "boom", "ms": 1},
+                                  respawn5, "node", {"node": "n"}, node={"id": "n"})
+    finally:
+        wf.time = time
     w = snap.get("window", {})
     check("window persisted per node during the backoff",
           rec["status"] == "done" and "n" in w
           and w["n"]["attempts"] == 1
-          and -0.15 <= w["n"]["deadline"] - snap["t"] <= 0.08, json.dumps(snap))
+          and abs(w["n"]["deadline"] - (t5 + 0.05)) < 1e-6
+          and snap["t"] >= w["n"]["deadline"], json.dumps(snap))
     check("window cleared once the node settled done",
           not (run5 / "retry-window.json").exists())
 
