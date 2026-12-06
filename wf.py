@@ -14146,11 +14146,36 @@ def main(run_id):
         # folded since the last boundary.
         _cascade_drain(run, graph=rs.graph)
 
+        # est-sy342.29: ONE snapshot of the live ledger at the pass head,
+        # BEFORE the pass's first record read. A lane's `_drive` commits its
+        # record and only then pops its live-id (`finally`), so a pass that
+        # reads records first and the ledger later can watch a lane commit
+        # AND retire mid-pass and then read it as 'pending and not live' —
+        # launching it a second time. Reading the ledger FIRST makes the two
+        # orderings agree: live-at-snapshot lanes are excluded from this
+        # pass's launch-side decisions (their settle wakes a follow-up pass —
+        # the future completes, and the quiescence guards below refuse any
+        # terminal verdict while the snapshot holds ids); a lane NOT in the
+        # snapshot retired before it, so its commit landed before the pop
+        # that removed the id and every record read below sees that commit.
+        # No lock, no sleep, no knob. Other reads keep the CURRENT ledger on
+        # purpose: `_live()`/`_await_any()` retire futures (a future can only
+        # complete after the pop, so current-futures never UNDER-states
+        # liveness for quiescence), and `_maybe` — the park/deferral
+        # "can work still move" predicate, never a launch — must keep seeing
+        # a just-retired lane as movable so a gate parks WITH the pump and a
+        # nested pass re-derives it honestly.
+        _live_snap = dict(_live_ids)
+
         states, outputs, prov = {}, {}, {}
         _capped = []   # est-3acn: nodes whose COMMITTED record carries the RunBudget death
         for n in rs.nodes:
             st, rec = node_rec(run, n, rs.byid)
-            if st in ("partial", "failed") and _live_ids.get(n["id"]):
+            # est-sy342.29: the snapshot, not the live dict — the provisional
+            # verdict must be ordered WITH this iteration's record read; a
+            # mid-pass retire would otherwise settle a provisional record the
+            # pass itself read BEFORE the lane's final commit landed.
+            if st in ("partial", "failed") and _live_snap.get(n["id"]):
                 # bd_2026-11-13-oaro: a lane whose retry ladder is still live
                 # carries PROVISIONAL records — the harvest-on-death partial is
                 # the retry seam, not a verdict, and a mid-ladder failed is a
@@ -14194,12 +14219,16 @@ def main(run_id):
         # run.partial fact; the runner_exit verdict `budget_exhausted` rides
         # main()'s write at exit — run_state reads both and reports
         # status=partial + the derived budget view.
-        if _capped and not _live():
+        if _capped and not _live() and not _live_snap:
             # bd_2026-11-13-oaro: the RunBudget close stays QUIESCENT (the old
             # wave barrier used to guarantee it by draining first): a cap death
             # while siblings run defers the graceful close to the pass where
             # nothing is live — states re-derives the cap every pass, so the
             # verdict cannot be missed.
+            # est-sy342.29: the snapshot joins the quiescence — a lane that
+            # retired mid-pass reads 'pending' in this pass's stale `states`
+            # and would be named in `never_launched` although it launched and
+            # settled; the close rides the next (truly quiescent) pass.
             never = [n["id"] for n in rs.nodes if states[n["id"]] == "pending"]
             close_budget_ledger(run, meta, _capped, never)
             log(run, "run.budget_exhausted", nodes=_capped, never_launched=never)
@@ -14388,7 +14417,15 @@ def main(run_id):
         # ready pick below re-drives the node the current phase names, and
         # freezes the round's downstream cone. Pure function of committed
         # bytes + the live-lane ledger — a restarted runner re-derives it.
-        _rework_pass(run, rs, states, outputs, _live_ids)
+        # est-sy342.29: the rework pass reads records (jload / _rework_rec_hash)
+        # directly, so its live-lane gates take the pass-head snapshot: a lane
+        # that retired mid-pass must stay pinned 'running' for THIS pass (its
+        # fresh commit is invisible to the states read that preceded the
+        # retirement), exactly so the ready pick below cannot double-launch the
+        # fixer (the leg-G forcing shape: three fixer starts, one round). A
+        # deliberately invalidated record is NOT revived by the snapshot: an
+        # unlinked node that is not in `_live_snap` re-drives exactly as before.
+        _rework_pass(run, rs, states, outputs, _live_snap)
 
         m = consume_markers()
         if m == "stopped": return "stopped"
@@ -14520,8 +14557,18 @@ def main(run_id):
         # window), and a pass that re-derived readiness without the ledger
         # would launch it a second time. The wave never needed the check; the
         # barrier WAS the check.
+        # est-sy342.29: the exclusion reads the PASS-HEAD snapshot, not the
+        # live dict — `states` was built at the same instant or earlier, so a
+        # lane that commits and retires between the states read and this
+        # filter still reads 'pending' here, and the current dict would then
+        # say 'not live' and launch it a second time. Live-at-snapshot =>
+        # excluded this pass; the retiring lane's future wakes the follow-up
+        # pass that sees its commit. Not-in-snapshot => it retired before the
+        # snapshot, so its record was already committed when the states loop
+        # read it (commit precedes the pop in `_drive`) and this filter sees
+        # the truth. Either way the pass cannot disagree with its own records.
         ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
-                 and not _live_ids.get(n["id"])        # lane already live: never re-launch
+                 and not _live_snap.get(n["id"])       # lane live at pass head: never re-launch
                  and not n.get("consolidate")          # est-fanout-cell: pass-head commit above
                  and deps_ok(n) and deps_res(n)]
         if ready and _abort_flag(run):
@@ -14611,12 +14658,20 @@ def main(run_id):
             # COMMIT, not when a wave happens to drain.
             return "pass"
 
-        if _live():
+        if _live() or _live_snap:
             # bd_2026-11-13-oaro: terminal quiescence is now EXPLICIT, not a
             # wave artifact. A lane is still live, so nothing closes here —
             # no abort verdict, no fail-close, no finalize. The settle that
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
+            # est-sy342.29: the snapshot joins the guard. A lane live at the
+            # pass head that retired mid-pass left this pass's `states`
+            # reading it 'pending' (the record was written AFTER the states
+            # read); without the veto, the terminal checks below could close
+            # the run `graph stuck` / mis-report the settle. No lost wakeup:
+            # the lane's future is complete (or `_live()` above holds), and
+            # loop()'s `_await_any()` returns at once on a complete future —
+            # the next pass re-derives from the now-visible commit.
             return "pass"
         if _deferred_holds:
             # A hold that deferred for live lanes re-enters its park point the
