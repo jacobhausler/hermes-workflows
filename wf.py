@@ -3531,6 +3531,18 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         for cid in cone:
             if cid in (tgt, nid) or cid in inter:
                 continue
+            # MF1's law, applied to the freeze (#795 followup): a node that
+            # declares its OWN rework loop is a carrier, and its pass state is
+            # owned by its own face branch inside this same pass. A sibling
+            # carrier's freeze must not touch it — on a shared target each
+            # face froze the other's carrier (A's branch flips B's just-
+            # committed re-review verdict to running so B cannot settle; B's
+            # branch flips A's restored pending to running so A cannot
+            # re-drive) and the mutual freeze wedged the graph permanently.
+            # Settle already keeps a carrier's record (3463); the freeze must
+            # keep its state too.
+            if isinstance((rs.byid.get(cid) or {}).get("rework"), dict):
+                continue
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
         if face["phase"] == "fixing":
