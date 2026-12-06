@@ -87,6 +87,13 @@ def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
     dicts, in file order. Reads a bounded byte window from the end (64 KB,
     doubling only while `max_bytes` allows and until `limit` whole lines are
     visible, capped by the file size) — never the whole file on big runs.
+    The read bound is EXPLICIT against concurrent appends (#791 round-3): the
+    size is sampled ONCE at entry and every read takes at most `window` bytes
+    at offset `max(0, size - window)` — never a read-to-EOF, whose length an
+    appender racing in after the sample could inflate beyond the caller's
+    budget. What "the tail" resolves to is therefore the sampled snapshot:
+    rows appended after the sample are outside this call (and inside the
+    next), never mid-read surprises.
     `max_bytes` is the CALLER's I/O budget (x222 review): the default one
     64 KiB window is the session-close hook's original fixed read; pass
     max_bytes=None for the file-size-bound doubling (the dashboard's budget —
@@ -102,7 +109,7 @@ def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
         while True:
             with open(p, "rb") as f:
                 f.seek(max(0, size - window))
-                data = f.read()
+                data = f.read(window)
             if size <= window or data.count(b"\n") > limit:
                 break
             if max_bytes is not None and window >= max_bytes:
