@@ -34,10 +34,13 @@ from collections import namedtuple
 from pathlib import Path
 
 def jload(p, default=None, *, object_pairs_hook=None):
+    # est-7hp3f: explicit UTF-8 — a locale (C) decode would raise
+    # UnicodeDecodeError on any non-ASCII row the UTF-8 writers emitted
+    # (ensure_ascii=False), turning a readable ledger into a silent default.
     try:
         if object_pairs_hook is None:
-            return json.loads(Path(p).read_text())
-        return json.loads(Path(p).read_text(),
+            return json.loads(Path(p).read_text(encoding="utf-8"))
+        return json.loads(Path(p).read_text(encoding="utf-8"),
                           object_pairs_hook=object_pairs_hook)
     except Exception:
         return default
@@ -6630,7 +6633,7 @@ def open_seat_waits(r, events_text=None):
     rows = []
     for fname, src in (("events.jsonl", "ev"), ("spawn-ledger.jsonl", "led")):
         try:
-            text = events_text if src == "ev" and events_text is not None else (Path(r) / fname).read_text()
+            text = events_text if src == "ev" and events_text is not None else (Path(r) / fname).read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             continue
         for line in text.splitlines():
@@ -6706,7 +6709,7 @@ def _node_extends(r, events_text=None):
     import math
     out = {}
     try:
-        text = events_text if events_text is not None else (Path(r) / "events.jsonl").read_text()
+        text = events_text if events_text is not None else (Path(r) / "events.jsonl").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         return out
     for line in text.splitlines():
@@ -6927,7 +6930,7 @@ def wake_tally(r):
     door omits the payload key. Never raises into a read."""
     last = {}
     try:
-        lines = Path(r).joinpath("wake.jsonl").read_text().splitlines()
+        lines = Path(r).joinpath("wake.jsonl").read_text(encoding="utf-8").splitlines()
     except Exception:
         return {}
     for line in lines:
@@ -6997,7 +7000,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # snapshot that missed the last node's output.
     exit_state = runner_exit_read(r)
     try:
-        events_text = (r / "events.jsonl").read_text()
+        events_text = (r / "events.jsonl").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         events_text = ""
     outputs, states, nodes, recs = {}, {}, {}, {}

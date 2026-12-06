@@ -1549,7 +1549,8 @@ def _respawn_attempt_record(run, meta, byid):
     try:
         evs = []
         try:
-            for l in (run / "events.jsonl").read_text(errors="replace").splitlines():
+            for l in (run / "events.jsonl").read_text(encoding="utf-8",
+                                                   errors="replace").splitlines():
                 try:
                     evs.append(json.loads(l))
                 except Exception:
@@ -1669,7 +1670,7 @@ def _crash_gen(run):
         gen = 1
         try:
             n = 0
-            for l in (run / "wake.jsonl").read_text().splitlines():
+            for l in (run / "wake.jsonl").read_text(encoding="utf-8").splitlines():
                 try:
                     rec = json.loads(l)
                 except Exception:
@@ -1752,7 +1753,7 @@ def _wake_ledger_read(run):
     nothing."""
     rows, settled = [], set()
     try:
-        for l in (run / "wake.jsonl").read_text().splitlines():
+        for l in (run / "wake.jsonl").read_text(encoding="utf-8").splitlines():
             if not l.strip():
                 continue
             try:
@@ -1784,7 +1785,7 @@ def _wake_append(run, rec):
         if f in rec:
             rec[f] = _wake_safe(rec[f])
     try:
-        with open(run / "wake.jsonl", "a") as f:
+        with open(run / "wake.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return True
     except OSError as e:              # probe un-writable: loud on stderr, never fatal
@@ -1803,7 +1804,7 @@ def _wake_rev(run):
     ledger is one redelivered nudge, never a suppressed one."""
     try:
         n = 0
-        for l in (run / "events.jsonl").read_text().splitlines():
+        for l in (run / "events.jsonl").read_text(encoding="utf-8").splitlines():
             try:
                 ev = json.loads(l)
             except Exception:
@@ -2710,7 +2711,8 @@ def _notice_miss(run, event, rec, deferred):
                 if (isinstance(r, dict) and r.get("outcome") == "deferred"
                         and r.get("tid") == rec.get("id")):
                     r["outcome"] = "dropped"
-        p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+        p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
+                       encoding="utf-8")
     except Exception:
         return                      # nothing durable: the channels name nothing
     # est-qcoa9 (the _notice_abandon r5 law, mirrored): the marker is durable
@@ -2761,7 +2763,8 @@ def _notice_settle(run, tid):
                 r["outcome"] = "delivered"
                 dirty = True
         if dirty:
-            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
+                       encoding="utf-8")
     except Exception:
         pass
 
@@ -2837,7 +2840,8 @@ def _notice_route_check(run):
             return                       # no owner lane: no route claim either way
         reachable, cls = _notice_route_probe(owner)
         (run / "notice_route.json").write_text(json.dumps(
-            {"reachable": reachable, "error_class": cls, "at": now()}))
+            {"reachable": reachable, "error_class": cls, "at": now()}),
+            encoding="utf-8")
         log(run, "notice.route", reachable=reachable, error_class=cls)
         if not reachable:
             emit(f"WORKFLOW_NOTICE_ROUTE {run.name} drop_risk={cls} "
@@ -13865,7 +13869,8 @@ def _run_on_exit(run, graph, meta, status):
     facts = claim.get("inputs") or facts
     # Event repair covers either crash window around the claim/receipt commits.
     events = []
-    for line in ((run / "events.jsonl").read_text() if (run / "events.jsonl").exists() else "").splitlines():
+    for line in ((run / "events.jsonl").read_text(encoding="utf-8")
+                if (run / "events.jsonl").exists() else "").splitlines():
         try: events.append(json.loads(line))
         except ValueError: pass
     if not any(e.get("event") == "on_exit.spawned" for e in events):
