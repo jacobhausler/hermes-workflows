@@ -14053,6 +14053,12 @@ def main(run_id):
     _pass_no = [0]
     _announced_holds = set()
     _deferred_holds = set()    # plain holds announced while lanes live
+    _parked_gates = set()      # wait gates parked by the OUTER pass right now
+                               # (est-sy342.31). A parked gate is pending BY
+                               # CONSTRUCTION, so a pump pass that re-picks it
+                               # returns before the spawn stage and the pump
+                               # never pumps — the pump skips these at the pick
+                               # and falls through to spawning siblings.
     _POLL_S = 0.25
 
     def _retire():
@@ -14388,7 +14394,12 @@ def main(run_id):
         # or dict luck. This is scheduling over the declared DAG, not a data collapse.
         gate = next((n for n in rs.nodes if kind(n).spawns is False and states[n["id"]] == "pending"
                      and deps_ok(n) and (not n.get("requires") or deps_res(n))
-                     and n["id"] not in _deferred_holds), None)
+                     and n["id"] not in _deferred_holds
+                     # est-sy342.31: the pump looks PAST the gate its own park
+                     # parked — it is pending by construction and would win the
+                     # pick every pass. The outer pass still picks it (its park
+                     # is already running; the skip is pump-scope only).
+                     and not (pump_mode and n["id"] in _parked_gates)), None)
         if gate:
             missing = _unmet_requires(gate, outputs, prov) if gate.get("requires") else []
             if missing:
@@ -14429,8 +14440,17 @@ def main(run_id):
                 # that park's next pump pass.
                 if pump_mode:
                     return "pass"
-                res = park_gate(run, gate, rs.byid, consume_markers,
-                                pump=(_pump if (_live() or _maybe) else None))
+                # est-sy342.31: register the park BEFORE the first poll — the
+                # pump runs inside park_gate synchronously and every pass must
+                # already look past this gate. finally-discarded: once the park
+                # unwinds (release, failure, marker), the gate re-enters the
+                # pump pick exactly like any other pending gate.
+                _parked_gates.add(gate["id"])
+                try:
+                    res = park_gate(run, gate, rs.byid, consume_markers,
+                                    pump=(_pump if (_live() or _maybe) else None))
+                finally:
+                    _parked_gates.discard(gate["id"])
                 if res == "stopped": return "stopped"
                 if res == "budget_exhausted": return res
                 continue   # released/failed/reloaded: top of loop recomputes states
@@ -14472,8 +14492,18 @@ def main(run_id):
                 os.replace(_htmp, _hpath)
                 notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}", node=gate["id"])
             if pump_mode:
-                return "pass"
-            if _live() or _maybe:
+                # est-sy342.31: a hold announced inside a pump pass DEFERS —
+                # the outer-path rule below, reached one pass earlier. The old
+                # bare return froze every sibling spawn for the life of the
+                # enclosing park: a hold binds DESCENDANTS, never siblings
+                # (oaro ruling 3), and deferral is exactly what the non-pump
+                # path does when work can still move — which it can, because
+                # the park passes a pump only while lanes are live or spawn-
+                # able. The quiescent arm below keeps the inline park outer-
+                # pass-only: a nested park would stall the enclosing gate's
+                # own deadline.
+                _deferred_holds.add(gate["id"])
+            elif _live() or _maybe:
                 # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
                 # parked; the id leaves the pick rotation so a second ready
                 # gate is not starved behind it, and the hold re-enters its
@@ -14605,6 +14635,15 @@ def main(run_id):
             # no abort verdict, no fail-close, no finalize. The settle that
             # frees the slot re-enters this pass and the verdict is taken
             # with the fuller picture.
+            return "pass"
+        if pump_mode:
+            # est-sy342.31: the pump never takes a QUIESCENT verdict. Reached
+            # only by looking past the parked gate(s) that own this pump: from
+            # inside the pass the run looks done/stuck, but the enclosing park
+            # is LIVE — its deadline, its answers, and the deferred holds'
+            # park are the outer pass's to re-derive the moment the park
+            # unwinds. Finalizing here would fail a run whose only live node
+            # is a gate polling inside its own park.
             return "pass"
         if _deferred_holds:
             # A hold that deferred for live lanes re-enters its park point the
