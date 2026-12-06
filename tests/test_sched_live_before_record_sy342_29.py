@@ -59,6 +59,12 @@ Legs:
       the original double-launch window, pinned for the rework shape — red at
       origin/main. In both legs report runs EXACTLY ONCE, against the settled
       approve, and each reviewer starts exactly twice.
+  (e) the carrier's HOLD record and an INDEPENDENT machine gate's prerequisite
+      retire on one pass (lap-5 must_fix): the pass defers the face and
+      reaches the gate's park with nothing live and nothing pending — the
+      park must carry the pump; the leg asserts the fixer starts WHILE the
+      gate is still parked. Red at the reviewed head (07890cbe), green at
+      origin/main.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -119,7 +125,7 @@ class Force:
     the live-id. No record and no scheduler decision is replaced."""
 
     def __init__(self, victims, siblings, shield, start_cap, mode="after-read"):
-        self.victims = set(victims)
+        self.victims = list(dict.fromkeys(victims))   # declaration order
         self.siblings = set(siblings)
         self.shield = shield
         self.mode = mode                    # retire vs the victim's record read
@@ -128,6 +134,7 @@ class Force:
         self.retire_by_tid = {}             # worker tid -> retire_ev
         self.starts = {}                    # id -> node.started count
         self.fired = False
+        self.park_latch = {v: threading.Event() for v in self.victims}
         self.shielded = False
         self.round_open = False             # latch: a node.rework_open was seen
         self.retired_clean = True
@@ -171,11 +178,13 @@ class Force:
         def child(meta, node, *a, **kw):
             res = orig(meta, node, *a, **kw)
             nid = node["id"]
-            if nid in (outer.victims | outer.siblings) and nid not in parked_once:
+            if (nid in outer.victims or nid in outer.siblings) and nid not in parked_once:
                 parked_once.add(nid)
                 rel, ret = threading.Event(), threading.Event()
                 outer.retire_by_tid[threading.get_ident()] = ret
                 outer.parked[nid] = (rel, ret)
+                if nid in outer.park_latch:
+                    outer.park_latch[nid].set()
                 if not rel.wait(timeout=60):
                     outer.retired_clean = False
                     raise Cut(f"force: parked lane {nid} never released within 60s — "
@@ -191,6 +200,7 @@ class Force:
         outer = self
 
         def rec(r, n, byid, *a, **kw):
+            p1 = sys._getframe(1)
             nid = n["id"]
             if outer.starts.get(nid, 0) >= outer.start_cap:
                 raise Cut(f"force: {nid} started {outer.starts[nid]} times (start cap)")
@@ -204,23 +214,33 @@ class Force:
                     and outer.round_open and not outer.shielded):
                 outer.shielded = True
                 outer._wait_retire(nid, *outer.parked.pop(nid))
-            if (nid in outer.victims and nid in outer.parked and not outer.fired
+            if (nid == outer.victims[0] and not outer.fired
                     and outer.mode == "before-read"
-                    and sys._getframe(1).f_code.co_name == "_sched_tick"):
-                # BEFORE-read ordering: release and await the retirement
+                    and p1.f_code.co_name == "_sched_tick"
+                    and all(p1.f_locals.get("_live_ids", {}).get(v)
+                            for v in outer.victims)):
+                # BEFORE-read ordering: once every victim lane is live at a
+                # pass head, release and await the retirement of EVERY victim
                 # FIRST, then take the original read — so this pass (whose
-                # pass-head snapshot still holds the lane) legitimately sees
-                # the fresh commit. The frame gate keeps the fire inside the
+                # pass-head snapshot holds the lanes) legitimately sees the
+                # fresh commits. Unparked victims are awaited on their bounded
+                # parked latches, so the fire is a scheduling event, never a
+                # caught window. The frame gate keeps the fire inside the
                 # states loop: a wake-path read firing first would retire the
                 # lane between passes and force nothing.
-                snap = sys._getframe(1).f_locals.get("_live_snap")
-                if snap is not None and not snap.get(nid):
-                    raise Cut(f"force: {nid} read inside _sched_tick without "
-                              f"the lane in the pass-head live snapshot — the "
-                              f"before-read window is not being forced")
+                snap = p1.f_locals.get("_live_snap")
+                for v in sorted(outer.victims):
+                    if v not in outer.parked and not outer.park_latch[v].wait(60):
+                        raise Cut(f"force: victim {v} never parked within 60s — "
+                                  f"waiting on its run_child-wrapper parked latch")
+                    if snap is not None and not snap.get(v):
+                        raise Cut(f"force: {v} read inside _sched_tick without "
+                                  f"the lane in the pass-head live snapshot — the "
+                                  f"before-read window is not being forced")
                 outer.fired = True
-                rel, ret = outer.parked.pop(nid)
-                outer._wait_retire(nid, rel, ret)
+                for v in sorted(outer.victims):
+                    rel, ret = outer.parked.pop(v)
+                    outer._wait_retire(v, rel, ret)
                 out = outer._orig_node_rec(r, n, byid, *a, **kw)
                 if out[0] != "done":
                     raise Cut(f"force: before-read release/retire landed but "
@@ -413,6 +433,60 @@ def leg_rw(rid, mode):
 
 leg_rw("rw_before_read", "before-read")
 leg_rw("rw_after_read", "after-read")
+
+# ---------------------------------------------------------------- leg (e): park
+# est-sy342.29 lap-5 must_fix: the HOLD carrier's record and an INDEPENDENT
+# machine gate's prerequisite retire on the SAME pass, after the pass-head
+# snapshot and before the pass reads their records. The pass defers the face
+# open (the snapshot pin above), so the fixer is not pending yet and at the
+# park entry `_live()` and `_maybe` are both false on their fresh reads. The
+# park must still carry the pump (pass-head invariant): without it the fixer
+# waits for the unrelated gate timer and the shipped sibling-progress contract
+# breaks (references/grammar.md, Gates and branches). The leg asserts the
+# fixer starts while the gate is still parked.
+PK = [{"id": "fix", "type": "agent", "goal": "FIXIT-work"},
+      {"id": "review", "type": "agent", "after": ["fix"],
+       "goal": "REVIEW r5 VERDICT-SEQ r5 HOLD=1 MUSTFIX=mf",
+       "rework": {"to": "fix", "max_iters": 2}},
+      {"id": "lead", "type": "agent", "goal": "LEAD-work"},
+      {"id": "park", "type": "gate", "after": ["lead"], "wait": {"wait_s": 6}},
+      {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}]
+root, runs = fresh("rw_park_forced")
+f = drive_forced(root, runs, "rw_park_forced", PK,
+                 victims=["review", "lead"], mode="before-read")
+o = observe(root, runs, "rw_park_forced")
+c = counts(o["lines"], fix="FIXIT-work", review="REVIEW r5", report="REPORT-work")
+check("legE the double mid-pass retire was really forced (hook fired, both lanes retired)",
+      f.fired and f.retired_clean, (f.fired, f.retired_clean))
+
+
+def ev_ix(ev, name, **subs):
+    return [i for i, e in enumerate(ev) if e.get("event") == name
+            and all(e.get(k) == v for k, v in subs.items())]
+
+
+parked = ev_ix(o["ev"], "gate.parked", node="park")
+fixes = ev_ix(o["ev"], "node.started", node="fix")
+released = [i for i in ev_ix(o["ev"], "gate.released", node="park")
+            if o["ev"][i].get("by") == "timer"]
+opens = ev_ix(o["ev"], "node.rework_open")
+face_dir = runs / "rw_park_forced" / "rework"
+left = sorted(p.name for p in face_dir.glob("*.json")) if face_dir.is_dir() else []
+check("legE honest totals: one park, one timer release, two fixer starts, one round",
+      len(parked) == 1 and len(released) == 1 and len(opens) == 1
+      and c == {"fix": 2, "review": 2, "report": 1} and left == [],
+      (parked, [released, fixes, opens, c, left]))
+check("legE the fixer started WHILE the independent gate was still parked — no pump-less park (missing: gate.parked / second fix node.started / gate.released by=timer, or the fix start sits after the release)",
+      len(parked) == 1 and len(fixes) == 2 and len(released) == 1
+      and parked[0] < fixes[1] < released[0],
+      {"parked": parked, "fix_starts": fixes, "timer_release": released})
+prompts = (root / "prompts.log").read_text() if (root / "prompts.log").exists() else ""
+blocks = [b for b in prompts.split("=====PROMPT=====") if "REPORT-work" in b]
+check("legE the single report consumed the settled APPROVE, not the HOLD",
+      len(blocks) == 1 and '"verdict": "approve"' in blocks[0],
+      (len(blocks), [('"verdict": "approve"' in b) for b in blocks]))
+check("legE run closes done", o["status"] == "done", o["status"])
+shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)
