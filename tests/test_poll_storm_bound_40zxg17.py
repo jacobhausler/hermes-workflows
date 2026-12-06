@@ -19,8 +19,9 @@ however bounded — delays the next fresh tree watch inside a descendant-attach
 window and can answer false-clean `done` beside a live reparented survivor
 (3/3 at the bounded-wait head; main and the reviewer's no-wait ablation
 returned the correct partial verdict). Refining the wait was refused — the
-fold itself moved out. Demand decays: a completed cue stops stamping, the key
-ages out of the fold window, and the poller stops reading it — bounded and
+fold itself moved out. Demand decays: a completed cue stops stamping and
+the next fold cycle evicts the key (fetcher and published snapshot) — the
+poller stops reading and retaining it, bounded and
 self-cleaning at every scale. The /proc tree-watch leg rode this same cache
 in the first candidate and was REMOVED in review #777 round 2: a spawn's
 descendants can attach at ANY later tick, and a watch that consumes a
@@ -37,13 +38,15 @@ This test pins, deterministically:
      riding the object-identical value; a 26-reader burst registers demand
      and fetches nothing on the reader path; a still-demanded key re-folds one
      step per cycle; an un-stamped key past the demand window is NOT folded
-     (self-cleaning); per-key isolation. And the REAL seam
+     and is EVICTED (self-cleaning); per-key isolation. And the REAL seam
      _budget_cue_inject: the first polls of two capped spawns open ZERO state.db
      connections and share ONE child_metrics fold once the cycle ran, yet EACH
      earns its own cue (read-model truth identical — the fold serves every
      skey exactly as before).
   B  End-to-end at width 8 through the real runner — this leg drives the REAL
-     daemon poller (no fake clock): inside an aligned all-cooking window the
+     daemon poller (no fake clock): the fake log shows all EIGHT fan launches
+     before anything else (est-sy342.24: the leg may not pass on a runner that
+     never spawned its fan); inside an aligned all-cooking window the
      runner opens state.db <= 2x per second (pre-fix: ~8/s,
      width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
      stops multiplying), the fan still settles done, and /proc table probes
@@ -101,7 +104,7 @@ try:
     # The real daemon thread is pinned end-to-end by leg B — here the fold
     # cycles are driven by hand so every claim is deterministic.
     wf._cue_poller_start = lambda: None       # no real thread in fake worlds
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()
     calls = []
     def _counting_fetch():
         calls.append(time.monotonic())
@@ -131,8 +134,12 @@ try:
           len(calls) == 2, f"calls={len(calls)}")
     wf._cue_fold_due(now_p=time.monotonic() + 2 * wf.BUDGET_CUE_POLL_S + 0.5)
     check("A5 demand decays: an un-stamped key past the window is NOT folded "
-          "(self-cleaning — completed cues stop paying for reads)",
-          len(calls) == 2, f"calls={len(calls)}")
+          "and is EVICTED — fetcher and snapshot gone, so the idle poller "
+          "stops scanning expired demand (self-cleaning — completed cues "
+          "stop paying for reads)",
+          len(calls) == 2 and ("pst", "k1") not in wf._CUE_FETCHERS
+          and ("pst", "k1") not in wf._CUE_PUBLISHED,
+          f"calls={len(calls)} fetchers={list(wf._CUE_FETCHERS)}")
 
     _home = []
     wf._cue_metrics(("pst", "other"), lambda: _home.append(1))
@@ -176,6 +183,18 @@ try:
     check("A9 both cue lines carry their own node",
           {c.get("node") for c in cue_rows if c.get("budget_cue")} == {"na", "nb"},
           json.dumps(cue_rows)[:200])
+
+    def _slow_orphan():
+        wf._CUE_FETCHERS.pop(("pst", "orphan"), None)   # demand died mid-fold
+        return {"v": "late"}
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()  # isolate the leg
+    wf._cue_metrics(("pst", "orphan"), _slow_orphan)
+    wf._cue_fold_due()
+    check("A10 a fold that outlived its demand publishes NOTHING (the "
+          "demand-gated publish drops a late value instead of resurrecting "
+          "an orphan snapshot on the evicted key)",
+          ("pst", "orphan") not in wf._CUE_PUBLISHED
+          and ("pst", "orphan") not in wf._CUE_FETCHERS)
 
     # ---------- B: end-to-end width-8 leg through the real runner ----------
     home = tmp / "home"
@@ -252,7 +271,14 @@ try:
         except OSError:
             pass
         time.sleep(0.05)
-    check("B0 all 8 children spawned", p.poll() is None)
+    # est-sy342.24 (review #799 followup): assert the OBSERVED launches, not
+    # runner liveness — each fan item's first prompt line (the goal, which the
+    # prompt seam always keeps at line 1) lands in the fake log per spawn, so
+    # a runner that never spawned its fan fails here instead of idling the
+    # 60s window and passing on a still-alive process.
+    launches = {ln.split(" ", 1)[0] for ln in flog.read_text().splitlines() if ln.strip()}
+    check("B0 all 8 children spawned", p.poll() is None and set(items) <= launches,
+          f"alive={p.poll() is None} launches={sorted(launches)}")
     time.sleep(1.0)                          # settle; every lane still cooking (QSLEEP 8)
 
     def _io(pid):
@@ -299,7 +325,7 @@ try:
     # the fold's own bound, never multiplied by readers) and ENDS
     # honest-absence, never a hang; when the lock releases the next cycle
     # publishes the fold and every capped spawn earns its cue.
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()
     c_home = tmp / "c-home"
     (c_home / "run").mkdir(parents=True)
     writer = sqlite3.connect(c_home / "state.db")
@@ -483,7 +509,7 @@ try:
     # window inside the hold; the monitored run_child loop must keep its
     # fresh-watch cadence untouched. (The bounded-wait head parks the monitor
     # in its cue poll and answers done — the reviewer's exact repro.)
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear(); wf._CUE_FOLDING.clear()
+    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()
     e_dir = tmp / "e-run"
     (e_dir / "nodes").mkdir(parents=True)
     e_leader, e_helper, e_survivor = 60001, 60002, 60003

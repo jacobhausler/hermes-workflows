@@ -3542,6 +3542,18 @@ def _rework_pass(run, rs, states, outputs, live_ids):
         for cid in cone:
             if cid in (tgt, nid) or cid in inter:
                 continue
+            # MF1's law, applied to the freeze (#795 followup): a node that
+            # declares its OWN rework loop is a carrier, and its pass state is
+            # owned by its own face branch inside this same pass. A sibling
+            # carrier's freeze must not touch it — on a shared target each
+            # face froze the other's carrier (A's branch flips B's just-
+            # committed re-review verdict to running so B cannot settle; B's
+            # branch flips A's restored pending to running so A cannot
+            # re-drive) and the mutual freeze wedged the graph permanently.
+            # Settle already keeps a carrier's record (3463); the freeze must
+            # keep its state too.
+            if isinstance((rs.byid.get(cid) or {}).get("rework"), dict):
+                continue
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
         if face["phase"] == "fixing":
@@ -7265,9 +7277,10 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # OUTSIDE every monitor loop, once per BUDGET_CUE_POLL_S per demanded key,
 # publishing without holding a lock across the fetch. Demand decays: a
 # monitor stamps at each cue poll; once the cue completes (or the spawn
-# retires) the stamps stop, the key ages out of the fold window, and the
-# poller stops reading it — bounded and self-cleaning at every scale, with
-# no eviction beyond the one metrics key per (run, home). Values are
+# retires) the stamps stop and the next fold cycle EVICTS the key — fetcher
+# and published snapshot together — bounded and self-cleaning at every
+# scale: an idle poller scans an empty table, runs zero SQL, and retains
+# nothing past one demand window. Values are
 # read-only snapshots; callers must never mutate what comes back. The /proc
 # tree-watch leg rode this same cache in the first candidate and was
 # REMOVED (review #777 round 2): descendants attach at unbounded times over
@@ -7276,9 +7289,9 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # a watch must read FRESH every tick. Coalescing that read needs a design
 # that preserves while-attached attribution; est-40zxg.17 keeps it open.
 _CUE_LOCK = threading.Lock()          # dict touch only — never across a fetch
-_CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic)
+_CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic);
+                                      # the fold cycle evicts expired keys
 _CUE_PUBLISHED = {}                   # key -> last fold value the poller published
-_CUE_FOLDING = set()                  # keys mid-fetch on the poller right now
 _CUE_POLL_STARTED = False
 
 def _cue_metrics(key, fetch):
@@ -7309,28 +7322,42 @@ def _cue_fold_due(now_p=None):
     2 * BUDGET_CUE_POLL_S (2x so a live reader's stamp can never straddle a
     cycle boundary and starve — and a dead key stops folding within two
     periods of its last poll). A stamp from a FUTURE clock (now_p supplied
-    against a shifted clock, as in tests) is not due: the window is an age,
-    not a signed difference. Mid-fetch keys are skipped: ONE slow fold
-    grinds on its own thread, never doubles up, never re-enters. A failed
-    fold keeps the last published value and retries the next cycle."""
+    against a shifted clock, as in tests) is not due and not evicted: the
+    window is an age, not a signed difference, and a future stamp is young
+    on the caller's clock. Expired demand is DROPPED here — fetcher and
+    published snapshot together — so an idle poller scans an empty table
+    instead of re-visiting dead keys every period, and the publish is
+    demand-gated: a fold that outlived its demand drops its value rather
+    than resurrecting an orphan snapshot. Cycles never overlap:
+    the only production caller is the one runner-wide poller thread, which
+    folds its due list sequentially — no re-entry state is kept, and ONE
+    slow fold grinds on its own thread and delays only its own next cycle.
+    A failed fold keeps the last published value and retries the next
+    cycle."""
     if now_p is None:
         now_p = time.monotonic()
+    window = 2 * BUDGET_CUE_POLL_S
     with _CUE_LOCK:
-        due = [(k, fn) for k, (fn, stamp) in _CUE_FETCHERS.items()
-               if k not in _CUE_FOLDING
-               and 0.0 <= now_p - stamp <= 2 * BUDGET_CUE_POLL_S]
-        _CUE_FOLDING.update(k for k, _ in due)
+        due = []
+        expired = []
+        for k, (fn, stamp) in _CUE_FETCHERS.items():
+            age = now_p - stamp
+            if 0.0 <= age <= window:
+                due.append((k, fn))
+            elif age > window:
+                expired.append(k)
+        for k in expired:
+            del _CUE_FETCHERS[k]
+            _CUE_PUBLISHED.pop(k, None)
     for key, fetch in due:
         try:
             val = fetch()
         except BaseException:
             val = None
-        finally:
-            with _CUE_LOCK:
-                _CUE_FOLDING.discard(key)
         if val is not None:
             with _CUE_LOCK:
-                _CUE_PUBLISHED[key] = val
+                if key in _CUE_FETCHERS:
+                    _CUE_PUBLISHED[key] = val
 
 def _cue_poll_loop():
     while True:
@@ -9344,22 +9371,26 @@ def _cli_display_title_capable(meta):
     # flag token in the help text. Any death (timeout, non-zero, unreadable
     # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
     # of guessing. One probe per runner, cached in meta like the clamp cache.
-    cap = meta.get("_dt_capable")
-    if cap is None:
-        try:
-            r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
-                               capture_output=True, text=True, timeout=30, input="")
-            # rc==0 with the exact token = capable; rc==0 without it = a genuinely
-            # pre-feature CLI (argparse help always exits 0, so a clean table with
-            # no flag is a real negative). ANY other outcome (non-zero help = a
-            # broken CLI that would die on every invocation, timeout, unreadable
-            # bin) is undecidable — the caller refuses the spawn rather than
-            # guessing, and the answer is cached so the refusal is once, not a
-            # retry storm.
-            cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
-        except Exception:
-            cap = None
-        meta["_dt_capable"] = cap
+    # The cache distinguishes NEVER-PROBED from cached-UNKNOWN by key
+    # membership (est-sy342.12: a `meta.get(...) is None` read made the cached
+    # unknown indistinguishable from unset, so every refusal re-ran the bounded
+    # probe — the comment promised once, the code delivered a retry per call).
+    if "_dt_capable" in meta:
+        return meta["_dt_capable"]
+    try:
+        r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
+                           capture_output=True, text=True, timeout=30, input="")
+        # rc==0 with the exact token = capable; rc==0 without it = a genuinely
+        # pre-feature CLI (argparse help always exits 0, so a clean table with
+        # no flag is a real negative). ANY other outcome (non-zero help = a
+        # broken CLI that would die on every invocation, timeout, unreadable
+        # bin) is undecidable — the caller refuses the spawn rather than
+        # guessing, and the answer is cached so the refusal is once, not a
+        # retry storm.
+        cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
+    except Exception:
+        cap = None
+    meta["_dt_capable"] = cap
     return cap
 
 
@@ -12974,6 +13005,49 @@ def _gate_skip_commit(run, gate, byid):
     return rec
 
 
+# est-orcj9.215: owner-routing pins for machine-gate callbacks. An until_argv
+# probe acts IN THE RUN'S NAME; the run's own run.json is the only authority on
+# whose name. Ambient identity is process residue: it may agree, it may not
+# vote. Both pins are ALWAYS baked — the empty string means the run claims
+# nobody, the consumer's refuse-unbound binding, never "inherit whatever the
+# env says" (incident run 20261031-002338-*: a fresh-state probe whose consumer
+# refused `Missing actual requester binding` because no routing reached it).
+# HERMES_HOME is never overridden and KEEPER_INTERNAL is never set here: the
+# bake forwards routing, not privileges.
+WF_OWNER_PIN = "HERMES_WF_OWNER"
+WF_DISPATCHED_BY_PIN = "HERMES_WF_DISPATCHED_BY"
+
+def gate_owner_routing(run):
+    """Validated owner routing for gate callbacks, read from the run's own
+    run.json (the door stamps owner/dispatched_by — __init__ _owner_stamp /
+    _identity_stamps; the runner has no reason to re-derive them). Returns
+    {owner, dispatched_by, env, conflicts}: env is the pin map to bake (empty
+    strings for honest absence), conflicts lists every ambient identity that
+    DISAGREES with a run claim — an ambient HERMES_SESSION_ID against a
+    non-empty owner.session_id, or an inherited pin (ancestor runner, #243
+    shape) against the run value. An unbound run plus an ambient session id is
+    NOT a conflict: the empty pin is the honest answer, and the run claims
+    nothing for the ambient value to contradict."""
+    m = jload(Path(run) / "run.json", {}) or {}
+    own = m.get("owner")
+    owner = own.get("session_id") if isinstance(own, dict) else None
+    owner = str(owner) if owner else None
+    dispatched = m.get("dispatched_by")
+    dispatched = str(dispatched) if dispatched else None
+    env = {WF_OWNER_PIN: owner or "", WF_DISPATCHED_BY_PIN: dispatched or ""}
+    conflicts = []
+    _amb = str(os.environ.get("HERMES_SESSION_ID") or "").strip()
+    if _amb and owner and _amb != owner:
+        conflicts.append({"ambient_key": "HERMES_SESSION_ID", "ambient": _amb,
+                          "run_value": owner})
+    for _k, _v in ((WF_OWNER_PIN, env[WF_OWNER_PIN]),
+                   (WF_DISPATCHED_BY_PIN, env[WF_DISPATCHED_BY_PIN])):
+        if _k in os.environ and os.environ[_k] != _v:
+            conflicts.append({"ambient_key": _k, "ambient": os.environ[_k],
+                              "run_value": _v})
+    return {"owner": owner, "dispatched_by": dispatched, "env": env, "conflicts": conflicts}
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the human hold (kind="hold" — sprint101 #14):
@@ -12998,6 +13072,9 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
     _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
+    _own_warned = False   # est-orcj9.215: warn-once stamp, persisted in the park mirror
+    _routing = gate_owner_routing(run)
+    _routing_face = {k: _routing[k] for k in ("owner", "dispatched_by", "conflicts")}
     pk_path = run / "gates" / (f"{gate['id']}.held.json" if hold else f"{gate['id']}.parked.json")
     (run / "gates").mkdir(exist_ok=True)
     pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
@@ -13011,9 +13088,11 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(hm)); os.replace(tmp, pk_path)
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
-               "deadline": deadline, "next_at": None, **last, **extra}
+               "deadline": deadline, "next_at": None, "owner_routing": _routing_face, **last, **extra}
         if _res_warned:
             rec["residency_warned"] = True
+        if _own_warned:
+            rec["owner_warned"] = True
         if watch:
             rec["watch"] = dict(watch)
         tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
@@ -13036,8 +13115,22 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         _wv = notify(run, "gate.held", key=f"{gate['id']}:{hdef}", node=gate["id"])
     def answer(rec):
         # Caller fields win (the hold expiry arm marks _machine "auto_release").
+        # est-orcj9.215: every machine answer carries the owner_routing
+        # provenance record by default — the gate's committed record names
+        # WHOSE name the machine released it, not just that a machine did.
+        # est-sy342.17 (review followup): the committed copy ALSO names by
+        # WHAT the routing was earned — a real until_argv callback and the
+        # timer/auto-release rides share the run-owner record, so the answer
+        # face (which carries no `kind`) stamps `via`: "callback" iff the
+        # probe ran (check kind), "auto_release" for the hold expiry arm,
+        # "timer" for the wait-s ride. A reader never infers a callback from
+        # routing bytes alone. The mirror and failure faces need no tag:
+        # they carry `kind` on the same face.
+        _via = ("callback" if kind == "check" else
+                "auto_release" if rec.get("_machine") == "auto_release" else "timer")
         rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               **rec, "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
+               "owner_routing": dict(_routing_face, via=_via), **rec,
+               "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
         p = run / "gates" / f"{gate['id']}.json"
         # pid-unique tmp: the door's release and the expiry arm can race here.
         tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
@@ -13073,6 +13166,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             wait_until = t0 + float(w.get("wait_s", 0))
             attempt = int(_pm.get("attempt") or 0)
             _res_warned = bool(_pm.get("residency_warned"))
+            _own_warned = bool(_pm.get("owner_warned"))
             if isinstance(_pm.get("deadline"), (int, float)):
                 deadline = float(_pm["deadline"])
         else:
@@ -13084,7 +13178,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _settle_park_hold(run, gate, byid, hm, reason)   # B3 identity, one loud row
         else:
             out = {"answer": None, "wait": "watchdog", "reason": reason, "kind": kind,
-                   "attempt": attempt, **last}
+                   "attempt": attempt, "owner_routing": _routing_face, **last}
             err = (f"park-watchdog: gate {gate['id']} parked ({kind}) for "
                    f"{int(time.time() - watch['blocked_since'])}s"
                    + (f" with {watch.get('strikes')} consecutive dispatcher failures"
@@ -13143,7 +13237,8 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             return "held"
         now = time.time()
         if deadline is not None and now >= deadline:
-            out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt, **last}
+            out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt,
+                   "owner_routing": _routing_face, **last}
             save_node(run, gate, byid, {"status": "failed", "error": f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})", "output": out})
             log(run, "gate.wait_timeout", node=gate["id"], attempt=attempt, **{k: v for k, v in last.items() if k != "stderr_tail"})
             mirror(state="timeout")
@@ -13192,6 +13287,21 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                              "is gone for good, move it under a stable install root "
                              "(WF_ARGV_STABLE_ROOTS declares additional roots)")
                     mirror()
+                if _routing["conflicts"] and not _own_warned:
+                    # est-orcj9.215: an ambient identity that DISAGREES with the
+                    # run's routing is disclosed once per park identity, never
+                    # silently trusted: the pins baked below carry the run's OWN
+                    # owner routing, and the event names both sides for the
+                    # reader who needs the why. The park keeps running — the
+                    # probe's exit and the park's own deadline own the verdict
+                    # (#779's shape; a warn is information, not a death).
+                    _own_warned = True
+                    log(run, "gate.wait_owner_conflict", node=gate["id"],
+                        conflicts=_routing["conflicts"],
+                        hint=f"the probe env pins {WF_OWNER_PIN}/{WF_DISPATCHED_BY_PIN} to this "
+                             "run's run.json routing; the ambient identities above are inherited "
+                             "process residue — bind to the pins, not the ambient")
+                    mirror()
                 attempt += 1
                 # est-orcj9.214: the per-attempt kill budget is its own shape, not
                 # the polling cadence. An explicit wait.check_timeout_s wins; absent
@@ -13216,10 +13326,14 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     # handoff. Apply the agent-spawn law (bake the absolute run dir)
                     # to the gate's own spawn: re-pin BOTH run-identity pins to this
                     # run — never delete (a probe preferring the env still gets the
-                    # RIGHT dir), never inherit.
+                    # RIGHT dir), never inherit. est-orcj9.215 extends the same law
+                    # to owner routing: the run-derived pins (empty string = the run
+                    # claims nobody) ride every probe spawn, so a callback can bind
+                    # to the run's native identity with ambient residue unable to
+                    # vote; HERMES_HOME is not touched (routing, not privileges).
                     cp = _aux_run(w["until_argv"], timeout=budget, cwd=str(run),
                                   env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
-                                       "HERMES_WF_RUN_ID": run.name})
+                                       "HERMES_WF_RUN_ID": run.name, **_routing["env"]})
                     last = {"last_exit": cp.returncode, "check_budget_s": budget,
                             "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
                     if cp.returncode is not None and cp.returncode < 0 \
