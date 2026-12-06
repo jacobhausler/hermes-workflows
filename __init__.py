@@ -5462,16 +5462,18 @@ def act_redrive(args):
             if s_val == "failed" or (s_val == "pending" and dstat == "failed"):
                 re_drive.append(nid)              # committed failure, and a cancelled leg that
                 deletes.append(r / "nodes" / f"{nid}.json")   # re-drives by the #7 law anyway
-                for p in sorted((r / "nodes").glob(f"{nid}.[0-9]*.json")):
-                    irec = jload(p) or {}
-                    if not _common.record_efp_valid(irec, byid, n, memo=memo):
-                        continue                  # already stale: the runner treats it as pending
-                    if irec.get("status") in ("done", "partial", "skipped"):
-                        preserved.append({"node": nid, "item": p.stem[len(nid) + 1:],
-                                          "status": irec["status"], "at": _receipt_at(irec),
-                                          "efp": irec.get("efp")})
-                    elif irec.get("status") == "failed":
-                        deletes.append(p)         # only the failed leg re-runs; done legs stay
+                # est-sy342.40: the item legs are enumerated by the SAME
+                # fan_item_replay_scan the scheduler consults at wave dispatch
+                # — the preserved receipt and the replay-skip are one
+                # computation, so the reply cannot name a leg preserved that
+                # the wave then re-launches and re-fails (the 2026-12-06
+                # gauntlet incident).
+                _pres_legs, _failed_legs = _common.fan_item_replay_scan(r, byid, n, memo=memo)
+                for _stem, _irec in _pres_legs.items():
+                    preserved.append({"node": nid, "item": _stem,
+                                      "status": _irec["status"], "at": _receipt_at(_irec),
+                                      "efp": _irec.get("efp")})
+                deletes.extend(_failed_legs)      # only the failed leg re-runs; done legs stay
             elif s_val in ("done", "partial", "skipped"):
                 preserved.append({"node": nid, "status": s_val, "at": _receipt_at(rec or disk),
                                   "efp": (rec or {}).get("efp")})

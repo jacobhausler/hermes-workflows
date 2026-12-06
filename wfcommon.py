@@ -5039,6 +5039,45 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
+def fan_item_replay_scan(r, byid, node, memo=None):
+    """The ONE fan-item scan behind both sides of a re-drive (est-sy342.40):
+    which committed item records STAND and which re-run. The redrive verb
+    builds its `preserved` receipt from this and the scheduler consults it at
+    wave dispatch, so the reply cannot disagree with the spawn trace the way
+    the 2026-12-06 gauntlet incident did (run.redriven named wave_2.0/.1/.3
+    preserved, the wave re-launched all six, and item 0's re-died create
+    replaced its committed done record).
+
+    Returns (preserved, failed): `preserved` maps the item label (the record
+    stem minus the node id and dot, e.g. "3") to the committed record for
+    every nodes/<id>.<i>.json whose status is done/partial/skipped AND that
+    passes record_efp_valid — node_rec's ONE validity rule, so an
+    amend/drift-invalidated leg is in neither set and re-runs (stale ==
+    pending, overwrite allowed by the same law). `failed` lists the record
+    paths whose committed status is failed (the redrive verb's delete set; a
+    plain resume re-drives them by the #7 law). A failed+cancelled leg is
+    `failed` here: the redrive deletes it, a resume re-drives it — both re-run
+    it, matching node_rec's stop-is-not-failure demotion.
+
+    Both lists preserve the scan order: sorted() over the record filenames —
+    lexicographic on the stem, the total order the door's `preserved`
+    enumeration already presented before this helper existed (est-1n7gx:
+    naming it keeps the receipt bytes stable)."""
+    r = Path(r)
+    preserved, failed = {}, []
+    for p in sorted((r / "nodes").glob(f"{node['id']}.[0-9]*.json")):
+        irec = jload(p)
+        if not isinstance(irec, dict) or not irec:
+            continue
+        if not record_efp_valid(irec, byid, node, memo=memo):
+            continue                       # stale: pending by node_rec's own law
+        st = irec.get("status")
+        if st in ("done", "partial", "skipped"):
+            preserved[p.stem[len(node["id"]) + 1:]] = irec
+        elif st == "failed":
+            failed.append(p)
+    return preserved, failed
+
 def runner_exit_read(r, pid_path=None):
     """Graph-bound runner verdict, or a crash when a previous pid lacks identity.
     No pid file means a fresh, not-yet-spawned run, not a crash."""
