@@ -3500,19 +3500,36 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             _rec = (jload(run / "nodes" / f"{nid}.json", {}) or {}) \
                 if states.get(nid) == "done" else {}
             if (states.get(nid) == "done" and _rework_hold(_rec)
-                    and not isinstance(_rec.get("rework_exhausted"), dict)
-                    and not live_ids.get(nid) and not live_ids.get(tgt)):
-                face = {"carrier": nid, "to": tgt,
-                        "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
-                        "round": 1, "phase": "fixing",
-                        "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
-                        "replaces": _rework_rec_hash(run, tgt),
-                        "feedback": _rec.get("output"),
-                        "history": [{"round": 0, "verdict": "hold", "at": now()}],
-                        "opened_at": now()}
-                _rework_face_save(run, nid, face)
-                log(run, "node.rework_open", node=nid, to=tgt, round=1,
-                    max_iters=face["max_iters"])
+                    and not isinstance(_rec.get("rework_exhausted"), dict)):
+                if live_ids.get(nid) or live_ids.get(tgt):
+                    # est-sy342.29 (lap-5 review must_fix): the live bit is
+                    # the pass-head snapshot, yet this pass's states read
+                    # already saw the HOLD commit — the lane retired between
+                    # the snapshot and the read. ONE pass, ONE verdict on that
+                    # record: defer the open to the pass that sees the lane
+                    # retired, and until then the fresh done is INVISIBLE to
+                    # dependants — exactly the mechanism the in-round live
+                    # branches below use. The carrier (and the pinned target)
+                    # go 'running'; the cone freeze runs on the way past this
+                    # branch; the settle wakes the next pass, which opens for
+                    # real and releases the cone together with the round.
+                    # Without the pin, the ready pick releases the cone off
+                    # the HOLD and settle runs it again on the APPROVE.
+                    states[nid] = "running"
+                    if live_ids.get(tgt):
+                        states[tgt] = "running"
+                else:
+                    face = {"carrier": nid, "to": tgt,
+                            "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
+                            "round": 1, "phase": "fixing",
+                            "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
+                            "replaces": _rework_rec_hash(run, tgt),
+                            "feedback": _rec.get("output"),
+                            "history": [{"round": 0, "verdict": "hold", "at": now()}],
+                            "opened_at": now()}
+                    _rework_face_save(run, nid, face)
+                    log(run, "node.rework_open", node=nid, to=tgt, round=1,
+                        max_iters=face["max_iters"])
             else:
                 continue
         cone = _rework_cone(rs.byid, tgt)
@@ -3545,6 +3562,10 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 continue
             if states.get(cid) in ("done", "partial", "skipped", "pending"):
                 states[cid] = "running"
+        if face is None:
+            continue        # round-0 open deferred on the pass-head live pin
+                            # (carrier/target pinned above); the cone freeze
+                            # already hid every fresh in-cone commit this pass
         if face["phase"] == "fixing":
             if live_ids.get(tgt):
                 states[tgt] = "running"; states[nid] = "running"
@@ -14558,15 +14579,19 @@ def main(run_id):
         # would launch it a second time. The wave never needed the check; the
         # barrier WAS the check.
         # est-sy342.29: the exclusion reads the PASS-HEAD snapshot, not the
-        # live dict — `states` was built at the same instant or earlier, so a
-        # lane that commits and retires between the states read and this
-        # filter still reads 'pending' here, and the current dict would then
-        # say 'not live' and launch it a second time. Live-at-snapshot =>
-        # excluded this pass; the retiring lane's future wakes the follow-up
-        # pass that sees its commit. Not-in-snapshot => it retired before the
-        # snapshot, so its record was already committed when the states loop
-        # read it (commit precedes the pop in `_drive`) and this filter sees
-        # the truth. Either way the pass cannot disagree with its own records.
+        # live dict. This filter runs LATER than the pass-head states loop,
+        # so a lane that retired mid-pass arrives here in one of two shapes:
+        # its read preceded the commit — `states` says 'pending' while the
+        # current dict already says 'not live', which is the second launch
+        # the snapshot pin refuses; the settle wakes the next pass and sees
+        # the commit — or its read followed the commit — `states` says the
+        # fresh record, the filter cannot re-launch a non-pending node, and
+        # `_rework_pass` hides that record from dependants in any pass whose
+        # face opening the same pin defers. Not-in-snapshot => it retired
+        # before the pass began, so its record was already committed when
+        # the states loop read it (commit precedes the pop in `_drive`) and
+        # this filter sees the truth. Either way the pass cannot disagree
+        # with its own records.
         ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
                  and not _live_snap.get(n["id"])       # lane live at pass head: never re-launch
                  and not n.get("consolidate")          # est-fanout-cell: pass-head commit above
