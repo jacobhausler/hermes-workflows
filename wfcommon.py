@@ -5206,6 +5206,61 @@ def node_rec(r, n, byid, memo=None, legacy_memo=None):
         return "pending", rec
     return "pending", rec
 
+# ---------- clean-lane verdict (est-2ek.1.660 boot twin of _lane_gate; est-sy342.21 shared) ----------
+
+def lane_wreckage_scan(r, nodes, run_cmd=None, skip_committed=False):
+    """The ONE clean-lane verdict: one typed entry per declared `repo:` lane that a
+    re-drive would run onto while it still carries the dead attempt's uncommitted
+    TRACKED wreckage. The boot assert (wf._boot_lane_assert) and the door
+    (amend/wait/status responses, est-sy342.21) call THIS function, so the answer
+    the owner reads and the refusal the boot makes can never disagree on the same
+    bytes: same `git status --porcelain --untracked-files=no`, same scan-free law
+    (NO `repo:` declaration = NO scan — golden-solo bytes untouched), same
+    fail-open where git itself cannot answer (never raises, never bricks).
+    skip_committed=True adds the will-rerun scope (est-sy342.21 ask #2): a node
+    whose record is a CURRENT (efp-valid) committed verdict — done/partial/
+    skipped/failed — is replay-skipped, its lane is never re-executed, so a
+    FINISHED node's post-commit dirt must not block the run; redrive drops those
+    records and an amend invalidates them via efp, and the next scan names them
+    again. Use node_rec — the ONE validity rule — not a bare record status read.
+    `run_cmd` is subprocess.run-shaped: the runner passes _aux_run so its own
+    probe rides the aux pid registry (#61c law: the orphan pool must never
+    mistake it for an adopted escapee). Entry shape is the boot refusal's:
+    {node, lane, dirty[:20], bank_patch, bank_cmd}."""
+    r = Path(r)
+
+    def _probe(cmd, timeout):
+        if run_cmd is not None:
+            return run_cmd(cmd, timeout=timeout)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+    byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+    memo = {}
+    offenders = []
+    for n in nodes:
+        if not isinstance(n, dict) or n.get("type") != "agent" or n.get("repo") is None:
+            continue                                  # scan-free: undeclared = never scanned
+        if skip_committed and node_rec(r, n, byid, memo=memo)[0] in \
+                ("done", "partial", "skipped", "failed"):
+            continue                       # replay-skipped: this re-drive never touches it
+        rp = Path(str(n["repo"])).expanduser()
+        if not rp.is_absolute():
+            rp = r / rp
+        try:
+            p = _probe(["git", "-C", str(rp), "status", "--porcelain",
+                        "--untracked-files=no"], 10)
+        except Exception:
+            continue                          # git can't answer: fail open, never brick the run
+        if p.returncode != 0:
+            continue
+        dirty = [l for l in p.stdout.splitlines() if l.strip()]
+        if not dirty:
+            continue
+        offenders.append({"node": n["id"], "lane": str(rp), "dirty": dirty[:20],
+                          "bank_patch": str(r / "wip" / f"{n['id']}.patch"),
+                          "bank_cmd": f"git -C {rp} stash push -m redrive:{r.name}:{n['id']}"})
+    return offenders
+
 # ---------- publisher capability gate (est-2ek.1.603) ----------
 # A node that has publication side effects DECLARES it (`publishes: true`); the
 # runner refuses it pre-spawn until a verified suite-proof token exists among its
@@ -8891,6 +8946,13 @@ def run_explain(out):
         parts.append(p)
     if parked:
         parts.append(f"{parked} parked")
+    # est-sy342.21: a dead interrupted run whose re-drive will refuse at the clean-lane
+    # assert is explained BY the blocker, not by a bare status — the payload key is
+    # set by the door from the boot's own scan (lane_wreckage), derive-only.
+    lw = out.get("lane_wreckage") or []
+    if lw:
+        parts.append(f"re-drive blocked: lane_wreckage in {len(lw)} lane(s) — "
+                     "bank the WIP (lane_wreckage[].bank_cmd), then wait")
     if not parts:
         return f"{status}: no running work"
     return f"{status}: " + ", ".join(parts)

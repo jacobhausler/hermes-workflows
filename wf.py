@@ -13371,7 +13371,7 @@ _EXIT_WRITTEN = [False]  # one exit record per runner process (first verdict win
 _TERM_PENDING = [False]  # hw-32b: an external death's bookkeeping is in flight —
                          # children reaped inside the kill are NOT lane verdicts
 
-def _boot_lane_assert(run, nodes):
+def _boot_lane_assert(run, nodes, skip_committed=False):
     """est-2ek.1.660: the clean-lane assert at (re-)drive STARTUP. A re-drive of a
     run whose agent nodes declare `repo: <lane>` must NEVER blindly re-execute onto
     the dead attempt's uncommitted wreckage — the child spawns, inherits the half-
@@ -13389,21 +13389,17 @@ def _boot_lane_assert(run, nodes):
     node with this SAME function BEFORE spending the re-drive — a lane still dirty
     mid-write is the commit-time refusal the re-drive would walk into, so the rung
     is refused typed (node.retry_refused, error_class lane_wreckage) naming the
-    banking paths, the #131 corpse bank, and scripts/lane_recover.py instead."""
-    offenders = []
-    for n in nodes:
-        if n.get("type") != "agent" or n.get("repo") is None:
-            continue                                  # scan-free: undeclared = never scanned
-        rp = Path(str(n["repo"])).expanduser()
-        if not rp.is_absolute():
-            rp = Path(run) / rp
-        dirty = _lane_dirty(rp)
-        if not dirty:
-            continue                # clean, or git can't answer: fail open
-        offenders.append({"node": n["id"], "lane": str(rp), "dirty": dirty[:20],
-                          "bank_patch": str(Path(run) / "wip" / f"{n['id']}.patch"),
-                          "bank_cmd": f"git -C {rp} stash push -m redrive:{Path(run).name}:{n['id']}"})
-    return offenders
+    banking paths, the #131 corpse bank, and scripts/lane_recover.py instead.
+    Since est-sy342.21 the scan BODY lives in wfcommon.lane_wreckage_scan — the
+    door's amend/wait/status responses call the same function, so the verdict the
+    owner reads and the refusal the boot makes are the same predicate over the
+    same bytes. skip_committed=True (the boot call site) adds the will-rerun
+    scope: a node whose record is a CURRENT committed verdict is replay-skipped,
+    its lane is never re-executed, so a finished node's post-commit dirt must not
+    block admission; the retry seam keeps the unscoped scan (default False) —
+    there the node IS about to re-run, record or no record."""
+    return wfcommon.lane_wreckage_scan(run, nodes, run_cmd=_aux_run,
+                                       skip_committed=skip_committed)
 
 def write_runner_exit(run, reason, detail=None, graph=None):
     """Write one verdict per runner process, tied to the graph snapshot it ran.
@@ -13777,7 +13773,14 @@ def main(run_id):
     # to run onto a declared lane's uncommitted TRACKED wreckage (the dead
     # attempt's half-written tree). Typed, loud, no silent continue: the WIP must
     # be banked (named stash or a patch under <run>/wip/) before admission.
-    _offenders = _boot_lane_assert(run, (jload(run / "graph.json") or {}).get("nodes") or [])
+    # est-sy342.21 ask 2: skip_committed scopes the scan to the will-rerun set —
+    # a node whose record is a CURRENT committed verdict is replay-skipped, its
+    # lane is never re-executed, and its post-commit dirt must not hold the run
+    # hostage (field: run 20261205-160817-rc11-reskin-v2, offender `pen` already
+    # done, the whole re-drive refused). A stale verdict reads pending here and
+    # stays scanned: that is exactly the lane this re-drive walks onto.
+    _offenders = _boot_lane_assert(run, (jload(run / "graph.json") or {}).get("nodes") or [],
+                                   skip_committed=True)
     if _offenders:
         _why = "; ".join(f"{o['node']}@{o['lane']}: {len(o['dirty'])} tracked change(s) "
                          f"[{', '.join(o['dirty'][:5])}] — bank first: `{o['bank_cmd']}` "
