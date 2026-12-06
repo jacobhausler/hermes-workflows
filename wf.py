@@ -12982,6 +12982,49 @@ def _gate_skip_commit(run, gate, byid):
     return rec
 
 
+# est-orcj9.215: owner-routing pins for machine-gate callbacks. An until_argv
+# probe acts IN THE RUN'S NAME; the run's own run.json is the only authority on
+# whose name. Ambient identity is process residue: it may agree, it may not
+# vote. Both pins are ALWAYS baked — the empty string means the run claims
+# nobody, the consumer's refuse-unbound binding, never "inherit whatever the
+# env says" (incident run 20261031-002338-*: a fresh-state probe whose consumer
+# refused `Missing actual requester binding` because no routing reached it).
+# HERMES_HOME is never overridden and KEEPER_INTERNAL is never set here: the
+# bake forwards routing, not privileges.
+WF_OWNER_PIN = "HERMES_WF_OWNER"
+WF_DISPATCHED_BY_PIN = "HERMES_WF_DISPATCHED_BY"
+
+def gate_owner_routing(run):
+    """Validated owner routing for gate callbacks, read from the run's own
+    run.json (the door stamps owner/dispatched_by — __init__ _owner_stamp /
+    _identity_stamps; the runner has no reason to re-derive them). Returns
+    {owner, dispatched_by, env, conflicts}: env is the pin map to bake (empty
+    strings for honest absence), conflicts lists every ambient identity that
+    DISAGREES with a run claim — an ambient HERMES_SESSION_ID against a
+    non-empty owner.session_id, or an inherited pin (ancestor runner, #243
+    shape) against the run value. An unbound run plus an ambient session id is
+    NOT a conflict: the empty pin is the honest answer, and the run claims
+    nothing for the ambient value to contradict."""
+    m = jload(Path(run) / "run.json", {}) or {}
+    own = m.get("owner")
+    owner = own.get("session_id") if isinstance(own, dict) else None
+    owner = str(owner) if owner else None
+    dispatched = m.get("dispatched_by")
+    dispatched = str(dispatched) if dispatched else None
+    env = {WF_OWNER_PIN: owner or "", WF_DISPATCHED_BY_PIN: dispatched or ""}
+    conflicts = []
+    _amb = str(os.environ.get("HERMES_SESSION_ID") or "").strip()
+    if _amb and owner and _amb != owner:
+        conflicts.append({"ambient_key": "HERMES_SESSION_ID", "ambient": _amb,
+                          "run_value": owner})
+    for _k, _v in ((WF_OWNER_PIN, env[WF_OWNER_PIN]),
+                   (WF_DISPATCHED_BY_PIN, env[WF_DISPATCHED_BY_PIN])):
+        if _k in os.environ and os.environ[_k] != _v:
+            conflicts.append({"ambient_key": _k, "ambient": os.environ[_k],
+                              "run_value": _v})
+    return {"owner": owner, "dispatched_by": dispatched, "env": env, "conflicts": conflicts}
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the human hold (kind="hold" — sprint101 #14):
@@ -13006,6 +13049,9 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     wait_until = t0 + float(w.get("wait_s", 0))
     attempt, last, _wv = 0, {}, None
     _res_warned = False   # est-orcj9.233: warn-once stamp, persisted in the park mirror
+    _own_warned = False   # est-orcj9.215: warn-once stamp, persisted in the park mirror
+    _routing = gate_owner_routing(run)
+    _routing_face = {k: _routing[k] for k in ("owner", "dispatched_by", "conflicts")}
     pk_path = run / "gates" / (f"{gate['id']}.held.json" if hold else f"{gate['id']}.parked.json")
     (run / "gates").mkdir(exist_ok=True)
     pw_cfg = park_watch.config(wfcommon) if kind in ("check", "hold") else None
@@ -13019,9 +13065,11 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(hm)); os.replace(tmp, pk_path)
             return
         rec = {"_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION, "kind": kind, "attempt": attempt, "started": t0,
-               "deadline": deadline, "next_at": None, **last, **extra}
+               "deadline": deadline, "next_at": None, "owner_routing": _routing_face, **last, **extra}
         if _res_warned:
             rec["residency_warned"] = True
+        if _own_warned:
+            rec["owner_warned"] = True
         if watch:
             rec["watch"] = dict(watch)
         tmp = pk_path.with_suffix(".tmp"); tmp.write_text(json.dumps(rec)); os.replace(tmp, pk_path)
@@ -13044,8 +13092,22 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         _wv = notify(run, "gate.held", key=f"{gate['id']}:{hdef}", node=gate["id"])
     def answer(rec):
         # Caller fields win (the hold expiry arm marks _machine "auto_release").
+        # est-orcj9.215: every machine answer carries the owner_routing
+        # provenance record by default — the gate's committed record names
+        # WHOSE name the machine released it, not just that a machine did.
+        # est-sy342.17 (review followup): the committed copy ALSO names by
+        # WHAT the routing was earned — a real until_argv callback and the
+        # timer/auto-release rides share the run-owner record, so the answer
+        # face (which carries no `kind`) stamps `via`: "callback" iff the
+        # probe ran (check kind), "auto_release" for the hold expiry arm,
+        # "timer" for the wait-s ride. A reader never infers a callback from
+        # routing bytes alone. The mirror and failure faces need no tag:
+        # they carry `kind` on the same face.
+        _via = ("callback" if kind == "check" else
+                "auto_release" if rec.get("_machine") == "auto_release" else "timer")
         rec = {"_machine": True, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-               **rec, "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
+               "owner_routing": dict(_routing_face, via=_via), **rec,
+               "_def": efp(byid, gate), "fp_rule_version": FP_RULE_VERSION}
         p = run / "gates" / f"{gate['id']}.json"
         # pid-unique tmp: the door's release and the expiry arm can race here.
         tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
@@ -13081,6 +13143,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             wait_until = t0 + float(w.get("wait_s", 0))
             attempt = int(_pm.get("attempt") or 0)
             _res_warned = bool(_pm.get("residency_warned"))
+            _own_warned = bool(_pm.get("owner_warned"))
             if isinstance(_pm.get("deadline"), (int, float)):
                 deadline = float(_pm["deadline"])
         else:
@@ -13092,7 +13155,7 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _settle_park_hold(run, gate, byid, hm, reason)   # B3 identity, one loud row
         else:
             out = {"answer": None, "wait": "watchdog", "reason": reason, "kind": kind,
-                   "attempt": attempt, **last}
+                   "attempt": attempt, "owner_routing": _routing_face, **last}
             err = (f"park-watchdog: gate {gate['id']} parked ({kind}) for "
                    f"{int(time.time() - watch['blocked_since'])}s"
                    + (f" with {watch.get('strikes')} consecutive dispatcher failures"
@@ -13151,7 +13214,8 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             return "held"
         now = time.time()
         if deadline is not None and now >= deadline:
-            out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt, **last}
+            out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt,
+                   "owner_routing": _routing_face, **last}
             save_node(run, gate, byid, {"status": "failed", "error": f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})", "output": out})
             log(run, "gate.wait_timeout", node=gate["id"], attempt=attempt, **{k: v for k, v in last.items() if k != "stderr_tail"})
             mirror(state="timeout")
@@ -13200,6 +13264,21 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                              "is gone for good, move it under a stable install root "
                              "(WF_ARGV_STABLE_ROOTS declares additional roots)")
                     mirror()
+                if _routing["conflicts"] and not _own_warned:
+                    # est-orcj9.215: an ambient identity that DISAGREES with the
+                    # run's routing is disclosed once per park identity, never
+                    # silently trusted: the pins baked below carry the run's OWN
+                    # owner routing, and the event names both sides for the
+                    # reader who needs the why. The park keeps running — the
+                    # probe's exit and the park's own deadline own the verdict
+                    # (#779's shape; a warn is information, not a death).
+                    _own_warned = True
+                    log(run, "gate.wait_owner_conflict", node=gate["id"],
+                        conflicts=_routing["conflicts"],
+                        hint=f"the probe env pins {WF_OWNER_PIN}/{WF_DISPATCHED_BY_PIN} to this "
+                             "run's run.json routing; the ambient identities above are inherited "
+                             "process residue — bind to the pins, not the ambient")
+                    mirror()
                 attempt += 1
                 # est-orcj9.214: the per-attempt kill budget is its own shape, not
                 # the polling cadence. An explicit wait.check_timeout_s wins; absent
@@ -13224,10 +13303,14 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     # handoff. Apply the agent-spawn law (bake the absolute run dir)
                     # to the gate's own spawn: re-pin BOTH run-identity pins to this
                     # run — never delete (a probe preferring the env still gets the
-                    # RIGHT dir), never inherit.
+                    # RIGHT dir), never inherit. est-orcj9.215 extends the same law
+                    # to owner routing: the run-derived pins (empty string = the run
+                    # claims nobody) ride every probe spawn, so a callback can bind
+                    # to the run's native identity with ambient residue unable to
+                    # vote; HERMES_HOME is not touched (routing, not privileges).
                     cp = _aux_run(w["until_argv"], timeout=budget, cwd=str(run),
                                   env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
-                                       "HERMES_WF_RUN_ID": run.name})
+                                       "HERMES_WF_RUN_ID": run.name, **_routing["env"]})
                     last = {"last_exit": cp.returncode, "check_budget_s": budget,
                             "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
                     if cp.returncode is not None and cp.returncode < 0 \

@@ -5643,8 +5643,15 @@ def wait_spec_ok(w):
 
 # Lint the publishing shapes, not the separate gate mirror: a pass-skip
 # commits done and publishes the skip record, while prune publishes nothing.
+# owner_routing (est-orcj9.215, advisory aligned at est-sy342.17): every
+# MACHINE answer carries the run's routing record — timer and check parks
+# always, a human hold via the default_option expiry arm — so the key is
+# common to all three kind faces. The record's own `via` field keeps a real
+# until_argv callback ("callback") distinguishable from the timer/auto-
+# release rides ("timer"/"auto_release") that carry routing as plain
+# run-owner metadata without ever dispatching a probe.
 GATE_OUT_COMMON = frozenset({"answer", "_def", "fp_rule_version", "at",
-                             "_machine", "_ui"})
+                             "_machine", "_ui", "owner_routing"})
 
 
 def gate_skip_output(when, fingerprint):
