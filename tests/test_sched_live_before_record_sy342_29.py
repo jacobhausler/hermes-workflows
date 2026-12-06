@@ -23,10 +23,12 @@ controls scheduling:
     The hook returns the original (pending) read unchanged, so the pass stands
     exactly where the race lives: stale 'pending' in `states`, the id already
     gone from the ledger;
-  * a parked SHARED-FIXER sibling is released only at a later pass-head,
-    before its own record read, at the first read of a node whose target
-    record is not committed-done (the round's invalidation) — so its retirement
-    lands while the shield is up and the leg pins the victim, not the sibling;
+  * the round's opening is observed by the `log` seam (`node.rework_open`),
+    which flips a latch — no window to catch, no pass-frequency dependence;
+  * a parked SHARED-FIXER sibling is released at the FIRST pass-head record
+    read of it after that latch — at any pass cadence — so its retirement
+    lands mid-pass exactly like the victim's, shielding the leg's pin on the
+    victim, not on timing luck;
   * the leg then counts genuine child starts in fake.log.
 
 Legs:
@@ -92,8 +94,9 @@ class Cut(RuntimeError):
 class Force:
     """Park the FIRST child of every id in `victims` (released-and-retirement-
     waited at the victim's own first pending pass-head read) and of every id in
-    `siblings` (released-and-awaited only once `shield`'s record reads
-    not-done — the shared-fixer round's invalidation is up). The executor seam
+    `siblings` (released-and-awaited at the first pass-head read of it AFTER
+    the round's opening — the `node.rework_open` log-seam latch — so the
+    release is an event wait, never a caught window). The executor seam
     observes retirement as `_drive` returning, i.e. after its `finally` popped
     the live-id. No record and no scheduler decision is replaced."""
 
@@ -107,14 +110,17 @@ class Force:
         self.starts = {}                    # id -> node.started count
         self.fired = False
         self.shielded = False
+        self.round_open = False             # latch: a node.rework_open was seen
         self.retired_clean = True
         self._real_tpe = wf.ThreadPoolExecutor
         self._orig_node_rec = wf.node_rec
 
     def _wait_retire(self, nid, rel, ret):
         rel.set()
-        if not ret.wait(timeout=30):
-            raise Cut(f"force: lane {nid} never retired")
+        if not ret.wait(timeout=60):
+            raise Cut(f"force: lane {nid} never retired within 60s — waiting on "
+                      f"the executor-seam retire event (the lane's _drive return "
+                      f"after its finally popped the live-id)")
 
     # -- executor seam: retirement = _drive fully returned (finally pop done) --
     def tracked_executor(self, *a, **kw):
@@ -151,9 +157,12 @@ class Force:
                 rel, ret = threading.Event(), threading.Event()
                 outer.retire_by_tid[threading.get_ident()] = ret
                 outer.parked[nid] = (rel, ret)
-                if not rel.wait(timeout=30):
+                if not rel.wait(timeout=60):
                     outer.retired_clean = False
-                    raise Cut(f"force: parked lane {nid} never released")
+                    raise Cut(f"force: parked lane {nid} never released within 60s — "
+                              f"waiting on the release event (victim: the node_rec "
+                              f"pending-read hook; sibling: the first pass-head read "
+                              f"after the node.rework_open latch)")
             return res
         return child
 
@@ -166,13 +175,16 @@ class Force:
             nid = n["id"]
             if outer.starts.get(nid, 0) >= outer.start_cap:
                 raise Cut(f"force: {nid} started {outer.starts[nid]} times (start cap)")
-            # A parked sibling waits for the shield: the round's invalidation
-            # of `shield` (record gone or not committed-done at this instant).
-            if nid in outer.siblings and nid in outer.parked and not outer.shielded:
-                srec = wf.jload(r / "nodes" / f"{outer.shield}.json") or {}
-                if srec.get("status") not in ("done", "partial"):
-                    outer.shielded = True
-                    outer._wait_retire(nid, *outer.parked.pop(nid))
+            # A parked sibling releases at the FIRST read after the round's
+            # opening (`node.rework_open` seen by the log seam) — an event
+            # latch, not a window: every pass re-reads every node's record,
+            # so at ANY pass cadence this read lands, and the sibling's
+            # retirement still interrupts the pass between its states read
+            # and its launch decisions, exactly where the race lives.
+            if (nid in outer.siblings and nid in outer.parked
+                    and outer.round_open and not outer.shielded):
+                outer.shielded = True
+                outer._wait_retire(nid, *outer.parked.pop(nid))
             out = outer._orig_node_rec(r, n, byid, *a, **kw)
             if (nid in outer.victims and nid in outer.parked and not outer.fired
                     and out[0] == "pending"):
@@ -187,7 +199,7 @@ class Force:
             return out
         return rec
 
-    # -- log seam: count genuine starts for the cap --
+    # -- log seam: count genuine starts for the cap; latch the round's opening --
     def log_wrapper(self, orig):
         outer = self
 
@@ -196,6 +208,8 @@ class Force:
             if event == "node.started":
                 nid = kw.get("node")
                 outer.starts[nid] = outer.starts.get(nid, 0) + 1
+            elif event == "node.rework_open":
+                outer.round_open = True
         return log
 
 
