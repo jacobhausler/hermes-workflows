@@ -1,0 +1,517 @@
+#!/usr/bin/env python3
+"""est-sy342.22 — the settlement contract: a miss is named by the retry
+obligation the machinery actually holds, not by the transport verdict.
+
+The measured field shape (live 2.3.1, canaries 20261206-005639 / 005735):
+every lifecycle notice sent while the owner session was mid-turn logged
+`notice.drop error_class=native_retry` next to run.done/run.failed —
+'drop' reads as lost while the exit ladder was still queueing re-drives, and
+after the ladder died the ledger's last row was still an open delivered:false
+with nothing left to re-drive it. The r807 review tightened the other side:
+a RETRYABLE verdict is not a scheduled retry — a once-per-wave
+fanout.stragglers miss with no trailing re-check armed is a LOSS (main said
+so) — and the terminal settle must stamp the id that was ATTEMPTED, not one
+an amend just minted mid-send.
+
+The law pinned here, by what a consumer observes (wake.jsonl rows,
+events.jsonl lines, the notice_drop.json marker, the finalize-line verdict,
+the status tally, stdout, and the POSTs the owner's core received):
+  * DEFERRED only while a re-drive is ARMED for the instance — a remaining
+    exit-ladder rung, an open cascade record, a trailing re-check on the
+    coalescer marker. The event carries retry_handle = the instance id the
+    wake row rides; no notice.drop is written for it.
+  * A deferral resolves: its marker rows flip to "delivered" when the
+    re-drive lands (the finalize line then carries no suffix — a wake that
+    deferred then landed is not a miss) or to "dropped" when the instance's
+    last attempt dies.
+  * The dead ladder SETTLES the ATTEMPTED id (wake.jsonl last row
+    delivered:null, error_class:retry_exhausted, same id as the attempts)
+    and the generation an amend minted mid-send still gets its own wake.
+  * Any other undelivered miss reports the loss exactly as main did:
+    notice.drop, marker outcome "dropped", no retry handle, and the
+    finalize line carries notice_drop=<real class>.
+
+Run: cd tests && python3 test_notice_deferred_handoff_sy342.py
+"""
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parent
+for _k in ("WF_WAKE_SINK_PORT", "API_SERVER_KEY", "API_SERVER_HOST",
+           "API_SERVER_PORT", "WF_RUNS_ROOT"):
+    os.environ.pop(_k, None)  # hermetic: no inherited endpoint may steer the wake
+HOME = Path(tempfile.mkdtemp(prefix="wf-defer-home-"))
+os.environ["HERMES_HOME"] = str(HOME)          # no config.yaml: no legacy route
+sys.path.insert(0, str(BUILD))
+import wf  # noqa: E402
+import wfcommon  # noqa: E402
+
+ok = True
+def check(label, cond, detail=""):
+    global ok
+    print(("PASS " if cond else "FAIL ") + label
+          + ("" if cond or not detail else f"  {detail}"))
+    ok = ok and bool(cond)
+
+os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"    # one in-call attempt: every
+# further try is the QUEUED re-drive this row is about, not the in-call ladder.
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"  # bounded, wall-free exit ladder
+
+RUNS = HOME / "workflows"
+RUNS.mkdir(parents=True)
+NODES = [{"id": "g1", "type": "gate", "question": "q?", "options": ["y"]},
+         {"id": "e", "type": "echo", "output": "x"}]
+
+def mk_run(name):
+    r = RUNS / name
+    (r / "nodes").mkdir(parents=True)
+    (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": NODES}))
+    (r / "run.json").write_text(json.dumps(
+        {"owner": {"session_id": "defer-sy342-22", "platform": "local"}}))
+    (r / "wake_protocol").write_text("runner-authored/v1")
+    return r
+
+def wake_rows(r):
+    p = r / "wake.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] \
+        if p.exists() else []
+
+def events(r):
+    p = r / "events.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] \
+        if p.exists() else []
+
+def miss_events(r):
+    return [e for e in events(r)
+            if e.get("event") in ("notice.deferred", "notice.drop")]
+
+def marker(r):
+    p = r / "notice_drop.json"
+    return json.loads(p.read_text())["rows"] if p.exists() else []
+
+QUEUE = []            # per-POST script: "retry" | "deliver" | "unavailable" | callable
+POSTED = []           # what the OWNER's core observed: {"tid": ..., "outcome": ...}
+class FakeNative:
+    SCHEMA = "fake-native/v1"
+    def deliver(self, sid, text, tid, home):
+        if not QUEUE:
+            raise AssertionError("POST without a scripted outcome")
+        act = QUEUE.pop(0)
+        if callable(act):
+            act = act(text) or "retry"             # the amend door lands INSIDE the send
+        POSTED.append({"tid": tid, "outcome": act})
+        if act == "deliver":
+            return {"outcome": "delivered", "admission_id": "adm-fake-1",
+                    "status": "queued"}
+        if act == "unavailable":
+            return {"outcome": "unavailable"}
+        if act == "refused":
+            return {"outcome": "refused", "reason": "fixture_refused"}
+        return {"outcome": "retry", "reason": "session_busy"}
+
+wf._native_wake = lambda: FakeNative()
+
+# ---------------- 1. rungs still to fire: DEFERRED, and it RESOLVES ------------
+r = mk_run("defer-rungs")
+QUEUE[:] = ["retry", "retry", "deliver"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v = wf._notify_terminal(r, "run.failed", nodes=NODES)
+out = buf.getvalue()
+w = wake_rows(r)
+tid = w[0].get("id")
+check("every rung re-drove the SAME instance id and the last landed",
+      v == "delivered" and len({x.get("id") for x in w}) == 1
+      and w[-1].get("delivered") is True and tid, f"{v} {w}")
+evs = miss_events(r)
+check("a rung with a re-drive queued logs notice.deferred, never notice.drop",
+      len(evs) == 2 and all(e["event"] == "notice.deferred" for e in evs)
+      and all(e.get("notice_event") == "run.failed"
+              and e.get("error_class") == "native_retry" for e in evs), str(evs))
+check("the deferrals carry the retry handle (the id the ledger rows ride)",
+      all(e.get("retry_handle") == tid for e in evs), str(evs))
+check("the landed re-drive resolves the marker: every row under the id delivered",
+      marker(r) and all(m.get("outcome") == "delivered" for m in marker(r)),
+      str(marker(r)))
+check("a resolved deferral is not a miss: no drop suffix on the lifecycle line",
+      wf._notice_drop_suffix(r) == "", repr(wf._notice_drop_suffix(r)))
+t = wfcommon.wake_tally(r)
+check("the tally counts the instance ONCE, delivered",
+      t.get("delivered") == 1 and t.get("missed") == 0 and t.get("unsettled") == 0,
+      str(t))
+check("stdout names the deferrals and never a drop for this instance",
+      "WORKFLOW_NOTICE_DEFERRED" in out and "WORKFLOW_NOTICE_DROP" not in out,
+      out[:200])
+
+# ---------------- 2. the ladder dies: last rung is the DROP, then the settle ---
+r2 = mk_run("defer-exhausted")
+QUEUE[:] = ["retry", "retry", "retry"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v2 = wf._notify_terminal(r2, "run.failed", nodes=NODES)
+out2 = buf.getvalue()
+w2 = wake_rows(r2)
+tt = w2[0].get("id")
+check("terminal wake undelivered after the whole ladder", v2 == "undelivered", v2)
+check("wake.jsonl's last row SETTLES the attempted instance",
+      w2[-1].get("delivered") is None
+      and w2[-1].get("error_class") == "retry_exhausted"
+      and w2[-1].get("id") == tt and len({x.get("id") for x in w2}) == 1,
+      str(w2[-1:]))
+_rows, settled = wf._wake_ledger_read(r2)
+check("the settle row closes the retry path in the dedupe law", tt in settled,
+      str(sorted(settled)))
+evs2 = miss_events(r2)
+check("the rungs deferred while they had a next rung; the last one dropped",
+      [e["event"] for e in evs2] == ["notice.deferred", "notice.deferred",
+                                     "notice.drop"]
+      and evs2[-1].get("error_class") == "native_retry"
+      and evs2[-1].get("notice_event") == "run.failed", str(evs2))
+check("the finalize-line suffix reports the loss with its real class, as main",
+      wf._notice_drop_suffix(r2) == " notice_drop=native_retry",
+      repr(wf._notice_drop_suffix(r2)))
+check("the marker's final state is the loss: every row under this id dropped",
+      all(m.get("outcome") == "dropped" for m in marker(r2))
+      and marker(r2)[-1].get("class") == "native_retry", str(marker(r2)))
+t2 = wfcommon.wake_tally(r2)
+check("the tally counts the terminal instance missed",
+      t2.get("missed") == 1 and t2.get("unsettled") == 0, str(t2))
+check("stdout carries exactly one drop line, naming the loss",
+      out2.count("WORKFLOW_NOTICE_DROP") == 1, out2[:300])
+
+# ---------------- 3. amend mid-send: settle the ATTEMPTED id (must_fix 2) ------
+r3 = mk_run("defer-amend")
+def _amend_mid_send(_text=None):
+    (r3 / "graph.json").write_text(json.dumps(
+        {"name": "defer-amend", "nodes": NODES + [{"id": "extra", "type": "echo",
+                                                   "output": "y"}]}))
+    (r3 / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+QUEUE[:] = ["retry", "retry", _amend_mid_send, "deliver"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v3 = wf._notify_terminal(r3, "run.done", nodes=NODES)
+w3 = wake_rows(r3)
+attempted = w3[0].get("id")
+check("the exhausted ladder settled the id its attempts carried, not the amended one",
+      v3 == "undelivered" and w3[-1].get("delivered") is None
+      and w3[-1].get("id") == attempted
+      and w3[-1].get("error_class") == "retry_exhausted"
+      and all(x.get("id") == attempted for x in w3), str(w3))
+check("the last rung named the loss on the events channel",
+      [e["event"] for e in miss_events(r3)] == ["notice.deferred",
+                                                "notice.deferred", "notice.drop"],
+      str(miss_events(r3)))
+# The amended generation was never attempted — it must still get its wake.
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v3b = wf._notify_terminal(r3, "run.done", nodes=NODES)
+w3b = wake_rows(r3)
+fresh = [x for x in w3b if x.get("delivered") is True]
+check("the amended generation is NOT deduped by the settle: it POSTs and delivers",
+      v3b == "delivered" and len(fresh) == 1
+      and fresh[0].get("id") != attempted
+      and POSTED[-1]["tid"] == fresh[0].get("id"), str(w3b[-2:]))
+t3 = wfcommon.wake_tally(r3)
+check("the two generations stay distinct instances in the tally",
+      t3.get("delivered") == 1 and t3.get("missed") == 1, str(t3))
+
+# ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
+r4 = mk_run("defer-straggler")
+QUEUE[:] = ["retry", "deliver"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v4 = wf.notify(r4, "fanout.stragglers", key="cohort-a", node="g1")
+out4 = buf.getvalue()
+check("the admitted straggler send with no trailing re-check armed: undelivered",
+      v4 == "undelivered", v4)
+evs4 = miss_events(r4)
+check("the loss says notice.drop like main — no deferral was promised",
+      len(evs4) == 1 and evs4[0]["event"] == "notice.drop"
+      and evs4[0].get("error_class") == "native_retry"
+      and "retry_handle" not in evs4[0], str(evs4))
+check("the marker row is a settled drop",
+      marker(r4)[-1].get("outcome") == "dropped"
+      and marker(r4)[-1].get("class") == "native_retry", str(marker(r4)))
+n_before = len(POSTED)
+buf = io.StringIO()
+with redirect_stdout(buf):
+    wf.finalize(r4, {"name": "defer-straggler", "nodes": NODES}, "done")
+fline = [l for l in buf.getvalue().splitlines() if l.startswith("WORKFLOW_DONE")]
+check("the finalize flush invents no re-drive for the straggler miss: the one "
+      "extra POST is run.done, and the verdict line carries the loss, as main",
+      len(POSTED) == n_before + 1
+      and fline and "wake: 1/2 delivered notice_drop=native_retry" in fline[0],
+      f"{POSTED[n_before:]} {fline}")
+check("stdout reported the drop at the miss", "WORKFLOW_NOTICE_DROP" in out4,
+      out4[:200])
+
+# ---------------- 5. an open cascade record IS an armed re-drive ----------------
+r5 = mk_run("defer-cascade")
+QUEUE[:] = ["retry", "retry"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    wf.notify(r5, "node.action_required", key="k5", node="a1",
+              cascade={"root": "a1", "members": []})
+check("the scheduler's leading notice (its cascade record stays open) defers",
+      marker(r5) and marker(r5)[-1].get("outcome") == "deferred"
+      and miss_events(r5)[-1]["event"] == "notice.deferred", str(marker(r5)))
+with redirect_stdout(io.StringIO()):
+    wf.notify(r5, "node.action_required", key="k5b", node="a2",
+              cascade={"root": "a2", "members": []}, retry_queued=False)
+check("the same notice at the runner's last boundary (finalize drain) is a loss",
+      marker(r5)[-1].get("outcome") == "dropped"
+      and miss_events(r5)[-1]["event"] == "notice.drop"
+      and miss_events(r5)[-1].get("notice_event") == "node.action_required",
+      str(miss_events(r5)))
+
+# ---------------- 6. a true non-retrying failure remains a DROP -----------------
+r6 = mk_run("drop-nowhere")          # native not ready -> legacy -> no endpoint
+QUEUE[:] = ["unavailable"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v6 = wf.notify(r6, "gate.held", key="g1:abc", node="g1")
+out6 = buf.getvalue()
+w6 = wake_rows(r6)
+check("nowhere-ever miss: undelivered-as-settled, row is delivered:None",
+      v6 is None and w6[-1].get("delivered") is None
+      and w6[-1].get("error_class") == "missing_endpoint", f"{v6} {w6[-1:]}")
+evs6 = miss_events(r6)
+check("no retry means notice.drop, with no retry handle",
+      len(evs6) == 1 and evs6[0]["event"] == "notice.drop"
+      and "retry_handle" not in evs6[0], str(evs6))
+check("the marker row is a settled drop",
+      marker(r6)[-1].get("outcome") == "dropped"
+      and marker(r6)[-1].get("class") == "missing_endpoint", str(marker(r6)))
+check("WORKFLOW_NOTICE_DROP unchanged for the settled miss",
+      "WORKFLOW_NOTICE_DROP" in out6 and "missing_endpoint" in out6, out6[:200])
+
+# ---------------- 7. retryability alone promises nothing -----------------------
+r7 = mk_run("drop-unarmed")
+QUEUE[:] = ["retry"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    wf.notify(r7, "gate.held", key="g1:abc", node="g1")
+evs7 = miss_events(r7)
+check("a busy-owner gate.held with no armed re-drive reports the LOSS (main's "
+      "truth): no notice.deferred exists for it",
+      len(evs7) == 1 and evs7[0]["event"] == "notice.drop"
+      and evs7[0].get("error_class") == "native_retry", str(evs7))
+
+# ---------------- 8. the REAL blocked runner settles its deferrals -------------
+# r807 must_fix (a): the rc11-reskin-v2 field shape replayed through wf.main
+# itself — a precommitted failed root with an unstartable descendant, so the
+# scheduler takes the blocked-by-failed exit and NO finalize runs. The
+# actionable cascade notices all miss (they defer: the open record IS an
+# armed re-drive for the NEXT pass) and the terminal run.failed misses on a
+# disabled ladder (the captured field env). At 1b5fc6ef the runner returned
+# with every actionable marker row still `deferred` — a retry promise no
+# pass would ever honor while main named those same misses drops. The fix:
+# the failed-close exits (aborted/blocked-by-failed/dead end/effect receipt/
+# graph stuck) run finalize's last-boundary drain after the `_recheck_or`
+# gate — each open deferral re-notify is honored (delivered) or reported as
+# the drop, once, and rides the drop-suffix machinery the wake: line reads.
+_REAL_ATTRS = {k: getattr(wf, k) for k in
+               ("_boot_sweep", "_set_subreaper", "_sweep_orphans", "run_agent_node")}
+
+def _drive_blocked_close(name, queue):
+    """Seed the failure notice through the same observer the runner uses,
+    then run the ACTUAL scheduler/exit path (wf.main) to the blocked
+    verdict. Delays '0' = disabled exit ladder, the captured field shape:
+    one terminal send, then the settle row."""
+    r = RUNS / name
+    (r / "nodes").mkdir(parents=True)
+    (r / "gates").mkdir()
+    nodes = [{"id": "root", "type": "agent", "goal": "fail (precommitted)"},
+             {"id": "blocked", "type": "agent", "goal": "cannot start",
+              "after": ["root"]}]
+    byid = {n["id"]: n for n in nodes}
+    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": nodes}))
+    (r / "run.json").write_text(json.dumps(
+        {"owner": {"session_id": "defer-sy342-22", "platform": "local"}}))
+    (r / "wake_protocol").write_text("runner-authored/v1")
+    (r / "nodes" / "root.json").write_text(json.dumps(
+        {"status": "failed", "error": "fixture failure", "error_class": "timeout",
+         "attempts": 1, "fp_rule_version": wfcommon.FP_RULE_VERSION,
+         "efp": wfcommon.efp(byid, byid["root"])}))
+    QUEUE[:] = list(queue)
+    del POSTED[:]
+    buf = io.StringIO()
+    old = os.environ.get("WF_WAKE_TERMINAL_DELAYS")
+    os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0"
+    wf._boot_sweep = lambda *a, **k: None
+    wf._set_subreaper = lambda *a, **k: False
+    wf._sweep_orphans = lambda *a, **k: None
+    wf.run_agent_node = lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("the blocked fixture must not spawn a node"))
+    try:
+        with redirect_stdout(buf):
+            assert wf._notify_node_failure(r, "root") == "undelivered"
+            reason = wf.main(r.name)
+    finally:
+        if old is None:
+            os.environ.pop("WF_WAKE_TERMINAL_DELAYS", None)
+        else:
+            os.environ["WF_WAKE_TERMINAL_DELAYS"] = old
+        for _k, _v in _REAL_ATTRS.items():
+            setattr(wf, _k, _v)
+    return r, reason, buf.getvalue()
+
+r8 = _drive_blocked_close("defer-blocked-drop",
+                          ["retry", "retry", "retry", "refused", "refused"])
+check("the seeded + redriven actionable misses defered and the terminal "
+      "close blocked the run", r8[1] == "blocked by failed root", r8[1])
+evs8 = miss_events(r8[0])
+drops8 = [e for e in evs8 if e["event"] == "notice.drop"
+          and e.get("notice_event") == "node.action_required"]
+check("the blocked exit REPORTS the actionable loss: notice.drop beside the "
+      "terminal close, as main's replay of the same transport did",
+      len(drops8) == 1 and drops8[0].get("error_class") == "native_refused",
+      str(evs8))
+_m8 = marker(r8[0])
+_tids8 = {m["tid"] for m in _m8 if m.get("class") == "native_retry"}
+check("no deferral outlives the runner: every actionable marker row closed "
+      "to dropped, exactly once, none left promised",
+      all(m.get("outcome") == "dropped" for m in _m8)
+      and len(_tids8) == 1 and sum(1 for m in _m8 if m["tid"] in _tids8) == 4,
+      str(_m8))
+check("stdout names the actionable drop (a consumer sees the loss, not a "
+      "phantom retry)", "WORKFLOW_NOTICE_DROP" in r8[2]
+      and any("WORKFLOW_NOTICE_DROP" in l and "node.action_required" in l
+              for l in r8[2].splitlines()), r8[2][:400])
+_FAILED8 = [l for l in r8[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("the BLOCKED verdict line states its own wake truth IN THE BYTES the "
+      "runner wrote to stdout — one line, prefix intact, the delivered tally "
+      "and the drop class computed after the last-boundary drain (r807b: "
+      "reading the suffix helper would pass over a runner that never "
+      "printed it)",
+      _FAILED8 == [f"WORKFLOW_FAILED {r8[0].name} (root)"
+                    " wake: 0/2 delivered notice_drop=native_refused"]
+      and all(m.get("outcome") != "deferred" for m in _m8)
+      and wfcommon.wake_tally(r8[0]).get("missed") == 1,
+      f"{_FAILED8} {wfcommon.wake_tally(r8[0])}")
+check("the settle re-drive is the ONE extra POST, under the same instance id",
+      len(POSTED) == 5 and len({p["tid"] for p in POSTED[:3]} | {POSTED[4]["tid"]}) == 1
+      and POSTED[3]["outcome"] == "refused", str(POSTED))
+check("the dead terminal ladder still stamps its settle row (case 2 stands "
+      "inside the real exit; the boundary drain's own attempt row follows it)",
+      (lambda rw: rw[-1].get("delivered") is None
+       and rw[-1].get("error_class") == "retry_exhausted"
+       and rw[-1].get("id") == POSTED[3]["tid"])(
+           [x for x in wake_rows(r8[0]) if x.get("event") == "run.failed"]),
+      str([x for x in wake_rows(r8[0]) if x.get("event") == "run.failed"]))
+
+# 8b. the promise honored: the blocked-exit drain's re-notify DELIVERS —
+# the rows resolve delivered, and no drop is invented for a wake that landed.
+r8b = _drive_blocked_close("defer-blocked-honor",
+                           ["retry", "retry", "retry", "refused", "deliver"])
+check("a blocked-exit deferral that lands on the final re-notify resolves "
+      "delivered — no notice.drop for it",
+      all(m.get("outcome") == "delivered" for m in marker(r8b[0])
+          if m.get("class") == "native_retry")
+      and not [e for e in miss_events(r8b[0])
+               if e["event"] == "notice.drop"
+               and e.get("notice_event") == "node.action_required"],
+      str(marker(r8b[0])))
+_FAILED8B = [l for l in r8b[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("a deferral that lands adds nothing to the suffix: the blocked line "
+      "names only the terminal refusal that really missed",
+      _FAILED8B == [f"WORKFLOW_FAILED {r8b[0].name} (root)"
+                    " wake: 1/2 delivered notice_drop=native_refused"],
+      str(_FAILED8B))
+
+# 8c. a deferral whose retry IS armed (a reload re-passes the loop, so
+# another pass WILL run): the REPASS gate skips the boundary drain and the
+# next pass head honors the re-drive — the drop is reported nowhere.
+def _restart_mid_send(_text=None):
+    (RUNS / "defer-blocked-repass" / "restart.request").write_text("")
+    return "refused"
+r8c = _drive_blocked_close("defer-blocked-repass",
+                           ["retry", "retry", "retry", _restart_mid_send,
+                            "deliver"])
+check("a reload re-pass keeps deferrals armed (no drop at the REPASS exit) "
+      "and the next pass head delivers the re-drive",
+      r8c[1] == "blocked by failed root"
+      and all(m.get("outcome") == "delivered" for m in marker(r8c[0])
+              if m.get("class") == "native_retry")
+      and not [e for e in miss_events(r8c[0])
+               if e["event"] == "notice.drop"
+               and e.get("notice_event") == "node.action_required"]
+      and len(POSTED) == 5, f"{r8c[1]} {marker(r8c[0])} {POSTED}")
+_FAILED8C = [l for l in r8c[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("the re-passed close printed nothing; the run's ONE exit printed the "
+      "tally — exactly one failure line per exit",
+      _FAILED8C == [f"WORKFLOW_FAILED {r8c[0].name} (root)"
+                    " wake: 1/2 delivered notice_drop=native_refused"],
+      str(_FAILED8C))
+
+# 8d. a blocked exit that lost NOTHING (the terminal wake delivered, the
+# deferral delivered): the line carries the tally and no drop suffix, the
+# same rule finalize's done line follows.
+r8d = _drive_blocked_close("defer-blocked-clean",
+                           ["retry", "retry", "retry", "deliver", "deliver"])
+_FAILED8D = [l for l in r8d[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("a blocked exit with no unresolved loss prints the tally without a "
+      "drop suffix",
+      r8d[1] == "blocked by failed root"
+      and _FAILED8D == [f"WORKFLOW_FAILED {r8d[0].name} (root)"
+                        " wake: 2/2 delivered"]
+      and marker(r8d[0])
+      and all(m.get("outcome") == "delivered" for m in marker(r8d[0])),
+      str(_FAILED8D) + " " + str(marker(r8d[0])))
+
+# 8e. r807c must_fix: a STOP accepted DURING the failed close outranks the
+# failure line. The same blocked-by-failed fixture; every actionable re-drive
+# delivers, and the terminal run.failed send carries the stop door's marker
+# (the real act_stop writes stop.request while that send is in flight — the
+# reviewer's r807c shape), so the close's `_recheck_or` consumes it:
+# run.stopped lands, WORKFLOW_STOPPED prints, and the last-boundary drain
+# still settles the deferrals. The run did NOT end failed: 9e4cc354 printed
+# a stale `WORKFLOW_FAILED ... (root) wake: ...` AFTER the stopped verdict,
+# making the last lifecycle line contradict runner_exit.reason. The law:
+# WORKFLOW_STOPPED is the last lifecycle line on every close that can
+# consume a stop; a stopped exit reports STOPPED only.
+_STOP_WRITES = []
+def _stop_on_terminal(text):
+    m = re.search(r' event="([^"]+)" ', text)
+    if m and m.group(1) == "run.failed" and not _STOP_WRITES:
+        _STOP_WRITES.append(1)
+        (RUNS / "defer-blocked-stop" / "stop.request").write_text("")
+    return "deliver"
+r8e = _drive_blocked_close("defer-blocked-stop",
+                           ["retry"] + [_stop_on_terminal] * 5)
+_LIFE8E = [l for l in r8e[2].splitlines()
+           if l.startswith(("WORKFLOW_FAILED ", "WORKFLOW_DONE ",
+                            "WORKFLOW_STOPPED "))]
+check("a stop accepted during the failed close settles the run STOPPED: "
+      "the stop marker rode exactly one run.failed send, was consumed "
+      "(marker gone, run.stopped logged, runner_exit says stopped) — and "
+      "stdout's lifecycle lines are STOPPED ONLY: WORKFLOW_STOPPED is the "
+      "LAST lifecycle line, no WORKFLOW_FAILED follows the true verdict",
+      r8e[1] == "stopped" and len(_STOP_WRITES) == 1
+      and POSTED[0]["outcome"] == "retry"
+      and all(p["outcome"] == "deliver" for p in POSTED[1:])
+      and not (r8e[0] / "stop.request").exists()
+      and any(e["event"] == "run.stopped" for e in events(r8e[0]))
+      and json.loads((r8e[0] / "runner_exit.json").read_text())["reason"]
+      == "stopped"
+      and _LIFE8E == [f"WORKFLOW_STOPPED {r8e[0].name}"],
+      f"{r8e[1]} {_LIFE8E}")
+check("the stopped close settles every deferral (no marker row is left "
+      "promised once the runner returns)",
+      marker(r8e[0]) and all(m.get("outcome") == "delivered"
+                             for m in marker(r8e[0])),
+      str(marker(r8e[0])))
+
+shutil.rmtree(HOME, ignore_errors=True)
+print("EXIT " + ("0" if ok else "1"))
+sys.exit(0 if ok else 1)
