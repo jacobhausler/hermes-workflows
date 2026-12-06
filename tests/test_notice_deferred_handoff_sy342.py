@@ -27,12 +27,16 @@ the status tally, stdout, and the POSTs the owner's core received):
   * The dead ladder SETTLES the ATTEMPTED id (wake.jsonl last row
     delivered:null, error_class:retry_exhausted, same id as the attempts)
     and the generation an amend minted mid-send still gets its own wake.
+    The id is CARRIED out of the send into the settle seam: scanning
+    wake.jsonl for it settles the wrong instance when a dead append left
+    the attempted row never recorded (est-sy342.46).
   * Any other undelivered miss reports the loss exactly as main did:
     notice.drop, marker outcome "dropped", no retry handle, and the
     finalize line carries notice_drop=<real class>.
 
 Run: cd tests && python3 test_notice_deferred_handoff_sy342.py
 """
+import builtins
 import io
 import json
 import os
@@ -40,7 +44,7 @@ import re
 import shutil
 import sys
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -224,6 +228,66 @@ check("the amended generation is NOT deduped by the settle: it POSTs and deliver
 t3 = wfcommon.wake_tally(r3)
 check("the two generations stay distinct instances in the tally",
       t3.get("delivered") == 1 and t3.get("missed") == 1, str(t3))
+
+# ---------------- 3b. a dead append: the carry settles the ATTEMPTED id --------
+# est-sy342.46 (r807d carried follow-up): the settle seam RE-DERIVED the id by
+# scanning wake.jsonl for the last try-later row. When the terminal attempt's
+# own append dies (WORKFLOW_WAKE_RECORD_FAILED — the attempted instance's row
+# was never recorded), the scan stamps an OLDER open row: the wrong instance
+# is settled, its retry path closes, and the instance the send actually
+# attempted stays nowhere in the probe. The law: the id the send carried rides
+# into the settle.
+r3b = mk_run("defer-append-fault")
+QUEUE[:] = ["retry"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v3b0 = wf.notify(r3b, "run.failed", key="gen-one")
+old = wake_rows(r3b)[-1].get("id")
+check("fixture: an unrelated open try-later row exists on the same event",
+      v3b0 == "undelivered" and wake_rows(r3b)[-1].get("delivered") is False,
+      f"{v3b0} {wake_rows(r3b)}")
+_real_open, _fault = open, [False]
+def _fail_append(path, mode="r", *a, **kw):
+    if _fault[0] and path == r3b / "wake.jsonl" and mode == "a":
+        _fault[0] = False
+        raise OSError(28, "simulated failed wake append")
+    return _real_open(path, mode, *a, **kw)
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = ""    # last-boundary shape: one attempt
+QUEUE[:] = ["retry"]                          # the terminal send DOES post
+_fault[0] = True
+builtins.open = _fail_append
+buf = io.StringIO()
+errb = io.StringIO()
+try:
+    with redirect_stdout(buf), redirect_stderr(errb):
+        v3b = wf._notify_terminal(r3b, "run.failed", key="gen-two", nodes=NODES)
+finally:
+    builtins.open = _real_open
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+attempted = POSTED[-1]["tid"]
+w3b = wake_rows(r3b)
+check("the dead append is loud on stderr and never fatal",
+      v3b == "undelivered" and "WORKFLOW_WAKE_RECORD_FAILED" in errb.getvalue(),
+      f"{v3b} {errb.getvalue()[:160]}")
+check("the settle stamps the id the send ATTEMPTED, not the scan's stale pick",
+      w3b[-1].get("delivered") is None
+      and w3b[-1].get("error_class") == "retry_exhausted"
+      and w3b[-1].get("id") == attempted != old, str(w3b[-1:]))
+check("the unrelated open row keeps its retry path (the settle never consumed it)",
+      not any(x.get("id") == old and x.get("delivered") is not False
+              for x in w3b[1:]), str(w3b))
+_p0 = len(POSTED)
+QUEUE[:] = ["deliver"]
+with redirect_stdout(io.StringIO()):
+    v3b1 = wf.notify(r3b, "run.failed", key="gen-one")
+check("the older generation still re-drives and lands",
+      v3b1 == "delivered" and len(POSTED) == _p0 + 1
+      and POSTED[-1] == {"tid": old, "outcome": "deliver"}, str(POSTED[-1:]))
+QUEUE[:] = ["retry"]
+with redirect_stdout(io.StringIO()):
+    v3b2 = wf.notify(r3b, "run.failed", key="gen-two")
+check("the settled attempt dedupes: nowhere-ever, zero POSTs",
+      v3b2 == "delivered" and QUEUE == ["retry"], str(v3b2))
 
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
