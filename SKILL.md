@@ -1,13 +1,13 @@
 ---
 name: workflow
 description: "Workflow fan-out audit and census: run agent graphs"
-version: 2.3.1
+version: 2.4.0
 metadata:
   hermes:
     tags: [workflows, fan-out, audit, census, orchestration]
 ---
 
-# Workflow authoring (2.3.1)
+# Workflow authoring (2.4.0)
 
 ## What you call (first screen)
 
