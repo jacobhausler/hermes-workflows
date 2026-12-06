@@ -1738,9 +1738,10 @@ def _wake_ledger_read(run):
     can be in (F3): unreadable (a directory), corrupt lines, non-dict records.
     A probe read must never cost a decided run its exit. An instance SETTLES
     (is never re-driven) only on an explicit ``delivered`` that is True-or-None:
-    delivered, or nowhere-ever. A false row is try-later and stays open — the
-    retry path must exist — and a row without the key (a legacy shape) settles
-    nothing."""
+    delivered, or nowhere-now. A false row is try-later and stays open — the
+    retry path must exist (est-sy342.22: that open state is what makes a miss
+    a DEFERRAL, and the ladder's death writes the settle row that closes it) —
+    and a row without the key (a legacy shape) settles nothing."""
     rows, settled = [], set()
     try:
         for l in (run / "wake.jsonl").read_text().splitlines():
@@ -2277,10 +2278,18 @@ def _wake_refire_pending(run, graph=None, now=None, force=False):
 #                        re-checks), so the one notice names the root AND
 #                        the members folded so far.
 #   NoticeDropRow      — notice_drop.json {"rows": [{"event", "class",
-#                        "at", "tid"}...]} — one row per delivery miss; the
-#                        class is the wake row's typed error_class closed
-#                        set (missing_endpoint | http_status | redirect |
-#                        timeout | transport | native_* | notify_prep).
+#                        "at", "tid", "outcome", "retry_handle"?}...]} — one
+#                        row per delivery miss (est-sy342.22): outcome
+#                        "deferred" (try-later; retry_handle = the instance
+#                        id the re-drive rides) resolves to "delivered" when
+#                        the retry lands; only a nowhere-ever miss or a dead
+#                        terminal ladder is "dropped". The class is the wake
+#                        row's typed error_class closed set
+#                        (missing_endpoint | http_status | redirect |
+#                        timeout | transport | native_* | notify_prep |
+#                        retry_exhausted). A deferred miss names itself
+#                        notice.deferred on events.jsonl/stdout; notice.drop
+#                        means nothing will retry.
 #   NoticeRouteStamp   — notice_route.json {"reachable", "error_class",
 #                        "at"} — written at runner admission (E11: the
 #                        accepted run states its drop risk, not a silent
@@ -2614,35 +2623,82 @@ def _notice_class_of_error(err):
         return "timeout"
     return "transport"
 
-def _notice_drop(run, event, rec):
-    """E11: a delivery miss is LOUD where status can see it — a typed
-    notice_drop.json row, an events.jsonl line, and a stdout lifecycle
-    line. The run's own verdict was already decided; this records only that
-    nobody was told."""
+def _notice_miss(run, event, rec, deferred):
+    """E11 (est-sy342.22: named by settlement): a delivery miss is LOUD where
+    status can see it — a typed notice_drop.json row, an events.jsonl line,
+    and a stdout lifecycle line. The run's own verdict was already decided;
+    this records only that nobody was told. The event names what WILL happen:
+    a try-later miss (delivered:False — the ledger row stays open and the
+    redrive law re-notifies it: a re-fire, the park cadence, a cascade drain,
+    or the terminal exit ladder) is a DEFERRAL and carries the retry handle
+    (the instance tid — the same id the wake.jsonl row rides and the wire
+    sends as Idempotency-Key). Only a nowhere-ever miss (delivered:None —
+    settled, no retry path) is a DROP. A deferral whose re-drive later lands
+    resolves in the marker (_notice_settle); a deferral whose LAST retry dies
+    at the terminal boundary is dropped there by _notify_terminal_exhausted
+    — both with a fresh settled row, so the marker read top-to-bottom is the
+    miss's whole life and its final state."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
         cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
-        rows.append({"event": event, "class": cls, "at": now(), "tid": rec.get("id")})
+        row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
+               "outcome": "deferred" if deferred else "dropped"}
+        if deferred:
+            row["retry_handle"] = rec.get("id")
+        rows.append(row)
         p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
         # `notice_event` (not `event`): log() spreads kwargs OVER the event
-        # name — an `event=` kwarg would rename the drop row into a duplicate
+        # name — an `event=` kwarg would rename the miss row into a duplicate
         # of the notice's own lifecycle line and confuse every events reader.
-        log(run, "notice.drop", notice_event=event, error_class=cls)
-        emit(f"WORKFLOW_NOTICE_DROP {run.name} {event} {cls}")
+        if deferred:
+            log(run, "notice.deferred", notice_event=event, error_class=cls,
+                retry_handle=rec.get("id"))
+            emit(f"WORKFLOW_NOTICE_DEFERRED {run.name} {event} {cls} "
+                 f"retry={rec.get('id')}")
+        else:
+            log(run, "notice.drop", notice_event=event, error_class=cls)
+            emit(f"WORKFLOW_NOTICE_DROP {run.name} {event} {cls}")
+    except Exception:
+        pass
+
+def _notice_settle(run, tid):
+    """est-sy342.22: a deferral that later delivered RESOLVES in the marker —
+    its open rows flip outcome deferred -> delivered (append-time history
+    lives in events.jsonl; the marker carries the settled state). This is
+    what keeps the finalize-line suffix honest: a wake that deferred and
+    then landed is not a miss. Fail-open like every marker write."""
+    try:
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        dirty = False
+        for r in rows:
+            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                    and r.get("tid") == tid):
+                r["outcome"] = "delivered"
+                dirty = True
+        if dirty:
+            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
     except Exception:
         pass
 
 def _notice_drop_suffix(run):
     """The finalize line's tail (E11 acceptance: a later failed delivery
     appends notice_drop=<class> next to run.done) — the LAST recorded miss
-    class, from the same durable marker status reads."""
+    class, from the same durable marker status reads. est-sy342.22: only an
+    UNRESOLVED miss rides the verdict line — rows still open on a retry
+    (outcome:"deferred") or resolved by a later delivery are skipped, and a
+    terminal exhaustion appends its own dropped row, so the suffix names the
+    final truth. A legacy row without `outcome` is the pre-split shape: a
+    drop."""
     try:
         doc = jload(run / "notice_drop.json", {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        if rows:
-            return f" notice_drop={rows[-1].get('class') or 'unknown'}"
+        for r in reversed(rows):
+            if isinstance(r, dict) and r.get("outcome", "dropped") == "dropped":
+                return f" notice_drop={r.get('class') or 'unknown'}"
     except Exception:
         pass
     return ""
@@ -2946,13 +3002,16 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         _d = rec.get("delivered")
         if _d is not False:
             _notice_funnel_after_deliver(run, event, mnd_ptr)
+            if _d is True:
+                _notice_settle(run, rec.get("id"))   # est-sy342.22: deferral resolves
         else:
-            _notice_drop(run, event, rec)
+            # try-later: the retry path is open — this is a deferral, not a loss
+            _notice_miss(run, event, rec, deferred=True)
         if _d is True:
             return "delivered"
         if _d is False:
             return "undelivered"
-        _notice_drop(run, event, rec)    # nowhere-ever: the miss is settled, not retryable
+        _notice_miss(run, event, rec, deferred=False)    # nowhere-ever: settled, not retryable
         return
     except Exception as e:                       # fail-open encompasses PREPARATION (F3)
         try:
@@ -14806,7 +14865,36 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
             out = notify(run, event, key=key, graph=graph)
             if out != "undelivered":
                 break
+    if out == "undelivered":
+        _notify_terminal_exhausted(run, event, key, graph)
     return out
+
+
+def _notify_terminal_exhausted(run, event, key, graph):
+    """est-sy342.22: the exit ladder ran out — SETTLE the instance. Every row
+    the ladder left is delivered:False (try-later), so an owner reading
+    wake.jsonl would see an outcome still open on a run that has no next
+    boundary and will never re-notify again. The settle row closes that gap:
+    delivered:None reads as settled (ledger dedupe and the wake tally: a
+    settled miss), and error_class `retry_exhausted` says why — the attempts
+    were made, the deferrals were real, the retry simply ran out. The drop
+    is named HERE, at the moment nothing will retry anymore, on the same
+    marker/events/stdout channels as every other miss, carrying the handle.
+    Fail-open: no resolvable identity, no settle row — the miss stays
+    visible through the try-later rows exactly as before this seam."""
+    try:
+        disc = _wake_identity(run, event, key, graph)
+        if disc is None:
+            return
+        tid = _wake_tid(run.name, event, disc)
+        _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                           "id": tid, "delivered": None,
+                           "error": "terminal retry ladder exhausted",
+                           "error_class": "retry_exhausted"})
+        _notice_miss(run, event, {"error_class": "retry_exhausted", "id": tid},
+                     deferred=False)
+    except Exception:
+        pass
 
 
 # ---------- CLI: validate (issue #474) ----------

@@ -76,16 +76,28 @@ the same-error-class window (CASCADE_COALESCE_S = 120 s, the measured fan:
 9 notices over 74 s). Redrives of an already-accounted commit are silent.
 
 `NoticeDropRow` / drop store — `notice_drop.json`:
-`{"rows": [{"event": ..., "class": ..., "at": ..., "tid": ...}, ...]}` (last
-200). One row per delivery miss. `class` is the typed wake-row `error_class`
-closed set: `missing_endpoint | http_status | redirect | timeout | transport |
-native_retry | native_<outcome> | notify_prep` (`_wake_deliver` classes every
-miss; `_notice_class_of_error` derives the class for any pre-typing row).
-Every miss ALSO writes an `events.jsonl` row named `notice.drop` (subject
+`{"rows": [{"event": ..., "class": ..., "at": ..., "tid": ..., "outcome": ...,
+"retry_handle": ...?}, ...]}` (last 200). One row per delivery miss. `class`
+is the typed wake-row `error_class` closed set: `missing_endpoint | http_status
+| redirect | timeout | transport | native_retry | native_<outcome> |
+notify_prep | retry_exhausted` (`_wake_deliver` classes every miss;
+`_notice_class_of_error` derives the class for any pre-typing row).
+Est-sy342.22 splits a miss by what happens NEXT: a try-later miss
+(`delivered:false` — the ledger row stays open and a re-fire, the park
+cadence, a cascade drain, or the terminal exit ladder will re-drive it)
+names itself `notice.deferred` and carries the `retry_handle` (the instance
+id the wake row rides, same value as the Idempotency-Key); the marker row's
+`outcome` is `deferred` until the re-drive lands, when it resolves to
+`delivered`. Only a miss with nothing left to retry — nowhere-ever at the
+row, or the exit ladder dying (settle row `delivered:null`, class
+`retry_exhausted`) — is named `notice.drop` with `outcome:"dropped"`. Every
+miss writes an `events.jsonl` row (`notice.deferred`/`notice.drop`; subject
 under `notice_event` — never `event=`, which `log()` would spread over the
 row's own event name into a lifecycle duplicate) and a field-loud
-stdout line `WORKFLOW_NOTICE_DROP <run> <event> <class>`, and the finalize
-line carries the LAST recorded class next to the verdict:
+stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run> <event>
+<class>`, and the finalize line carries the LAST UNRESOLVED miss class next
+to the verdict (resolved deferrals and open deferrals are skipped — a wake
+that deferred then landed is not a miss):
 `WORKFLOW_DONE <run> notice_drop=<class>` (E11: a run that could not tell its
 owner never looks silently done from outside).
 
