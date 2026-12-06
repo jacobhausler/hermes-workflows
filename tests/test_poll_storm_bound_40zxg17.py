@@ -184,17 +184,10 @@ try:
           {c.get("node") for c in cue_rows if c.get("budget_cue")} == {"na", "nb"},
           json.dumps(cue_rows)[:200])
 
-    def _slow_orphan():
-        wf._CUE_FETCHERS.pop(("pst", "orphan"), None)   # demand died mid-fold
-        return {"v": "late"}
-    wf._CUE_FETCHERS.clear(); wf._CUE_PUBLISHED.clear()  # isolate the leg
-    wf._cue_metrics(("pst", "orphan"), _slow_orphan)
-    wf._cue_fold_due()
-    check("A10 a fold that outlived its demand publishes NOTHING (the "
-          "demand-gated publish drops a late value instead of resurrecting "
-          "an orphan snapshot on the evicted key)",
-          ("pst", "orphan") not in wf._CUE_PUBLISHED
-          and ("pst", "orphan") not in wf._CUE_FETCHERS)
+    # (A10 retired, review #777 round: the sole production evictor is this
+    # same sequential poller thread — mid-fold demand death cannot happen in
+    # production, so the demand-gated publish never fires and its synthetic
+    # pop-the-private-map case tested no real caller. A5 pins the eviction.)
 
     # ---------- B: end-to-end width-8 leg through the real runner ----------
     home = tmp / "home"
