@@ -361,6 +361,56 @@ check("the in-adapter-raised generation keeps first-wake eligibility: one real P
       f"{v3d1} {POSTED[-1:]} {wake_rows(r3d)[-1:]}")
 os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
 
+# ---------------- 3e. mixed rungs: the settle closes the deferral it strands ---
+# est-sy342.46 r3 (R6/R8, zap adversary): a first rung that POSTs try-later but
+# loses its wake append leaves the deferral marker standing; a final rung that
+# raises before delivery is id-less, so no later miss can ever name the tid and
+# flip it (the flip loop lives in _notice_miss). The exhausted settle IS the
+# last boundary — docs/notice-ledger.md: a deferral becomes `dropped` when the
+# last attempt dies, never later than the runner. Without closing it here, the
+# marker promises a re-drive forever that the dedupe law already forbids: a
+# post-repair re-drive reports the settled tid nowhere-ever with zero POSTs and
+# the deferred row never resolves.
+r3e = mk_run("defer-mixed-rung")
+def _poison(text):
+    raise RecursionError("simulated final-rung in-adapter raise")
+_real_open_e = builtins.open
+_fault_e = [False]
+def _fail_append_e(path, mode="r", *a, **kw):
+    if _fault_e[0] and path == r3e / "wake.jsonl" and mode == "a":
+        _fault_e[0] = False
+        raise OSError(28, "simulated failed wake append")
+    return _real_open_e(path, mode, *a, **kw)
+_p3e0 = len(POSTED)
+QUEUE[:] = ["retry", _poison, _poison]           # rung 1 posts try-later; every
+                                                 # later rung dies before delivery
+_fault_e[0] = True
+builtins.open = _fail_append_e
+buf = io.StringIO()
+try:
+    with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+        v3e = wf._notify_terminal(r3e, "run.failed", key="gen-mixed", nodes=NODES)
+finally:
+    builtins.open = _real_open_e
+tid3e = POSTED[_p3e0]["tid"]                      # rung 1's attempted instance
+mk3e = [r for r in marker(r3e) if r.get("tid") == tid3e]
+check("mixed-rung shape: undelivered, one POST, settle rides the carried id",
+      v3e == "undelivered" and len(POSTED) == _p3e0 + 1
+      and wake_rows(r3e)[-1].get("error_class") == "retry_exhausted"
+      and wake_rows(r3e)[-1].get("id") == tid3e, f"{v3e} {wake_rows(r3e)}")
+check("the settle closes the stranded deferral as dropped (ledger contract)",
+      len(mk3e) == 1 and mk3e[0]["outcome"] == "dropped", str(marker(r3e)))
+_p3e = len(POSTED)
+QUEUE[:] = ["deliver", _poison]     # poison stands guard: a real POST means the
+                                    # dedupe law failed, not just a marker issue
+with redirect_stdout(io.StringIO()):
+    v3e1 = wf.notify(r3e, "run.failed", key="gen-mixed")
+check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs,"
+      " and the marker holds no open deferral",
+      v3e1 == "delivered" and len(POSTED) == _p3e and len(QUEUE) == 2
+      and not any(r.get("outcome") == "deferred" for r in marker(r3e)),
+      f"{v3e1} {POSTED[-3:]} {marker(r3e)}")
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]

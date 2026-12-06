@@ -101,10 +101,16 @@ the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
 exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
 ATTEMPTED instance also gains a wake-ledger settle row (`delivered:null`,
 `error_class:"retry_exhausted"`, the id the last send carried — handed across
-the send boundary, never scanned back out of the ledger or recomputed: a dead
+the delivery-RESULT boundary: only an attempt whose send call returned a
+disposition rides, and a raise in preparation or inside the adapter settles
+nothing; never scanned back
+out of the ledger or recomputed: a dead
 append erases the attempted row and a scan would settle some older open row,
 while a recompute would stamp a generation an amend minted mid-send, so the
-amended generation still gets its own wake). Every miss writes an
+amended generation still gets its own wake). The settle is also the marker's
+last boundary for that instance: any row still `deferred` under the settled id
+flips to `dropped` with it (`_notice_abandon`) — an id-less later miss can
+never name it to flip, and a deferral may not outlive the runner. Every miss writes an
 `events.jsonl` row (`notice.deferred`/
 `notice.drop`; subject under `notice_event` — never `event=`, which `log()`
 would spread over the row's own event name into a lifecycle duplicate) and a

@@ -2744,6 +2744,31 @@ def _notice_settle(run, tid):
     except Exception:
         pass
 
+def _notice_abandon(run, tid):
+    """est-sy342.46 r3 (R6/R8): the settle seam's twin of _notice_settle. A
+    deferral's life ends with the runner: docs/notice-ledger.md — it becomes
+    `dropped` when the last attempt dies, never later than the runner itself.
+    When the terminal ladder EXHAUSTS, the settle row is that last boundary;
+    if it rides a tid whose rung appended a deferral but whose later rungs
+    raised id-less, no subsequent miss can name the tid and flip it (the flip
+    loop lives in _notice_miss) — the marker would promise a re-drive forever
+    that the dedupe law already forbids. Close those rows as dropped
+    alongside the settle append. Fail-open like every marker write."""
+    try:
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        dirty = False
+        for r in rows:
+            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                    and r.get("tid") == tid):
+                r["outcome"] = "dropped"
+                dirty = True
+        if dirty:
+            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+    except Exception:
+        pass
+
 def _notice_drop_suffix(run):
     """The finalize line's tail (E11 acceptance: a later failed delivery
     appends notice_drop=<class> next to run.done) — the LAST recorded miss
@@ -15293,7 +15318,9 @@ def _notify_terminal_exhausted(run, event, tid):
     LOSS itself was already named on marker/events/stdout by the final
     attempt, whose retry_queued=False said nothing more will re-drive.
     Fail-open: no attempted id, no settle row — the miss stays visible as a
-    try-later row exactly as before this seam."""
+    try-later row exactly as before this seam. The settle is also the LAST
+    boundary for the marker side: any deferral still open under the settled
+    tid resolves to `dropped` here (est-sy342.46 r3; _notice_abandon)."""
     if tid is None:
         return
     try:
@@ -15303,6 +15330,10 @@ def _notify_terminal_exhausted(run, event, tid):
                            "error_class": "retry_exhausted"})
     except Exception:
         pass
+    _notice_abandon(run, tid)   # est-sy342.46 r3: the settle IS the last
+                                # boundary — an outstanding deferral under this
+                                # tid resolves to dropped here or never will
+                                # (id-less later misses cannot name it to flip)
 
 
 # ---------- CLI: validate (issue #474) ----------
