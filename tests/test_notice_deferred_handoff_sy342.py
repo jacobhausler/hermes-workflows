@@ -546,6 +546,74 @@ check("3g closed stderr (ValueError class, not OSError): accepted wake stays "
       and wake_rows(r3g2) == [] and marker(r3g2) == [],
       f"{v3g2} {POSTED[_p3g2:]} {wake_rows(r3g2)} {marker(r3g2)}")
 
+# ---------------- 3h (r6): a tid-CHANGING amend mid-ladder strands NOTHING -----
+# est-sy342.46 r6 (the deep reconcile at 0c9ac1d): the r3 abandonment named only
+# the tid carried in tid_out, so a deferral armed under tid A, followed by an
+# amend that recomputes the id to B before the final rung, closed B and left A's
+# rows `deferred` forever: the later miss's flip loop keys on B, no boundary of
+# the runner can ever name A again, and the marker promises a re-drive the
+# dedupe law already forbids — the exact stranding class this PR exists to kill,
+# one seam narrower than r3. The law, whole: the terminal settle is the LAST
+# boundary for every deferral ITS LADDER carried — whatever tid each rides, it
+# flips to `dropped` with the settle, named from its row's own fields (docs/
+# notice-ledger.md: a deferral may not outlive the runner). The abandonment
+# names exactly the ids that rode `tid_out` at a delivery-RESULT boundary —
+# NOT marker-wide, NOT event-wide: a deferral another arm holds (an open
+# cascade record, an armed trailing re-check) rides a tid this ladder never
+# carried, and the last-boundary drain owns that re-drive — the §8/§8b/§8c
+# fixtures. r6 measured the marker-wide read stealing that leg: §8's refused
+# and §8b's delivered faces red.
+r3h = mk_run("defer-tid-change")
+def _amend_r3h(_text=None):
+    (r3h / "graph.json").write_text(json.dumps(
+        {"name": "defer-tid-change", "nodes": NODES + [{"id": "extra", "type": "echo",
+                                                        "output": "y"}]}))
+    (r3h / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+_p3h = len(POSTED)
+QUEUE[:] = ["retry",                        # neighbour: gate.question defers under
+                                            # an armed trailing re-check
+            "retry",                        # rung 1 defers under A
+            _amend_r3h,                     # rung 2 POSTs A; the amend lands INSIDE
+            "retry"]                        # rung 3 rides B, retry_queued=False
+with redirect_stdout(io.StringIO()):        # the neighbour's admitted send: one
+    wf.notify(r3h, "gate.question", key="q",  # POST, deferred — the DRAIN's property,
+              node="g1", retry_queued=True)  # never the settle's
+NEIGH = POSTED[_p3h]["tid"]
+buf3h = io.StringIO()
+with redirect_stdout(buf3h):
+    v3h = wf._notify_terminal(r3h, "run.failed", nodes=NODES)
+w3h = wake_rows(r3h)
+_old3h, _new3h = POSTED[_p3h + 1]["tid"], POSTED[_p3h + 3]["tid"]
+check("3h fixture: the mid-ladder amend changed the computed tid (sends A,A,B)",
+      v3h == "undelivered" and _old3h != _new3h
+      and [p["tid"] for p in POSTED[_p3h + 1:_p3h + 4]] == [_old3h, _old3h, _new3h],
+      str(POSTED[_p3h:]))
+check("3h the settle still rides the ATTEMPTED id (r6 widens the abandon, "
+      "never the ledger stamp)",
+      w3h[-1].get("delivered") is None
+      and w3h[-1].get("error_class") == "retry_exhausted"
+      and w3h[-1].get("id") == _new3h, str(w3h[-1:]))
+check("3h the settle ends with ZERO open deferrals for its ladder: the OLD tid's "
+      "rows strand no promise — while a deferral another arm holds stands "
+      "(the last-boundary drain owns that re-drive)",
+      [r.get("outcome") for r in marker(r3h)] ==
+      ["deferred", "dropped", "dropped", "dropped"]
+      and marker(r3h)[0].get("tid") == NEIGH
+      and marker(r3h)[0].get("event") == "gate.question"
+      and not any(r.get("outcome") == "deferred" and r.get("event") == "run.failed"
+                  for r in marker(r3h)),
+      str(marker(r3h)))
+_drops3h = [e for e in miss_events(r3h) if e["event"] == "notice.drop"]
+check("3h every closed deferral is named where losses are read: the final "
+      "rung's drop plus one notice.drop event and one stdout line per flipped "
+      "row, from each row's own fields",
+      len(_drops3h) == 3 and all(e.get("notice_event") == "run.failed"
+                                 and e.get("error_class") == "native_retry"
+                                 for e in _drops3h)
+      and buf3h.getvalue().count("WORKFLOW_NOTICE_DROP") == 3,
+      f"{miss_events(r3h)} {buf3h.getvalue()[:250]}")
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]

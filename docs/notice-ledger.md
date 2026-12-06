@@ -108,8 +108,12 @@ out of the ledger or recomputed: a dead
 append erases the attempted row and a scan would settle some older open row,
 while a recompute would stamp a generation an amend minted mid-send, so the
 amended generation still gets its own wake). The settle is also the marker's
-last boundary for that instance: any row still `deferred` under the settled id
-flips to `dropped` with it (`_notice_abandon`) — an id-less later miss can
+last boundary for every deferral that ladder carried: any row still `deferred`
+under an id the send handed across the delivery-RESULT boundary — an earlier
+tid a mid-ladder amend recomputed included — flips to `dropped`
+with it (`_notice_abandon`); a deferral another arm holds (a cascade record, a
+trailing re-check) rides an id the ladder never carried, and the
+last-boundary drain owns its final re-drive. An id-less later miss can
 never name it to flip, and a deferral may not outlive the runner. That flip
 names itself like any other loss (`notice.drop` event, field-loud
 `WORKFLOW_NOTICE_DROP` stdout line, the flipped row's own fields; the naming
