@@ -23,7 +23,10 @@ the status tally, stdout, and the POSTs the owner's core received):
   * A deferral resolves: its marker rows flip to "delivered" when the
     re-drive lands (the finalize line then carries no suffix — a wake that
     deferred then landed is not a miss) or to "dropped" when the instance's
-    last attempt dies.
+    last attempt dies. est-sy342.48: a delivery under an id resolves EVERY row
+    under that id, reported drops included — a boundary-drain drop rides a
+    delivered:false wake row, which the dedupe law leaves re-drivable across a
+    restart, and the fact of delivery outranks the earlier report.
   * The dead ladder SETTLES the ATTEMPTED id (wake.jsonl last row
     delivered:null, error_class:retry_exhausted, same id as the attempts)
     and the generation an amend minted mid-send still gets its own wake.
@@ -511,6 +514,72 @@ check("the stopped close settles every deferral (no marker row is left "
       marker(r8e[0]) and all(m.get("outcome") == "delivered"
                              for m in marker(r8e[0])),
       str(marker(r8e[0])))
+
+# ---------------- 9. est-sy342.48: a drop that later delivers RESOLVES --------
+# The r807d handoff replay, pinned directly: the last actionable send misses
+# at a boundary drain (retry_queued=False) — the marker row is a DROP — but
+# its wake row is delivered:false, and try-later does NOT settle the dedupe
+# law, so the boot drain after a restart re-drives the SAME instance and
+# lands. At 12e4c9b1 the marker then ended every top-to-bottom read with a
+# loss the fact of delivery contradicts, and _notice_drop_suffix still rode
+# the next verdict line with a stale notice_drop=<class> beside a tally
+# counting the instance delivered. The law: a delivery resolves every row
+# under its tid — the marker carries the SETTLED state; events.jsonl keeps
+# the append-time drop as history. Case 8's runners leave late ladder
+# re-drives on the shared QUEUE, so r9 rides its own owner session: strays
+# fall through to the shared script and this instance's POSTs are counted
+# by its id.
+r9 = mk_run("drop-restart-delivered")
+(r9 / "run.json").write_text(json.dumps(
+    {"owner": {"session_id": "drop-restart-sy342-48", "platform": "local"}}))
+PLAN9 = ["retry", "deliver"]
+class FN9:
+    SCHEMA = "fake-native/v1"
+    def deliver(self, sid, text, tid, home):
+        if sid == "drop-restart-sy342-48" and PLAN9:
+            act = PLAN9.pop(0)
+        else:
+            act = QUEUE.pop(0) if QUEUE else "retry"
+        POSTED.append({"tid": tid, "outcome": act})
+        if act == "deliver":
+            return {"outcome": "delivered", "admission_id": "adm-fake-9",
+                    "status": "queued"}
+        if act == "unavailable":
+            return {"outcome": "unavailable"}
+        if act == "refused":
+            return {"outcome": "refused", "reason": "fixture_refused"}
+        return {"outcome": "retry", "reason": "session_busy"}
+wf._native_wake = lambda: FN9()
+buf = io.StringIO()
+with redirect_stdout(buf):
+    wf.notify(r9, "gate.held", key="g1:abc", node="g1", retry_queued=False)
+tid9 = wake_rows(r9)[0].get("id")
+check("the boundary miss reports the loss now (case-7 law unchanged)",
+      marker(r9)[-1].get("outcome") == "dropped"
+      and wake_rows(r9)[-1].get("delivered") is False, str(marker(r9)))
+check("the reported drop is not a seal: the ledger leaves the instance re-drivable",
+      tid9 not in wf._wake_ledger_read(r9)[1], str(wake_rows(r9)[-1:]))
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v9 = wf.notify(r9, "gate.held", key="g1:abc", node="g1", retry_queued=False)
+check("the cross-restart re-drive delivers the SAME instance id (its plan "
+      "rode exactly retry-then-deliver)",
+      v9 == "delivered" and PLAN9 == []
+      and [p["outcome"] for p in POSTED if p["tid"] == tid9]
+      == ["retry", "deliver"]
+      and {x.get("id") for x in wake_rows(r9)} == {tid9},
+      f"{v9} {PLAN9} {[p for p in POSTED if p['tid'] == tid9]}")
+check("the delivery reconciles the marker: every row under the tid reads delivered",
+      marker(r9) and all(m.get("outcome") == "delivered" for m in marker(r9)),
+      str(marker(r9)))
+check("no stale suffix: a delivered instance leaves no drop on the verdict line",
+      wf._notice_drop_suffix(r9) == "", repr(wf._notice_drop_suffix(r9)))
+check("the append-time drop stays in the event history (marker state, not memory)",
+      [e["event"] for e in miss_events(r9)] == ["notice.drop"], str(miss_events(r9)))
+t9 = wfcommon.wake_tally(r9)
+check("the tally counts the instance once, delivered — agreeing with the marker",
+      t9.get("delivered") == 1 and t9.get("missed") == 0
+      and t9.get("unsettled") == 0, str(t9))
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))

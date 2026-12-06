@@ -2310,7 +2310,11 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        instance (retry_handle = the instance id the re-drive
 #                        rides), resolved to "delivered" when it lands or
 #                        "dropped" when the last attempt dies; a miss with
-#                        nothing armed is written "dropped" at once. The class
+#                        nothing armed is written "dropped" at once — and a
+#                        later delivery under the same tid resolves even a
+#                        "dropped" row (est-sy342.48: a drop is a report at
+#                        write time, not a seal the ledger's own
+#                        delivered:false row already left re-drivable). The class
 #                        is the wake row's typed error_class closed set
 #                        (missing_endpoint | http_status | redirect |
 #                        timeout | transport | native_* | notify_prep).
@@ -2692,7 +2696,10 @@ def _notice_miss(run, event, rec, deferred):
     handle (the instance tid — the same id the wake.jsonl row rides and the
     wire sends as Idempotency-Key); a miss with nothing armed is the loss
     main reported: notice.drop, and it closes any older deferred rows under
-    the same tid, so the marker read top-to-bottom is the miss's final state."""
+    the same tid, so the marker read top-to-bottom is the miss's final
+    state — until a delivery under that tid outranks it: _notice_settle
+    resolves EVERY row under the id, reported drops included
+    (est-sy342.48)."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
@@ -2728,14 +2735,21 @@ def _notice_settle(run, tid):
     its open rows flip outcome deferred -> delivered (append-time history
     lives in events.jsonl; the marker carries the settled state). This is
     what keeps the finalize-line suffix honest: a wake that deferred and
-    then landed is not a miss. Fail-open like every marker write."""
+    then landed is not a miss. est-sy342.48: so does a REPORTED drop resolve
+    — a boundary-drain drop rides a delivered:false wake row, which the
+    dedupe law leaves re-drivable across a restart, and a delivery landing
+    on that same tid outranks the earlier report: the marker's final state
+    for the instance is delivered and the verdict line carries no stale
+    notice_drop= beside a tally that counts it delivered. Fail-open like
+    every marker write."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
         dirty = False
         for r in rows:
-            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+            if (isinstance(r, dict)
+                    and r.get("outcome", "dropped") in ("deferred", "dropped")
                     and r.get("tid") == tid):
                 r["outcome"] = "delivered"
                 dirty = True

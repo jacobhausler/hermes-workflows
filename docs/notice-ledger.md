@@ -98,7 +98,13 @@ that schedules no further pass settles every open deferral at that same
 last-boundary drain (a `_recheck_or` reload re-pass keeps it armed instead). Any other undelivered
 miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
 the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
-exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
+exactly the loss reporting v2.3.1 gave. A reported drop is a report AT WRITE
+TIME, not a seal (est-sy342.48): a boundary drain marks its miss `dropped` on a
+`delivered:false` wake row, which the dedupe law leaves re-drivable, so a
+cross-restart re-drive can land on that same id — and when it does, every row
+under the id resolves to `delivered`. `events.jsonl` keeps the append-time
+`notice.drop`, so no verdict line carries a stale `notice_drop=` for an
+instance the tally counts delivered. When the terminal ladder runs out the
 ATTEMPTED instance also gains a wake-ledger settle row (`delivered:null`,
 `error_class:"retry_exhausted"`, the id of the last try-later row — never a
 recomputed identity, so a generation an amend minted mid-send still gets its
