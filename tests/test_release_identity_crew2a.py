@@ -316,7 +316,11 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # est-40zxg.3 (#792): the seat-cap band widening (operator
                        # pool over 64) is new operator surface — feature floor.
                        # Retires itself when the next cut folds the fragment.
-                       "792": "minor"}
+                       "792": "minor",
+                       # est-xgop6 (#831): meta.<node>.<key> record atom is new
+                       # authoring surface in when/inputs — new atom => feature
+                       # floor. Retires itself when the next cut folds the fragment.
+                       "831": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()

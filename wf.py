@@ -13158,7 +13158,7 @@ def _inputs_block(label, val, cap, indent=2, marker=None):
                 f"[truncated: read {path} for the full record before deciding coverage]")
     return f"{label}\n```json\n{s}\n```"
 
-def _skip_sentinel(run, ref, cap):
+def _skip_sentinel(run, ref, cap, head=None):
     """#473: an explicit `inputs:` ref whose HEAD committed `skipped` resolves to ONE
     labelled skipped-sentinel block instead of the `not resolvable` spawn crash. `skipped`
     is a join-tolerant terminal state (the `on_fail:"skip"` catch, a false `when`, an
@@ -13167,8 +13167,11 @@ def _skip_sentinel(run, ref, cap):
     same dead dep ran without complaint. The committed record already carries the readable
     death; hand it over as data, fail-closed, labelled. A head that never committed, or
     committed any other state (a `done` head that lacks the dotted path), is NOT a sentinel:
-    the hard failure stands, so an author typo can never read as a sanctioned skip."""
-    head = str(ref).split(".")[0]
+    the hard failure stands, so an author typo can never read as a sanctioned skip.
+    #459 G6: a meta atom ref reaches this through `head=` naming the record it references
+    (the ref's own head word is `meta`, not the node) — the sentinel law is about the
+    committed skip, identical for both surfaces."""
+    head = head or str(ref).split(".")[0]
     rec = jload(run / "nodes" / f"{head}.json", {}) or {}
     if rec.get("status") != "skipped":
         return None
@@ -13179,6 +13182,9 @@ def _skip_sentinel(run, ref, cap):
 def build_inputs(run, node, outputs):
     """Node-level `inputs: [refs]` -> (prompt section, error). ONE fenced json block per
     ref, labelled by the ref string, resolved against committed outputs via resolve_ref.
+    #459 G6: a ref may also be the record atom `meta.<id>.<key>` — it resolves against
+    the committed node RECORD (closed served keys; see references/grammar.md §Gates and
+    branches) through the ONE classifier the door and the include rewrites ride.
     Each block is capped at INPUTS_CAP chars (overflow is truncated with a marker naming
     the full-record path). An unresolvable ref returns an error: the node FAILS at spawn,
     never silently spawns with empty inputs — the ONE exception (#473) is a ref whose HEAD
@@ -13237,9 +13243,15 @@ def build_inputs(run, node, outputs):
         blocks.append(_inputs_block(f"{a} (ancestor gate answer)", outputs[a], AUTO_INPUTS_CAP))
         injected.add(a)
     for ref in refs:
-        val = resolve_ref(outputs, ref, missing=_MISSING)
+        # #459 G6: a meta atom ref resolves against the committed RECORD (node_rec's
+        # validity law), an ordinary ref against the output map — parse_meta_ref is
+        # the ONE classifier the door and the include rewrites also ride, so a ref
+        # can never take different surfaces at different sites.
+        m = wfcommon.parse_meta_ref(ref, set(gbyid))
+        val = (wfcommon.meta_ref_value(run, gbyid, ref, _MISSING) if m
+               else resolve_ref(outputs, ref, missing=_MISSING))
         if val is _MISSING:
-            sent = _skip_sentinel(run, ref, INPUTS_CAP)
+            sent = _skip_sentinel(run, ref, INPUTS_CAP, head=(m[0] if m else None))
             if sent is not None:
                 blocks.append(sent)
                 continue
@@ -14771,7 +14783,7 @@ def main(run_id):
             # first — a false `when` skips a wait-gate too (the two branches
             # used to decide this one job twice).
             try:
-                cond = when_true(gate, outputs)
+                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid))
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
@@ -14953,7 +14965,7 @@ def main(run_id):
                 if n.get("when") is not None:
                     _passed = True
                     try:
-                        _passed = when_true(n, outputs)
+                        _passed = when_true(n, outputs, records=wfcommon.meta_reader_for(run, rs.byid))
                     except Exception as _we:
                         log(run, "agent.when_error", node=n["id"],
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))

@@ -2836,6 +2836,23 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                             if head not in anc:
                                 E(nid, "when", f"when ref {tok!r} head {head!r} is not an existing "
                                                f"node in its `after` ancestry (when must descend from it)")
+                        elif tok == META_REF_HEAD or tok.startswith(META_REF_HEAD + "."):
+                            # #459 G6: on the `when` surface a meta-headed token IS
+                            # the record atom (output refs carry the `out.` prefix
+                            # here), so the node segment must name an ancestor and
+                            # the key segment must sit in the closed served set.
+                            segs = tok.split(".")
+                            if len(segs) < 3:
+                                E(nid, "when", f"when meta ref {tok!r} needs the shape "
+                                               f"meta.<node>.<key> (served keys: "
+                                               f"{', '.join(sorted(META_RECORD_KEYS))})")
+                            elif segs[1] not in anc:
+                                E(nid, "when", f"when ref {tok!r} head {segs[1]!r} is not an existing "
+                                               f"node in its `after` ancestry (when must descend from it)")
+                            elif segs[2] not in META_RECORD_KEYS:
+                                E(nid, "when", f"when meta ref {tok!r} key {segs[2]!r} is not a served "
+                                               f"record key (closed set: {', '.join(sorted(META_RECORD_KEYS))}; "
+                                               f"output bytes live at out.<id>.<path>)")
         ins = n.get("inputs")
         if ins is not None:
             if t == "gate":
@@ -2844,7 +2861,24 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "inputs", "inputs must be a list of non-empty ref strings")
             else:
                 for ref in ins:
-                    head = ref.split(".")[0]
+                    m = parse_meta_ref(ref, idset)     # #459 G6 record atom
+                    if m is not None:
+                        if m[0] not in anc:
+                            E(nid, "inputs", f"inputs ref {ref!r} names node {m[0]!r}, which is not an "
+                                             f"existing node in its `after` ancestry (inputs must descend "
+                                             f"from it)")
+                        elif m[1].split(".")[0] not in META_RECORD_KEYS:
+                            E(nid, "inputs", f"inputs meta ref {ref!r} key {m[1].split('.')[0]!r} is not "
+                                             f"a served record key (closed set: "
+                                             f"{', '.join(sorted(META_RECORD_KEYS))}; output bytes live "
+                                             f"at <id>.<path>)")
+                        continue
+                    segs = ref.split(".")
+                    if len(segs) == 2 and segs[0] == META_REF_HEAD and segs[1] in idset:
+                        E(nid, "inputs", f"inputs meta ref {ref!r} needs a record key: the shape is "
+                                         f"meta.<node>.<key>")
+                        continue
+                    head = segs[0]
                     if head not in anc:
                         E(nid, "inputs", f"inputs ref {ref!r} head {head!r} is not an existing "
                                          f"node in its `after` ancestry (inputs must descend from it)")
@@ -4047,13 +4081,26 @@ def _rewrite_child_head(h, ns):
     return ns.get(h, h)
 
 
+def _meta_ref_rewrite(ref, node_ids, map_head):
+    """#459 G6: a meta atom ref namespaces on its SECOND segment — that segment
+    is the node id (the head word `meta` is reserved), so the ordinary head
+    rewrite must not touch it. Returns the rewritten atom, or None when the ref
+    is not an atom (the caller's ordinary head rewrite then applies verbatim).
+    Shared by BOTH include passes and the runtime classifier (parse_meta_ref) —
+    the id-ref surfaces stay in lockstep from one definition."""
+    m = parse_meta_ref(ref, node_ids)
+    if m is None:
+        return None
+    return META_REF_HEAD + "." + map_head(m[0]) + "." + m[1]
+
+
 def _include_when_rewrite(expr, map_head):
-    """Token-wise rewrite of `out.<head>.<path>` refs in a when expression — via
-    the WHEN_TOKEN tokenizer so quoted string LITERALS that merely contain
-    'out.x.y' text are never rewritten or validated. Returns the ORIGINAL string
-    byte-identical when no head maps — a parent node whose when does not touch an
-    include keeps its def bytes (efp stability). Malformed expr passes through:
-    the validator owns that error."""
+    """Token-wise rewrite of `out.<head>.<path>` and `meta.<node>.<key>` refs in
+    a when expression — via the WHEN_TOKEN tokenizer so quoted string LITERALS
+    that merely contain 'out.x.y' text are never rewritten or validated. Returns
+    the ORIGINAL string byte-identical when no head maps — a parent node whose
+    when does not touch an include keeps its def bytes (efp stability). Malformed
+    expr passes through: the validator owns that error."""
     try:
         toks = _tok_when(expr)
     except ValueError:
@@ -4062,6 +4109,13 @@ def _include_when_rewrite(expr, map_head):
     pieces = []
     for t in toks:
         if t.startswith("out."):
+            segs = t.split(".")
+            nh = map_head(segs[1]) if len(segs) > 1 else segs[-1]
+            if nh != segs[1]:
+                segs[1] = nh
+                changed = True
+            pieces.append(".".join(segs))
+        elif t == META_REF_HEAD or t.startswith(META_REF_HEAD + "."):
             segs = t.split(".")
             nh = map_head(segs[1]) if len(segs) > 1 else segs[-1]
             if nh != segs[1]:
@@ -4078,14 +4132,16 @@ def _include_when_rewrite(expr, map_head):
 
 
 def _include_when_heads(expr):
-    """Heads of genuine out.<id> references (tokenizer-driven; string literals
-    excluded) — the set this pass must existence-check since the validator does
-    not."""
+    """Heads of genuine out.<id> and meta.<id>.<key> references (tokenizer-driven;
+    string literals excluded) — the set this pass must existence-check since the
+    validator does not. For a meta atom the head IS the node segment (second)."""
     try:
         toks = _tok_when(expr)
     except ValueError:
         return []
-    return [t.split(".")[1] for t in toks if t.startswith("out.") and len(t.split(".")) > 1]
+    return [t.split(".")[1] for t in toks
+            if (t.startswith("out.") or t.startswith(META_REF_HEAD + "."))
+            and len(t.split(".")) > 1]
 
 
 def _include_namespace_child(child, alias, library_name):
@@ -4113,8 +4169,9 @@ def _include_namespace_child(child, alias, library_name):
         if isinstance(n.get("after"), list):
             n["after"] = [_rewrite_child_head(a, ns) for a in n["after"]]
         if isinstance(n.get("inputs"), list):
-            n["inputs"] = [f"{_rewrite_child_head(ref.split('.', 1)[0], ns)}"
-                           f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}"
+            n["inputs"] = [(_meta_ref_rewrite(ref, set(ns), lambda h: ns.get(h, h))
+                            or f"{_rewrite_child_head(ref.split('.', 1)[0], ns)}"
+                               f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}")
                            for ref in n["inputs"]]
         if isinstance(n.get("requires"), dict):
             n["requires"] = {ns.get(k, k): v for k, v in n["requires"].items()}
@@ -4409,8 +4466,10 @@ def _expand_include_pass(graph, library_reader, notes, chain, depth):
         if isinstance(n.get("after"), list):
             n["after"] = [map_site(nid, "after", a) for a in n["after"]]
         if isinstance(n.get("inputs"), list):
-            n["inputs"] = [f"{map_site(nid, 'inputs', ref.split('.', 1)[0])}"
-                           f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}"
+            _cls_ids = parent_ids | full_ns | set(exports_map) | inner_bare
+            n["inputs"] = [(_meta_ref_rewrite(ref, _cls_ids, lambda h: map_site(nid, "inputs", h))
+                            or f"{map_site(nid, 'inputs', ref.split('.', 1)[0])}"
+                               f"{('.' + ref.split('.', 1)[1]) if '.' in ref else ''}")
                            for ref in n["inputs"]]
         if isinstance(n.get("requires"), dict):
             n["requires"] = {map_site(nid, "requires", k): v
@@ -5445,25 +5504,25 @@ def _tok_when(s):
     return toks
 
 
-def _when_or(toks, pos, outputs):
-    val, pos = _when_and(toks, pos, outputs)
+def _when_or(toks, pos, outputs, records=None):
+    val, pos = _when_and(toks, pos, outputs, records)
     while pos < len(toks) and toks[pos] == "or":
-        rhs, pos = _when_and(toks, pos + 1, outputs)
+        rhs, pos = _when_and(toks, pos + 1, outputs, records)
         val = val or rhs
     return val, pos
 
-def _when_and(toks, pos, outputs):
-    val, pos = _when_not(toks, pos, outputs)
+def _when_and(toks, pos, outputs, records=None):
+    val, pos = _when_not(toks, pos, outputs, records)
     while pos < len(toks) and toks[pos] == "and":
-        rhs, pos = _when_not(toks, pos + 1, outputs)
+        rhs, pos = _when_not(toks, pos + 1, outputs, records)
         val = val and rhs
     return val, pos
 
-def _when_not(toks, pos, outputs):
+def _when_not(toks, pos, outputs, records=None):
     if pos < len(toks) and toks[pos] == "not":
-        val, pos = _when_not(toks, pos + 1, outputs)
+        val, pos = _when_not(toks, pos + 1, outputs, records)
         return (not val), pos
-    return _when_cmp(toks, pos, outputs)
+    return _when_cmp(toks, pos, outputs, records)
 
 class _SV:
     """Syntax-mode value: total-order sentinel so a PARSE-ONLY pass never raises
@@ -5477,12 +5536,12 @@ class _SV:
     def __bool__(self): return True
 _SYNTAX = _SV()
 
-def _when_atom(toks, pos, outputs):
+def _when_atom(toks, pos, outputs, records=None):
     if pos >= len(toks):
         raise ValueError("unexpected end of expression")
     t = toks[pos]
     if t == "(":
-        val, pos = _when_or(toks, pos + 1, outputs)
+        val, pos = _when_or(toks, pos + 1, outputs, records)
         if pos >= len(toks) or toks[pos] != ")":
             raise ValueError("missing )")
         return val, pos + 1
@@ -5508,13 +5567,25 @@ def _when_atom(toks, pos, outputs):
             elif isinstance(cur, dict): cur = cur.get(p)
             else: return None, pos + 1
         return cur, pos + 1
+    if t == META_REF_HEAD or t.startswith(META_REF_HEAD + "."):
+        # #459 G6 record atom: `meta.<node>.<key>` reads the committed RECORD.
+        # Syntax mode never touches data. Without a records= reader (a caller
+        # that predates the atom) and on a truncated shape the atom resolves
+        # to None — the honest absence, the same read a missing field gets;
+        # the door refuses such refs before any runner ever sees one.
+        if outputs is _SYNTAX:
+            return _SV(), pos + 1
+        segs = t.split(".")
+        if records is None or len(segs) < 3:
+            return None, pos + 1
+        return records(segs[1], segs[2:]), pos + 1
     raise ValueError(f"unexpected token {t!r}")
 
-def _when_cmp(toks, pos, outputs):
-    lhs, pos = _when_atom(toks, pos, outputs)
+def _when_cmp(toks, pos, outputs, records=None):
+    lhs, pos = _when_atom(toks, pos, outputs, records)
     if pos < len(toks) and toks[pos] in ("==", "!=", ">", ">=", "<", "<="):
         op = toks[pos]; pos += 1
-        rhs, pos = _when_atom(toks, pos, outputs)
+        rhs, pos = _when_atom(toks, pos, outputs, records)
         # TypeError (comparing mismatched types) PROPAGATES — when_true turns it
         # into a HOLD. A gate must never be skipped by a failing assumption.
         # Lazy dispatch: evaluating all operators eagerly would raise on the
@@ -5532,7 +5603,9 @@ def when_expr_ok(expr):
     so a value TypeError can never short-circuit the structural pass and mask a
     trailing token. Malformed syntax is REJECTED at submit and at runner startup;
     value errors against live data surface at fire time as a HOLD (fail-safe)."""
-    GRAMMAR = ("grammar: out.<node>.<dotted.path> compared (== != > >= < <=) with "
+    GRAMMAR = ("grammar: out.<node>.<dotted.path> (or meta.<node>.<record-key>, "
+               "#459 G6 — see the closed served set below the grammar) compared "
+               "(== != > >= < <=) with "
                "literals, joined by and/or/not, parentheses allowed")
     toks = None
     try:
@@ -5551,18 +5624,110 @@ def when_expr_ok(expr):
         return f"when: unexpected token {toks[pos]!r} ({GRAMMAR})"
     return None
 
-def when_true(gate, outputs):
-    """Conditional-gate predicate over a BOUNDED grammar (out paths, literals,
-    comparisons, and/or/not, parens) — never Python eval. A broken 'when' FAILS
-    SAFE to hold (a typo must never silently skip an operator gate): both value
-    errors AND unconsumed trailing tokens raise into the hold path."""
+def when_true(gate, outputs, records=None):
+    """Conditional-gate predicate over a BOUNDED grammar (out paths, meta record
+    atoms, literals, comparisons, and/or/not, parens) — never Python eval. A
+    broken 'when' FAILS SAFE to hold (a typo must never silently skip an
+    operator gate): both value errors AND unconsumed trailing tokens raise
+    into the hold path. `records` is the #459 G6 reader callable
+    (node_id, key_path) -> value|None — meta_reader_for binds it to a run dir;
+    an absent reader resolves every meta atom to None (the missing-field law),
+    so legacy callers and forged harnesses stay byte-behavioural."""
     w = gate.get("when")
     if not w:
         return True
-    val, pos = _when_or(_tok_when(w), 0, outputs)
+    val, pos = _when_or(_tok_when(w), 0, outputs, records)
     if pos != len(_tok_when(w)):
         raise ValueError("when: trailing tokens")
     return bool(val)
+
+
+# ---------- #459 G6: the meta.<node>.<key> record-ref atom ----------
+# `when`/`inputs` historically resolved only against committed OUTPUT dicts;
+# what the runner stamped ABOUT the attempt — most load-bearingly served_model
+# — sat on the node record with no ref grammar, so a model-family divergence
+# (a lane pinned to one family, served another) could never branch a graph
+# in-run and the trail audit stayed a prose read of run-dir records. This atom
+# reads the committed record, served CLOSED: the keys of META_RECORD_KEYS and
+# dotted continuations inside them, NEVER the output bytes (those stay on the
+# `out.<id>.<path>` surface, which is what feeds efp — no output promotion).
+# ONE parser (parse_meta_ref) and ONE reader (meta_read) serve the door
+# (validate_graph_errors head/key refusals), both include rewrites, the runner
+# input site and when_true — no drift twins.
+META_REF_HEAD = "meta"
+META_RECORD_KEYS = ("attempts", "billed_models", "error_class", "metrics", "ms",
+                    "served_billing_provider", "served_model", "status")
+
+
+def parse_meta_ref(ref, node_ids):
+    """Classify one author ref against the record atom: 'meta.<node-id>.<key[.sub...]>'
+    whose middle segment names a node in node_ids resolves to (node_id, dotted key
+    tail); anything else resolves to None — an ordinary output ref. The head word
+    alone never captures a ref: a graph with a node literally named `meta` keeps
+    `meta.<field>` as output bytes (an atom against THAT node reads
+    meta.meta.<key>). Membership of the middle segment in node_ids is the WHOLE
+    disambiguation law and every caller classifies against the same graph, so the
+    door, the include rewrite and the runtime can never disagree on which surface
+    a ref took. Malformed atoms (missing key part, unserved key) still classify
+    where the middle segment is a real node — the door owns naming the defect."""
+    if not isinstance(ref, str) or not ref.startswith(META_REF_HEAD + "."):
+        return None
+    parts = ref.split(".")
+    if len(parts) < 3 or parts[1] not in node_ids:
+        return None
+    return parts[1], ".".join(parts[2:])
+
+
+def _ref_walk(cur, parts, missing):
+    """One dotted walk over lists/dicts — the single path law shared by
+    resolve_ref and the record reader: indexable list steps, key'd dict steps,
+    anything else is the passed absence."""
+    for p in parts:
+        if isinstance(cur, list):
+            try: cur = cur[int(p)]
+            except (ValueError, IndexError): return missing
+        elif isinstance(cur, dict):
+            if p not in cur: return missing
+            cur = cur[p]
+        else: return missing
+    return cur
+
+
+def meta_read(r, byid, nid, key_path, missing=None):
+    """The runtime answer to 'what did this node's record stamp': the committed
+    record of `nid` under run dir `r`, read through node_rec's validity law (an
+    efp-stale record is pending, hence absence — a meta ref on an uncommitted
+    ancestor behaves exactly like today's missing-ancestor paths), walked at
+    key_path. The first segment must be a served key — enforced HERE, not only
+    at the door: the door guards authors, this guards whatever a mutated
+    graph.json still carries. A served key the record never stamps is absence;
+    a stamped-null reads null (resolve_ref's null-is-a-value law)."""
+    parts = [str(p) for p in key_path]
+    if not parts or parts[0] not in META_RECORD_KEYS:
+        return missing
+    n = (byid or {}).get(nid)
+    if n is None:
+        return missing
+    st, rec = node_rec(Path(r), n, byid)
+    if st == "pending" or not isinstance(rec, dict) or parts[0] not in rec:
+        return missing
+    return _ref_walk(rec, parts, missing)
+
+
+def meta_ref_value(r, byid, ref, missing=None):
+    """meta_read addressed by the author's ref string ('meta.<id>.<key...>')."""
+    parts = str(ref).split(".")
+    if len(parts) < 3:
+        return missing
+    return meta_read(r, byid, parts[1], parts[2:], missing)
+
+
+def meta_reader_for(r, byid):
+    """The records= callable shape when_true threads to its meta atoms, bound
+    to one run dir + node map."""
+    def read(nid, key_path):
+        return meta_read(r, byid, nid, list(key_path), None)
+    return read
 
 # ---------- WF-GRAFT-4 (est-f1w4u): fail-closed run resolution ----------
 # Two laws the runner and the read model SHARE (the release_law precedent: one
@@ -6928,7 +7093,11 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             gate = None
         if gate and gate_answer_valid(r, gate, byid, fp_memo, legacy_memo) is None:
             try:
-                cond = when_true(gate, outputs)
+                # #459 G6: the read model binds the SAME record reader the runner
+                # uses (the shared-law precedent of this module) — a gate with a
+                # meta atom shows what the pass-head will decide, never a
+                # records-less drift twin.
+                cond = when_true(gate, outputs, records=meta_reader_for(r, byid))
                 held = {"id": gate["id"],
                         "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context")}
@@ -7642,20 +7811,13 @@ def resolve_ref(outputs, ref, missing=None):
     `wf.resolve_ref` (wf.py) so every historical call site rides the
     identical function. (The read model no longer walks a dynamic head here:
     the roster join was replaced by the dispatch-time input capture — see
-    fanout_inputs_path.)"""
+    fanout_inputs_path.)  #459 G6: the walk body IS _ref_walk now — the same
+    path law the meta record reader rides, so the two ref surfaces cannot
+    drift on how a dotted path indexes."""
     parts = str(ref).split(".")
     if parts[0] not in outputs:
         return missing
-    cur = outputs[parts[0]]
-    for p in parts[1:]:
-        if isinstance(cur, list):
-            try: cur = cur[int(p)]
-            except (ValueError, IndexError): return missing
-        elif isinstance(cur, dict):
-            if p not in cur: return missing
-            cur = cur[p]
-        else: return missing
-    return cur
+    return _ref_walk(outputs[parts[0]], parts[1:], missing)
 
 
 FANOUT_INPUTS_VERSION = 1
