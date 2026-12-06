@@ -9,6 +9,24 @@ what is torn, what re-drive is safe: `wf.py recover <run_id>` →
 `{applied, torn, unprovable, safe_redrive}` (§"Post-kill recovery"). The
 details below.
 
+## The typed classes by kind
+
+`wf.py ERROR_CLASSES` is the closed set; the ONE per-class text (signature ->
+where it surfaces -> the one documented repair) is
+`references/death-table.md`. The kinds below are the code's own retry gates —
+`_RETRYABLE_CLASSES` and `_BOUNDED_RETRY_CLASSES` — not an editorial grouping:
+everything outside both tuples is terminal.
+
+| kind | code gate | error classes |
+|---|---|---|
+| transient re-spawn (backoff ladder) | `_RETRYABLE_CLASSES` | `transport`, `unknown` |
+| tool-progress bounded re-drive (default ONE; `retry.bounded` retunes) | `_BOUNDED_RETRY_CLASSES` | `cap_exhausted`, `early_death`, `lease_busy`, `malformed_turn`, `timeout`, `transport` |
+| terminal — no ladder walks over it | the complement | `answer_schema_invalid`, `bead_close`, `budget_exhausted`, `cancelled`¹, `ceiling_exceeded`, `config_input`, `crashed`, `declared_failure`, `door_wait`, `effect_receipt`, `fanout_empty`, `fatal_quota`, `forbidden_model`, `incomplete_work`, `inputs`, `item_record`, `killed`, `lane_wreckage`, `left_live_descendants`, `precondition`, `provider_400`, `quorum`, `quota_exhausted`, `ratelimit`², `route_inexpressible`, `route_substitution_denied`, `route_unavailable`, `schema`, `seat_cap`, `seat_unsupported`, `seat_wait`, `session_create_failed`, `spawn`, `stale_graph`, `submit_outcome_unknown`, `transport_exhausted`, `unresolved_model` |
+
+¹ `cancelled` is not a death at all: the run reads `stopped` and a `wait`
+re-drives it. ² `ratelimit` is terminal only at give-up — its parked waits
+live inside one attempt (death-table row `ratelimit`).
+
 ## How a wall death is accounted (E24, merged #687)
 
 A `timeout` death never shows you a wall you didn't write. One account is

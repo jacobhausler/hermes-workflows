@@ -437,7 +437,6 @@ def scan(old_sha, new_sha, repo_dir, allowlist=None):
         if allow_err:
             return {"error": allow_err, "findings": findings, "blocked": blocked,
                     "allowlist": None}
-        allow_ids = allow_ids if allow_ids is not None else set()
         allow_meta = {"path": str(allowlist), "count": len(allow_ids)}
         stale = sorted(allow_ids - ids)
         if stale:

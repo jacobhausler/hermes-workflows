@@ -197,7 +197,7 @@ def _model_policy_error(graph):
             continue
         _p, alias_target = _alias_provider_pair(node.get("tier") or requested, seat, tiers, known)
         effective = alias_target or requested
-        candidates = {requested, effective, node.get("model")}
+        candidates = {requested, effective}
         if node.get("provider") and "/" not in str(requested):
             # #291 F1: amend checks policy AFTER resolution, where a baked literal reads
             # {provider: X, model: Y}; the ban on the full 'X/Y' must still bind it.
@@ -518,7 +518,7 @@ def _reap_silent_death(r):
     blocks the resume."""
     try:
         pid = _common.runner_pid(r)
-        if pid is None or _common.runner_alive(r):
+        if pid is None or runner_alive(r):
             return   # no pid file = fresh run; alive = nothing to reap
         graph = _common.jload(r / "graph.json") or {}
         byid = {n["id"]: n for n in graph.get("nodes", [])}
@@ -883,6 +883,7 @@ WORKFLOW_PARAMS = {
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
         "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact — mid-run waits carry output pointers (keys+bytes) only, terminal payloads always include outputs."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
+        "plugin_dir": {"type": "string", "description": "doctor_version only: the plugin directory to read plugin.yaml/install.json from (default: this install's own dir). No other action reads it."},
         "apply": {"type": "boolean", "description": "gc (optional, default false): true cuts; the default is a DRY RUN that reports the plan and touches nothing (est-orcj9.305: dry cycle, then applied cycle)."},
         "grace_days": {"type": "integer", "description": "gc (optional, default 2): a terminal run dir younger than this is left whole (a retry that re-takes the runner lock rides the grace). Must not outrank age_days — a violated window refuses typed (gc_bad_window) and cuts nothing."},
         "age_days": {"type": "integer", "description": "gc (optional, default 14): a terminal run dir at or past this loses the WHOLE dir (the folded retention.py rule-B age cut); between grace_days and age_days only the depth-2 work/ subtree is cut. Age anchors on the NEWEST package file, never the dir mtime."},
@@ -906,17 +907,6 @@ WORKFLOW_SCHEMA = {
     ),
     "parameters": WORKFLOW_PARAMS,
 }
-
-# The accepted-argument truth: schema properties plus the minimum act_* read
-# without declaring. doctor_version's plugin_dir is the only live undeclared
-# read; #498's run-arg channel (concurrency/item_concurrency) was retired in
-# SLIM-30 — the graph keys remain the live channel and the est-yka3m stamp is
-# handled only for legacy run.json bytes. This is the declared accepted set
-# for the silent-ignore papercut it names: handle() resolves only `action` and
-# each act_* reads only its own documented keys, so an extra key here rides no
-# code path — it is ignored, never refused (verified: handle({action:list,
-# zzz:1}) returns the list payload; a run-arg concurrency=99 passes dry_run).
-_ARG_KEYS = frozenset(WORKFLOW_PARAMS["properties"]) | {"plugin_dir"} | frozenset(_CONCURRENCY_CAPS)
 
 # ---------- model tiers ----------
 # User-owned vocabulary: plugins.entries.hermes-workflows.settings.models is a dict
@@ -942,11 +932,14 @@ _PREFLIGHT_NOT_LIVENESS = ("preflight proves RESOLUTION, not liveness — a lite
 
 import difflib
 
+def _did_you_mean(name, pool):
+    """ONE near-miss suggester (difflib, n=3): shared by the unknown-model hint in
+    _resolve_models and the library nudge in _from_unknown_error."""
+    return difflib.get_close_matches(str(name or ""), pool, n=3)
+
 def _route_efforts(provider, model):
     """Prefer the core route API; on older cores use the Codex vocabulary for
     openai-codex, otherwise the global set. Guard every host import."""
-    if not (provider or model):
-        return _common.reasoning_levels()
     try:
         from agent.reasoning_effort import route_supported_efforts
         sup = tuple(route_supported_efforts(provider, model))
@@ -1032,7 +1025,6 @@ def model_preflight(requests, seat_raw):
     error string or None. Exactly one call site (no duplicate resolution logic).
     """
     aliases = dict((seat_raw or {}).get("aliases") or {})
-    default = (seat_raw or {}).get("default")
     dead = {}
     route_errs = []
     for req in requests:
@@ -1170,7 +1162,7 @@ def _resolve_models(nodes, committed=None, keep=(), default_provider=None) -> tu
         elif "/" in m or m in known or provider:
             pass
         else:
-            near = difflib.get_close_matches(m, sorted(set(tiers) | known), n=3)
+            near = _did_you_mean(m, sorted(set(tiers) | known))
             hint = f" — did you mean {near}?" if near else ""
             return (f"node {n['id']!r}: unknown model {m!r}{hint} — not a tier, alias, or "
                     f"provider/model id; tiers: {sorted(tiers)}; aliases: {sorted(known)}", None, None)
@@ -1407,6 +1399,29 @@ except Exception:
     print(json.dumps({"unavailable": True}))
 '''
 
+def _liveness_from_verdict(verdict, provider, model):
+    """The ONE verdict->annotation mapping (the #25 same-route law), shared by the
+    subprocess and direct ping paths: alive ONLY when core answered on the pinned
+    route, dead ONLY for a dead status ON that route, everything else 'unknown'
+    (fail-open, the launch rides). `verdict` carries caller-preformatted fields —
+    `ok`, `route` (dict), `status`, `note` (credential-redacted, dead statuses
+    prefixed), `retry_after_s` (rides the dead annotation; None when unreadable).
+    NEVER raises."""
+    ri = verdict.get("route") or {}
+    same = _same_ping_route(ri, provider, model)
+    if verdict.get("ok"):
+        if same:
+            return _alive_after_echo(provider, model, verdict.get("catalog"))
+        return {"liveness": "unknown", "wrong_route": True,
+                "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
+    if verdict.get("status") in _PING_DEAD_STATUSES:
+        if same:
+            return {"liveness": "dead", "retry_after_s": verdict.get("retry_after_s"),
+                    "note": verdict.get("note")}
+        return {"liveness": "unknown",
+                "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
+    return {"liveness": "unknown", "note": verdict.get("note")}
+
 def _ping_subprocess(provider, model):
     """Core-less cron door: use the operator's child launcher's venv Python.
     Missing binary, unrecognised wrapper, failed import, or timeout = unknown.
@@ -1441,40 +1456,43 @@ def _ping_subprocess(provider, model):
         ri = verdict.get("route")
         if not isinstance(ri, dict):
             return unknown
-        if verdict.get("ok"):
-            if _same_ping_route(ri, provider, model):
-                return _alive_after_echo(provider, model, verdict.get("catalog"))
-            return {"liveness": "unknown", "wrong_route": True,
-                    "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
         status = verdict.get("status")
-        if status in _PING_DEAD_STATUSES and _same_ping_route(ri, provider, model):
-            note = _PING_KEYISH.sub("[redacted]", str(verdict.get("note") or "")[:_PING_NOTE_MAX])
-            return {"liveness": "dead", "retry_after_s": None,
-                    "note": f"HTTP {status}: {note}"}
+        note = _PING_KEYISH.sub("[redacted]", str(verdict.get("note") or "")[:_PING_NOTE_MAX])
         if status in _PING_DEAD_STATUSES:
-            return {"liveness": "unknown",
-                    "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
-        return {"liveness": "unknown", "note":
-                _PING_KEYISH.sub("[redacted]", str(verdict.get("note") or "")[:_PING_NOTE_MAX])}
+            note = f"HTTP {status}: {note}"
+        return _liveness_from_verdict({"ok": bool(verdict.get("ok")), "route": ri,
+                                       "status": status, "note": note,
+                                       "retry_after_s": None,
+                                       "catalog": verdict.get("catalog")}, provider, model)
     except Exception:
         return unknown
+
+def _call_ping(provider, model, ri):
+    """The ONE call_llm block both probes fire: a single 'ping' user message,
+    max_tokens=1, a PING_TIMEOUT_S wall, the route core chose recorded into ri.
+    provider=None fires provider-LESS (the A5 recovery-probe law — core's own
+    routing answers and the caller matches the RECORDED MODEL); an empty-string
+    provider still passes explicitly (the same-route law must see the pin to
+    prove it unattributable). Imports core through the guarded seam; raises
+    whatever the import or the call raises — the caller owns the failure law."""
+    call_llm = _import_call_llm()
+    pin = {} if provider is None else {"provider": provider}
+    call_llm(task=_PING_TASK, model=str(model),
+             messages=[{"role": "user", "content": "ping"}],
+             max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri, **pin)
 
 def _ping_route_once(provider, model):
     """One auxiliary ping on the pinned (provider, model) route — explicit provider AND
     model, ONE call, no ladder of ours; core's own recovery is only trusted when the
     recorded route is the pinned one. NEVER raises: returns the annotation dict."""
-    try:
-        call_llm = _import_call_llm()
-    except ModuleNotFoundError:
-        return _ping_subprocess(provider, model)
-    except Exception as e:
-        return {"liveness": "unknown",
-                "note": f"core auxiliary client not importable ({type(e).__name__}) — ping skipped"}
     ri = {}
     try:
-        call_llm(task=_PING_TASK, provider=provider, model=model,
-                 messages=[{"role": "user", "content": "ping"}],
-                 max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri)
+        _call_ping(provider, model, ri)
+    except ModuleNotFoundError:
+        return _ping_subprocess(provider, model)
+    except ImportError as e:
+        return {"liveness": "unknown",
+                "note": f"core auxiliary client not importable ({type(e).__name__}) — ping skipped"}
     except Exception as exc:
         # The annotation itself must never raise (a hostile __str__ is still just an
         # unknown, never a crash at submit — fail-open is the whole contract).
@@ -1482,17 +1500,11 @@ def _ping_route_once(provider, model):
             st = _ping_status(exc)
         except Exception:
             st = None
-        if st in _PING_DEAD_STATUSES and _same_ping_route(ri, provider, model):
-            return {"liveness": "dead", "retry_after_s": _ping_retry_after(exc),
-                    "note": _ping_note(exc, st)}
-        if st in _PING_DEAD_STATUSES:
-            return {"liveness": "unknown",
-                    "note": f"dead-status on an unattributed route {ri.get('provider')!r} — not counted"}
-        return {"liveness": "unknown", "note": _ping_note(exc, st)}
-    if not _same_ping_route(ri, provider, model):
-        return {"liveness": "unknown", "wrong_route": True,
-                "note": "ping answered by a different route (fallback ladder) — not counted as alive"}
-    return _alive_after_echo(provider, model, _provider_listing(provider))
+        return _liveness_from_verdict(
+            {"ok": False, "route": ri, "status": st, "note": _ping_note(exc, st),
+             "retry_after_s": _ping_retry_after(exc)}, provider, model)
+    return _liveness_from_verdict({"ok": True, "route": ri,
+                                   "catalog": _provider_listing(provider)}, provider, model)
 
 def _ping_reachable(model):
     """Weak-law recovery probe for a PROVIDER-LESS quota entry (A5): the same-route
@@ -1505,15 +1517,9 @@ def _ping_reachable(model):
     (that law stays gated on an explicit provider) and never raises: an exception,
     an unimportable core, or a fallback-ladder answer (recorded model != stamped) is
     NOT a recovery — a wrong-route answer proves nothing, same law as #25."""
-    try:
-        call_llm = _import_call_llm()
-    except Exception:
-        return False
     ri = {}
     try:
-        call_llm(task=_PING_TASK, model=str(model),
-                 messages=[{"role": "user", "content": "ping"}],
-                 max_tokens=1, timeout=PING_TIMEOUT_S, route_info=ri)
+        _call_ping(None, model, ri)
     except Exception:
         return False
     rm = _route_label(ri.get("model"))
@@ -2493,7 +2499,7 @@ def _s12_contract_warnings(contract, into):
     if contract["dead"]:
         into.append("s12 dead declared params: " + ", ".join(contract["dead"]))
 
-def _library_rows(check=False):
+def _library_rows():
     """#50: THE discovery read for the library — rich rows + honest skips. One walk
     shared by the `library` action and the run from=<unknown> fuzzy nudge, so the
     two can never disagree about what the library holds. Shapes: the 1.1 BARE graph
@@ -2577,25 +2583,9 @@ def _library_rows(check=False):
             prov = graph.get("provenance")
             if isinstance(prov, dict):
                 row.update({k: prov.get(k) for k in ("owner", "source", "source_digest")})
-            if check:
-                # hw-2mb: the stamp is write-time truth — recompute it against the
-                # bytes actually on the shelf so a hand-edited or pre-#126 entry
-                # shows. Opt-in only: without check the rows keep their golden bytes.
-                live = _common.source_digest(graph)
-                stored = prov.get("source_digest") if isinstance(prov, dict) else None
-                row["digest_match"] = bool(stored) and live == stored
-                src = prov.get("source") if isinstance(prov, dict) else None
-                if isinstance(src, str) and src:
-                    try:
-                        sdata = json.loads(Path(src).expanduser().read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        pass  # URL / attribution prose / unreadable: nothing to compare
-                    else:
-                        sgraph = _common.library_entry(sdata).get("graph")
-                        if sgraph is not None:
-                            row["author_source"] = (
-                                "match" if live is not None
-                                and _common.source_digest(sgraph) == live else "drift")
+            # hw-2mb (W3 x016 merge): the per-row digest_match/author_source
+            # recompute is filled by _library_digest_check — the ONE drift walk —
+            # which act_library calls only under check:true; rows stay golden bytes.
             rows.append(row)
     return rows, skipped, quarantined
 
@@ -2616,26 +2606,32 @@ def _lib_entry_path(name):
 
 def _library_digest_check(rows):
     """est-dv8q4 (WOF study council s3_engine, PR-6 shelf tooling): the
-    shelf-vs-author drift verb. For each listed row recompute
-    wfcommon.source_digest over the row's own canonical nodes and compare
-    against the stored provenance.source_digest; when provenance.source
-    resolves to a readable local graph file, recompute from that file's nodes
-    too. A drifted row is a shelf that no longer matches the bytes its author
-    source carries — today only a hand-compare finds it. Read-only: NOTHING
-    mutates; a bare save (source never passed, rule 10) is unstamped-or-not,
-    never a broken shelf, and an unresolvable source names itself rather than
-    fabricating a match (honest degradation). Collapse-to-one: `drifted` is
-    name-ASC — a total order keyed on unique listing names.
-    `ok` is CONFIRMED match only: an unreadable row file lands in `drifted`
-    with recomputed=null (drift is the complement of a confirmed match)."""
+    shelf-vs-author drift verb — and (W3 x016 merge, ex-inline in
+    _library_rows) the ONE per-row provenance fill. For each listed row
+    recompute wfcommon.source_digest over the row's own canonical nodes and
+    compare against the stored provenance.source_digest; when
+    provenance.source resolves to a readable local graph file, recompute from
+    that file's nodes too. The walk MUTATES the row dicts it is handed (in
+    memory, never on disk): every row grows `digest_match` (CONFIRMED match
+    only — an unstamped or unreadable shelf row is False, never a broken
+    shelf) and, when the author source parses to a graph, `author_source`
+    ("match" against the live shelf bytes, else "drift"); digest_match lands
+    before author_source — the exact key order the deleted inline block
+    produced. A drifted row is a shelf that no longer matches the bytes its
+    author source carries — today only a hand-compare finds it. NOTHING on
+    disk mutates; a bare save (source never passed, rule 10) is
+    unstamped-or-not, never a broken shelf, and an unresolvable source names
+    itself rather than fabricating a match (honest degradation;
+    unresolvable_source stays a STAMPED-row count, so an unstamped entry
+    never lands there). Collapse-to-one: `drifted` is name-ASC — a total
+    order keyed on unique listing names. `ok` is CONFIRMED match only: an
+    unreadable row file lands in `drifted` with recomputed=null (drift is the
+    complement of a confirmed match)."""
     checked = ok = unstamped = unresolvable = 0
     drifted = []
     for row in rows:
         stored = row.get("source_digest")
-        if not isinstance(stored, str) or not stored:
-            unstamped += 1
-            continue
-        checked += 1
+        stamped = isinstance(stored, str) and bool(stored)
         recomputed = None
         p = _lib_entry_path(row.get("name"))
         if p is not None:
@@ -2647,6 +2643,7 @@ def _library_digest_check(rows):
             if isinstance(graph, dict):
                 recomputed = _common.source_digest(graph)
         match = None
+        author = None
         src = row.get("source")
         if isinstance(src, str) and src.strip():
             try:
@@ -2655,10 +2652,20 @@ def _library_digest_check(rows):
                 sdata = None
             sgraph = _common.library_entry(sdata).get("graph") if sdata is not None else None
             if isinstance(sgraph, dict):
-                match = _common.source_digest(sgraph) == stored
-            else:
+                sdig = _common.source_digest(sgraph)
+                author = "match" if recomputed is not None and sdig == recomputed else "drift"
+                if stamped:
+                    match = sdig == stored
+            elif stamped:
                 unresolvable += 1
-        if recomputed != stored or match is False:
+        if stamped:
+            checked += 1
+        else:
+            unstamped += 1
+        row["digest_match"] = stamped and recomputed == stored
+        if author is not None:
+            row["author_source"] = author
+        if stamped and (recomputed != stored or match is False):
             drifted.append({"id": row.get("id") or str(row.get("name")),
                             "stored": stored, "recomputed": recomputed,
                             "source_digest_match": match})
@@ -2672,7 +2679,7 @@ def act_library(args):
     if "check" in args and not isinstance(args["check"], bool):
         return {"error": "check must be a boolean"}
     check = bool(args.get("check"))
-    rows, skipped, quarantined = _library_rows(check)
+    rows, skipped, quarantined = _library_rows()
 
     if args.get("name") is not None:
         name = args["name"]
@@ -2683,6 +2690,9 @@ def act_library(args):
         row = next((r for r in rows if r["name"] == name), None)
         if row is None:
             return _from_unknown_error(name)
+        # x016 merge: the drift walk fills this row's digest_match/author_source
+        # IN PLACE, so it must run BEFORE the entry copy below freezes the keys.
+        chk = _library_digest_check([row]) if check else None
         launch = {"action": "run", "from": name}
         # est-kg3y: an UNFILLED required input prints "" (the door refuses an empty
         # value by name). A "<KEY>" placeholder is a non-empty string the door would
@@ -2692,8 +2702,7 @@ def act_library(args):
             launch["run_context"] = {k: v.get("default", "") for k, v in row["params"].items()}
         return {"entry": dict(row, instantiate=launch, unfilled=unfilled,
                               command="workflow " + json.dumps(launch, ensure_ascii=False)),
-                              **({"check": _library_digest_check([row])}
-                                 if check else {})}
+                              **({"check": chk} if check else {})}
     # Preserve the bare-library hint; populated recipes remain optional reuse.
     hinted = "workflow run from=<name> replays one; workflow save graph=... shelves a new one"
     if any(("id" in r) for r in rows):
@@ -3438,7 +3447,7 @@ def _from_unknown_error(name):
     Closest names come from the same library walk used by explicit discovery."""
     rows, _skipped, _quarantined = _library_rows()
     names = [r["name"] for r in rows]
-    closest = difflib.get_close_matches(str(name or ""), names, n=3)
+    closest = _did_you_mean(name, names)
     err = (f"no library graph named {name!r}"
            + (f"; closest: {', '.join(closest)}" if closest else
               ("; the library is empty" if not names else "")))
@@ -3457,6 +3466,18 @@ def _node_id_warnings(graph):
                 "use a readable 1-3 word id such as 'scan_nodes' "
                 "(advisory; execution unchanged)")
     return warnings
+
+
+def _launch_warnings(args, graph, lib_name):
+    """One advisory composer for the launch path (act_run dry_run preview and
+    _create_run): node-id advice (s12), the #475 wall-invariant law, the
+    est-orcj9.44 goal-placeholder warning, and the l8i unlabeled-shelf warning,
+    in that order. Warn, never block; callers
+    keep the #475 no-empty-key law at each site — run_warnings is set only
+    when this list is non-empty."""
+    return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
+            + _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
+            + _unlabeled_shelf_warnings(args, graph, lib_name))
 
 
 def _arm_from_launch(out):
@@ -3704,9 +3725,7 @@ def act_run(args):
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
             out["include_notes"] = _include_notes
-        warnings = _node_id_warnings(graph) + _common.wall_invariant_warnings(graph)  # #475
-        warnings += _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
-        warnings += _unlabeled_shelf_warnings(args, graph, lib_name)   # l8i: warn, never block
+        warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
         if warnings:
             out["run_warnings"] = warnings
         return out
@@ -3773,6 +3792,18 @@ def _new_ancestor_dirs(p):
 # may ride back to the caller. The proof treats absence as failure, never skip.
 _DURABLE_RUN_FILES = ("graph.json", "run.json", "wake_protocol")
 
+def _raise_if_run_dir_vanished(r):
+    """est-2ek.1.199: the ONE vanished-check (exec x013) — raise the phantom-shape
+    RuntimeError unless the run dir still exists under its durable root. Called
+    by _prove_run_dir and again by _create_run AFTER the spawn; both seams raise
+    the same text (f-string interpolation of a Path renders exactly str(path))."""
+    if not r.is_dir():
+        raise RuntimeError(
+            f"run dir proof FAILED: run dir vanished after launch — attempted path "
+            f"{r} is not a directory under the durable runs root {r.parent}; "
+            "no run was durably created (check the launch path's root resolution, "
+            "esp. a stub/non-registering door carrying settings.runs_root)")
+
 def _prove_run_dir(r, extra_dirs=()):
     """est-2ek.1.199: the door's durability proof for a fresh run dir, run
     BEFORE the runner spawns and BEFORE the run_id rides back to the caller.
@@ -3784,7 +3815,8 @@ def _prove_run_dir(r, extra_dirs=()):
     extra_dirs (link durability — a fsynced file in an un-fsynced dir can
     vanish with the dir on crash; `mkdir(parents=True)` can create the root
     AND its ancestors, so each newly created entry needs its own sync). Then
-    VERIFY the dir still exists under the resolved durable root — the phantom
+    VERIFY the dir still exists under the resolved durable root (the shared
+    _raise_if_run_dir_vanished check) — the phantom
     shape is a run_id whose dir is not under the root the estate census walks.
     Any failure raises RuntimeError naming the ATTEMPTED PATH (loud, per the
     postmortem ticket: never a phantom run_id). handle() turns the raise into
@@ -3813,12 +3845,7 @@ def _prove_run_dir(r, extra_dirs=()):
         raise RuntimeError(
             f"run dir proof FAILED (fsync) at attempted path {attempted}: "
             f"{type(e).__name__}: {e} — run not launched-proof; do not resume by id")
-    if not r.is_dir():
-        raise RuntimeError(
-            f"run dir proof FAILED: run dir vanished after launch — attempted path "
-            f"{attempted} is not a directory under the durable runs root {root}; "
-            "no run was durably created (check the launch path's root resolution, "
-            "esp. a stub/non-registering door carrying settings.runs_root)")
+    _raise_if_run_dir_vanished(r)
 
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
@@ -3971,15 +3998,11 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # retry must not duplicate work that already began).
     _prove_run_dir(r, extra_dirs=_new_dirs)
     _spawn_runner(r)
-    # Re-check AFTER the spawn: a dir that vanished while/just after the runner
-    # started is still the phantom shape (the door's own writes are already
-    # proved and synced at this point; only an external removal lands here).
-    if not r.is_dir():
-        raise RuntimeError(
-            f"run dir proof FAILED: run dir vanished after launch — attempted path "
-            f"{r} is not a directory under the durable runs root {r.parent}; "
-            "no run was durably created (check the launch path's root resolution, "
-            "esp. a stub/non-registering door carrying settings.runs_root)")
+    # Re-check AFTER the spawn via the ONE shared helper: a dir that vanished
+    # while/just after the runner started is still the phantom shape (the door's
+    # own writes are already proved and synced at this point; only an external
+    # removal lands here).
+    _raise_if_run_dir_vanished(r)
     out = {"run_id": rid, "models": models, "routes": routes, "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
@@ -3988,9 +4011,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
             "card": _card(rid), "lifecycle_notice": _lifecycle_notice(rid)}
     if include_notes:
         out["include_notes"] = include_notes   # scratch-collision warnings ride the launch
-    warnings = _node_id_warnings(graph) + _common.wall_invariant_warnings(graph)  # #475
-    warnings += _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse (the bound graph is what rides the prompt)
-    warnings += _unlabeled_shelf_warnings(args, graph, lib_name)   # l8i: warn, never block
+    warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
     if warnings:
         out["run_warnings"] = warnings
     return out
@@ -4747,7 +4768,7 @@ def _steer_lines(path, cursor, hwm):
         lines = [l for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
     except OSError:
         return [], 0
-    recs, out = [], []
+    recs = []
     for l in lines:
         try:
             r = json.loads(l)
@@ -4800,7 +4821,6 @@ def _frozen_committed(r, old, new_nodes):
 def _graph_unified_diff(old, new, max_lines=400):
     """est-2del: the diff text inside the confirm surface — unified diff of the
     pretty-printed graphs (stable key order). Capped; cap is named."""
-    import difflib
     def pretty(g):
         return json.dumps(g, indent=2, sort_keys=True, default=str).splitlines()
     d = list(difflib.unified_diff(pretty(old), pretty(new),
@@ -5115,12 +5135,9 @@ def act_amend(args):
     except Exception:
         pass
     meta = jload(r / "run.json", {}) or {}
-    # #24/#580 B1 (launch-frozen law — grammar.md line 7's promise made code):
-    # an amend NEVER re-bakes the knob family. The runner's hot-reload seam
-    # re-reads graph.json only, so a re-baked run.json would disagree with the
-    # live scheduler until respawn; the launch-time bake STANDS. The response
-    # says so whenever the run launched with baked knobs:
-    # knobs_frozen names the values that stay in effect for this run.
+    # knobs_frozen (law narrated once in the _knob_bake docstring): an amend
+    # never re-bakes, so the response names the launch-baked values that stay
+    # in effect whenever the run launched with baked knobs:
     _knobs_frozen = {k: meta[k] for k in KNOB_META_KEYS if k in meta} or None
     # An author-form amend of a composite run restamps run.json's include truth the
     # same way act_run writes it: the notes/provenance describing THIS graph, not
@@ -5466,40 +5483,38 @@ def act_redrive(args):
                     "them — watch with status/wait; transitions wake the owner session on their own"}
 
 def act_list(_args):
-    # launch-root runs stay listed: the shared shelf's default-seat runs and
-    # the pre-profile-fix ids (F1 #14 twin pair, resolved root first).
-    roots = _legacy_twin_roots(runs_root())
-    runs, seen = [], set()
+    def _row(r, lock_state):
+        st = run_state(r, telemetry=False, lock_state=lock_state)
+        if not st:
+            return None
+        row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
+               "terminal": _common.run_is_terminal(st["status"]),
+               "gate": (st["held_gate"] or {}).get("id"),
+               "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
+               "runner_live": st["runner_live"]}  # A2 one-read law
+        meta = jload(r / "run.json", {}) or {}
+        # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
+        # on the run.json this loop ALREADY loads (zero extra scans). Absent key or
+        # null = pre-identity run: counts toward total only. The flag rides as
+        # scratch to the LANDED-rows fold below (a dedupe-discarded twin never
+        # counts) and is popped there, so no payload key changes.
+        row["_dispatched"] = bool(meta.get("dispatched_by"))
+        for key in ("lane_key", "team"):
+            if key in meta:
+                row[key] = meta[key]
+        return (st["run_id"], row)
+
+    # The census ritual — roots-merge, iter_run_dirs(reverse=True), the ONE
+    # batch runner_lock_states probe (#44, applied to the door census too),
+    # est-2ek.1.762 realpath-hygiene, est-1n7gx total-order dedupe and
+    # run_summary over the complete census — rides the ONE wfcommon skeleton
+    # (exec x221; the dashboard's _scan_runs shares it).
+    roots, runs, summary = _common.census_scan(runs_root(), _row)
     dispatched_by_set = 0
-    # est-2ek.1.762 census hygiene: enumerate through wfcommon.iter_run_dirs —
-    # unique by RUN-DIR NAME across every scanned root (symlinked/profile
-    # roots multiply hits), never raw per-root iterdir.
-    scanned = _common.iter_run_dirs(roots, reverse=True)
-    # #44 (PR #47 C2 law, applied to the door census too): ONE batch probe child
-    # for the whole listing — run_state consumes the pre-observed lock state
-    # instead of spawning one probe child per row.
-    _lock_states = _common.runner_lock_states(scanned)
-    for r in scanned:
-        st = run_state(r, telemetry=False, lock_state=_lock_states.get(r))
-        if st and st["run_id"] not in seen:
-            seen.add(st["run_id"])
-            row = {"run_id": st["run_id"], "name": st["name"], "status": st["status"],
-                   "terminal": _common.run_is_terminal(st["status"]),
-                   "gate": (st["held_gate"] or {}).get("id"),
-                   "nodes_done": st["done"], "nodes_skipped": st["skipped"], "nodes_total": st["total"],
-                   "runner_live": st["runner_live"]}  # A2 one-read law
-            meta = jload(r / "run.json", {}) or {}
-            # #57 census fold (QM digest, #52 pinned vocab — no renames): one field read
-            # on the run.json this loop ALREADY loads (zero extra scans). Absent key or
-            # null = pre-identity run: counts toward total only.
-            if meta.get("dispatched_by"):
-                dispatched_by_set += 1
-            for key in ("lane_key", "team"):
-                if key in meta:
-                    row[key] = meta[key]
-            runs.append(row)
-    out = {"runs": runs[:50], **_common.run_summary(
-        runs, live=sum(1 for row in runs if row["runner_live"]))}
+    for row in runs:
+        if row.pop("_dispatched"):
+            dispatched_by_set += 1
+    out = {"runs": runs[:50], **summary}
     # est-2ek.1.280: an EMPTY scan is the silent case the multi-profile papercut
     # burned 10h on (profile-scoped tool writes profiles/<p>/workflows while the
     # API globs the canonical root — both answer []). Emit the scanned roots,

@@ -26,12 +26,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-GIT = "/usr/bin/git"
 PATTERN = re.compile(r"192\.168|\bhaus\b|callindor|gaidin|rhuidean|jacob|\bnous\b", re.I)
 SCRUB_LIST_FILE = "scripts/scrub-list.txt"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gate_lint  # noqa: E402  (#477 — same directory, ships together)
+
+
+def _config_entries(text: str):
+    """Shared line reader for the two scrub config files (scripts/scrub-list.txt
+    and scripts/.scrub-guards): yields (raw, stripped) for content lines,
+    skipping blanks and '#' comments. One strip/skip loop instead of two copies,
+    so a config-format change lands in exactly one place."""
+    for raw in text.splitlines():
+        entry = raw.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        yield raw, entry
 
 
 def load_scrub_list(repo: Path) -> re.Pattern:
@@ -44,10 +55,7 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     pats = [PATTERN.pattern]
     f = repo / SCRUB_LIST_FILE
     if f.exists():
-        for raw in f.read_text(encoding="utf-8").splitlines():
-            entry = raw.strip()
-            if not entry or entry.startswith("#"):
-                continue
+        for raw, entry in _config_entries(f.read_text(encoding="utf-8")):
             try:
                 re.compile(entry, re.I)
             except re.error as e:
@@ -58,12 +66,13 @@ def load_scrub_list(repo: Path) -> re.Pattern:
     return re.compile("|".join(f"(?:{p})" for p in pats), re.I)
 
 
-EXCLUDE_DIRS = {".git", "__pycache__"}
+# One mechanism decides exclusions. The NAME / NAME/* / */NAME / */NAME/* arms
+# cover every component position the old EXCLUDE_DIRS component check caught for
+# ".git" and "__pycache__", so the pattern set is exactly its semantics.
 EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
-                    "*/__pycache__/*", "__pycache__/*",
-                    "tests/home*", "*.log", "*/.git", "*/.git/*"]
-# (sys-1w0hoy ask 3: the audit is content-decided for extensionless files;
-# a KNOWN text suffix is always audited regardless — see wf166 A1 below.)
+                    "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
+                    "tests/home*", "*.log",
+                    ".git", ".git/*", "*/.git", "*/.git/*"]
 # Committee wf166 + wf166c A1 (P1, twice reopened): the known-text suffix set
 # must cover every text shape the repo actually ships. A NUL-prepend must not
 # buy immunity for a known suffix, and a shipped text extension missing from
@@ -74,9 +83,6 @@ AUDIT_SUFFIXES = {".py", ".js", ".mjs", ".md", ".json", ".yaml", ".yml", ".txt",
 
 
 def excluded(rel: str) -> bool:
-    parts = Path(rel).parts
-    if any(p in EXCLUDE_DIRS for p in parts):
-        return True
     return any(fnmatch.fnmatch(rel, pat) for pat in EXCLUDE_PATTERNS)
 
 
@@ -95,10 +101,7 @@ def is_text_file(path: Path) -> bool:
 def load_guards(repo: Path) -> tuple[set[str], set[str], list[re.Pattern]]:
     files, lines, regexes = set(), set(), []
     text = (repo / "scripts" / ".scrub-guards").read_text(encoding="utf-8")
-    for raw in text.splitlines():
-        entry = raw.strip()
-        if not entry or entry.startswith("#"):
-            continue
+    for _, entry in _config_entries(text):
         if entry.startswith("regex:"):
             regexes.append(re.compile(entry[len("regex:"):], re.I))
         elif ":" in entry:
@@ -121,7 +124,7 @@ def main() -> int:
         print(f"refusing: target exists and is not empty: {target}", file=sys.stderr)
         return 1
 
-    listed = subprocess.run([GIT, "-C", str(repo), "ls-files"],
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files"],
                             capture_output=True, text=True, check=True).stdout.splitlines()
     copied = [rel for rel in listed if not excluded(rel)]
 
@@ -132,11 +135,6 @@ def main() -> int:
     guard_files, guard_lines, guard_regexes = load_guards(repo)
     offences: list[str] = []
     for rel in copied:
-        # The suffix allowlist must never create a blind spot: a shipped
-        # extensionless text file (tests/fake-b1 — observed carrying forbidden
-        # vocabulary while the audit reported 0 hits) is exactly what the audit
-        # exists to catch. Text-ness is decided by content (null-byte sniff,
-        # the git heuristic), not by file name.
         p = repo / rel
         raw = p.read_bytes()
         if p.suffix:
@@ -172,7 +170,7 @@ def main() -> int:
         print("GATE LINT FAILED — option strings not verbatim in gate doc text "
               "(see scripts/gate_lint.py; fix the doc text, never the lint):",
               file=sys.stderr)
-        for v in sorted(scan.violations, key=lambda v: (v.rel, v.line, v.node)):
+        for v in gate_lint.sorted_violations(scan):
             print(f"  {v}", file=sys.stderr)
         return 1
 

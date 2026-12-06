@@ -29,16 +29,12 @@ branch edges carry variant "security". The compared bytes are candidate.json
 (canonical: json.dumps sort_keys, indent 2, trailing newline); png is a stamp
 record in the README table, never re-rastered in CI (§4 as amended).
 """
-import argparse, hashlib, json, os, re, sys
+import argparse, json, os, re, sys
 
 # join rides the deterministic lane: it is a zero-token merge, same actor class as echo.
 ACTOR = {"agent": "backend", "gate": "security", "echo": "messagebus", "join": "messagebus"}
 WIDTH = 104
 STACK = 92
-
-
-def sha256_file(path):
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
 
 
 def slug(s):
