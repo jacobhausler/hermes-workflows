@@ -4293,6 +4293,22 @@ def act_status(args):
     # #127 (est-zsws): one-line run-level explain composed ONLY from fields the
     # payload already carries (statuses, heartbeat verdicts, blocked_by, parked).
     # Terminal runs have nothing to explain — the key is absent, never an slogan.
+    # est-sy342.21 ask 3: a DEAD interrupted run whose last boot refused on the
+    # clean-lane assert is explained by its BLOCKER, not by a bare `wait` slogan —
+    # bare wait re-enacts the same refusal. The gate is the on-disk refusal fact
+    # (runner_exit names error_class lane_wreckage); the rows come from a FRESH
+    # scan with the boot's own predicate, so a lane the operator already banked
+    # stops blocking here the moment it is banked (derive-only: bytes, never hope).
+    if (st["status"] == "interrupted" and not st.get("runner_live")
+            and "lane_wreckage" in ((st.get("runner_exit") or {}).get("reason") or "")):
+        try:
+            _lw = _common.lane_wreckage_scan(
+                r, (jload(r / "graph.json", {}) or {}).get("nodes") or [],
+                skip_committed=True)
+        except Exception:
+            _lw = []
+        if _lw:
+            out["lane_wreckage"] = _lw
     _ex = _common.run_explain(out)
     if _ex:
         out["explain"] = _ex
@@ -4315,7 +4331,7 @@ def act_status(args):
         out["next"] = [{"action": "release", "gate_id": hg.get("id"),
                        "options": hg.get("options") or []}]
     elif s in ("running", "pending", "interrupted"):
-        row = {"action": "wait"}
+        row: dict = {"action": "wait"}   # est-sy342.21: the row gains list-typed rows (lane_wreckage)
         # est-2ek.1.833: a live run with no progress because the GLOBAL agent-seat
         # cap is full names that reason, the cap and the oldest wait age.
         sw = {nid: v["seat_wait"] for nid, v in st["nodes"].items() if v.get("seat_wait")}
@@ -4345,6 +4361,16 @@ def act_status(args):
             else:
                 row["wake"] = ("owner session is stamped: the next transition arrives as a "
                                "wake turn — end your turn, do not poll")
+        # est-sy342.21 ask 3: on a clean-lane refusal the `next` row names the BANK
+        # command, not a bare `wait` — the blocker is the fact; the wait is what
+        # follows the banking. Same bytes as out["lane_wreckage"]/explain (A3).
+        if out.get("lane_wreckage"):
+            row["blocked_by"] = "lane_wreckage"
+            row["lane_wreckage"] = out["lane_wreckage"]
+            row["note"] = ("bank the dead attempt's WIP first — bare wait re-hits the "
+                           "clean-lane assert: "
+                           + "; ".join(f"`{o['bank_cmd']}`" for o in out["lane_wreckage"])
+                           + " (or save a patch at the named bank_patch), then wait re-drives")
         out["next"] = [row]
     elif s == "failed":
         rows = [{"action": "amend", "node": nid, "error_class":
@@ -5158,12 +5184,29 @@ def act_amend(args):
         os.replace(mtmp, r / "run.json")
     (r / "restart.request").write_text("1")
     mode = _resume_after_action(r, consumed=lambda: not (r / "restart.request").exists())
+    # est-sy342.21 ask 1: THE LANE VERDICT rides this response, not just events.jsonl.
+    # A respawn started by this handoff dies at the boot clean-lane assert when a
+    # re-run node's lane still carries the dead attempt's TRACKED wreckage; before
+    # this, the response promised "runner respawned / continuation is automatic"
+    # while that refusal was already certain (field: run 20261205-160817-rc11-
+    # reskin-v2). The door calls the boot's OWN predicate (wfcommon.lane_wreckage_scan
+    # with the same will-rerun scope) over the NEW graph, so this list and the boot
+    # refusal are the same truth read at the same bytes — never a second opinion.
+    _lane_wreckage = _common.lane_wreckage_scan(r, new["nodes"], skip_committed=True)
     # est-gexk5 restart leg (hw-83v): promise continuation only for what the
     # handoff demonstrably did. A "consumed" answer is believed only when the
     # restart marker is observed gone; a live handoff names its re-drive
     # instead of promising automatic success.
     _observed = mode == "respawned" or (mode == "consumed" and not (r / "restart.request").exists())
-    if _observed:
+    if _observed and _lane_wreckage:
+        applies = ("amend durable; the re-drive is BLOCKED by the clean-lane assert: "
+                   + ", ".join(f"{o['node']}@{o['lane']} ({len(o['dirty'])} tracked change(s))"
+                               for o in _lane_wreckage)
+                   + " — the run stays interrupted until the WIP is banked")
+        hint = ("bank first: " + "; ".join(f"`{o['bank_cmd']}`" for o in _lane_wreckage)
+                + " (or save a patch at the named bank_patch), then wait re-drives — "
+                  "the graph swap itself is committed and stands")
+    elif _observed:
         applies = ("runner respawned; efp replay-skip re-runs changed nodes and everything downstream"
                    if mode == "respawned" else
                    "runner consumed the amend at its boundary; efp replay-skip re-runs changed nodes and everything downstream")
@@ -5182,6 +5225,9 @@ def act_amend(args):
     return {"ok": True, "models": _models, "routes": _routes, "applies": applies,
             "graph_revision": _new_rev,   # #19: the new head — the token a next CAS writes against
             "hint": hint + _rz_note + _liveness_hint_suffix(_liveness_notes),
+            # est-sy342.21 ask 1: the structured verdict rides whenever non-empty —
+            # [{node, lane, dirty, bank_patch, bank_cmd}], the boot refusal's shape.
+            **({"lane_wreckage": _lane_wreckage} if _lane_wreckage else {}),
             **({"knobs_frozen": _knobs_frozen} if _knobs_frozen else {}),
             **preview}
 
