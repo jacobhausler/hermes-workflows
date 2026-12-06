@@ -4475,7 +4475,7 @@ def commit_item_record(run, node, byid, index, result):
     os.replace(tmp, np)   # atomic: the committed fact, or the prior record
     return rec
 
-def item_records_certified(run, node, byid, results):
+def item_records_certified(run, node, byid, results, replay_receipts=None):
     """Validate an aggregate candidate against the CANONICAL per-item records on
     disk, re-read now (never trusted from memory). Returns (ok, problems): every
     item must have an efp-valid committed fact, and for every done/partial row
@@ -4489,13 +4489,32 @@ def item_records_certified(run, node, byid, results):
     record is stamped with a receipt_vs_parent line
     {claim_status, output_matches, problem, at}: the receipt (the item's own
     committed record) adjudicated against the parent's aggregate claim, durable
-    per item, re-stamped (never re-invented) on every certification pass."""
+    per item, re-stamped (never re-invented) on every certification pass.
+
+    est-sy342.40 cycle 2 (a REDRIVE PRESERVATION LAW): a row carrying
+    `replayed: True` is a byte-frozen preserved record — its file is not
+    written at all by a successful redrive. The row is still ADJUDICATED here
+    (the record is re-read from disk and the claim checked on its real bytes,
+    so a divergence still refuses the aggregate), but a clean verdict does NOT
+    re-stamp the record: the fresh reconciliation line rides the caller's
+    `replay_receipts` ledger onto the AGGREGATE record (nodes/<id>.json key
+    `replayed_receipts`) instead. A PROBLEM still stamps even a replayed row —
+    divergence beats preservation; an anomalous wave must leave its mark.
+    """
     problems = []
-    def _stamp(i, rec, claim, problem, matches):
+    def _stamp(i, rec, claim, problem, matches, replayed=False):
         """Persist the reconciliation line onto the item's own record (atomic
         tmp+replace, the commit idiom). Observer law: a stamp failure costs
         the ledger line, never the verdict — the problems entry already made
-        the refuse decision from the pre-stamp bytes."""
+        the refuse decision from the pre-stamp bytes. A clean verdict on a
+        REPLAYED row routes to the replay ledger instead of the file."""
+        if replayed and problem is None:
+            if isinstance(replay_receipts, list):
+                replay_receipts.append({
+                    "index": i,
+                    "claim_status": (claim or {}).get("status") if isinstance(claim, dict) else None,
+                    "output_matches": matches, "at": now()})
+            return
         try:
             rec = dict(rec)
             rec["receipt_vs_parent"] = {
@@ -4567,12 +4586,12 @@ def item_records_certified(run, node, byid, results):
                                             "output is missing or diverges from the record"})
                 _stamp(i, rec, r, "claimed output missing or diverges from the committed record", False)
             else:
-                _stamp(i, rec, r, None, True)
+                _stamp(i, rec, r, None, True, replayed=bool(isinstance(r, dict) and r.get("replayed")))
         else:
             # a non-done/partial aggregate row (failed/skipped/absent claim):
             # the record stands as the committed fact; no output adjudication
             # is owed, and the ledger says so rather than staying silent.
-            _stamp(i, rec, r, None, None)
+            _stamp(i, rec, r, None, None, replayed=bool(isinstance(r, dict) and r.get("replayed")))
     return (not problems), problems
 
 # ---------- typed failure classification (facts the RUNNER knows only) ----------
@@ -12441,15 +12460,90 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             # same scan the door's redrive receipt enumerates (and by the same
             # record_efp_valid node_rec certifies), so a re-drive cannot promise a
             # preserved leg that this dispatch then re-launches. Failed and stale
-            # legs are absent from the map and launch as before.
+            # legs are absent from the map and launch as before. An explicit
+            # `new-fingerprint-rerun` reaches this point with the door already
+            # having dropped every leg record of the re-driven fan (cycle 2:
+            # preservation is the DEFAULT mode's contract), so there the map is
+            # empty and every leg re-runs — one scan, no mode plumbing.
             replay_preserved, _ = fan_item_replay_scan(run, byid, node)
+            def _settle_row(i, item, r, held):
+                """The ONE wave-completion transition: publish results[i], count a
+                done toward quorum, fire the quorum cancel, release this item's
+                deferred seats. A live spawn AND a replay seed both land here
+                (est-sy342.40 cycle 2) — one quorum check, not a second copy —
+                so a replayed done leg reaches quorum exactly as a live
+                completion does and cancels queued legs at the same count. (The
+                first cycle's bespoke seed incremented under the lock and
+                returned, launching one real child past where main cancels.)
+                Mutates r in place, exactly as the inline block did."""
+                with lock:
+                    if "attempts" not in r:
+                        last_spawn = r.get("spawn")
+                        r["attempts"] = last_spawn + 1 if isinstance(last_spawn, int) else 0
+                    r.setdefault("attempts_log", [])
+                    row = {**r, "item": item}
+                    if r.get("adopted") and dynamic_fanout:
+                        # bd_2026-11-13-cj2 (input capture, adoption merge):
+                        # an adopted child may rejoin under a differently
+                        # materialized roster (same-definition replacement).
+                        # NEVER stamp its row with the newly enumerated
+                        # value: it rides the retained capture for ITS key,
+                        # or the item stands unproved (absence, not a label).
+                        # Scheduling and adoption ownership are untouched;
+                        # the canonical record gains no new key. A STATIC
+                        # adopted claim needs no lookup: the def's own items
+                        # list is the positional roster law both writer and
+                        # reader already apply to this wave.
+                        got, val = wfcommon.fanout_input_value(
+                            wfcommon.fanout_inputs_read(run, nid), i,
+                            str(r.get("skey") or "").split("#a", 1)[0])
+                        if got:
+                            row["item"] = val
+                        else:
+                            row.pop("item")
+                    results[i] = row
+                    if r["status"] == "done":
+                        done_count[0] += 1
+                        # A5→eh1: cancellation fires on ANY RACING wave — an
+                        # explicit numeric `quorum` (verbatim pre-flip), or the
+                        # flipped default at n>=3; a wait-all wave (authored
+                        # mode, or n<=2) still waits for every item (papercut
+                        # #3). On an explicit wave (or one whose author wrote
+                        # quorum_drain_s) the est-06xk arm-or-immediate branch
+                        # runs verbatim: a drain window DEFERS the kill to its
+                        # deadline — a straggler that lands inside it commits
+                        # and the timer's full-commit guard no-ops. On the
+                        # flipped default with NO authored window the
+                        # zero-loss shape runs: _cancel_stragglers(kill_inflight
+                        # =False) sets fo_cancel — every UN-STARTED lane lands
+                        # as a cancelled record at the spawn-section check —
+                        # and running lanes are left in flight: the default
+                        # race drops zero completed answers.
+                        if (race and done_count[0] >= quorum
+                                and any(x is None for x in results)):
+                            _full = (explicit_quorum is not None
+                                     or drain_window["s"] is not None)
+                            if _full and drain_window["s"] > 0:
+                                _arm_drain_once()
+                            elif _full:
+                                _cancel_stragglers()
+                            else:
+                                _cancel_stragglers(kill_inflight=False)
+                    # est-g255 P255-1: the seat goes back only NOW — after the
+                    # quorum cancel (fo_cancel) is set — so a straggler parked in
+                    # _seat_acquire can never take it and spawn past quorum.
+                    while held:
+                        _seat_release(held.pop())
             def one(i, item):
                 # est-sy342.40 REPLAY-SKIP: a leg that already committed done/partial/
                 # skipped under the CURRENT effective fingerprint is never re-launched —
-                # the wave seeds its result row from the committed record and returns.
-                # No item.started, no seat, no spawn, no commit: the record's bytes are
-                # the preserved fact (redrive's receipt names it preserved through the
-                # same fan_item_replay_scan — one computation, no disagreement). An
+                # the wave seeds its result row from the committed record and settles it
+                # through _settle_row, the SAME transition a live answer takes (no
+                # item.started, no seat, no spawn, no commit: the record's bytes are
+                # the preserved fact, byte-frozen through certification — see
+                # item_records_certified's replayed/`replayed_receipts` law.
+                # redrive's receipt names it preserved through the same
+                # fan_item_replay_scan — one computation, no disagreement). An
                 # amend/drift-invalidated leg is not in the map (stale == pending,
                 # node_rec's law) and re-runs, overwriting its stale record by design.
                 _replay = replay_preserved.get(str(i))
@@ -12463,11 +12557,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             "attempts_log": _replay.get("attempts_log", []),
                             "skey": _replay.get("skey"),
                             "replayed": True}
-                    with lock:
-                        results[i] = _row
-                        if _row["status"] == "done":
-                            done_count[0] += 1   # a committed done leg counts for quorum
-                            # exactly as its fresh-answer twin would on a first pass
+                    _settle_row(i, item, _row, [])
                     return
                 # an item's own `goal` wins over the fan-out template (papercut 2026-09-22:
                 # items[].goal was silently ignored, children got the placeholder template)
@@ -12639,64 +12729,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     r = {"status": "failed", "error": f"worker crashed: {type(e).__name__}: {e}",
                          "error_class": "crashed", "ms": 0}
                 r = _stamp_served(meta, r, node)   # dad50be0: per-item seat truth; forbidden served model -> failed
-                with lock:
-                    if "attempts" not in r:
-                        last_spawn = r.get("spawn")
-                        r["attempts"] = last_spawn + 1 if isinstance(last_spawn, int) else 0
-                    r.setdefault("attempts_log", [])
-                    row = {**r, "item": item}
-                    if r.get("adopted") and dynamic_fanout:
-                        # bd_2026-11-13-cj2 (input capture, adoption merge):
-                        # an adopted child may rejoin under a differently
-                        # materialized roster (same-definition replacement).
-                        # NEVER stamp its row with the newly enumerated
-                        # value: it rides the retained capture for ITS key,
-                        # or the item stands unproved (absence, not a label).
-                        # Scheduling and adoption ownership are untouched;
-                        # the canonical record gains no new key. A STATIC
-                        # adopted claim needs no lookup: the def's own items
-                        # list is the positional roster law both writer and
-                        # reader already apply to this wave.
-                        got, val = wfcommon.fanout_input_value(
-                            wfcommon.fanout_inputs_read(run, nid), i,
-                            str(r.get("skey") or "").split("#a", 1)[0])
-                        if got:
-                            row["item"] = val
-                        else:
-                            row.pop("item")
-                    results[i] = row
-                    if r["status"] == "done":
-                        done_count[0] += 1
-                        # A5→eh1: cancellation fires on ANY RACING wave — an
-                        # explicit numeric `quorum` (verbatim pre-flip), or the
-                        # flipped default at n>=3; a wait-all wave (authored
-                        # mode, or n<=2) still waits for every item (papercut
-                        # #3). On an explicit wave (or one whose author wrote
-                        # quorum_drain_s) the est-06xk arm-or-immediate branch
-                        # runs verbatim: a drain window DEFERS the kill to its
-                        # deadline — a straggler that lands inside it commits
-                        # and the timer's full-commit guard no-ops. On the
-                        # flipped default with NO authored window the
-                        # zero-loss shape runs: _cancel_stragglers(kill_inflight
-                        # =False) sets fo_cancel — every UN-STARTED lane lands
-                        # as a cancelled record at the spawn-section check —
-                        # and running lanes are left in flight: the default
-                        # race drops zero completed answers.
-                        if (race and done_count[0] >= quorum
-                                and any(x is None for x in results)):
-                            _full = (explicit_quorum is not None
-                                     or drain_window["s"] is not None)
-                            if _full and drain_window["s"] > 0:
-                                _arm_drain_once()
-                            elif _full:
-                                _cancel_stragglers()
-                            else:
-                                _cancel_stragglers(kill_inflight=False)
-                    # est-g255 P255-1: the seat goes back only NOW — after the
-                    # quorum cancel (fo_cancel) is set — so a straggler parked in
-                    # _seat_acquire can never take it and spawn past quorum.
-                    while held:
-                        _seat_release(held.pop())
+                _settle_row(i, item, r, held)
                 # est-2ek.1.765 single-writer ordering: THIS thread is the one
                 # writer of the canonical record nodes/<node>.<i>.json; the
                 # commit lands BEFORE the item.finished event and before the
@@ -12886,7 +12919,9 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # THIS gate, a `done` with claimed-complete results over a
                     # still-running or committed-failed individual record is
                     # structurally impossible.
-                    ok, problems = item_records_certified(run, node, byid, results)
+                    _replay_receipts = []
+                    ok, problems = item_records_certified(run, node, byid, results,
+                                                          replay_receipts=_replay_receipts)
                     if not ok:
                         merged_rec = {"status": "failed",
                                       "error": "fan-out aggregate refused: per-item records do not "
@@ -12896,6 +12931,11 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                       "error_class": "item_record",
                                       "record_problems": problems,
                                       "output": {"items": merged, "all_results": results}}
+                    elif _replay_receipts:
+                        # est-sy342.40 cycle 2: the reconciliation this pass owes
+                        # the REPLAYED legs — written here, on the aggregate,
+                        # because their own record files are byte-frozen.
+                        merged_rec["replayed_receipts"] = _replay_receipts
                 merged_rec = _effect_gate(run, node, merged_rec)  # #56: receipts proven at commit
                 merged_rec = _bead_close_gate(node, merged_rec)  # est-13z1: a claimed close in ANY item output is read back from the store at commit
                 save_node(run, node, byid, merged_rec)

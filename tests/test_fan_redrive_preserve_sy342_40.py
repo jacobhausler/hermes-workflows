@@ -21,14 +21,28 @@ mirrored rules):
     dies in this phase, and the preserved set the redrive reply and the
     run.redriven event name is EXACTLY the set that never started
     (door reply == spawn trace, the bead's acceptance).
-  X destructive leg: on the converging redrive (2,4,5 create and answer; any
-    formerly-done leg re-launched would die at create), the done legs still
-    keep status/output/efp/committed_at — the committed fact survives the
-    re-drive; only the E17 receipt_vs_parent ledger line may be re-stamped.
-  R re-run law, rerun MODE (run 2): with a drifted NON-ancestor node in the
-    graph, mode=new-fingerprint-rerun re-drives that drifted receipt and the
-    failed fan, while the fan's efp-valid done legs stay preserved: started is
-    only {2,4,5} and the done records survive (one map, either mode).
+  X destructive leg (cycle-2 hold 1): on the converging redrive (2,4,5 create
+    and answer; any formerly-done leg re-launched would die at create), the
+    done legs' record FILES are byte-identical before and after — sha256 of
+    the raw bytes with NO excluded field, receipt_vs_parent included.
+    Aggregate certification re-adjudicates a replayed row (a problem still
+    stamps), but the fresh reconciliation line rides the AGGREGATE record's
+    replayed_receipts ledger, never the preserved file.
+  R re-run law, rerun MODE (run 2, cycle-2 hold 3): with a drifted NON-ancestor
+    node in the graph, mode=new-fingerprint-rerun re-drives that drifted
+    receipt AND re-runs every leg of the re-driven fan — on main an explicit
+    rerun of a failed static fan with an UNCHANGED definition starts all six.
+    Preservation is the DEFAULT mode's contract only: in rerun mode the door
+    drops every leg record of a re-driven fan (archived to redrive-history
+    first), so the SAME scan the scheduler runs seeds nothing and all launch.
+  Q quorum law (runs 4-5, cycle-2 hold 2): on a width-1 six-item fan whose
+    first pass left 0,1,3 done and 2,4,5 failed, a default redrive where every
+    launched create answers seeds the done legs through the SAME completion
+    transition a live answer takes: replayed item 3's done reaches quorum and
+    cancels queued 4 and 5 before launch, exactly as main's re-launched item 3
+    does. started is exactly {2} — for the numeric quorum 4 AND the implicit
+    majority. A replayed leg never skips the cancel and launches one extra
+    child past where main cancels.
   A re-run law, drift INVALIDATION (run 3): drift the fan's own def (amend's
     mechanism) and every leg record turns stale — the run reads interrupted
     (the failed verdict itself went stale with the graph), the resume boot
@@ -82,14 +96,15 @@ def fan_nodes():
                         "goal": "GOAL-FX40 {q}", "quorum_mode": "all"},
              "retry": {"transient": 0}}]   # terminal create death, one spawn per attempt
 
-def mk(rid):
+def mk(rid, graph_nodes=None, item_concurrency=6):
     r = RUNS / rid
     shutil.rmtree(r, ignore_errors=True)
     (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
-    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": fan_nodes()}))
+    (r / "graph.json").write_text(json.dumps(
+        {"name": rid, "nodes": graph_nodes if graph_nodes is not None else fan_nodes()}))
     (r / "run.json").write_text(json.dumps(
         {"hermes_bin": str(HERE / "fake"), "concurrency": 4, "node_timeout": 60,
-         "item_concurrency": 6, "retry_backoff": [0.05, 0.05]}))
+         "item_concurrency": item_concurrency, "retry_backoff": [0.05, 0.05]}))
     return r
 
 def boot(rid, timeout=180):
@@ -192,58 +207,51 @@ check("X2 the run reaches done (legs 2,4,5 landed; the wave completed)",
 check("X3 (iv) the done legs never re-launched on the converging pass either",
       started_indices_since(r1, mark) == {2, 4, 5},
       str(sorted(started_indices_since(r1, mark))))
-_x_bad = []
-for i in (0, 1, 3):
-    now = rec(r1, f"f.{i}")
-    orig = rec_before[i]
-    if (now.get("status") != "done" or now.get("output") != orig.get("output")
-            or now.get("efp") != orig.get("efp")
-            or now.get("committed_at") != orig.get("committed_at")
-            or {k: v for k, v in now.items() if k != "receipt_vs_parent"}
-            != {k: v for k, v in orig.items() if k != "receipt_vs_parent"}):
-        _x_bad.append(i)
-check("X4 (iv) the DONE records SURVIVE the converging aggregate: status/output/efp/committed_at "
-      "intact; only the E17 receipt_vs_parent ledger line may re-stamp",
-      not _x_bad, f"drifted legs {_x_bad}")
+sha_after_x = {i: rec_sha(r1, f"f.{i}") for i in (0, 1, 3)}
+check("X4 (iv, cycle-2 hold 1) the DONE records are BYTE-IDENTICAL across the converging "
+      "aggregate — sha256 of the raw file bytes, NO excluded field: the E17 ledger line "
+      "re-adjudicates onto the aggregate, never onto a preserved record",
+      all(sha_after_x[i] == sha_before[i] for i in (0, 1, 3)),
+      str({i: (sha_after_x[i][:8] != sha_before[i][:8]) for i in (0, 1, 3)}))
 
-# ============ run 2: new-fingerprint-rerun — drifted SOLO re-runs, valid fan legs stand ============
-# The fan's own records sit under the fan's own efp, so a fan-level "drift then
-# resume-mode" is the interrupted-refusal shape (run 3 drives that path by boot).
-# Here the drift lands on an UNRELATED node (no edge into f, so f's efp is
-# untouched): rerun-mode re-drives the drifted receipt (692's D law) while the
-# fan's efp-valid done legs stay preserved and un-started — one scan decides
-# both sides regardless of mode.
+# ============ run 2: new-fingerprint-rerun — an explicit rerun RE-RUNS every fan leg ============
+# Cycle-2 hold 3: preservation is the DEFAULT mode's contract. On main an
+# explicit rerun of a failed static fan with an UNCHANGED fan definition
+# starts all six legs (run 3's true-drift control cannot stand in for that).
+# The drift here lands on an UNRELATED node (no edge into f, so f's efp is
+# untouched) — the only mode-driven difference is the rerun itself: the door
+# drops every leg record of the re-driven fan (archived to redrive-history
+# first, the ui2-round4 law), the SAME one scan the scheduler runs seeds
+# nothing, and all six launch fresh.
 os.environ["FAKE_CREATE_FAIL_IF"] = "DurableFail"
-r2 = mk("fx40-rerun")
-(r2 / "graph.json").write_text(json.dumps({"name": "fx40-rerun", "nodes": [
-    {"id": "prep", "type": "agent", "goal": "GOAL-FX40 prep"},
-    fan_nodes()[0]]}))          # prep is NOT an ancestor of f: its def drift cannot move f's efp
+r2 = mk("fx40-rerun", graph_nodes=[{"id": "prep", "type": "agent", "goal": "GOAL-FX40 prep"},
+                                   fan_nodes()[0]])
 boot("fx40-rerun")
-rec2_before = {i: rec(r2, f"f.{i}") for i in (0, 1, 3)}
+hist2 = r2 / "nodes" / "f.0.redrive-history.jsonl"
+check("R0 rerun mode starts with NO redrive archive (nothing dropped yet)", not hist2.exists())
 g = json.loads((r2 / "graph.json").read_text())
 g["nodes"][0]["goal"] = "GOAL-FX40 prep — AMENDED"
 (r2 / "graph.json").write_text(json.dumps(g))
 os.environ["FAKE_CREATE_FAIL_IF"] = "NoSuchToken"          # everything creates and answers
 mark = n_events(r2)
 out = call(action="redrive", run_id="fx40-rerun", mode="new-fingerprint-rerun")
-check("R1 rerun-mode re-drives the failed fan AND the drifted sibling, still naming the DONE legs preserved",
+check("R1 rerun-mode re-drives the failed fan AND the drifted sibling and names NO fan leg "
+      "preserved — the explicit mode reaches the fan with preservation off (cycle-2 hold 3)",
       out.get("ok") is True and set(out.get("re_drive", [])) == {"f", "prep"}
-      and sorted(p["item"] for p in out.get("preserved", []) if "item" in p) == ["0", "1", "3"]
-      and all(p.get("node") == "f" for p in out.get("preserved", []) if "item" in p),
+      and not any("item" in p for p in out.get("preserved", [])),
       json.dumps(out)[:300])
 st = settle("fx40-rerun", {"done", "failed"}, timeout=120)
-check("R2 the rerun-mode redrive reaches done (drifted prep re-ran; legs 2,4,5 landed)",
-      st.get("status") == "done" and rec(r2, "prep")["status"] == "done",
+check("R2 the rerun-mode redrive reaches done (drifted prep re-ran; every fan leg landed)",
+      st.get("status") == "done" and rec(r2, "prep")["status"] == "done"
+      and all(rec(r2, f"f.{i}")["status"] == "done" for i in range(6)),
       json.dumps(st.get("status")))
-check("R3 rerun-mode skips what it preserved: item.started only for legs 2,4,5",
-      started_indices_since(r2, mark) == {2, 4, 5},
+check("R3 rerun-mode re-runs EVERY leg of the re-driven fan: item.started covers all six "
+      "(main's unchanged-definition explicit rerun starts all six)",
+      started_indices_since(r2, mark) == {0, 1, 2, 3, 4, 5},
       str(sorted(started_indices_since(r2, mark))))
-check("R4 the preserved legs' committed facts survived the rerun-mode pass too "
-      "(only the E17 receipt_vs_parent ledger line may re-stamp)",
-      all((lambda now, orig: now.get("status") == "done"
-           and {k: v for k, v in now.items() if k != "receipt_vs_parent"}
-           == {k: v for k, v in orig.items() if k != "receipt_vs_parent"})(
-              rec(r2, f"f.{i}"), rec2_before[i]) for i in (0, 1, 3)),
+check("R4 the rerun re-committed fresh done records and ARCHIVED the dropped generation "
+      "(nodes/f.0.redrive-history.jsonl exists; only the former efp-valid legs are dropped)",
+      hist2.exists() and rec(r2, "f.0")["status"] == "done" and len(hist2.read_text().splitlines()) == 1,
       json.dumps(rec(r2, "f.0"))[:160])
 
 # ============ run 3: an amend-drifted fan re-runs its DONE legs (invalidation still re-runs) ====
@@ -277,8 +285,54 @@ check("A2 the re-run legs' records are overwritten under the NEW efp (the stale 
       and rec(r3, "f.0")["committed_at"] != at0,
       json.dumps(rec(r3, "f.0"))[:200])
 
+# ============ runs 4-5: a replayed leg reaches quorum and CANCELS like a live one ============
+# Cycle-2 hold 2, the reviewer's width-1 forcing: six-item fan, first pass
+# 0,1,3 done / 2,4,5 failed; the default redrive answers every launched
+# create. At width 1 the wave settles in item order: seeds for 0 and 1, a
+# live spawn of item 2 (done=3), then the seed of item 3 reaches quorum 4 —
+# the SAME completion transition a live answer runs must cancel the queued
+# legs 4 and 5 before item.started (main cancels both; the first cycle's head
+# started 4 and cancelled only 5). Run 4 pins the explicit numeric quorum,
+# run 5 the implicit-majority default — one threshold (6//2+1 == 4), the two
+# cancel shapes.
+def fan_racing(fo_add):
+    f = fan_nodes()[0]
+    f["fanout"].pop("quorum_mode", None)     # not wait-all: this wave races
+    f["fanout"].update(fo_add)
+    return [f]
+
+for _tag, _fo, _label in (("fx40-q4", {"quorum": 4}, "numeric quorum 4"),
+                          ("fx40-maj", {}, "implicit majority")):
+    os.environ["FAKE_CREATE_FAIL_IF"] = "DurableFail"
+    r4 = mk(_tag, fan_racing(_fo), item_concurrency=1)
+    booted = boot(_tag)
+    check(f"Q0[{_label}] the width-1 first pass fails the fan: 0,1,3 done, 2,4,5 failed",
+          "WORKFLOW_FAILED" in booted
+          and all(rec(r4, f"f.{i}")["status"] == "done" for i in (0, 1, 3))
+          and all(rec(r4, f"f.{i}")["status"] == "failed" for i in (2, 4, 5)),
+          str({i: rec(r4, f"f.{i}")["status"] for i in range(6)}))
+    sha4_before = {i: rec_sha(r4, f"f.{i}") for i in (0, 1, 3)}
+    os.environ["FAKE_CREATE_FAIL_IF"] = "NoSuchToken"    # every (re-)launched create answers
+    mark = n_events(r4)
+    out = call(action="redrive", run_id=_tag)            # default mode: seeds 0,1,3; re-drives 2,4,5
+    st = settle(_tag, {"done", "failed"})
+    check(f"Q1[{_label}] the redrive converges: three seeded + item 2 land done, the run is done",
+          st.get("status") == "done" and rec(r4, "f")["status"] == "done",
+          json.dumps(st.get("status")))
+    started = started_indices_since(r4, mark)
+    check(f"Q2[{_label}] the replayed item 3 reaches quorum through the LIVE transition: "
+          f"started == {{2}} — 4 and 5 cancel before launch, no extra child spawn (cycle-2 hold 2)",
+          started == {2}, f"started={sorted(started)}")
+    check(f"Q3[{_label}] the cancelled legs committed the cancelled verdict (records f.4/f.5 "
+          f"carry error_class=cancelled)",
+          all(rec(r4, f"f.{i}").get("error_class") == "cancelled" for i in (4, 5)),
+          json.dumps({i: rec(r4, f"f.{i}").get("error_class") for i in (4, 5)})[:200])
+    check(f"Q4[{_label}] the seeded legs stayed byte-frozen through the converging "
+          f"certification (hold 1 on this shape too)",
+          all(rec_sha(r4, f"f.{i}") == sha4_before[i] for i in (0, 1, 3)))
+
 # teardown: stop anything still live so no daemon outlives the file
-for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend"):
+for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)

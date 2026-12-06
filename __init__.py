@@ -5474,10 +5474,24 @@ def act_redrive(args):
                 # output and can move under a byte-identical efp, so nothing
                 # is claimed preserved and the wave re-launches every leg:
                 # cj2 leg D / #692-F; the deletes are roster-shape agnostic)
-                for _stem, _irec in _pres_legs.items():
-                    preserved.append({"node": nid, "item": _stem,
-                                      "status": _irec["status"], "at": _receipt_at(_irec),
-                                      "efp": _irec.get("efp")})
+                if mode == "new-fingerprint-rerun":
+                    # est-sy342.40 cycle 2: preservation is the DEFAULT mode's
+                    # contract. An explicit rerun of a failed fan whose own
+                    # definition did NOT move must still re-run every leg
+                    # (main's behavior): the door drops the efp-valid leg
+                    # records too — archived to redrive-history by the same
+                    # loop that unlinks them — so the ONE scan the scheduler
+                    # runs seeds nothing and the reply names no leg preserved.
+                    # The scheduler never learns the mode; disk state is the
+                    # whole signal, and reply == spawn trace stays one
+                    # computation.
+                    deletes.extend(r / "nodes" / f"{nid}.{_stem}.json"
+                                   for _stem in _pres_legs)
+                else:
+                    for _stem, _irec in _pres_legs.items():
+                        preserved.append({"node": nid, "item": _stem,
+                                          "status": _irec["status"], "at": _receipt_at(_irec),
+                                          "efp": _irec.get("efp")})
                 deletes.extend(_failed_legs)      # only the failed leg re-runs; done legs stay
             elif s_val in ("done", "partial", "skipped"):
                 preserved.append({"node": nid, "status": s_val, "at": _receipt_at(rec or disk),
