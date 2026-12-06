@@ -152,7 +152,7 @@ g = {"name": "midpark", "nodes": [
     {"id": "r", "type": "agent", "goal": "OK"},
     {"id": "A", "type": "agent", "after": ["r"], "goal": "A QSLEEP 4"},
     {"id": "h", "type": "gate", "after": ["A"], "question": "go?", "options": ["yes", "no"]},
-    {"id": "B", "type": "agent", "after": ["A"], "goal": "OK"},
+    {"id": "B", "type": "agent", "after": ["A"], "goal": "B OK"},
     {"id": "w", "type": "gate", "after": ["r"], "wait": never(timeout_s=20)},
     {"id": "hk", "type": "agent", "after": ["h"], "goal": "OK"},
     {"id": "kid", "type": "agent", "after": ["w"], "goal": "OK"},
