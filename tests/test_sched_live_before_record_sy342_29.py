@@ -65,6 +65,19 @@ Legs:
       park must carry the pump; the leg asserts the fixer starts WHILE the
       gate is still parked. Red at the reviewed head (07890cbe), green at
       origin/main.
+  (f) a ready HUMAN hold and a LATER-DECLARED machine gate share one retired
+      prerequisite (lap-6 must_fix, the deferred-hold shape of
+      review-pr811-lap5c): the retire is forced after the pass-head snapshot
+      and before the record read, so the hold site sees a snapshot-only
+      belief (fresh `_live()` and `_maybe` empty). The hold site must NOT put
+      the hold into `_deferred_holds` on that belief — the re-pass would let
+      the machine gate win the pick and park pump-less, stranding the due
+      hold on the unrelated deadline (6 s timer / run-failing receipt check).
+      The pass returns `pass`; the next pass (fresh snapshot) parks the hold
+      IN TURN, then the machine gate parks with its pump. Both schedules; the
+      leg also caps total scheduler passes (snapshot-only re-passes consume
+      mid-pass retirements, so the run cannot pass-storm). Red at ad26bc64,
+      green at origin/main.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -137,6 +150,7 @@ class Force:
         self.park_latch = {v: threading.Event() for v in self.victims}
         self.shielded = False
         self.round_open = False             # latch: a node.rework_open was seen
+        self.passes_seen = 0                # max _pass_no seen at a pass-head read
         self.retired_clean = True
         self._real_tpe = wf.ThreadPoolExecutor
         self._orig_node_rec = wf.node_rec
@@ -202,6 +216,13 @@ class Force:
         def rec(r, n, byid, *a, **kw):
             p1 = sys._getframe(1)
             nid = n["id"]
+            fr = p1
+            while fr is not None and fr.f_code.co_name != "_sched_tick":
+                fr = fr.f_back
+            if fr is not None:
+                pn = fr.f_locals.get("_pass_no")
+                if isinstance(pn, list) and pn and pn[0] > outer.passes_seen:
+                    outer.passes_seen = pn[0]
             if outer.starts.get(nid, 0) >= outer.start_cap:
                 raise Cut(f"force: {nid} started {outer.starts[nid]} times (start cap)")
             # A parked sibling releases at the FIRST read after the round's
@@ -487,6 +508,67 @@ check("legE the single report consumed the settled APPROVE, not the HOLD",
       (len(blocks), [('"verdict": "approve"' in b) for b in blocks]))
 check("legE run closes done", o["status"] == "done", o["status"])
 shutil.rmtree(root, ignore_errors=True)
+
+# ------------------------------------------------ leg (f): snapshot-only hold
+# est-sy342.29 lap-6 must_fix (review-pr811-lap5c): a ready HUMAN hold and a
+# LATER-DECLARED machine gate share one prerequisite that retires mid-pass,
+# after the pass-head snapshot and before the record read (before-read). At
+# the hold site the fresh `_live()` and `_maybe` are both empty and only the
+# snapshot believes work may move. Deferring there puts the hold into
+# `_deferred_holds`; the re-pass lets the machine gate win the pick and park
+# WITHOUT a pump, and the due hold waits on the unrelated deadline (timer:
+# the hold served at 6 s for a 1 s timeout; receipt: the check fails the run
+# at 9 s while the hold is still due). The rule: a snapshot-only belief
+# returns `pass` and the next pass parks the hold IN TURN, after which the
+# machine gate parks with its pump (the publish lane is live). Event order
+# decides pass/fail; no sleep does. The pass cap pins termination: every
+# snapshot-only re-pass consumes a mid-pass retirement, so passes are bounded
+# by the lanes launched and the run cannot pass-storm.
+CHECK_DONE = ('import json, pathlib, sys; p=pathlib.Path(sys.argv[1]); '
+              'sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("status") == "done" else 1)')
+
+
+def leg_deferred(mode_name, wait_at):
+    rid = "dh_" + mode_name
+    root, runs = fresh(rid)
+    graph = [{"id": "lead", "type": "agent", "goal": "LEAD-work"},
+             {"id": "hold", "type": "gate", "after": ["lead"],
+              "question": "Proceed?", "options": ["go", "stop"],
+              "hold_timeout": 1, "default_option": "go"},
+             {"id": "wait", "type": "gate", "after": ["lead"],
+              "wait": wait_at(runs / rid)},
+             {"id": "publish", "type": "agent", "after": ["hold"],
+              "goal": "PUBLISH-work"}]
+    f = drive_forced(root, runs, rid, graph, victims=["lead"], mode="before-read")
+    o = observe(root, runs, rid)
+    held = ev_ix(o["ev"], "gate.held", node="hold")
+    auto = ev_ix(o["ev"], "gate.auto_released", node="hold")
+    wpark = ev_ix(o["ev"], "gate.parked", node="wait")
+    wrel = [i for i in ev_ix(o["ev"], "gate.released", node="wait")
+            if o["ev"][i].get("by") in ("timer", "check")]
+    pstart = ev_ix(o["ev"], "node.started", node="publish")
+    check(f"legF-{mode_name} the snapshot-only retire was really forced "
+          f"(hook fired after the pass-head snapshot, lane retired)",
+          f.fired and f.retired_clean, (f.fired, f.retired_clean))
+    check(f"legF-{mode_name} the due hold was served BEFORE the later-declared machine gate parked, and publish started before the gate released (missing or misordered: gate.held@{held} gate.auto_released@{auto} gate.parked@{wpark} node.started publish@{pstart} gate.released by=timer/check@{wrel})",
+          (len(held) == len(auto) == len(wpark) == len(wrel) == len(pstart) == 1
+           and held[0] < auto[0] < wpark[0] < pstart[0] < wrel[0]),
+          {"held": held, "auto": auto, "wait_park": wpark,
+           "publish_started": pstart, "wait_release": wrel})
+    c = counts(o["lines"], lead="LEAD-work", publish="PUBLISH-work")
+    check(f"legF-{mode_name} honest totals: one lead start, one publish start, run closes done",
+          c == {"lead": 1, "publish": 1} and o["status"] == "done",
+          (c, o["status"]))
+    check(f"legF-{mode_name} scheduler terminated on a bounded pass count — no snapshot-only re-pass storm (cap 100, observed {f.passes_seen})",
+          f.passes_seen <= 100, f"passes_seen={f.passes_seen}")
+    shutil.rmtree(root, ignore_errors=True)
+
+
+leg_deferred("timer", lambda run: {"wait_s": 6})
+leg_deferred("receipt", lambda run: {
+    "until_argv": [sys.executable, "-c", CHECK_DONE,
+                   str(run / "nodes/publish.json")],
+    "every_s": 1, "timeout_s": 9})
 
 print(f"{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)

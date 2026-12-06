@@ -14168,17 +14168,23 @@ def main(run_id):
         # terminal verdict while the snapshot holds ids); a lane NOT in the
         # snapshot retired before it, so its commit landed before the pop
         # that removed the id and every record read below sees that commit.
-        # No lock, no sleep, no knob. INVARIANT (est-sy342.29): every inside-pass
-        # decision on "is anything still live, may anything still become
-        # ready" that can strand deferred work joins this snapshot to its
-        # fresh read — the two park/hold deferral arms below read
-        # `_live() or _maybe or _live_snap` (fresh reads never UNDER-state
-        # liveness: a future completes only after the pop; `_maybe` never
-        # launches, so a stale-pending just-retired lane counted as movable
-        # costs only a pump pass re-derived from committed bytes) — and
-        # every deferral made because of the snapshot rides a guaranteed
-        # next pass: a pump pass, or `_await_any`'s immediate return on an
-        # empty future set. No timer, no unrelated future, no new knob.
+        # No lock, no sleep, no knob. INVARIANT (est-sy342.29): a snapshot-only
+        # belief — this map nonempty while the fresh `_live()` and the `_maybe`
+        # predicate below read empty, i.e. every live-at-pass-head lane
+        # retired mid-pass — NEVER makes a decision that outlives or blocks
+        # the pass. Pass-scoped uses may join the snapshot to their fresh
+        # reads — the provisional/rework states pins, the launch exclusion,
+        # the terminal quiescence veto, and a park's pump ATTACHMENT: all are
+        # discarded at the pass end and none can strand work (the pump is
+        # re-derivation itself). A decision that survives the pass — a hold
+        # deferral into `_deferred_holds` — must be justified by fresh reads
+        # alone; where only the snapshot argued for it, the hold arm returns
+        # `pass` and the next pass re-derives from a fresh snapshot, so a due
+        # hold keeps its turn BEFORE any later-declared gate parks.
+        # Termination: every such re-pass consumes at least one mid-pass
+        # retirement, one launch retires at most once, so snapshot-only
+        # re-passes are bounded by the number of lanes the run launches.
+        # No timer, no unrelated future, no new knob.
         _live_snap = dict(_live_ids)
 
         states, outputs, prov = {}, {}, {}
@@ -14483,14 +14489,18 @@ def main(run_id):
             if not cond:
                 _gate_skip_commit(run, gate, rs.byid)
                 continue
-            # "Can work still move?" is the ONE predicate both park-deferral
-            # arms read (pass-head invariant, above): a lane live now, a node
-            # this run can launch below, or a lane this pass retired mid-pass
-            # (a park entered while work is movable MUST pump — otherwise the
-            # gate would freeze spawns the wave never blocked).
+            # "Can work still move?" is the ONE predicate both park arms read
+            # (pass-head invariant, above): a lane live now, or a node THIS
+            # pass can actually launch — the launch filter's own readiness, so
+            # a lane that retired mid-pass never defers anything on its stale
+            # 'pending' illusion (the filter below refuses to relaunch it and
+            # its truth arrives next pass). A park entered while work moves
+            # MUST pump; the snapshot term of the pump arg keeps that law for
+            # mid-pass retirements, whose fresh records may yet unlock spawns
+            # the pump pass will see.
             _maybe = [n for n in rs.nodes if kind(n).spawns is True
                       and states[n["id"]] == "pending"
-                      and not _live_ids.get(n["id"])
+                      and not _live_snap.get(n["id"])
                       and not n.get("consolidate")
                       and deps_ok(n) and deps_res(n)]
             if gate.get("wait"):
@@ -14567,16 +14577,25 @@ def main(run_id):
                 # pass-only: a nested park would stall the enclosing gate's
                 # own deadline.
                 _deferred_holds.add(gate["id"])
-            elif _live() or _maybe or _live_snap:
+            elif _live() or _maybe:
                 # bd_2026-11-13-oaro ruling 3: DEFER the park — announced, not
                 # parked; the id leaves the pick rotation so a second ready
                 # gate is not starved behind it, and the hold re-enters its
                 # park point below the moment the run goes quiescent. The
                 # predicate is "anything can still move", not "anything is
-                # moving": work this very pass is about to launch counts
-                # (parking before it would strand siblings the hold must not
-                # touch).
+                # moving": work this very pass can launch counts (parking
+                # before it would strand siblings the hold must not touch).
+                # Only fresh reads justify it — this decision outlives the
+                # pass (pass-head invariant, above).
                 _deferred_holds.add(gate["id"])
+            elif _live_snap:
+                # est-sy342.29 lap-6 must_fix: snapshot-only belief — every
+                # lane this map calls live retired mid-pass. Deferring would
+                # keep the hold out of the pick while a later-declared machine
+                # gate parks (pump-less once the snapshot goes fresh-empty) and
+                # the due hold waits on an unrelated deadline. Re-derive: the
+                # next pass takes a fresh snapshot and the hold parks in turn.
+                return "pass"
             else:
                 # AUTHORITY LAW (owner ruling, PR#97 review; est-mnd E13 amendment):
                 # the automatic owner wake is RUNNER-AUTHORED protocol text only —
