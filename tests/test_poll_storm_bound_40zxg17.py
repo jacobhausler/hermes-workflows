@@ -44,7 +44,9 @@ This test pins, deterministically:
      earns its own cue (read-model truth identical — the fold serves every
      skey exactly as before).
   B  End-to-end at width 8 through the real runner — this leg drives the REAL
-     daemon poller (no fake clock): inside an aligned all-cooking window the
+     daemon poller (no fake clock): the fake log shows all EIGHT fan launches
+     before anything else (est-sy342.24: the leg may not pass on a runner that
+     never spawned its fan); inside an aligned all-cooking window the
      runner opens state.db <= 2x per second (pre-fix: ~8/s,
      width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
      stops multiplying), the fan still settles done, and /proc table probes
@@ -269,7 +271,14 @@ try:
         except OSError:
             pass
         time.sleep(0.05)
-    check("B0 all 8 children spawned", p.poll() is None)
+    # est-sy342.24 (review #799 followup): assert the OBSERVED launches, not
+    # runner liveness — each fan item's first prompt line (the goal, which the
+    # prompt seam always keeps at line 1) lands in the fake log per spawn, so
+    # a runner that never spawned its fan fails here instead of idling the
+    # 60s window and passing on a still-alive process.
+    launches = {ln.split(" ", 1)[0] for ln in flog.read_text().splitlines() if ln.strip()}
+    check("B0 all 8 children spawned", p.poll() is None and set(items) <= launches,
+          f"alive={p.poll() is None} launches={sorted(launches)}")
     time.sleep(1.0)                          # settle; every lane still cooking (QSLEEP 8)
 
     def _io(pid):
