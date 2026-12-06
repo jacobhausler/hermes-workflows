@@ -6592,11 +6592,8 @@ def wake_tally(r):
     terminal `wake: N/M delivered` tally. Reads the ledger the wake law already
     owns: `<run>/wake.jsonl`, with the SAME tri-state reading
     wf._wake_ledger_read encodes for redrive — `delivered` true = the owner
-    got the instance; null = a settled miss (nowhere-ever, or the terminal
-    retry ladder exhausted under error_class `retry_exhausted` — est-sy342.22:
-    the settle row is appended when the ladder dies, so the LAST row is the
-    final observed outcome); false = try-later (outcome open). A row typed
-    `suppressed` is a recorded decision not to
+    got the instance; null = nowhere-ever (a settled miss); false = try-later
+    (outcome open). A row typed `suppressed` is a recorded decision not to
     push: a settled non-delivery, neither a delivery nor a miss. Rows are
     append-time-ordered and a later row for one instance id exists only when
     the earlier row did not settle that id, so the LAST row of an instance is

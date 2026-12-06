@@ -80,23 +80,29 @@ the same-error-class window (CASCADE_COALESCE_S = 120 s, the measured fan:
 "retry_handle": ...?}, ...]}` (last 200). One row per delivery miss. `class`
 is the typed wake-row `error_class` closed set: `missing_endpoint | http_status
 | redirect | timeout | transport | native_retry | native_<outcome> |
-notify_prep | retry_exhausted` (`_wake_deliver` classes every miss;
-`_notice_class_of_error` derives the class for any pre-typing row).
-Est-sy342.22 splits a miss by what happens NEXT: a try-later miss
-(`delivered:false` — the ledger row stays open and a re-fire, the park
-cadence, a cascade drain, or the terminal exit ladder will re-drive it)
-names itself `notice.deferred` and carries the `retry_handle` (the instance
-id the wake row rides, same value as the Idempotency-Key); the marker row's
-`outcome` is `deferred` until the re-drive lands, when it resolves to
-`delivered`. Only a miss with nothing left to retry — nowhere-ever at the
-row, or the exit ladder dying (settle row `delivered:null`, class
-`retry_exhausted`) — is named `notice.drop` with `outcome:"dropped"`. Every
-miss writes an `events.jsonl` row (`notice.deferred`/`notice.drop`; subject
-under `notice_event` — never `event=`, which `log()` would spread over the
-row's own event name into a lifecycle duplicate) and a field-loud
-stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run> <event>
-<class>`, and the finalize line carries the LAST UNRESOLVED miss class next
-to the verdict (resolved deferrals and open deferrals are skipped — a wake
+notify_prep` (`_wake_deliver` classes every miss; `_notice_class_of_error`
+derives the class for any pre-typing row).
+Est-sy342.22 names a miss by the retry obligation actually held over it, not
+by the transport verdict (`retryable` is not `scheduled`): a `delivered:false`
+miss whose instance a re-drive machinery holds — a remaining terminal exit
+ladder rung, an open cascade record, or a trailing re-check armed on the
+coalescer marker (finalize's own last-boundary drains excepted) — names
+itself `notice.deferred` and carries the `retry_handle` (the instance id the
+wake row rides, same value as the Idempotency-Key); the marker row's
+`outcome` is `deferred` until the instance resolves — `delivered` when a
+re-drive lands, `dropped` when the last attempt dies. Any other undelivered
+miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
+the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
+exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
+ATTEMPTED instance also gains a wake-ledger settle row (`delivered:null`,
+`error_class:"retry_exhausted"`, the id of the last try-later row — never a
+recomputed identity, so a generation an amend minted mid-send still gets its
+wake). Every miss writes an `events.jsonl` row (`notice.deferred`/
+`notice.drop`; subject under `notice_event` — never `event=`, which `log()`
+would spread over the row's own event name into a lifecycle duplicate) and a
+field-loud stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run>
+<event> <class>`, and the finalize line carries the LAST UNRESOLVED loss
+class next to the verdict (open and resolved deferrals are skipped — a wake
 that deferred then landed is not a miss):
 `WORKFLOW_DONE <run> notice_drop=<class>` (E11: a run that could not tell its
 owner never looks silently done from outside).
