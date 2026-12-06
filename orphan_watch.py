@@ -88,24 +88,9 @@ def index_path():
 # ---------- event tail ----------
 
 def _tail_events(run, n=TAIL_LINES):
-    """Last n parseable event dicts of <run>/events.jsonl (a truncated/garbled line is skipped)."""
-    p = Path(run) / "events.jsonl"
-    try:
-        size = p.stat().st_size
-        with open(p, "rb") as f:
-            f.seek(max(0, size - 64 * 1024))
-            data = f.read()
-    except OSError:
-        return []
-    out = []
-    for line in data.decode("utf-8", "replace").splitlines()[-n:]:
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(ev, dict):
-            out.append(ev)
-    return out
+    """Last n parseable event dicts of <run>/events.jsonl via the ONE wfcommon
+    reader (x222; a truncated/garbled line is skipped)."""
+    return _COMMON.tail_events(run, n)
 
 
 def held_gate(run):

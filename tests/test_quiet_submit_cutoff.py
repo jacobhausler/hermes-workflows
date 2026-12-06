@@ -104,9 +104,18 @@ class QuietCutoff(unittest.TestCase):
         self.assert_cutoff(child, birth, wall*.8)
 
     def test_unbounded_child_does_not_inherit_a_stale_cutoff(self):
-        rec, child, _ = self.child("normal", None)
+        # x067 folded wall resolution into _node_wall: an explicit timeout:None is
+        # no longer a forever-wall belt — unreachable as a runner input (the door
+        # validates a number in (0, 86400]) it degrades to the 900 floor. The
+        # test's point stands: the cutoff is derived at spawn, never a stale carry.
+        rec, child, birth = self.child("normal", None)
         self.assertEqual(rec["status"], "done", rec)
-        self.assertIsNone(child["cutoff"])
+        # Band, not the .30 helper tolerance: the floor wall is derived at bake
+        # (pre-Popen), so bake/steer time rides inside the 900 — a stale carry
+        # would land on the old run's second, never inside (890, 901) of now.
+        got = int(child["cutoff"])
+        self.assertGreater(got, child["observed"])
+        self.assertTrue(890 < (got - birth) / 10**9 < 901, (got - birth) / 10**9)
 
     def test_child_can_report_unknown_before_the_runner_kills_it(self):
         rec, child, birth = self.child("expire-in-child", 2)
