@@ -2631,6 +2631,23 @@ def _cascade_drain(run, graph=None, retry_queued=None):
     except Exception:
         pass
 
+def _notice_last_boundary_drain(run, graph):
+    """est-sy342.22 (r807 must_fix a): finalize's two last-boundary drains as
+    ONE call, so a deferral never outlives the machinery that promised its
+    re-drive. Every open cascade record and every armed trailing re-check
+    gets its final re-notify with retry_queued=False: the promise is honored
+    by DELIVERING (the marker rows resolve to delivered) or by reporting the
+    loss exactly once — a `notice.drop` row that closes every deferred row
+    under the same tid to dropped, with the class the transport named, and
+    it rides the same drop suffix/tally machinery as any other loss.
+    finalize() runs this before the terminal wake; so does every failed-close
+    that shares its exit code path (aborted, blocked-by-failed, dead end,
+    effect receipt, graph stuck) — placed AFTER the `_recheck_or` REPASS
+    gate, because a reload means another pass WILL run and its pass-head
+    drain keeps those deferrals genuinely armed."""
+    _cascade_drain(run, graph=graph, retry_queued=False)
+    _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
+
 def _notice_class_of_error(err):
     e = str(err or "")
     if "redirect" in e:
@@ -14641,6 +14658,7 @@ def main(run_id):
             _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
             _v = _recheck_or(f"aborted by {_ab.get('node')}")
             if _v is _REPASS: continue
+            _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
             return _v
         failed = [n for n in rs.nodes if states[n["id"]] == "failed"]
         if failed:
@@ -14670,6 +14688,7 @@ def main(run_id):
             # restart/stop written by amend/stop before taking the parked verdict.
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
+            _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
             return _v
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
@@ -14684,6 +14703,7 @@ def main(run_id):
                 _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
                 _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
                 if _v is _REPASS: continue
+                _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
                 return _v
             unreceipted = []
             for n in rs.nodes:
@@ -14705,6 +14725,7 @@ def main(run_id):
                 _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
                 _v = _recheck_or("blocked by effect receipt " + ",".join(unreceipted))
                 if _v is _REPASS: continue
+                _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
                 return _v
             finalize(run, rs.graph, "done")
             return "done"
@@ -14712,6 +14733,7 @@ def main(run_id):
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
         if _v is _REPASS: continue
+        _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
         return _v
 
     def loop():
@@ -14858,13 +14880,12 @@ def finalize(run, graph, status):
     # notices and trailing re-checks BEFORE the terminal wake, then the
     # lifecycle line names any recorded notice miss next to the verdict —
     # a run that could not tell its owner does not look silently done.
-    _cascade_drain(run, graph=graph, retry_queued=False)
-    # est-zmizd: flush ALL pending trailing re-checks (force: inside a still-open
-    # window too) BEFORE the terminal wake: a coalesced straggler burst must not
-    # die un-woken behind run.done/failed; a delivered instance dedupes to zero
-    # POSTs. est-sy342.22 (r807): both drains report misses as losses — this is
-    # the runner's last boundary, nothing re-drives after it.
-    _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
+    # est-zmizd: flush ALL pending trailing re-checks (force: inside a
+    # still-open window too): a coalesced straggler burst must not die
+    # un-woken behind run.done/failed; a delivered instance dedupes to zero
+    # POSTs. est-sy342.22 (r807): both drains report misses as losses — this
+    # is the runner's last boundary, nothing re-drives after it.
+    _notice_last_boundary_drain(run, graph)
     _notify_terminal(run, f"run.{status}", nodes)
     # est-orcj9.27: the tally rides AFTER the terminal wake, so the verdict line
     # reports its own delivery; E11's last-miss class keeps its tail.

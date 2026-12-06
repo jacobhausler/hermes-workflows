@@ -67,8 +67,10 @@ The cascade LEAD is noticed IMMEDIATELY when its commit is observed (the 610
 actionable-transition law: a committed failure wakes the owner while
 independent siblings still run) and opens the record marked notified; a
 delivery miss REOPENS it, and the next drain point (scheduler pass,
-terminal flush, runner boot — the same boundary law as the trailing
-re-checks) re-notifies it once, naming the root AND the members folded so far
+terminal flush — including the last-boundary drain every failed-close verdict
+runs before returning: aborted, blocked-by-failed, dead end, effect receipt,
+graph stuck — and any other runner exit that shares that code path; runner
+boot) re-notifies it once, naming the root AND the members folded so far
 (`cascade_root`, `cascade_members`, `cascade_member_ids` pointer fields).
 Folded members never fire their own notice: one audit row names the root.
 Fold order: a causal `after`-ancestor with a committed failed record wins over
@@ -90,7 +92,10 @@ coalescer marker (finalize's own last-boundary drains excepted) — names
 itself `notice.deferred` and carries the `retry_handle` (the instance id the
 wake row rides, same value as the Idempotency-Key); the marker row's
 `outcome` is `deferred` until the instance resolves — `delivered` when a
-re-drive lands, `dropped` when the last attempt dies. Any other undelivered
+re-drive lands, `dropped` when the last attempt dies, and never later than
+the runner itself: a deferral is armed by a FUTURE pass, so a runner return
+that schedules no further pass settles every open deferral at that same
+last-boundary drain (a `_recheck_or` reload re-pass keeps it armed instead). Any other undelivered
 miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
 the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
 exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
