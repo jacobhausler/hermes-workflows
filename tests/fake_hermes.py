@@ -737,9 +737,11 @@ if _FAKE_MODE == "create_fail":
         if os.environ.get("FAKE_CREATE_API") == "1":
             _fake_state_row(2)   # positive ledger evidence: billed work on a create death
         if os.environ.get("FAKE_CREATE_ROW") == "1":
-            _fake_state_row(0)   # create COMMITTED, zero billing -> terminal:
-                                 # a lookup miss cannot prove absence of commit
-                                 # (#787 round 2: the re-drive minted second titles)
+            _fake_state_row(0)   # create COMMITTED, zero billing: positive
+                                 # zero-evidence — est-sy342.34 re-drives this
+                                 # shape on the ladder (under #787 it stayed
+                                 # terminal: a lookup miss could not tell it
+                                 # from an uncommitted create)
         if os.environ.get("FAKE_CREATE_FENCED") == "1":
             print("```json\n" + json.dumps({"result": "answer-on-dead-create"}) + "\n```",
                   flush=True)

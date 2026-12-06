@@ -4434,7 +4434,28 @@ def item_records_certified(run, node, byid, results):
 
 # ---------- typed failure classification (facts the RUNNER knows only) ----------
 
-_RETRYABLE_CLASSES = ("transport", "unknown")
+_RETRYABLE_CLASSES = ("transport", "unknown",
+                      # est-sy342.34 (reverses #787's terminal contract on the
+                      # 2026-12-06 field incident): titled-create refusals arrive
+                      # in bursts at a full gateway and clear minutes later. The
+                      # trailer death is STRUCTURAL zero tool calls (the child
+                      # never owned a session — see _STRUCTURAL_ZERO_CLASSES), so
+                      # the transient ladder re-drives it under the node's own
+                      # retry.transient cap and backoff schedule; a create death
+                      # whose state.db row BILLED work still breaks the ladder
+                      # (positive evidence outranks the structural claim) and
+                      # commits terminal at attempt 1, exactly the #787 shape.
+                      "session_create_failed")
+# est-sy342.34: classes whose death PROVES zero tool calls by construction —
+# the child could not attach to (or create) its session, so no turn of work
+# ever ran and no side effect can replay. The state.db join cannot carry this
+# evidence at the ladder's instant: the field incident's creates committed
+# LATE (session rows land 50-57 s after the spawn, api_call_count 0, no
+# client), so a lookup miss is the SHAPE of this death, not a reason to
+# refuse the re-drive. The exception is narrow: a lookup that returns a
+# positive row with api_calls > 0 still breaks the ladder (the #787 billed-row
+# control), and no other class may claim structural zero.
+_STRUCTURAL_ZERO_CLASSES = frozenset({"session_create_failed"})
 # est-9ceqc (graft of atbrace:hw-r0a): the default transient schedule is
 # exponential — first re-spawn waits `base` seconds, doubling, clamped at
 # `ceiling`. An explicit two-element run.json meta.retry_backoff keeps the
@@ -4918,15 +4939,24 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # _CONFIG_INPUT_WINDOW_MS) — terminal, in BOTH ladders.
                            "config_input",
                            # #758 (v2.3.0) types the CLI's titled-session create
-                           # refusal (see _is_session_create_line); est-sy342.2:
-                           # the trailer is cause-blind and the quiet capture
-                           # carries NO same-attempt cause (the core swallows
-                           # it into its logger), so the class is TERMINAL at
-                           # attempt 1 — typed, verbatim, unknown cause, no
-                           # convoy stamp, no second key. #778's attribution
-                           # rung and `create_retry` knob are deleted
-                           # unreleased (the #787 review round-2 census); see
-                           # the block comment under _is_session_create_line.
+                           # refusal (see _is_session_create_line). est-sy342.2
+                           # (#787) first made it TERMINAL at attempt 1;
+                           # est-sy342.34 REVERSES that posture on fresh field
+                           # evidence (2026-12-06 14:06Z: 13 failed creates in
+                           # 8 min across three runs, door green throughout):
+                           # create deaths arrive in bursts at a full gateway
+                           # and clear minutes later, and the trailer death is
+                           # STRUCTURAL zero tool calls — the child never
+                           # attached to a session, so the transient ladder is
+                           # the safe re-drive channel (see
+                           # _STRUCTURAL_ZERO_CLASSES; positive billed-row
+                           # evidence still keeps the death terminal). A
+                           # committed-late create may mint a second title for
+                           # the retried attempt — the accepted price of not
+                           # dead-lettering the roster; the orphan rows carry
+                           # api_call_count 0 and no client. The door ledger
+                           # reads the death `create_failed`, which arms the
+                           # storm signal (amber >= 1, red >= 3).
                            "session_create_failed",
                            "route_substitution_denied",  # est-2ek.1.641 — post-admission substitution is a denial, never silent re-billing
                            "route_inexpressible",  # #483 — the pin cannot ride this host's launch argv; terminal, same posture as budget_exhausted
@@ -6317,14 +6347,76 @@ def _door_abort_sleep(seconds, abort):
             return True
         time.sleep(min(0.1, left))
 
+# ---------- est-sy342.34: run-local create-failure hold (the refill pacing) ----------
+# The door ledger paces the ESTATE; this dict paces the RUN. A fan refills its
+# slot the instant an item dies; at a full gateway that refill is the NEXT
+# arrival inside the burst that just killed the previous one (field cadence:
+# one dead create every ~34 s, supply by the refill itself). So every titled-
+# create death sets a monotonic deadline = now + the backoff rung the dying
+# item itself would have drawn, and the ONE gate point refuses to start ANY
+# new spawn of this run before the deadline. In-process by design: one runner
+# process owns every spawn of its run; a respawn boot starts unheld and the
+# ledger (create_failed rows, 20-min age cap) carries the estate-wide truth
+# across the seam. WORKFLOW_DOOR=off bypasses the hold too — one knob, today's
+# blind-spawn behavior. Bounded by construction: the duration is _retry_sleep,
+# already clamped by the schedule's ceiling; entries are pruned at read.
+_CREATE_HOLD = {}            # run id -> monotonic deadline
+_CREATE_HOLD_LOCK = threading.Lock()
+
+def _create_hold_set(run_id, seconds):
+    """Push the run's create-failure deadline forward (never pull it back)."""
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        return
+    if seconds <= 0:
+        return
+    deadline = time.monotonic() + seconds
+    with _CREATE_HOLD_LOCK:
+        _CREATE_HOLD[run_id] = max(_CREATE_HOLD.get(run_id, 0.0), deadline)
+
+def _create_hold_left(run_id):
+    """Seconds this run must still hold new spawns (0.0 = free; prunes the
+    expired entry so the dict cannot outlive its holds)."""
+    with _CREATE_HOLD_LOCK:
+        d = _CREATE_HOLD.get(run_id)
+    if d is None:
+        return 0.0
+    left = d - time.monotonic()
+    if left <= 0:
+        with _CREATE_HOLD_LOCK:
+            if _CREATE_HOLD.get(run_id) == d:
+                _CREATE_HOLD.pop(run_id, None)
+        return 0.0
+    return left
+
 def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
     dict, or None to let the spawn through. Never raises: a broker that
     cannot read is a broker that stays out of the way (fail-open), and an
-    un-derivable signal reads `unknown` = green's behavior, verbatim today."""
+    un-derivable signal reads `unknown` = green's behavior, verbatim today.
+    est-sy342.34: the run's create-failure hold rides the same seam — a fresh
+    create death in this run pauses every NEW spawn of this run for the backoff
+    window (never a refusal; the wait is capped below the node wall so pacing
+    cannot manufacture a timeout)."""
     if not _door_enabled():
         return None
+    _w0 = time.time()
+    hold = _create_hold_left(run.name)
+    if hold > 0:
+        rem0 = (float(wall) if isinstance(wall, (int, float))
+                and not isinstance(wall, bool) and wall > 0 else 900.0)
+        wait = min(hold, rem0 * 0.85)      # leave the spawn budget its 15 %
+        log(run, "door.park", park_s=round(wait, 3), node=node["id"], index=index,
+            spawn=spawn_no, signal="create_hold", convoy_recent=None,
+            ewma_per_min=None)
+        if not _door_abort_sleep(wait, abort):
+            return {"status": "failed",
+                    "error": "cancelled while held at the admission door by the "
+                             "run's create-failure backoff",
+                    "error_class": "cancelled",
+                    "ms": int((time.time() - _w0) * 1000)}
     view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
     sig = view.get("signal")
     if sig not in ("red", "amber"):
@@ -6332,8 +6424,13 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     rem = (float(wall) if isinstance(wall, (int, float))
            and not isinstance(wall, bool) and wall > 0 else 900.0)
     w0 = time.time()
+    _armed_n = (int(view.get("convoy_recent") or 0)
+                + int(view.get("create_recent") or 0))   # est-sy342.34: the
+    # storm count is convoy + create_failed; the refusal text says so verbatim
+    # so a door reddened by create deaths is not misread as a silent convoy.
     ev = {"node": node["id"], "index": index, "spawn": spawn_no, "signal": sig,
           "convoy_recent": view.get("convoy_recent"),
+          "create_recent": view.get("create_recent"),
           "ewma_per_min": view.get("ewma_per_min")}
     if sig == "red":
         park = min(rem * 0.5, _DOOR_PARK_MAX_S)
@@ -6342,8 +6439,9 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
         # the remaining wall — otherwise zero parks and the honest refusal now.
         if park + max(0.15 * rem, 0.25) > rem:
             return {"status": "failed",
-                    "error": f"door_wait: admission door red ({view.get('convoy_recent')} "
-                             f"convoy outcomes in {int(wfcommon.DOOR_STORM_WINDOW_S)}s) and "
+                    "error": f"door_wait: admission door red ({_armed_n} storm "
+                             f"outcomes — convoy + create failures — in "
+                             f"{int(wfcommon.DOOR_STORM_WINDOW_S)}s) and "
                              f"{int(rem)}s of node wall cannot afford a bounded park; the "
                              f"spawn never happened (WORKFLOW_DOOR=off to bypass, status "
                              f"seats:true to read the door)",
@@ -6359,7 +6457,8 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
             return {"status": "failed",
                     "error": f"door_wait: admission door still red after the "
                              f"{round(park, 1)}s park (convoy_recent="
-                             f"{view.get('convoy_recent')}); the spawn never happened "
+                             f"{view.get('convoy_recent')}, create_recent="
+                             f"{view.get('create_recent')}); the spawn never happened "
                              f"(WORKFLOW_DOOR=off to bypass, status seats:true to read "
                              f"the door)",
                     "error_class": "door_wait",
@@ -10252,14 +10351,25 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # stuck at the gateway (silent past the first-call window, or a FAST rc!=0
     # no child turn owned — the `crashed` shape — and not our lane kill);
     # accepted = the gateway absorbed the create (rc 0, or the wall ate a live
-    # child); other = the rest (a typed child-side death is the child's, not
+    # child); create_failed = the titled-create death (est-sy342.34 — the
+    # verdict class, not the wall clock, says the gateway could not take the
+    # create; it arms the storm signal AND the run's refill hold, so neither
+    # this fan nor a neighbour re-supplies the burst one refill at a time);
+    # other = the rest (a typed child-side death is the child's, not
     # the gateway's; a slow death proves the create was alive whatever it
-    # died of — since est-sy342.2 that INCLUDES every titled-create death:
-    # the trailer is cause-blind, so no create shape stamps convoy from the
-    # capture; see the block comment under _is_session_create_line). Never
+    # died of — the trailer itself is cause-blind, so the class comes from
+    # the same two-sided pin _classify_rc_output uses; see the block comment
+    # under _is_session_create_line). Never
     # raises, never costs the verdict: the ledger observes.
     if _door_enabled():
+        _scf_death = (tclass is None and rc is not None and rc > 0
+                      and not _lane_killed(run, node["id"])
+                      and not _classify_config_input(out, ms)[0]   # est-jam8
+                      # precedence: the record commits config_input for that
+                      # capture, so the ledger must not call it a create death
+                      and _classify_rc_output(out)[0] == "session_create_failed")
         _dout = ("convoy" if early_death else
+                 "create_failed" if _scf_death else
                  "accepted" if (timed_out or rc == 0) else
                  "other" if (rc is None or ms > _DOOR_FAST_DEATH_MS
                              or tclass not in _DOOR_UNOWNED_TCLASSES
@@ -10267,6 +10377,15 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                  "convoy")
         wfcommon.door_stamp(_seats_dir() / wfcommon.DOOR_FILE_NAME,
                             run.name, _dout, ms=ms)
+        if _scf_death:
+            # The hold duration is the backoff rung THIS death would draw for
+            # its next attempt (the same schedule the transient ladder sleeps
+            # on, indexed by the spawn attempt already spent) — capped by the
+            # schedule's own ceiling. A death the author opted out of the
+            # ladder for (retry.transient=0) still paces the refill: the bead's
+            # law is "no new item while a create failure is fresh".
+            _create_hold_set(run.name,
+                             _retry_sleep(_retry_conf_params(meta)[0], attempt, out))
     # #61: the dead spawn's SURVIVING tree rides its record so a retry ladder
     # quarantines it BEFORE re-spawning (the pgid walk in _isolate_prior is the
     # primary reach; this ppid sample adds setsid escapees outside the group —
@@ -10905,8 +11024,11 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
             break
         calls = (_attempt_api_calls(run, r.get("skey"), r["profile_home"])
                  if r.get("profile_home") else _attempt_api_calls(run, r.get("skey")))
-        if calls != 0:
+        if calls != 0 and not (calls is None and
+                               r.get("error_class") in _STRUCTURAL_ZERO_CLASSES):
             break                       # positive OR unavailable evidence: replay unsafe
+                                        # (est-sy342.34: unavailable is excused ONLY for
+                                        # structural-zero classes — see the table there)
         blocked = not _claim_retry_budget(meta)
         attempts_log.append({"attempt": len(attempts_log),
                              "error_class": r["error_class"], "at": now(),

@@ -214,10 +214,16 @@ that NO child turn owned — the `crashed` shape; a typed child-side death is
 the child's verdict, not the gateway's, and a death past 60 s proves the
 create lived; a titled-session create refusal NEVER stamps convoy from the
 capture: the trailer is cause-blind, the core prints it after ANY
-GatewayClientError and keeps the cause in its own log), `other`.
+GatewayClientError and keeps the cause in its own log), `create_failed` (a
+death TYPED session_create_failed at judgment — est-sy342.34: the titled-create
+death is the very shape the storm window exists for, and under the #787 contract
+it stamped `other` and a create storm left the door reading green while fans
+dead-lettered their rosters), `other`.
 A PURE estimator over the <=128 KB
-tail (never a whole-file read) yields the signal: `red` = >=3 convoy events in
-the last 180 s (thin data can never arm red); `amber` = >=1; else `green`.
+tail (never a whole-file read) yields the signal: `red` = >=3 storm events
+(convoy and create_failed arm together; each count reported separately,
+`convoy_recent` keeps its pure meaning) in the last 180 s (thin data can never
+arm red); `amber` = >=1; else `green`.
 Future-stamped lines (clock rollback) are ignored, torn lines skipped, and an
 unreadable ledger reads `unknown` — fail-open, blind spawn like today.
 
@@ -228,11 +234,17 @@ wall that cannot afford the park, dies typed `door_wait` — the spawn never
 happened, outside both retry ladders, and a re-drive re-gates. `amber` is ONE
 bounded 15 s pause then spawn-anyway. A parked broker records nothing new, so
 red ages out at the storm window by itself: no self-starvation by construction.
-This is the ONLY admission wait: there is no run-local pace seam above it and
-nothing paces sibling spawns after a create death — est-sy342.2's re-drive
-rung arrived TERMINAL before its first release (the #787 review; the door
-never convoy-stamps a create death either, so a create storm can only arm red
-through genuine convoy shapes).
+This is the ONLY admission wait: there is no run-local pace seam above it —
+except the est-sy342.34 refill hold: every create death also sets the RUN's
+hold deadline (`_retry_sleep` of the run's own backoff schedule at the death's
+ladder rung) and the same gate point starts no new spawn of that run inside it
+(one `door.park` event with `signal=create_hold`). The fan's instant refill —
+the arrival that fed the 2026-12-06 burst — is now paced by the same clock the
+retry ladder uses, and the hold fires at the verdict seam so it paces refills
+even when the author opted the item out of the ladder (`retry.transient: 0`).
+The create death itself is transient-under-ladder (see death-table.md: the
+#787 terminal contract is reversed; est-sy342.2's deleted re-drive rung is NOT
+resurrected — the class rides the EXISTING transient ladder).
 
 Self-cleaning is load-bearing: age (1200 s) / count (2000) / size (128 KB)
 caps — any one trips a rename-only trim by the stamping writer itself (never
@@ -242,8 +254,9 @@ skipped (the file can only shrink or stay), reads `unknown`, and two skipped
 stamps in a row re-attempt the trim ONCE; success clears. There is no state
 where the broker grows the file while unable to bound it. The read surface is
 `status` with `seats:true`:
-`door:{signal, ewma_per_min, convoy_recent, ledger_path}` — one canonical
-answer to "is the door open?", retiring the per-minute errors.log greps.
+`door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path}` — one
+canonical answer to "is the door open?" (`create_recent` added by est-sy342.34,
+additive), retiring the per-minute errors.log greps.
 The watchdog consumes the same signal: a red tick DEFERS every respawn to the
 next tick (`watchdog.respawn_deferred`) instead of re-doing the fleet-night
 shape wholesale — the structural fix for the synchronized-respawn class.

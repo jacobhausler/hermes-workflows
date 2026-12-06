@@ -1,35 +1,33 @@
 #!/usr/bin/env python3
-"""est-sy342.2 (after the #787 review, round 2) — a titled-session create
-death is TYPED and TERMINAL, and a started park cannot be stretched by a
-wall-clock rollback.
+"""est-sy342.2 / est-sy342.34 — the titled-session create death under the
+est-sy342.34 contract: TYPED and TRANSIENT-UNDER-LADDER, and a started park
+cannot be stretched by a wall-clock rollback. The refill hold and the
+create-aware door signal are pinned in tests/test_fan_create_retry_scf34.py.
 
-Field shape (live v2.3.1, run 20261205-115318-hw-w2-apply-rung20, width 20):
-under a launch burst the gateway answers session.create slower than the CLI's
-30 s RPC budget and the child dies rc=1. The review's census of that run:
-EVERY one of the 60 titled-create captures is the ONE-LINE trailer
+Field history. The #787 review (v2.4.0) made the class terminal at attempt 1
+because a lookup miss cannot prove absence of commit and a re-drive could mint
+a second title. The 2026-12-06 field incident (live 2.3.1, runs
+20261206-140624-gateway-gil-diet-r4 et al.) re-ground the trade: at a full
+gateway, titled creates fail IN BURSTS and clear minutes later — 13 failed
+creates in 8 minutes across three runs, the door reading green the whole time,
+fans dead-lettering their rosters at one item per ~34 s because the instant
+refill supplied the next arrival into the burst. est-sy342.34 settles it:
 
-    No session found matching 'wf:...#a0' and a new titled session could not be created.
-
-— cause-blind: the core (hermes_cli.main._resolve_continue_arg) prints the
-trailer to stderr after ANY GatewayClientError and swallows the real cause
-into its logger (hermes_cli.gateway_session_store.create_titled_session), so
-the quiet runner's capture carries NO same-attempt cause signal at all. A
-timed-out reply additionally cannot be told from a committed create whose
-reply was lost (the gateway commits binding and title before returning,
-through the shielded writer), so a re-drive gated on a store lookup miss can
-mint a SECOND title for a create that already landed.
-
-The law this file pins, per the review's remedy ("keep attribution unknown
-and terminal" / "otherwise remove the unused rung and its knob"):
-
-  * the class (typed by #758) commits at attempt 1: typed, verbatim,
-    `unknown` cause — no re-drive, no convoy stamp, no second key, whatever
-    lines ride beside the trailer (real field capture, timeout pair, explicit
-    refusal, the review's mixed timeout+denial fixture, committed rows);
-  * #778's self-heal machinery stays deleted: no _create_retry_rung, no
-    _create_transient_cause, no `create_retry` run arg, no door create
-    special-case (a fast create death reads `other` by the general wall-clock
-    rule — invisible to red, exactly like every other typed child-side death);
+  * the class rides the TRANSIENT ladder (retry.transient, the run's backoff
+    schedule, retry_budget — no new knob; #778's rung/classifier/create_retry
+    stay deleted); the trailer death is STRUCTURAL zero tool calls, so a
+    MISSING state.db row is the shape of the death, not replay risk (see
+    _STRUCTURAL_ZERO_CLASSES). Positive billed-row evidence (api_calls > 0)
+    still keeps the death terminal at attempt 1, the #787 control unchanged;
+  * a committed-late create may mint a second title for the retried attempt —
+    accepted: the field's orphan rows carry api_call_count 0 and no client,
+    strictly cheaper than dead-lettering a roster;
+  * the class stays CAUSE-BLIND (the review census: 0/60 field captures
+    attributable): every capture shape — bare trailer, timeout pair, explicit
+    refusal, the mixed adversarial fixture — burns the SAME capped ladder. A
+    permanent denial now costs the node its retry.transient, not the roster;
+  * the author can still refuse the re-drive (retry {"transient": 0} keeps the
+    verbatim #787 shape);
   * _park_wait bounds elapsed on time.monotonic (a wall-clock step may not
     stretch a park the other owners still take — the round-2 probe measured
     62 s on a 2 s deadline with the wall-clock bound), and stop / quorum
@@ -65,12 +63,18 @@ def check(label, cond, detail=""):
 
 MARKER_A = "No session found matching 'wf:r:n:0:x.y#a0' and a new titled session could not be created."
 
+# Fast schedules everywhere in this file: the CAP is a count law, not a clock
+# law, and the per-file wall is a hang guard — the hold's TIME assertions live
+# in test_fan_create_retry_scf34.py.
+FAST_BACKOFF = {"base": 0.2, "ceiling": 1}
+
 def mk(run_id, nodes, **meta):
     r = RUNS / run_id
     shutil.rmtree(r, ignore_errors=True)
     (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": nodes}))
-    m = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 30}; m.update(meta)
+    m = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 30,
+         "retry_backoff": FAST_BACKOFF, "retry_budget": 12}; m.update(meta)
     (r / "run.json").write_text(json.dumps(m))
     return r
 
@@ -82,8 +86,8 @@ def wf_run(run_id, extra_env=None, timeout=180):
                               env=env, capture_output=True, text=True,
                               timeout=timeout).stdout.strip()
     except subprocess.TimeoutExpired as e:
-        # A terminal class must settle inside the leg; a still-re-driving
-        # engine burns the window — surface partial stdout, the checks below
+        # A capped leg must settle inside the window; a still-re-driving
+        # engine burns it — surface partial stdout, the checks below
         # then FAIL on spawn/attempt counts rather than crashing the file.
         return ((e.stdout or b"") if isinstance(e.stdout, bytes)
                 else (e.stdout or "")).strip() + "\nLEG_TIMEOUT"
@@ -119,8 +123,8 @@ check("unit: the pin still drives _classify_rc_output",
       wf._classify_rc_output("banner\n" + MARKER_A) == ("session_create_failed", MARKER_A))
 
 # ---- unit: #778's self-heal machinery stays DELETED (no knob, no classifier,
-# no rung, no attribution stamp — the review's "remove the unused rung and
-# its knob" alternative; nothing may quietly re-add a second title) ----
+# no rung, no attribution stamp — est-sy342.34 re-drives through the EXISTING
+# transient ladder; nothing may quietly re-add a second ladder) ----
 for _gone in ("_create_retry_rung", "_create_retry_conf", "_create_transient_cause"):
     check(f"unit: {_gone} is deleted, not orphaned", not hasattr(wf, _gone))
 check("unit: no create_cause attribution stamp survives in the runner",
@@ -128,17 +132,19 @@ check("unit: no create_cause attribution stamp survives in the runner",
 check("unit: create_retry is not a door run arg",
       '"create_retry"' not in (BUILD / "__init__.py").read_text())
 
-# ---- membership: terminal class, outside BOTH ladders ----
+# ---- membership (est-sy342.34): the class rides the TRANSIENT ladder ONLY ----
 check("session_create_failed is in ERROR_CLASSES", "session_create_failed" in wf.ERROR_CLASSES)
-check("it is NOT in the Q4 _RETRYABLE_CLASSES (no ladder burn)",
-      "session_create_failed" not in wf._RETRYABLE_CLASSES)
-check("it is NOT in _BOUNDED_RETRY_CLASSES (nothing re-drives it)",
+check("it IS in the Q4 _RETRYABLE_CLASSES (est-sy342.34 reverses #787's terminal contract)",
+      "session_create_failed" in wf._RETRYABLE_CLASSES)
+check("the structural-zero exception names ONLY the create death",
+      wf._STRUCTURAL_ZERO_CLASSES == frozenset({"session_create_failed"}))
+check("it is NOT in _BOUNDED_RETRY_CLASSES (no tool-progress re-drive)",
       "session_create_failed" not in wf._BOUNDED_RETRY_CLASSES)
 
 # ---- unit: the shared _park_wait is bounded on a MONOTONIC clock and a
-# started park is interruptible by stop AND by quorum cancel (the review's
-# round-2 asks, pinned at the helper so every park owner inherits the law;
-# the wall-clock rollback here is one-way and deterministic) ----
+# started park is interruptible by stop AND by quorum cancel (the #787 round-2
+# law, untouched by the reversal; pinned at the helper so every park owner
+# inherits it) ----
 _t0 = time.monotonic()
 _rolled = NS(time=lambda: time.time() - 10.0 if time.monotonic() - _t0 > 0.05 else time.time(),
              monotonic=time.monotonic, sleep=time.sleep)
@@ -167,12 +173,15 @@ shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True); RUNS.mkdir()
 (HOME / "fake.log").write_text("")
 
-# ---- e2e: EVERY create-death shape is TERMINAL at ONE spawn — the real
-# field capture (trailer only, the actual 60/60 census shape), the timeout
-# pair the rung's own claim rested on, an explicit refusal, the review's
-# mixed timeout-then-permission-denied adversarial fixture, and a committed-
-# row control. No retry event, no second --continue key, class kept verbatim. ----
-def terminal_leg(name, cause, row=None, timeout=90):
+# ---- e2e: EVERY create-death capture shape burns the SAME capped transient
+# ladder — the real field capture (trailer only, the actual 60/60 census
+# shape), the timeout pair, an explicit refusal, the review's mixed
+# timeout-then-permission-denied fixture, and the committed-zero-row shape.
+# Default retry.transient=2: THREE spawns, the ladder's own verdict
+# (transport_exhausted) with the class verbatim in attempts_log, retry events
+# loud, three distinct titled keys — the second-title concession est-sy342.34
+# accepts in exchange for the roster surviving the burst. ----
+def ladder_leg(name, cause=None, row=None, timeout=120):
     argv = HOME / f"argv-{name}.log"
     r = mk(name, [{"id": "a", "type": "agent", "goal": f"REVIEW scf {name}",
                    "schema": SCHEMA}])
@@ -187,53 +196,43 @@ def terminal_leg(name, cause, row=None, timeout=90):
     rec = rec_of(r, "a")
     evs = events(r)
     keys = cont_keys(argv)
-    check(f"e2e {name}: terminal at attempt 1 — one spawn, attempts 1, class "
-          "kept, zero retry events, ONE titled key ever requested",
-          rec["status"] == "failed" and rec.get("error_class") == "session_create_failed"
-          and rec.get("attempts") == 1 and spawns_of(name) == 1
-          and len(keys) == 1 and keys[0].endswith("#a0")
-          and not any("retry" in str(e.get("event")) for e in evs),
+    logged = [a for a in (rec.get("attempts_log") or [])
+              if a.get("error_class") == "session_create_failed"]
+    check(f"e2e {name}: the death burns the node's transient ladder — 3 spawns, "
+          "attempts 3, attempts_log verbatim, retry events, 3 distinct titled keys",
+          rec["status"] == "failed" and rec.get("error_class") == "transport_exhausted"
+          and rec.get("attempts") == 3 and spawns_of(name) == 3
+          and len(keys) == 3 and len(set(keys)) == 3
+          and len(logged) == 2
+          and any("retry" in str(e.get("event"))
+                  and e.get("error_class") == "session_create_failed" for e in evs),
           str(rec)[:300] + f" | spawns={spawns_of(name)} keys={keys}")
 
-terminal_leg("scf-field", "trailer")      # the verbatim field shape (0/60 attributable)
-terminal_leg("scf-pair", None)            # timeout pair + trailer: the rung's own trigger, now inert
-terminal_leg("scf-refusal", "refusal")    # explicit permission_denied
-terminal_leg("scf-mixed", "mixed")        # review's adversarial fixture
-terminal_leg("scf-row", None, row="1")    # committed create, zero billing: no second title
+ladder_leg("scf-field", "trailer")        # the verbatim field shape (0/60 attributable)
+ladder_leg("scf-pair")                    # timeout pair + trailer: #778's own trigger
+ladder_leg("scf-refusal", "refusal")      # explicit permission_denied: cause-blindness
+#   is the point — a permanent denial costs this node its capped ladder and the
+#   backoff, not the roster (the #787 failure mode that inverted the ruling).
+ladder_leg("scf-mixed", "mixed")          # review's adversarial fixture
+ladder_leg("scf-row", row="1")            # committed create, ZERO billing: positive
+#   zero-evidence proves the replay safe — the clearest reversal of #787's
+#   "no second title" posture.
 
-# ---- e2e STORM (the incident shape, 20261205-115318-hw-w2-apply-rung20: a
-# width-N fan-out dead-letters its items on a create burst): three lanes
-# launch the same tick, ONE shared create counter, door ON. Every item dies
-# terminal at attempt 1 — no re-drive multiplies the burst — and the ledger
-# says `other` for every death, so the class alone can never arm estate-wide
-# red. The shared counter also pins the fake's claims/<key>/N serialization:
-# concurrent cold-starts must not lose a draw (main's .gen flake fix is
-# subsumed by it — this leg is the surviving consumer of that property). ----
-r_s = mk("scf-storm", [{"id": c, "type": "agent", "goal": f"REVIEW scf storm {c}",
-                        "schema": SCHEMA} for c in "abc"], concurrency=3)
-wf_run("scf-storm", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
-                     "FAKE_CREATE_SHARED": "1",
-                     "FAKE_ATTEMPT_DIR": str(HOME / "att-storm"),
-                     "WORKFLOW_DOOR": "on"}, timeout=90)
-storm_ok = all(rec_of(r_s, c)["status"] == "failed"
-               and rec_of(r_s, c).get("error_class") == "session_create_failed"
-               and rec_of(r_s, c).get("attempts") == 1 for c in "abc")
-storm_rows = [r0 for _p in sorted(HOME.rglob("door.jsonl"))
-              for r0 in (json.loads(l) for l in _p.read_text().splitlines())
-              if r0.get("runner") == "scf-storm"]
-check("e2e storm: 3 simultaneous create deaths -> 3 terminal items, EXACTLY 3 "
-      "spawns (a re-driving engine would show up to 12), zero retry events",
-      storm_ok and spawns_of("scf-storm") == 3
-      and not any("retry" in str(e.get("event")) for e in events(r_s)),
-      f"spawns={spawns_of('scf-storm')}")
-check("e2e storm: the door ledger holds EXACTLY 3 rows — one per death — each "
-      "`other` (never convoy — the class is invisible to the estate storm signal)",
-      len(storm_rows) == 3 and all(r0.get("outcome") == "other" for r0 in storm_rows),
-      f"rows={len(storm_rows)} " + str(storm_rows)[:200])
-
-
-# ---- e2e: the deleted knob is INERT — a stray create_retry block cannot
-# re-arm a re-drive (there is nothing left to read it) ----
+# ---- e2e AUTHOR OPT-OUT: retry {"transient": 0} keeps the #787 shape exactly
+# (one spawn, attempts 1, class kept verbatim) — the reversal is the DEFAULT,
+# not a forced re-drive, and the stray `create_retry` key still does nothing
+# (10 spawns would mean the deleted knob was resurrected; the ladder caps at 3).
+r_z = mk("scf-zerocap", [{"id": "a", "type": "agent", "goal": "REVIEW scf zerocap",
+                          "schema": SCHEMA, "retry": {"transient": 0, "bounded": 0}}])
+wf_run("scf-zerocap", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
+                       "FAKE_ATTEMPT_DIR": str(HOME / "att-zerocap"),
+                       "WORKFLOW_DOOR": "off"}, timeout=90)
+check("e2e opt-out: retry.transient=0 keeps the death terminal at attempt 1, "
+      "class verbatim (the author can still refuse the re-drive)",
+      rec_of(r_z, "a")["status"] == "failed"
+      and rec_of(r_z, "a").get("error_class") == "session_create_failed"
+      and rec_of(r_z, "a").get("attempts") == 1 and spawns_of("scf-zerocap") == 1,
+      str(rec_of(r_z, "a"))[:300])
 r_co = mk("scf-inert", [{"id": "a", "type": "agent", "goal": "REVIEW scf inert",
                          "schema": SCHEMA}])
 _m = json.loads((r_co / "run.json").read_text()); _m["create_retry"] = {"cap": 9, "base_s": 0.05}
@@ -241,13 +240,15 @@ _m = json.loads((r_co / "run.json").read_text()); _m["create_retry"] = {"cap": 9
 wf_run("scf-inert", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
                      "FAKE_ATTEMPT_DIR": str(HOME / "att-inert"), "WORKFLOW_DOOR": "off"},
          timeout=90)
-check("e2e inert: create_retry meta changes nothing (1 spawn, attempts 1)",
-      spawns_of("scf-inert") == 1 and rec_of(r_co, "a").get("attempts") == 1,
+check("e2e inert: the deleted create_retry knob STILL does nothing — the burn is "
+      "the transient cap (3 spawns), not the knob's cap 9 (which would show 10)",
+      spawns_of("scf-inert") == 3
+      and rec_of(r_co, "a").get("attempts") == 3,
       f"spawns={spawns_of('scf-inert')}")
 
 # ---- e2e CONTROLS: positive ledger evidence and the harvest law keep their
-# shapes without the rung (billed row -> terminal; schema-valid fence ->
-# partial; #4 harvest law never needed the rung) ----
+# #787 shapes under the reversal (billed row -> terminal at one spawn;
+# schema-valid fence -> partial; #4 harvest law never needed the ladder). ----
 r_api = mk("scf-api", [{"id": "a", "type": "agent", "goal": "REVIEW scf api",
                         "schema": SCHEMA}])
 wf_run("scf-api", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
@@ -267,36 +268,6 @@ check("e2e control: a schema-valid fence on a create death still commits partial
       rec_of(r_f, "a")["status"] == "partial" and spawns_of("scf-fenced") == 1
       and not any("retry" in str(e.get("event")) for e in events(r_f)),
       str(rec_of(r_f, "a"))[:300])
-
-# ---- e2e door LEDGER: create deaths are NOT convoy (neither the timeout-pair
-# nor the refusal shape): the class is invisible to the estate storm signal by
-# the general wall-clock rule, so a permanent denial — or a create storm —
-# never arms estate-wide red from this death alone. Door ON for these runs. ----
-r_l = mk("scf-ledger", [{"id": "a", "type": "agent", "goal": "REVIEW scf ledger",
-                         "schema": SCHEMA}])
-wf_run("scf-ledger", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
-                      "FAKE_ATTEMPT_DIR": str(HOME / "att-ledger"),
-                      "WORKFLOW_DOOR": "on"}, timeout=90)
-r_l2 = mk("scf-ledger-refusal", [{"id": "a", "type": "agent",
-                                  "goal": "REVIEW scf ledger refusal",
-                                  "schema": SCHEMA}])
-wf_run("scf-ledger-refusal", {"FAKE_MODE": "create_fail", "FAKE_CREATE_FAILS": "99",
-                              "FAKE_CREATE_CAUSE": "refusal",
-                              "FAKE_ATTEMPT_DIR": str(HOME / "att-ledger2"),
-                              "WORKFLOW_DOOR": "on"}, timeout=90)
-cand = [p for p in HOME.rglob("door.jsonl")]
-dp = cand[0] if cand else None
-rows = [json.loads(l) for l in dp.read_text().splitlines()] if dp else []
-pair_rows = [r0 for r0 in rows if r0.get("runner") == "scf-ledger"]
-ref_rows = [r0 for r0 in rows if r0.get("runner") == "scf-ledger-refusal"]
-check("door ledger: a timeout-shaped create death is `other`, NOT convoy "
-      "(at 3342ee93 it stamped convoy and armed red on the wrong thing)",
-      dp is not None and len(pair_rows) >= 1
-      and all(r0.get("outcome") == "other" for r0 in pair_rows),
-      str(dp) + " " + str(rows)[:300])
-check("door ledger: an explicit refusal is likewise not convoy",
-      len(ref_rows) >= 1 and all(r0.get("outcome") != "convoy" for r0 in ref_rows),
-      str(ref_rows)[:300])
 
 print(f"TOTAL {'PASS' if ok else 'FAIL'}")
 raise SystemExit(0 if ok else 1)
