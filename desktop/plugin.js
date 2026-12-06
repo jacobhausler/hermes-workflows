@@ -462,7 +462,25 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-gate-question-size': '1rem',
   '--wf-route-tint-count': '6',
   '--wf-touch': '44px',
-  '--wf-status-finished': 'color-mix(in oklab, var(--ui-success, #3fb97f) 70%, var(--ui-text-tertiary, #83878c))'
+  // Parity lap (RC11 deltas, frames 01/16/19/22/23): the generation's accent
+  // is a FIXED blue, mapped at theme-var level over .wf-rc11-root below — a
+  // raw var(--ui-accent) measured deck orange #e8934a, the token the spec
+  // forbids porting. Status floors are frame-measured: wires ride the 16-pack
+  // floors, words the 19/23 set (failed rose #d7677a, the sage mix re-ground
+  // toward the frame #709B88). Row/band rules and the blue-tint chip border
+  // close the absent-hairline deltas (01: #1a1f2d exists nowhere; 23: the
+  // 640 pack measures #252F46 band rules; 03/10: rgba(130,177,255,.15)).
+  '--wf-status-finished': 'color-mix(in oklab, var(--ui-success, #3fb97f) 40%, var(--ui-text-tertiary, #83878b))',
+  '--wf-accent': '#5883f6',
+  '--wf-edge-running': '#82b1ff',
+  '--wf-status-running': '#5883f6',
+  '--wf-status-held': '#ebbd76',
+  '--wf-status-failed': '#d7677a',
+  '--wf-status-neutral': '#83878b',
+  '--wf-row-rule': '#1a1f2d',
+  '--wf-band-rule': '#252f46',
+  '--wf-chip-border': 'rgba(130,177,255,.15)',
+  '--wf-elevated': '#171c24'
 })
 // JS-side mirrors of the registered rows — one source, so a deck reading the
 // CSS var and the renderer can never disagree.
@@ -1618,7 +1636,9 @@ export function Pill({ run, sid, open, onToggle }) {
       display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: 280,
       fontSize: '0.6875rem', padding: '2px 8px', borderRadius: 8,
       // RC11: an OPEN pill is a pressed surface, not an inset shadow ring.
-      background: open ? 'var(--wf-selected)' : 'var(--ui-sidebar-surface-background, var(--card))',
+      // Parity (14-empty: "rail rides the host sidebar surface instead of the
+      // recess token"): the closed rail interior is the measured recess #020408.
+      background: open ? 'var(--wf-selected)' : 'var(--wf-recessed)',
       // A box-shadow inside the `border` shorthand is an invalid declaration
       // the browser drops WHOLE (the open pill would lose its border — an
       // inverted signal): the ring rides its own real property, and both
@@ -2320,7 +2340,6 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // retry leaves up to three static 3px ticks PLUS the exact count — scars
   // persist after a successful retry; they never multiply the card.
   const scars = m && m.attempts > 1 ? Math.min(Math.max((m.attempts | 0) - 1, 0), 3) : 0
-  const glow = hovered ? (tone.shadowHover || tone.shadow) : tone.shadow
   return jsxs(
     'div',
     {
@@ -2346,7 +2365,8 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
               : tone.borderColor,
         borderStyle: 'solid',
         boxShadow: 'none',
-        transform: hovered && !tone.calm ? 'translateY(-1px)' : undefined,
+        // RC11 (16-sparse): no hover translateY — the lift is not on the
+        // frame; motion at a card is the admitted glyph pulse only.
         animationDelay: motion.delay
       },
       children: [
@@ -2416,14 +2436,20 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
 // short stack of cards so N children read as N, not as one card run N times.
 
 const EDGE_TONE = {
-  // RC11: a finished wire reads the MIXED sage (never bare success green);
+  // RC11: wire floors are FRAME-MEASURED (16-sparse pack: sage #8bc7ac,
+  // running-wire #82b1ff, held #ebbd76, failed #ff9997, queued #1d263c,
+  // neutral #83878b). The accent floors never fire on a themed host because
+  // it defines --ui-accent; they exist for hosts without the theme map.
+  // Inside .wf-rc11-root --ui-accent IS the generation blue #5883f6 (mapped
+  // in the emitted sheet), so a running wire can never wear host orange.
+  // A finished wire reads the MIXED sage (never bare success green);
   // the mix rides --wf-status-finished over the host vars underneath.
-  done: 'var(--wf-status-finished, var(--ui-success, var(--ui-accent)))',
-  running: 'var(--ui-accent)',
-  held: 'var(--ui-warning, var(--ui-accent))',
-  failed: 'var(--ui-danger, var(--ui-text-tertiary))',
-  pending: 'var(--ui-stroke-secondary)',
-  skipped: 'var(--ui-text-tertiary)'
+  done: 'var(--wf-status-finished, var(--ui-success, #8bc7ac))',
+  running: 'var(--ui-accent, var(--wf-edge-running))',
+  held: 'var(--ui-warning, #ebbd76)',
+  failed: 'var(--ui-danger, #ff9997)',
+  pending: 'var(--ui-stroke-secondary, #1d263c)',
+  skipped: 'var(--ui-text-tertiary, var(--wf-status-neutral))'
 }
 
 // Wall-meter word tones (Vitals). Declared here, right after EDGE_TONE:
@@ -2433,25 +2459,32 @@ const METER_TONE = { 'on-track': EDGE_TONE.running, 'near-wall': EDGE_TONE.held,
 
 // ONE tone vocabulary for every reader (issue #48): the rail pill (pillModel),
 // the canvas NodeCard, the mini-DAG pill, the edges and the timeline all read
-// this table — colours come from EDGE_TONE (the single literal palette), so a
-// forked palette is impossible by construction. state x intensity ->
-// {color, borderColor, shadow, calm, ui}.
-// Laws: running/held glow (shadow); EVERY terminal state (done/failed/stopped/
-// skipped) is calm: shadow null — terminal states stop every animation. failed
-// stays LOUD through its static red borderColor tint, not a glow.
+// this table — colours come from the tone rows below (the single literal
+// palette), so a forked palette is impossible by construction. state x
+// intensity -> {color, borderColor, calm, ui}.
+// Laws: EVERY terminal state (done/failed/stopped/skipped) is calm: terminal
+// states stop every animation. failed stays LOUD through its static rose
+// tint, not a glow.
+// RC11 parity (16-sparse: "the glow branch is deleted, not layered"): the
+// shadow/shadowHover columns are GONE — NodeCard rendered boxShadow:'none'
+// beside a computed glow nobody read, and the hover translateY lift was never
+// exercised on the frame. Dead scaffolding leaves with its subject. Word tones
+// relocate status to the 19-gallery set (blue #5883f6, amber #ebbd76, rose
+// #d7677a) — brighter than the wire floors because text on #0d1014 measures
+// differently than a 1px stroke.
 // 2.1 (D10/D11, P18/N06): the pulseMs/gate/breathe columns and the GATE_PULSE
 // 1600ms / BREATHE 2600ms keyframes are DELETED — held/running motion is now
 // admitted through the shared allocator and rides the registered
-// --dur-attention / --dur-pulse-* sheet; pending is a static neutral dashed
-// mark plus its word (DESIGN rejected list: "breathing pending state").
+// --dur-attention / --dur-pulse-* sheet; pending is a static neutral mark plus
+// its word (DESIGN rejected list: "breathing pending state").
 export const NODE_TONE = {
-  pending: { color: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, shadow: null, calm: false, ui: 'muted' },
-  running: { color: EDGE_TONE.running, borderColor: EDGE_TONE.running, shadow: '0 0 10px 0 color-mix(in srgb, var(--ui-accent) 30%, transparent)', shadowHover: '0 2px 14px 1px color-mix(in srgb, var(--ui-accent) 45%, transparent)', calm: false, ui: 'accent' },
-  held: { color: EDGE_TONE.held, borderColor: EDGE_TONE.held, shadow: '0 0 10px 0 color-mix(in srgb, var(--ui-warning, var(--ui-accent)) 26%, transparent)', calm: false, ui: 'warn' },
-  done: { color: EDGE_TONE.done, borderColor: EDGE_TONE.done, shadow: null, calm: true, ui: 'good' },
-  failed: { color: EDGE_TONE.failed, borderColor: 'color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 70%, transparent)', shadow: null, calm: true, ui: 'bad' },
-  stopped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, shadow: null, calm: true, ui: 'muted' },
-  skipped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, shadow: null, calm: true, ui: 'muted' }
+  pending: { color: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, calm: false, ui: 'muted' },
+  running: { color: 'var(--wf-status-running)', borderColor: 'var(--wf-status-running)', calm: false, ui: 'accent' },
+  held: { color: 'var(--wf-status-held)', borderColor: 'var(--wf-status-held)', calm: false, ui: 'warn' },
+  done: { color: EDGE_TONE.done, borderColor: EDGE_TONE.done, calm: true, ui: 'good' },
+  failed: { color: 'var(--wf-status-failed)', borderColor: 'color-mix(in srgb, var(--wf-status-failed) 70%, transparent)', calm: true, ui: 'bad' },
+  stopped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' },
+  skipped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' }
 }
 // The ask vocabulary says 'waiting', the read model says 'pending' — the SAME
 // entry, not a twin: one table, one voice.
@@ -2496,7 +2529,9 @@ export const MOTION_TOKENS=Object.freeze({
 
 // @scope stylesheet-identity begin (bd_2026-11-13-s20-motion-style)
 // Hoisted animation CSS (#48): ONE <style>, injected once by PolishStyles,
-// deduped by React 19 via a stable href. The href no longer carries a
+// identified by a data-href content digest (the href attribute itself is
+// RC11-poison: a style-with-href is a LINKED sheet whose children Chromium
+// never parses — see the injector). The identity no longer carries a
 // hand-bumped version counter ("BUMP THE NUMBER per CSS edit" retired) — it
 // is a CONTENT DIGEST (FNV-1a/64, decimal) over the FULL emitted bytes: the
 // identity of the emitted sheet is determined by every byte of the children
@@ -2522,7 +2557,18 @@ export function styleHrefFor (css) { return `hermes-workflows.${fnv1a64(css)}.cs
 // live in tests/ship20-style-identity.golden.css (regenerated by
 // updating the golden CSS fixture for each intentional sheet change; the
 // content digest in STYLE_HREF re-versions the emission automatically).
-const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n${Object.keys(WF_STATE_TOKENS).map(k => `  ${k}: ${WF_STATE_TOKENS[k]};`).join('\n')}\n}`
+const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n${Object.keys(WF_STATE_TOKENS).map(k => `  ${k}: ${WF_STATE_TOKENS[k]};`).join('\n')}}\n` +
+  // RC11 parity (delta theme: 'raw host --ui-accent ungrounded'): the
+  // generation's accent is mapped at theme-var level INSIDE the plugin root
+  // only — host chrome outside keeps its own accent, every plugin surface
+  // reads the measured blue. The fleet row rules/grid live here because the
+  // 44px-law geometry and the FIX-RC1 #6 responsive law need a real sheet
+  // (@media cannot ride an inline style).
+  `.wf-rc11-root { --ui-accent: var(--wf-accent); }\n` +
+  `.wf-fleet-row + .wf-fleet-row { border-top: 1px solid var(--wf-row-rule); }\n` +
+  `.wf-fleet-grid { display: grid; grid-template-columns: auto var(--wf-touch); gap: 10px; align-items: center; }\n` +
+  `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, auto); gap: 0 6px; justify-items: end; }\n` +
+  `@media (max-width: 1050px) { .wf-fleet-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) var(--wf-touch); } .wf-fleet-grid > .wf-fleet-ledger { grid-column: span 2; grid-template-columns: repeat(2, minmax(0, 1fr)); } }`
 // 2.1 (Wave 1c): the admitted effect vocabulary. Every live animation names a
 // REGISTERED duration/easing token — running glyphs on the fresh/quiet pulses,
 // the held attention pull (constant visible base via --wf-gate-nag-luminance,
@@ -2534,10 +2580,15 @@ export const STYLE_HREF = styleHrefFor(MOTION_CSS)
 
 // The single hoisted style injector (the ONLY style-element call in the file).
 // Styles only plugin-owned @keyframes and custom properties — never global
-// page chrome. Pure, so duplicate registrations emit the identical href and
-// React 19 href dedupe collapses them into the one sheet.
+// page chrome. RC11 parity root fix (deltas 01/23: "the entire RC11 token
+// layer is inert as rendered"): an <style> carrying href is a LINKED sheet —
+// HTML forbids parsing its children (rig probe: cssRules=0; the href-free A/B
+// parses). The content digest therefore rides data-href: identity stays
+// byte-exact, and the ONE-sheet law is carried by the pinned single mount
+// (ship20-style-identity.mjs counts the call sites) instead of React's href
+// dedupe — which is exactly the attribute that poisoned the sheet.
 export function PolishStyles() {
-  return jsx('style', { 'data-plugin': ID, href: STYLE_HREF, children: MOTION_CSS })
+  return jsx('style', { 'data-plugin': ID, 'data-href': STYLE_HREF, children: MOTION_CSS })
 }
 // @scope stylesheet-identity end
 
@@ -4309,45 +4360,51 @@ function SkeletonRows({ rows = 5, h = 71 }) {
   ] })
 }
 /** RC11: the per-status corner glyph — the state word always rides beside it;
- *  nothing renders as glyph-only. */
-const STATUS_GLYPH = { running: '▸', held: HELD_GLYPH, failed: '!', done: '✓', partial: '◐',
+ *  nothing renders as glyph-only. Parity laps (01/22): the budget-cap law is
+ *  '! Budget exhausted' neutral (partial loses the ◐ half-disk) and the
+ *  running identity is the thin U+203A chevron the frame paints, not ▸. */
+const STATUS_GLYPH = { running: '›', held: HELD_GLYPH, failed: '!', done: '✓', partial: '!',
   interrupted: '!', stopped: '□', skipped: '·', cancelled: '·', budget: '!', pending: '⋯', waiting: '⋯', stale: '!' }
 function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').toLowerCase()] || '⋯' }
 /** RC11 (surface: hygiene strip): the census rides as a pill bar — Live /
- *  Done / Unowned / Asks, each r8 recessed under a hairline with neutral
- *  tabular ink; the Asks pill IS the decision door ('Held — awaiting
- *  {requester}'). The note line names the basis and the numeric law. */
-function HygieneStrip({ census, data, runs, coverage, firstHeld, asksGo }) {
-  const pillBox = { display: 'inline-flex', alignItems: 'baseline', gap: 6, height: 28, padding: '0 10px',
-    borderRadius: 8, background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
-    color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums', fontSize: 11 }
+ *  Done / Unowned / Asks, each a chip-family pill (44px touch law, r8 rect
+ *  law, recessed fill, the blue-tint hairline rgba(130,177,255,.15) measured
+ *  at 03/10, 13px/600 neutral tabular ink); the Asks pill IS the decision
+ *  door ('Held — awaiting {requester}'). The matching-runs attribution line
+ *  is placed by the pane BELOW the filter band (01: placement delta), never
+ *  above it. */
+function HygieneStrip({ census, data, firstHeld, asksGo }) {
+  const pillBox = { display: 'inline-flex', alignItems: 'baseline', gap: 6, height: 'var(--wf-touch)',
+    padding: '0 12px', borderRadius: 8, background: 'var(--wf-recessed)',
+    border: '1px solid var(--wf-chip-border)',
+    color: 'var(--ui-text-secondary)', fontVariantNumeric: 'tabular-nums', fontSize: 13, fontWeight: 600 }
   // Cold mount: no payload means unknown, never a zero in costume — the
   // honest stub geometry ('?') that the pre-RC11 census row shipped.
   const cell = (n) => data ? countCell(n, '?') : '?'
   const asksTitle = firstHeld?.held_gate
     ? `Held — awaiting ${gateRequester(firstHeld.held_gate, firstHeld.owner)}`
     : 'No unresolved decisions'
-  return jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px' }, children: [
-    jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 9 }, 'aria-label': 'fleet census — run-derived counts', children: [
-      jsx('span', { style: pillBox, children: `Live · ${cell(census.live)}` }, 'hy-live'),
-      jsx('span', { style: pillBox, children: `Done · ${cell(census.done)}` }, 'hy-done'),
-      jsx('span', { style: pillBox, children: `Unowned · ${cell(census.unowned)}` }, 'hy-unowned'),
-      jsx('button', { type: 'button', disabled: !firstHeld, title: asksTitle, onClick: asksGo,
-        style: { ...pillBox, cursor: firstHeld ? 'pointer' : 'default', opacity: firstHeld ? 1 : 0.55,
-          font: 'inherit' }, children: `Asks · ${cell(census.asks)}` }, 'hy-asks')
-    ] }),
-    jsx('span', { style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums' },
-      // ONE string: the census attribution is a single ledger line, never a
-      // fragment tree (the same contract the render pins read).
-      children: `${data ? `${(runs || []).length} matching runs` : 'runs unknown'} · All · API counts exact, magnitudes 2 significant figures, missing values —${coverage || ''}` }, 'hy-note')
+  return jsxs('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 9, padding: '6px 8px' }, 'aria-label': 'fleet census — run-derived counts', children: [
+    jsx('span', { style: pillBox, children: `Live · ${cell(census.live)}` }, 'hy-live'),
+    jsx('span', { style: pillBox, children: `Done · ${cell(census.done)}` }, 'hy-done'),
+    jsx('span', { style: pillBox, children: `Unowned · ${cell(census.unowned)}` }, 'hy-unowned'),
+    // fontFamily (longhand) — a font:'inherit' SHORTHAND after the spread
+    // resets the spread's fontSize/fontVariantNumeric (01: the Asks pill
+    // computed 14px/non-tabular beside its 11px/tabular siblings).
+    jsx('button', { type: 'button', disabled: !firstHeld, title: asksTitle, onClick: asksGo,
+      style: { ...pillBox, cursor: firstHeld ? 'pointer' : 'default', opacity: firstHeld ? 1 : 0.55,
+        fontFamily: 'inherit' }, children: `Asks · ${cell(census.asks)}` }, 'hy-asks')
   ] })
 }
-/** The fleet row — 2.1 two-baseline re-cut (P26, D18): baseline 1 = identity
- *  (glyph, instance label, demoted template COLUMN, @origin, this-chat);
- *  baseline 2 = the ONE fact to act on at 13px UNABRIDGED — the held question
- *  is not truncated behind an 8rem meta column (deleted), interrupted keeps
- *  its exact 'interrupted · x/y' bare fraction, a failed reason stays
- *  readable. Line-2 rides the row body; 11px stays attribution/census only. */
+/** The fleet row — RC11 three-line anatomy (01/03/23): line 1 = identity at
+ *  15px/600 (instance label, demoted template column, this-chat); line 2 =
+ *  the status glyph + status word IN the status tone, then the ONE fact to
+ *  act on unabridged at 13px (the held question is not truncated behind a
+ *  meta column); line 3 = the CAPS provenance tier — a separate tracked
+ *  uppercase line 'REAL ENGINE · @owner', never a lowercase inline '@origin'
+ *  riding the identity row. The right side is the 4-column label-over-value
+ *  ledger (RUN WALL / INPUT / API CALLS / COST — exact, tabular, CAPS 10px
+ *  600 tracked over 14px/600 values) beside the 44×44 r8 open-arrow square. */
 export function PaneRow({ run, thisChat }) {
   const t = templateTag(run)
   const open = () => {
@@ -4355,64 +4412,82 @@ export function PaneRow({ run, thisChat }) {
     $selNode.set(null)
     host.navigate('/workflows')
   }
+  const tone = NODE_TONE[run.status] || NODE_TONE.pending
   let fact
   if (run.status === 'held') fact = run.held_gate?.question || `gate · ${run.held_gate?.id || 'unknown'}`
-  else if (run.status === 'failed') fact = run.runner_exit?.reason || 'failed'
-  else if (run.status === 'interrupted') fact = `interrupted · ${pillProgress(run)}`
+  else if (run.status === 'failed') fact = run.runner_exit?.reason || ''
+  else if (run.status === 'interrupted') fact = pillProgress(run)
   else if (run.status === 'running') {
     const idle = run.metrics ? idleS(run.metrics) : null
     fact = [`${pillProgress(run)} ended nodes`, runClock(run).label && `run ${runClock(run).label}`, idleCell(idle)].filter(Boolean).join(' · ')
-  } else fact = ago(run.updated) || '—'
+  } else fact = ago(run.updated) || ''
+  const word = statusLabel(run.status)
+  // The frame paints the row status word sentence-cased ('◇ Held — awaiting
+  // Mira'); the ledger law stays verbatim under the cosmetic lift.
+  const shownWord = word ? word.charAt(0).toUpperCase() + word.slice(1) : word
+  // The word speaks once: a fact that merely repeats the status word (a
+  // bare 'failed') never doubles as 'Failed — failed'.
+  const showFact = fact && fact.toLowerCase() !== word.toLowerCase()
+  // ONE cells binding feeds the label row and the value row of the grid.
+  const cells = [
+    ['RUN WALL', runClock(run).label || '—'],
+    ['INPUT', run.metrics?.tokens_in != null ? tokenMag(run.metrics.tokens_in) : '—'],
+    ['API CALLS', run.metrics?.api_calls != null ? exactCount(run.metrics.api_calls) : '—'],
+    ['COST', run.metrics?.cost != null ? usd(run.metrics.cost) : '—']
+  ]
   return jsx(PanelListRow, {
     active: false,
-    // RC11 (F3): rows lead with glyph+word+provenance — the Dot is gone; the
-    // status glyph carries the tone, the fact baseline carries the words.
-    lead: jsx('span', { 'aria-hidden': true, title: statusLabel(run.status),
-      style: { color: (NODE_TONE[run.status] || NODE_TONE.pending).color, fontSize: 11 },
-      children: statusGlyph(run.status) }),
+    // RC11 (F3, three-line anatomy): no lead column — the glyph rides the
+    // status word on line 2, in the status tone.
+    lead: null,
     title: jsxs('span', {
-      style: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 },
+      style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
       children: [
         jsxs('span', {
           className: 'inline-flex min-w-0 items-center gap-1',
           children: [
-            jsx('span', { className: 'truncate', children: displayTitle(run) }),
+            jsx('span', { className: 'truncate', style: { fontSize: 15, fontWeight: 600 }, children: displayTitle(run) }),
             // The template COLUMN (the fleet view has the width for it).
             // Unlabeled runs resolve to name, so the column prints only when it
             // is a genuinely SECOND fact (templateTag nulls the duplicate).
             t ? jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: 'template', children: t }) : null,
-            // Agent-first: who launched it, on EVERY row — including the honest
-            // word 'unknown'. Never a fabricated name.
-            jsx('span', { className: 'shrink-0 text-[0.6875rem] text-(--ui-text-tertiary)', title: `launched by @${run.origin || 'unknown'}`, children: `@${run.origin || 'unknown'}` }),
             thisChat ? jsx(PanelPill, { tone: 'muted', children: 'this chat' }) : null
           ]
         }),
-        // Baseline 2: the ONE fact to act on — 13px, unabridged, wrapping.
-        jsx('span', {
-          className: 'leading-snug text-(--ui-text-secondary)',
-          // P26 fact baseline is 13px (two-baseline body law) — an inline
+        // Line 2: glyph + status word in the tone, then the actable fact.
+        jsxs('span', {
+          // 13px fact baseline is the two-baseline body law (P26) — an inline
           // style, not a novel bracket class on a purged host build.
-          style: { whiteSpace: 'normal', fontSize: '0.8125rem' },
-          children: fact
+          style: { whiteSpace: 'normal', fontSize: '0.8125rem', lineHeight: 1.35 },
+          children: [
+            jsx('span', { style: { color: tone.color, fontWeight: 600 }, children: `${statusGlyph(run.status)} ${shownWord}` }),
+            showFact ? jsx('span', { style: { color: 'var(--ui-text-secondary)' }, children: ` — ${fact}` }) : null
+          ]
+        }),
+        // Line 3: the CAPS provenance tier. Agent-first law survives: every
+        // row names who launched it, honest 'unknown' included, never a
+        // fabricated name.
+        jsx('span', {
+          style: { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)',
+            textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' },
+          title: `launched by @${run.origin || 'unknown'}`,
+          children: `REAL ENGINE · @${run.origin || 'unknown'}`
         })
       ]
     }),
-    // 44px open-arrow (fleet anatomy): the meta slot carries the arrow, not a
-    // truncated fact column (the 8rem truncate is deleted, D18).
-    // RC11 (surface: fleet): the row's right side is the 4-metric ledger grid
-    // (wall · input · api · cost — exact, tabular) beside the 44×44
-    // open-arrow square; an absent metric reads the dash, never a zero.
-    meta: jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 10 }, children: [
-      jsx('span', {
-        style: { display: 'grid', gridTemplateColumns: 'auto auto', gap: '0 6px', fontSize: 11,
-          fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-tertiary)', textAlign: 'right' },
-        children: [
-          'run', runClock(run).label || '—',
-          'in', run.metrics?.tokens_in != null ? tokenMag(run.metrics.tokens_in) : '—',
-          'api', run.metrics?.api_calls != null ? exactCount(run.metrics.api_calls) : '—',
-          'cost', run.metrics?.cost != null ? usd(run.metrics.cost) : '—'
-        ] }),
-      jsx('span', { 'aria-hidden': true, className: 'shrink-0', style: { width: 44, height: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--wf-hairline)', borderRadius: 6 }, children: '↗' })
+    // 44px open-arrow (fleet anatomy): the meta slot carries the ledger + the
+    // arrow, not a truncated fact column (the 8rem truncate is deleted, D18).
+    // The .wf-fleet-grid/.wf-fleet-ledger classes ride the ONE emitted sheet
+    // (the FIX-RC1 #6 responsive law needs a real @media, not an inline style).
+    meta: jsxs('span', { className: 'wf-fleet-grid', children: [
+      jsxs('span', { className: 'wf-fleet-ledger', style: { fontVariantNumeric: 'tabular-nums', textAlign: 'right' }, children: [
+        // Row 1: the CAPS micro-labels; row 2: the values. Grid auto-flow
+        // places the label run first, the value run second — four columns,
+        // labels over values, the frame's exact stack.
+        ...cells.map(([label], i) => jsx('span', { style: { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-secondary)' }, children: label }, `l${i}`)),
+        ...cells.map(([, value], i) => jsx('span', { style: { fontSize: 14, fontWeight: 600, color: 'var(--ui-text-primary, #dbe0e5)' }, children: value }, `v${i}`))
+      ] }, 'fleet-ledger'),
+      jsx('span', { 'aria-hidden': true, className: 'shrink-0', style: { width: 'var(--wf-touch)', height: 'var(--wf-touch)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--wf-hairline)', borderRadius: 8 }, children: '↗' })
     ] }),
     onSelect: open,
     rowKey: run.id
@@ -4443,14 +4518,12 @@ export function WorkflowsPane() {
   const runtimeSid = useValue(focusAtom(host?.state?.focusedSessionId))
   const storedSid = useValue(focusAtom(host?.state?.focusedStoredSessionId))
   const runs = data?.runs || []
-  const owned = new Set(ownedRuns(runs, runtimeSid, storedSid).map(r => r.id))
   // Fleet landing (2.1 consolidation): pills All/Held/Interrupted/Running/
   // Finished correspond 1:1 to identically named sections; All is their
   // union. Uncapped index; held-first attention ordering; every row keeps
-  // its exact status.
-  const fleet = fleetModel(runs, null)
-  const census = fleetCensus(runs)
-  const firstHeld = fleet.held[0]
+  // its exact status. (RC11: the model is computed from the SEARCH-filtered
+  // set further below — one fleetModel site, census and sections agree.)
+  const owned = new Set(ownedRuns(runs, runtimeSid, storedSid).map(r => r.id))
   const jumpToAsk = () => {
     if (!firstHeld) return
     const gateId = firstHeld.held_gate?.id
@@ -4478,47 +4551,85 @@ export function WorkflowsPane() {
     coverage = ` · loaded ${loaded} of ${total}`
   else if (truncated)
     coverage = ` · first ${loaded} loaded — more unknown (page cap)`
-  const pill = (name, key, n) => jsx('button', {
-    type: 'button', 'aria-pressed': (key || 'All') === filter,
-    onClick: () => setFilter(key || 'All'),
+  // RC11 (01/03/23 fleet anatomy): the filter band is a 44px tab row — the
+  // chips carry LABELS only (counts ride the group bars, 01 chip-copy delta),
+  // the active state is the measured #171c24 pressed fill under an accent
+  // border (the superseded --ui-bg-secondary bg-fill is deleted, not layered),
+  // and the whole band carries the 'Search name or run ID' field the frame
+  // measures at h=43/44. The query filters the census, the sections, and the
+  // matching-runs line — pills and search recount exactly together (deck
+  // acceptance: 'pill clicks re-count exactly').
+  const [query, setQuery] = useState('')
+  const q = query.trim().toLowerCase()
+  const shown = q
+    ? runs.filter(r => r && [displayTitle(r), r.name, r.id, r.origin].some(v => String(v || '').toLowerCase().includes(q)))
+    : runs
+  const fleet = fleetModel(shown, null)
+  const census = fleetCensus(shown)
+  const firstHeld = fleet.held[0]
+  const pill = name => jsx('button', {
+    type: 'button', 'aria-pressed': name === filter,
+    onClick: () => setFilter(name),
     style: {
-      cursor: 'pointer', fontSize: 11, padding: '2px 8px', borderRadius: 999, fontVariantNumeric: 'tabular-nums',
-      border: `1px solid ${filter === name ? 'var(--ui-accent)' : 'var(--ui-stroke-secondary)'}`,
-      background: filter === name ? 'var(--ui-bg-secondary, transparent)' : 'transparent',
+      cursor: 'pointer', height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 10,
+      fontSize: 13, fontVariantNumeric: 'tabular-nums',
+      border: `1px solid ${name === filter ? 'var(--wf-accent)' : 'var(--wf-hairline)'}`,
+      background: name === filter ? 'var(--wf-elevated)' : 'transparent',
       color: 'var(--ui-text-secondary)'
     },
-    children: `${name} ${n}`
+    children: name
   }, name)
+  const search = jsx('input', {
+    type: 'search', value: query, placeholder: 'Search name or run ID',
+    'aria-label': 'Search name or run ID',
+    onChange: e => setQuery(String(e?.target?.value ?? '')),
+    style: {
+      flex: '1 1 130px', minWidth: 130, boxSizing: 'border-box', height: 'var(--wf-touch)',
+      padding: '0 12px', fontSize: 13, borderRadius: 8,
+      background: 'var(--wf-recessed)', border: '1px solid var(--wf-chip-border)',
+      color: 'var(--ui-text-secondary)', outline: 'none'
+    }
+  }, 'fleet-search')
   const sections = [
-    ['Held', 'held', fleet.held],
-    ['Interrupted', 'interrupted', fleet.interrupted],
-    ['Running', 'running', fleet.running],
-    ['Finished', 'finished', fleet.finished]
+    ['Held', fleet.held],
+    ['Interrupted', fleet.interrupted],
+    ['Running', fleet.running],
+    ['Finished', fleet.finished]
   ]
   const group = (title, list) => (list.length
     ? [
-        // RC11: the band strip — recessed, gray ink, NO status tint.
+        // RC11 (01/23 band law): a 42px inset band, sentence-case 'Held · 2'
+        // at 13px/600 secondary, under a brighter TOP rule (#252F46) and no
+        // bottom hairline — the superseded 17px uppercase strip with the
+        // bottom rule is deleted, not layered.
         jsx('div', {
-          style: { background: 'var(--wf-recessed)', borderBottom: '1px solid var(--wf-hairline)', padding: '2px 8px',
-            fontSize: 11, letterSpacing: 'var(--wf-micro-track)', color: 'var(--ui-text-tertiary)' },
-          children: `${title.toUpperCase()} · ${list.length}` }, title),
-        ...list.map(r => jsx(PaneRow, { run: r, thisChat: owned.has(r.id) }, r.id))
+          style: { display: 'flex', alignItems: 'center', height: 42, padding: '0 12px',
+            background: 'var(--wf-recessed)', borderTop: '1px solid var(--wf-band-rule)',
+            fontSize: 13, fontWeight: 600, color: 'var(--ui-text-secondary)' },
+          children: `${title} · ${list.length}` }, title),
+        // Row-separator hairline (01: #1a1f2d between rows, none above the
+        // first row after a band): the + sibling rule rides the ONE sheet.
+        ...list.map(r => jsx('div', { className: 'wf-fleet-row' },
+          jsx(PaneRow, { run: r, thisChat: owned.has(r.id) }, r.id), `row-${title}-${r.id}`))
       ]
     : [])
   const anyRows = fleet.held.length + fleet.interrupted.length + fleet.running.length + fleet.finished.length
-  const body = anyRows
-    ? [
-        jsxs('span', {
-          style: { display: 'inline-flex', gap: 4, flexWrap: 'wrap', padding: '2px 0' },
-          children: [
-            pill('All', null, fleet.held.length + fleet.interrupted.length + fleet.running.length + fleet.finished.length),
-            ...sections.map(([name, key, list]) => pill(name, key, list.length))
-          ]
-        }, 'fleet-pills'),
-        ...sections
-          .filter(([, key]) => filter === 'All' || filter === key)
-          .flatMap(([title, , list]) => group(title, list))
-      ]
+  // The census attribution sits BELOW the filter band (01 placement delta) —
+  // ONE string, the ledger line law survives verbatim.
+  const filterBand = jsxs('span', {
+    style: { display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '4px 0' },
+    children: [pill('All'), ...sections.map(([name]) => pill(name)), search]
+  }, 'fleet-pills')
+  const matchingLine = jsx('span', {
+    style: { fontSize: 11, color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'tabular-nums', padding: '0 2px' },
+    // ONE string: the census attribution is a single ledger line, never a
+    // fragment tree (the same contract the render pins read).
+    children: `${data ? `${shown.length} matching runs` : 'runs unknown'} · ${filter} · API counts exact, magnitudes 2 significant figures, missing values —${coverage || ''}`
+  }, 'fleet-matching')
+  const content = anyRows
+    ? sections
+      .filter(([name]) => filter === 'All' || filter === name)
+      .flatMap(([title, list]) => group(title, list))
     : data
       // F4 (ASTRA REVIEW-2): a TRUTHY payload is not an answered-empty census.
       // A POSITIVE counted census with ZERO loaded rows renders an honest
@@ -4529,7 +4640,9 @@ export function WorkflowsPane() {
             jsx(EmptyState, { title: 'Runs pending…', description: `${total} counted · ${loaded ?? 0} loaded — the rows have not come through.` }, 'pending'),
             jsx('button', {
               type: 'button', title: 'Retry', onClick: retry,
-              style: { ...RETRY_PILL, height: 32, minHeight: 32, fontSize: 11 },
+              // RC11 (14-empty): the retry rides the 44px touch law — the
+              // h32 override was the adjacent touch-law delta.
+              style: { ...RETRY_PILL },
               children: 're-walk census — retry'
             }, 'census-pending')
           ]
@@ -4546,15 +4659,37 @@ export function WorkflowsPane() {
             jsx('button', { type: 'button', title: 'Retry', onClick: retry, style: RETRY_PILL, children: 'Retry' })
           ] }, 'census-error')
         : jsx(SkeletonRows, {}, 'loading')
+  const micro = { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }
   return box(
     'wf-rc11-root flex h-full min-h-0 flex-col',
-    HygieneStrip({ census, data, runs, coverage, firstHeld, asksGo: jumpToAsk }),
+    // 14-empty app-bar slot law: a CAPS micro-label pair (left identity,
+    // right data-mode) over the stronger --wf-rule (#262f45) hairline.
+    jsxs('div', {
+      style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '6px 8px', borderBottom: '1px solid var(--wf-rule)' },
+      children: [
+        jsx('span', { style: micro, children: 'Hermes · Workflows' }, 'bar-id'),
+        jsx('span', { style: micro, children: error ? (data ? 'Stale' : 'Unknown') : (data ? 'Live' : 'Unknown') }, 'bar-mode')
+      ]
+    }, 'app-bar'),
+    // 01 landing header (spec §7): breadcrumb micro tier, 22px/700 title,
+    // 13px description. The description states what the pane is, in the
+    // loading-and-empty distinction law (14).
+    jsxs('div', {
+      style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '12px 8px 4px' },
+      children: [
+        jsx('span', { style: micro, children: 'Hermes / current · monitor' }, 'crumb'),
+        jsx('span', { style: { fontSize: 22, fontWeight: 700, color: 'var(--ui-text-primary, #dbe0e5)' }, children: 'Workflows' }, 'title'),
+        jsx('span', { style: { fontSize: 13, color: 'var(--ui-text-tertiary)' }, children: 'The run census, gate answers, and graph views this engine reports. Loading and empty are distinct states.' }, 'desc')
+      ]
+    }, 'fleet-header'),
+    HygieneStrip({ census, data, firstHeld, asksGo: jumpToAsk }),
     staleChip,
     jsx(ScrollArea, {
       className: 'min-h-0 flex-1',
       children: box(
         'flex flex-col gap-0.5 px-1 pb-2',
-        body
+        [filterBand, matchingLine, ...content]
       )
     })
   )
