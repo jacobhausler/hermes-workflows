@@ -106,11 +106,15 @@ wake). Every miss writes an `events.jsonl` row (`notice.deferred`/
 `notice.drop`; subject under `notice_event` — never `event=`, which `log()`
 would spread over the row's own event name into a lifecycle duplicate) and a
 field-loud stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run>
-<event> <class>`, and the finalize line carries the LAST UNRESOLVED loss
-class next to the verdict (open and resolved deferrals are skipped — a wake
-that deferred then landed is not a miss):
-`WORKFLOW_DONE <run> notice_drop=<class>` (E11: a run that could not tell its
-owner never looks silently done from outside).
+<event> <class>`, and the runner's TERMINAL lifecycle line — finalize's, and
+every failed-close verdict that shares its last-boundary drain — carries the
+wake tally and the LAST UNRESOLVED loss class next to the verdict, computed
+AFTER that drain (open and resolved deferrals are skipped — a wake that
+deferred then landed is not a miss):
+`WORKFLOW_DONE <run> wake: 1/2 delivered notice_drop=<class>` and
+`WORKFLOW_FAILED <run> (root) wake: 0/2 delivered notice_drop=<class>`
+(E11: a run that could not tell its owner never looks silently done, or
+silently blocked, from outside).
 
 `NoticeRouteStamp` — `notice_route.json`:
 `{"reachable": <bool>, "error_class": <str|null>, "at": "<iso>"}` — written ONCE

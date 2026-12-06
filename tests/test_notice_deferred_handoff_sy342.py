@@ -387,12 +387,17 @@ check("stdout names the actionable drop (a consumer sees the loss, not a "
       "phantom retry)", "WORKFLOW_NOTICE_DROP" in r8[2]
       and any("WORKFLOW_NOTICE_DROP" in l and "node.action_required" in l
               for l in r8[2].splitlines()), r8[2][:400])
-check("the drop is counted in the wake:-line machinery: the drop suffix "
-      "reads it, and the terminal instance is settled missed",
-      wf._notice_drop_suffix(r8[0]) == " notice_drop=native_refused"
+_FAILED8 = [l for l in r8[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("the BLOCKED verdict line states its own wake truth IN THE BYTES the "
+      "runner wrote to stdout — one line, prefix intact, the delivered tally "
+      "and the drop class computed after the last-boundary drain (r807b: "
+      "reading the suffix helper would pass over a runner that never "
+      "printed it)",
+      _FAILED8 == [f"WORKFLOW_FAILED {r8[0].name} (root)"
+                    " wake: 0/2 delivered notice_drop=native_refused"]
       and all(m.get("outcome") != "deferred" for m in _m8)
       and wfcommon.wake_tally(r8[0]).get("missed") == 1,
-      f"{wf._notice_drop_suffix(r8[0])!r} {wfcommon.wake_tally(r8[0])}")
+      f"{_FAILED8} {wfcommon.wake_tally(r8[0])}")
 check("the settle re-drive is the ONE extra POST, under the same instance id",
       len(POSTED) == 5 and len({p["tid"] for p in POSTED[:3]} | {POSTED[4]["tid"]}) == 1
       and POSTED[3]["outcome"] == "refused", str(POSTED))
@@ -416,6 +421,12 @@ check("a blocked-exit deferral that lands on the final re-notify resolves "
                if e["event"] == "notice.drop"
                and e.get("notice_event") == "node.action_required"],
       str(marker(r8b[0])))
+_FAILED8B = [l for l in r8b[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("a deferral that lands adds nothing to the suffix: the blocked line "
+      "names only the terminal refusal that really missed",
+      _FAILED8B == [f"WORKFLOW_FAILED {r8b[0].name} (root)"
+                    " wake: 1/2 delivered notice_drop=native_refused"],
+      str(_FAILED8B))
 
 # 8c. a deferral whose retry IS armed (a reload re-passes the loop, so
 # another pass WILL run): the REPASS gate skips the boundary drain and the
@@ -435,6 +446,27 @@ check("a reload re-pass keeps deferrals armed (no drop at the REPASS exit) "
                if e["event"] == "notice.drop"
                and e.get("notice_event") == "node.action_required"]
       and len(POSTED) == 5, f"{r8c[1]} {marker(r8c[0])} {POSTED}")
+_FAILED8C = [l for l in r8c[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("the re-passed close printed nothing; the run's ONE exit printed the "
+      "tally — exactly one failure line per exit",
+      _FAILED8C == [f"WORKFLOW_FAILED {r8c[0].name} (root)"
+                    " wake: 1/2 delivered notice_drop=native_refused"],
+      str(_FAILED8C))
+
+# 8d. a blocked exit that lost NOTHING (the terminal wake delivered, the
+# deferral delivered): the line carries the tally and no drop suffix, the
+# same rule finalize's done line follows.
+r8d = _drive_blocked_close("defer-blocked-clean",
+                           ["retry", "retry", "retry", "deliver", "deliver"])
+_FAILED8D = [l for l in r8d[2].splitlines() if l.startswith("WORKFLOW_FAILED ")]
+check("a blocked exit with no unresolved loss prints the tally without a "
+      "drop suffix",
+      r8d[1] == "blocked by failed root"
+      and _FAILED8D == [f"WORKFLOW_FAILED {r8d[0].name} (root)"
+                        " wake: 2/2 delivered"]
+      and marker(r8d[0])
+      and all(m.get("outcome") == "delivered" for m in marker(r8d[0])),
+      str(_FAILED8D) + " " + str(marker(r8d[0])))
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))

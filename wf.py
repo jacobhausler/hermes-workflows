@@ -2644,7 +2644,10 @@ def _notice_last_boundary_drain(run, graph):
     that shares its exit code path (aborted, blocked-by-failed, dead end,
     effect receipt, graph stuck) — placed AFTER the `_recheck_or` REPASS
     gate, because a reload means another pass WILL run and its pass-head
-    drain keeps those deferrals genuinely armed."""
+    drain keeps those deferrals genuinely armed. Each of those returns then
+    emits its `WORKFLOW_FAILED` line with `_wake_verdict_suffix` AFTER this
+    drain, the same order finalize keeps, so the blocked verdict states the
+    wake truth the drain just settled (r807b)."""
     _cascade_drain(run, graph=graph, retry_queued=False)
     _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
 
@@ -2754,6 +2757,16 @@ def _wake_tally_suffix(run):
         return f" wake: {t.get('delivered', 0)}/{sum(t.values())} delivered"
     except Exception:
         return ""
+
+def _wake_verdict_suffix(run):
+    """The ONE terminal-line wake report: delivered tally, then the last
+    unresolved drop class. Every boundary that prints a lifecycle verdict
+    prints it — finalize's WORKFLOW_DONE/WORKFLOW_FAILED, and the failed-close
+    emits that share finalize's last-boundary drain — always computed AFTER
+    that drain, so the line a consumer discovers by its prefix states its own
+    wake truth at both boundaries (est-sy342.22 r807b; one formatter, no
+    second reporting stack)."""
+    return _wake_tally_suffix(run) + _notice_drop_suffix(run)
 
 def _notice_route_probe(owner):
     """(reachable, error_class) for one owner stamp at admission time.
@@ -14654,11 +14667,11 @@ def main(run_id):
             # "aborted by <node>") regardless of any branch later going done.
             log(run, "run.blocked", failed=[], blocked=[], aborted=_ab,
                 error_class="aborted")
-            emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})")
             _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
             _v = _recheck_or(f"aborted by {_ab.get('node')}")
             if _v is _REPASS: continue
             _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
+            emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})" + _wake_verdict_suffix(run))
             return _v
         failed = [n for n in rs.nodes if states[n["id"]] == "failed"]
         if failed:
@@ -14682,13 +14695,13 @@ def main(run_id):
                 unconverged=unconverged, blocked_by=blockers,
                 residue=residue(rs.nodes, states, blocked, unconverged, outputs),
                 dead_letter=_dead_letter(run, failed, rs.byid))
-            emit(f"WORKFLOW_FAILED {run_id} ({','.join(n['id'] for n in failed)})")
             _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
             # restart/stop written by amend/stop before taking the parked verdict.
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
             _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
+            emit(f"WORKFLOW_FAILED {run_id} ({','.join(n['id'] for n in failed)})" + _wake_verdict_suffix(run))
             return _v
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
@@ -14699,11 +14712,11 @@ def main(run_id):
                 # failed close naming the fork(s) — never a finalize done.
                 log(run, "run.blocked", failed=_forks, blocked=[],
                     error_class="dead_end", forks=_forks)
-                emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})")
                 _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
                 _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
                 if _v is _REPASS: continue
                 _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
+                emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})" + _wake_verdict_suffix(run))
                 return _v
             unreceipted = []
             for n in rs.nodes:
@@ -14721,19 +14734,19 @@ def main(run_id):
                 # complete publication and echo-bank the original output via amend.
                 log(run, "run.blocked", failed=[], blocked=unreceipted,
                     recovery="publication-only", error_class="effect_receipt")
-                emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})")
                 _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
                 _v = _recheck_or("blocked by effect receipt " + ",".join(unreceipted))
                 if _v is _REPASS: continue
                 _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
+                emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})" + _wake_verdict_suffix(run))
                 return _v
             finalize(run, rs.graph, "done")
             return "done"
-        emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)")
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
         if _v is _REPASS: continue
         _notice_last_boundary_drain(run, rs.graph)   # est-sy342.22: no pass follows — settle deferrals
+        emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)" + _wake_verdict_suffix(run))
         return _v
 
     def loop():
@@ -14889,8 +14902,7 @@ def finalize(run, graph, status):
     _notify_terminal(run, f"run.{status}", nodes)
     # est-orcj9.27: the tally rides AFTER the terminal wake, so the verdict line
     # reports its own delivery; E11's last-miss class keeps its tail.
-    emit(f"WORKFLOW_{status.upper()} {run.name}"
-         + _wake_tally_suffix(run) + _notice_drop_suffix(run))
+    emit(f"WORKFLOW_{status.upper()} {run.name}" + _wake_verdict_suffix(run))
 
 
 def _notify_terminal(run, event, nodes=None, key=None, graph=None):
