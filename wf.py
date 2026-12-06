@@ -12593,6 +12593,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             cancelled = [r for r in results if r.get("error_class") == "cancelled"]
             failed = [r for r in results if r["status"] not in ("done", "partial")
                       and r.get("error_class") != "cancelled"]
+            # est-sy342.42 double-ship: `merged` (the old stored `items` key) is
+            # a pure projection of `results` — the done/partial outputs in
+            # dispatch order — so it is no longer committed beside
+            # `all_results`; readers of `<fan>.items` / `fanout.items_from` get
+            # it derived by wfcommon.fan_items_view inside resolve_ref, the ONE
+            # reference law. Each item output ships exactly once.
             merged = [r.get("output") for r in results if r["status"] in ("done", "partial")]
             quorum_req = min(quorum, len(items) - len(cancelled))
             if cancelled and len(cancelled) == len(results):
@@ -12601,7 +12607,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # so an amend/resume re-drives it, and the run reads `stopped`.
                 save_node(run, node, byid, {"status": "failed", "error": "all items cancelled by stop",
                                             "error_class": "cancelled",
-                                            "output": {"items": [], "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.cancelled", node=nid, cancelled=len(cancelled), attempts=0)
             elif any(r.get("error_class") == "forbidden_model" for r in results):
                 # A known policy violation overrides either quorum outcome. Keep
@@ -12614,7 +12620,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 save_node(run, node, byid, {"status": "failed", "error_class": "forbidden_model",
                                             "error": "forbidden served model in fan-out",
                                             "failed_detail": fails,
-                                            "output": {"items": merged, "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.failed", node=nid, error="forbidden served model in fan-out",
                     error_class="forbidden_model", failed_detail=fails, attempts=1)
             elif any(r.get("error_class") == "budget_exhausted" for r in results):
@@ -12643,7 +12649,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                              "error_class": "budget_exhausted",
                              "error": f"budget_exhausted: {len(dies)}/{len(items)} items "
                                       f"refused at the RunBudget cap; harvested {len(merged)}",
-                             "output": {"items": merged, "all_results": results}}
+                             "output": {"all_results": results}}
                     _prec = _lane_gate(run, node, _prec)          # 64c6772b: a declared lane must be clean at commit
                     _prec = _effect_gate(run, node, _prec)        # #56: receipts proven at commit
                     _prec = _bead_close_gate(node, _prec)    # est-13z1: a claimed close in ANY item output is read back from the store at commit
@@ -12678,7 +12684,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                 "error": f"budget_exhausted: all {len(dies)} items refused "
                                                          f"pre-dispatch at the RunBudget cap (zero harvest)",
                                                 "failed_detail": fails,
-                                                "output": {"items": [], "all_results": results}})
+                                                "output": {"all_results": results}})
                     log(run, "node.failed", node=nid, error="budget_exhausted in fan-out",
                         error_class="budget_exhausted", failed_detail=fails, attempts=1)
             elif len(merged) < quorum_req:
@@ -12693,12 +12699,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                             "error": f"{len(failed)}/{len(items)} items failed: "
                                                      + "; ".join(f"[{f['index']}] {f['error']}" for f in fails)[:900],
                                             "failed_detail": fails,
-                                            "output": {"items": merged, "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items)), failed_detail=fails,
                      error_class="quorum", attempts=1)
             else:
                 merged_rec = _lane_gate(run, node, {"status": "done",
-                                                    "output": {"items": merged,
+                                                    "output": {
                                                                "failed_items": len(failed),
                                                                "cancelled_items": len(cancelled) or None,
                                                                "all_results": results}})
@@ -12721,7 +12727,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                            for p in problems)[:900],
                                       "error_class": "item_record",
                                       "record_problems": problems,
-                                      "output": {"items": merged, "all_results": results}}
+                                      "output": {"all_results": results}}
                 merged_rec = _effect_gate(run, node, merged_rec)  # #56: receipts proven at commit
                 merged_rec = _bead_close_gate(node, merged_rec)  # est-13z1: a claimed close in ANY item output is read back from the store at commit
                 save_node(run, node, byid, merged_rec)

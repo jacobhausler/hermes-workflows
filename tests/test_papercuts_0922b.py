@@ -14,6 +14,7 @@ if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
     raise SystemExit("WF_TEST_BUILD names a tests/ dir (this test reads fixtures under it); got " + str(BUILD))
 
 sys.path.insert(0, str(BUILD.parent))
+import wfcommon   # est-sy342.42: fan `items` read-time view
 HOME = BUILD / "home6"
 os.environ["HERMES_HOME"] = str(HOME)  # door's run_dir()/act_wait() resolve home in-process
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")  # est-2ek.1.762 pin: HERMES_HOME alone is not a sandbox
@@ -59,9 +60,10 @@ check("node.failed carries failed_detail", isinstance(nf.get("failed_detail"), l
 
 rec = json.loads((r / "nodes" / "f.json").read_text())
 check("failed node names each failure by index", rec["error"].startswith("1/2 items failed: [0]"), rec["error"][:80])
+_harvest = wfcommon.fan_items_view(rec["output"])   # est-sy342.42: the items view is derived
 check("survivor output committed on FAILED node (partial credit)",
-      len(rec["output"]["items"]) == 1 and rec["output"]["items"][0]["result"] == "ok",
-      str(rec["output"]["items"]))
+      len(_harvest) == 1 and _harvest[0]["result"] == "ok",
+      str(_harvest))
 check("all_results kept for postmortem", len(rec["output"]["all_results"]) == 2)
 
 # ---- 5b: quorum slack commits the node with survivors ----
