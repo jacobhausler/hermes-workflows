@@ -237,7 +237,12 @@ function patchNode (el, node, path) {
 }
 
 // Reconcile parent's childNodes against nodes (key pass first, then position).
+// <style>/<textarea>/<title> parse ONLY child Text nodes — the span-hosted
+// text the generic path produces is invisible to CSSOM (measured: cssRules 0
+// with a <span> inside the plugin's <style>). Raw text parents get Text nodes.
+const RAW_TEXT = el => /^(STYLE|TEXTAREA|TITLE)$/.test(el.tagName || '')
 function renderChildren (parent, nodes, path) {
+  const raw = RAW_TEXT(parent)
   const slots = [...parent.childNodes].map(el => ({ el, used: false, kind: el.__kind ?? '', key: el.__key }))
   const built = []
   let cur = 0
@@ -245,6 +250,16 @@ function renderChildren (parent, nodes, path) {
     const n = nodes[i]
     const k = kindOf(n)
     const nkey = (n && typeof n === 'object' && n.key !== undefined) ? String(n.key) : undefined
+    if (raw && k === 'text') {
+      let slot = slots.find(s => !s.used && s.kind === 'rawtext')
+      let t
+      if (slot) { slot.used = true; cur = slots.indexOf(slot) + 1; t = slot.el }
+      else { t = document.createTextNode(''); t.__kind = 'rawtext' }
+      const v = String(n)
+      if (t.nodeValue !== v) t.nodeValue = v
+      built.push(t)
+      continue
+    }
     let slot = null
     if (nkey !== undefined) slot = slots.find(s => !s.used && s.key === nkey && s.kind === k)
     if (!slot) {

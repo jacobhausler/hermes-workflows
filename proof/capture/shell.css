@@ -41,6 +41,28 @@ html, body {
   font: 14px/1.45 ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   font-variant-numeric: normal;
 }
+
+/* Light context (frame 02): the RC11 light counterparts from the deck's
+   registered contrast pairs (canvas #fefefe, inset #f6f8fa, lavender hairline
+   family, ink #1f2328, secondary #536174, accent #0053fd, amber #805000, red
+   #b12c35, green #276c50). Host vars ONLY — the plugin's token layer reads
+   these through its var(--ui-*, floor) fallbacks; dark stays the default. */
+:root[data-theme="light"] {
+  --ui-bg-primary: #fefefe;
+  --ui-bg-secondary: #f6f8fa;
+  --ui-stroke-secondary: #c8d1ed;
+  --ui-text-primary: #1f2328;
+  --ui-text-secondary: #1f2328;
+  --ui-text-tertiary: #536174;
+  --ui-accent: #0053fd;
+  --ui-warning: #805000;
+  --ui-danger: #b12c35;
+  --ui-success: #276c50;
+  --ui-sidebar-surface-background: #f6f8fa;
+  --card: #f6f8fa;
+  --ui-fg: #1f2328;
+  color-scheme: light;
+}
 #app, .fx-app { height: 100%; }
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #242b3c transparent; }
 

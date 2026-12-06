@@ -75,6 +75,37 @@ failed; every shot is also listed in `<out>/manifest.json` with its url + note.
 - Regenerating payloads (`make-mock.py`) rewrites `mock/payloads.mjs` timestamps;
   commit it in the same change if you regenerate.
 
+## Frame states (RC11 re-roll, 2026-12-06)
+
+`shoot-frames.mjs` renders the 27 FINALPACK frame counterparts (one named
+`?state=` per target frame — see its FRAMES table for the mapping). It drives
+Chrome over raw CDP (WebSocket, no deps) because the frames need per-shot
+viewport, light-context and reduced-motion EMULATION plus an in-page token
+probe before any screenshot — all CDP-only. Fixture-side additions it relies
+on: `?theme=light` (RC11 light host vars in shell.css), `?hang=1` (the gate
+door never answers → the pending tier is photographable), and `mock/extra.mjs`
+(handwritten runs — 24-item fanstrip, 12-node tone sweep, steer ledger, stale
+runner, no-graph specimen — merged over the generated payloads). The stub toast
+renders the plugin's notify action row, so the click-through tier is real.
+
+```sh
+node proof/capture/shoot-frames.mjs --out <dir>          # all 27 frames
+node proof/capture/shoot-frames.mjs --out <dir> --only 22-reduced-motion.png
+```
+
+Two measured traps this pass found and fixed: (1) the micro-React wrapped
+STRING children in `<span>` hosts — a `<style>` parses only child Text nodes,
+so the plugin's token sheet rendered cssRules=0 (the RC11 "inert token layer"
+symptom, fixture-side twin of the href poison; see stubs/react.mjs RAW_TEXT);
+(2) the Asks-door shot states sort the held run by `updated`, so fixture runs
+carry `updated` values OLDER than the generated demo-hold — otherwise the
+modal opens on the wrong gate.
+
+Sheets that are not one UI state (21-motion-budget, fleet-filmstrip) render
+their labelled CLOSEST STATIC STATE (manifest `closest: true`); anything the
+fixture cannot stage gets `shot: null` + the reason — never a cropped or
+reused stand-in.
+
 ## Not proven by this fixture
 
 Motion (screenshots are stills; the motion sheet needs the live app), real keyboard

@@ -8,18 +8,32 @@ import * as sdk from './stubs/sdk.mjs'
 import { mount, schedule } from './stubs/react.mjs'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
-import { LIST, EMPTY_LIST, DETAILS, FOCUS } from './mock/payloads.mjs'
+import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
+import { LIST_EXTRA, DETAILS_EXTRA } from './mock/extra.mjs'
+
+// Handwritten runs (mock/extra.mjs) ride beside the generated ones so the
+// frame states (24-item fanstrip, 12-node sweep, steer ledger, stale runner,
+// no-graph specimen) render against the shipped read-model shapes.
+const LIST = { runs: [...GEN_LIST.runs, ...LIST_EXTRA.runs] }
+const DETAILS = { ...GEN_DETAILS, ...DETAILS_EXTRA }
 
 const q = new URLSearchParams(location.search)
 const state = q.get('state') || 'fleet'
 const runId = q.get('run') || 'demo-hold'
 const nodeSel = q.get('node') || ''
+// theme=light flips the fixture shell's host vars to the RC11 light
+// counterparts (the deck's second registered context); hang=1 makes the gate
+// door answer never, so the pending ('answering') tier is photographable.
+const theme = q.get('theme') || ''
+if (theme) document.documentElement.setAttribute('data-theme', theme)
+const hang = q.get('hang') === '1'
 
 // ---- fake ctx (exactly the two members register() touches) ----------------
 async function rest (path, opts = {}) {
   if (path.startsWith('/settings')) return { tray: true }
   if ((opts.method || '').toUpperCase() === 'POST' && /^\/runs\/[\w.-]+\/gate$/.test(path)) {
     sdk.backend.posts.push({ path, body: opts.body })
+    if (hang) return new Promise(() => {}) // the pending tier: the door has not answered
     // The real door stamps `at` on the release response (receipt contract):
     // answer-in-place must show the durable timestamp, not a client guess.
     return { ok: true, at: '2026-12-05T19:31:00+00:00' }
@@ -39,7 +53,8 @@ sdk.setRenderHook(schedule)
 sdk.host.state.focusedSessionId.set(FOCUS.sessionId)
 sdk.host.state.focusedStoredSessionId.set(FOCUS.storedId)
 sdk.setBackend({
-  mode: state === 'skeleton' ? 'pending' : 'live',
+  mode: state === 'skeleton' ? 'pending'
+    : (state === 'error' || state === 'error-retry') ? 'stale-error' : 'live',
   list: state === 'empty' ? EMPTY_LIST : LIST,
   details: DETAILS
 })
@@ -110,7 +125,7 @@ function repairClasses (root) {
 
 // ---- mount ------------------------------------------------------------------
 function tree () {
-  if (state === 'directive') {
+  if (state === 'directive' || state === 'inchat-expanded' || state === 'fanstrip') {
     return jsx('div', {
       className: 'fx-transcript',
       children: regs.directive.data.name === 'workflow'
@@ -149,36 +164,83 @@ document.documentElement.setAttribute('data-fx-state', state)
 function afterPaint (fn) { requestAnimationFrame(() => requestAnimationFrame(fn)) }
 const rowFor = id => app.querySelector(`[data-row-key="${id}"]`)
 const btnLabeled = txt => [...app.querySelectorAll('button')].find(b => b.textContent.trim() === txt)
+const btnMatching = re => [...app.querySelectorAll('button')].find(b => re.test(b.textContent.trim()))
 const nodeEl = id => app.querySelector(`[data-node="${id}"]`)
 const nodePill = id => app.querySelector(`[data-node="${id}"] button[data-graph-pill]`)
 
+// Census rows are the fleet half of every frame; these states carry no row.
+const NO_ROW = ['empty', 'skeleton', 'error', 'error-retry', 'directive', 'inchat-expanded', 'fanstrip']
 function stage () {
-  if (state === 'empty' || state === 'skeleton' || state === 'directive') return
+  if (NO_ROW.includes(state)) return
   const row = rowFor(runId)
   if (!row) throw new Error('fixture: no pane row for ' + runId)
   row.click()
 }
-afterPaint(() => {
-  stage()
-  afterPaint(() => {
-    if (state === 'panel' && nodeSel) (nodePill(nodeSel) || nodeEl(nodeSel))?.click()
-    if (state === 'fleet-expanded') {
-      // Expand when folded; a visible 'Collapse fan-out items' means the stack
-      // is already open — the shot state is reached either way (idempotent).
-      const b = app.querySelector('button[aria-label="Expand fan-out items"]')
-      if (b) b.click()
-      else if (!app.querySelector('button[aria-label="Collapse fan-out items"]')) {
-        throw new Error('fixture: no fan-out disclosure control')
-      }
-    }
-    if (state === 'gate-answered') {
-      const b = btnLabeled('approve')
-      if (!b) throw new Error('fixture: approve option not on screen')
-      b.click()
-    }
-    afterPaint(() => repairClasses(app))
-  })
-})
+function expandFan () {
+  // Expand when folded; a visible 'Collapse fan-out items' means the stack
+  // is already open — the shot state is reached either way (idempotent).
+  const b = app.querySelector('button[aria-label="Expand fan-out items"]')
+  if (b) b.click()
+  else if (!app.querySelector('button[aria-label="Collapse fan-out items"]')) {
+    throw new Error('fixture: no fan-out disclosure control')
+  }
+}
+function openAsks () {
+  const b = btnMatching(/^Asks\b/)
+  if (!b) throw new Error('fixture: no Asks pill on the hygiene strip')
+  b.click()
+}
+function clickAnswer () {
+  const b = btnLabeled('approve')
+  if (!b) throw new Error('fixture: approve option not on screen')
+  b.click()
+}
+function openTray () {
+  const b = app.querySelector('button[aria-label^="Expand the node strip"]')
+  if (!b) throw new Error('fixture: no tray disclosure in the composer strip')
+  b.click()
+}
+function expandCard () {
+  const b = app.querySelector('button[aria-label="Expand workflow card"]')
+  if (!b) throw new Error('fixture: no directive expand control on the card')
+  b.click()
+}
+function clickRetryChip () {
+  const b = btnMatching(/retry/i)
+  if (!b) throw new Error('fixture: no census retry affordance in the error branch')
+  b.click()
+}
+function clickToastAction () {
+  const b = document.querySelector('.wf-fixture-toast button')
+  if (!b) throw new Error('fixture: toast carries no action button')
+  b.click()
+}
+
+// One step per paint boundary: the ladder lands every staged interaction the
+// frame states need, and window.__fxReady names the state ONLY after the
+// deepest step settles (the driver waits on it before probing and shooting).
+const STEPS = []
+if (!NO_ROW.includes(state)) STEPS.push(stage)
+switch (state) {
+  case 'panel': STEPS.push(() => (nodePill(nodeSel) || nodeEl(nodeSel))?.click()); break
+  case 'fleet-expanded': STEPS.push(expandFan); break
+  case 'gate-answered': STEPS.push(clickAnswer); break
+  case 'gate-held': STEPS.push(openAsks); break
+  case 'gate-answering': case 'toast': STEPS.push(openAsks, clickAnswer); break
+  case 'toast-clicked': STEPS.push(openAsks, clickAnswer, clickToastAction); break
+  case 'tray-expanded': STEPS.push(openTray); break
+  case 'inchat-expanded': STEPS.push(expandCard); break
+  case 'fanstrip': STEPS.push(expandCard, () => (nodePill(nodeSel) || nodeEl(nodeSel))?.click(), () => {
+    const b = app.querySelector('button[aria-label="Expand fan-out items"]')
+    if (b) b.click()
+  }); break
+  case 'error-retry': STEPS.push(clickRetryChip); break
+}
+STEPS.push(() => { repairClasses(app); window.__fxReady = state })
+;(function ladder (i) {
+  if (i >= STEPS.length) return
+  afterPaint(() => { STEPS[i](); ladder(i + 1) })
+})(0)
 
 // ---- loud failures ------------------------------------------------------------
 addEventListener('error', e => {

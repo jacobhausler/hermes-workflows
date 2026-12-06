@@ -39,7 +39,7 @@ export const host = {
   },
   notify: arg => typeof arg === 'string'
     ? toast(arg, 'info')
-    : toast(arg?.message ?? String(arg), arg?.kind === 'error' ? 'error' : 'info')
+    : toast(arg?.message ?? String(arg), arg?.kind === 'error' ? 'error' : 'info', arg?.action)
 }
 
 // -- presentational kit --------------------------------------------------------
@@ -100,13 +100,27 @@ export const PanelListRow = ({ lead, title, meta, onSelect, rowKey }) =>
   })
 
 // -- toast (host.notify) --------------------------------------------------------
-function toast (msg, level = 'info') {
+// The app's real toast renders the action row (label + onClick); the stand-in
+// does the same so the click-through tier is photographable: the click rides
+// the plugin's own action, and host.navigate records the hash.
+function toast (msg, level = 'info', action) {
   const el = document.createElement('div')
   el.className = 'wf-fixture-toast' + (level === 'error' ? ' err' : '')
-  el.textContent = String(msg)
+  const text = document.createElement('span')
+  text.className = 'wf-fixture-toast-msg'
+  text.textContent = String(msg)
+  el.appendChild(text)
+  if (action && typeof action.label === 'string') {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'wf-fixture-toast-action'
+    b.textContent = action.label
+    b.addEventListener('click', () => action.onClick && action.onClick())
+    el.appendChild(b)
+  }
   document.body.appendChild(el)
   setTimeout(() => el.remove(), 30000)
-  ;(window.__wfToasts ||= []).push({ msg: String(msg), level })
+  ;(window.__wfToasts ||= []).push({ msg: String(msg), level, action: action && action.label })
 }
 
 // -- areas: register() collects into these --------------------------------------
@@ -139,6 +153,16 @@ const pending = { isLoading: true, isPending: true, data: undefined, error: null
 
 export function useQuery (opts) {
   if (backend.mode === 'pending') return pending
+  // 'stale-error': the census walk failed but the last good list is still
+  // cached — the data-wins-over-error tier the pane renders as rows + a
+  // clickable '— stale · retry' chip. refetch() re-walks and the cache wins.
+  if (backend.mode === 'stale-error' && (opts.queryKey || [])[1] !== 'run') {
+    return {
+      isLoading: false, isPending: false, data: backend.list,
+      error: { message: 'fixture: census walk failed' },
+      refetch: () => { backend.mode = 'live'; schedule() }
+    }
+  }
   const data = runQuery(opts)
   return { isLoading: false, isPending: false, data, error: null, refetch: () => {} }
 }
