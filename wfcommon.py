@@ -7629,6 +7629,28 @@ def _exact_title_lookup(r, nid, index, title):
     return (_id if isinstance(_id, str) and _id else None), bool(_exp)
 
 
+def fan_items_view(output):
+    """est-sy342.42 (fan double-ship): the ONE derivation of a fan-out
+    aggregate's `items` harvest view. The single stored copy of each item's
+    answer is its certified `all_results` row; `items` was a verbatim second
+    copy of exactly the done/partial outputs, in dispatch order. A legacy
+    record that still stores `items` answers from its stored bytes
+    (byte-identical reads, no re-write of history); a deduplicated record
+    derives the same list from its rows. Non-aggregate dicts return None —
+    this is a fan-out view, not a general default.
+    """
+    if not isinstance(output, dict):
+        return None
+    stored = output.get("items")
+    if isinstance(stored, list):
+        return stored
+    rows = output.get("all_results")
+    if isinstance(rows, list):
+        return [row.get("output") for row in rows
+                if isinstance(row, dict) and row.get("status") in ("done", "partial")]
+    return None
+
+
 def resolve_ref(outputs, ref, missing=None):
     """'plan.items.0.name' -> outputs['plan'] walked by dotted path.
     `missing` is returned when the path does not exist; a path that exists with a
@@ -7642,7 +7664,13 @@ def resolve_ref(outputs, ref, missing=None):
     `wf.resolve_ref` (wf.py) so every historical call site rides the
     identical function. (The read model no longer walks a dynamic head here:
     the roster join was replaced by the dispatch-time input capture — see
-    fanout_inputs_path.)"""
+    fanout_inputs_path.)
+
+    est-sy342.42 (fan double-ship): one key is materialized, never read from
+    disk — a walk that asks a fan aggregate for `items` gets the derived
+    harvest view (fan_items_view). Every consumer of `<fan>.items` and
+    `fanout.items_from: "<fan>.items"` rides this same arm; a stored key
+    (legacy records) still wins, so committed history is byte-identical."""
     parts = str(ref).split(".")
     if parts[0] not in outputs:
         return missing
@@ -7652,8 +7680,15 @@ def resolve_ref(outputs, ref, missing=None):
             try: cur = cur[int(p)]
             except (ValueError, IndexError): return missing
         elif isinstance(cur, dict):
-            if p not in cur: return missing
-            cur = cur[p]
+            if p in cur:
+                cur = cur[p]
+            elif p == "items" and isinstance(cur.get("all_results"), list):
+                derived = fan_items_view(cur)
+                if derived is None:
+                    return missing
+                cur = derived
+            else:
+                return missing
         else: return missing
     return cur
 

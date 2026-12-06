@@ -75,6 +75,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import wfcommon   # est-sy342.42: fan `items` read-time view
 import wf  # noqa: E402  (the runner module — loads wfcommon itself)
 
 ok = True
@@ -207,7 +208,7 @@ check("A2 the demote names the missing effect",
       (recA.get("error") or "").startswith("effect_receipt_unproven:")
       and "lane/out.md" in (recA.get("error") or ""), (recA.get("error") or "")[:200])
 check("A2 the harvest still rides the demoted record (partial IS output; the demote kills the claim, not the work)",
-      len((recA.get("output") or {}).get("items") or []) == 1
+      len(wfcommon.fan_items_view(recA.get("output") or {})) == 1   # est-sy342.42 derived view
       and len((recA.get("output") or {}).get("all_results") or []) == 3,
       {k: len(v) for k, v in (recA.get("output") or {}).items() if isinstance(v, list)})
 check("A3 the measured effect rows ride the record",
@@ -290,7 +291,7 @@ check("E1 undeclared budget partial commits exactly as before (status/class/erro
 check("E2 no gate key minted, output shape unchanged",
       "effect_receipts" not in recE and "bead_close_receipt" not in recE
       and "bead_close_receipts" not in recE and "lane_dirty" not in recE
-      and len((recE.get("output") or {}).get("items") or []) == 1
+      and len(wfcommon.fan_items_view(recE.get("output") or {})) == 1   # est-sy342.42 derived view
       and len((recE.get("output") or {}).get("all_results") or []) == 3, list(recE.keys()))
 check("E2 the store was never probed — zero argv for an undeclared node",
       bd_argv() == [], bd_argv())
@@ -331,7 +332,7 @@ check("G1 budget-partial over a dirty declared lane demotes, typed incomplete_wo
       f"status={recG.get('status')} class={recG.get('error_class')}")
 check("G2 the demote names the lane and the dirty count; harvest survives",
       "lane dirty after commit-time review" in (recG.get("error") or "")
-      and len((recG.get("output") or {}).get("items") or []) == 1, (recG.get("error") or "")[:160])
+      and len(wfcommon.fan_items_view(recG.get("output") or {})) == 1, (recG.get("error") or "")[:160])  # est-sy342.42 derived view
 demG = [e for e in events(rG) if e.get("event") == "node.failed"]
 check("G3 the lane demote event names the budget cause as well — the cap is the reason this node was capping at all",
       len(demG) == 1 and demG[0].get("error_class") == "incomplete_work"
