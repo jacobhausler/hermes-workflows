@@ -438,7 +438,7 @@ for before, after in (
  for (const n of walk(tree)) if (n.type==='span' && typeof n.props?.children==='string' && ['forbidden_model','cancelled','timeout'].includes(n.props.children)) words.add(n.props.children)
  const badges=[...walk(tree)].filter(n=>n.type==='Badge').map(n=>n.props?.children)
  const esect=[...walk(tree)].find(n=>n.type==='div'&&Array.isArray(n.props?.children)&&n.props.children[0]?.props?.children==='error'&&n.props.children[1]?.type==='pre')
- const errorTone=esect?(esect.props.children[1].props.style.color==='var(--ui-danger, var(--ui-text-tertiary))'?'red':'neutral'):null
+ const errorTone=esect?(esect.props.children[1].props.style.color==='var(--ui-danger, #ff9997)'?'red':'neutral'):null
  const actual={painted,outcome,title:target.title,classes:[...words].sort(),badge:badges[0]??null,refusal:text(tree).includes('lifetime_cap_spent')?'lifetime_cap_spent':null,errorTone,unavailable:text(tree).includes('Session unavailable'),calls:[...calls]}"""),
 ):
     assert observer.count(before) == 1, before

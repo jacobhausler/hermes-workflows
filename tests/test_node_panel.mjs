@@ -142,7 +142,10 @@ const activeTabOf = tree => {
   assert.ok(t.includes('"ok": true') || t.includes('"ok":true'), 'Output tab shows the pretty output')
   assert.ok(t.includes('abc123'), 'efp reads verbatim')
   assert.ok(t.includes('wf:r1:a:0:efp'), 'skey is copy-only text')
-  assert.ok(/queued 2 .*baked 2 .*consumed 1/.test(t), 'steer triple renders')
+  // RC11: the steer triple renders as a LEDGER (Stage | Exact | Evidence);
+  // the counts and their stage order are the invariant, not the prose line.
+  assert.ok(/queued 2/.test(t) && /baked 2/.test(t) && /consumed 1/.test(t), 'steer ledger renders the full triple')
+  assert.ok(t.indexOf('queued 2') < t.indexOf('baked 2') && t.indexOf('baked 2') < t.indexOf('consumed 1'), 'steer ledger keeps stage order')
   assert.ok(!/(^|\|)0(\||$)/.test(t.split('|').filter(x => /^(attempts|steer)/.test(x)).join('|')), 'no fabricated zeros in fact sections')
 }
 {
@@ -402,7 +405,7 @@ const activeTabOf = tree => {
   }
   const tree = render({ detail: detailFor(graphNode({}), shown), sel: { runId: 'r1', nodeId: 'a' }, tab: ['a:failed', 'Output'] })
   const t = texts(tree).join('|')
-  assert.ok(/queued 3 .*baked 1 .*consumed 0/.test(t), 'steer triple renders with a real zero — recorded zeros are facts, not fabrications')
+  assert.ok(/queued 3/.test(t) && /baked 1/.test(t) && /consumed 0/.test(t), 'steer ledger renders with a real zero — recorded zeros are facts, not fabrications')
   assert.ok(t.includes('"reason": "ratelimit"') && t.includes('"backoff_s": 300'), 'parked renders its recorded reason and backoff')
   assert.ok(t.includes('m · p · medium'), 'model·provider·reasoning badges retained')
   const secTitles = walk(tree).filter(n => n.type === 'div' && typeof n.props?.children === 'string').map(n => n.props.children)

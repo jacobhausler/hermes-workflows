@@ -313,10 +313,12 @@ const sdkMod = await import(pathToFileURL(sdkPath).href)
   // 2.1 (D16, P25): the census sentence is the FLEET ROW — Live/Done/
   // Unowned/Asks, run-derived; the whole-census total keeps its honest job in
   // the coverage rider (shortfall pins: test_census_full_fetch_yjp).
-  const line = t.split('|').find(x => x.startsWith('Live '))
-  assert.ok(line, 'the fleet census row exists')
-  assert.equal(line, 'Live 1 · Done 0 · Unowned 0',
-    'P25: the census answers the fleet row from records, never a "?" when the payload speaks')
+  const line = t.split('|').find(x => x.startsWith('Live ·'))
+  assert.ok(line, 'the fleet census pill exists')
+  assert.equal(line, 'Live · 1',
+    'P25: the census answers the pill bar from records, never a "?" when the payload speaks')
+  for (const pill of ['Live · 1', 'Done · 0', 'Unowned · 0', 'Asks · 0'])
+    assert.ok(t.includes(`|${pill}|`) || t.startsWith(`${pill}|`), `P25: ${pill} rides the pill bar`)
 }
 
 // ============================ WF-09 no COST $0.0000 =============================

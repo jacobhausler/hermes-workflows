@@ -270,7 +270,9 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   const tree = mount({ data: { runs: FLEET100, total: 100, loaded: 100, counts: { running: 0 } }, error: new Error('401') })
   // 2.1 (D16, P25): the run-status sentence is replaced by the fleet census
   // row — Live/Done/Unowned/Asks, run-derived, decisions first-class.
-  assert.match(texts(tree), /Live 0 · Done 100 · Unowned 0/, 'the fleet census renders from the cached payload')
+  assert.match(texts(tree), /Live · 0/, 'the fleet census renders from the cached payload (RC11 hygiene strip)')
+  assert.match(texts(tree), /Done · 100/)
+  assert.match(texts(tree), /Unowned · 0/)
   const stale = buttons(tree).find(b => String(b.props.children).includes('stale'))
   assert.ok(stale, 'a refetch failure shows the stale chip, it does not evict the rows')
   stale.props.onClick({})
@@ -282,7 +284,8 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 // loaded rows are DISTINCT facts on one honest line.
 {
   const tree = mount({ data: { runs: FLEET100, total: 237, loaded: 100, counts: { running: 0 } } })
-  assert.match(texts(tree), /Live 0 · Done 100 · Unowned 0/)
+  assert.match(texts(tree), /Live · 0/)
+  assert.match(texts(tree), /Done · 100/)
   assert.match(texts(tree), /loaded 100 of 237/,
     'counted total stays 237 while loaded reports 100 (F4 honesty rides the coverage rider)')
 }
@@ -292,7 +295,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
   const tree = mount({ data: { runs: FLEET100 } })
   // 2.1: with data in hand the census reads the LOADED rows; an unknown
   // TOTAL stays unavailable — no 'of M' may be fabricated.
-  assert.match(texts(tree), /Live 0 · Done 100/)
+  assert.match(texts(tree), /Done · 100/)
   assert.doesNotMatch(texts(tree), /loaded \d+ of \d+/, 'unknown totals stay unavailable — never fabricated')
 }
 
@@ -300,18 +303,22 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
 {
   const tree = mount({ data: undefined, error: new Error('backend down') })
   assert.ok(!emptyStates(tree).includes('No runs'), 'unreachable must not wear the empty costume')
-  const retry = buttons(tree).find(b => String(b.props.children).includes('retry'))
-  assert.ok(retry, 'the error branch is clickable')
-  assert.match(String(retry.props.children), /backend down/, 'the failure reason is visible')
+  const retry = buttons(tree).find(b => /retry/i.test(String(b.props.children)))
+  assert.ok(retry, 'the error branch is clickable (RC11: banner + a plain Retry pill)')
+  assert.match(texts(tree), /backend down/, 'the failure reason is visible beside the pill')
   retry.props.onClick({})
   assert.deepEqual(globalThis.__WF_INV__, [{ queryKey: ['hermes-workflows', 'runs'] }],
     'error-branch retry invalidates the runs key too')
 }
 
-// (7e) loading: no data, no error -> Loading…, never 'No runs'.
+// (7e) loading: no data, no error -> destination-shaped skeleton rows,
+// never 'No runs' and never a prose 'Loading…' (RC11: shape beats prose).
 {
   const tree = mount({ data: undefined, error: null })
-  assert.deepEqual(emptyStates(tree), ['Loading…'])
+  assert.deepEqual(emptyStates(tree), [])
+  const skel = []
+  walkTree(tree, n => { if (typeof n.type === 'function' && n.type.name === 'SkeletonRows') skel.push(n) })
+  assert.equal(skel.length, 1, 'loading shows destination-shaped skeleton rows (RC11) — never a false empty, never a spinner')
 }
 
 // (7f) a healthy empty census is the ONLY owner of 'No runs' — and it names
@@ -343,7 +350,7 @@ const FLEET100 = Array.from({ length: 100 }, (_, i) => row(i)).map(r => ({ ...r,
     'an unknown-total cap clip is VISIBLE, without claiming unread rows')
   assert.doesNotMatch(texts(tree), /more exist/,
     'a reached page cap is not an existence proof (recover-the-four review HOLD)')
-  assert.match(texts(tree), /FINISHED · 3000/, 'the loaded rows stay rendered — truncation hides them neither')
+  assert.match(texts(tree), /Finished · 3000/, 'RC11 sentence-case band: the loaded rows stay rendered — truncation hides them neither')
 }
 {
   // The cap under a lying total: ONE honest disclosure (loaded of total), no

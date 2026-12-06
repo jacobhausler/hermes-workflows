@@ -1,0 +1,171 @@
+/* ============================================================================
+ * RC11 capture fixture — app-chrome stand-in.
+ *
+ * Three layers live here, all clearly separable from the plugin's OWN sheet
+ * (the plugin emits its token/keyframe block via PolishStyles at runtime):
+ *   1. host design tokens (--ui-*): grounded in the plugin's measured RC11
+ *      fallbacks (WF_STATE_TOKENS in desktop/plugin.js) and the deck values
+ *      FINALPACK cites: canvas #0d1014, recessed #020408, hairline #1d263c,
+ *      ink #e8eaed / muted #9aa2ae, accent #e8934a (deck --acc), warn #ebbd76
+ *      (plugin INERT border), danger #ff9997 (disclosed deck value),
+ *      success #3fb97f (plugin fallback).
+ *   2. the Tailwind-subset utilities plugin.js references by class name —
+ *      ONLY the ones the file actually uses (see proof/capture SHOOT.md);
+ *      stock Tailwind measures.
+ *   3. styling for the stub SDK kit (.wf-sdk-*), shaped like the app's own
+ *      surfaces (outline r6-r8, hairline strokes, 11px micro caps).
+ * ==========================================================================*/
+
+:root {
+  --ui-bg-primary: #0d1014;
+  --ui-bg-secondary: #020408;
+  --ui-stroke-secondary: #1d263c;
+  --ui-text-primary: #e8eaed;
+  --ui-text-secondary: #e8eaed;
+  --ui-text-tertiary: #9aa2ae;
+  --ui-accent: #e8934a;
+  --ui-warning: #ebbd76;
+  --ui-danger: #ff9997;
+  --ui-success: #3fb97f;
+  --ui-sidebar-surface-background: #0e0f12;
+  --card: #0e0f12;
+  --ui-fg: #e8eaed;
+  color-scheme: dark;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--ui-bg-primary);
+  color: var(--ui-text-primary);
+  font: 14px/1.45 ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-variant-numeric: normal;
+}
+
+/* Light context (frame 02): the RC11 light counterparts from the deck's
+   registered contrast pairs (canvas #fefefe, inset #f6f8fa, lavender hairline
+   family, ink #1f2328, secondary #536174, accent #0053fd, amber #805000, red
+   #b12c35, green #276c50). Host vars ONLY — the plugin's token layer reads
+   these through its var(--ui-*, floor) fallbacks; dark stays the default. */
+:root[data-theme="light"] {
+  --ui-bg-primary: #fefefe;
+  --ui-bg-secondary: #f6f8fa;
+  --ui-stroke-secondary: #c8d1ed;
+  --ui-text-primary: #1f2328;
+  --ui-text-secondary: #1f2328;
+  --ui-text-tertiary: #536174;
+  --ui-accent: #0053fd;
+  --ui-warning: #805000;
+  --ui-danger: #b12c35;
+  --ui-success: #276c50;
+  --ui-sidebar-surface-background: #f6f8fa;
+  --card: #f6f8fa;
+  --ui-fg: #1f2328;
+  color-scheme: light;
+}
+#app, .fx-app { height: 100%; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #242b3c transparent; }
+
+/* fixture layout: strip bottom (composer-adjacent), pane left, record page center */
+.fx-app { display: flex; flex-direction: column; min-height: 100vh; }
+.fx-row { display: flex; flex: 1; min-height: 0; }
+.fx-pane {
+  flex: 0 0 260px; width: 260px; display: flex; flex-direction: column;
+  min-height: 0; border-right: 1px solid var(--ui-stroke-secondary);
+  background: var(--ui-bg-primary);
+}
+.fx-page { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.fx-strip {
+  flex: 0 0 auto; display: flex; min-height: 44px; align-items: center;
+  border-top: 1px solid var(--ui-stroke-secondary);
+  background: var(--ui-bg-secondary); padding: 6px 10px;
+}
+.fx-transcript { padding: 24px; max-width: 720px; margin: 0 auto; }
+
+/* -- Tailwind subset the plugin uses (stock measures) --------------------- */
+.flex { display: flex; } .inline-flex { display: inline-flex; } .grid { display: grid; }
+.flex-col { flex-direction: column; } .flex-wrap { flex-wrap: wrap; }
+.flex-1 { flex: 1 1 0%; } .shrink-0 { flex-shrink: 0; }
+.items-center { align-items: center; } .items-start { align-items: flex-start; }
+.justify-between { justify-content: space-between; } .justify-start { justify-content: flex-start; }
+.gap-0\.5 { gap: 2px; } .gap-1 { gap: 4px; } .gap-1\.5 { gap: 6px; }
+.gap-2 { gap: 8px; } .gap-3 { gap: 12px; } .gap-x-3 { column-gap: 12px; } .gap-y-1 { row-gap: 4px; }
+.p-2 { padding: 8px; } .p-4 { padding: 16px; }
+.px-1 { padding-left: 4px; padding-right: 4px; } .px-3 { padding-left: 12px; padding-right: 12px; }
+.px-4 { padding-left: 16px; padding-right: 16px; }
+.py-1 { padding-top: 4px; padding-bottom: 4px; } .py-2 { padding-top: 8px; padding-bottom: 8px; }
+.py-6 { padding-top: 24px; padding-bottom: 24px; } .pb-2 { padding-bottom: 8px; }
+.mt-1 { margin-top: 4px; } .mb-1 { margin-bottom: 4px; }
+.relative { position: relative; } .absolute { position: absolute; } .inset-0 { inset: 0; } .top-0 { top: 0; }
+.h-full { height: 100%; } .w-full { width: 100%; } .w-60 { width: 240px; }
+.min-h-0 { min-height: 0; } .min-w-0 { min-width: 0; }
+.overflow-auto { overflow: auto; } .overflow-y-auto { overflow-y: auto; } .overflow-visible { overflow: visible; }
+.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.whitespace-pre-wrap { white-space: pre-wrap; } .break-words { overflow-wrap: break-word; word-break: break-word; }
+.font-medium { font-weight: 500; } .font-semibold { font-weight: 600; }
+.font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.leading-snug { line-height: 1.375; }
+.text-xs { font-size: 0.75rem; } .text-sm { font-size: 0.875rem; }
+.text-\[0\.6875rem\] { font-size: 0.6875rem; }
+.rounded { border-radius: 4px; } .rounded-sm { border-radius: 2px; }
+.rounded-full { border-radius: 9999px; }
+.cursor-pointer { cursor: pointer; } .select-text { user-select: text; }
+.pointer-events-none { pointer-events: none; }
+.border { border-width: 1px; border-style: solid; border-color: var(--ui-stroke-secondary); }
+.border-b { border-bottom: 1px solid var(--ui-stroke-secondary); }
+.border-t { border-top: 1px solid var(--ui-stroke-secondary); }
+.border-l { border-left: 1px solid var(--ui-stroke-secondary); }
+.text-left { text-align: left; }
+.hover\:text-foreground:hover { color: var(--ui-fg); }
+.grid-cols-\[minmax\(0\2c 1\.2fr\)_minmax\(0\2c 1fr\)_minmax\(0\2c 1\.4fr\)\] { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr); }
+
+/* -- stub SDK kit (.wf-sdk-*) ---------------------------------------------- */
+.wf-sdk-badge {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 8px;
+  border-radius: 9999px; font-size: 11px; letter-spacing: 0.08em;
+  border: 1px solid var(--ui-stroke-secondary); color: var(--ui-text-tertiary);
+  white-space: nowrap;
+}
+.wf-sdk-btn {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  border-radius: 6px; border: 1px solid transparent; color: var(--ui-text-secondary);
+  background: transparent; font: inherit;
+}
+.wf-sdk-btn.v-outline { border-color: var(--ui-stroke-secondary); background: var(--wf-btn-fill, #232a3b); }
+.wf-sdk-btn.v-ghost:hover { background: var(--ui-bg-secondary); }
+.wf-sdk-btn.s-xs { font-size: 11px; padding: 2px 8px; min-height: 22px; }
+.wf-sdk-btn.s-sm { font-size: 12px; padding: 4px 10px; }
+.wf-sdk-codicon { display: inline-block; line-height: 1; }
+.wf-sdk-empty {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  padding: 24px 8px; color: var(--ui-text-tertiary);
+}
+.wf-sdk-empty .t { font-size: 13px; font-weight: 600; color: var(--ui-text-secondary); }
+.wf-sdk-empty .d { font-size: 11px; }
+.wf-sdk-scroll { overflow: auto; min-height: 0; }
+.wf-sdk-dot { display: inline-block; width: 8px; height: 8px; border-radius: 9999px; background: var(--ui-text-tertiary); }
+.wf-sdk-pill {
+  display: inline-flex; align-items: center; height: 16px; padding: 0 6px;
+  border-radius: 9999px; font-size: 10px; letter-spacing: 0.06em;
+  border: 1px solid var(--ui-stroke-secondary); color: var(--ui-text-tertiary);
+}
+.wf-sdk-section-label {
+  font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--ui-text-tertiary); padding: 6px 8px 2px;
+}
+.wf-sdk-row {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px;
+  align-items: center; padding: 8px; border-radius: 8px; cursor: pointer;
+  border: 1px solid transparent;
+}
+.wf-sdk-row:hover { background: var(--ui-sidebar-surface-background); border-color: var(--ui-stroke-secondary); }
+.wf-sdk-row > .tw { display: flex; flex-direction: column; min-width: 0; }
+
+/* fixture toast (host.notify stand-in) */
+.wf-fixture-toast {
+  position: fixed; right: 12px; bottom: 60px; z-index: 99;
+  padding: 8px 12px; border-radius: 8px; font-size: 12px;
+  background: var(--ui-sidebar-surface-background); border: 1px solid var(--ui-stroke-secondary);
+}
+.wf-fixture-toast.err { border-color: var(--ui-danger); }

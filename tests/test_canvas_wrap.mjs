@@ -125,7 +125,9 @@ function checkWrap(defs, canvasW, mini, label) {
 //    narrow canvas forces many bands, wide canvas fits one.
 const wide = []
 for (let i = 0; i < 12; i++) wide.push(i === 0 ? { id: `n${i}` } : { id: `n${i}`, after: [`n${i - 1}`] })
-const oneBand = checkWrap(wide, 4000, false, 'wide canvas')
+// RC11: CARD_W is 340 — 'wide enough' now means 12 columns of 340 plus
+// eleven 112 gutters plus padding (≈ 5.5k) with margin.
+const oneBand = checkWrap(wide, 6400, false, 'wide canvas')
 assert.equal(oneBand.bands.length, 1, 'a canvas wide enough keeps a single band')
 const many = checkWrap(wide, 600, false, 'narrow canvas')
 assert.ok(many.bands.length > 1, `narrow canvas wraps (${many.bands.length} bands)`)

@@ -135,7 +135,10 @@ assert.equal(declared.length, 15, 'each registered token is declared exactly onc
 assert.equal(typeof mod.styleHrefFor, 'function', 'styleHrefFor is exported (content-addressed href)')
 assert.equal(typeof mod.STYLE_HREF, 'string', 'STYLE_HREF is a plain string at module-eval — no fetch, no promise, no runtime shim')
 assert.equal(mod.STYLE_HREF, mod.styleHrefFor(golden), 'STYLE_HREF is styleHrefFor over the golden bytes')
-assert.equal(el.props.href, mod.STYLE_HREF, 'the mounted element carries the content digest — identity is the exact children the injector mounts')
+// RC11 parity lap: the digest rides data-href — a real href on a <style>
+// makes it a LINKED sheet whose children Chromium never parses (the poisoned-
+// sheet root cause); data-* keeps the byte-exact identity without the link.
+assert.equal(el.props['data-href'], mod.STYLE_HREF, 'the mounted element carries the content digest — identity is the exact children the injector mounts')
 assert.match(String(mod.STYLE_HREF), /^hermes-workflows\.\d+\.css$/,
   'href stays the numeric shape React 19 href-precedence dedupe expects (incumbent test_tab_polish_48 pin survives without a re-pin)')
 assert.ok(!/@import/.test(golden) && !/url\(/.test(golden),
@@ -158,7 +161,11 @@ assert.equal(mod.styleHrefFor(golden), mod.styleHrefFor(golden), 'styleHrefFor i
 // 4. Single sheet + duplicate registration control.
 // =================================================================================
 assert.equal((src.match(/jsx\(\s*'style'/g) || []).length, 1, "exactly ONE hoisted <style> call site in plugin.js — a second sheet would fork the vocabulary")
-assert.equal((src.match(/jsx\(PolishStyles\b/g) || []).length, 1, 'PolishStyles mounts exactly once (WorkflowsPage)')
+// RC11 re-roll (cause 14): the sheet mounts at EVERY plugin root — record page
+// root, pane root, directive card — so loading/empty/in-chat surfaces paint;
+// the mounts are call sites of the SAME injector and React's href-precedence
+// dedupe collapses them to the one sheet (byte-identity pinned below).
+assert.equal((src.match(/jsx\(PolishStyles\b/g) || []).length, 3, 'PolishStyles mounts at the page root, the pane root and the directive card (3 call sites of the ONE injector)')
 const dup = mod.PolishStyles()
 assert.deepEqual(dup, el, 'duplicate registration is idempotent: two mounts emit byte-identical elements, so React 19 href dedupe collapses them to the ONE sheet')
 assert.equal(mod.STYLE_HREF, 'hermes-workflows.' + mod.styleHrefFor(mod.MOTION_CSS).slice('hermes-workflows.'.length), 'the exported href is recomputable from the exported sheet at any time')
@@ -171,7 +178,7 @@ const mediaAt = golden.indexOf('@media (prefers-reduced-motion: no-preference) {
 // pending breathe are GONE from the sheet with their tone-table columns; the
 // admitted keyframe set replaces them, every animation citing ONLY the
 // registered --dur-*/--ease-* vocabulary.
-for (const name of ['@keyframes wf-pulse', '@keyframes wf-attention', '@keyframes wf-march',
+for (const name of ['@keyframes wf-pulse', '@keyframes wf-attention', '@keyframes wf-route-in',
   '@keyframes wf-settle-failed', '@keyframes wf-settle-done']) {
   assert.ok(golden.indexOf(name) > mediaAt, `${name} is hoisted and sits INSIDE the no-preference media block`)
 }
@@ -183,7 +190,7 @@ assert.ok(golden.slice(0, mediaAt).trimEnd().endsWith('}'),
   'the token block closes before the media guard opens (the :root vocabulary is not motion-guarded, the animations are)')
 // The :root block also carries the 2.1 state tokens (wave 1a) — non-timing,
 // so the 15-token timing census above stays exact.
-for (const t of ['--wf-fold-min-clean: 6', '--wf-tray-row-h: 24px', '--wf-held-glyph'])
+for (const t of ['--wf-fold-min-clean: 6', '--wf-touch: 44px', '--wf-held-glyph'])
   assert.ok(golden.includes(t), `${t} is registered in the ONE sheet`)
 
 console.log('ALL PASS: emitted motion stylesheet identifies its full content (15 tokens + 2.1 state rows, golden bytes, full-byte identity, single sheet, admitted keyframes, no shim)')

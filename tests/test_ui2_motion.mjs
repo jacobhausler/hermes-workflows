@@ -11,7 +11,7 @@
  * Pinned laws under test (ui2/synthesis/DESIGN.md, "Phase, liveness and hard
  * budget" + the 32i original order):
  *  - ONE global pool for graph AND collection; active+reserved <= 12, always.
- *  - Priority transition > attention > glyph > edge; ties by event timestamp,
+ *  - Priority transition > attention > glyph (RC11: edge rank deleted); ties by event timestamp,
  *    then stable ID — one total order (rank, anchorTs, id), smaller wins — so
  *    the winner never depends on arrival order alone.
  *  - Higher priorities preempt lower; rejected/spilled effects settle to the
@@ -96,8 +96,8 @@ const test = (name, fn) => { fn(); cases++ }
 // -- 1. the region exists, is self-contained, and never reaches for a mount or a timer
 test('exports exist on the real plugin module', () => {
   assert.equal(typeof createMotionAllocator, 'function', 'createMotionAllocator is exported')
-  assert.deepEqual([...MOTION_CLASSES], ['transition', 'attention', 'glyph', 'edge'],
-    'priority order is transition > attention > glyph > edge')
+  assert.deepEqual([...MOTION_CLASSES], ['transition', 'attention', 'glyph'],
+    'RC11: priority order is transition > attention > glyph — the edge rank is dead code, deleted with the marching flow')
   assert.equal(MOTION_CAP, 12, 'the hard budget is N=12')
 })
 
@@ -144,7 +144,7 @@ test('one global pool: graph AND collection share the same 12 slots', () => {
   const verdicts = []
   for (let i = 0; i < 13; i++) {
     verdicts.push(al.request({
-      id: `e${i}`, cls: 'edge', ts: clk.t - i,
+      id: `e${i}`, cls: 'transition', ts: clk.t - i, // RC11: the edge rank is deleted; the pool law rides transitions
       surface: i % 2 ? 'graph' : 'collection'
     }).verdict)
   }
@@ -161,10 +161,10 @@ test('a weaker class never preempts and spills to immediate static', () => {
   const clk = makeClock()
   const al = createMotionAllocator({ clock: clk.now })
   for (let i = 0; i < 12; i++) al.request({ id: `t${i}`, cls: 'transition', ts: clk.t + i })
-  const edge = al.request({ id: 'late-edge', cls: 'edge', ts: clk.t + 99 })
-  assert.equal(edge.verdict, 'static', 'a fresh edge cannot preempt a pool of transitions')
+  const late = al.request({ id: 'late-attention', cls: 'attention', ts: clk.t + 99 })
+  assert.equal(late.verdict, 'static', 'a fresh lower class cannot preempt a pool of transitions (RC11: the edge lane is gone; the law rides attention)')
   assert.equal(al.stats().active, 12)
-  assert.ok(al.spilledIds().includes('late-edge'), 'the spill is recorded, not queued')
+  assert.ok(al.spilledIds().includes('late-attention'), 'the spill is recorded, not queued')
 })
 
 test('higher priority preempts the weakest holder deterministically', () => {
@@ -184,20 +184,20 @@ test('higher priority preempts the weakest holder deterministically', () => {
 test('stable ties: identical class+timestamp resolve by stable ID, not arrival order', () => {
   const clk = makeClock()
   const al = createMotionAllocator({ clock: clk.now })
-  for (let i = 0; i < 11; i++) al.request({ id: `f${i}`, cls: 'edge', ts: clk.t + i })
+  for (let i = 0; i < 11; i++) al.request({ id: `f${i}`, cls: 'glyph', ts: clk.t + i })
   clk.by(600) // both contenders arrive at now=1600 with a known shared timestamp
-  const zzFirst = al.request({ id: 'zz', cls: 'edge', ts: clk.t })
-  const aaSecond = al.request({ id: 'aa', cls: 'edge', ts: clk.t })
+  const zzFirst = al.request({ id: 'zz', cls: 'glyph', ts: clk.t })
+  const aaSecond = al.request({ id: 'aa', cls: 'glyph', ts: clk.t })
   assert.equal(zzFirst.verdict, 'active', 'zz takes the last slot on arrival')
   assert.equal(aaSecond.verdict, 'active', 'aa preempts zz on the stable-ID tie (smaller id wins)')
   assert.deepEqual(al.spilledIds(), ['zz'])
   // and the mirror order reaches the same state — the winner is ID-determined
   const clk2 = makeClock()
   const al2 = createMotionAllocator({ clock: clk2.now })
-  for (let i = 0; i < 11; i++) al2.request({ id: `f${i}`, cls: 'edge', ts: clk2.t + i })
+  for (let i = 0; i < 11; i++) al2.request({ id: `f${i}`, cls: 'glyph', ts: clk2.t + i })
   clk2.by(600)
-  assert.equal(al2.request({ id: 'aa', cls: 'edge', ts: clk2.t }).verdict, 'active')
-  assert.equal(al2.request({ id: 'zz', cls: 'edge', ts: clk2.t }).verdict, 'static',
+  assert.equal(al2.request({ id: 'aa', cls: 'glyph', ts: clk2.t }).verdict, 'active')
+  assert.equal(al2.request({ id: 'zz', cls: 'glyph', ts: clk2.t }).verdict, 'static',
     'zz loses the same tie no matter which order they arrived')
 })
 
@@ -205,8 +205,8 @@ test('stable ties: identical class+timestamp resolve by stable ID, not arrival o
 test('spilled effects never come back when budget frees up', () => {
   const clk = makeClock()
   const al = createMotionAllocator({ clock: clk.now })
-  for (let i = 0; i < 12; i++) al.request({ id: `p${i}`, cls: 'edge', ts: clk.t + i })
-  assert.equal(al.request({ id: 'extra', cls: 'edge', ts: clk.t - 50 }).verdict, 'static')
+  for (let i = 0; i < 12; i++) al.request({ id: `p${i}`, cls: 'glyph', ts: clk.t + i })
+  assert.equal(al.request({ id: 'extra', cls: 'glyph', ts: clk.t - 50 }).verdict, 'static')
   assert.equal(al.cancel('p0'), true, 'cancel releases the slot')
   clk.by(1_000)
   al.advance(clk.t)
@@ -214,7 +214,7 @@ test('spilled effects never come back when budget frees up', () => {
   assert.equal(s.active, 11, 'the freed slot stays empty — a spill is settled static truth, not a queue')
   assert.equal(al.spilledIds().includes('extra'), true)
   // the id may be truthfully re-requested with a fresh event, and it is admitted
-  assert.equal(al.request({ id: 'extra', cls: 'edge', ts: clk.t + 1 }).verdict, 'active')
+  assert.equal(al.request({ id: 'extra', cls: 'glyph', ts: clk.t + 1 }).verdict, 'active')
 })
 
 // -- 6. timestamp phase: remount cannot restart; invalid/future anchor to now --------
@@ -318,7 +318,7 @@ test('a reservation preempted before it fires is spilled, never re-queued', () =
   for (let i = 0; i < 10; i++) al.request({ id: `k${i}`, cls: 'attention', ts: clk.t + i })
   const batch = al.insert([
     { id: 'i0', cls: 'transition', ts: clk.t },
-    { id: 'i1', cls: 'edge', ts: clk.t }
+    { id: 'i1', cls: 'glyph', ts: clk.t }
   ], { gap: 30 }) // i0 runs at delay 0, i1 reserves its slot for delay 30
   assert.deepEqual(batch.map(b => b.verdict), ['active', 'reserved'])
   const force = al.request({ id: 'zoom', cls: 'transition', ts: clk.t + 1 })
@@ -380,8 +380,8 @@ test('a mid-effect reduced flip settles immediately and drains reservations', ()
 test('supersede keeps one slot per target (prefer one effect per target)', () => {
   const clk = makeClock()
   const al = createMotionAllocator({ clock: clk.now })
-  al.request({ id: 'node7', cls: 'edge', ts: clk.t })
-  const sup = al.request({ id: 'node7', cls: 'edge', ts: clk.t })
+  al.request({ id: 'node7', cls: 'glyph', ts: clk.t })
+  const sup = al.request({ id: 'node7', cls: 'glyph', ts: clk.t })
   assert.equal(sup.verdict, 'active')
   assert.equal(sup.superseded, true, 'same target without a fresh key replaces in place')
   assert.equal(al.stats().active, 1, 'never two slots for one target')

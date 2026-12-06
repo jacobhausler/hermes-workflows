@@ -78,6 +78,9 @@ walk(tree, el => {
   const t = el.type
   if (typeof t === 'function' && t.name === 'PaneRow') rows.push(el)
   if (t === 'PanelSectionLabel') labels.push(String(el.props.children))
+  // RC11: group bands are plugin-styled strips (recessed, gray ink) — the
+  // bucket label survives the restyle and is still the section's identity.
+  if (t === 'div' && typeof el.props?.children === 'string' && / · \d+$/.test(el.props.children)) labels.push(String(el.props.children))
   if (t === 'Button' && /show all/i.test(String(el.props?.children))) showAll++
 })
 
@@ -85,8 +88,8 @@ walk(tree, el => {
 assert.equal(rows.length, 14, `every row renders — saw ${rows.length}`)
 // 2.1 (D21): the sections are the fleet buckets — the UNCAPPED law moved
 // with them (no pane-level cap, no fold, every row of every section renders).
-assert.ok(labels.includes('RUNNING · 2'), `running section intact: ${labels}`)
-assert.ok(labels.includes('FINISHED · 10') && labels.includes('HELD · 2'),
+assert.ok(labels.includes('Running · 2'), `running section intact: ${labels}`)
+assert.ok(labels.includes('Finished · 10') && labels.includes('Held · 2'),
   `fleet sections uncapped: ${labels}`)
 assert.equal(showAll, 0, 'no show-all affordance may exist at any count')
 

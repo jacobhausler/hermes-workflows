@@ -131,7 +131,10 @@ PROBE = r"""
       // declared only by cases carrying a cancelled_title witness, so the
       // historical observations keep their tuples byte-identically.
       const chipStyle = chips[0].style || {}
-      const neutral = String(chipStyle.border || '').includes('var(--ui-text-tertiary)')
+      // RC11 parity lap: the neutral stroke may carry a registered fallback
+      // (EDGE_TONE.skipped = var(--ui-text-tertiary, var(--wf-status-neutral))),
+      // so the law checks the var NAME, not its closing paren.
+      const neutral = String(chipStyle.border || '').includes('var(--ui-text-tertiary')
         && chipStyle.textDecoration === 'none'
       const outcome = isRunning(chips[0].children[0]) ? 'running'
         : (tones[chips[0].children[0].props.tone] === 'pending' && neutral

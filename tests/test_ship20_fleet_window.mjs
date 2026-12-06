@@ -51,7 +51,9 @@ assert.ok(!/host\.|ctxRest|api\(/.test(grab('fleetCensus')),
   'the census is pure over the run index — no window door is pretended, none called')
 
 // -- copy law: the labels are the study set (ui2 FINAL.md copy audit) ----------
-const pane = src.slice(src.indexOf('export function WorkflowsPane'))
+// RC11: the census row moved into HygieneStrip (the pill bar renders it);
+// audit from the strip so the copy law still covers what is rendered.
+const pane = src.slice(src.indexOf('function HygieneStrip('))
 for (const label of ['Live', 'Done', 'Unowned', 'Asks'])
   assert.ok(pane.includes(label), `${label} rides the census row`)
 assert.ok(!/\borphan\b/i.test(pane), "'orphan' is not a category label anywhere in the pane")
