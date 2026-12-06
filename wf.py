@@ -2217,6 +2217,18 @@ def _wake_coalesce_check(run, event, key, now=None, window=None, refire=False):
     except Exception:
         return True   # fall-through law: the coalescer never eats a transition
 
+def _wake_recheck_armed(run, event):
+    """est-sy342.22: does the coalescer hold a trailing re-check for this
+    event RIGHT NOW? For a coalesced notice this is the only re-drive it ever
+    gets (admission writes pending:false; only a duplicate inside the open
+    window re-arms), so a miss beside a false marker is a loss like any other
+    event the redrive machinery does not hold."""
+    try:
+        st = jload(_wake_marker_path(run, event), None)
+        return isinstance(st, dict) and bool(st.get("pending"))
+    except Exception:
+        return False
+
 def _wake_drain_rechecks(run, now=None, force=False):
     """Due pending trailing re-checks as (event, key) pairs. READ-ONLY: the
     re-check stays armed until the refire's notify() re-arms the marker, so a
@@ -2240,13 +2252,17 @@ def _wake_drain_rechecks(run, now=None, force=False):
         return out   # fail-open; a missed drain re-lands on the next boundary
     return out
 
-def _wake_refire_pending(run, graph=None, now=None, force=False):
-    """Drain due trailing re-checks and re-notify each (refire path)."""
+def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=None):
+    """Drain due trailing re-checks and re-notify each (refire path).
+    est-sy342.22: finalize passes retry_queued=False — after the force-drain
+    the runner has no next boundary, so a miss there is a loss, not a
+    deferral."""
     for event, key in _wake_drain_rechecks(run, now=now, force=force):
         if event is None:
             continue
         try:
-            notify(run, event, key=key, graph=graph, refire=True)
+            notify(run, event, key=key, graph=graph, refire=True,
+                   retry_queued=retry_queued)
         except Exception:
             pass   # the marker stays pending: the next boundary tries again
 
@@ -2289,10 +2305,18 @@ def _wake_refire_pending(run, graph=None, now=None, force=False):
 #                        re-checks), so the one notice names the root AND
 #                        the members folded so far.
 #   NoticeDropRow      — notice_drop.json {"rows": [{"event", "class",
-#                        "at", "tid"}...]} — one row per delivery miss; the
-#                        class is the wake row's typed error_class closed
-#                        set (missing_endpoint | http_status | redirect |
+#                        "at", "tid", "outcome", "retry_handle"?}...]} — one
+#                        row per delivery miss (est-sy342.22): outcome
+#                        "deferred" ONLY while a re-drive is armed for the
+#                        instance (retry_handle = the instance id the re-drive
+#                        rides), resolved to "delivered" when it lands or
+#                        "dropped" when the last attempt dies; a miss with
+#                        nothing armed is written "dropped" at once. The class
+#                        is the wake row's typed error_class closed set
+#                        (missing_endpoint | http_status | redirect |
 #                        timeout | transport | native_* | notify_prep).
+#                        notice.deferred promises a re-drive; notice.drop
+#                        means nothing will retry.
 #   NoticeRouteStamp   — notice_route.json {"reachable", "error_class",
 #                        "at"} — written at runner admission (E11: the
 #                        accepted run states its drop risk, not a silent
@@ -2590,11 +2614,13 @@ def _notice_cascade_reopen(run, node_id):
     except Exception:
         pass
 
-def _cascade_drain(run, graph=None):
+def _cascade_drain(run, graph=None, retry_queued=None):
     """Retry net for cascade records whose leading notice never settled (a
     record opened notified=False by a crashed first pass, or an undelivered
     attempt held open by the tri-state law). Drains at the scheduler pass head and
-    the terminal flush — the same points the trailing re-checks use."""
+    the terminal flush — the same points the trailing re-checks use.
+    est-sy342.22: finalize passes retry_queued=False — a miss at the runner's
+    last boundary has no next drain, so it names itself a loss."""
     try:
         p = _notice_path(run, "cascade.json")
         doc = jload(p, None)
@@ -2607,7 +2633,8 @@ def _cascade_drain(run, graph=None):
             members = [m for m in (e.get("members") or []) if isinstance(m, str)]
             verdict = notify(run, "node.action_required", key=e.get("key"),
                              node=rid, graph=graph,
-                             cascade={"root": rid, "members": members})
+                             cascade={"root": rid, "members": members},
+                             retry_queued=retry_queued)
             if verdict != "undelivered":
                 e["notified"] = True
                 dirty = True
@@ -2615,6 +2642,34 @@ def _cascade_drain(run, graph=None):
             _notice_write(p, doc)
     except Exception:
         pass
+
+def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=None):
+    """est-sy342.22 (r807 must_fix a): finalize's two last-boundary drains as
+    ONE call, so a deferral never outlives the machinery that promised its
+    re-drive. Every open cascade record and every armed trailing re-check
+    gets its final re-notify with retry_queued=False: the promise is honored
+    by DELIVERING (the marker rows resolve to delivered) or by reporting the
+    loss exactly once — a `notice.drop` row that closes every deferred row
+    under the same tid to dropped, with the class the transport named, and
+    it rides the same drop suffix/tally machinery as any other loss.
+    finalize() runs this before the terminal wake; so does every failed-close
+    that shares its exit code path (aborted, blocked-by-failed, dead end,
+    effect receipt, graph stuck) — placed AFTER the `_recheck_or` REPASS
+    gate, because a reload means another pass WILL run and its pass-head
+    drain keeps those deferrals genuinely armed. A failed-close caller also
+    hands in its line `close_detail` and the settled `_recheck_or` verdict:
+    the helper then emits `WORKFLOW_FAILED <run><detail>` with
+    `_wake_verdict_suffix` AFTER this drain, the same order finalize keeps,
+    so the blocked verdict states the wake truth the drain just settled
+    (r807b). STOP PRECEDENCE (r807c): when the recheck consumed an accepted
+    stop, the recheck already emitted `WORKFLOW_STOPPED` and the run did NOT
+    end failed — the drain still settles the deferrals, but no failure line
+    follows, so `WORKFLOW_STOPPED` stays the LAST lifecycle line on stdout
+    at every close that can consume a stop."""
+    _cascade_drain(run, graph=graph, retry_queued=False)
+    _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
+    if close_detail is not None and close_verdict != "stopped":
+        emit(f"WORKFLOW_FAILED {run.name}{close_detail}" + _wake_verdict_suffix(run))
 
 def _notice_class_of_error(err):
     e = str(err or "")
@@ -2626,35 +2681,83 @@ def _notice_class_of_error(err):
         return "timeout"
     return "transport"
 
-def _notice_drop(run, event, rec):
-    """E11: a delivery miss is LOUD where status can see it — a typed
-    notice_drop.json row, an events.jsonl line, and a stdout lifecycle
-    line. The run's own verdict was already decided; this records only that
-    nobody was told."""
+def _notice_miss(run, event, rec, deferred):
+    """E11 (est-sy342.22: named by settlement): a delivery miss is LOUD where
+    status can see it — a typed notice_drop.json row, an events.jsonl line,
+    and a stdout lifecycle line. The run's own verdict was already decided;
+    this records only that nobody was told, and HOW. A deferral is a PROMISE:
+    `deferred` is decided by the caller from the machinery that holds the
+    instance (a ladder rung still to fire, an open cascade record, an armed
+    trailing re-check) — never from the transport verdict, because
+    retryability is not a scheduled re-drive. A deferred row carries the retry
+    handle (the instance tid — the same id the wake.jsonl row rides and the
+    wire sends as Idempotency-Key); a miss with nothing armed is the loss
+    main reported: notice.drop, and it closes any older deferred rows under
+    the same tid, so the marker read top-to-bottom is the miss's final state."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
         cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
-        rows.append({"event": event, "class": cls, "at": now(), "tid": rec.get("id")})
+        row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
+               "outcome": "deferred" if deferred else "dropped"}
+        if deferred:
+            row["retry_handle"] = rec.get("id")
+        rows.append(row)
+        if not deferred:
+            for r in rows[:-1]:
+                if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                        and r.get("tid") == rec.get("id")):
+                    r["outcome"] = "dropped"
         p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
         # `notice_event` (not `event`): log() spreads kwargs OVER the event
-        # name — an `event=` kwarg would rename the drop row into a duplicate
+        # name — an `event=` kwarg would rename the miss row into a duplicate
         # of the notice's own lifecycle line and confuse every events reader.
-        log(run, "notice.drop", notice_event=event, error_class=cls)
-        emit(f"WORKFLOW_NOTICE_DROP {run.name} {event} {cls}")
+        if deferred:
+            log(run, "notice.deferred", notice_event=event, error_class=cls,
+                retry_handle=rec.get("id"))
+            emit(f"WORKFLOW_NOTICE_DEFERRED {run.name} {event} {cls} "
+                 f"retry={rec.get('id')}")
+        else:
+            log(run, "notice.drop", notice_event=event, error_class=cls)
+            emit(f"WORKFLOW_NOTICE_DROP {run.name} {event} {cls}")
+    except Exception:
+        pass
+
+def _notice_settle(run, tid):
+    """est-sy342.22: a deferral that later delivered RESOLVES in the marker —
+    its open rows flip outcome deferred -> delivered (append-time history
+    lives in events.jsonl; the marker carries the settled state). This is
+    what keeps the finalize-line suffix honest: a wake that deferred and
+    then landed is not a miss. Fail-open like every marker write."""
+    try:
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        dirty = False
+        for r in rows:
+            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                    and r.get("tid") == tid):
+                r["outcome"] = "delivered"
+                dirty = True
+        if dirty:
+            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
     except Exception:
         pass
 
 def _notice_drop_suffix(run):
     """The finalize line's tail (E11 acceptance: a later failed delivery
     appends notice_drop=<class> next to run.done) — the LAST recorded miss
-    class, from the same durable marker status reads."""
+    class, from the same durable marker status reads. est-sy342.22: only an
+    UNRESOLVED loss rides the verdict line — rows still open on an armed
+    re-drive (outcome:"deferred") or resolved by a later delivery are
+    skipped. A legacy row without `outcome` is the pre-split shape: a drop."""
     try:
         doc = jload(run / "notice_drop.json", {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        if rows:
-            return f" notice_drop={rows[-1].get('class') or 'unknown'}"
+        for r in reversed(rows):
+            if isinstance(r, dict) and r.get("outcome", "dropped") == "dropped":
+                return f" notice_drop={r.get('class') or 'unknown'}"
     except Exception:
         pass
     return ""
@@ -2674,6 +2777,16 @@ def _wake_tally_suffix(run):
         return f" wake: {t.get('delivered', 0)}/{sum(t.values())} delivered"
     except Exception:
         return ""
+
+def _wake_verdict_suffix(run):
+    """The ONE terminal-line wake report: delivered tally, then the last
+    unresolved drop class. Every boundary that prints a lifecycle verdict
+    prints it — finalize's WORKFLOW_DONE/WORKFLOW_FAILED, and the failed-close
+    emits that share finalize's last-boundary drain — always computed AFTER
+    that drain, so the line a consumer discovers by its prefix states its own
+    wake truth at both boundaries (est-sy342.22 r807b; one formatter, no
+    second reporting stack)."""
+    return _wake_tally_suffix(run) + _notice_drop_suffix(run)
 
 def _notice_route_probe(owner):
     """(reachable, error_class) for one owner stamp at admission time.
@@ -2798,7 +2911,8 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
     except Exception:
         return [], {}
 
-def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None):
+def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
+           retry_queued=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
     (tests, CLI, tool hosts without a session env) writes NOTHING — the door's
     silent degradation, unchanged. The transition instance (B3 law) is a
@@ -2834,6 +2948,12 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     stragglers, the gate that is holding) so the wake-noise law can read THAT
     node's effective tier; it never carries text and is never interpolated into
     owner prose. See the WF-GRAFT-1 suppression rule before the POST.
+    `retry_queued` decides how an undelivered miss NAMES itself (est-sy342.22):
+    True/False = the caller knows a re-drive is/isn't armed (terminal ladder
+    rungs; finalize's last boundary); unset = observe the open cascade record
+    or the coalescer's trailing re-check. A miss with a re-drive armed says
+    notice.deferred with the retry handle; any other miss says notice.drop,
+    the loss main reported.
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
@@ -2958,13 +3078,25 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         _d = rec.get("delivered")
         if _d is not False:
             _notice_funnel_after_deliver(run, event, mnd_ptr)
+            if _d is True:
+                _notice_settle(run, rec.get("id"))   # est-sy342.22: deferral resolves
         else:
-            _notice_drop(run, event, rec)
+            # est-sy342.22 (r807): a deferral is a PROMISE — name one only when
+            # a re-drive is ARMED for this instance: the caller declares one
+            # (a terminal-ladder rung still to fire, finalize's last-boundary
+            # False), else an open cascade record (the caller passes the
+            # `cascade` trio it holds) or an armed trailing re-check keeps it.
+            # Retryability alone promises nothing: with nothing armed this is
+            # the loss main reported.
+            _notice_miss(run, event, rec,
+                         deferred=(retry_queued if retry_queued is not None
+                                   else isinstance(cascade, dict)
+                                   or _wake_recheck_armed(run, event)))
         if _d is True:
             return "delivered"
         if _d is False:
             return "undelivered"
-        _notice_drop(run, event, rec)    # nowhere-ever: the miss is settled, not retryable
+        _notice_miss(run, event, rec, deferred=False)    # nowhere-ever: settled, not retryable
         return
     except Exception as e:                       # fail-open encompasses PREPARATION (F3)
         try:
@@ -14878,10 +15010,11 @@ def main(run_id):
             # "aborted by <node>") regardless of any branch later going done.
             log(run, "run.blocked", failed=[], blocked=[], aborted=_ab,
                 error_class="aborted")
-            emit(f"WORKFLOW_FAILED {run_id} (aborted by {_ab.get('node')})")
             _notify_terminal(run, "run.failed", key=f"aborted by {_ab.get('node')}", graph=rs.graph)
             _v = _recheck_or(f"aborted by {_ab.get('node')}")
             if _v is _REPASS: continue
+            _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                run, rs.graph, f" (aborted by {_ab.get('node')})", _v)
             return _v
         failed = [n for n in rs.nodes if states[n["id"]] == "failed"]
         if failed:
@@ -14905,12 +15038,13 @@ def main(run_id):
                 unconverged=unconverged, blocked_by=blockers,
                 residue=residue(rs.nodes, states, blocked, unconverged, outputs),
                 dead_letter=_dead_letter(run, failed, rs.byid))
-            emit(f"WORKFLOW_FAILED {run_id} ({','.join(n['id'] for n in failed)})")
             _notify_terminal(run, "run.failed", graph=rs.graph)
             # The corrective owner turn is synchronous with notify(). Consume a
             # restart/stop written by amend/stop before taking the parked verdict.
             _v = _recheck_or("blocked by failed " + ",".join(n["id"] for n in failed))
             if _v is _REPASS: continue
+            _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                run, rs.graph, f" ({','.join(n['id'] for n in failed)})", _v)
             return _v
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
             _forks = wfcommon.dead_end_forks(
@@ -14921,10 +15055,11 @@ def main(run_id):
                 # failed close naming the fork(s) — never a finalize done.
                 log(run, "run.blocked", failed=_forks, blocked=[],
                     error_class="dead_end", forks=_forks)
-                emit(f"WORKFLOW_FAILED {run_id} (dead end at fork {','.join(_forks)})")
                 _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
                 _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
                 if _v is _REPASS: continue
+                _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                    run, rs.graph, f" (dead end at fork {','.join(_forks)})", _v)
                 return _v
             unreceipted = []
             for n in rs.nodes:
@@ -14942,17 +15077,19 @@ def main(run_id):
                 # complete publication and echo-bank the original output via amend.
                 log(run, "run.blocked", failed=[], blocked=unreceipted,
                     recovery="publication-only", error_class="effect_receipt")
-                emit(f"WORKFLOW_FAILED {run_id} (effect receipt {','.join(unreceipted)})")
                 _notify_terminal(run, "run.failed", key="effect receipt", graph=rs.graph)
                 _v = _recheck_or("blocked by effect receipt " + ",".join(unreceipted))
                 if _v is _REPASS: continue
+                _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+                    run, rs.graph, f" (effect receipt {','.join(unreceipted)})", _v)
                 return _v
             finalize(run, rs.graph, "done")
             return "done"
-        emit(f"WORKFLOW_FAILED {run_id} (graph stuck — check after/refs)")
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
         if _v is _REPASS: continue
+        _notice_last_boundary_drain(   # est-sy342.22: no pass follows — settle deferrals, then the line (r807c: a consumed stop outranks it)
+            run, rs.graph, " (graph stuck — check after/refs)", _v)
         return _v
 
     def loop():
@@ -15099,16 +15236,16 @@ def finalize(run, graph, status):
     # notices and trailing re-checks BEFORE the terminal wake, then the
     # lifecycle line names any recorded notice miss next to the verdict —
     # a run that could not tell its owner does not look silently done.
-    _cascade_drain(run, graph=graph)
-    # est-zmizd: flush ALL pending trailing re-checks (force: inside a still-open
-    # window too) BEFORE the terminal wake: a coalesced straggler burst must not
-    # die un-woken behind run.done/failed; a delivered instance dedupes to zero POSTs.
-    _wake_refire_pending(run, graph=graph, force=True)
+    # est-zmizd: flush ALL pending trailing re-checks (force: inside a
+    # still-open window too): a coalesced straggler burst must not die
+    # un-woken behind run.done/failed; a delivered instance dedupes to zero
+    # POSTs. est-sy342.22 (r807): both drains report misses as losses — this
+    # is the runner's last boundary, nothing re-drives after it.
+    _notice_last_boundary_drain(run, graph)
     _notify_terminal(run, f"run.{status}", nodes)
     # est-orcj9.27: the tally rides AFTER the terminal wake, so the verdict line
     # reports its own delivery; E11's last-miss class keeps its tail.
-    emit(f"WORKFLOW_{status.upper()} {run.name}"
-         + _wake_tally_suffix(run) + _notice_drop_suffix(run))
+    emit(f"WORKFLOW_{status.upper()} {run.name}" + _wake_verdict_suffix(run))
 
 
 def _notify_terminal(run, event, nodes=None, key=None, graph=None):
@@ -15134,14 +15271,46 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     shorthand for graph={"nodes": nodes}."""
     if graph is None and nodes is not None:
         graph = {"nodes": nodes}
-    out = notify(run, event, key=key, graph=graph)
+    delays = _wake_terminal_retry_delays()
+    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays))
     if out == "undelivered":
-        for delay in _wake_terminal_retry_delays():
+        for i, delay in enumerate(delays):
             time.sleep(delay)
-            out = notify(run, event, key=key, graph=graph)
+            out = notify(run, event, key=key, graph=graph,
+                         retry_queued=i + 1 < len(delays))
             if out != "undelivered":
                 break
+    if out == "undelivered":
+        _notify_terminal_exhausted(run, event)
     return out
+
+
+def _notify_terminal_exhausted(run, event):
+    """est-sy342.22: the exit ladder ran out — SETTLE the instance that was
+    ATTEMPTED. The id comes back from the ladder's LAST try-later wake row,
+    never recomputed from the current graph: an amend landing during the
+    final send mints a generation that was never attempted, and stamping IT
+    closes the wrong row and dedupes the new generation's first wake (r807
+    must_fix 2 — main sends it). The settle row (delivered:None, error_class
+    retry_exhausted) closes the open row under the ledger's dedupe law, so an
+    owner reading wake.jsonl alone sees the final observed outcome on a run
+    with no boundary left. The LOSS itself was already named on marker/events/
+    stdout by the final attempt, whose retry_queued=False said nothing more
+    will re-drive. Fail-open: no attempted id, no settle row — the miss stays
+    visible as a try-later row exactly as before this seam."""
+    try:
+        rows, _ = _wake_ledger_read(run)
+        tid = next((r.get("id") for r in reversed(rows)
+                    if r.get("event") == event and r.get("delivered") is False
+                    and r.get("id")), None)
+        if tid is None:
+            return
+        _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                           "id": tid, "delivered": None,
+                           "error": "terminal retry ladder exhausted",
+                           "error_class": "retry_exhausted"})
+    except Exception:
+        pass
 
 
 # ---------- CLI: validate (issue #474) ----------
