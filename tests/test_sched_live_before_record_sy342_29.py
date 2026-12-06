@@ -77,6 +77,17 @@ Legs:
       run closes `done`. Event order decides pass/fail; every latch is bounded
       at 60 s, no sleep decides anything, and the pass cap pins termination
       (every staleness re-pass consumes a real retirement).
+  (h) a harvested FINAL partial and an independent lead retire before their
+      records are read (lap-6 review hold 1, port of r29 `partial-gate`): the
+      after_partial hold is served first, the receipt wait pumps to completion
+      on the real publish record, and the run closes `done` — main's event
+      order. A FINAL record is not running.
+  (i) two metered budget_exhausted refusals, one committed before the scan
+      and one committed-and-retired after the pass's liveness sample but
+      before the record read (lap-6 review hold 2, port of r29
+      `budget-metered`): the closed ledger names BOTH —
+      exhausted_nodes ['cap','tail']. A retired lane's committed refusal is
+      not 'running' and not never-launched.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -87,6 +98,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -720,6 +732,223 @@ check("legG honest totals: two fixer and two reviewer starts, one lead, one "
       "publish, run closes done",
       c == {"fix": 2, "review": 2, "lead": 1, "publish": 1}
       and o["status"] == "done", (c, o["status"]))
+shutil.rmtree(root, ignore_errors=True)
+
+# ---------------- legs (h)/(i): a FINAL record read after retirement is RUNNING
+# est-sy342.29 lap-6 review HOLDs (review-pr29-lap6 must_fix (a)×2), ports of
+# the reviewer's r29 forcings (`work/r29/retirement-windows.py`, modes
+# `partial-gate` and `budget-metered`) in leg G's hook shape. A lane live at
+# its liveness sample that retires BEFORE its record is read has a FINAL
+# record in hand (the pop proves the commit landed) — a pin that outlives its
+# reason still calls it running: leg H parks a receipt wait without its pump
+# (the after_partial hold never gets its turn; the wait times out), leg I
+# closes the RunBudget ledger without the retired lane's committed refusal.
+# Both legs pin main's BEHAVIOR — served hold order / closed ledger — at the
+# same forcing point; nothing else about the graphs differs.
+
+# ------------------------------------------------------------- leg (h): partial-gate
+PG = [{"id": "tail", "type": "agent", "goal": "CAPHARV"},
+      {"id": "lead", "type": "agent", "goal": "LEAD-work"},
+      {"id": "hold", "type": "gate", "after": ["tail"], "after_partial": True,
+       "question": "Proceed?", "options": ["go", "stop"],
+       "hold_timeout": 1, "default_option": "go"},
+      {"id": "wait", "type": "gate", "after": ["lead"]},
+      {"id": "publish", "type": "agent", "after": ["hold"], "goal": "PUBLISH-work"}]
+
+
+def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
+                  drain_join=(), fake_mode=None, vacate_fn=None):
+    """Reviewer's r29/retirement-windows.py forcings in this file's harness.
+
+    Parked lanes block at their FIRST launch and are released only when the
+    scheduler is mid-`_sched_tick` about to read the first victim's record;
+    every parked lane retires (commits its final record, pops its live-id)
+    inside that read. The run then closes under its unpatched terminal
+    quiescence. Returns (forced_fired, run_error). vacate_fn(node_id,
+    child_result) -> the status the lane's FIRST child result must carry —
+    checks the fake's honesty, never scheduler internals.
+    """
+    real_tpe = wf.ThreadPoolExecutor
+    orig_child, orig_rec = wf.run_child, wf.node_rec
+    orig_drain = wf._cascade_drain
+    root, runs = fresh(rid)
+    run = runs / rid
+    if wait_at:
+        graph[3]["wait"] = {
+            "until_argv": [sys.executable, "-c", CHECK_DONE,
+                           str(run / "nodes/publish.json")],
+            "every_s": 1, "timeout_s": 5}
+    (run / "graph.json").write_text(json.dumps({"nodes": graph}))
+    if seed_budget:
+        # Isolated prior spend exactly as the reviewer's forcing and
+        # test_run_budget_3acn.py: real state.db rows, unpatched RunBudget.
+        with sqlite3.connect(root / "state.db") as db:
+            db.execute(
+                "CREATE TABLE sessions (title TEXT, model TEXT,"
+                " input_tokens INTEGER, output_tokens INTEGER,"
+                " cache_read_tokens INTEGER, reasoning_tokens INTEGER,"
+                " api_call_count INTEGER, tool_call_count INTEGER,"
+                " estimated_cost_usd REAL, last_activity_at TEXT,"
+                " last_activity_description TEXT, ended_at TEXT,"
+                " started_at TEXT)")
+            db.executemany(
+                "INSERT INTO sessions (title, model, input_tokens,"
+                " output_tokens, api_call_count, tool_call_count,"
+                " last_activity_at, started_at)"
+                " VALUES (?, 'test-model', 600, 400, 1, 1,"
+                " '2026-10-15T12:00:00', '2026-10-15T11:00:00')",
+                ((f"wf:{rid}:{n['id']}",) for n in graph))
+
+    armed = {n: threading.Event() for n in parked}
+    release = {n: threading.Event() for n in parked}
+    futs = {}
+    fired = []
+    err = [None]
+
+    def child(meta, node, *a, **kw):
+        res = orig_child(meta, node, *a, **kw)
+        nid = node["id"]
+        if nid in armed and not armed[nid].is_set():
+            want = vacate_fn(nid, res) if vacate_fn else "done"
+            assert res["status"] == want, \
+                f"leg: lane {nid} first child status {res}"
+            armed[nid].set()
+            assert release[nid].wait(60), f"leg: parked lane {nid} never released"
+        return res
+
+    def record(r, node, byid, *a, **kw):
+        fr = sys._getframe(1)
+        if (fr.f_code.co_name == "_sched_tick" and node["id"] == victims[0]
+                and not fired and victims[0] in futs):
+            loc = fr.f_locals
+            assert loc["_live_ids"].get(victims[0]) == 1 \
+                and not futs[victims[0]].done(), \
+                f"leg: lane {victims[0]} was not live at the pass head"
+            for nid in reversed(parked):
+                assert armed[nid].wait(60), f"leg: lane {nid} never armed"
+                release[nid].set()
+                futs[nid].result(timeout=60)
+            out = orig_rec(r, node, byid, *a, **kw)
+            want = vacate_fn(node["id"], None) if vacate_fn else "done"
+            assert out[0] == want and not loc["_live_ids"], \
+                f"leg: {node['id']} read {out[0]} not final at the read"
+            fired.append(loc["_pass_no"][0])
+            return out
+        return orig_rec(r, node, byid, *a, **kw)
+
+    def drain(*a, **kw):
+        if drain_join and any(n in futs for n in drain_join):
+            for n in drain_join:
+                if n in futs:
+                    futs[n].result(timeout=60)
+            dr = list(drain_join)
+            drain_join.clear()
+            drain_join.extend(dr)
+            drain_join[:] = []
+        return orig_drain(*a, **kw)
+
+    class _Pool(real_tpe):
+        def submit(self, fn, /, *a, **kw):
+            fut = super().submit(fn, *a, **kw)
+            if fn.__name__ == "_drive" and fn.__defaults__:
+                futs[fn.__defaults__[0]["id"]] = fut
+            return fut
+
+    (run / "run.json").write_text(json.dumps({"hermes_bin": FAKE,
+                                              "concurrency": 4}))
+    env = pin_env(dict(os.environ, WF_MAX_PARALLEL="8", WF_NOTIFY="0",
+                       WF_ALLOW_CONFLICT="1"), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    if fake_mode:
+        env.update(FAKE_MODE=fake_mode, FAKE_NO_PROGRESS="1")
+    with patch.object(wf, "ThreadPoolExecutor", _Pool), \
+            patch.object(wf, "run_child", child), \
+            patch.object(wf, "node_rec", record), \
+            patch.object(wf, "_cascade_drain", drain), \
+            patch.dict(os.environ, env, clear=True):
+        try:
+            wf.main(rid)
+        except SystemExit:
+            pass
+        except BaseException as exc:
+            err[0] = exc
+        finally:
+            for evx in (list(armed.values()) + list(release.values())):
+                evx.set()
+            for th in threading.enumerate():
+                if th is not threading.current_thread() and not th.daemon:
+                    th.join(timeout=10)
+            if wf._LOCK_FD is not None:
+                os.close(wf._LOCK_FD)
+                setattr(wf, "_LOCK_FD", None)
+            wf._EXIT_WRITTEN[0] = False
+    return root, runs, bool(fired), err[0]
+
+
+root, runs, h_forced, herr = drive_windows(
+    "partial_gate_29", [dict(n) for n in PG], parked=["tail", "lead"],
+    victims=["tail"], wait_at=True, fake_mode="cap_harvest_ggqs",
+    vacate_fn=lambda nid, res: "partial" if nid == "tail" else "done")
+o = observe(root, runs, "partial_gate_29")
+held = ev_ix(o["ev"], "gate.held", node="hold")
+auto = ev_ix(o["ev"], "gate.auto_released", node="hold")
+wpark = ev_ix(o["ev"], "gate.parked", node="wait")
+wtimeout = ev_ix(o["ev"], "gate.wait_timeout", node="wait")
+wrel = [i for i in ev_ix(o["ev"], "gate.released", node="wait")
+        if o["ev"][i].get("by") == "check"]
+pstart = ev_ix(o["ev"], "node.started", node="publish")
+check("legH the harvested final partial and the lead's done retired before "
+      "their records were read (hook fired, both lanes retired, no pass storm)",
+      h_forced and herr is None, herr)
+check("legH the after_partial hold is SERVED: held < auto-released < wait "
+      "parked < publish started (inside the pump) < wait released on the real "
+      "receipt, and the wait never times out (missing or misordered: "
+      "gate.held@%s gate.auto_released@%s gate.parked@%s node.started publish@%s "
+      "gate.released by=check@%s, gate.wait_timeout@%s)"
+      % (held, auto, wpark, pstart, wrel, wtimeout),
+      len(held) == len(auto) == len(wpark) == len(wrel) == len(pstart) == 1
+      and not wtimeout
+      and held[0] < auto[0] < wpark[0] < pstart[0] < wrel[0],
+      {"held": held, "auto": auto, "wait_park": wpark, "wait_timeout": wtimeout,
+       "publish_started": pstart, "wait_release": wrel})
+starts_h = {n: len(ev_ix(o["ev"], "node.started", node=n))
+            for n in ("tail", "lead", "publish")}
+check("legH honest totals: one start per lane and the run closes done — main's "
+      "outcome for the same bytes",
+      starts_h == {"tail": 1, "lead": 1, "publish": 1} and o["status"] == "done",
+      (starts_h, o["status"]))
+shutil.rmtree(root, ignore_errors=True)
+
+# ---------------------------------------------------------- leg (i): budget-metered
+BM = [{"id": "cap", "type": "agent", "goal": "OK cap", "budget": {"tokens": 1000}},
+      {"id": "tail", "type": "agent", "goal": "OK tail", "budget": {"tokens": 1000}}]
+root, runs, i_forced, ierr = drive_windows(
+    "budget_metered_29", [dict(n) for n in BM], parked=["tail"],
+    victims=["tail"], seed_budget=True, drain_join=["cap"],
+    vacate_fn=lambda nid, res: "failed" if nid == "tail" else None)
+o = observe(root, runs, "budget_metered_29")
+r = runs / "budget_metered_29"
+refused = ev_named(o["ev"], "dispatch.refused")
+check("legI two real unpatched RunBudget refusals were forced, cap committed "
+      "before the scan and tail retired after its sample before its read",
+      i_forced and ierr is None
+      and {e.get("node") for e in refused
+           if e.get("error_class") == "budget_exhausted"} == {"cap", "tail"},
+      (i_forced, ierr, [(e.get("node"), e.get("error_class")) for e in refused]))
+ledger_i = json.loads((r / "budget_ledger.json").read_text()) \
+    if (r / "budget_ledger.json").exists() else {}
+recs_i = {n["id"]: wf.node_rec(r, n, {x["id"]: x for x in BM})[0] for n in BM}
+check("legI the closed ledger names BOTH metered refusals — exhausted_nodes "
+      "['cap','tail'] with both durable records failed (a retired lane's "
+      "committed refusal is not 'running' and not never-launched)",
+      ledger_i.get("exhausted_nodes") == ["cap", "tail"]
+      and recs_i == {"cap": "failed", "tail": "failed"},
+      (ledger_i.get("exhausted_nodes"), recs_i))
+exit_i = json.loads((r / "runner_exit.json").read_text())
+check("legI the run still closes budget_exhausted",
+      exit_i.get("reason") == "budget_exhausted", exit_i)
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
