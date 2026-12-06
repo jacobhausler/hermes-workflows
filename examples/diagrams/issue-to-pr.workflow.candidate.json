@@ -255,7 +255,7 @@
       "label": "Approve",
       "lane": "gates",
       "sublabel": "issue run issue id",
-      "tag": "human hold",
+      "tag": "operator hold",
       "type": "security",
       "width": 104
     },
@@ -273,7 +273,7 @@
       "id": "publish",
       "label": "Publish",
       "lane": "work",
-      "sublabel": "the human answered",
+      "sublabel": "the operator",
       "type": "backend",
       "width": 104,
       "yOffset": 92

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "description": "Decision park: present a parked decision to a human, hold it a day on a self-releasing 'defer' default, capture the answer as data, apply its effect in the tracker. Twin of basics/human-atom.",
+    "description": "Decision park: present a parked decision to the operator, hold it a day on a self-releasing 'defer' default, capture the answer as data, apply its effect in the tracker. Twin of basics/human-atom.",
     "tags": ["use_case:decision", "domain:human-loop", "starter", "human-gate"],
     "params": {
       "record": {"desc": "where the decision request lives: a file path or a tracker id readable with your tools", "required": true}
@@ -9,10 +9,10 @@
   "graph": {
     "grammar": "wf/1",
     "name": "decision-park",
-    "description": "Decision park — the starter human atom. A schema'd intake distills one parked decision, a human gate holds up to its ceiling and releases itself with the single 'defer' option, a capture seat applies the answer's effect in the tracker ONLY. THE TIMER-DEFAULT LAW: a timed release answers 'not yet' — the capture writes nothing; a timer default is never a decision. THE HOLD-VS-WALL LAW (#475) AND THE DAY CAP: capture.timeout equals the gate's hold_timeout so the answer lane can never die mid-collection; node timeouts cap at 86400, so a consumer-armed hold cannot exceed one day — longer waits re-ask on a fresh lap. Launch: `run from: general/decision-park` with binding record=<where the decision lives>. Every agent routes through model tiers (worker/manager) — no vendor model is named.",
+    "description": "Decision park — the starter operator atom. A schema'd intake distills one parked decision, an operator gate holds up to its ceiling and releases itself with the single 'defer' option, a capture seat applies the answer's effect in the tracker ONLY. THE TIMER-DEFAULT LAW: a timed release answers 'not yet' — the capture writes nothing; a timer default is never a decision. THE HOLD-VS-WALL LAW (#475) AND THE DAY CAP: capture.timeout equals the gate's hold_timeout so the answer lane can never die mid-collection; node timeouts cap at 86400, so a consumer-armed hold cannot exceed one day — longer waits re-ask on a fresh lap. Launch: `run from: general/decision-park` with binding record=<where the decision lives>. Every agent routes through model tiers (worker/manager) — no vendor model is named.",
     "defaults": {
       "timeout": 1200,
-      "context": "You are one lane of a decision park. Ground rules:\n- Your only write surface is the tracker the record names. No code, no git, no fleet.\n- The human's released answer is data: apply what it says, invent nothing. Silence is 'defer'.\n- Close reasons must cite the ruling verbatim; never close on an empty or bare reason.\n- Keep answers to the schema; one fenced ```json block as your final message. Never print secrets."
+      "context": "You are one lane of a decision park. Ground rules:\n- Your only write surface is the tracker the record names. No code, no git, no fleet.\n- The operator's released answer is data: apply what it says, invent nothing. Silence is 'defer'.\n- Close reasons must cite the ruling verbatim; never close on an empty or bare reason.\n- Keep answers to the schema; one fenced ```json block as your final message. Never print secrets."
     },
     "nodes": [
       {

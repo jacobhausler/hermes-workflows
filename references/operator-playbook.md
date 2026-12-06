@@ -294,6 +294,6 @@ Typed deaths beyond the class set (same read model, all in operations.md):
   raising the timeout alone does not make a child write its conclusions.
 - For a graph you'd build the same way again: `save` it with a trigger
   description (plus `source` for provenance). One-offs stay in their run dir.
-- **Put a human gate only where the owner can actually veto.** A decorative
+- **Put an operator gate only where the owner can actually veto.** A decorative
   gate self-releases on `hold_timeout`+`default_option` anyway — it adds
   ceremony and stall risk, not safety.

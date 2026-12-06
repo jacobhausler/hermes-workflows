@@ -33,7 +33,7 @@
   ],
   "mainPath": ["facts", "read", "clocks", "surfaces"],
   "cards": [
-    {"dot": "rose", "title": "P01: remove mandates", "items": ["Wake facts grant no repair or dispatch authority", "Human gate answers still require the human", "wait may resume; push is best-effort"]},
+    {"dot": "rose", "title": "P01: remove mandates", "items": ["Wake facts grant no repair or dispatch authority", "Gate answers still require the operator", "wait may resume; push is best-effort"]},
     {"dot": "emerald", "title": "P02: reuse evidence", "items": ["Verified spawns + literal item identity", "Observed child-seconds, not elapsed wall time", "Missing / dynamic evidence remains unknown"]},
     {"dot": "cyan", "title": "Integration boundaries", "items": ["Keep upstream patch / diff and hook safety", "No new scheduler, budget ceiling or persisted shape", "Retired CI registries stay deleted; release held"]}
   ]

@@ -5,7 +5,7 @@
       "items": [
         "A single classifier node, complementary `when` predicates on the arm heads: the branch is grammar, not agent discretion",
         "Empty queue is a RESULT \u2014 the notice arm ends the run quietly instead of a failed fan-out waking anyone",
-        "Routine work rides the batch fan-out; only urgent items spend a human escalation gate"
+        "Routine work rides the batch fan-out; only urgent items spend an operator escalation gate"
       ],
       "title": "Why it works"
     },
@@ -13,7 +13,7 @@
       "dot": "rose",
       "items": [
         "7 agents, 1 gates, 1 fan-out: intake -> classify -> when-guarded arms split to batch|urgent|empty",
-        "escalate is a human gate mid-arm; report joins every arm, live or pruned, from ## Inputs payloads",
+        "escalate is an operator gate mid-arm; report joins every arm, live or pruned, from ## Inputs payloads",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ],
       "title": "Contract"
@@ -137,7 +137,7 @@
       "id": "escalate",
       "label": "Escalate",
       "lane": "gates",
-      "sublabel": "urgent items need a",
+      "sublabel": "urgent items need",
       "tag": "branch",
       "type": "security",
       "width": 104
@@ -157,7 +157,7 @@
       "id": "handle-urgent",
       "label": "Handle Urgent",
       "lane": "work",
-      "sublabel": "the human answered",
+      "sublabel": "the operator",
       "type": "backend",
       "width": 104,
       "yOffset": 92

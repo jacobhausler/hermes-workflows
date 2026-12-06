@@ -1804,7 +1804,7 @@ def budget_shape_errors(b, where):
 
 # ---------- #475: hold-vs-wall invariant — a hold longer than every lane is a trap ----------
 # pstack-autopilot-stack receipt (2026-10-19): an owners lane with timeout 10800
-# serially shepherded sub-WOF runs whose human gates could hold 86400 — mid-collection
+# serially shepherded sub-WOF runs whose operator gates could hold 86400 — mid-collection
 # lane death, discovered only at the wall. The collision is graph-statically decidable:
 # a `hold_timeout` is the ceiling of a gate's hold window, and every lane in the graph
 # has a statically resolvable wall (node timeout > shape preset > graph defaults >
@@ -2537,11 +2537,11 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                     E(nid, "default_option", "default_option must be a non-empty string")
                 elif not isinstance(opts, list) or dopt not in opts:
                     E(nid, "default_option", f"default_option {dopt!r} must be one of the gate's options")
-            # WP-20: the human/wait interlock is one law over two keys (the
+            # WP-20: the operator/wait interlock is one law over two keys (the
             # messages differ only in the field name).
             for fld in ("default_option", "question"):
                 if n.get(fld) is not None and n.get("wait") is not None:
-                    E(nid, fld, f"{fld} applies to human gates, not machine wait-gates")
+                    E(nid, fld, f"{fld} applies to operator gates, not machine wait-gates")
             hto = n.get("hold_timeout")
             if hto is not None and (not isinstance(hto, (int, float)) or isinstance(hto, bool) or hto <= 0):
                 E(nid, "hold_timeout", "hold_timeout must be a positive number of seconds")
@@ -3874,7 +3874,7 @@ def _include_text_fields(node):
     runner commits VERBATIM (wf.py echo pass), so a seed placeholder surviving it
     became a literal `{run.MISSING}` verdict in a done run. The options/argv
     addition closes the F-3 carry-over (PR#84 round-2 P1): `options` surface
-    VERBATIM on the human release card and `until_argv` is exec'd as fixed argv
+    VERBATIM on the operator release card and `until_argv` is exec'd as fixed argv
     (wf.py wait pass) — a surviving `{run.OPTION}` was a literal button label /
     a literal unbound argv element. Only PRESENT string fields are yielded (a
     dict/other output is data, not text). One definition feeds seed-render,
@@ -5554,7 +5554,7 @@ def when_expr_ok(expr):
 def when_true(gate, outputs):
     """Conditional-gate predicate over a BOUNDED grammar (out paths, literals,
     comparisons, and/or/not, parens) — never Python eval. A broken 'when' FAILS
-    SAFE to hold (a typo must never silently skip a human gate): both value
+    SAFE to hold (a typo must never silently skip an operator gate): both value
     errors AND unconsumed trailing tokens raise into the hold path."""
     w = gate.get("when")
     if not w:
@@ -5781,7 +5781,7 @@ def wait_spec_ok(w):
 # commits done and publishes the skip record, while prune publishes nothing.
 # owner_routing (est-orcj9.215, advisory aligned at est-sy342.17): every
 # MACHINE answer carries the run's routing record — timer and check parks
-# always, a human hold via the default_option expiry arm — so the key is
+# always, an operator hold via the default_option expiry arm — so the key is
 # common to all three kind faces. The record's own `via` field keeps a real
 # until_argv callback ("callback") distinguishable from the timer/auto-
 # release rides ("timer"/"auto_release") that carry routing as plain
@@ -5808,7 +5808,7 @@ GATE_OUT_CHECK = GATE_OUT_TIMER | frozenset({"attempt", "last_exit",
 def gate_committed_fields(node):
     """Closed committed-answer field set for a gate node, by kind — the runtime
     kind law mirrored exactly (wf.py park: kind is `check` iff wait.until_argv,
-    else `timer`; no `wait` key = human hold). A human may also pre-empt a
+    else `timer`; no `wait` key = operator hold). The operator may also pre-empt a
     park, hence the shared meta keys across all kinds. Returns None when the
     kind is NOT statically known (a malformed non-dict `wait` — the error
     channel owns that defect; the advisory never guesses).
@@ -6092,7 +6092,7 @@ def dep_satisfied(states, a, allow_partial=False):
 
 
 def gate_question(node, nodes):
-    """FB-E1 (est-orcj9.60): the question text a held human gate SURFACES —
+    """FB-E1 (est-orcj9.60): the question text a held operator gate SURFACES —
     the author's `question` verbatim, or a synthesized default when the gate
     was authored without one, so `gate.held`, the status held face, and the
     owner notice never render a bare null the releaser must decode by opening
