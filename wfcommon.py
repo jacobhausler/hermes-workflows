@@ -9410,7 +9410,12 @@ DOOR_EWMA_HALFLIFE_S = 300.0     # accepted-rate EWMA, half-life 5 min
 DOOR_THIN_MIN = 3                # thin data can never arm a red (park)
 DOOR_FUTURE_SKEW_S = 300.0       # ts beyond now+skew = clock rollback: ignored
 DOOR_LINE_CAP_B = 256            # one write() below PIPE_BUF: kernel-atomic
-DOOR_OUTCOMES = frozenset({"accepted", "convoy", "other"})
+# est-sy342.34: `create_failed` — the titled-create death (session_create_failed
+# class) — arms the storm signal like convoy. The #787 terminal contract read
+# every create death `other` by the wall-clock rule, so the door stayed green
+# while the live gateway failed creates in bursts (field incident 2026-12-06
+# 14:06Z-14:14Z: 13 failed creates across three runs, door green throughout).
+DOOR_OUTCOMES = frozenset({"accepted", "convoy", "create_failed", "other"})
 
 
 def door_ledger_path():
@@ -9440,6 +9445,13 @@ def door_estimate(lines, now):
     Future-stamped lines (ts > now + DOOR_FUTURE_SKEW_S — a clock rollback) are
     IGNORED, not trusted. Lines older than DOOR_AGE_CAP_S are outside the EWMA
     window the ledger itself can hold, and are skipped.
+    est-sy342.34: create_failed outcomes arm the storm signal alongside convoy
+    (one fresh create death => amber, a bounded pause; three or more => red, a
+    park). A burst of failed titled creates IS the convoy shape the storm
+    window exists for; under the #787 contract these deaths read `other` and
+    the door stayed green through a field create storm. Returned dict gains
+    create_recent (the in-window create_failed count); convoy_recent keeps its
+    old meaning (pure convoy count) so existing readers never see a moved key.
     Scale law (owner directive: bounded at 1/10/100/1k/10k+ items): the read is
     one pass over <= 128 KB regardless of spawn rate; the age cap (1200 s) is
     the operative bound at every realistic rate — 40 creates/min peaks at ~800
@@ -9467,15 +9479,19 @@ def door_estimate(lines, now):
         evs.append((float(ts), out))
     storm = sum(1 for ts, out in evs
                 if out == "convoy" and now - ts <= DOOR_STORM_WINDOW_S)
+    crea = sum(1 for ts, out in evs
+               if out == "create_failed" and now - ts <= DOOR_STORM_WINDOW_S)
     w = 0.0
     for ts, out in evs:
         if out == "accepted":
             w += 0.5 ** ((now - ts) / DOOR_EWMA_HALFLIFE_S)
     ewma = (math.log(2.0) / DOOR_EWMA_HALFLIFE_S) * 60.0 * w
-    signal = ("red" if storm >= 3 and len(evs) >= DOOR_THIN_MIN
-              else "amber" if storm >= 1 else "green")
+    armed = storm + crea
+    signal = ("red" if armed >= 3 and len(evs) >= DOOR_THIN_MIN
+              else "amber" if armed >= 1 else "green")
     return {"signal": signal, "ewma_per_min": ewma,
-            "convoy_recent": storm, "lines_in_window": len(evs)}
+            "convoy_recent": storm, "create_recent": crea,
+            "lines_in_window": len(evs)}
 
 
 def door_tail(path, cap=DOOR_SIZE_CAP):
@@ -9525,7 +9541,7 @@ def door_view(path=None, now=None):
     p = Path(path) if path is not None else door_ledger_path()
     now = _t.time() if now is None else float(now)
     out = {"signal": "unknown", "ewma_per_min": None, "convoy_recent": None,
-           "ledger_path": str(p)}
+           "create_recent": None, "ledger_path": str(p)}
     if str(p) in _DOOR_DEGRADED:
         return out
     try:
@@ -9536,6 +9552,7 @@ def door_view(path=None, now=None):
     out.update({"signal": est["signal"],
                 "ewma_per_min": round(est["ewma_per_min"], 4),
                 "convoy_recent": est["convoy_recent"],
+                "create_recent": est["create_recent"],
                 "lines_in_window": est["lines_in_window"]})
     return out
 
