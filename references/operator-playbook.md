@@ -80,6 +80,37 @@ for unfinished work with no verified live runner (see operations.md).
   --node <node> --out <dir>` rebuilds it from the journaled tool calls. The exact five
   commands, worktree paths, and the timeout-corpus harvest are on one page:
   [scripts/lane-recovery.md](../scripts/lane-recovery.md).
+- **The clean-lane scan checks the will-rerun lanes, not every lane (#809,
+  est-sy342.21).** At startup and in every door response one predicate
+  (`wfcommon.lane_wreckage_scan` with `skip_committed=True`) probes only the nodes this
+  re-drive would actually re-execute: a node whose record is a CURRENT (efp-valid)
+  committed `done`/`partial`/`skipped`/`failed` verdict is replay-skipped — its lane
+  never runs again, so post-commit dirt sitting there cannot hold the run hostage —
+  while a def-drifted (stale) or cancelled record reads pending and its lane stays
+  scanned: that lane IS the one this re-drive walks onto. A skipped verdict re-enters
+  the scan when its node re-runs again — `redrive` drops only the FAILED records (the
+  done/partial/skipped receipts stand as preserved; drifted receipts re-run only under
+  `mode=new-fingerprint-rerun`), and an amend invalidates them via efp.
+  The retry seam (est-orcj9.383) is the deliberate exception and is UNCHANGED: there
+  the node is about to re-run, record or no record, so a dirty declared lane still
+  refuses the rung before the backoff wait, the budget draw, and the spawn.
+- **The lane verdict rides the door response, so you read it before the boot refuses
+  it again (#809).** Startup, `amend`, and `status`/`wait` share the one scan, so the
+  verdict the owner reads and the refusal the boot makes can never disagree on the
+  same bytes. `amend` returns `lane_wreckage: [{node, lane, dirty, bank_patch,
+  bank_cmd}]` (the boot refusal's shape) whenever the NEW graph has a dirty will-rerun
+  lane; when the respawn was observed, `applies` names the BLOCKED re-drive and the
+  `hint` leads with the bank command instead of promising automatic continuation
+  (lifecycle unchanged: the graph swap is durable and the respawn is still attempted —
+  the boot simply refuses until the WIP is banked). `status` on a dead interrupted run
+  whose `runner_exit` records the refusal gains a FRESH-scan `lane_wreckage` key,
+  `explain` names the blocker, and the `next` row carries `blocked_by:
+  "lane_wreckage"`, the rows themselves, and a `note` with the exact stash command /
+  `bank_patch` path. `wait` rides that same payload (it returns the status read at
+  every boundary and at its self-yield), and once you bank, the same read returns a
+  bare `wait` — the fresh scan is the truth, not the stale refusal. The key appears
+  ONLY where the refusal is a recorded fact (a run blocked by something else earns no
+  lane verdict) and ONLY over declared `repo:` lanes (scan-free law).
 - **The fingerprint law is in prose, not archaeology.** Which node fields move an
   efp (and so re-drive a committed node on amend) and which are inert annotations is
   tabled in [operations.md](operations.md#the-efp-field-law-which-fields-move-a-fingerprint-fp_rule_version--2);
