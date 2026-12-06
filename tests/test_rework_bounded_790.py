@@ -713,6 +713,13 @@ def _ct_child(meta, node, *a, **kw):
         return _res
     if _nid == "review_b":
         _ct_state["b"] += 1
+        if _ct_state["b"] == 2:
+            # r808: the re-review's overlap snapshot is only meaningful
+            # against a DURABLE relink — the fixer's relinked post-settle
+            # commit must be terminal before the entry read, never a
+            # launch-time `running` placeholder.
+            _wait_committed(r, "fix", want=("done",), deadline=30.0,
+                            msg="legI: the relinked fixer commit never landed")
         _ct_state[f"b{_ct_state['b']}_entry"] = {
             "fix_version": _committed_out(r, "fix").get("artifact_version"),
             "a_face_open": (r / "rework" / "review_a.json").exists()}
@@ -804,16 +811,15 @@ def _sl_child(meta, node, *a, **kw):
                                              "must_fix": ["mf#rb"]}, "ms": 1}
     if _nid == "fix" and _sl_state["fix"] == 2:
         # Determinism pin (the re-anchor seam): A's round-1 fixer re-drive may
-        # not commit until B's round-0 hold is durable, so B's face always
-        # opens against a LANDED v2 and spends exactly its own re-drive (fix
-        # x3 total) — the order-dependent 2-vs-3 spawn count is the incident's
-        # own signature and gets pinned out, not asserted around.
+        # not commit until B's round-0 hold COMMIT (terminal record — the
+        # launch-time `running` placeholder is not a commit) is durable, so
+        # B's face always opens against a LANDED v2 and spends exactly its
+        # own re-drive (fix x3 total) — the order-dependent 2-vs-3 spawn
+        # count is the incident's own signature and gets pinned out, not
+        # asserted around.
         _sl_state["fix"] += 1
-        deadline = time.monotonic() + 30
-        while not (r / "nodes" / "review_b.json").exists():
-            if time.monotonic() > deadline:
-                raise Cut("legJ: B's round-0 commit never landed")
-            time.sleep(0.005)
+        _wait_committed(r, "review_b", want=("done", "failed"), deadline=30.0,
+                        msg="legJ: B's round-0 commit never landed")
     elif _nid == "fix":
         _sl_state["fix"] += 1
     return _sl_gate(meta, node, *a, **kw)
