@@ -324,6 +324,43 @@ check("the never-delivered generation keeps first-wake eligibility: one real POS
       f"{v3c1} {POSTED[-1:]} {wake_rows(r3c)[-1:]}")
 os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
 
+# ---------------- 3d. an in-adapter raise: entering the send is not a result ---
+# est-sy342.46 r2 (zap adversary, upheld by reconcile): _wake_deliver can raise
+# in its OWN preparation (endpoint config expansion, the native seam) — zero
+# POSTs, id-less notify_prep — so the carry must publish only when the attempt
+# RETURNS a disposition. An id carried from a raise inside the adapter settles
+# a never-POSTed instance, and the dedupe law swallows its first real wake: the
+# scan era's law, one layer deeper. This section is the in-adapter half that
+# 3c's wake_protocol fault (which raises BEFORE the call) cannot reach.
+r3d = mk_run("defer-adapter-fault")
+class _BoomNative:
+    SCHEMA = "fake-native/v1"
+    def deliver(self, sid, text, tid, home):
+        raise RecursionError("simulated self-referential platform config")
+_real_native = wf._native_wake
+wf._native_wake = lambda: _BoomNative()
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = ""    # last-boundary shape: one attempt
+_p1 = len(POSTED)
+QUEUE[:] = ["deliver"]
+with redirect_stdout(io.StringIO()):
+    v3d = wf._notify_terminal(r3d, "run.failed", key="gen-inadapter", nodes=NODES)
+w3d = wake_rows(r3d)
+wf._native_wake = _real_native
+check("an in-adapter raise is undelivered, id-less, zero POSTs, no settle row",
+      v3d == "undelivered" and len(POSTED) == _p1 and QUEUE == ["deliver"]
+      and len(w3d) == 1 and w3d[0].get("error_class") == "notify_prep"
+      and "id" not in w3d[0]
+      and not any(x.get("delivered") is None for x in w3d), str(w3d))
+with redirect_stdout(io.StringIO()):
+    v3d1 = wf.notify(r3d, "run.failed", key="gen-inadapter")
+check("the in-adapter-raised generation keeps first-wake eligibility: one real POST",
+      v3d1 == "delivered" and len(POSTED) == _p1 + 1
+      and POSTED[-1]["outcome"] == "deliver"
+      and wake_rows(r3d)[-1].get("id") == POSTED[-1]["tid"]
+      and wake_rows(r3d)[-1].get("delivered") is True,
+      f"{v3d1} {POSTED[-1:]} {wake_rows(r3d)[-1:]}")
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]
