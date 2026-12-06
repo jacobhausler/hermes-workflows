@@ -85,8 +85,15 @@ probe before any screenshot — all CDP-only. Fixture-side additions it relies
 on: `?theme=light` (RC11 light host vars in shell.css), `?hang=1` (the gate
 door never answers → the pending tier is photographable), and `mock/extra.mjs`
 (handwritten runs — 24-item fanstrip, 12-node tone sweep, steer ledger, stale
-runner, no-graph specimen — merged over the generated payloads). The stub toast
-renders the plugin's notify action row, so the click-through tier is real.
+runner, no-graph specimen — merged over the generated payloads). The stub
+toast renders the plugin's notify action row, so the click-through tier is real.
+
+Re-roll fix lap (cause 1): fleet-state frames capture the LANDING with no
+selection — `stage()` clicks a pane row only outside `state=fleet`, or when
+the shot map opts into deliberate navigation with `open: true` (→ `?open=1`;
+frames 13/16/19/26 show a record on purpose). The landing itself is the
+plugin's `WorkflowsPane` rendered wide by `WorkflowsPage` when nothing is
+selected (rail and landing share one grammar).
 
 ```sh
 node proof/capture/shoot-frames.mjs --out <dir>          # all 27 frames

@@ -504,6 +504,9 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   sdkMod.queries.list = { runs: [{ id: 'r', name: 'my run', status: 'running', owner: { session_id: 'S1' }, started }] }
   sdkMod.queries.run = { id: 'r', name: 'my run', status: 'running', started,
     graph: { nodes: NODES }, nodes: STATES, gate: GATE, owner: { session_id: 'S1' }, events: [] }
+  // RC11 re-roll (cause 1): the record opens only on deliberate navigation —
+  // the test selects the run the way a click does (the atom), then renders.
+  mod.$selRun.set('r')
   const page = mod.WorkflowsPage()
   assert.ok(page, 'WorkflowsPage renders with a selected run')
   // RC11 (F3): the gradient plate is deleted — the header rides ONE 1px rule

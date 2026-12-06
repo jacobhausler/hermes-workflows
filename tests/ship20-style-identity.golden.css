@@ -26,7 +26,8 @@
   --wf-selected: #1a2031;
   --wf-selected-border: #2f3c5b;
   --wf-hairline: var(--ui-stroke-secondary, #1d263c);
-  --wf-rule: var(--ui-stroke-secondary, #262f45);
+  --wf-rule: #262f45;
+  --wf-hairline-strong: #252f46;
   --wf-btn-fill: #232a3b;
   --wf-btn-fill-border: #2d374f;
   --wf-tertiary-fill: #101522;
@@ -45,7 +46,7 @@
   --wf-status-held: #ebbd76;
   --wf-status-failed: #d7677a;
   --wf-status-neutral: #83878b;
-  --wf-row-rule: #1a1f2d;
+  --wf-row-rule: var(--wf-hairline-strong);
   --wf-band-rule: #252f46;
   --wf-chip-border: rgba(130,177,255,.15);
   --wf-elevated: #171c24;}
@@ -53,7 +54,7 @@
 .wf-fleet-row + .wf-fleet-row { border-top: 1px solid var(--wf-row-rule); }
 .wf-fleet-grid { display: grid; grid-template-columns: auto var(--wf-touch); gap: 10px; align-items: center; }
 .wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, auto); gap: 0 6px; justify-items: end; }
-@media (max-width: 1050px) { .wf-fleet-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) var(--wf-touch); } .wf-fleet-grid > .wf-fleet-ledger { grid-column: span 2; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
 @media (prefers-reduced-motion: no-preference) {
 @keyframes wf-pulse {\n  0%, 49.9% { opacity: 1; }\n  50%, 100% { opacity: 0.5; }\n}\n.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-step) infinite; }\n.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-step) infinite; }\n@keyframes wf-attention {\n  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }\n  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }\n}\n.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }\n@keyframes wf-route-in {\n  from { stroke-dashoffset: 1; }\n  to { stroke-dashoffset: 0; }\n}\n.wf-route-draw { stroke-dasharray: 1; animation: wf-route-in var(--dur-insert) var(--ease-settle) 1 forwards; }\n@keyframes wf-settle-failed {\n  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }\n  to { box-shadow: 0 0 0 0 transparent; }\n}\n.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }\n@keyframes wf-settle-done {\n  from { filter: brightness(1.25); }\n  to { filter: brightness(1); }\n}\n.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }\n@keyframes wf-collection-fold {\n  from { transform: translateY(0.3em); }\n  to { transform: none; }\n}\n.wf-collection-fold { animation: wf-collection-fold var(--dur-collapse) var(--ease-settle) 1; }\n.wf-dim { opacity: 0.31; }
 }

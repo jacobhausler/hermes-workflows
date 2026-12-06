@@ -161,7 +161,11 @@ assert.equal(mod.styleHrefFor(golden), mod.styleHrefFor(golden), 'styleHrefFor i
 // 4. Single sheet + duplicate registration control.
 // =================================================================================
 assert.equal((src.match(/jsx\(\s*'style'/g) || []).length, 1, "exactly ONE hoisted <style> call site in plugin.js — a second sheet would fork the vocabulary")
-assert.equal((src.match(/jsx\(PolishStyles\b/g) || []).length, 1, 'PolishStyles mounts exactly once (WorkflowsPage)')
+// RC11 re-roll (cause 14): the sheet mounts at EVERY plugin root — record page
+// root, pane root, directive card — so loading/empty/in-chat surfaces paint;
+// the mounts are call sites of the SAME injector and React's href-precedence
+// dedupe collapses them to the one sheet (byte-identity pinned below).
+assert.equal((src.match(/jsx\(PolishStyles\b/g) || []).length, 3, 'PolishStyles mounts at the page root, the pane root and the directive card (3 call sites of the ONE injector)')
 const dup = mod.PolishStyles()
 assert.deepEqual(dup, el, 'duplicate registration is idempotent: two mounts emit byte-identical elements, so React 19 href dedupe collapses them to the ONE sheet')
 assert.equal(mod.STYLE_HREF, 'hermes-workflows.' + mod.styleHrefFor(mod.MOTION_CSS).slice('hermes-workflows.'.length), 'the exported href is recomputable from the exported sheet at any time')

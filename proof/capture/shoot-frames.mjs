@@ -37,9 +37,9 @@ const CH = process.env.CHROME || '/opt/hermes/tools/chromium-1254/chrome-linux64
 // the closest static truth, labelled in notes, never a composite lie.
 const D = { w: 1440, h: 1000 }
 export const FRAMES = [
-  { frame: '01-fleet-dark.png', state: 'fleet', run: 'demo-hold', ...D, theme: 'dark',
+  { frame: '01-fleet-dark.png', state: 'fleet', ...D, theme: 'dark',
     notes: 'fleet landing, dark: census + hygiene pills, held/interrupted groups, record page for demo-hold' },
-  { frame: '02-fleet-light.png', state: 'fleet', run: 'demo-hold', ...D, theme: 'light',
+  { frame: '02-fleet-light.png', state: 'fleet', ...D, theme: 'light',
     notes: 'same fleet state under the RC11 light host vars (theme=light fixture override)' },
   { frame: '03-gate-held.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'Asks pill opens the gate modal: question + enabled options, unanswered' },
@@ -61,35 +61,35 @@ export const FRAMES = [
     notes: 'NodePanel dive on the running node: steer ledger rows (queued/baked/consumed)' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',
     notes: 'partial run closed at the budget cap, INERT · budget badge' },
-  { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', ...D, theme: 'dark',
+  { frame: '13-stale-runner.png', state: 'fleet', run: 'demo-stale', open: true, ...D, theme: 'dark',
     notes: 'interrupted run whose runner died mid-run (demo-stale selected; row lands in the Interrupted group)' },
   { frame: '14-empty.png', state: 'empty', ...D, theme: 'dark',
     notes: 'empty census: pane No runs + page Nothing to watch' },
   { frame: '15-skeleton.png', state: 'skeleton', ...D, theme: 'dark',
     notes: 'cold mount: census answers pending, skeleton rows, unavailable-not-zero' },
-  { frame: '16-sparse-canvas-fixed-12-at-2560.png', state: 'fleet', run: 'demo-sparse12', w: 2560, h: 1200, theme: 'dark',
+  { frame: '16-sparse-canvas-fixed-12-at-2560.png', state: 'fleet', run: 'demo-sparse12', open: true, w: 2560, h: 1200, theme: 'dark',
     notes: '12-node graph at 2560 viewport (demo-sparse12), whole graph inside the band' },
   { frame: '17-tray-expanded.png', state: 'tray-expanded', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'composer-strip tray row expanded (node strip disclosure clicked)' },
   { frame: '18-inchat-expanded.png', state: 'inchat-expanded', run: 'demo-hold', ...D, theme: 'dark',
     notes: '::workflow directive card expanded in place in transcript chrome' },
-  { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', ...D, theme: 'dark', closest: true,
+  { frame: '19-lifecycle-gallery.png', state: 'fleet', run: 'demo-sparse12', open: true, ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', ...D, theme: 'dark', closest: true,
+  { frame: '21-motion-budget.png', state: 'fleet', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the motion-budget sheet is an instrument, not one state; rendered as the fleet with live rows (motion at default)' },
-  { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-hold', ...D, theme: 'dark', motion: 'reduce',
+  { frame: '22-reduced-motion.png', state: 'fleet', ...D, theme: 'dark', motion: 'reduce',
     notes: 'fleet with prefers-reduced-motion: reduce emulated (keyframe guard never resolves)' },
-  { frame: '23-fleet-640.png', state: 'fleet', run: 'demo-hold', w: 640, h: 1024, theme: 'dark',
+  { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
     notes: 'no-wrap band at 640' },
-  { frame: '24-fleet-720.png', state: 'fleet', run: 'demo-hold', w: 720, h: 1024, theme: 'dark',
+  { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark',
     notes: 'responsive band at 720' },
-  { frame: '25-fleet-792.png', state: 'fleet', run: 'demo-hold', w: 792, h: 1024, theme: 'dark',
+  { frame: '25-fleet-792.png', state: 'fleet', w: 792, h: 1024, theme: 'dark',
     notes: 'ding-width band at 792' },
-  { frame: '26-graph-empty.png', state: 'fleet', run: 'demo-nograph', ...D, theme: 'dark',
+  { frame: '26-graph-empty.png', state: 'fleet', run: 'demo-nograph', open: true, ...D, theme: 'dark',
     notes: 'record page for a run with no published graph: No graph yet' },
-  { frame: 'fleet-filmstrip.png', state: 'fleet', run: 'demo-hold', w: 2400, h: 300, theme: 'dark', closest: true,
+  { frame: 'fleet-filmstrip.png', state: 'fleet', w: 2400, h: 300, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the filmstrip is five frames of the running-row pulse; rendered as the fleet band at 2400x300, still' }
 ]
 
@@ -165,6 +165,9 @@ for (const f of FRAMES) {
   if (ONLY && !ONLY.has(f.frame)) continue
   const qs = new URLSearchParams({ state: f.state })
   if (f.run) qs.set('run', f.run)
+  // RC11 re-roll (cause 1): landing-owned fleet frames pass NO selection; a
+  // record-on-purpose frame opts in with open: true.
+  if (f.open) qs.set('open', '1')
   if (f.node) qs.set('node', f.node)
   if (f.theme === 'light') qs.set('theme', 'light')
   if (f.hang) qs.set('hang', '1')

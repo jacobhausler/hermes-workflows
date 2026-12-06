@@ -172,6 +172,10 @@ const nodePill = id => app.querySelector(`[data-node="${id}"] button[data-graph-
 const NO_ROW = ['empty', 'skeleton', 'error', 'error-retry', 'directive', 'inchat-expanded', 'fanstrip']
 function stage () {
   if (NO_ROW.includes(state)) return
+  // RC11 re-roll (cause 1): fleet-state frames capture the LANDING with no
+  // selection — the record is opened only by deliberate navigation, which the
+  // shot map marks with ?open=1 (frames 13/16/19/26 show a record on purpose).
+  if (state === 'fleet' && q.get('open') !== '1') return
   const row = rowFor(runId)
   if (!row) throw new Error('fixture: no pane row for ' + runId)
   row.click()

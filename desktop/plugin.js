@@ -450,7 +450,12 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-selected': '#1a2031',
   '--wf-selected-border': '#2f3c5b',
   '--wf-hairline': 'var(--ui-stroke-secondary, #1d263c)',
-  '--wf-rule': 'var(--ui-stroke-secondary, #262f45)',
+  // Re-roll cause 3: the brighter chrome rule is FIRST-CLASS — aliasing it to
+  // the same host var as --wf-hairline meant #262f45 never painted on a themed
+  // host (the tier collapsed). The host var survives only as the hairline's
+  // fallback, never as an override of this tier.
+  '--wf-rule': '#262f45',
+  '--wf-hairline-strong': '#252f46',
   '--wf-btn-fill': '#232a3b',
   '--wf-btn-fill-border': '#2d374f',
   '--wf-tertiary-fill': '#101522',
@@ -477,7 +482,9 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-status-held': '#ebbd76',
   '--wf-status-failed': '#d7677a',
   '--wf-status-neutral': '#83878b',
-  '--wf-row-rule': '#1a1f2d',
+  // Re-roll cause 3: same-group row dividers target #252f46 (frames 23/24/25) —
+  // the row rule reads the registered strong hairline, one tier, not a literal.
+  '--wf-row-rule': 'var(--wf-hairline-strong)',
   '--wf-band-rule': '#252f46',
   '--wf-chip-border': 'rgba(130,177,255,.15)',
   '--wf-elevated': '#171c24'
@@ -913,7 +920,10 @@ function DirectiveCard({ id }) {
   if (!ID_OK.test(id)) {
     return jsx('span', { className: 'text-xs text-(--ui-text-tertiary)', children: 'workflow' })
   }
-  return jsx(DirectiveBody, { id })
+  // Re-roll cause 14: the token sheet mounts on the transcript surface too —
+  // the in-chat card rendered with the whole --wf-* ramp inert because the
+  // sheet only mounted inside the record branch.
+  return jsxs(Fragment, { children: [jsx(PolishStyles, {}, 'directive-sheet'), jsx(DirectiveBody, { id })] })
 }
 
 // -- instance-label-first display title (owner axiom: "the
@@ -1103,9 +1113,9 @@ function DirectiveBody({ id }) {
             // aria-expanded + aria-controls, never icon-only affordances.
             jsx('button', { type: 'button', title: 'Collapse', 'aria-label': 'Collapse',
               'aria-expanded': true, 'aria-controls': bodyId,
-              style: { marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: FOLD_GLYPH.open }),
+              style: { background: 'none', border: 'none', marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 }, onClick: () => setOpen(false), children: FOLD_GLYPH.open }),
             jsx('button', { type: 'button', title: 'Open in Workflows', 'aria-label': 'Open in Workflows',
-              style: { cursor: 'pointer', opacity: 0.8 }, onClick: openRun, children: '↗' })] }),
+              style: { background: 'none', border: 'none', cursor: 'pointer', opacity: 0.8 }, onClick: openRun, children: '↗' })] }),
           headerRows[1].length ? jsx('span', { style: { display: 'flex', flexWrap: 'wrap', gap: '2px 8px', fontSize: 11, fontVariantNumeric: 'tabular-nums' },
             className: 'text-(--ui-text-tertiary)',
             children: headerRows[1].map((text, i) => jsx('span', { children: text }, i)) }) : null
@@ -1146,7 +1156,7 @@ function FanStrip({ runId, def, rows, picked }) {
           jsx('span', { children: 'fanout aggregate' }),
           jsx('span', { children: fanSummary(c) }),
           jsx('button', {
-            type: 'button', 'aria-label': 'Collapse', style: { marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 },
+            type: 'button', 'aria-label': 'Collapse', style: { background: 'none', border: 'none', marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 },
             onClick: () => { $fanOpen.set(null); $fanItem.set(null) }, children: '×'
           })
         ]
@@ -2371,7 +2381,10 @@ function HeldToast({ run, onDismiss, onView }) {
       position: 'fixed', right: 28, bottom: 28, zIndex: 55, width: 440, maxWidth: 'calc(100vw - 56px)',
       boxSizing: 'border-box', minHeight: 165, borderRadius: 10, padding: 19,
       background: 'var(--wf-recessed)',
-      border: '1px solid color-mix(in srgb, #ebbd76 45%, var(--wf-recessed))',
+      // Re-roll cause 15: the attention border rides --ui-warning at the
+      // measured strength (45% over recessed ≈ #6b573a; the frames measure
+      // ≈#b88843, i.e. ~75%). One border law with the modal below.
+      border: '1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed))',
       display: 'flex', flexDirection: 'column', gap: 14
     },
     children: [
@@ -2411,7 +2424,9 @@ function GateModal({ run, onClose }) {
     children: jsxs('div', {
       style: { width: 640, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box',
         background: 'var(--wf-recessed)', borderRadius: 10, padding: 25,
-        border: '1px solid color-mix(in srgb, #ebbd76 45%, var(--wf-recessed))',
+        // Re-roll cause 15: same border law as the toast (one recipe, --ui-warning
+        // routed, measured strength).
+        border: '1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed))',
         display: 'flex', flexDirection: 'column', gap: 10 },
       children: [
         jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }, children: [
@@ -2507,7 +2522,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
             'data-graph-pill': true,
             onClick: () => $selNode.set(selected ? null : { runId, nodeId: def.id }),
             className: 'w-full cursor-pointer text-left hover:text-foreground',
-            style: { padding: '14px 18px' },
+            style: { padding: '14px 18px', background: 'none', border: 'none' },
             children: [
               box(
                 'flex items-center gap-1.5',
@@ -2693,8 +2708,13 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-rc11-root { --ui-accent: var(--wf-accent); }\n` +
   `.wf-fleet-row + .wf-fleet-row { border-top: 1px solid var(--wf-row-rule); }\n` +
   `.wf-fleet-grid { display: grid; grid-template-columns: auto var(--wf-touch); gap: 10px; align-items: center; }\n` +
-  `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, auto); gap: 0 6px; justify-items: end; }\n` +
-  `@media (max-width: 1050px) { .wf-fleet-grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) var(--wf-touch); } .wf-fleet-grid > .wf-fleet-ledger { grid-column: span 2; grid-template-columns: repeat(2, minmax(0, 1fr)); } }`
+  `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, auto); gap: 0 6px; justify-items: end; }\n`
+  // Re-roll cause 10: the viewport-keyed 2x2 collapse is DELETED (was
+  // @media(max-width:1050px) → grid-column span 2, repeat(2)). The ledger is
+  // four CAPS columns at every pane width — the tablet-band frames disclose
+  // label wrap as the allowed debt; the viewport query keyed the wrong axis
+  // entirely (260px rail at a 1440 viewport never collapsed; a 640 tablet
+  // frame collapsed though the pane had room).
 // 2.1 (Wave 1c): the admitted effect vocabulary. Every live animation names a
 // REGISTERED duration/easing token — running glyphs on the fresh/quiet pulses,
 // the held attention pull (constant visible base via --wf-gate-nag-luminance,
@@ -4322,13 +4342,18 @@ export function WorkflowsPage() {
   const list = useQuery(listQuery())
   const selId = useValue($selRun)
   const runs = list.data?.runs || []
-  const active = runs.find(r => r.id === selId) || runs[0]
-  const requested = typeof selId === 'string' && ID_OK.test(selId) ? selId : active?.id
+  // RC11 re-roll (cause 1): the record opens only on DELIBERATE navigation —
+  // no runs[0] auto-open, so a fresh /workflows shows the fleet landing, not
+  // some stranger's record. Re-roll (cause 14): the token sheet mounts at the
+  // PAGE root, so loading/empty/landing branches all paint; React's href
+  // dedupe collapses the root mounts into the ONE sheet.
+  const requested = typeof selId === 'string' && ID_OK.test(selId) ? selId : null
   const detail = useQuery(runQuery(requested || '', !!requested))
   const d = detail.data
   useWorkflowRoute(d)
   return box(
     'wf-rc11-root flex h-full min-h-0',
+    jsx(PolishStyles, {}, 'page-sheet'),
     box(
       'min-w-0 flex-1 overflow-y-auto',
       !requested
@@ -4340,24 +4365,29 @@ export function WorkflowsPage() {
                 box('text-xs text-(--ui-text-tertiary)', String(list.error?.message || list.error)),
                 jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
               ] }, 'list-error')
-            : (list.data?.total ?? list.data?.counts?.total) > 0
-              ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
-                  box('text-xs text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
-                  jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
-                ] }, 'list-counted')
-              : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
+            : runs.length
+              // Cause 1: the landing owns the canvas — rendered by the ONE
+              // pane component (rail and landing can never fork; wide layout
+              // comes from the container, not a second copy of the grammar).
+              ? jsx(WorkflowsPane, {}, 'landing')
+              : (list.data?.total ?? list.data?.counts?.total) > 0
+                ? jsxs('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: '16px' }, children: [
+                    box('text-xs text-(--ui-text-tertiary)', 'Workflow runs were counted, but their rows have not come through.'),
+                    jsx('button', { type: 'button', onClick: () => list.refetch?.(), style: RETRY_PILL, children: 'Retry' })
+                  ] }, 'list-counted')
+                : jsx(EmptyState, { title: 'Nothing to watch', description: 'No workflow runs reported yet.' })
         : d
           ? (function () {
               const hdr = runHeaderModel(d)
               return jsxs(Fragment, {
               children: [
-                // #48: run header strip — one hoisted <style> mounts here so
-                // the canvas keyframes exist exactly once per document, then
+                // #48: run header strip — the hoisted <style> now mounts at the
+                // PAGE root (re-roll cause 14), so the canvas keyframes exist
+                // once per document on EVERY branch, not only the record; then
                 // a state-keyed accent GRADIENT bar (runHeaderModel, same
                 // tone table as everything else) over the run name / state /
                 // elapsed: the tab reads ALIVE while the run lives and CALM
                 // once terminal, like RailPanel's measured bar.
-                jsx(PolishStyles, {}),
                 jsx('span', {
                   // RC11 (F3): no gradient plate — one 1px rule in the state
                   // accent; liveness reads from the dot and the words.
@@ -4424,7 +4454,9 @@ export function WorkflowsPage() {
               ] }, 'detail-error')
             : jsx(SkeletonRows, {}, 'detail-skeleton')
     ),
-    active && d ? jsx(Timeline, { detail: d }) : null
+    // Re-roll cause 1: the timeline rides an OPEN record (detail loaded) —
+    // the old `active` proxy was the removed runs[0] auto-select.
+    d ? jsx(Timeline, { detail: d }) : null
   )
 }
 
@@ -4823,6 +4855,10 @@ export function WorkflowsPane() {
   const micro = { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' }
   return box(
     'wf-rc11-root flex h-full min-h-0 flex-col',
+    // Re-roll cause 14: sheet at the PANE root too — the token layer is live
+    // whether this component renders docked or as the wide landing, and even
+    // when the census is loading/empty.
+    jsx(PolishStyles, {}, 'pane-sheet'),
     // 14-empty app-bar slot law: a CAPS micro-label pair (left identity,
     // right data-mode) over the stronger --wf-rule (#262f45) hairline.
     jsxs('div', {
@@ -4830,7 +4866,11 @@ export function WorkflowsPane() {
         padding: '6px 8px', borderBottom: '1px solid var(--wf-rule)' },
       children: [
         jsx('span', { style: micro, children: 'Hermes · Workflows' }, 'bar-id'),
-        jsx('span', { style: micro, children: error ? (data ? 'Stale' : 'Unknown') : (data ? 'Live' : 'Unknown') }, 'bar-mode')
+        // Re-roll cause 4: the header slot is an INERT proposal label, not a
+        // liveness claim — 'LIVE' on frames that are statics (and on the
+        // stale-runner frame, whose whole point is the false-live badge) was
+        // the anti-pattern. Liveness rides the row's own status words.
+        jsx('span', { style: micro, children: 'Read only / proposal' }, 'bar-mode')
       ]
     }, 'app-bar'),
     // 01 landing header (spec §7): breadcrumb micro tier, 22px/700 title,
