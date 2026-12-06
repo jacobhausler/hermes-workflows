@@ -14441,10 +14441,24 @@ def main(run_id):
         _cascade_drain(run, graph=rs.graph)
 
         states, outputs, prov = {}, {}, {}
+        # READ-ORDER LAW (est-sy342.29): _drive commits the lane's record and
+        # pops its live-id in THAT order, so every pass must sample liveness
+        # FIRST and read the record SECOND: not-live at the sample makes the
+        # record read after it final; live at the sample pins the record
+        # provisional AND makes any unsettled read suspect for the whole pass —
+        # the id goes into _was_live, the launch filter never re-launches those
+        # ids on this pass, a retirement observed under such a read re-passes
+        # the tick before any launch or terminal verdict (one re-pass per real
+        # retirement), and the RunBudget never-launched attribution excludes
+        # the set: a was-live lane DID launch.
+        _was_live = set()
         _capped = []   # est-3acn: nodes whose COMMITTED record carries the RunBudget death
         for n in rs.nodes:
+            _pinned = bool(_live_ids.get(n["id"]))
+            if _pinned:
+                _was_live.add(n["id"])
             st, rec = node_rec(run, n, rs.byid)
-            if st in ("partial", "failed") and _live_ids.get(n["id"]):
+            if st in ("partial", "failed") and _pinned:
                 # bd_2026-11-13-oaro: a lane whose retry ladder is still live
                 # carries PROVISIONAL records — the harvest-on-death partial is
                 # the retry seam, not a verdict, and a mid-ladder failed is a
@@ -14494,7 +14508,9 @@ def main(run_id):
             # while siblings run defers the graceful close to the pass where
             # nothing is live — states re-derives the cap every pass, so the
             # verdict cannot be missed.
-            never = [n["id"] for n in rs.nodes if states[n["id"]] == "pending"]
+            never = [n["id"] for n in rs.nodes if states[n["id"]] == "pending"
+                     and n["id"] not in _was_live]   # est-sy342.29: a was-live
+                     # 'pending' may be pre-commit — that lane launched, never_launched lies
             close_budget_ledger(run, meta, _capped, never)
             # exec(x245): one channel per closure — the run.budget_exhausted
             # event twin is folded into the verdicts that already carry the
@@ -14846,8 +14862,23 @@ def main(run_id):
         # barrier WAS the check.
         ready = [n for n in rs.nodes if kind(n).spawns is True and states[n["id"]] == "pending"
                  and not _live_ids.get(n["id"])        # lane already live: never re-launch
+                 and n["id"] not in _was_live          # est-sy342.29: live at its own record
+                                                       # read — 'pending' may be pre-commit
                  and not n.get("consolidate")          # est-fanout-cell: pass-head commit above
                  and deps_ok(n) and deps_res(n)]
+        if any(n["id"] in _was_live
+               and states[n["id"]] in ("pending", "running")
+               and not _live_ids.get(n["id"])          # retired after its own sample
+               for n in rs.nodes):
+            # est-sy342.29: a lane live at its own liveness sample retired inside
+            # this pass — the pass's unsettled read of it (pre-commit 'pending',
+            # or a provisional record pinned to 'running') is no longer its truth.
+            # Re-derive the tick BEFORE any launch or terminal verdict rather than
+            # draw "no record and not live means it never ran" across the two read
+            # orders. Bounded: every re-pass consumes a retirement (the id left the
+            # ledger and this pass launched nothing for it), so re-passes are at
+            # most one per lane retirement — never a pass storm.
+            return "pass"
         if ready and _abort_flag(run):
             # WF-GRAFT-4 precedence: a flagged run spawns NOTHING NEW. The
             # abort verdict is taken only at a QUIESCENT pass (the live-lane
