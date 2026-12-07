@@ -265,13 +265,14 @@ def _input_graph(args, *, run_id=False, library=False):
         # library_not_found nudge — the walk never raises, a typo never reads
         # as a silently broken entry.
         try:
-            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy roots stay replayable
+            _probed = []
+            raw = jload(_lib_read(args["from"], _probed))   # F1 #14: legacy roots stay replayable
         except ValueError as e:
             return None, {"error": str(e)}
         entry = _common.library_entry(raw)
         graph = entry.get("graph")
         if graph is None:
-            return None, _from_unknown_error(args["from"])
+            return None, _from_unknown_error(args["from"], _probed)
         # l8i (instance-label-first law): an envelope's meta.description is
         # instance datum — inject it when the graph root has no non-empty one.
         _gd = graph.get("description")
@@ -2016,21 +2017,32 @@ def _packaged_general_root():
     Resolution order: runs_root library > legacy launch-root library > packaged."""
     return Path(__file__).resolve().parent / "library" / _GENERAL_PREFIX
 
-def _lib_read(name):
+def _lib_read(name, probed=None):
     """READ resolver mirroring find_run: resolved first, legacy only for an EXISTING
     graph absent from the resolved root, and — for `general/<name>` (#51) — the
     packaged starter set LAST. Returns the path whether or not it exists
-    (callers keep their own None/not-exists handling on the primary shape)."""
+    (callers keep their own None/not-exists handling on the primary shape).
+    est-orcj9.65 round 3: when `probed` is a list, every candidate path this
+    resolver STATS is appended in probe order — the library_not_found reply
+    reports the roots the lookup actually consulted, so a private shadow that
+    short-circuits the chain cannot be reported as "searched packaged"."""
     p = _lib_path(name)
+    if probed is not None:
+        probed.append(p)
     if not p.exists():
         n = str(name or "").strip().lower()
         if n.startswith(_GENERAL_PREFIX) and LIB_OK.match(n[len(_GENERAL_PREFIX):]):
             packaged = _packaged_general_root() / f"{n[len(_GENERAL_PREFIX):]}.json"
-            if packaged != p and packaged.exists():
-                return packaged
+            if packaged != p:
+                if probed is not None:
+                    probed.append(packaged)
+                if packaged.exists():
+                    return packaged
         elif LIB_OK.match(n):
             for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
                 legacy = twin / f"{n}.json"
+                if probed is not None:
+                    probed.append(legacy)
                 if legacy.exists():
                     return legacy
     return p
@@ -3442,15 +3454,68 @@ def act_inbox(args):
             "hint": "list only — promotion to the library is the quartermaster's "
                     "operator-gated loop; consume off-box, door never auto-joins"}
 
-def _from_unknown_error(name):
-    """Name the missing recipe and optional alternatives without curation duties.
-    Closest names come from the same library walk used by explicit discovery."""
-    rows, _skipped, _quarantined = _library_rows()
+def _from_unknown_error(name, probed=()):
+    """Name the missing recipe and the roots this call actually consulted — facts,
+    never a command; closest names ride the same library walk discovery uses.
+
+    est-orcj9.65: both root sections read off work THIS call performed, so "the
+    library is empty" cannot mislead when the recipe sits on disk under another
+    root (the 2026-12-02 starvation symptom; verdict comments 7469283885 and
+    7482184323). `searched roots:` rides the resolver's probe record (`probed` —
+    the _lib_read path list; empty for a discovery-only miss, where act_library
+    runs no lookup at all; the private pair needs no probe, because the closest-name
+    walk stats both roots on every call) and carries packaged only when the lookup
+    probed inside it. `not searched:` names the fallback that never applied; a
+    private file the walk read and could not list is named with the walk's own
+    reason.
+
+    OPERATOR RULING, round 4 (verdict comment 7484085531; the lane owner owns the
+    shape): no recovery advice. The `re-ask with from=` / `run with from=` commands
+    stacked on the single tracked ask, and the packaged probe that predicted whether
+    another spelling would resolve, are deleted — every hold after the first
+    attacked that advice, and the reviewer followed the discovery reply's command
+    into the same malformed shadow that had just stopped the lookup. Lookup
+    precedence is untouched, and the reply path stats packaged not at all."""
+    rows, _skipped, quarantined = _library_rows()
     names = [r["name"] for r in rows]
     closest = _did_you_mean(name, names)
     err = (f"no library graph named {name!r}"
            + (f"; closest: {', '.join(closest)}" if closest else
               ("; the library is empty" if not names else "")))
+    n = str(name or "").strip().lower()
+    bare = n[len(_GENERAL_PREFIX):] if n.startswith(_GENERAL_PREFIX) else n
+    qualified = n.startswith(_GENERAL_PREFIX) and bool(LIB_OK.match(bare))
+    roots = _library_roots()
+    packaged = _packaged_general_root()
+    probed_paths = [Path(str(p)) for p in probed]
+    packaged_root = Path(str(packaged))
+    probed_packaged = any(p.parent == packaged_root for p in probed_paths)
+    searched = [f"{roots[0]} (resolved runs_root library)"]
+    if len(roots) > 1:
+        searched.append(f"{roots[1]} (legacy launch-root library)")
+    if probed_packaged:
+        searched.append(f"{packaged} (packaged general root)")
+    err += "; searched roots: " + ", ".join(searched)
+    if not probed_packaged:
+        err += f"; not searched: {packaged} (packaged general root)"
+        if not qualified:
+            err += ("; the packaged general root is read-only and answers only a"
+                    " 'general/<name>' ask")
+        elif not probed_paths:
+            err += ("; the library listing walks the private shelf only — the packaged"
+                    " root is consulted by an exact lookup")
+    # The stop point, as fact: the walk's quarantine record names the private file it
+    # read and could not list, and its `name` is the suffix-free relative path, so
+    # `_lib_entry_path` can resolve only that file (the walk's own first-seen law).
+    # When no record resolves (a directory or an unreadable root standing in its
+    # place), the fail-open os.path.exists probe names the probed path instead.
+    # Never a prediction about another spelling; never an instruction.
+    stuck = next((q for q in quarantined if str(q["name"]).lower() == n), None)
+    shelf_file = _lib_entry_path(stuck["name"]) if stuck else None
+    if stuck and shelf_file:
+        err += f"; the private {shelf_file} is on the shelf but {stuck['reason']}"
+    elif probed_paths and os.path.exists(str(probed_paths[0])):
+        err += f"; the private {probed_paths[0]} shadowed this lookup"
     out = {"error": err, "error_class": "library_not_found", "closest": closest,
            "hint": "workflow library lists recipes; run with graph or graph_path launches a one-off without saving"}
     return out
