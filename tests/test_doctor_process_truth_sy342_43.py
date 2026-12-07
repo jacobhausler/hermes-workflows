@@ -36,8 +36,31 @@ prove:
     the rollback instructions are pinned separately (P2b, P5a/P5d, P7warm,
     P10a/b/c) — the reviewer's round-4 mutants passed the round-3 legs.
 
-Legs marked (RED at held head) fail at
-936a7401b37f7d0a3d04dc8196d729d21c26906a; legs marked (RED at round-2 head)
+Round 5 (review of head be54a418) closed the SCOPE hold and the fixture's
+machine dependencies, under the operator's ruling (three items, nothing else):
+  * the shared parser went back to main's bytes — requires_plugin_errors and
+    version_handshake_error behave exactly as on main for every input — and the
+    unorderable fold moved into the doctor lane's own note, witnessed by P13
+    (version_tuple RAISES on a past-cap digit-run, as main does) and P13b (both
+    shared callers raise), which are the RED-at-be54a418 legs for this item;
+  * the selected dir is resolved ONCE before any read, so the manifest bytes,
+    the sidecar and the restart advice all describe one target — witnessed by
+    P12c (a symlinked plugin_dir is opened through its resolved target and the
+    advice names that same directory), not by a timing fixture (the operator
+    ruled the mid-call retarget race a follow-up and told this pass not to test
+    it);
+  * the unorderable legs pin their own precondition: P11b sets the
+    integer-string conversion cap inside the fixture instead of trusting the
+    machine default (the round-3 hold found that disabling the cap made P11b
+    alone fail), and P11a/P12a carry the one-line assertions that kill the
+    reviewer's surviving mutations (drop source_commit on the unorderable
+    reply; append the unconditional restart advice to a conditional note).
+
+Legs marked (RED at the round-3 head) fail at
+936a7401b37f7d0a3d04dc8196d729d21c26906a; legs P12c, P13 and P13b are RED at the
+round-4 head be54a418872751304d646cdc83cb1848f46566f5 and green here — they are
+this pass's evidence that each ruling item was actually broken before it was
+fixed. legs marked (RED at round-2 head)
 reproduce the reviewer's counterexamples at
 876608cedafcece4edfa913ea1fb05f7c94f5b30 and stay for the regression
 history. The receipt records the transplant and mutation runs.
@@ -263,7 +286,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
         try:
             out11 = call(action="doctor_version", plugin_dir=str(dirC))
             crash11 = ""
-        except Exception as e:                    # the held head lands here
+        except Exception as e:                    # the round-3 head lands here
             out11, crash11 = {}, repr(e)
         # P13 (scope): the shared parser and the shared handshake keep MAIN's
         # behavior for this same input — they raise. Round 4 folded the
@@ -309,7 +332,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     note11 = out11.get("reload_note") or ""
     check("P11a an unorderable manifest version (digit-run past the CPython "
           "integer-string cap) still returns the WHOLE reply — a diagnostic note "
-          "must not erase provenance (RED at held head: ValueError dropped all "
+          "must not erase provenance (RED at the round-3 head: ValueError dropped all "
           "eight fields)",
           crash11 == "" and out11.get("live_version") == unorderable
           and set(out11) == {"live_version", "newest_packaged", "source_commit",
@@ -319,17 +342,17 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           and out11.get("source_repo") is None and "drift" in out11
           and out11.get("door_version") == code_version, crash11 or repr(out11))
     check("P11b the split reports as divergent (ordering unavailable) — named, not "
-          "silent, not a crash (RED at held head: the reply died; the cap is set by "
+          "silent, not a crash (RED at the round-3 head: the reply died; the cap is set by "
           "this fixture, not by the machine default)",
           "RELOAD BOUNDARY" in note11 and "divergent" in note11, repr(note11[:200]))
     check("P11c both versions known and unequal: door_matches_disk false even when "
-          "they cannot be ordered (RED at held head: the reply died)",
+          "they cannot be ordered (RED at the round-3 head: the reply died)",
           out11.get("door_matches_disk") is False, repr(out11.get("door_matches_disk")))
     yaml_at(dirB, versioned_yaml("99.99.99"))   # dirB is NOT this door's install dir
     out12 = call(action="doctor_version", plugin_dir=str(dirB))
     note12 = out12.get("reload_note") or ""
     check("P12a inspecting a plugin_dir that is not the serving install names that "
-          "directory and CONDITIONS the restart advice (RED at held head: an "
+          "directory and CONDITIONS the restart advice (RED at the round-3 head: an "
           "uninstalled dir told a healthy serving process to restart on advice no "
           "reload could follow)",
           "RELOAD BOUNDARY" in note12 and str(dirB) in note12
@@ -342,6 +365,27 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           "RELOAD BOUNDARY" in note12s
           and "restart/reload the process that serves the plugin" in note12s
           and "only if" not in note12s, repr(note12s))
+    # ---------- 4c) ONE target: a symlinked plugin_dir is READ and ADVISED as
+    # its resolved directory (round 5, ruling item 2). This is not a retarget
+    # race — no timing, nothing moves mid-call; it pins that the manifest bytes,
+    # the sidecar and the advice all come from the one resolved path. RED at the
+    # round-4 head, which read through the LINK (so the recorded open was the
+    # link's spelling and the note named the link) while classifying with a
+    # SECOND resolve taken after the reads — the two could disagree about which
+    # directory the sentence was about.
+    linkD = Path(td) / "selectedD-link"
+    linkD.symlink_to(dirB, target_is_directory=True)
+    out12c, _reads12c = call_counting_manifest_reads(action="doctor_version",
+                                                      plugin_dir=str(linkD))
+    note12c = out12c.get("reload_note") or ""
+    check("P12c a symlinked plugin_dir is read through its RESOLVED target and the "
+          "advice names that same resolved directory (one target for bytes, sidecar "
+          "and sentence)",
+          out12c.get("live_version") == "99.99.99"
+          and _reads12c == [str(dirB / "plugin.yaml")]
+          and str(dirB) in note12c and str(linkD) not in note12c
+          and "only if" in note12c,
+          f"reads={_reads12c} live={out12c.get('live_version')!r} note={note12c!r}")
     yaml_at(dirB, versioned_yaml(code_version))
 
     # ---------- 5) warm restart with bytecode caches answers TRUE, not null ----------
@@ -452,7 +496,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     check("P10b the rollback step CONDITIONS door_matches_disk on the restored door "
           "carrying the process channel, says a legacy restore's missing field is "
           "'not a failed check', and directs checking the loaded version when "
-          "reported (RED at held head: it promised '`door_matches_disk` reads true "
+          "reported (RED at the round-3 head: it promised '`door_matches_disk` reads true "
           "for the restored install' unconditionally — the reviewer restored "
           "published v2.4.1 and got the five file-truth fields, drift:false, and NO "
           "such field)",
