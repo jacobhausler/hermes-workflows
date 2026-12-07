@@ -233,13 +233,20 @@ def _after_closure(node, byid_of):
         stack.extend(byid_of[a].get("after") or [])
     return seen
 
+def _fp_visible(node):
+    """The def bytes the fingerprint law sees (rule 2): budget, concurrency and
+    route-policy keys are policy, not work. def_hash strips exactly these —
+    amend_preview's effective changed_fields name exactly these as invisible —
+    ONE statement of the set (collapse-to-one)."""
+    return {k: v for k, v in node.items()
+            if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+
 def def_hash(node, rule=FP_RULE_VERSION):
     # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
         raise ValueError(f"unknown fingerprint rule: {rule!r}")
     if rule == FP_RULE_VERSION:
-        node = {k: v for k, v in node.items()
-                if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+        node = _fp_visible(node)
     elif "resume_hint" in node:
         # #130 did not exist in legacy records; exclude only this new prompt key.
         # Historical budget, concurrency and route-policy semantics stay intact.
@@ -8545,26 +8552,44 @@ def amend_preview(r, new_nodes, new_defaults=None):
     # changed FIELDs with value sizes (chars of the JSON serialization; null =
     # the field is absent on that side) instead of the reply shipping the diff
     # text — the field that made a 3-node append print ~60 KB was baked
-    # defaults.context, repeated per added node. The compare is AUTHOR bytes
-    # (_author_view, the same law as the ack blast above), so re-bake churn on a
-    # committed-mismatch node names no fields and the row reads `fields: []`.
-    # Total order: rows follow `changed` (sorted), fields sorted by name.
+    # defaults.context, repeated per added node. The compare starts at AUTHOR
+    # bytes (_author_view, the same law as the ack blast above) and is COMPLETED
+    # by the EFFECTIVE bytes (_fp_visible — exactly what def_hash moves on, the
+    # re-run cause): the author projection is ack-specific and strips the
+    # defaults bake, so a defaults.context-only edit reran the node while the
+    # row explained NOTHING (review round). Any fingerprint-visible field the
+    # raw defs moved on, and that the author compare did not already name, gets
+    # a row with its old/new sizes — the effective change, still never its text.
+    # A node whose def is byte-identical between heads (pure committed-mismatch)
+    # still reads `fields: []`. Total order: rows follow `changed` (sorted),
+    # fields sorted by name.
     changed_fields = []
     _absent = object()
+    def _size_row(_k, _a, _b):
+        return {"field": _k,
+                "old_chars": (len(json.dumps(_a, ensure_ascii=False))
+                              if _a is not _absent else None),
+                "new_chars": (len(json.dumps(_b, ensure_ascii=False))
+                              if _b is not _absent else None)}
+    def _diff(_src, _dst, _skip=None):
+        out = []
+        for _k in sorted(set(_src) | set(_dst)):
+            if _skip is not None and _k in _skip:
+                continue
+            _a, _b = _src.get(_k, _absent), _dst.get(_k, _absent)
+            if _a is not _absent and _b is not _absent and _a == _b:
+                continue
+            out.append(_size_row(_k, _a, _b))
+        return out
     for _nid in changed:
         _ov = (_author_view(_old_byid[_nid], old_defaults) if _nid in _old_byid
                else {})
         _nv = _author_view(byid[_nid], new_defaults)
-        _flds = []
-        for _k in sorted(set(_ov) | set(_nv)):
-            _a, _b = _ov.get(_k, _absent), _nv.get(_k, _absent)
-            if _a is not _absent and _b is not _absent and _a == _b:
-                continue
-            _flds.append({"field": _k,
-                          "old_chars": (len(json.dumps(_a, ensure_ascii=False))
-                                        if _a is not _absent else None),
-                          "new_chars": (len(json.dumps(_b, ensure_ascii=False))
-                                        if _b is not _absent else None)})
+        _flds = _diff(_ov, _nv)
+        _oe = (_fp_visible(_old_byid[_nid]) if _nid in _old_byid else {})
+        _ne = _fp_visible(byid[_nid])
+        _flds += _diff(_oe, _ne, _skip={f["field"] for f in _flds})
+        _flds.sort(key=lambda f: f["field"])
         changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
             "changed_fields": changed_fields,

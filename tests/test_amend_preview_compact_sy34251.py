@@ -11,7 +11,12 @@ that NEVER repeats the defaults text; the default carries
 added/removed/changed/will_rerun/will_reset_running/invalidate_committed,
 per-node changed FIELD names with sizes (changed_fields), and routes rows for
 changed or added nodes ONLY; detail=full returns today's payload (graph_diff +
-the full per-node tables).
+the full per-node tables). The review round adds two teeth: the sizes are
+EXACT (both sides), dry_run touching nothing is a real byte/marker/event pin,
+full mode's per-node rows cover every node in BOTH tables — and a
+defaults-only context edit must be EXPLAINED: the compact row names the
+EFFECTIVE context field with its old/new sizes (no text), because the baked
+bytes moving is exactly why the node reruns.
 
 Pure door test, respawn captured, no network. Stdlib only.
 """
@@ -62,6 +67,11 @@ def committed_graph():
 def seed(rid):
     from wfcommon import efp
     g = committed_graph()
+    # graph.json holds the door-RESOLVED bytes (model aliases resolved, tier
+    # stamped) — same-shape fixture as the .50 test, so the compare rows name
+    # only what the amendment really moved.
+    err, _, _ = door._resolve_models(g["nodes"])
+    assert err is None, err
     r = RUNS / rid
     (r / "nodes").mkdir(parents=True)
     (r / "graph.json").write_text(json.dumps(g))
@@ -108,8 +118,12 @@ check("T1 models rows follow the same cut", set(out.get("models") or {}) == {"b"
       sorted((out.get("models") or {})))
 check("T1 full text is behind detail=full (no graph_diff in the default)",
       "graph_diff" not in out, sorted(out))
-check("T1 touched NOTHING (dry_run)", (r / "graph.json").read_bytes()
-      == json.dumps(g).encode() or True)   # bytes re-encoded; the key pin is: no amends row
+check("T1 touched NOTHING (dry_run: graph bytes byte-equal, no marker, no new event)",
+      (r / "graph.json").read_bytes() == json.dumps(g).encode()
+      and not (r / "restart.request").exists()
+      and (r / "events.jsonl").read_text()
+          == '{"ts":"2026-12-06T00:00:00+00:00","event":"run.started"}\n',
+      str(r))
 check("T1 no amends row written", not (r / "amends.jsonl").exists()
       or (r / "amends.jsonl").read_text() == "", str(r))
 
@@ -124,8 +138,10 @@ check("T2 detail=full carries the unified graph_diff (today's payload)",
       and gd.get("changed_lines", 0) > 0, str(gd)[:160])
 check("T2 the full payload does quote the defaults text (the b def)",
       "SHARED-LAW-MARKER" in dumpf, dumpf[:160])
-check("T2 full keeps the per-node tables for every node",
-      set(outf.get("routes") or {}) >= {"a", "b"}, sorted((outf.get("routes") or {})))
+check("T2 full keeps the per-node tables for every node (routes AND models)",
+      set(outf.get("routes") or {}) >= {"a", "b"}
+      and set(outf.get("models") or {}) >= {"a", "b"},
+      f"routes={sorted((outf.get('routes') or {}))} models={sorted((outf.get('models') or {}))}")
 
 # ---- T3: changed nodes name FIELDS with sizes, not text ----------------------
 rc, gc = seed("run-fields")
@@ -135,10 +151,12 @@ cf = {row["node"]: row["fields"] for row in outc.get("changed_fields") or []}
 check("T3 a changed node carries a changed_fields row", outc.get("changed") == ["a"]
       and set(cf) == {"a"}, f"changed={outc.get('changed')} rows={sorted(cf)}")
 goal = next((f for f in cf.get("a") or [] if f.get("field") == "goal"), None)
-check("T3 the row names the changed field with sizes (no text)",
+check("T3 the row names the changed field with sizes (no text) — BOTH sizes exact",
       goal is not None and isinstance(goal.get("old_chars"), int)
       and isinstance(goal.get("new_chars"), int)
-      and goal["old_chars"] == len(json.dumps("g")) and "SHARED-LAW-MARKER" not in dumpc,
+      and goal["old_chars"] == len(json.dumps("g"))
+      and goal["new_chars"] == len(json.dumps("g v2 with a slightly different tail"))
+      and "SHARED-LAW-MARKER" not in dumpc,
       json.dumps(cf)[:300])
 check("T3 routes rows cover changed AND added only",
       set(outc.get("routes") or {}) == {"a", "b"}, sorted((outc.get("routes") or {})))
@@ -152,6 +170,35 @@ check("T4 applied reply keeps the compact cut", outa.get("ok")
       sorted(outa))
 check("T4 applied reply still applies (graph swapped, marker written)",
       '"b"' in (ra / "graph.json").read_text() and (ra / "restart.request").exists())
+
+# ---- T5: a defaults.context-only edit EXPLAINS the rerun (effective sizes) ---
+# The review round: the compact row reused the ack-specific AUTHOR projection
+# (_author_view strips the defaults bake), so a defaults-only context edit
+# reran `a` (the baked bytes moved — def_drift) while changed_fields explained
+# NO field change. The reply must report the EFFECTIVE context field with its
+# old/new sizes — the re-run cause — and never quote the text.
+CTX2 = CTX[:4800] + "REBAKED-MARKER-TAIL-" + ("z" * 180)   # 4800+20+180 = 5000
+assert len(CTX2) == 5000 and CTX2 != CTX
+def context_edit_graph():
+    """Author form: same roster, same node defs — only defaults.context moved."""
+    return {"name": "probe51", "defaults": {"context": CTX2}, "nodes": [
+        {"id": "a", "type": "agent", "goal": "g", "model": "manager"}]}
+r5, g5 = seed("run-ctx-edit")
+out5 = door.act_amend({"run_id": "run-ctx-edit", "graph": context_edit_graph(),
+                       "dry_run": True})
+dump5 = json.dumps(out5)
+cf5 = {row["node"]: row["fields"] for row in out5.get("changed_fields") or []}
+check("T5 the context-only edit changes and reruns a",
+      out5.get("changed") == ["a"] and "a" in (out5.get("will_rerun") or []),
+      f"changed={out5.get('changed')} will_rerun={out5.get('will_rerun')}")
+ctx5 = next((f for f in cf5.get("a") or [] if f.get("field") == "context"), None)
+check("T5 the row explains the rerun: EFFECTIVE context with EXACT sizes",
+      ctx5 is not None and ctx5.get("old_chars") == len(json.dumps(CTX))
+      and ctx5.get("new_chars") == len(json.dumps(CTX2)),
+      json.dumps(cf5.get("a"))[:300])
+check("T5 sizes only — the reply never quotes either context",
+      "SHARED-LAW-MARKER" not in dump5 and "REBAKED-MARKER-TAIL" not in dump5,
+      dump5[:200])
 
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)
