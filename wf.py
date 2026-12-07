@@ -15548,7 +15548,16 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
         # records, trailing re-checks) stay the last-boundary drain's — §8/§8b.
         _ids = [t for t in dict.fromkeys((carried.get("tids") or [])
                                         + [carried.get("tid")]) if t]
-        _prior = _ids[:-1]
+        # est-sy342.46 r9 (B1): the exempt instance is picked by IDENTITY, not by
+        # position. A slice assumed the id the exit settled rides LAST in carry
+        # order; an amend whose events.jsonl read fails open (the documented
+        # _wake_rev degradation: an unreadable ledger reads rev 0) recomputes the
+        # id BACKWARD, so the delivered generation rides FIRST in dedupe order —
+        # the slice then tombstoned an ACCEPTED delivery (the read model reported
+        # a wake that landed as a miss) and left the genuinely superseded id
+        # deferred with no boundary left to name it. The id the exit settles is
+        # the one its own delivery result published: carried["tid"].
+        _prior = [t for t in _ids if t != carried.get("tid")]
         for t in _prior:                    # ledger view: close the open row
             try:                            # under the dedupe law, per id
                 _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,

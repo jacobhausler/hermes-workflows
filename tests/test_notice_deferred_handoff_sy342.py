@@ -711,6 +711,71 @@ for _exit, _tok, _want in (("delivered", "deliver",
           and wfcommon.wake_tally(rj) == _want,
           f"{vj} {marker(rj)} {_rowsj[-1:]} {wfcommon.wake_tally(rj)}")
 
+# ---- 3k (r9 B1): a NON-MONOTONE id sequence settles by IDENTITY, not position.
+# The closing leg picked its exempt instance with `_ids[:-1]`, which assumes the id
+# the exit settled rides LAST in carry order. An amend whose events.jsonl read fails
+# open (the documented `_wake_rev` degradation: an unreadable ledger reads rev 0)
+# recomputes the id BACKWARD, so the delivered generation rides FIRST in dedupe
+# order: the slice tombstoned A over its own accepted delivery — the read model then
+# reports a wake that DID land as a miss — and left the genuinely superseded B
+# `deferred` with no boundary left to name it. The law: exclude `carried["tid"]`,
+# never a slice. Red-first at e1210a71 (A's last row delivered:null, tally
+# delivered=0/missed=1/unsettled=1).
+r3k = mk_run("defer-backslide")
+_ORIG3K = (r3k / "graph.json").read_text()
+
+
+def _amend_k(_text=None):                         # a readable amend: fp AND rev move
+    (r3k / "graph.json").write_text(json.dumps(
+        {"name": r3k.name, "nodes": NODES + [{"id": "extra", "type": "echo",
+                                              "output": "y"}]}))
+    (r3k / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+
+
+def _revert_blind_k(_text=None):                  # an amend the runner CANNOT read:
+    (r3k / "graph.json").write_text(_ORIG3K)      # the definition reverts (A→B→A)
+    with (r3k / "events.jsonl").open("ab") as _f:  # and the rev read fails open
+        _f.write(b"\xff-blind-amend\n")           # to rev 0 (F3, documented)
+
+
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0,0"   # four rungs
+QUEUE[:] = ["retry", _amend_k, _revert_blind_k, "deliver"]
+buf3k = io.StringIO()
+try:
+    with redirect_stdout(buf3k):
+        v3k = wf._notify_terminal(r3k, "run.failed", nodes=NODES)
+finally:                                          # repair the ledger for readers
+    (r3k / "events.jsonl").write_bytes(b"".join(
+        ln + b"\n" for ln in (r3k / "events.jsonl").read_bytes().splitlines()
+        if b"\xff" not in ln))
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+_A3K, _B3K = POSTED[-4]["tid"], POSTED[-2]["tid"]
+check("3k fixture: the blind amend recomputed the id BACKWARD (sends A,A,B,A "
+      "and the exit delivers the FIRST id)",
+      v3k == "delivered" and _A3K != _B3K
+      and [p["tid"] for p in POSTED[-4:]] == [_A3K, _A3K, _B3K, _A3K],
+      str(POSTED[-4:]))
+_a3k = [r for r in wake_rows(r3k) if r.get("id") == _A3K]
+_b3k = [r for r in wake_rows(r3k) if r.get("id") == _B3K]
+check("3k the exit settles its OWN id: A's last row stays delivered:true, B "
+      "gains the settle row, and the tally settles B without losing A",
+      _a3k[-1].get("delivered") is True
+      and _b3k[-1].get("delivered") is None
+      and _b3k[-1].get("error_class") == "retry_exhausted"
+      and wfcommon.wake_tally(r3k) == {"delivered": 1, "missed": 1,
+                                       "unsettled": 0, "suppressed": 0},
+      f"{_a3k[-1:]} {_b3k[-1:]} {wfcommon.wake_tally(r3k)}")
+_drops3k = [e for e in miss_events(r3k) if e["event"] == "notice.drop"]
+check("3k the marker agrees per id and names one loss: A resolves delivered, "
+      "the superseded B lands dropped with ONE notice.drop and one stdout line "
+      "(the accepted delivery gains no drop)",
+      [(r.get("outcome"), r.get("tid")) for r in marker(r3k)]
+      == [("delivered", _A3K), ("delivered", _A3K), ("dropped", _B3K)]
+      and len(_drops3k) == 1 and _drops3k[0].get("notice_event") == "run.failed"
+      and buf3k.getvalue().count("WORKFLOW_NOTICE_DROP") == 1,
+      f"{marker(r3k)} {_drops3k} {buf3k.getvalue()[:200]}")
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]
