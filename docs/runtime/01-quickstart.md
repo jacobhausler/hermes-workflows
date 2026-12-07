@@ -244,7 +244,7 @@ names this same surface).
 
 | Path | What writes it | When |
 |---|---|---|
-| `graph.json` | door at submit; door on amend (the runner only re-reads it when it consumes `restart.request`) | frozen plan — the committed definitions whose efp decides staleness |
+| `graph.json` | door at submit; door on amend (the scheduler re-reads it on the `restart.request` hot reload; the launch-instant staleness guard reads it before every spawn, so a queued spawn never launches old work) | frozen plan — the committed definitions whose efp decides staleness |
 | `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder) |
 | `amends.jsonl` | door | one row per admitted amendment; the physical line ordinal IS the amendment revision |
 | `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded`, `gate.held`/`gate.released` … |
