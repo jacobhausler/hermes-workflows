@@ -3444,25 +3444,44 @@ def act_inbox(args):
 
 def _from_unknown_error(name):
     """Name the missing recipe and optional alternatives without curation duties.
-    Closest names come from the same library walk used by explicit discovery."""
+    Closest names come from the same library walk used by explicit discovery.
+
+    est-orcj9.65: name the roots consulted, so "the library is empty" can never
+    mislead when the file sits on disk under another root (the 2026-12-02
+    starvation symptom). Review round 2 (verdict comment 7469283885): SILENCE the
+    claim, never overstate it — `searched roots:` lists ONLY roots this lookup
+    actually consulted, in _lib_read resolution order (resolved runs_root
+    library; the legacy launch-root twin when _library_roots does not collapse
+    it, F1 #14; the packaged general root LAST and only for a `general/<name>`
+    ask, the ONE shape _lib_read probes it for). A bare name never reaches the
+    packaged set, so it is listed under `not searched:` — discoverable but
+    never claimed as consulted — with a note telling the operator the prefix
+    that reaches it, and pointing at the exact re-ask when the packaged set
+    holds the file. Claiming the fallback as searched re-created, for every
+    bare name, the "empty even though the file is there" misdiagnosis."""
     rows, _skipped, _quarantined = _library_rows()
     names = [r["name"] for r in rows]
     closest = _did_you_mean(name, names)
     err = (f"no library graph named {name!r}"
            + (f"; closest: {', '.join(closest)}" if closest else
               ("; the library is empty" if not names else "")))
-    # est-orcj9.65: name every root the walk consulted, so "the library is
-    # empty" can never mislead when the file sits on disk under another root
-    # (the 2026-12-02 starvation symptom). Order is the _lib_read resolution
-    # order — resolved runs_root library, then the legacy launch-root twin
-    # (omitted when _library_roots collapses it onto the resolved root, F1 #14),
-    # then the packaged general root — and each path carries its role label.
+    n = str(name or "").strip().lower()
+    bare = n[len(_GENERAL_PREFIX):] if n.startswith(_GENERAL_PREFIX) else n
+    qualified = n.startswith(_GENERAL_PREFIX) and bool(LIB_OK.match(bare))
     roots = _library_roots()
     searched = [f"{roots[0]} (resolved runs_root library)"]
     if len(roots) > 1:
         searched.append(f"{roots[1]} (legacy launch-root library)")
-    searched.append(f"{_packaged_general_root()} (packaged general root)")
+    packaged = _packaged_general_root()
+    if qualified:
+        searched.append(f"{packaged} (packaged general root)")
     err += "; searched roots: " + ", ".join(searched)
+    if not qualified:
+        err += f"; not searched: {packaged} (packaged general root)"
+        note = "; the packaged general root is read-only and answers only a 'general/<name>' ask"
+        if LIB_OK.match(bare) and (packaged / f"{bare}.json").exists():
+            note += f" — '{bare}' sits there: re-ask with from=\"{_GENERAL_PREFIX}{bare}\""
+        err += note
     out = {"error": err, "error_class": "library_not_found", "closest": closest,
            "hint": "workflow library lists recipes; run with graph or graph_path launches a one-off without saving"}
     return out
