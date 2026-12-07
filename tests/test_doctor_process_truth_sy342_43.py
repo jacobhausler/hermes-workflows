@@ -56,11 +56,23 @@ machine dependencies, under the operator's ruling (three items, nothing else):
     reviewer's surviving mutations (drop source_commit on the unorderable
     reply; append the unconditional restart advice to a conditional note).
 
+Round 6 (review of head a2b3ff5a, operator closing ruling: two items, nothing
+else): the one resolved target is resolved STRICTLY, so a plugin_dir carrying a
+missing component (`stagin/../current`) or a dangling alias
+(`old-staging/../current` -> an already-removed directory) answers the plain
+`no plugin.yaml under …` reply exactly as fresh main does — the non-strict
+resolve collapsed those components lexically onto the healthy sibling `current`
+and reported its eight facts for a path whose plugin.yaml stat fails with
+ENOENT in every tree. Witnessed by P14/P14b (RED at a2b3ff5a), with P14c the
+walkable-`..` control and P12c kept as the valid-alias control. The other item
+is the PR title, which still named the deleted digest mechanism — no code.
+
 Legs marked (RED at the round-3 head) fail at
 936a7401b37f7d0a3d04dc8196d729d21c26906a; legs P12c, P13 and P13b are RED at the
-round-4 head be54a418872751304d646cdc83cb1848f46566f5 and green here — they are
-this pass's evidence that each ruling item was actually broken before it was
-fixed. legs marked (RED at round-2 head)
+round-4 head be54a418872751304d646cdc83cb1848f46566f5, and legs P14 and P14b
+are RED at the round-5 head a2b3ff5a38d321723205525bd970c438f1e0368c, green
+here — they are this pass's evidence that each ruling item was actually broken
+before it was fixed. legs marked (RED at round-2 head)
 reproduce the reviewer's counterexamples at
 876608cedafcece4edfa913ea1fb05f7c94f5b30 and stay for the regression
 history. The receipt records the transplant and mutation runs.
@@ -387,6 +399,47 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           and "only if" in note12c,
           f"reads={_reads12c} live={out12c.get('live_version')!r} note={note12c!r}")
     yaml_at(dirB, versioned_yaml(code_version))
+
+    # ---------- 4d) UNWALKABLE plugin_dir answers as main answers (round 6,
+    # review of a2b3ff5a): `no plugin.yaml under <the path as given>`. The
+    # round-5 binding resolved NON-STRICTLY, which collapses a missing
+    # component (`stagin/..`) and a dangling-alias component
+    # (`old-staging/..` -> an already-removed directory) LEXICALLY onto the
+    # sibling `current` — the verb then reported that healthy install's eight
+    # facts for a path whose plugin.yaml stat fails with ENOENT in every tree,
+    # where fresh main replied `no plugin.yaml under …`. A path the kernel can
+    # walk (`staging/../current`, staging exists) is not such a case: strict
+    # resolution refuses unwalkable paths, not `..` itself (P14c), and P12c
+    # stays the valid-alias positive control.
+    root43 = Path(td) / "root43"
+    yaml_at(root43 / "current", versioned_yaml(code_version))
+    _gone = root43 / "staging-gone"
+    _gone.mkdir()
+    (root43 / "old-staging").symlink_to(_gone, target_is_directory=True)
+    _gone.rmdir()                      # the alias dangles: target already removed
+    _missing_path = str(root43 / "stagin" / ".." / "current")
+    out14 = call(action="doctor_version", plugin_dir=_missing_path)
+    check("P14 a plugin_dir with a MISSING component (stagin/../current) answers the "
+          "plain missing-manifest reply naming the path as given — the sibling "
+          "install's healthy facts would be a false match (RED at a2b3ff5a: the "
+          "non-strict resolve collapsed the missing component lexically onto "
+          "current)",
+          out14 == {"error": f"no plugin.yaml under {_missing_path}"}, repr(out14))
+    _dangling_path = str(root43 / "old-staging" / ".." / "current")
+    out14b = call(action="doctor_version", plugin_dir=_dangling_path)
+    check("P14b the same shape through a DANGLING ALIAS (old-staging -> a removed "
+          "directory) answers the same reply (RED at a2b3ff5a: the dangling "
+          "component also collapsed onto current)",
+          out14b == {"error": f"no plugin.yaml under {_dangling_path}"},
+          repr(out14b))
+    (root43 / "staging").mkdir()       # an EXISTING directory: the .. is walkable
+    _walkable_path = str(root43 / "staging" / ".." / "current")
+    out14c = call(action="doctor_version", plugin_dir=_walkable_path)
+    check("P14c a WALKABLE .. (staging exists) still resolves and reports the healthy "
+          "install — strict resolution, used once, binds one walked target "
+          "(control; P12c pins the alias read)",
+          out14c.get("live_version") == code_version
+          and out14c.get("door_matches_disk") is True, repr(out14c))
 
     # ---------- 5) warm restart with bytecode caches answers TRUE, not null ----------
     # Reviewer round-2 finding 2, first counterexample: an ordinary second

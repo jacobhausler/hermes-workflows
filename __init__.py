@@ -5645,7 +5645,18 @@ def act_doctor_version(args):
     # and advise about another (a symlink retargeted between the read and the
     # advice used to leave the sentence describing the post-retarget dir while
     # the bytes came from the pre-retarget one).
-    d = d.resolve()
+    # Round 6 (review of a2b3ff5a): resolve STRICTLY. The non-strict resolve
+    # collapsed a MISSING component (`stagin/../current`) and a DANGLING alias
+    # (`old-staging/../current` -> an already-removed directory) lexically onto
+    # a healthy sibling and reported that install's facts, where a stat of the
+    # requested plugin.yaml fails ENOENT in every kernel walk and main answers
+    # `no plugin.yaml under …`. A path that cannot be walked answers exactly
+    # that way here, naming the path as given — all main ever saw — while a
+    # walkable `..` still resolves to the same target (P14c).
+    try:
+        d = d.resolve(strict=True)
+    except OSError:
+        return {"error": f"no plugin.yaml under {d}"}
     yaml_p, inst_p = d / "plugin.yaml", d / "install.json"
     if not yaml_p.is_file():
         return {"error": f"no plugin.yaml under {d}"}
