@@ -4067,6 +4067,16 @@ def _clocks_prune(block, paths):
     return rest
 
 
+def _clocks_canon(val):
+    """The fold's equality: canonical JSON TEXT of one clock leaf (est-sy342.61
+    hold). Python `==` calls `90` and `90.0` (and `1` and `true`, inside lists
+    too) equal, but they SERIALIZE differently — and a lifted path hands every
+    node the template's one value, so uniformity is decided on what is written,
+    not on what `==` believes. `sort_keys=True` normalizes object member order,
+    which is deliberately NOT part of the contract."""
+    return json.dumps(val, sort_keys=True)
+
+
 def _fold_compact_clocks(out):
     """est-sy342.20: fold compact wait/status clocks so a done node is ONE line.
 
@@ -4080,14 +4090,24 @@ def _fold_compact_clocks(out):
     `detail:"full"` is the no-compaction verb: it never folds.
 
     The rule is uniformity, not a field list: a path lifts only when it exists in
-    EVERY clocked node's block with an equal value (so an uncapped run lifts
-    `task_total_ceiling: "not_enforced"`, a mixed run keeps each node's own ceiling
-    inline). Fewer than two clocked nodes → nothing repeats → no fold at all, so
-    single-node payloads (and the golden) stay byte-identical. A node whose block
-    folds completely keeps an explicit `{}`: the key present means "the template
-    describes me", the key absent keeps today's honest "no clocks recorded".
-    Lossless by construction: node clocks = `clocks_template` deep-merged over the
-    node's `clocks` (pinned by tests/test_status_clock_fold_sy34220.py)."""
+    EVERY clocked node's block with the SAME SERIALIZED VALUE — canonical JSON text
+    (`json.dumps(v, sort_keys=True)`), nested list contents included — never when
+    Python `==` merely waves it through (est-sy342.61 hold: `90` and `90.0` are
+    `==` but serialize apart, and a template lifted on that equality hands a node
+    another node's number; so does `1` vs `true`, and inside list rows such as the
+    queue's `configured_timeout_s`). What lifts is what every node gets back, so
+    equal JSON text — number representation included — is the contract; object
+    member order is not part of it (sort_keys normalizes it). A node-authored
+    ceiling, an extra `exhaustion_reason`, or a single clocked node therefore pins
+    the bytes inline. Fewer than two clocked nodes → nothing repeats → no fold at
+    all, so single-node payloads (and the golden) stay byte-identical. A node whose
+    block folds completely keeps an explicit `{}`: the key present means "the
+    template describes me", the key absent keeps today's honest "no clocks
+    recorded". Lossless by construction: node clocks = `clocks_template`
+    deep-merged over the node's `clocks`, and the rebuild equals the pre-fold
+    clocks as serialized JSON text (keys sorted) — pinned by
+    tests/test_status_clock_fold_sy34220.py (R8 holds the mixed-representation
+    queue fixture)."""
     nodes = out.get("nodes") or {}
     clocked = {nid: rec["clocks"] for nid, rec in nodes.items()
                if isinstance(rec.get("clocks"), dict)}
@@ -4099,7 +4119,8 @@ def _fold_compact_clocks(out):
         common = set(leaves) if common is None else (common & set(leaves))
     first = per[next(iter(sorted(per)))]
     uniform = sorted(p for p in (common or ())
-                     if all(leaves[p] == first[p] for leaves in per.values()))
+                     if all(_clocks_canon(leaves[p]) == _clocks_canon(first[p])
+                            for leaves in per.values()))
     if not uniform:
         return
     template = {}

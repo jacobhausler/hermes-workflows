@@ -13,13 +13,20 @@ and the dashboard that reads it are untouched.
 The rule is UNIFORMITY, not a field list: R1 lifts the whole shared vocabulary,
 R2 proves a per-node ceiling is never lifted by an allow-list, R6 proves a node
 with extra evidence keeps exactly that evidence inline while the shared
-vocabulary still lifts. R3-R5 pin the no-fold shapes.
+vocabulary still lifts. R3-R5 pin the no-fold shapes. R8 (the est-sy342.61 hold)
+pins WHAT uniformity means: equal canonical JSON TEXT, not Python `==` — a
+`timeout: 90` and a `timeout: 90.0` compare equal and serialize differently,
+and a lifted template hands a node another node's number. Every LOSSLESS check
+therefore compares serialized JSON text (keys sorted), which is the contract.
 
 Hermetic (sandboxed HOME, hand-built run dirs, no runner, no network).
 Stdlib-only; PASS/FAIL lines; exit 0 = green.
 """
+import contextlib
 import importlib.util, json, os, sys, tempfile
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -49,6 +56,13 @@ def deep_merge(base, over):
     for k, v in (over or {}).items():
         out[k] = deep_merge(out.get(k), v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
     return out
+
+
+def ser(obj):
+    """the round-trip comparison: equal JSON VALUES — number representation
+    included (`90` and `90.0` are not equal here, though Python `==` says so) —
+    with member order normalized away, so order is NOT part of the contract."""
+    return json.dumps(obj, sort_keys=True)
 
 
 with tempfile.TemporaryDirectory(prefix="clkfold-") as td:
@@ -103,7 +117,7 @@ with tempfile.TemporaryDirectory(prefix="clkfold-") as td:
           all(rec.get("clocks") == {} for rec in out["nodes"].values()),
           json.dumps({k: v.get("clocks") for k, v in out["nodes"].items()})[:300])
     check("R1: LOSSLESS — template deep-merged over each node equals the read model",
-          all(deep_merge(tmpl, rec.get("clocks")) == want[nid]
+          all(ser(deep_merge(tmpl, rec.get("clocks"))) == ser(want[nid])
               for nid, rec in out["nodes"].items()),
           json.dumps({"got": {k: v.get("clocks") for k, v in out["nodes"].items()},
                       "want": want})[:600])
@@ -130,7 +144,7 @@ with tempfile.TemporaryDirectory(prefix="clkfold-") as td:
     check("R2: the shared vocabulary still lifts",
           all(k in (tmpl2.get("work") or {}) for k in VOCAB), json.dumps(tmpl2)[:400])
     check("R2: LOSSLESS on the mixed run",
-          all(deep_merge(tmpl2, rec.get("clocks")) == want2[nid]
+          all(ser(deep_merge(tmpl2, rec.get("clocks"))) == ser(want2[nid])
               for nid, rec in out2["nodes"].items()),
           json.dumps({"got": {k: v.get("clocks") for k, v in out2["nodes"].items()},
                       "want": want2})[:600])
@@ -179,7 +193,7 @@ with tempfile.TemporaryDirectory(prefix="clkfold-") as td:
     check("R6: the clocks.work vocabulary still lifts (uniformity, per path)",
           all(k in (tmpl6.get("work") or {}) for k in VOCAB), json.dumps(tmpl6)[:400])
     check("R6: LOSSLESS on the mixed-shape run",
-          all(deep_merge(tmpl6, rec.get("clocks")) == want6[nid]
+          all(ser(deep_merge(tmpl6, rec.get("clocks"))) == ser(want6[nid])
               for nid, rec in out6["nodes"].items()),
           json.dumps({"got": {k: v.get("clocks") for k, v in out6["nodes"].items()},
                       "want": want6})[:600])
@@ -202,8 +216,66 @@ with tempfile.TemporaryDirectory(prefix="clkfold-") as td:
           all(v.get("clocks") == {} for v in out7["nodes"].values()) and f7 * 4 < p7,
           f"{f7} vs {p7}")
     check("R7: LOSSLESS on the 10-node field shape",
-          all(deep_merge(out7["clocks_template"], rec.get("clocks")) == want7[nid]
+          all(ser(deep_merge(out7["clocks_template"], rec.get("clocks"))) == ser(want7[nid])
               for nid, rec in out7["nodes"].items()), "")
+
+    # --- R8: the hold's queued fixture — uniformity is decided on JSON TEXT --------
+    # (est-sy342.61, verdict comment 7499570308). Two agent nodes, `timeout: 90`
+    # and `timeout: 90.0`: the door validates both and persists both
+    # representations. Both sit queued for a seat — OPEN seat.wait rows stamped in
+    # the same second, a live runner, a fixed clock — so each node's clocks carry a
+    # queue row holding its own `configured_timeout_s` INSIDE a list. Python `==`
+    # calls the rows equal (90 == 90.0), so a `==` fold lifts the whole list and
+    # node b's rebuild gets a's int. The contract is serialization: the rebuilt
+    # clocks must equal the detail:"full" clocks as JSON text (keys sorted), on
+    # BOTH compact verbs.
+    NOW8 = 1_000_000.0                       # the fixed clock (+10.25 s over the waits)
+    iso8 = lambda s: datetime.fromtimestamp(NOW8 + s, timezone.utc).isoformat()
+    q_graph = {"name": "clk-queued",
+               "nodes": [{"id": "a", "type": "agent", "goal": "x", "timeout": 90},
+                         {"id": "b", "type": "agent", "goal": "y", "after": ["a"],
+                          "timeout": 90.0}]}
+    qr = runs / "clk-queued"
+    (qr / "nodes").mkdir(parents=True)
+    (qr / "graph.json").write_text(json.dumps(q_graph))
+    (qr / "run.json").write_text("{}")
+    # A committed `stopped` verdict keeps the run out of act_wait's respawn/block
+    # arms (it returns the act_status slice at once); liveness and the clock are
+    # fixed below, exactly as the hold reproduced it.
+    (qr / "runner_exit.json").write_text(json.dumps(
+        {"reason": "stopped", "at": iso8(0),
+         "graph_fingerprint": wfcommon.graph_fingerprint(q_graph),
+         "fp_rule_version": wfcommon.FP_RULE_VERSION}))
+    (qr / "events.jsonl").write_text("".join(          # both waits, same second
+        json.dumps({"event": "seat.wait", "node": nid, "index": 0,
+                    "ts": iso8(-10.25), "cap": 1, "spawn": 0}) + "\n"
+        for nid in ("a", "b")))
+    with contextlib.ExitStack() as stack:
+        for _m in (wfcommon, door._common):
+            stack.enter_context(patch.object(_m, "runner_alive", return_value=True))
+        stack.enter_context(patch("time.time", return_value=NOW8))
+        full8 = door.act_status({"run_id": "clk-queued", "detail": "full"})
+        got8 = door.act_status({"run_id": "clk-queued"})
+        wait8 = door.act_wait({"run_id": "clk-queued", "timeout": 0})
+    want8 = {nid: rec.get("clocks") for nid, rec in full8["nodes"].items()}
+
+    def rebuilt8(payload):
+        t = payload.get("clocks_template") or {}
+        return {nid: deep_merge(t, rec.get("clocks")) for nid, rec in payload["nodes"].items()}
+
+    qa, qb = want8["a"]["queue"][0], want8["b"]["queue"][0]
+    check("R8: the fixture holds BOTH number representations side by side (a: int 90, b: float 90.0)",
+          type(qa["configured_timeout_s"]) is int and type(qb["configured_timeout_s"]) is float
+          and qa["configured_timeout_s"] == qb["configured_timeout_s"] == 90,
+          json.dumps([qa, qb])[:400])
+    check("R8: the compact status folded (template present — the rebuild check is not vacuous)",
+          isinstance(got8.get("clocks_template"), dict), json.dumps(got8)[:300])
+    check("R8: STATUS rebuild == the detail:full clocks as serialized JSON text",
+          ser(rebuilt8(got8)) == ser(want8),
+          json.dumps({"rebuilt_b": rebuilt8(got8)["b"], "full_b": want8["b"]})[:600])
+    check("R8: WAIT rebuild == the detail:full clocks as serialized JSON text",
+          ser(rebuilt8(wait8)) == ser(want8),
+          json.dumps({"rebuilt_b": rebuilt8(wait8)["b"], "full_b": want8["b"]})[:600])
 
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAIL'}")
 sys.exit(1 if fails else 0)
