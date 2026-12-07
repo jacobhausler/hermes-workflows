@@ -5641,6 +5641,14 @@ def act_doctor_version(args):
     this verb — it puts two version readings side by side (disk and memory);
     it is not a byte-identity check of the running code."""
     d = Path(args["plugin_dir"]).expanduser() if args.get("plugin_dir") else HERE
+    # est-sy342.43 round 5 (review of be54a418, ruling item 2): bind the
+    # selected dir to ONE resolved target before the first read. Every path
+    # below — the manifest, the sidecar, and the directory the reload advice
+    # names — derives from this value, so the reply can never read one target
+    # and advise about another (a symlink retargeted between the read and the
+    # advice used to leave the sentence describing the post-retarget dir while
+    # the bytes came from the pre-retarget one).
+    d = d.resolve()
     yaml_p, inst_p = d / "plugin.yaml", d / "install.json"
     if not yaml_p.is_file():
         return {"error": f"no plugin.yaml under {d}"}
@@ -5665,8 +5673,10 @@ def act_doctor_version(args):
     # serving process when this call inspected some OTHER directory's
     # manifest. Boundary-ness is real wherever the two reported strings
     # split; the RESTART advice belongs only to the install that actually
-    # serves this process.
-    _serving = d.resolve() == HERE
+    # serves this process. Round 5: `d` is already the one resolved target
+    # bound before the reads, so this comparison and the manifest bytes above
+    # are about the same directory by construction.
+    _serving = d == HERE
     # Round 3 (operator ruling): process truth is the version constant this
     # module already holds in memory; file truth is the selected manifest's
     # version, read from disk above at call time. Two strings, no import-

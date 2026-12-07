@@ -74,6 +74,13 @@ def call(**a):
 
 
 with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
+    # Round 5 (ruling item 2): the door binds the selected dir to ONE resolved
+    # target before reading it, so the fixture resolves its own root once too.
+    # Every expected path below then matches the resolved path the door records
+    # even on a host whose temp root is a symlink (otherwise the counted-open
+    # and advice-names-the-dir legs compare an unresolved string against the
+    # resolved one and fail for the wrong reason).
+    td = str(Path(td).resolve())
     tmp = Path(td) / "install"
     tmp.mkdir()
     for name in MODULE_NAMES:
