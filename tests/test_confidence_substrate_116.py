@@ -65,6 +65,13 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  {detail}" if detail and not cond else ""))
     fails += 0 if cond else 1
 
+def rrow(routes, nid):
+    """est-sy342.20: the run echo groups by resolved route — one row per distinct
+    route listing its `nodes`."""
+    if isinstance(routes, dict):
+        return routes.get(nid) or {}
+    return next((r for r in routes or [] if nid in (r.get("nodes") or [])), {})
+
 class HTTP429(Exception): pass
 
 def set_ping(behavior):
@@ -212,7 +219,7 @@ out = door.act_run({"graph": pinned_graph(require_route=False)})
 rid = out.get("run_id")
 check("(d1) require_route:false + dead + config: launches on the PINNED route, "
       "annotated dead, NO substitution",
-      rid and out["routes"]["a"]["liveness"] == "dead" and len(_spawned) == n_before + 1
+      rid and rrow(out.get("routes"), "a")["liveness"] == "dead" and len(_spawned) == n_before + 1
       and "substrate_substituted" not in baked(rid)["nodes"][0], out)
 # explicit LIVE pin always beats the estate config
 set_ping(alive(("openai", "m-1")))

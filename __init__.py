@@ -1562,6 +1562,32 @@ def _route_liveness_ping(routes):
                          f"{', '.join(ids)} before dispatch")
     return notes
 
+def _routes_echo(routes):
+    """est-sy342.20: the GROUPED echo of resolved routes for run/validate replies.
+    The per-node routes dict stays the working truth through the gates (ping, quota,
+    enforcement mutate it in place); only the ECHO groups. One row per DISTINCT
+    route-entry content (requested/resolved/liveness/note plus any retry_after,
+    provider_override or substitution stamp), with `nodes` naming every node that
+    resolves to it — 17 nodes with one shared seat-default route echo 2 rows, not
+    17 near-identical 190-byte objects, and the seat-default note prints ONCE.
+    Lossless by construction: the per-node dict is exactly
+    {nid: row-without-nodes for nid in row.nodes}. Row order: first appearance over
+    sorted node ids — a TOTAL order because ids are unique (collapse-to-one law; a
+    route's entry can only appear under its first sorted id). The per-node shape is
+    untouched on `amend` (its reply is a separate surface)."""
+    rows, index = [], {}
+    for nid in sorted(routes):
+        ent = routes[nid] or {}
+        key = json.dumps(ent, sort_keys=True, ensure_ascii=False, default=str)
+        row = index.get(key)
+        if row is None:
+            row = dict(ent)
+            row["nodes"] = []
+            index[key] = row
+            rows.append(row)
+        row["nodes"].append(nid)
+    return rows
+
 def _liveness_hint_suffix(notes):
     """Dead-route copy appended to the run/amend hint (agent-visible, warn-and-surface):
     states the verdict AND the resolution-not-liveness caveat verbatim-flavored."""
@@ -2789,6 +2815,8 @@ def act_validate(args):
     """Dry-run the door's validation pipeline WITHOUT liveness ping or any write:
     the same defaults fill, defect collection, and model/route policy run/amend do,
     in the same order, returning {ok, errors:[{node,field,msg,example}], resolved_routes}.
+    est-sy342.20: resolved_routes is the GROUPED echo — one row per distinct
+    (requested, resolved, liveness) listing its `nodes`, the seat-default note once.
     #85: given run_id, the #85 artifact-admission guard additionally measures the
     declared artifact bytes against that run dir (the same law amend applies)."""
     graph, bad = _input_graph(args)
@@ -2828,7 +2856,7 @@ def act_validate(args):
         return {"ok": False, "error": err,
                 "errors": [{"node": None, "field": "model", "msg": err,
                             "example": None}]}
-    out = {"ok": True, "errors": [], "resolved_routes": routes,
+    out = {"ok": True, "errors": [], "resolved_routes": _routes_echo(routes),
            "hint": "validated only — nothing pinged or written; run it: workflow run graph=..."}
     # est-vj8m (#256 ask 2), UNION with s12 (#421): shape-p95 budget advisory
     # rides the SAME warnings channel, appended AFTER defaults fill so
@@ -3714,13 +3742,13 @@ def act_run(args):
     # route_verified so the runner holds served_model to it at commit.
     _r = _route_enforcement(graph, routes, models=models)
     if _r:
-        return {"error": _r, "routes": routes}
+        return {"error": _r, "routes": _routes_echo(routes)}
     # run dry_run — the amend dry_run shape on the launch path: every gate above
     # (validate, bind, profile, policy, model resolve, quota, route enforcement) has
     # run; return their verdict WITHOUT touching the lane registry, creating a run
     # dir, or spawning a runner.
     if args.get("dry_run"):
-        out = {"ok": True, "dry_run": True, "models": models, "routes": routes,
+        out = {"ok": True, "dry_run": True, "models": models, "routes": _routes_echo(routes),
                "hint": "nothing written — re-run without dry_run to launch"
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
@@ -4003,7 +4031,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # own writes are already proved and synced at this point; only an external
     # removal lands here).
     _raise_if_run_dir_vanished(r)
-    out = {"run_id": rid, "models": models, "routes": routes, "hint":
+    out = {"run_id": rid, "models": models, "routes": _routes_echo(routes), "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'

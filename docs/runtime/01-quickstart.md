@@ -51,8 +51,9 @@ it with `workflow {action:"run", graph:{...}}`:
 ## 1. Started
 
 The submit response carries `run_id` (the `<date>-<time>-<name>` slug),
-`routes` (per model-pinned node: what was requested, resolved, and whether it
-was pinged — nodes with no explicit provider+model note "ping skipped" and
+`routes` (grouped by resolved route: one row per distinct
+requested/resolved/liveness combination listing its `nodes` — the
+nodes with no explicit provider+model share one row noting "ping skipped" and
 ride the seat default), `models`, `card`, `hint`, and a `lifecycle_notice`.
 
 Visible results, immediately:

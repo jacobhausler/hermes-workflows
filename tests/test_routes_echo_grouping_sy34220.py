@@ -28,9 +28,8 @@ os.environ["HERMES_HOME"] = str(tmp_dir.name)
 os.environ["WF_RUNS_ROOT"] = str(Path(tmp_dir.name) / "workflows")
 os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "tests" / "fake")
 os.environ["WF_QUOTA_CACHE"] = str(Path(tmp_dir.name) / "quota-cache.json")
-ALIASES = ("  aliases:\n    fable: anthropic/claude-fable-5.1\n    opus: anthropic/claude-opus-5-5\n"
-           "    sol: openai-codex/gpt-6-sol\n")
-(Path(tmp_dir.name) / "config.yaml").write_text("model:\n  default: qwen38-next\n" + ALIASES)
+ALIASES = ("  aliases:\n    alias-a: prov-a/model-a\n")
+(Path(tmp_dir.name) / "config.yaml").write_text("model:\n  default: seat-default\n" + ALIASES)
 spec = importlib.util.spec_from_file_location("door_rtg", HERE / "__init__.py")
 door = importlib.util.module_from_spec(spec); spec.loader.exec_module(door)
 import wf_test_isolation as _iso71; _iso71.install(door)
@@ -41,7 +40,7 @@ door._spawn_runner = lambda run: _spawned.append(run)
 
 class Ctx:
     def get_config(self, k, d=None):
-        return {"worker": "qwen38-next", "manager": "fable", "frontier": "sol"} if k == "models" else d
+        return {"worker": "tier-w", "manager": "tier-m", "frontier": "tier-f"} if k == "models" else d
 door._CTX = Ctx()
 
 fails = 0

@@ -15444,10 +15444,15 @@ def _cli_validate(argv):
     elif res.get("ok"):
         print(f"VALID ok {graph_path.name} — {res.get('hint') or 'validated only'}")
         _routes = res.get("resolved_routes") or {}
-        for _nid, _pair in (sorted(_routes.items()) if isinstance(_routes, dict) else []):
-            _r = (_pair or {}).get("resolved") or {}
+        # est-sy342.20: the echo groups by resolved route (one row per distinct
+        # route listing its node ids); the pre-grouping dict shape still prints.
+        _rows = (_routes if isinstance(_routes, list)
+                 else [dict(ent, nodes=[nid]) for nid, ent in sorted(_routes.items())])
+        for _row in _rows:
+            _r = (_row or {}).get("resolved") or {}
             if _r.get("model"):
-                print(f"  {_nid} -> {_r.get('provider') or '?'}/{_r['model']}")
+                print("  " + ", ".join(sorted(_row.get("nodes") or []))
+                      + f" -> {_r.get('provider') or '?'}/{_r['model']}")
     else:
         print(f"VALID fail {graph_path.name}: {res.get('error') or 'graph invalid'}")
         for e in res.get("errors") or []:
