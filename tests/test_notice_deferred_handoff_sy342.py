@@ -776,6 +776,65 @@ check("3k the marker agrees per id and names one loss: A resolves delivered, "
       and buf3k.getvalue().count("WORKFLOW_NOTICE_DROP") == 1,
       f"{marker(r3k)} {_drops3k} {buf3k.getvalue()[:200]}")
 
+# ---- 3l (r9 B2): a SKIPPED exit attempted nothing, so it exempts nothing.
+# Suppression returns before the delivery-RESULT boundary, so the carry holds only
+# the earlier rung's id and the exit settled none of it — the slice exempted the one
+# id still open and A stranded `deferred` with unsettled=1 at terminal return: §3j's
+# class on the one exit §3j did not loop over. Red-first at e1210a71 (the deferred
+# run.done row survives; A's ledger row stays try-later).
+r3l = mk_run("defer-silent-exit")
+
+
+def _silent_amend_l(_text=None):                  # the amend SELECTS a committed
+    _n = NODES + [{"id": "v", "type": "echo", "output": "x"}]       # [SILENT] verdict
+    (r3l / "graph.json").write_text(json.dumps(                     # and moves fp+rev
+        {"name": r3l.name, "result": "v", "nodes": _n}))
+    _byid = {n["id"]: n for n in _n}
+    (r3l / "nodes" / "v.json").write_text(json.dumps(
+        {"status": "done", "output": "nothing to report [SILENT]",
+         "efp": wfcommon.efp(_byid, _byid["v"]),
+         "fp_rule_version": wfcommon.FP_RULE_VERSION}))
+    (r3l / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+
+
+_p3l = len(POSTED)
+QUEUE[:] = ["retry"]                              # neighbour: the DRAIN's deferral
+with redirect_stdout(io.StringIO()):
+    wf.notify(r3l, "gate.question", key="q", node="g1", retry_queued=True)
+NEIGH3L = POSTED[_p3l]["tid"]
+QUEUE[:] = ["retry", _silent_amend_l, "retry"]    # rung 2 POSTs A; the verdict lands
+                                                  # INSIDE it; rung 3 suppresses
+buf3l = io.StringIO()
+with redirect_stdout(buf3l):
+    v3l = wf._notify_terminal(r3l, "run.done", nodes=NODES)
+_A3L = POSTED[_p3l + 1]["tid"]
+_a3l = [r for r in wake_rows(r3l) if r.get("id") == _A3L]
+check("3l fixture: the amended successor is suppressed with NO second adapter "
+      "call (the ladder exits 'skipped' carrying one rung-1 id)",
+      v3l == "skipped" and QUEUE == ["retry"] and _A3L == POSTED[_p3l + 2]["tid"]
+      and any(r.get("suppressed") == "silent_marker" for r in wake_rows(r3l)),
+      f"{v3l} {QUEUE} {wake_rows(r3l)}")
+check("3l the skipped exit closes the id ITS LADDER carried on BOTH views: A "
+      "gains the settle row, no run.done marker row stays deferred, and the one "
+      "unsettled instance is the neighbour the last-boundary drain owns",
+      _a3l[-1].get("delivered") is None
+      and _a3l[-1].get("error_class") == "retry_exhausted"
+      and not any(r.get("outcome") == "deferred"
+                  and r.get("event") == "run.done" for r in marker(r3l))
+      and marker(r3l)[0].get("outcome") == "deferred"
+      and marker(r3l)[0].get("tid") == NEIGH3L
+      and wfcommon.wake_tally(r3l) == {"delivered": 0, "missed": 1,
+                                       "unsettled": 1, "suppressed": 1},
+      f"{v3l} {_a3l[-1:]} {marker(r3l)} {wfcommon.wake_tally(r3l)}")
+check("3l the closed deferral is named where losses are read: one notice.drop "
+      "event and one stdout line PER flipped row (both rungs armed a deferral "
+      "under A, so both are named)",
+      len([e for e in miss_events(r3l) if e["event"] == "notice.drop"
+           and e.get("notice_event") == "run.done"]) == 2
+      and buf3l.getvalue().count("WORKFLOW_NOTICE_DROP") == 2,
+      f"{miss_events(r3l)} {buf3l.getvalue()[:200]}")
+
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
 QUEUE[:] = ["retry", "deliver"]

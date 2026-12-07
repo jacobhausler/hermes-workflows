@@ -15556,8 +15556,15 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
         # the slice then tombstoned an ACCEPTED delivery (the read model reported
         # a wake that landed as a miss) and left the genuinely superseded id
         # deferred with no boundary left to name it. The id the exit settles is
-        # the one its own delivery result published: carried["tid"].
-        _prior = [t for t in _ids if t != carried.get("tid")]
+        # the one its own delivery result published: carried["tid"] — and only
+        # when the exit IS such a result. r9 (B2): a "skipped" exit (the [SILENT]
+        # marker, a wake tier, the notice funnel) returns BEFORE that boundary,
+        # so it attempted nothing, settled nothing, and exempts nothing: every
+        # id the ladder carried closes, or a rung-armed deferral outlives the
+        # runner with no boundary left — §3j's class on the one exit §3j did not
+        # loop over.
+        _exit_tid = carried.get("tid") if out != "skipped" else None
+        _prior = [t for t in _ids if t != _exit_tid]
         for t in _prior:                    # ledger view: close the open row
             try:                            # under the dedupe law, per id
                 _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
