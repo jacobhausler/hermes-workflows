@@ -8552,17 +8552,20 @@ def amend_preview(r, new_nodes, new_defaults=None):
     # changed FIELDs with value sizes (chars of the JSON serialization; null =
     # the field is absent on that side) instead of the reply shipping the diff
     # text — the field that made a 3-node append print ~60 KB was baked
-    # defaults.context, repeated per added node. The compare starts at AUTHOR
-    # bytes (_author_view, the same law as the ack blast above) and is COMPLETED
-    # by the EFFECTIVE bytes (_fp_visible — exactly what def_hash moves on, the
-    # re-run cause): the author projection is ack-specific and strips the
-    # defaults bake, so a defaults.context-only edit reran the node while the
-    # row explained NOTHING (review round). Any fingerprint-visible field the
-    # raw defs moved on, and that the author compare did not already name, gets
-    # a row with its old/new sizes — the effective change, still never its text.
-    # A node whose def is byte-identical between heads (pure committed-mismatch)
-    # still reads `fields: []`. Total order: rows follow `changed` (sorted),
-    # fields sorted by name.
+    # defaults.context, repeated per added node. The rows are EFFECTIVE-first
+    # (_fp_visible — exactly what def_hash moves on, the re-run cause, the bytes
+    # the runner loads): where the fingerprint moves a field, the row names the
+    # EFFECTIVE sizes. The AUTHOR projection (_author_view, the same law as the
+    # ack blast above) only ADDS fields the fingerprint cannot see — review
+    # round 2 killed the other precedence, which named the field from the
+    # author side and skipped the effective row: a local tail edit alongside a
+    # simultaneous defaults re-bake reported the tail (10->17 chars) while the
+    # runner-visible bytes moved 69->100, understating the change the row
+    # existed to explain. A defaults.context-only edit still gets its row (the
+    # author compare names nothing, the effective compare explains it), and any
+    # row stays sizes-only — never the text. A node whose def is byte-identical
+    # between heads (pure committed-mismatch) still reads `fields: []`. Total
+    # order: rows follow `changed` (sorted), fields sorted by name.
     changed_fields = []
     _absent = object()
     def _size_row(_k, _a, _b):
@@ -8585,10 +8588,10 @@ def amend_preview(r, new_nodes, new_defaults=None):
         _ov = (_author_view(_old_byid[_nid], old_defaults) if _nid in _old_byid
                else {})
         _nv = _author_view(byid[_nid], new_defaults)
-        _flds = _diff(_ov, _nv)
         _oe = (_fp_visible(_old_byid[_nid]) if _nid in _old_byid else {})
         _ne = _fp_visible(byid[_nid])
-        _flds += _diff(_oe, _ne, _skip={f["field"] for f in _flds})
+        _flds = _diff(_oe, _ne)
+        _flds += _diff(_ov, _nv, _skip={f["field"] for f in _flds})
         _flds.sort(key=lambda f: f["field"])
         changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,

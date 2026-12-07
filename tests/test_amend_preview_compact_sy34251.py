@@ -200,5 +200,79 @@ check("T5 sizes only — the reply never quotes either context",
       "SHARED-LAW-MARKER" not in dump5 and "REBAKED-MARKER-TAIL" not in dump5,
       dump5[:200])
 
+# ---- T6: a local edit PLUS a simultaneous defaults re-bake reports the -----
+# EFFECTIVE sizes (review round 2). The author row suppressed the effective
+# row for the same field, so the operator saw the local tail move (10->17
+# chars) while the bytes the runner actually loads moved 69->100: the reply
+# understated the change it was explaining, exactly on the leg where BOTH
+# projections move the field. One rule: where the fingerprint moves a field,
+# the row names the EFFECTIVE (baked, fingerprint-visible) sizes — the
+# re-run cause — and the author projection only fills fields the fingerprint
+# cannot see. Still sizes only, never text.
+TAIL_OLD = "OLD-TAIL-0123"          # 13 chars authored
+TAIL_NEW = "NEWER-TAIL-01234567"    # 19 chars authored
+def baked(pre, tail):
+    return pre + "\n\n" + tail
+def seed_ctx(rid):
+    from wfcommon import efp
+    g = {"name": "probe51", "defaults": {"context": CTX},
+         "nodes": [{"id": "a", "type": "agent", "goal": "g", "model": "manager",
+                    "context": baked(CTX, TAIL_OLD)}]}
+    err, _, _ = door._resolve_models(g["nodes"])
+    assert err is None, err
+    r = RUNS / rid
+    (r / "nodes").mkdir(parents=True)
+    (r / "graph.json").write_text(json.dumps(g))
+    (r / "run.json").write_text(json.dumps({"name": "probe51"}))
+    byid = {n["id"]: n for n in g["nodes"]}
+    (r / "nodes" / "a.json").write_text(json.dumps(
+        {"status": "done", "efp": efp(byid, g["nodes"][0]),
+         "fp_rule_version": door._common.FP_RULE_VERSION}))
+    (r / "runner.lock").touch()
+    (r / "events.jsonl").write_text(
+        '{"ts":"2026-12-06T00:00:00+00:00","event":"run.started"}\n')
+    return r, g
+r6, g6 = seed_ctx("run-both-edit")
+out6 = door.act_amend({"run_id": "run-both-edit", "detail": "none", "graph": {
+    "name": "probe51", "defaults": {"context": CTX2}, "nodes": [
+        {"id": "a", "type": "agent", "goal": "g", "model": "manager",
+         "context": TAIL_NEW}]}, "dry_run": True})
+dump6 = json.dumps(out6)
+cf6 = {row["node"]: row["fields"] for row in out6.get("changed_fields") or []}
+check("T6 the both-sides edit changes and reruns a",
+      out6.get("changed") == ["a"] and "a" in (out6.get("will_rerun") or []),
+      f"changed={out6.get('changed')} will_rerun={out6.get('will_rerun')}")
+ctx6 = next((f for f in cf6.get("a") or [] if f.get("field") == "context"), None)
+_bake_old = len(json.dumps(baked(CTX, TAIL_OLD)))
+_bake_new = len(json.dumps(baked(CTX2, TAIL_NEW)))
+check("T6 the context row reports EFFECTIVE sizes, not the local tail (held head shows tail sizes)",
+      ctx6 is not None and ctx6.get("old_chars") == _bake_old
+      and ctx6.get("new_chars") == _bake_new, json.dumps(cf6.get("a"))[:300])
+check("T6 the effective sizes are NOT the authored-tail sizes (the suppression this closes)",
+      ctx6 is not None and (ctx6.get("old_chars"), ctx6.get("new_chars"))
+      != (len(json.dumps(TAIL_OLD)), len(json.dumps(TAIL_NEW))),
+      json.dumps(cf6.get("a"))[:300])
+check("T6 sizes only — neither context (baked or tail) is quoted",
+      "SHARED-LAW-MARKER" not in dump6 and "REBAKED-MARKER-TAIL" not in dump6
+      and TAIL_OLD not in dump6 and TAIL_NEW not in dump6, dump6[:200])
+
+# ---- T7: a row is sizes-only by SHAPE, so no field's text can leak --------
+# The review's surviving mutant: a goal-only text leak passed the committed
+# checks because the marker assertions only watched the defaults text. Pin the
+# row key-set itself: every changed_fields row carries field/old_chars/new_chars
+# and nothing else — no leg (goal, context, or any future field) can grow an
+# old/new text value into the compact preview.
+_ROWHOKES = {"field", "old_chars", "new_chars"}
+_leaks = [f"{row.get('node')}.{f.get('field')}:{sorted(set(f) - _ROWHOKES)}"
+          for row in (outc.get("changed_fields") or []) + (out5.get("changed_fields") or [])
+                   + (out6.get("changed_fields") or [])
+          for f in row.get("fields") or [] if set(f) - _ROWHOKES]
+check("T7 every changed_fields row is sizes-only by key-set (kills a goal-only text leak)",
+      not _leaks, "; ".join(_leaks))
+check("T7 the goal TEXT appears nowhere in the compact changed_fields payload",
+      "g v2 with a slightly different tail"
+      not in json.dumps(outc.get("changed_fields") or []),
+      json.dumps(outc.get("changed_fields") or [])[:300])
+
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)

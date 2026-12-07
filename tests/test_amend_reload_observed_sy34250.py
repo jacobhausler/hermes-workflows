@@ -234,5 +234,143 @@ check("T6 paused runner under env=inf answers bounded with the honest copy "
       dt6 < 5.0 and "not observed inside the handoff window"
       in out6.get("applies", "").lower(), f"{dt6:.2f}s {out6.get('applies')}")
 
+# ---- T7: a matching event appended in the append/stat gap is INSIDE the ----
+# boundary (review round 2). With an earlier restart marker still pending, the
+# runner's reload of the NEW bytes can log between the door's own
+# graph.amended line and the boundary stat taken right after it — the shipped
+# boundary lands past the event and the reply says NOT observed even though the
+# journal pairs amended -> reloaded(matching sha) in order. The pause is
+# deterministic here: the fake runner reloads SYNCHRONOUSLY inside the door's
+# append_event of graph.amended (the reviewer's "pause the door immediately
+# after it appends graph.amended", no thread race).
+r7, g7 = base_run("run-gap-order")
+(r7 / "restart.request").write_text("1")   # the earlier amend's pending marker
+ts7 = datetime.now(timezone.utc).isoformat(timespec="seconds")
+_real_append_event = door._common.append_event
+def _gap_append(_r, _event, **_kw):
+    _real_append_event(_r, _event, **_kw)
+    if _event == "graph.amended":
+        # the runner consumed the pending marker while the door stood between
+        # its event line and its boundary stat — it loaded the NEW bytes.
+        _sha7 = hashlib.sha256((Path(_r) / "graph.json").read_bytes()).hexdigest()[:16]
+        with open(Path(_r) / "events.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": ts7, "event": "graph.reloaded",
+                                "sha": _sha7}) + "\n")
+door._common.append_event = _gap_append
+setattr(door, "runner_alive", ALIVE)
+try:
+    out7 = door.act_amend({"run_id": "run-gap-order", "graph": heal_graph(g7)})
+finally:
+    setattr(door, "runner_alive", _real_alive)
+    door._common.append_event = _real_append_event
+check("T7 the boundary cannot skip a matching event appended in the append/stat gap",
+      out7.get("ok") and "observed" in out7.get("applies", "").lower()
+      and "not observed" not in out7.get("applies", "").lower()
+      and ts7 in out7.get("applies", ""), out7.get("applies"))
+check("T7 the durable write stands regardless",
+      (r7 / "graph.json").read_text().count('"b"') == 1
+      and (r7 / "restart.request").exists() and RESPAWN == [], out7.get("applies"))
+
+# ---- T8: a runner that stops emitting the sha is never credited -----------
+# The review's real-runner control: the door's OBSERVED claim keys on the
+# identity the event names. A graph.reloaded with NO sha field proves a reload
+# happened but not of WHICH bytes — the reply must keep the honest not-observed
+# copy rather than upgrade an identity-less event to an observation. Same
+# synchronous injection as T7, minus the sha.
+r8, g8 = base_run("run-no-sha")
+ts8 = datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _noshi_append(_r, _event, **_kw):
+    _real_append_event(_r, _event, **_kw)
+    if _event == "graph.amended":
+        with open(Path(_r) / "events.jsonl", "a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": ts8, "event": "graph.reloaded"}) + "\n")
+door._common.append_event = _noshi_append
+setattr(door, "runner_alive", ALIVE)
+try:
+    out8 = door.act_amend({"run_id": "run-no-sha", "graph": heal_graph(g8)})
+finally:
+    setattr(door, "runner_alive", _real_alive)
+    door._common.append_event = _real_append_event
+check("T8 a sha-less graph.reloaded is never OBSERVED (identity-less event, honest copy)",
+      out8.get("ok") and "not observed inside the handoff window"
+      in out8.get("applies", "").lower() and ts8 not in out8.get("applies", ""),
+      out8.get("applies"))
+
+# ---- T9: an undecodable journal row never reaches the operator -----------
+# Review round 2: one invalid UTF-8 row appended after graph.amended made the
+# text-mode scan raise UnicodeDecodeError OUT OF the watch — after graph.json
+# and restart.request were already committed — so the durable reply died on an
+# advisory observation. Observation is advisory: the reply still lands
+# (not-observed wording), and the durable write is intact. The row arrives at
+# +0.1 s, inside the door's grace phase, so it is on disk before the watch's
+# first poll (deterministic on either head; the held head raises here).
+r9, g9 = base_run("run-garbage-row")
+def _garbage_soon():
+    time.sleep(0.1)
+    with open(r9 / "events.jsonl", "ab") as f:
+        f.write(b"\xff\xfe\xfd corrupt-row-not-json\n")
+threading.Thread(target=_garbage_soon, daemon=True).start()
+raised9 = None
+setattr(door, "runner_alive", ALIVE)
+try:
+    try:
+        out9 = door.act_amend({"run_id": "run-garbage-row", "graph": heal_graph(g9)})
+    except Exception as e9:
+        out9, raised9 = {}, e9
+finally:
+    setattr(door, "runner_alive", _real_alive)
+check("T9 a corrupt row costs the observation, never the reply (held head raises here)",
+      raised9 is None and out9.get("ok")
+      and "not observed inside the handoff window" in out9.get("applies", "").lower(),
+      repr(raised9) if raised9 else out9.get("applies"))
+check("T9 the durable write stands regardless",
+      (r9 / "graph.json").read_text().count('"b"') == 1
+      and (r9 / "restart.request").exists(), str(r9))
+
+# ---- U1: the boundary contract of the watch, pinned directly --------------
+# The same-SHA negative control the review demanded: an event naming EXACTLY
+# the credited sha that sits BEFORE the boundary must not be credited — and the
+# identical fixture with the boundary moved before that line IS credited, so
+# the rejection can only come from the boundary, never from a scan that starts
+# at byte zero. The pair also pins that a corrupt row is SKIPPED (the matching
+# row after it still credits) and that a missing events file answers None
+# instead of throwing — the watch adds observations, it never invents or loses
+# the durable reply.
+def _scan(_r, _off, **_kw):
+    try:
+        return door._await_graph_reloaded(_r, _off, **_kw)
+    except Exception as e:
+        return ("RAISED", type(e).__name__, str(e)[:60])
+_SHA16 = "deadbeefdeadbeef"
+rU = RUNS / "unit-boundary"
+(rU / "nodes").mkdir(parents=True)
+(rU / "run.json").write_text('{"name":"u"}')
+_pre = '{"ts":"2026-12-06T00:00:00+00:00","event":"run.started"}\n'
+_match = json.dumps({"ts": "2026-12-06T00:00:01+00:00", "event": "graph.reloaded",
+                     "sha": _SHA16})
+_off_after = (rU / "events.jsonl").write_text(_pre + _match + "\n")
+_off_after = (rU / "events.jsonl").stat().st_size   # boundary PAST the matching line
+_ev = _scan(rU, _off_after, wait_s=0.0, sha=_SHA16)
+check("U1a a matching event BEFORE the boundary is not credited (kills scan-from-byte-zero)",
+      _ev is None, str(_ev))
+_ev = _scan(rU, len(_pre.encode()), wait_s=0.0, sha=_SHA16)
+check("U1b the SAME bytes credit when the boundary precedes the line (teeth of U1a)",
+      isinstance(_ev, dict) and _ev.get("sha") == _SHA16, str(_ev))
+_ev = _scan(rU, len(_pre.encode()), wait_s=0.0, sha=None)
+check("U1c no target sha means no credit, ever", _ev is None, str(_ev))
+(rU / "events.jsonl").write_text(
+    _pre + _match.replace(_SHA16, "0123456789abcdef") + "\n")
+_ev = _scan(rU, len(_pre.encode()), wait_s=0.0, sha=_SHA16)
+check("U1d a pre-boundary line naming OTHER bytes cannot leak credit through U1b's shape",
+      _ev is None, str(_ev))
+(rU / "events.jsonl").write_bytes(
+    _pre.encode() + b"\xff\xfe\xfd corrupt-row-not-json\n" + _match.encode() + b"\n")
+_ev = _scan(rU, len(_pre.encode()), wait_s=0.0, sha=_SHA16)
+check("U1e an undecodable row is SKIPPED — the matching row after it still credits",
+      isinstance(_ev, dict) and _ev.get("sha") == _SHA16, str(_ev))
+_ev = _scan(RUNS / "run-no-journal", 0, wait_s=0.0, sha=_SHA16)
+check("U1f a missing events file answers None (no throw, no invented observation)",
+      _ev is None, str(_ev))
+
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)
