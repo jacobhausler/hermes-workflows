@@ -14118,9 +14118,23 @@ class Run:
     """Mutable graph snapshot; hot-reloadable at wave boundaries."""
     def __init__(self, run):
         self.run = run
+        self.sha = None
         self.reload()
     def reload(self):
-        self.graph = jload(self.run / "graph.json")
+        # est-sy342.50 (review): name the BYTES loaded. The applied-amend door
+        # credits a graph.reloaded event only when it names the sha256[:16] of
+        # THIS amend's head — an in-flight reload that parsed pre-amend bytes
+        # and logs late must not be credited, so the identity is taken from the
+        # exact bytes this load read, never recomputed from the file after the
+        # fact. Unreadable/corrupt: sha=None and the ORIGINAL jload failure
+        # surface stands (honest no-identity, same fail direction).
+        try:
+            data = (self.run / "graph.json").read_bytes()
+            self.graph = json.loads(data.decode("utf-8"))
+            self.sha = hashlib.sha256(data).hexdigest()[:16]
+        except (OSError, ValueError):
+            self.graph = jload(self.run / "graph.json")
+            self.sha = None
         self.nodes = wfcommon.workflow_nodes(self.graph)
         self.byid = {n["id"]: n for n in self.graph["nodes"]}
 
@@ -14463,10 +14477,23 @@ def main(run_id):
                   # #85: a hot-reloaded graph re-passes the artifact-admission
                   # guard against the live run dir before it is accepted.
                   and not admission_ledger_errors(g2, run_dir=run))
+            # est-sy342.50 (review round 3): the marker's content IS the
+            # identity of the amend that wrote it (the new graph revision).
+            # Read it BEFORE the unlink and echo it into graph.reloaded, so
+            # the door can tell WHICH request this reload consumed — content
+            # identifies bytes, not an amend. An older door wrote "1"; the
+            # echo is honest either way and matches nothing the new door
+            # would credit.
+            try: _amend_id = (run / "restart.request").read_text(encoding="utf-8")
+            except OSError: _amend_id = None
             try: (run / "restart.request").unlink()  # consume AFTER parsing, always
             except OSError: pass
             if ok:
-                rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded")
+                # est-sy342.50 (review): the event also names the sha256[:16]
+                # of the graph.json bytes rs.reload() actually read — the PAIR
+                # (request identity, loaded bytes) the door credits.
+                rs.reload(); exit_graph[0] = rs.graph
+                log(run, "graph.reloaded", sha=rs.sha, amend=_amend_id)
                 # bd_2026-11-13-oaro (session_wake_matrix law): one gate.held
                 # per PARK GENERATION, no per-tick noise. Hold-announcement
                 # memory is generation-scoped — after a reload the gate may

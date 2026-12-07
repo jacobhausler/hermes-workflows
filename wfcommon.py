@@ -233,13 +233,20 @@ def _after_closure(node, byid_of):
         stack.extend(byid_of[a].get("after") or [])
     return seen
 
+def _fp_visible(node):
+    """The def bytes the fingerprint law sees (rule 2): budget, concurrency and
+    route-policy keys are policy, not work. def_hash strips exactly these —
+    amend_preview's effective changed_fields name exactly these as invisible —
+    ONE statement of the set (collapse-to-one)."""
+    return {k: v for k, v in node.items()
+            if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+
 def def_hash(node, rule=FP_RULE_VERSION):
     # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
         raise ValueError(f"unknown fingerprint rule: {rule!r}")
     if rule == FP_RULE_VERSION:
-        node = {k: v for k, v in node.items()
-                if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+        node = _fp_visible(node)
     elif "resume_hint" in node:
         # #130 did not exist in legacy records; exclude only this new prompt key.
         # Historical budget, concurrency and route-policy semantics stay intact.
@@ -8554,7 +8561,7 @@ def _author_view(n, defaults):
 
 
 def amend_preview(r, new_nodes, new_defaults=None):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    """{added, removed, changed, changed_fields, will_rerun, unchanged, will_reset_running,
     will_keep_running, runner_live?, invalidate_committed} for a proposed graph
     against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
@@ -8707,7 +8714,63 @@ def amend_preview(r, new_nodes, new_defaults=None):
         and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
                  and not record_efp_valid(receipt[n["id"]], _old_byid,
                                           _old_byid[n["id"]], memo={}))]
+    # est-sy342.51: WHAT moved, without quoting it. Every changed node names its
+    # changed FIELDs with value sizes (chars of the JSON serialization; null =
+    # the field is absent on that side) instead of the reply shipping the diff
+    # text — the field that made a 3-node append print ~60 KB was baked
+    # defaults.context, repeated per added node. The rows are EFFECTIVE-first
+    # (_fp_visible — exactly what def_hash moves on, the re-run cause, the bytes
+    # the runner loads): where the fingerprint moves a field, the row names the
+    # EFFECTIVE sizes. The AUTHOR projection (_author_view, the same law as the
+    # ack blast above) only ADDS fields the fingerprint cannot see — review
+    # round 2 killed the other precedence, which named the field from the
+    # author side and skipped the effective row: a local tail edit alongside a
+    # simultaneous defaults re-bake reported the tail (10->17 chars) while the
+    # runner-visible bytes moved 69->100, understating the change the row
+    # existed to explain. A defaults.context-only edit still gets its row (the
+    # author compare names nothing, the effective compare explains it), and any
+    # row stays sizes-only — never the text. A node whose def is byte-identical
+    # between heads (pure committed-mismatch) still reads `fields: []`. Total
+    # order: rows follow `changed` (sorted), fields sorted by name.
+    changed_fields = []
+    _absent = object()
+    def _size_row(_k, _a, _b):
+        return {"field": _k,
+                "old_chars": (len(json.dumps(_a, ensure_ascii=False))
+                              if _a is not _absent else None),
+                "new_chars": (len(json.dumps(_b, ensure_ascii=False))
+                              if _b is not _absent else None)}
+    def _canon(_v):
+        # est-sy342.51 (review round 3): the compact compare uses the SAME
+        # canonical JSON the fingerprint hashes (def_hash dumps sort_keys,
+        # ensure_ascii). Native Python equality collapses 1 and True (and the
+        # int/float families), so a structurally nested `value: 1 -> true`
+        # moved the head and entered graph_diff while changed_fields said []
+        # — a rerun explained by no field. Compare canonically; report sizes
+        # only (len of the JSON dump is key-order independent).
+        return json.dumps(_v, sort_keys=True, ensure_ascii=False)
+    def _diff(_src, _dst, _skip=None):
+        out = []
+        for _k in sorted(set(_src) | set(_dst)):
+            if _skip is not None and _k in _skip:
+                continue
+            _a, _b = _src.get(_k, _absent), _dst.get(_k, _absent)
+            if _a is not _absent and _b is not _absent and _canon(_a) == _canon(_b):
+                continue
+            out.append(_size_row(_k, _a, _b))
+        return out
+    for _nid in changed:
+        _ov = (_author_view(_old_byid[_nid], old_defaults) if _nid in _old_byid
+               else {})
+        _nv = _author_view(byid[_nid], new_defaults)
+        _oe = (_fp_visible(_old_byid[_nid]) if _nid in _old_byid else {})
+        _ne = _fp_visible(byid[_nid])
+        _flds = _diff(_oe, _ne)
+        _flds += _diff(_ov, _nv, _skip={f["field"] for f in _flds})
+        _flds.sort(key=lambda f: f["field"])
+        changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
+            "changed_fields": changed_fields,
             "will_rerun": will_rerun, "unchanged": unchanged,
             "will_reset_running": will_reset_running,
             "will_keep_running": will_keep_running,
