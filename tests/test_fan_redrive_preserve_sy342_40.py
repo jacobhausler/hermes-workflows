@@ -98,17 +98,23 @@ mirrored rules):
     block over the dotted id with the dotted sibling node in the ledger
     namespace, and the starts asserted against the actual spawn trace.
     wfcommon.fan_item_record_id is the ONE predicate; nothing re-derives it.
-  O ledger-ownership law (run 11, exact-head hold 3 on #835): the NAME law is
-    necessary and not sufficient, because a filename carries neither fact that
-    decides ownership — that the writer DECLARES a fan-out, and that the row's
-    name is not another node's id. `fan.7` beside the fan `fan`, and `fix.7`
-    beside a `fix` that is no fan at all, are the two shapes the holds struck:
-    the door's redrive scan archived and unlinked a receipt the fan never wrote,
-    the rework round re-spawned the child (test_rework_bounded_790 legE3/legE4),
-    a foreign lane's running row was handed out as this lane's kill handle, and
-    the adoption face listed an item index no roster holds. The ONE enumeration
-    seam (wfcommon.fan_item_record_paths) now reads the graph, and every consumer
-    hands it the graph.
+  O-9 and the DOOR id rule (runs 11-12, this PR's close): a node id may never be
+    `<another node id>.<decimal digits>` — item N of fan X is recorded at
+    `nodes/X.N.json`, exactly where a node literally named `X.N` writes its own
+    aggregate, and the one filename carries no fact saying which of the two it
+    is. Arbitrating that at each READ against the graph traded one silent
+    relaunch or receipt deletion for a reader consulting a node set no record
+    references, so the collision is refused at the DOOR instead — one validator
+    error naming both ids, measured through validate, run and amend alike — and
+    the item-ledger enumeration stays shape-scanned. The layout cannot be
+    authored, so neither reading exists (the estate scan of 139 shelf/example
+    graphs and 280 run graphs found zero such pairs). Run 12 pins the handle law
+    the door rule protects: a live FAN amended away before its aggregate exists
+    keeps its steer/kill handle through the amended-away fallback, enumerated by
+    shape (bd_2026-11-13-oaro O-9: one over-claim beats a stranded child). Run
+    13 keeps the crash face of the preservation on a graph the door admits: a
+    crash at the finalize boundary resumes by starting only the unfinished
+    member, byte-frozen over the committed record.
 
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style, as
 #692's). Children are tests/fake_hermes.py under FAKE_MODE=create_fail with
@@ -984,151 +990,197 @@ check("N8 (teeth: the ledger glob claiming this node's record as item 7report, w
       json.dumps({"bytes_moved": rec_sha(r10, DSIDE) != sha10_side,
                   "status": rec_opt(r10, DSIDE).get("status"), "calls": side_calls10}))
 
-# ============ run 11: O — the LEDGER OWNERSHIP LAW (exact-head hold 3) =======
-# Holds 1 and 2 on this branch struck one inference twice, and the third hold
-# named it: that the SHAPE of a record's name proves which fan wrote it. The
-# name law added for hold 2 (`fan_item_record_id`) rejects `fan.7report`, but
-# `<fan id>.<decimal>` IS an item-record name, so the sibling node `fan.7` was
-# still claimed as item 7 of `fan`, and a target that declares no fan-out at all
-# (`fix` beside `fix.7`) was still claiming a ledger it never wrote. A filename
-# cannot carry either deciding fact — which node ids exist, and which of them
-# declare a fan-out — so the ONE enumeration seam now asks the GRAPH, and every
-# consumer hands it the graph. Run 11 pins that seam and the three read seams
-# that consume it (the door's redrive scan, the kill/steer handle lookup, the
-# adoption/liveness enumeration) over a hand-built graph: no child, no clock, no
-# runner. The rows are the worst case the layout allows — the decimal sibling's
-# aggregate carries the FAN's fingerprint, so the efp half that already protects
-# the seed path is deliberately blind here and only ownership can refuse it.
+# ============ run 11: R — the door REFUSES an id that shadows the item ledger ====
+# Fan item N of node X is recorded at `nodes/X.N.json`; a node literally named
+# `X.N` writes its aggregate to that same path. Two facts, one file, and the
+# filename carries no word about which one it holds — the collision is what the
+# exact-head holds on this branch kept re-deriving differently at each reader.
+# It is refused HERE, at the door: one error naming both ids and the shared
+# path, measured through validate, run and amend alike. The layout cannot be
+# authored, so no reader ever faces it: the item-ledger enumeration stays the
+# shape scan it was (wfcommon.fan_item_record_id).
 C = door._common
-R11 = RUNS / "fx40-own"
-(R11 / "nodes").mkdir(parents=True)
-O_NODES = [
-    {"id": "fan", "type": "agent", "goal": "GOAL-FX40 fan",
-     "fanout": {"items": ["alpha", "beta", "gamma", "delta"], "goal": "member {item}"}},
-    {"id": "fan.2", "type": "agent", "goal": "GOAL-FX40 SIB-INRANGE"},
-    {"id": "fan.9", "type": "agent", "goal": "GOAL-FX40 SIB-OUT"},
-    {"id": "fix", "type": "agent", "goal": "GOAL-FX40 fixer"},
-    {"id": "fix.7", "type": "agent", "goal": "GOAL-FX40 SIB-NONFAN"},
-    {"id": "fix.8", "type": "agent", "goal": "GOAL-FX40 SIB-NONFAN2"},
-    {"id": "wave.batch", "type": "agent", "goal": "GOAL-FX40 dotted",
-     "fanout": {"items": ["d0", "d1", "d2"], "goal": "member {item}"}},
-    {"id": "wave.batch.2", "type": "agent", "goal": "GOAL-FX40 SIB-DOTTED"},
-    {"id": "wave.batch.1report", "type": "agent", "goal": "GOAL-FX40 SIB-NONDEC"},
-]
-BYID11 = {n["id"]: n for n in O_NODES}
-TOKEN = sys.argv[0]                     # an exact argv token of this very process
+COLLIDERS = (
+    ("a fan with a decimal sibling",
+     [{"id": "fan", "type": "agent", "goal": "GOAL-R fan",
+       "fanout": {"items": ["a", "b"], "goal": "member {item}"}},
+      {"id": "fan.7", "type": "agent", "goal": "GOAL-R sibling"}],
+     "fan", "fan.7", "7"),
+    ("a non-fan with a decimal sibling",
+     [{"id": "fix", "type": "agent", "goal": "GOAL-R fixer"},
+      {"id": "fix.7", "type": "agent", "goal": "GOAL-R sibling"}],
+     "fix", "fix.7", "7"),
+    ("a fan with a downstream alias of its own item-0 record",
+     [{"id": "fan", "type": "agent", "goal": "GOAL-R fan",
+       "fanout": {"items": ["a", "b"], "goal": "member {item}"}},
+      {"id": "fan.0", "type": "agent", "after": ["fan"], "goal": "GOAL-R downstream"}],
+     "fan", "fan.0", "0"),
+)
+for _label, _nodes, _parent, _child, _idx in COLLIDERS:
+    _rows = [e for e in C.validate_graph_errors(_nodes) if e.get("field") == "id"]
+    _proj = [(e["node"], e["msg"]) for e in _rows]   # door rows carry `example` on top
+    check(f"R1 the validator refuses {_label}: exactly one id row, on the shadowing "
+          f"node, naming both ids and the shared record path",
+          len(_rows) == 1 and _rows[0]["node"] == _child
+          and f"'{_parent}'" in _rows[0]["msg"] and f"'{_child}'" in _rows[0]["msg"]
+          and f"item {_idx}" in _rows[0]["msg"]
+          and f"nodes/{_child}.json" in _rows[0]["msg"],
+          json.dumps(_rows))
+    _v = call(action="validate", graph={"name": "fx40-collision", "nodes": _nodes})
+    check(f"R2 the VALIDATE door refuses {_label}",
+          _v.get("ok") is False
+          and [(e.get("node"), e.get("msg")) for e in _v.get("errors", [])
+               if e.get("field") == "id"] == _proj,
+          json.dumps(_v)[:400])
+    _dirs0 = sorted(p.name for p in RUNS.iterdir() if p.is_dir())
+    _r = call(action="run", graph={"name": "fx40-collision", "nodes": _nodes})
+    check(f"R3 the RUN door refuses {_label}: a graph_invalid error and no run directory "
+          f"is created for a graph that cannot be admitted",
+          _r.get("error_class") == "graph_invalid"
+          and [(e.get("node"), e.get("msg")) for e in _r.get("errors", [])
+               if e.get("field") == "id"] == _proj
+          and sorted(p.name for p in RUNS.iterdir() if p.is_dir()) == _dirs0,
+          json.dumps(_r)[:400])
+    _a = call(action="amend", run_id="fx40-preserve",
+              graph={"name": "fx40-collision", "nodes": _nodes})
+    check(f"R4 the AMEND door refuses {_label}: refused on the new graph's shape before "
+          f"any patch is written",
+          _a.get("error_class") == "graph_invalid"
+          and [(e.get("node"), e.get("msg")) for e in _a.get("errors", [])
+               if e.get("field") == "id"] == _proj
+          and json.loads((r1 / "graph.json").read_text())["nodes"]
+              .pop(0)["id"] == "f",
+          json.dumps(_a)[:400])
+_check_sibling = C.validate_graph_errors(
+    [COLLIDERS[0][1][0], {"id": "fan.7report", "type": "agent", "goal": "GOAL-R sibling"}])
+check("R5 (teeth: a refusal keyed on the id containing a dot instead of on the DECIMAL "
+      "tail) the same sibling as `fan.7report` keeps the graph legal",
+      _check_sibling == [], json.dumps(_check_sibling))
+
+# ============ run 12: O-9 — a live FAN amended away before its aggregate exists ==
+# The handle law (bd_2026-11-13-oaro O-9: one over-claim beats a stranded child)
+# over a FAN. The fan is live; its item 0 is the only spawn record — the node's
+# aggregate arrives at wave end, which is exactly what removing the node moved.
+# Steer and kill must still reach the lane through the amended-away fallback,
+# which enumerates the item rows by shape. An in-range head answered steer "no
+# such node" and kill "unknown node 'gone'": the fan def, read from the amended
+# graph, carried no fan-out fact, and the child stranded live in a run whose
+# graph no longer named its node.
+os.environ.pop("FAKE_MODE", None)
+os.environ.pop("FAKE_CREATE_FAIL_IF", None)
+GONE12 = {"id": "gone", "type": "agent", "goal": "GOAL-GONE12 base",
+          "fanout": {"items": ["one", "two"], "goal": "OK GOAL-GONE12-{item} QSLEEP 18",
+                     "quorum_mode": "all"}}
+r12 = mk("fx40-o9-fan", [GONE12], item_concurrency=1)
+proc12 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "fx40-o9-fan"],
+                          env=dict(os.environ, HERMES_HOME=str(HOME),
+                                   WF_ARGV_STABLE_ROOTS=str(HOME)),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
-def own_rec(stem, status, of, **kw):
-    """One node record under the shipped validity law: `efp` of the def `of`,
-    plus whatever liveness fields the caller names (a real `running` row carries
-    pid/skey; a pre-Popen marker carries pid=None + skey)."""
-    rec = {"node": stem, "status": status, "skey": f"wf-own:{stem}",
-           "efp": C.efp(BYID11, of), "started": "2026-12-07T00:00:00+00:00"}
-    rec.update(kw)
-    (R11 / "nodes" / f"{stem}.json").write_text(json.dumps(rec))
-    return rec
+def _gone_live():
+    rec = rec_opt(r12, "gone.0")
+    return (rec.get("status") == "running" and isinstance(rec.get("pid"), int)
+            and Path(f"/proc/{rec['pid']}/cmdline").exists())
 
 
-own_rec("fan.0", "done", BYID11["fan"])
-own_rec("fan.1", "failed", BYID11["fan"])
-own_rec("fan.2", "failed", BYID11["fan"])                      # sibling's aggregate, wearing the FAN's efp
-own_rec("fan.3", "running", BYID11["fan"], pid=os.getpid(), skey=TOKEN)
-own_rec("fan.9", "running", BYID11["fan"], pid=os.getpid(), skey=TOKEN)     # ditto, out of range
-own_rec("fix.7", "running", BYID11["fix.7"], pid=None)         # pre-Popen marker: counts live
-own_rec("fix.8", "failed", BYID11["fix.8"])
-# `fix.9.json` is the ONLY pin on the fan-out-declared half: its name is not a node
-# id (so the node-set half cannot refuse it) and it wears `fix`'s own fingerprint (so
-# the comparison half cannot either) — only the fact that `fix` declares no fan-out
-# refuses it. Drop that half and O2/O4b go red; keep it and every other cure fails.
-own_rec("fix.9", "failed", BYID11["fix"])
-own_rec("wave.batch.0", "done", BYID11["wave.batch"])
-own_rec("wave.batch.1", "failed", BYID11["wave.batch"])
-own_rec("wave.batch.2", "running", BYID11["wave.batch.2"], pid=None)
-own_rec("wave.batch.1report", "done", BYID11["wave.batch.1report"])
-(R11 / "graph.json").write_text(json.dumps({"nodes": O_NODES}))
+_deadline = time.monotonic() + 15
+while time.monotonic() < _deadline and not _gone_live():
+    time.sleep(0.1)
+_pid12 = rec_opt(r12, "gone.0").get("pid")
+check("O1 the setup IS the O-9 shape: item 0 holds a live running record and the fan "
+      "has no aggregate yet", _gone_live() and not (r12 / "nodes" / "gone.json").exists(),
+      json.dumps(rec_opt(r12, "gone.0")))
+_a12 = call(action="amend", run_id="fx40-o9-fan",
+            graph={"name": "fx40-o9-fan", "nodes": [
+                {"id": "replacement", "type": "agent",
+                 "goal": "OK REPLACEMENT12 QSLEEP 1"}]})
+check("O2 the amend lands while the child lives and leaves the running record untouched",
+      _a12.get("ok") is True and _gone_live()
+      and rec_opt(r12, "gone.0").get("pid") == _pid12, json.dumps(_a12)[:300])
+_s12 = call(action="steer", run_id="fx40-o9-fan", node="gone", text="closing lap")
+check("O3 (red at an in-range head: 'no such node') steer reaches the amended-away fan "
+      "lane and stays honest about its delivery channel",
+      _s12.get("ok") is True and "amended away" in str(_s12.get("delivery", "")),
+      json.dumps(_s12))
+_k12 = call(action="kill", run_id="fx40-o9-fan", node="gone")
+check("O4 (red at an in-range head: unknown node — the lane kill was REFUSED, so the "
+      "child stranded) the lane kill is ACCEPTED against the fan's spawn record",
+      _k12.get("ok") is True, json.dumps(_k12))
+_deadline = time.monotonic() + 25
+_end12 = rec_opt(r12, "gone.0")
+while time.monotonic() < _deadline and _end12.get("status") != "failed":
+    time.sleep(0.2)
+    _end12 = rec_opt(r12, "gone.0")
+check("O5 the kill EXECUTES: the amended-away fan's child dies typed killed, not done "
+      "and not stranded",
+      _end12.get("status") == "failed" and _end12.get("error_class") == "killed",
+      json.dumps({k: _end12.get(k) for k in ("status", "error_class", "pid")}))
+proc12.wait(timeout=120)
 
-
-def own_paths(node):
-    """The ONE enumeration seam, graph in scope. The held head takes a bare id
-    and infers ownership from the filename, so a refusal to accept the graph IS
-    the red: at that head no seam can tell a leg from a neighbour's receipt."""
-    try:
-        return [(i, p.name) for i, p in C.fan_item_record_paths(R11, node, BYID11)]
-    except TypeError:
-        return "NO GRAPH AUTHORITY (TypeError: the seam takes an id and guesses)"
-
-
-def own_handles(nid):
-    try:
-        return sorted(str(h.get("skey")) for h in C.spawn_record_live(R11, nid, BYID11))
-    except TypeError:
-        return ["NO GRAPH AUTHORITY (TypeError: the seam takes an id and guesses)"]
-
-
-check("O1 (red at 3d0d6354: the seam enumerated by filename, so the fan's ledger held "
-      "the sibling nodes' aggregates as items 2 and 9) a fan's ledger is what the graph "
-      "says it is: its own three item rows, and neither the in-range nor the out-of-range "
-      "decimal sibling",
-      own_paths(BYID11["fan"]) == [("0", "fan.0.json"), ("1", "fan.1.json"),
-                                   ("3", "fan.3.json")],
-      json.dumps(own_paths(BYID11["fan"])))
-check("O2 (red at 3d0d6354: `fix.[0-9]*` claimed the aggregates of `fix.7` and `fix.8` "
-      "for a node that declares no fan-out) a node with no declared fan-out owns no item "
-      "ledger, whatever names sit beside it — including `fix.9.json`, which is not a node "
-      "id and wears this node's own fingerprint, so ONLY the missing fan-out declaration "
-      "can refuse it (mutB's pin: drop that half and this check goes red)",
-      own_paths(BYID11["fix"]) == [], json.dumps(own_paths(BYID11["fix"])))
-check("O3 (teeth both ways — a cure that excluded every dotted suffix would redden "
-      "this) the dotted fan keeps its own legs and refuses only what the graph gives "
-      "elsewhere: `wave.batch.0/.1` are items, `wave.batch.2` is a node, "
-      "`wave.batch.1report` never was a leg",
-      own_paths(BYID11["wave.batch"]) == [("0", "wave.batch.0.json"),
-                                          ("1", "wave.batch.1.json")],
-      json.dumps(own_paths(BYID11["wave.batch"])))
-_pres11, _fail11, _start11 = C.fan_item_replay_scan(R11, BYID11, BYID11["fan"])
-check("O4 (red at 3d0d6354 on the DOOR's own computation: the failed delete-set held "
-      "the sibling's record, so one redrive archived and unlinked a receipt the fan "
-      "never wrote) the door's redrive scan claims item 0 done and item 1 failed, and "
-      "names no sibling",
-      sorted(_pres11) == ["0"] and sorted(_start11) == ["3"]
-      and sorted(p.name for p in _fail11) == ["fan.1.json"],
-      json.dumps({"preserved": sorted(_pres11), "started": sorted(_start11),
-                  "failed": sorted(p.name for p in _fail11)}))
-_pres_fix, _fail_fix, _start_fix = C.fan_item_replay_scan(R11, BYID11, BYID11["fix"])
-check("O4b the same scan over a non-fan node claims nothing at all, and `fix.9.json` is "
-      "the row that makes it a test of the DECLARATION and not of the node set (drop the "
-      "fan-out gate and the door's delete-set gains a foreign record)",
-      _pres_fix == {} and _start_fix == [] and _fail_fix == [],
-      json.dumps({"preserved": _pres_fix, "started": _start_fix,
-                  "failed": [p.name for p in _fail_fix]}))
-check("O5 (red at 3d0d6354: a foreign lane's running record was returned as THIS lane's "
-      "handle — and for `fix`, a node with no fan-out at all) the kill/steer handle set "
-      "is exactly the lane's own live rows, and every sibling keeps its own handle",
-      own_handles("fan") == [TOKEN] and own_handles("wave.batch") == []
-      and own_handles("fix") == [] and own_handles("fan.9") == [TOKEN]
-      and own_handles("fix.7") == ["wf-own:fix.7"],
-      json.dumps({n: own_handles(n) for n in ("fan", "wave.batch", "fix", "fan.9", "fix.7")}))
-_live11 = C._active_spawns(R11, BYID11["fan"], BYID11)
-check("O6 (red at 3d0d6354: the adoption/liveness enumeration listed item 9 beside item "
-      "3, because the sibling's row wore the fan's fingerprint and the efp half could not "
-      "refuse it) the live-children face sees one item — the fan's own leg 3",
-      sorted(x["index"] for x in _live11) == [3],
-      json.dumps([{"index": x["index"], "skey": x.get("ledger_skey")} for x in _live11]))
-check("O7 (teeth: a cure that trusted the caller's dict over the graph) the CURRENT def "
-      "in the graph wins: a stale copy of the fan node with no fanout still enumerates the "
-      "ledger the graph declares, and a stale copy with a phantom fanout enumerates nothing",
-      own_paths({"id": "fan", "type": "agent"}) == [("0", "fan.0.json"), ("1", "fan.1.json"),
-                                                    ("3", "fan.3.json")]
-      and own_paths({"id": "fix", "type": "agent", "fanout": {"items": []}}) == [],
-      json.dumps({"fan": own_paths({"id": "fan", "type": "agent"}),
-                  "fix": own_paths({"id": "fix", "type": "agent", "fanout": {"items": []}})}))
+# ============ run 13: crash at the finalize boundary, resumed over an admitted ====
+# graph — the preservation's crash face, WITHOUT an id collision: a two-item
+# static fan at width 1, SIGKILLed at item 1's finalize (item 0's done is a
+# committed fact; item 1 is the spawn-time running marker; neither aggregate
+# exists), then `wait` restarts the runner. The wave must start only the
+# unfinished member: item 0's record byte-frozen, item 1 re-driven, the
+# downstream node running on the repaired aggregate. (The crash re-launch an
+# in-range head performed on the COMMITTED member belonged to a graph whose
+# downstream node was named `fan.0` — run 11 refuses that graph at the door.)
+os.environ.pop("FAKE_MODE", None)
+os.environ.pop("FAKE_CREATE_FAIL_IF", None)
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ["FAKE_CREATE_FAIL_IF"] = "NO_MATCH_QQQZZZ"   # nothing fails at create: honest
+r13 = mk("fx40-crash-wait", [
+    {"id": "fan", "type": "agent", "goal": "GOAL-FX40 cw base", "schema": SCHEMA,
+     "fanout": {"items": ["CRASH-MEMBER0", "CRASH-MEMBER1"],
+                "goal": "GOAL-FX40 {item}", "quorum_mode": "all"},
+     "retry": {"transient": 0}},
+    {"id": "report", "type": "agent", "after": ["fan"], "goal": "OK CW-REPORT"}],
+    item_concurrency=1)
+_p13 = boot("fx40-crash-wait", want_proc=True, timeout=60,
+            extra_env={"WF_TEST_KILL_ITEM_AT_FINALIZE": "1"})
+_b13 = rec(r13, "fan.0")
+_st0_13 = call(action="status", run_id="fx40-crash-wait")
+check("W1 the crash lands on the finalized boundary: the runner died by signal, item 0 "
+      "is a committed done fact, the run is interrupted, and no aggregate exists",
+      _p13.returncode is not None and _p13.returncode < 0
+      and _b13.get("status") == "done" and _st0_13.get("status") == "interrupted"
+      and not (r13 / "nodes" / "fan.json").exists(),
+      json.dumps({"rc": _p13.returncode, "item0": _b13.get("status"),
+                  "run": _st0_13.get("status")}))
+_sha13 = rec_sha(r13, "fan.0")
+_mark13 = n_events(r13)
+_led13 = len(ledger_rows(r13))
+call(action="wait", run_id="fx40-crash-wait", timeout=30)
+_st13 = settle("fx40-crash-wait", {"done", "failed"}, timeout=90)
+check("W2 (teeth: the resume that re-launches the committed member) the resumed wave "
+      "starts only the unfinished member — item.started rows, the spawn ledger, and the "
+      "fake's own invocations all agree item 0 never restarted",
+      started_indices_since(r13, _mark13, node="fan") == {1}
+      and ledger_child_indices(r13, "fan", since=_led13) == [1]
+      and sum(1 for ln in FAKELOG.read_text().splitlines()
+              if " CRASH-MEMBER0" in ln) == 1,
+      json.dumps({"starts": sorted(started_indices_since(r13, _mark13, node="fan")),
+                  "ledger": ledger_child_indices(r13, "fan", since=_led13),
+                  "invocations": sum(1 for ln in FAKELOG.read_text().splitlines()
+                                     if " CRASH-MEMBER0" in ln)}))
+check("W3 (teeth: the resume that rewrites the committed record) the committed item 0 "
+      "is byte-identical across the crash — same state key, same sha256 — and the run "
+      "ends done with item 1 and the downstream node committed once",
+      rec_sha(r13, "fan.0") == _sha13 and rec(r13, "fan.0").get("skey") == _b13.get("skey")
+      and _st13.get("status") == "done"
+      and rec(r13, "fan.1").get("status") == "done" and rec(r13, "fan")["status"] == "done"
+      and sum(1 for ln in FAKELOG.read_text().splitlines() if " CW-REPORT" in ln) == 1,
+      json.dumps({"status": _st13.get("status"),
+                  "rewrote": rec_sha(r13, "fan.0") != _sha13}))
 
 
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
-             "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted"):
+             "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted",
+             "fx40-o9-fan", "fx40-crash-wait"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
