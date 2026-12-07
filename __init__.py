@@ -5623,13 +5623,10 @@ def act_doctor_version(args):
           never answered by borrowing the serving install's version. Derived
           from the SAME manifest read that produced live_version, never a
           second read of another install; the door's own unknown-key banner
-          keeps the serving-install meaning (it passes no file_version).
-          Round 4 (review of 936a7401): when plugin_dir names a directory
-          that is NOT this install's, the note names that directory and the
-          restart advice is CONDITIONAL on that directory serving the plugin
-          (an uninstalled dir must not order a healthy serving process to
-          restart — reloading the unchanged serving fixture changed nothing);
-          a version too long to order (past the integer-string cap) reads
+          keeps the serving-install meaning (it passes no file_version). When
+          plugin_dir names a directory that is NOT this install's, the note
+          names that directory and the restart advice is CONDITIONAL on that
+          directory serving the plugin; an unorderable version reads
           "divergent" — the note degrades, it never raises and erases the
           reply's provenance.
         door_matches_disk — live_version == door_version: true or false ONLY

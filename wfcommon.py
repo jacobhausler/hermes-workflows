@@ -3209,30 +3209,26 @@ def door_reload_note(file_version=_FILE_VERSION_OMITTED, file_is_serving_install
     CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
     allowed-list: name it so a cold reader reloads instead of archaeologizing.
-    est-sy342.43: a caller that ALREADY chose which manifest to report
-    (doctor_version's plugin_dir) passes file_version, so the note describes
-    THAT file — the same read the reply reports; one reply never mixes two
-    manifests. Omission and unknown are DIFFERENT states: the sentinel default
-    (no argument) reads this install's manifest and keeps the #509
-    serving-install meaning (the unknown-key banner); an explicit None means
-    the reported file version is UNKNOWN (a manifest without a version line)
-    and the note stays silent — it must not borrow the serving install's
-    version into another manifest's answer. A caller that inspected a manifest
-    OUTSIDE this install's dir passes file_is_serving_install=False plus
-    file_dir: a real split is still a real boundary (the note fires and names
-    both versions AND the inspected directory), but the restart advice is
-    conditional on THAT directory serving the plugin — an uninstalled dir must
-    not order a healthy serving process to restart, because no reload can fix
-    that mismatch. The no-argument banner path (serving install, file_version
-    omitted) keeps the original unconditional sentence byte-for-byte.
-    Ordering is best-effort and lives HERE, in the diagnostic: the shared
-    version_tuple keeps main's behavior for every input (it returns None for
-    an unparseable version and RAISES, as on main, on a digit-run past the
-    interpreter's integer-string conversion cap), and both cases fold into the
-    same answer — the two versions differ and cannot be compared, so the note
-    says "divergent" and claims no direction. The note degrades; it never
-    raises and erases the caller's reply. A diagnostic never out-ranks the
-    evidence it annotates."""
+    est-sy342.43: a caller that already chose which manifest to report
+    (doctor_version's plugin_dir) passes file_version so the note describes
+    THAT file — one reply never mixes two manifests. Omission and unknown are
+    DIFFERENT states: the sentinel default (no argument) reads this install's
+    manifest and keeps the #509 serving-install meaning (the unknown-key
+    banner, whose unconditional sentence is unchanged byte-for-byte); an
+    explicit None means the reported version is UNKNOWN and the note stays
+    silent — it must not borrow the serving install's version into another
+    manifest's answer. A caller that inspected a manifest OUTSIDE this install
+    passes file_is_serving_install=False plus file_dir: the split is still a
+    real boundary (the note names both versions AND the inspected directory),
+    but the restart advice is conditional on THAT directory serving the plugin
+    — no reload can fix a mismatch against a directory that does not serve the
+    plugin. Ordering is best-effort and lives HERE, in the diagnostic:
+    version_tuple keeps main's behavior for every input (None for an
+    unparseable version, RAISES on a digit-run past the integer-string
+    conversion cap, as it always did), and both cases fold the same way — the
+    two versions differ and cannot be compared, so the note says "divergent"
+    and claims no direction. A diagnostic degrades; it never raises and erases
+    the reply it annotates."""
     file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
