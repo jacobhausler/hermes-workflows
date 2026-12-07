@@ -15444,15 +15444,41 @@ def _cli_validate(argv):
     elif res.get("ok"):
         print(f"VALID ok {graph_path.name} — {res.get('hint') or 'validated only'}")
         _routes = res.get("resolved_routes") or {}
-        # est-sy342.20: the echo groups by resolved route (one row per distinct
+        # est-sy342.20: the echo groups by RESOLVED route (one row per distinct
         # route listing its node ids); the pre-grouping dict shape still prints.
         _rows = (_routes if isinstance(_routes, list)
                  else [dict(ent, nodes=[nid]) for nid, ent in sorted(_routes.items())])
+        _seen_notes = set()
         for _row in _rows:
             _r = (_row or {}).get("resolved") or {}
             if _r.get("model"):
                 print("  " + ", ".join(sorted(_row.get("nodes") or []))
                       + f" -> {_r.get('provider') or '?'}/{_r['model']}")
+                # Differing authored spellings stay visible: the grouped line says
+                # what the run OBEYS, these lines say what the author WROTE. A
+                # spelling identical to the resolved route adds nothing.
+                _auth = ([(_row["requested"], _row.get("nodes") or [])]
+                         if _row.get("requested") is not None else [])
+                _auth += [(_e.get("value"), _e.get("nodes") or [])
+                          for _e in _row.get("requested_variants") or []]
+                for _req, _ids in _auth:
+                    if not isinstance(_req, dict):
+                        continue        # honest shape guard; the door only writes dicts
+                    if (_req.get("provider") == _r.get("provider")
+                            and _req.get("model") == _r.get("model")):
+                        continue
+                    print("      " + ", ".join(sorted(_ids)) + " authored "
+                          + (f"{_req.get('provider') or '?'}/" if _req.get("provider") else "")
+                          + str(_req.get("model")))
+                _txts = [_row["note"]] if _row.get("note") else [
+                    _e["value"] for _e in _row.get("note_variants") or [] if "value" in _e]
+                for _txt in _txts:
+                    if _txt not in _seen_notes:
+                        _seen_notes.add(_txt)
+                        print(f"      note: {_txt}")
+                if _row.get("note_ref") or any("note_ref" in _e
+                                               for _e in _row.get("note_variants") or []):
+                    print("      note: as above")
     else:
         print(f"VALID fail {graph_path.name}: {res.get('error') or 'graph invalid'}")
         for e in res.get("errors") or []:

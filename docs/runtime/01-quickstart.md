@@ -51,10 +51,13 @@ it with `workflow {action:"run", graph:{...}}`:
 ## 1. Started
 
 The submit response carries `run_id` (the `<date>-<time>-<name>` slug),
-`routes` (grouped by resolved route: one row per distinct
-requested/resolved/liveness combination listing its `nodes` — the
-nodes with no explicit provider+model share one row noting "ping skipped" and
-ride the seat default), `models`, `card`, `hint`, and a `lifecycle_notice`.
+`routes` (grouped by the route the run OBEYS: one row per distinct
+resolved provider+model+liveness, listing its `nodes`. Authored spellings are
+never lost: a field the row's nodes disagree on rides `requested_variants`-style
+`<field>_variants` — `[{value, nodes}]` — and a "ping skipped" note an earlier
+row already stated is pointed at with `note_ref`. Nodes with no explicit
+provider+model ride the seat default), `models`, `card`, `hint`, and a
+`lifecycle_notice`.
 
 Visible results, immediately:
 
