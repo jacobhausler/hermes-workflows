@@ -5153,6 +5153,49 @@ def is_external_kill(reason):
 #       the only evidence a wave may be interrupted at, and the only kind
 #       that ENTAILS loss when destroyed — which is why the recovery
 #       exemption keys on it and never on an absence.
+# THE LEDGER NAME LAW (exact-head holds 1 and 2 on #835). A fan's item record
+# is named `<full node id>.<decimal index>.json`, and a node id may legally
+# carry dots and digits (the validator's charset is [A-Za-z0-9_.-] with an
+# alnum start). Two filename-shaped guesses read that name wrong, and both were
+# holds:
+#   `stem.split(".", 1)[1]` called item 0 of the fan `wave.batch` "batch.0",
+#       so dispatch could not use the key, the door advertised an identity no
+#       file has, and the wave relaunched legs it had promised to preserve;
+#   the glob `<id>.[0-9]*.json` called the aggregate record of the independent
+#       node `fan.7report` an item leg of the fan `fan`, so invalidating the
+#       fan silently deleted a node outside the cone and re-spawned it.
+# Every reader of a fan's ledger therefore asks ONE question of a filename —
+# `fan_item_record_id` — and nothing re-derives identity from a shape again.
+def fan_item_record_id(node_id, name):
+    """The ONE fan-item identity law: the decimal item index when filename
+    `name` is node `node_id`'s OWN item record, else None. The id matches as a
+    full literal prefix (so `wave.batch.0.json` is item `0` of `wave.batch`,
+    not `batch.0`) and the remainder must be decimal only (so
+    `fan.7report.json` is the aggregate of the node `fan.7report` and never a
+    leg of `fan`). Node ids carry no glob metacharacters ([A-Za-z0-9_.-] per
+    the validator), which is what lets callers use a cheap literal-prefix glob
+    as a prefilter and confirm here."""
+    m = re.fullmatch(re.escape(str(node_id)) + r"\.([0-9]+)\.json\Z", str(name))
+    return m.group(1) if m else None
+
+def fan_item_record_paths(r, node_id):
+    """[(index, path)] for every item record this fan node owns, in the named
+    scan order (sorted filenames, est-1n7gx). The glob is a prefilter, never
+    the law: a dotted id makes `<id>.[0-9]*` reach an unrelated node's
+    aggregate, so every hit is confirmed by `fan_item_record_id` before it is
+    claimed. A missing or unreadable nodes dir means the ledger is absent, not
+    corrupt, and yields no records."""
+    out = []
+    try:
+        cands = sorted((Path(r) / "nodes").glob(f"{node_id}.*.json"))
+    except OSError:
+        return out
+    for p in cands:
+        _idx = fan_item_record_id(node_id, p.name)
+        if _idx is not None:
+            out.append((_idx, p))
+    return out
+
 def fan_item_replay_scan(r, byid, node, memo=None):
     n = byid[node["id"]]
     preserved, failed, started = {}, [], []
@@ -5163,7 +5206,7 @@ def fan_item_replay_scan(r, byid, node, memo=None):
     # `running` rows are not claims at all (exact-head hold 2: claiming them
     # advertised item bytes the wholesale re-launch overwrites).
     static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
-    for p in sorted((Path(r) / "nodes").glob(f"{n['id']}.[0-9]*.json")):
+    for _idx, p in fan_item_record_paths(r, n["id"]):
         try:
             irec = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
@@ -5191,9 +5234,9 @@ def fan_item_replay_scan(r, byid, node, memo=None):
         if not record_efp_valid(irec, byid, n, memo=memo):
             continue
         if irec.get("status") in ("done", "partial", "skipped"):
-            preserved[p.stem.split(".", 1)[1]] = irec
-        elif irec.get("status") == "running":
-            started.append(p.stem.split(".", 1)[1])
+            preserved[_idx] = irec      # _idx: the identity the walk confirmed,
+        elif irec.get("status") == "running":   # never a filename re-parse
+            started.append(_idx)
     return preserved, failed, started
 
 # ---------- node state (the ONE validity rule: stored efp == current efp) ----------
@@ -6504,10 +6547,14 @@ def spawn_record_live(r, nid):
     _spawn_rec_identity code the adoption law uses. A pre-Popen marker (pid not
     yet stamped) counts as live: the kill is then refused at the child's own
     launch seam, and the kill marker keeps it refused — a killed lane stays
-    killed."""
+    killed. The item half rides the ledger name law (fan_item_record_paths,
+    est-sy342.40): the old `<nid>.[0-9]*.json` glob also matched an independent
+    node's own aggregate (`fan.7report` under the fan `fan`), and a foreign
+    lane's handle is not this lane's to return.
+    """
     out = []
     nd = Path(r) / "nodes"
-    for path in [nd / f"{nid}.json"] + sorted(nd.glob(f"{nid}.[0-9]*.json")):
+    for path in [nd / f"{nid}.json", *[p for _i, p in fan_item_record_paths(r, nid)]]:
         rec = jload(path)
         if not isinstance(rec, dict) or rec.get("status") != "running":
             continue
@@ -6574,10 +6621,12 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
 def _active_spawns(r, n, byid):
     """All verified uncommitted child identities, never historical DB liveness.
     A live runner's own ledger-proven child in a foreign pid namespace is listed
-    too, marked verified=False (est-2ek.1.818)."""
+    too, marked verified=False (est-2ek.1.818). The item half is the ledger name
+    law (fan_item_record_paths, est-sy342.40) — the same confirmation the index
+    extraction below already applied, now deciding the enumeration too."""
     records = [r / "nodes" / f"{n['id']}.json"]
     if n.get("fanout"):
-        records.extend(sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+        records.extend(p for _i, p in fan_item_record_paths(r, n["id"]))
     active = []
     for path in records:
         rec = jload(path)

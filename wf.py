@@ -3582,9 +3582,18 @@ def _rework_record_unlink(run, cid):
     running (test_rework_bounded_790 legE red at cf0a5b1b). The node's fact
     lives in two file shapes; one hand must drop both. Invalidation lands
     only at the round's transition points, so legs the round itself has
-    already committed recover by the ordinary scan on a mid-round resume."""
+    already committed recover by the ordinary scan on a mid-round resume.
+
+    The item half is the LEDGER NAME LAW, not a wildcard (exact-head hold 2 on
+    #835): `wfcommon.fan_item_record_paths` claims the records whose names carry
+    this node's FULL id and a decimal index. `glob(f"{cid}.[0-9]*.json")` looked
+    equivalent and was not — a valid graph may hold an independent node named
+    `fan.7report`, whose own aggregate record matches that pattern for the fan
+    `fan`, so a round that invalidated the fan deleted an unrelated node's
+    receipt and re-spawned it (test_rework_bounded_790 legE2, red at 340b3ad0)."""
     _nd = Path(run) / "nodes"
-    for _p in [_nd / f"{cid}.json", *_nd.glob(f"{cid}.[0-9]*.json")]:
+    for _p in [_nd / f"{cid}.json",
+               *(_p for _i, _p in wfcommon.fan_item_record_paths(run, cid))]:
         try:
             os.unlink(_p)
         except OSError:
@@ -12503,7 +12512,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
                     run, byid, node)
                 for _stem, _irec in _pres.items():
-                    if not _stem.isdigit() or not (0 <= int(_stem) < len(items)):
+                    if not (0 <= int(_stem) < len(items)):
                         continue            # roster shrank under a drifted def
                     _i = int(_stem)
                     results[_i] = {"status": _irec.get("status"), "item": items[_i],
@@ -12516,7 +12525,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     replayed_idx.add(_i)
                     if _irec.get("status") == "done":
                         done_count[0] += 1
-                started_marker = {int(s) for s in _started_legs if s.isdigit()}
+                started_marker = {int(s) for s in _started_legs}
             # A cutoff whose quorum is satisfied by the standing receipts
             # ALONE fires the same cancel branch the first live completion
             # would fire: the replayed legs do NOT skip the transition, they

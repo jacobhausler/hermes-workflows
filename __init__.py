@@ -570,8 +570,15 @@ def _reap_silent_death(r):
         for n in graph.get("nodes", []):
             paths = [(r / "nodes" / f"{n['id']}.json", None)]
             if n.get("fanout"):
-                paths.extend((p, p.name[len(n["id"]):-len(".json")].lstrip("."))
-                             for p in sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+                # est-sy342.40 (the ledger name law): the item half comes from
+                # wfcommon.fan_item_record_paths, which confirms the FULL id and
+                # a decimal index. The glob-and-strip shape claimed any
+                # `<id>.<digit>...json`, so the aggregate record of an
+                # independent node `fan.7report` was filed as item `7report` of
+                # the fan `fan` — one death wrote two claims, the second with an
+                # index no roster holds.
+                paths.extend((p, _idx) for _idx, p in
+                             _common.fan_item_record_paths(r, n["id"]))
             for p, idx in paths:
                 if _common.node_rec(r, n, byid)[0] != "pending":
                     continue   # committed truth (done/partial/failed) is never a false claim
