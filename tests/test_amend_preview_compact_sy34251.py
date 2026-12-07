@@ -93,6 +93,7 @@ r, g = seed("run-compact")
 out = door.act_amend({"run_id": "run-compact", "graph": append_graph(), "dry_run": True})
 dump = json.dumps(out)
 check("T1 dry_run applies the preview (ok, no error)", out.get("ok") and out.get("dry_run"), out)
+print(f"T1 default preview size: {len(dump)} bytes")
 check("T1 default preview under 4 KB", len(dump) < 4096,
       f"{len(dump)} bytes (bead measured ~60 KB per 3-node append)")
 check("T1 the defaults text never repeats", "SHARED-LAW-MARKER" not in dump,
