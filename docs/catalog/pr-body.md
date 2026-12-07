@@ -69,9 +69,11 @@ other: `--oneshot` always rides (`wf.py:9888`) and `--display-title` /
 The CI pin below (a clone of `hermes-agent` at `v0.23.6`) therefore proves only
 the baseline `--oneshot` argv — not the older walk, and not the optional shapes:
 at that pin `--display-title` and `--max-provider-requests` are unrecognized
-arguments (rc 2), so each rides only on a newer core — `--display-title` behind
-the capability probe at `wf.py:9907`, `--max-provider-requests` unprobed
-whenever `max_api_calls` is set (`wf.py:9924`). The published floor ships as the
+arguments (rc 2). The two differ in what the runner does about it: it omits
+`--display-title` when the capability probe at `wf.py:9907` finds no support,
+but it sends `--max-provider-requests` unprobed whenever `max_api_calls` is set
+(`wf.py:9924`), so a capped launch needs a CLI that accepts the flag
+(`references/operations.md`, per-node ceilings). The published floor ships as the
 historical measurement it is. Walking published
 tags newest → older: `v2026.9.24` PASS, `v2026.9.21` PASS, `v2026.9.14` FAIL
 (flags present, turn report absent). `v2026.9.21` is `pyproject.toml` version
