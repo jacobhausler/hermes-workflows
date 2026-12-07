@@ -3455,27 +3455,28 @@ def act_inbox(args):
                     "operator-gated loop; consume off-box, door never auto-joins"}
 
 def _from_unknown_error(name, probed=()):
-    """Name the missing recipe and optional alternatives without curation duties.
-    Closest names come from the same library walk used by explicit discovery.
+    """Name the missing recipe and the roots this call actually consulted — facts,
+    never a command; closest names ride the same library walk discovery uses.
 
-    est-orcj9.65: name the roots consulted, so "the library is empty" can never
-    mislead when the file sits on disk under another root (the 2026-12-02
-    starvation symptom). Review round 2 (verdict comment 7469283885): a BARE
-    name lists packaged under `not searched:`. Review round 3 (verdict comment
-    7482184323): EVERY root claim is probe-derived, never inferred from the
-    ask's spelling. `probed` is the resolver's stat record (the _lib_read path
-    list; empty for a discovery-only miss — act_library runs no lookup at all).
-    The private roots are always listed as searched (the closest-name walk stats
-    them on every call); packaged joins `searched roots:` ONLY when this call
-    actually probed inside it — a private shadow stops the chain before it, and
-    a discovery listing never reaches it. The optional recovery probes fail
-    open (os.path.exists swallows EACCES on every Python, where pathlib's
-    .exists() re-raises it on <=3.13), and the exact re-ask is advertised only
-    when no higher-priority private file would intercept it: a re-ask that walks
-    into the same broken shadow sends the operator back to the failure. A bare
-    miss always gets the `general/` prefix rule; a discovery miss also gets the
-    listing-vs-lookup distinction."""
-    rows, _skipped, _quarantined = _library_rows()
+    est-orcj9.65: both root sections read off work THIS call performed, so "the
+    library is empty" cannot mislead when the recipe sits on disk under another
+    root (the 2026-12-02 starvation symptom; verdict comments 7469283885 and
+    7482184323). `searched roots:` rides the resolver's probe record (`probed` —
+    the _lib_read path list; empty for a discovery-only miss, where act_library
+    runs no lookup at all; the private pair needs no probe, because the closest-name
+    walk stats both roots on every call) and carries packaged only when the lookup
+    probed inside it. `not searched:` names the fallback that never applied; a
+    private file the walk read and could not list is named with the walk's own
+    reason.
+
+    OPERATOR RULING, round 4 (verdict comment 7484085531; the lane owner owns the
+    shape): no recovery advice. The `re-ask with from=` / `run with from=` commands
+    stacked on the single tracked ask, and the packaged probe that predicted whether
+    another spelling would resolve, are deleted — every hold after the first
+    attacked that advice, and the reviewer followed the discovery reply's command
+    into the same malformed shadow that had just stopped the lookup. Lookup
+    precedence is untouched, and the reply path stats packaged not at all."""
+    rows, _skipped, quarantined = _library_rows()
     names = [r["name"] for r in rows]
     closest = _did_you_mean(name, names)
     err = (f"no library graph named {name!r}"
@@ -3497,26 +3498,24 @@ def _from_unknown_error(name, probed=()):
     err += "; searched roots: " + ", ".join(searched)
     if not probed_packaged:
         err += f"; not searched: {packaged} (packaged general root)"
-        sits = LIB_OK.match(bare) and os.path.exists(str(packaged / f"{bare}.json"))
         if not qualified:
-            note = "; the packaged general root is read-only and answers only a 'general/<name>' ask"
-            if sits:
-                shadow = library_root() / _GENERAL_PREFIX / f"{bare}.json"
-                if os.path.exists(str(shadow)):
-                    note += (f" — '{bare}' sits there, but the private {shadow} would"
-                             " intercept that ask: repair or remove the shadow first")
-                else:
-                    note += f" — '{bare}' sits there: re-ask with from=\"{_GENERAL_PREFIX}{bare}\""
-            err += note
-        elif probed_paths:
-            err += f"; the private {probed_paths[0]} shadowed this lookup"
-            if sits:
-                err += " — repair or remove it to reach the packaged copy"
-        else:
+            err += ("; the packaged general root is read-only and answers only a"
+                    " 'general/<name>' ask")
+        elif not probed_paths:
             err += ("; the library listing walks the private shelf only — the packaged"
                     " root is consulted by an exact lookup")
-            if sits:
-                err += f" — '{bare}' sits there: run with from=\"{_GENERAL_PREFIX}{bare}\""
+    # The stop point, as fact: the walk's quarantine record names the private file it
+    # read and could not list, and its `name` is the suffix-free relative path, so
+    # `_lib_entry_path` can resolve only that file (the walk's own first-seen law).
+    # When no record resolves (a directory or an unreadable root standing in its
+    # place), the fail-open os.path.exists probe names the probed path instead.
+    # Never a prediction about another spelling; never an instruction.
+    stuck = next((q for q in quarantined if str(q["name"]).lower() == n), None)
+    shelf_file = _lib_entry_path(stuck["name"]) if stuck else None
+    if stuck and shelf_file:
+        err += f"; the private {shelf_file} is on the shelf but {stuck['reason']}"
+    elif probed_paths and os.path.exists(str(probed_paths[0])):
+        err += f"; the private {probed_paths[0]} shadowed this lookup"
     out = {"error": err, "error_class": "library_not_found", "closest": closest,
            "hint": "workflow library lists recipes; run with graph or graph_path launches a one-off without saving"}
     return out
