@@ -181,8 +181,16 @@ agent drives it.
    `newest_packaged` must equal the release version and `source_commit` the
    release commit; `drift` reports a mismatch between the declared
    `plugin.yaml` version and the `install.json` provenance actually on disk
-   — it is a version/provenance comparison over the declared fields, not a
-   byte-integrity check of the plugin's code.
+   — that half is a version/provenance comparison over the declared fields.
+   The same read answers the deployment question the version strings cannot:
+   `door_version` is what THIS process loaded, `reload_note` fires when the
+   file on disk and the code in memory split (restart/reload the serving
+   process), and `door_matches_disk` compares a content digest of the door's
+   own modules taken at import against those files now — so a swap of the
+   files under a running process says false even when both sides carry the
+   same version string (est-sy342.43). It compares loaded bytes against disk
+   bytes, not against a manifest: it proves "the door is running the code it
+   installed", not "the code on disk is genuine".
 3. **Tool + skill registration.** The `workflow` tool answers in a fresh
    session on this profile; the skill is served by the plugin registration
    (no separate install step).
@@ -233,10 +241,14 @@ promise about parsing receipts written by a newer one.
 6. Restart the process hosting `hermes serve`.
 7. Re-run the Verification section: admission line fresh, `doctor_version`
    `live_version` reading the PRIOR release, one live smoke green.
-   `doctor_version` compares the restored `plugin.yaml` declared version
-   against the `install.json` provenance on disk and reads no other bytes:
-   a manual hotpatch carried inside the backup is invisible to it — `drift`
-   reports version/provenance mismatch only. If the backup may carry local
+   `doctor_version`'s file truth compares the restored `plugin.yaml`
+   declared version against the `install.json` provenance on disk: a manual
+   hotpatch carried inside the backup is invisible to `drift`, which reports
+   version/provenance mismatch only. The process channel hashes the door's
+   own modules as loaded and as they now sit on disk, so after this restart
+   it reads `door_matches_disk:true` even for a hotpatched restore — the
+   digest proves the running door and the installed bytes agree, not that
+   they are the release's. If the backup may carry local
    edits, reconcile it against your host receipt notes and the release
    `SHA256SUMS`; that check is rollback work on the host, not something
    this release detects for you.
