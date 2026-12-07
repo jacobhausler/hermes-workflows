@@ -3596,16 +3596,41 @@ def _rework_steering(run, nid, nodes):
                        json.dumps(face.get("feedback"), ensure_ascii=False, default=str)))
     return None
 
+def _rework_record_unlink(run, cid):
+    """Unlink one node's WHOLE committed ledger: the aggregate record AND its
+    fan-out item records (nodes/<id>.<i>.json — the stem shape
+    wfcommon.fan_item_replay_scan reads). est-sy342.40 (exact-head hold 1):
+    the wave now consults that scan for replay-preservation, so an
+    invalidation that dropped only `<id>.json` left the round-0 done legs
+    standing as preserved truth and the round's re-fan seeded instead of
+    running (test_rework_bounded_790 legE red at cf0a5b1b). The node's fact
+    lives in two file shapes; one hand must drop both. Invalidation lands
+    only at the round's transition points, so legs the round itself has
+    already committed recover by the ordinary scan on a mid-round resume.
+
+    The item half is the LEDGER NAME LAW, not a wildcard (exact-head hold 2 on
+    #835): `wfcommon.fan_item_record_paths` claims the records whose names carry
+    this node's FULL id and a decimal index. `glob(f"{cid}.[0-9]*.json")` looked
+    equivalent and was not — a valid graph may hold an independent node named
+    `fan.7report`, whose own aggregate record matches that pattern for the fan
+    `fan`, so a round that invalidated the fan deleted an unrelated node's
+    receipt and re-spawned it (test_rework_bounded_790 legE2, red at 340b3ad0)."""
+    _nd = Path(run) / "nodes"
+    for _p in [_nd / f"{cid}.json",
+               *(_p for _i, _p in wfcommon.fan_item_record_paths(run, cid))]:
+        try:
+            os.unlink(_p)
+        except OSError:
+            pass
+
+
 def _rework_invalidate(run, states, cids):
     """Unlink the committed records of `cids` and read the pass-state PENDING,
     so the SAME pass's ordinary ready pick re-drives them (the settle mechanism,
     reused for the round chain — a transition pass that launched nothing would
     fall through to `graph stuck`)."""
     for cid in cids:
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
+        _rework_record_unlink(run, cid)
         states[cid] = "pending"
 
 
@@ -3666,10 +3691,8 @@ def _rework_settle(run, n, byid, face, settled, inter=()):
         if cid in (nid, face["to"]) or cid in inter \
                 or isinstance((byid.get(cid) or {}).get("rework"), dict):
             continue
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
+        _rework_record_unlink(run, cid)   # est-sy342.40: WHOLE ledger, both
+                                          # file shapes (see the helper)
     rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
     rec["rework"] = {"rounds": face["round"], "to": face["to"], "settled": settled}
     if settled == "exhausted":
@@ -4566,7 +4589,7 @@ def commit_item_record(run, node, byid, index, result):
     os.replace(tmp, np)   # atomic: the committed fact, or the prior record
     return rec
 
-def item_records_certified(run, node, byid, results):
+def item_records_certified(run, node, byid, results, replayed=()):
     """Validate an aggregate candidate against the CANONICAL per-item records on
     disk, re-read now (never trusted from memory). Returns (ok, problems): every
     item must have an efp-valid committed fact, and for every done/partial row
@@ -4580,13 +4603,23 @@ def item_records_certified(run, node, byid, results):
     record is stamped with a receipt_vs_parent line
     {claim_status, output_matches, problem, at}: the receipt (the item's own
     committed record) adjudicated against the parent's aggregate claim, durable
-    per item, re-stamped (never re-invented) on every certification pass."""
+    per item, re-stamped (never re-invented) on every certification pass.
+
+    est-sy342.40: `replayed` names the indices whose rows were seeded from
+    prior-generation receipts. A CLEAN adjudication of one is recorded by the
+    aggregate's own done (the receipt keeps its E17 line from its commit
+    boot — re-stamping would rewrite the bytes preservation is about), so no
+    stamp is written; a PROBLEM line still stamps and still refuses done,
+    because at that moment the byte-preservation premise is itself what
+    diverged."""
     problems = []
     def _stamp(i, rec, claim, problem, matches):
         """Persist the reconciliation line onto the item's own record (atomic
         tmp+replace, the commit idiom). Observer law: a stamp failure costs
         the ledger line, never the verdict — the problems entry already made
         the refuse decision from the pre-stamp bytes."""
+        if problem is None and i in replayed:
+            return                      # est-sy342.40: ratified, not re-stamped
         try:
             rec = dict(rec)
             rec["receipt_vs_parent"] = {
@@ -12528,9 +12561,86 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                         setattr(p, "_wf_quorum_cancel", True)
                                     except Exception:
                                         pass
+            # ---------- est-sy342.40: ledger classification AT dispatch ----------
+            # The redrive door answers a same-fingerprint-resume with the
+            # per-item receipts it did NOT archive; the wave must honour that
+            # reply where it is spent — here. One scan (the door's own
+            # computation, wfcommon.fan_item_replay_scan) classifies every leg
+            # BEFORE any live work can contribute:
+            #   committed done/partial/skipped under a CURRENT efp -> SEEDED
+            #       row: no spawn, no item.started, no commit, no finish feed
+            #       — the record file stays byte-identical;
+            #   committed failed -> re-driven (the door archived+unlinked it;
+            #       a plain resume merges a fresh verdict over it);
+            #   `running` marker -> STARTED in the dead generation: re-driven
+            #       normally (adopt if the child lives, respawn otherwise),
+            #       and exempt from a cutoff this boot owes nothing to —
+            #       cancelling it DESTROYS the one ledger row whose loss
+            #       entails it, overwriting the evidence the recovery reads.
+            # Why scan-time and not "the source of the crossing row" (the
+            # exact-head hold on #820 at 5e77dbaf): seeding interleaves with
+            # live work under the pool, so the LAST COUNTED receipt
+            # establishes only the ORDER votes landed — never the PROOF that
+            # the standing receipts ALONE reached quorum. A mixed cutoff lets
+            # genuinely new work through on vote order. The unsafe inference
+            # dies with its premise: the cutoff's source is decided once,
+            # before the first spawn, and is order-independent by
+            # construction.
+            replayed_idx = set()
+            started_marker = set()
+            _never = threading.Event()          # wave-local: never set
+            if not dynamic_fanout:
+                _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
+                    run, byid, node)
+                for _stem, _irec in _pres.items():
+                    if not (0 <= int(_stem) < len(items)):
+                        continue            # roster shrank under a drifted def
+                    _i = int(_stem)
+                    results[_i] = {"status": _irec.get("status"), "item": items[_i],
+                                   "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
+                                   "attempts": _irec.get("attempts") or 0,
+                                   "attempts_log": _irec.get("attempts_log") or [],
+                                   "skey": _irec.get("skey"),
+                                   "log_path": _irec.get("log_path"),
+                                   "replayed": True}
+                    replayed_idx.add(_i)
+                    if _irec.get("status") == "done":
+                        done_count[0] += 1
+                started_marker = {int(s) for s in _started_legs}
+            # A cutoff whose quorum is satisfied by the standing receipts
+            # ALONE fires the same cancel branch the first live completion
+            # would fire: the replayed legs do NOT skip the transition, they
+            # reach it before it (the cycle-2 law, order-free). Started legs
+            # recover; every other unstarted leg lands as a cancelled record
+            # exactly as at any other cutoff.
+            replay_only = (race and done_count[0] >= quorum
+                           and any(x is None for x in results))
+            if replay_only:
+                _full = (explicit_quorum is not None
+                         or drain_window["s"] is not None)
+                if _full and drain_window["s"] > 0:
+                    _arm_drain_once()
+                elif _full:
+                    _cancel_stragglers()
+                else:
+                    _cancel_stragglers(kill_inflight=False)
             def one(i, item):
                 # an item's own `goal` wins over the fan-out template (papercut 2026-09-22:
                 # items[].goal was silently ignored, children got the placeholder template)
+                if i in replayed_idx:
+                    # est-sy342.40: the committed fact IS the row — no spawn,
+                    # no start/finish event, no commit, no cell feed (a seeded
+                    # member is not this boot's work; a celled wave's ledger
+                    # must not double-count a leg banked in a prior boot).
+                    return
+                # est-sy342.40: ELIGIBILITY to continue past a cancellation is
+                # its own fact, separate from WHY fresh work is cancelled (the
+                # hold's direction): a leg whose `running` marker stands while
+                # the cutoff owes nothing to this boot rides a never-set
+                # sentinel — stop and lane-kill still land on it; only the
+                # cutoff's origin is held off, and its origin is already
+                # settled (no re-litigating per spawn, no PID test, no wait).
+                _cancel_ev = _never if (replay_only and i in started_marker) else fo_cancel
                 own = (item.get("goal") if isinstance(item, dict) and isinstance(item.get("goal"), str) and item["goal"].strip()
                        else None)
                 tmpl = own if own is not None \
@@ -12583,7 +12693,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # sprint101 #12: per-item prompt = node goal + item goal, so the
                     # shared mission travels with every item (no 'unused' placeholder).
                     goal = node["goal"] + "\n\n" + goal
-                if meta["_stop"].is_set() or fo_cancel.is_set() or _lane_killed(run, nid):
+                if meta["_stop"].is_set() or _cancel_ev.is_set() or _lane_killed(run, nid):
                     r = {"status": "failed", "item": item, "error": "stopped before launch",
                          "error_class": "killed" if _lane_killed(run, nid) else "cancelled",
                          "attempts": 0, "attempts_log": [], "ms": 0}
@@ -12619,14 +12729,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 def _book_launch():
                     launch_ts[i] = time.time()
                 def _spawn(resume_preamble="", **kw):
-                    spent = _honor_retry_window(meta, nid, i, cancel=fo_cancel,
+                    spent = _honor_retry_window(meta, nid, i, cancel=_cancel_ev,
                                                 node=node)   # est-9ceqc: resume honors the persisted window; est-9qhpf: the bound gates EVERY first spawn
                 # rebase-union @wake-147: #582 metered **kw + est-9qhpf spent-gate both preserved
                     if _lane_killed(run, nid):
                         return {"status": "failed", "error": "killed by lane kill before launch",
                                 "error_class": "killed", "ms": 0,
                                 **(_lane_kill_endtree(meta, nid) or {})}
-                    if meta["_stop"].is_set() or fo_cancel.is_set():
+                    if meta["_stop"].is_set() or _cancel_ev.is_set():
                         return {"status": "failed", "error": "cancelled at quorum",
                                 "error_class": "cancelled", "ms": 0}
                     # 790c6ad ADOPT-NOT-RESPAWN: on a resumed runner the item's
@@ -12643,7 +12753,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             return {**memo, **_profile_evidence(node)}   # this pid's answer was already harvested
                         adopted = _adopt_child(meta, node, i, child,
                                                fo.get("schema") or node.get("schema"),
-                                               fo_cancel=fo_cancel)
+                                               fo_cancel=_cancel_ev)
                         return {**adopted, **_profile_evidence(node)}
                     if spent is not None:
                         # est-9qhpf (B1): persisted lifetime attempts already
@@ -12679,7 +12789,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return run_child(meta, node, byid, goal, node.get("context", ""),
                                      fo.get("schema") or node.get("schema"), steering=steering,
                                      skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
-                                     seat_cancel=fo_cancel, seat_hold=held,
+                                     seat_cancel=_cancel_ev, seat_hold=held,
                                      seat_admit_lock=lock,
                                      cue_sink=census["injected"], **kw)
                 def spawn(resume_preamble="", **kw):
@@ -12694,7 +12804,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return r
                 try:
                     r = _drive_retry_ladders(meta, spawn, "item", {"node": nid, "index": i},
-                                             node, cancel=fo_cancel)
+                                             node, cancel=_cancel_ev)
                 except Exception as e:
                     r = {"status": "failed", "error": f"worker crashed: {type(e).__name__}: {e}",
                          "error_class": "crashed", "ms": 0}
@@ -12946,7 +13056,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # THIS gate, a `done` with claimed-complete results over a
                     # still-running or committed-failed individual record is
                     # structurally impossible.
-                    ok, problems = item_records_certified(run, node, byid, results)
+                    ok, problems = item_records_certified(run, node, byid, results,
+                                                          replayed=replayed_idx)
                     if not ok:
                         merged_rec = {"status": "failed",
                                       "error": "fan-out aggregate refused: per-item records do not "

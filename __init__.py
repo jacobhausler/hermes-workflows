@@ -571,8 +571,15 @@ def _reap_silent_death(r):
         for n in graph.get("nodes", []):
             paths = [(r / "nodes" / f"{n['id']}.json", None)]
             if n.get("fanout"):
-                paths.extend((p, p.name[len(n["id"]):-len(".json")].lstrip("."))
-                             for p in sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+                # est-sy342.40 (the ledger name law): the item half comes from
+                # wfcommon.fan_item_record_paths, which confirms the FULL id and
+                # a decimal index. The glob-and-strip shape claimed any
+                # `<id>.<digit>...json`, so the aggregate record of an
+                # independent node `fan.7report` was filed as item `7report` of
+                # the fan `fan` — one death wrote two claims, the second with an
+                # index no roster holds.
+                paths.extend((p, _idx) for _idx, p in
+                             _common.fan_item_record_paths(r, n["id"]))
             for p, idx in paths:
                 if _common.node_rec(r, n, byid)[0] != "pending":
                     continue   # committed truth (done/partial/failed) is never a false claim
@@ -5630,16 +5637,30 @@ def act_redrive(args):
             if s_val == "failed" or (s_val == "pending" and dstat == "failed"):
                 re_drive.append(nid)              # committed failure, and a cancelled leg that
                 deletes.append(r / "nodes" / f"{nid}.json")   # re-drives by the #7 law anyway
-                for p in sorted((r / "nodes").glob(f"{nid}.[0-9]*.json")):
-                    irec = jload(p) or {}
-                    if not _common.record_efp_valid(irec, byid, n, memo=memo):
-                        continue                  # already stale: the runner treats it as pending
-                    if irec.get("status") in ("done", "partial", "skipped"):
-                        preserved.append({"node": nid, "item": p.stem[len(nid) + 1:],
-                                          "status": irec["status"], "at": _receipt_at(irec),
-                                          "efp": irec.get("efp")})
-                    elif irec.get("status") == "failed":
-                        deletes.append(p)         # only the failed leg re-runs; done legs stay
+                # est-sy342.40: the enumeration is the SAME computation the
+                # wave performs at dispatch (wfcommon.fan_item_replay_scan) —
+                # one definition of "what stands", answered here and honored
+                # there. Preservation is static-roster-scoped: a dynamic leg
+                # re-launches as one fresh captured pair (#692-F), so the
+                # door must not advertise a receipt the scheduler will
+                # re-commit. A committed `failed` fact (a cancel straggler's
+                # failed+cancelled record included — est-6226) re-drives,
+                # never preserves. Under `new-fingerprint-rerun` every
+                # preserved fact is stale-by-mode (stale == pending): the leg
+                # is archived AND unlinked, so the scheduler never learns the
+                # mode — disk state is the whole signal and the door's reply
+                # matches the spawn trace.
+                _pres_legs, _failed_legs, _started_legs = _common.fan_item_replay_scan(
+                    r, byid, n, memo=memo)
+                if mode == "new-fingerprint-rerun":
+                    deletes.extend(r / "nodes" / f"{nid}.{_stem}.json"
+                                   for _stem in _pres_legs)
+                else:
+                    for _stem, _irec in _pres_legs.items():
+                        preserved.append({"node": nid, "item": _stem,
+                                          "status": _irec["status"], "at": _receipt_at(_irec),
+                                          "efp": _irec.get("efp")})
+                deletes.extend(_failed_legs)      # only the failed leg re-runs; done legs stay
             elif s_val in ("done", "partial", "skipped"):
                 preserved.append({"node": nid, "status": s_val, "at": _receipt_at(rec or disk),
                                   "efp": (rec or {}).get("efp")})

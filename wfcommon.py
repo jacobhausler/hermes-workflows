@@ -2233,6 +2233,24 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
         if not isinstance(i, str):
             return errs  # non-string ids cannot key the ancestry maps safely
     idset = set(ids)
+    # est-sy342.40 (PR #835 close): ID-SHADOWING rule. A fan's item N is recorded at
+    # `nodes/<fan id>.<N>.json`, and node ids legally carry dots and digits, so a node
+    # literally named `X.N` has an aggregate record whose name is also item N of node
+    # X — two facts, one path, and the filename carries no word about which one it
+    # is. Arbitrating that per-READ against the graph traded one silent relaunch or
+    # receipt deletion for a reader consulting a node set no record references (the
+    # exact-head holds on this PR), so the collision dies at the door instead: the
+    # layout cannot be authored, and the item-ledger enumeration stays the shape
+    # scan (`fan_item_record_id`) it was. Zero of the 139 shelf/example graphs and
+    # 280 run graphs scanned on this estate carry such a pair.
+    for _sid in ids:
+        if isinstance(_sid, str):
+            _m = re.fullmatch(r"(.+)\.([0-9]+)", _sid)
+            if _m and _m.group(1) in idset:
+                E(_sid, "id", f"node id {_sid!r} collides with node {_m.group(1)!r}: "
+                              f"fan item {_m.group(2)} of {_m.group(1)!r} is named "
+                              f"{_sid!r} — the two would share one record path "
+                              f"nodes/{_sid}.json")
     parents = {n["id"]: [a for a in n.get("after", []) if a in idset] for n in nodes}
     byid_of = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}   # jam-h23: on_fail target lookup
     for n in nodes:
@@ -5164,6 +5182,116 @@ def is_external_kill(reason):
             and reason.startswith("terminated: SIGTERM")
             and "(external:" in reason)
 
+# ---------- fan item-leg ledger classification (est-sy342.40) ----------
+# est-1n7gx: every ledger walk names its scan order before the first read —
+# the one total order here is `sorted()` over the record filenames; the door's
+# preserved enumeration and the scheduler's seeding both ride it, so receipt
+# bytes and the resume spawn trace are stable across boots and machines.
+# est-sy342.40: this is that ONE computation — the same call the redrive door
+# answers with and the wave consults at dispatch, so the door's reply and the
+# scheduler's behavior cannot drift out of each other. The reply:
+#   preserved {stem: rec} — committed done/partial/skipped facts under a
+#       CURRENT efp. Only static rosters: an `items_from` list rides an
+#       upstream record's OUTPUT, which can move under a byte-identical efp
+#       (bd_2026-11-13-cj2 leg D — efp hashes the node def, not the produced
+#       items), so a dynamic leg re-launches as one fresh captured pair
+#       (#692-F) and claiming preservation there overstates the evidence.
+#   failed [paths]       — committed `failed` facts (a cancel straggler's
+#       failed+cancelled record is the same kind of fact: replaying it would
+#       erase a decision this ledger already made). Any roster: a failed
+#       record's bytes stand as the verdict whether or not the leg is
+#       re-drivable; the caller archives and unlinks before the re-drive.
+#   started [stems]      — `running` markers under a CURRENT efp (static
+#       rosters): the leg STARTED and its commit never finished. A marker is
+#       the only evidence a wave may be interrupted at, and the only kind
+#       that ENTAILS loss when destroyed — which is why the recovery
+#       exemption keys on it and never on an absence.
+# THE LEDGER NAME LAW (exact-head holds 1 and 2 on #835). A fan's item record
+# is named `<full node id>.<decimal index>.json`, and a node id may legally
+# carry dots and digits (the validator's charset is [A-Za-z0-9_.-] with an
+# alnum start). Two filename-shaped guesses read that name wrong, and both were
+# holds:
+#   `stem.split(".", 1)[1]` called item 0 of the fan `wave.batch` "batch.0",
+#       so dispatch could not use the key, the door advertised an identity no
+#       file has, and the wave relaunched legs it had promised to preserve;
+#   the glob `<id>.[0-9]*.json` called the aggregate record of the independent
+#       node `fan.7report` an item leg of the fan `fan`, so invalidating the
+#       fan silently deleted a node outside the cone and re-spawned it.
+# Every reader of a fan's ledger therefore asks ONE question of a filename —
+# `fan_item_record_id` — and nothing re-derives identity from a shape again.
+def fan_item_record_id(node_id, name):
+    """The ONE fan-item identity law: the decimal item index when filename
+    `name` is node `node_id`'s OWN item record, else None. The id matches as a
+    full literal prefix (so `wave.batch.0.json` is item `0` of `wave.batch`,
+    not `batch.0`) and the remainder must be decimal only (so
+    `fan.7report.json` is the aggregate of the node `fan.7report` and never a
+    leg of `fan`). Node ids carry no glob metacharacters ([A-Za-z0-9_.-] per
+    the validator), which is what lets callers use a cheap literal-prefix glob
+    as a prefilter and confirm here."""
+    m = re.fullmatch(re.escape(str(node_id)) + r"\.([0-9]+)\.json\Z", str(name))
+    return m.group(1) if m else None
+
+def fan_item_record_paths(r, node_id):
+    """[(index, path)] for every item record this fan node owns, in the named
+    scan order (sorted filenames, est-1n7gx). The glob is a prefilter, never
+    the law: a dotted id makes `<id>.[0-9]*` reach an unrelated node's
+    aggregate, so every hit is confirmed by `fan_item_record_id` before it is
+    claimed. A missing or unreadable nodes dir means the ledger is absent, not
+    corrupt, and yields no records."""
+    out = []
+    try:
+        cands = sorted((Path(r) / "nodes").glob(f"{node_id}.*.json"))
+    except OSError:
+        return out
+    for p in cands:
+        _idx = fan_item_record_id(node_id, p.name)
+        if _idx is not None:
+            out.append((_idx, p))
+    return out
+
+def fan_item_replay_scan(r, byid, node, memo=None):
+    n = byid[node["id"]]
+    preserved, failed, started = {}, [], []
+    # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
+    # ledger row for ANY fan, but a replay claim exists only where a record
+    # maps 1:1 onto an index of the graph itself — see the docstring. A
+    # dynamic roster therefore contributes only its failed legs; its done and
+    # `running` rows are not claims at all (exact-head hold 2: claiming them
+    # advertised item bytes the wholesale re-launch overwrites).
+    static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    for _idx, p in fan_item_record_paths(r, n["id"]):
+        try:
+            irec = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if irec.get("status") == "failed":
+            failed.append(p)            # Path: the caller archives and unlinks
+            continue
+        if not static_roster:
+            continue                    # est-sy342.40 (exact-head hold 2): a
+                                        # dynamic leg is NEVER replayed, so it
+                                        # can be neither a preserved fact nor
+                                        # an exempt marker. The efp check
+                                        # below could not have proven such a
+                                        # row anyway (an items_from roster
+                                        # rides an upstream record's OUTPUT,
+                                        # which can move under a byte-
+                                        # identical efp) — gating only the
+                                        # CHECK let unverified done rows out
+                                        # as `preserved` while dispatch re-
+                                        # launched and re-committed exactly
+                                        # those bytes: the door advertised
+                                        # item bytes it overwrote (main's
+                                        # false claim). Only the delete-set
+                                        # above is shape-free.
+        if not record_efp_valid(irec, byid, n, memo=memo):
+            continue
+        if irec.get("status") in ("done", "partial", "skipped"):
+            preserved[_idx] = irec      # _idx: the identity the walk confirmed,
+        elif irec.get("status") == "running":   # never a filename re-parse
+            started.append(_idx)
+    return preserved, failed, started
+
 # ---------- node state (the ONE validity rule: stored efp == current efp) ----------
 
 def _legacy_chain_unchanged(r, n, byid, memo=None):
@@ -6472,10 +6600,14 @@ def spawn_record_live(r, nid):
     _spawn_rec_identity code the adoption law uses. A pre-Popen marker (pid not
     yet stamped) counts as live: the kill is then refused at the child's own
     launch seam, and the kill marker keeps it refused — a killed lane stays
-    killed."""
+    killed. The item half rides the ledger name law (fan_item_record_paths,
+    est-sy342.40): the old `<nid>.[0-9]*.json` glob also matched an independent
+    node's own aggregate (`fan.7report` under the fan `fan`), and a foreign
+    lane's handle is not this lane's to return.
+    """
     out = []
     nd = Path(r) / "nodes"
-    for path in [nd / f"{nid}.json"] + sorted(nd.glob(f"{nid}.[0-9]*.json")):
+    for path in [nd / f"{nid}.json", *[p for _i, p in fan_item_record_paths(r, nid)]]:
         rec = jload(path)
         if not isinstance(rec, dict) or rec.get("status") != "running":
             continue
@@ -6542,10 +6674,12 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
 def _active_spawns(r, n, byid):
     """All verified uncommitted child identities, never historical DB liveness.
     A live runner's own ledger-proven child in a foreign pid namespace is listed
-    too, marked verified=False (est-2ek.1.818)."""
+    too, marked verified=False (est-2ek.1.818). The item half is the ledger name
+    law (fan_item_record_paths, est-sy342.40) — the same confirmation the index
+    extraction below already applied, now deciding the enumeration too."""
     records = [r / "nodes" / f"{n['id']}.json"]
     if n.get("fanout"):
-        records.extend(sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+        records.extend(p for _i, p in fan_item_record_paths(r, n["id"]))
     active = []
     for path in records:
         rec = jload(path)

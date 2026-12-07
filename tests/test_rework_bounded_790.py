@@ -27,7 +27,15 @@ the door validator unpatched; `python3 tests/fake` children only.
   E  THE ROUND CHAIN RE-RUNS IN-ROUND (MF4): fix -> mid -> review and
      fix -> fan-out -> review re-drive the between-nodes INSIDE the round
      before the re-review (per-round fan-out, #459 G3); the freeze excludes
-     the carrier's own ancestors inside the target cone.
+     the carrier's own ancestors inside the target cone. legE2 pins the
+     neighbour isolation of that re-drive: dropping a target's fan-out ledger
+     must not touch a sibling whose name carries a NON-decimal tail
+     (`fan.7report` — a legal node, not item `7report` of the fan; est-sy342.40,
+     #835). legE3/legE4 pin what the #835 close made unwritable instead: an
+     exact `<fan id>.<decimal>` sibling (`fan.7`, `fix.7`) is now refused by
+     the validator itself — its aggregate record and the fan's item record are
+     the same path, so no reader may arbitrate — and the legs pin that same
+     shared rule from the rework side.
   F  A SKIPPED CARRIER ENDS THE LOOP (MF5): a carrier whose re-drive lands on
      `when: false; on_skip: prune` aborts the loop typed (face dropped) and
      the run closes done honestly — never `graph stuck` behind a face the
@@ -552,6 +560,94 @@ check("legE settled approved, downstream once, no faces",
       and faces(runs, "bnd_fanbetween") == [],
       (rec_of(runs, "bnd_fanbetween", "review").get("rework"),
        counts(o["lines"], report="REPORT-work"), faces(runs, "bnd_fanbetween")))
+
+# --- leg E2 (est-sy342.40, exact-head hold 2 on #835): the fan's item ledger is
+# named by the fan's FULL id. A node id may carry dots and digits
+# (`fan.7report` validates), so a `<fan>.[0-9]*` filename wildcard is NOT a
+# statement about the fan: it also matches the aggregate record of that
+# independent node. The whole-ledger unlink must drop the fan's OWN item
+# records only — the sibling's receipt and its invocation count stand.
+root, runs = fresh("bnd_fanledger", [
+    fix_node(),
+    {"id": "fan", "type": "agent", "after": ["fix"], "goal": "fan-work",
+     "fanout": {"items": ["alpha", "beta"], "goal": "member {item}"}},
+    {"id": "fan.7report", "type": "agent", "goal": "INDEPENDENT-CHILD"},
+    rev("review", "j", 1, mi=1, after=("fan", "fan.7report")),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+drive(root, runs, "bnd_fanledger")
+o = observe(root, runs, "bnd_fanledger")
+c = counts(o["lines"], alpha="member alpha", beta="member beta",
+           indep="INDEPENDENT-CHILD", report="REPORT-work")
+side = started_at(o["ev"], "fan.7report")
+side_rec = rec_of(runs, "bnd_fanledger", "fan.7report")
+check("legE2 the fan's OWN item ledger still drops with the fan: both members ran "
+      "in round 0 and again inside the round (the whole-ledger law stands)",
+      o["status"] == "done" and c["alpha"] >= 2 and c["beta"] >= 2,
+      (o["status"], c))
+check("legE2 (red at 340b3ad0: `fan.[0-9]*.json` matched this node's aggregate and "
+      "the round re-spawned it) a numeric-prefix node OUTSIDE the fan's ledger is "
+      "not invalidated with it: one child call, one node.started, its own receipt",
+      c["indep"] == 1 and len(side) == 1 and side_rec.get("status") == "done",
+      (c, side, {k: side_rec.get(k) for k in ("status", "committed_at")}))
+check("legE2 the loop closes over an untouched sibling: settled approved, downstream "
+      "once, no faces",
+      (rec_of(runs, "bnd_fanledger", "review").get("rework") or {}).get("settled") == "approved"
+      and c["report"] == 1 and faces(runs, "bnd_fanledger") == [],
+      (rec_of(runs, "bnd_fanledger", "review").get("rework"), c,
+       faces(runs, "bnd_fanledger")))
+
+# --- leg E3 / leg E4 (est-sy342.40, this PR's close): the DECIMAL-SUFFIX sibling
+# is a DOOR refusal now, not a read-time argument. legE2's neighbour carried a
+# NON-decimal tail (`fan.7report`), which the full-id + decimal-tail predicate
+# rejects and which stays legal. A sibling named EXACTLY `fan.7` is the harder
+# shape: `<fan id>.<decimal>` IS an item-record name, so the sibling's aggregate
+# and the fan's item-7 record are one path and the filename cannot say which it
+# is; legE4 makes the same claim with the roles split — `fix.7` beside a fixer
+# that declares no fan-out at all, no graph fact to consult, only a name that
+# looks like one. At the reviewed holds each reader resolved that collision its
+# own way and each resolution struck a different victim (the redrive archived a
+# receipt the fan never wrote; a rework round re-spawned the sibling's child;
+# the kill door handed out a foreign lane's handle). Owning a record is a fact
+# about the GRAPH, and a graph that splits a fact across readers is not worth
+# arbitrating: the validator now refuses the layout itself
+# (test_fan_redrive_preserve_sy342_40.py run 11 measures it through validate,
+# run and amend alike) and the item-ledger readers stay the shape scan they
+# were. These legs pin the refusal from the rework side: a rework round can
+# never again face the collision mid-invalidation, because the round's own
+# graph cannot be admitted with one.
+def _id_collision_rows(nodes):
+    return [e for e in WFC.validate_graph_errors(nodes)
+            if e.get("field") == "id" and "share one record path" in e.get("msg", "")]
+
+
+LEG_E3 = [fix_node(),
+          {"id": "fan", "type": "agent", "after": ["fix"], "goal": "fan-work",
+           "fanout": {"items": ["alpha", "beta"], "goal": "member {item}"}},
+          {"id": "fan.7", "type": "agent", "goal": "INDEPENDENT-CHILD"},
+          rev("review", "j2", 1, mi=1, after=("fan", "fan.7")),
+          {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}]
+LEG_E4 = [fix_node(),
+          {"id": "fix.7", "type": "agent", "goal": "INDEPENDENT-CHILD"},
+          rev("review", "j2", 1, mi=1, after=("fix", "fix.7")),
+          {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}]
+for _tag, _nodes, _parent, _child in (("legE3", LEG_E3, "fan", "fan.7"),
+                                      ("legE4", LEG_E4, "fix", "fix.7")):
+    _rows = _id_collision_rows(_nodes)
+    check(f"{_tag} (red at acb2d461: the door admitted this graph and the round drove "
+          f"on into the collision) a graph whose target has a `<{_parent}>.<decimal>` "
+          f"sibling node is REFUSED by the shared validator — one row, on the sibling, "
+          f"naming both ids and the path they would share",
+          len(_rows) == 1 and _rows[0]["node"] == _child
+          and f"'{_parent}'" in _rows[0]["msg"] and f"'{_child}'" in _rows[0]["msg"]
+          and f"nodes/{_child}.json" in _rows[0]["msg"],
+          json.dumps(_rows))
+_LEG_E3_LEGAL = json.loads(json.dumps(LEG_E3))
+_LEG_E3_LEGAL[2]["id"] = "fan.7report"
+_LEG_E3_LEGAL[3]["after"] = ["fan", "fan.7report"]
+check("legE3 (teeth: a refusal keyed on any dot instead of on the DECIMAL tail) the "
+      "same graph with the sibling named `fan.7report` is fully legal — legE2 drives it",
+      WFC.validate_graph_errors(_LEG_E3_LEGAL) == [],
+      json.dumps(WFC.validate_graph_errors(_LEG_E3_LEGAL)))
 
 # ---------------------------------------------------------------- leg F (MF5)
 # The carrier itself prunes on the re-drive: explicit typed abort, honest
