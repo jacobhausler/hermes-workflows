@@ -3209,36 +3209,37 @@ def door_reload_note(file_version=_FILE_VERSION_OMITTED, file_is_serving_install
     CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
     allowed-list: name it so a cold reader reloads instead of archaeologizing.
-    est-sy342.43 rounds 2-3: a caller that ALREADY chose which manifest to
-    report (doctor_version's plugin_dir) passes file_version, so the note
-    describes THAT file — the same read the reply reports. Omission and
-    unknown are DIFFERENT states: the sentinel default (no argument) reads
-    this install's manifest and keeps the #509 serving-install meaning (the
-    unknown-key banner); an explicit None means the reported file version is
-    UNKNOWN (a manifest without a version line) and the note stays silent —
-    it must not borrow the serving install's version into another manifest's
-    answer. One reply must never mix two manifests: the round-1 head printed
-    live_version=99.99.99, door_version=2.4.1, reload_note="" (split missed)
-    and, with the fixture reversed, a warning naming 99.99.99 — a version the
-    reply identified nowhere else; the round-2 head conflated an explicit
-    None with the sentinel and warned about the serving version when the
-    reported version was null.
-    est-sy342.43 round 4: the ADVICE is scoped to the evidence exactly like
-    the version is. A caller that inspected a manifest OUTSIDE this install's
-    dir passes file_is_serving_install=False plus file_dir — a real split is
-    still a real boundary (the note fires and names both versions AND the
-    inspected directory), but the restart advice is conditional on THAT
-    directory serving the plugin: an uninstalled dir must not order a healthy
-    serving process to restart, because no reload can fix that mismatch. The
-    no-argument banner path (serving install, file_version omitted) keeps
-    the original unconditional sentence byte-for-byte. An unorderable version
-    (a digit-run past the integer-string cap, which version_tuple now folds
-    to None) reads "divergent" — the note degrades, it never raises and
-    erases the caller's reply."""
+    est-sy342.43: a caller that ALREADY chose which manifest to report
+    (doctor_version's plugin_dir) passes file_version, so the note describes
+    THAT file — the same read the reply reports; one reply never mixes two
+    manifests. Omission and unknown are DIFFERENT states: the sentinel default
+    (no argument) reads this install's manifest and keeps the #509
+    serving-install meaning (the unknown-key banner); an explicit None means
+    the reported file version is UNKNOWN (a manifest without a version line)
+    and the note stays silent — it must not borrow the serving install's
+    version into another manifest's answer. A caller that inspected a manifest
+    OUTSIDE this install's dir passes file_is_serving_install=False plus
+    file_dir: a real split is still a real boundary (the note fires and names
+    both versions AND the inspected directory), but the restart advice is
+    conditional on THAT directory serving the plugin — an uninstalled dir must
+    not order a healthy serving process to restart, because no reload can fix
+    that mismatch. The no-argument banner path (serving install, file_version
+    omitted) keeps the original unconditional sentence byte-for-byte.
+    Ordering is best-effort and lives HERE, in the diagnostic: the shared
+    version_tuple keeps main's behavior for every input (it returns None for
+    an unparseable version and RAISES, as on main, on a digit-run past the
+    interpreter's integer-string conversion cap), and both cases fold into the
+    same answer — the two versions differ and cannot be compared, so the note
+    says "divergent" and claims no direction. The note degrades; it never
+    raises and erases the caller's reply. A diagnostic never out-ranks the
+    evidence it annotates."""
     file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
-    fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    try:
+        fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    except ValueError:
+        fa, fb = None, None
     rel = ("newer" if (fa and fb and fa > fb) else
            "older" if (fa and fb and fa < fb) else "divergent")
     if file_is_serving_install:
@@ -3385,8 +3386,7 @@ def plugin_version():
 
 def version_tuple(v):
     """Dot-integer tuple for coarse >= comparison; None when not parseable
-    ('99.0.0' -> (99, 0, 0); 'latest' -> None; a digit-run past the integer
-    string-conversion cap -> None, never a raise)."""
+    ('99.0.0' -> (99, 0, 0); 'latest' -> None)."""
     if not isinstance(v, str) or not v.strip():
         return None
     parts = v.strip().split(".")
@@ -3394,17 +3394,7 @@ def version_tuple(v):
     for p in parts:
         if not p.isdigit():
             return None
-        try:
-            out.append(int(p))
-        except ValueError:
-            # A numeric component past CPython's integer-string conversion
-            # cap (default 4300 digits) raises HERE; for ordering that is
-            # exactly "not parseable" — fold it, never propagate. est-sy342.43
-            # round 4: a 4,400-digit manifest version turned the
-            # doctor_version reload note into a ValueError that erased the
-            # five provenance fields main still returns. A diagnostic never
-            # out-ranks the evidence it annotates.
-            return None
+        out.append(int(p))
     return tuple(out) or None
 
 def requires_plugin_errors(graph):
