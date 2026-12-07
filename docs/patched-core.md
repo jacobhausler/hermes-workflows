@@ -1,7 +1,7 @@
 # Patched core: typed turn-cap deaths (optional)
 
 > **Delete this file when a stock hermes release writes `turn_exit_reason`
-> natively.** (Upstream PR #121041 closed UNMERGED 2026-12-07 — the patch
+> natively.** (Upstream PR #121041 closed UNMERGED 2026-10-19 — the patch
 > remains the only typed channel; re-file or adopt upstream if that changes.)
 > After such a release, stock hermes writes the field natively, the patch is a
 > no-op, and the two install branches below collapse into one.

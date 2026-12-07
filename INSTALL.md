@@ -1,9 +1,12 @@
 # Manual installation and rollback — Hermes Workflows 2.4.1
 
-Frozen at release: the single substitution freeze replaced every `X.Y.Z` with
-the published tag's version (no leading `v`) and required it to equal
-`install.json.version` inside the release ZIP. No other text changes
-at freeze. This document was rehearsed on a disposable prefix (a throwaway
+Version literals are hand-maintained at release preparation: the literals
+below name the release this guide documents, and a release ZIP ships these
+bytes verbatim. The machine-readable truth is `install.json.version` inside
+the release ZIP — the published v2.4.1 ZIP predates this wording and still
+carried `X.Y.Z` placeholders in its bundled copy of this file, so verify the
+version from `install.json`, not from a heading. This document was rehearsed
+on a disposable prefix (a throwaway
 `HERMES_HOME` and staging directory) — it certifies the procedure, not any
 production machine. Per-target verification after installation is rollout
 work and belongs on host receipts.

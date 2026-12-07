@@ -203,12 +203,15 @@ Three surfaces, distinct effects:
   settings read — and it stays optional while the native tray area lands
   upstream. The rail is untouched by that gate.
 
-The records page shows the fleet through the 2.1 bucket model — pills
-All/Held/Interrupted/Running/Finished mapping 1:1 to identically named
-sections, held-first bucket order, each bucket sorted by `updated` DESC,
-the index uncapped; pending husks — dead runner, no events.jsonl — never
-render. Every row is a read-model row; nothing on that page resumes a
-run.
+The records page shows the fleet through the 2.1 bucket model — four
+sections (Held, Interrupted, Running, Finished) in held-first order, each
+bucket sorted by `updated` DESC, plus an `All` pill that filters to the
+union of the four and is not a fifth section. The index fetch is bounded
+(30 pages of 100 rows; a clipped walk renders as a disclosed partial —
+`loaded N of M`, or `first N loaded — more unknown (page cap)`), and
+rendering the loaded buckets adds no further row cap; pending husks —
+dead runner, no events.jsonl — never render. Every row is a read-model row;
+nothing on that page resumes a run.
 
 For a council or census that must hear from every lane, the waiting policy is
 the default: leave numeric `quorum` unset on that fan-out:

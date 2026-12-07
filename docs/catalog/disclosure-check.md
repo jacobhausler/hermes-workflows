@@ -99,17 +99,21 @@ No other clause needed correction.
 > "The plugin arms exactly one self-terminating core cron watchdog
 > (`hermes-workflows-tick`, `no_agent` — armed idempotently by every accepted
 > launch, deleted by the tick itself once no run stays active) and opens no
-> sockets or credential store reads of its own beyond a loopback wake POST to
-> core's api_server; however,
+> sockets or credential store reads of its own beyond a wake POST to core's
+> configured api_server (loopback by default); however,
 > run/amend may issue one provider liveness request per distinct explicitly
 > routed model through Hermes' core auxiliary client, child agents may make
 > provider/tool calls with inherited environment, Desktop uses the Hermes
 > plugin REST API, and gate commands inherit the runner environment."
 
 - No provider sockets of its own: the only DIRECT outbound request is the
-  loopback wake POST to core's own api_server (`urllib.request` imports
-  `wf.py:29-30`, no-redirect opener `wf.py:1724-1744`, POST `wf.py:2116-2141`),
-  fired when native wake admission is unavailable; provider traffic rides the
+  wake POST to core's own api_server at its configured host — loopback is
+  the default, not a destination restriction: `wf.py:1710-1711` reads the
+  `api_server.host` setting / `API_SERVER_HOST` env and only normalizes
+  wildcard binds (`urllib.request` imports `wf.py:29-30`, no-redirect
+  opener `wf.py:1724-1744`, POST `wf.py:2116-2141`). It fires when native
+  wake admission is unavailable and for owner platforms that never enter
+  native admission (`wf.py:2068-2070`); provider traffic rides the
   core auxiliary client (next bullet). Zero `fetch(` in
   `desktop/plugin.js`/`dashboard/plugin_api.py`, zero `requests` imports —
   verified by grep at audit time.
