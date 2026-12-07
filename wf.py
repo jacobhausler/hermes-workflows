@@ -14289,13 +14289,23 @@ def main(run_id):
                   # #85: a hot-reloaded graph re-passes the artifact-admission
                   # guard against the live run dir before it is accepted.
                   and not admission_ledger_errors(g2, run_dir=run))
+            # est-sy342.50 (review round 3): the marker's content IS the
+            # identity of the amend that wrote it (the new graph revision).
+            # Read it BEFORE the unlink and echo it into graph.reloaded, so
+            # the door can tell WHICH request this reload consumed — content
+            # identifies bytes, not an amend. An older door wrote "1"; the
+            # echo is honest either way and matches nothing the new door
+            # would credit.
+            try: _amend_id = (run / "restart.request").read_text(encoding="utf-8")
+            except OSError: _amend_id = None
             try: (run / "restart.request").unlink()  # consume AFTER parsing, always
             except OSError: pass
             if ok:
-                # est-sy342.50 (review): the event names the sha256[:16] of the
-                # graph.json bytes rs.reload() actually read, so the door can
-                # match its OBSERVED claim to the graph actually loaded.
-                rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded", sha=rs.sha)
+                # est-sy342.50 (review): the event also names the sha256[:16]
+                # of the graph.json bytes rs.reload() actually read — the PAIR
+                # (request identity, loaded bytes) the door credits.
+                rs.reload(); exit_graph[0] = rs.graph
+                log(run, "graph.reloaded", sha=rs.sha, amend=_amend_id)
                 # bd_2026-11-13-oaro (session_wake_matrix law): one gate.held
                 # per PARK GENERATION, no per-tick noise. Hold-announcement
                 # memory is generation-scoped — after a reload the gate may

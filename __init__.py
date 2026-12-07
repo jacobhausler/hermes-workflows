@@ -4887,49 +4887,53 @@ def _amend_reload_wait_s():
     return v if (v >= 0.0 and math.isfinite(v)) else AMEND_RELOAD_WAIT_S
 
 
-def _await_graph_reloaded(r, offset, wait_s=None, poll_s=AMEND_RELOAD_POLL_S, sha=None):
-    """est-sy342.50: watch for the reload THIS amend caused. events.jsonl is
-    append-only, so `offset` (the byte size taken before this amend moved the
-    head — see the write site) is the exact "at or after" boundary: a reload
-    appended while the door stands between its own graph.amended line and the
-    old post-append stat still sits inside the range, and a prior cycle's
-    graph.reloaded line sits before it.
-    `sha` is the sha256[:16] of the graph.json bytes THIS amend wrote: the
-    runner stamps every graph.reloaded with the sha of the bytes its load
-    actually read, and only that identity makes the credit — an in-flight
-    reload of pre-amend bytes that logs after the offset is a reload OF OTHER
-    BYTES (e.g. it consumed the marker, so no second line will come) and the
-    watch keeps waiting until the bound honestly passes rather than claiming
-    observation. An event without a sha (or with a None target) is never
-    credited. Returns the event dict when it appears inside the bound, else
-    None: the watch can only ever ADD an observation, never invent one (an
-    unreadable events file is the honest not-observed, same fail direction as
-    the ping matrix)."""
+def _await_graph_reloaded(r, token, sha, wait_s=None, poll_s=AMEND_RELOAD_POLL_S):
+    """est-sy342.50 (review round 3, operator ruling 12-07): watch for the
+    reload THIS amend caused, bound by IDENTITY. `token` is the string THIS
+    amend wrote into restart.request — the new graph revision
+    "<amends_seq>:<sha16>", unique per applied amend because the amend
+    sequence moves even when the bytes come back (A->B->A->B re-presents
+    identical bytes); `sha` is the sha16 half. The runner echoes the marker's
+    own content into graph.reloaded as `amend` and stamps the sha256[:16] of
+    the bytes its load actually read as `sha`: only a row naming BOTH proves
+    the reload consumed THIS request and read THESE bytes. Content identifies
+    bytes, not an amend, so the delayed event of an older amend is rejected
+    by the identity — and because a row naming this request cannot predate
+    it, no byte offset or EOF sample is needed: the journal is scanned from
+    byte zero, and one that did not exist when the amend began (its first
+    rows are this apply's own) never disables the watch. Undecodable rows are
+    SKIPPED, never repaired and credited: strict per-row decode — a U+FFFD
+    inside a row is corrupt data, not observation material (a repaired `ts`
+    once rode the reply). Returns the event dict when it appears inside the
+    bound, else None: the watch can only ever ADD an observation, never
+    invent one; an unreadable journal is retried to the bound and answers
+    the honest not-observed, same fail direction as the ping matrix."""
     if wait_s is None:
         wait_s = _amend_reload_wait_s()
     deadline = time.monotonic() + wait_s
     while True:
         try:
-            # Binary read, per-row lossy decode: `offset` is a byte offset (the
-            # text-mode wrapper's seek cookies are not), and an undecodable row
-            # must SKIP, not throw — review round 2 caught UnicodeDecodeError
-            # escaping from the stream read (the inner ValueError handler only
-            # covers json.loads) and killing the applied-amend reply AFTER
-            # graph.json and restart.request were committed. Observation is
-            # advisory; a replacement character parses as no JSON object and
-            # the durable not-observed answer survives a corrupt journal.
+            # Binary read, per-row STRICT decode: UnicodeDecodeError is a
+            # ValueError subclass, so the one handler skips both junk bytes
+            # and corrupt text. Review round 2 caught UnicodeDecodeError
+            # escaping the stream read and killing the applied-amend reply
+            # AFTER graph.json and restart.request were committed (the row
+            # must SKIP, not throw); round 3 caught a replacement-decoded
+            # row being CREDITED with a U+FFFD timestamp (the row must skip,
+            # not be repaired). Observation is advisory: a corrupt journal
+            # costs the observation, never the durable reply.
             with open(Path(r) / "events.jsonl", "rb") as f:
-                f.seek(offset)
                 for raw in f:
                     try:
-                        ev = json.loads(raw.decode("utf-8", "replace"))
+                        ev = json.loads(raw.decode("utf-8"))
                     except ValueError:
                         continue
                     if (isinstance(ev, dict) and ev.get("event") == "graph.reloaded"
+                            and token is not None and ev.get("amend") == token
                             and sha is not None and ev.get("sha") == sha):
                         return ev
         except OSError:
-            return None
+            pass   # unreadable journal this pass: retry until the bound
         if time.monotonic() >= deadline:
             return None
         time.sleep(poll_s)
@@ -5267,25 +5271,14 @@ def act_amend(args):
         if _stale:
             return _stale
         _base_rev = _graph_revision(r)
-        # est-sy342.50 (review round 2): the file-order boundary of THIS amend,
-        # taken BEFORE the head can move (under the same _graph_lock, so no
-        # other door writer sits between). events.jsonl is append-only, so
-        # every line appended from here on is inside the watch's range and a
-        # matching graph.reloaded can never fall below the scanner — the
-        # append/stat gap of the earlier shape (a runner consuming an
-        # already-pending marker reloads the new bytes and logs BETWEEN our
-        # graph.amended line and a stat taken after it) credited nothing and
-        # the reply said NOT observed over a journal that pairs amended ->
-        # reloaded(matching sha) in order. The identity rule carries the
-        # exclusion the later stat used to provide: the line must name the
-        # sha of the bytes THIS amend wrote, which cannot exist on disk before
-        # the replace below — so a prior cycle's reload (of identical bytes,
-        # logged before the boundary) still cannot be credited. iso-seconds ts
-        # would admit same-second ambiguity; the byte offset does not.
-        try:
-            _amend_ev_off = (r / "events.jsonl").stat().st_size
-        except OSError:
-            _amend_ev_off = None   # unreadable surface: no observation possible
+        # est-sy342.50 (review round 3): no file-order boundary is sampled
+        # any more. The credit below is the amend's OWN identity — the new
+        # graph revision, carried in the restart.request this apply writes
+        # and echoed by the runner — and an event naming that identity
+        # cannot predate the amend that minted it. A journal that does not
+        # exist yet (a detached run's first amend: the door creates it with
+        # its own graph.amended row) therefore costs nothing: the watch
+        # reads from byte zero and only rows naming THIS request can credit.
         (r / "amends.jsonl").open("a").write(
             json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                         "old": jload(r / "graph.json"), "new": new,
@@ -5297,8 +5290,10 @@ def act_amend(args):
         tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2))
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
-        # est-sy342.50 (review): the sha16 half of the new head is the identity
-        # the reload watch credits — it names the exact bytes THIS amend wrote.
+        # est-sy342.50 (review round 3): the FULL new revision is the identity
+        # the reload watch credits — the sha16 half names the bytes THIS amend
+        # wrote, the seq half makes the identity per-amend (A->B->A->B returns
+        # identical bytes under a newer sequence).
         _new_sha = _new_rev.split(":", 1)[1] if _new_rev else None
         _common.append_event(r, "graph.amended")
     # est-2ek.1.641: an applied amend re-proves routes through this submit's
@@ -5347,7 +5342,14 @@ def act_amend(args):
         mtmp = r / f"run.json.{os.getpid()}.tmp"
         mtmp.write_text(json.dumps(meta, ensure_ascii=False))
         os.replace(mtmp, r / "run.json")
-    (r / "restart.request").write_text("1")
+    # est-sy342.50 (review round 3): the marker CARRIES THE AMEND'S IDENTITY —
+    # the new graph revision — so the runner can echo WHICH request it consumed
+    # (content identifies bytes, not an amend). Atomic replace: the runner
+    # reads the content, and a truncate-then-write could hand it an empty
+    # identity and forfeit a real observation.
+    _rq = r / f"restart.request.{os.getpid()}.tmp"
+    _rq.write_text(_new_rev or "1")
+    os.replace(_rq, r / "restart.request")
     mode = _resume_after_action(r, consumed=lambda: not (r / "restart.request").exists())
     # est-sy342.21 ask 1: THE LANE VERDICT rides this response, not just events.jsonl.
     # A respawn started by this handoff dies at the boot clean-lane assert when a
@@ -5372,10 +5374,10 @@ def act_amend(args):
     # death this door already observed, so the recorded timestamp rides the
     # reply rather than being discarded with the runner.
     _reload_ev = None
-    if (_amend_ev_off is not None and preview.get("will_rerun")
+    if (preview.get("will_rerun")
             and (mode == "live" or (mode == "consumed" and _observed))):
         _reload_ev = _await_graph_reloaded(
-            r, _amend_ev_off, sha=_new_sha,
+            r, _new_rev, _new_sha,
             wait_s=(0.0 if mode == "consumed" else None))
     if _observed and _lane_wreckage:
         applies = ("amend durable; the re-drive is BLOCKED by the clean-lane assert: "
