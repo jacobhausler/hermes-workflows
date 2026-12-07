@@ -532,5 +532,88 @@ _ev = _scan(RUNS / "run-no-journal", _TOK, _SHA, wait_s=0.0)
 check("U-f a missing events file answers None (no throw, no invented observation)",
       _ev is None, str(_ev))
 
+# ---- T13: the PRODUCER pin — the committed row comes from the real restart --
+# branch (verdict item 5). Every other leg lets the test append the
+# graph.reloaded row itself; this one runs a real `wf.py run` subprocess (fake
+# worker sleeping on the prompt trigger, the test_stale_queued_spawn_byft8
+# pattern), amends THROUGH THE REAL DOOR so the marker bytes come from the
+# production write site, and recomputes the credit identity INDEPENDENTLY of
+# the door's own strings: the sha half is sha256[:16] of the graph.json bytes
+# on disk, the seq half the amend-ledger line count. Deleting `sha=rs.sha` or
+# `amend=_amend_id` from wf.py's restart branch — or hardcoding either —
+# reddens a committed row here; no simulation can hide a producer regression.
+import shutil, subprocess
+_PROD = RUNS / "prod-sy34250"
+shutil.rmtree(_PROD, ignore_errors=True)
+(_PROD / "nodes").mkdir(parents=True); (_PROD / "gates").mkdir()
+(_PROD / "graph.json").write_text(json.dumps(
+    {"name": "probe50prod", "nodes": [{"id": "slow", "type": "agent",
+                                       "goal": "QSLEEP 4", "timeout": 20}]}))
+(_PROD / "run.json").write_text(json.dumps(
+    {"hermes_bin": str(HERE / "fake"), "concurrency": 4, "node_timeout": 30}))
+_prod_env = dict(os.environ, WF_SEATS_DIR=str(HOME / "seats-prod"),
+                 WORKFLOW_MAX_SEATS="4",
+                 FAKE_LOG=str(HOME / "fake-prod.log"),
+                 FAKE_PROMPT_LOG=str(HOME / "prompts-prod.log"))
+_prod_out = []
+def _prod_run():
+    try:
+        _prod_out.append(subprocess.run(
+            [sys.executable, str(BUILD / "wf.py"), "run", _PROD.name],
+            env=_prod_env, capture_output=True, text=True, timeout=120).stdout)
+    except subprocess.TimeoutExpired:
+        _prod_out.append("TIMEOUT")
+_tp = threading.Thread(target=_prod_run, daemon=True); _tp.start()
+def _evs(_r):
+    try:
+        return [json.loads(l) for l in (_r / "events.jsonl").read_text().splitlines()
+                if l.strip()]
+    except OSError:
+        return []
+_started = False
+_t = time.time() + 30
+while time.time() < _t and not _started:
+    # the child row in the spawn ledger is the proven live-spawn signal
+    # (test_stale_queued_spawn_byft8); node lifecycle event names are not it.
+    _led = _PROD / "spawn-ledger.jsonl"
+    try:
+        _started = '"role": "child"' in _led.read_text()
+    except OSError:
+        pass
+    if not _started:
+        time.sleep(0.05)
+check("T13 setup: the real runner launched its fake worker", _started)
+outP = door.act_amend({"run_id": _PROD.name, "graph": {"nodes": [
+    {"id": "slow", "type": "agent", "goal": "QSLEEP 1", "timeout": 20}]}})
+check("T13 the real door applied the amend against the live runner",
+      outP.get("ok") is True, json.dumps(outP)[:300])
+# Recompute the identity the door credits, from the artifacts alone:
+_sha16 = hashlib.sha256((_PROD / "graph.json").read_bytes()).hexdigest()[:16]
+_seq = sum(1 for line in (_PROD / "amends.jsonl").open("r", encoding="utf-8")
+           if line.strip())
+_tp.join(120)
+check("T13 the real run completed under the amended definition (WORKFLOW_DONE)",
+      bool(_prod_out) and "WORKFLOW_DONE" in _prod_out[0], str(_prod_out)[:120])
+rowsP = [e for e in _evs(_PROD) if e.get("event") == "graph.reloaded"]
+check("T13 the real restart branch logged graph.reloaded", len(rowsP) >= 1,
+      json.dumps([e.get("event") for e in _evs(_PROD)])[:300])
+check("T13 restart.request was consumed (marker not left dangling)",
+      not (_PROD / "restart.request").exists())
+if rowsP:
+    _rowP = rowsP[-1]
+    check("T13 the PRODUCER echoes the identity of the request it consumed "
+          "(delete `amend=_amend_id` from wf.py and this leg reddens)",
+          _rowP.get("amend") == f"{_seq}:{_sha16}", json.dumps(_rowP))
+    _amend_parts = str(_rowP.get("amend") or "").split(":")
+    check("T13 the echoed identity is per-amend (seq:sha16, never a constant): "
+          "(hardcode the echo and this leg reddens)",
+          len(_amend_parts) == 2 and _amend_parts[0] == str(_seq)
+          and len(_amend_parts[1]) == 16
+          and all(c in "0123456789abcdef" for c in _amend_parts[1]),
+          json.dumps(_rowP))
+    check("T13 the PRODUCER stamps the sha of the bytes its load actually read "
+          "(delete `sha=rs.sha` from wf.py and this leg reddens)",
+          _rowP.get("sha") == _sha16, json.dumps(_rowP))
+
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)
