@@ -401,16 +401,18 @@ def _view(r, full=False, lock_state=None):
                 # this key and never borrows the aggregate above it. Nodes with
                 # no item files keep the exact pre-2.0 payload (absent key).
                 irec = {}
-                try:
-                    for p in sorted((r / "nodes").glob(f"{nid}.*.json")):
-                        stem = p.name[:-5]
-                        idx = stem[len(nid) + 1:] if stem.startswith(nid + ".") else ""
-                        if idx.isdecimal():
-                            ifr = common.node_facts(r, nid, index=int(idx))
-                            if isinstance(ifr, dict):
-                                irec[int(idx)] = ifr
-                except OSError:
-                    pass
+                # 2.1 (est-sy342.40, exact-head hold 3): the enumeration is the
+                # ONE ledger seam — name-shaped AND ownership-shaped — so a
+                # decimal row the graph gives to another node (`fan.7` beside
+                # the fan `fan`) is that node's own facts under its own id, not
+                # item 7 of somebody else's pick; and a node with no declared
+                # fan-out has no per-item rows to show (the same reading the
+                # metrics branch below already applies to `byid_pub`).
+                for _idx, _p in common.fan_item_record_paths(r, byid_pub.get(nid, {}),
+                                                             byid_pub):
+                    ifr = common.node_facts(r, nid, index=int(_idx))
+                    if isinstance(ifr, dict):
+                        irec[int(_idx)] = ifr
                 if irec:
                     nodes[nid]["item_records"] = irec
             # metrics: node-level = the node's own child, or the fold of its items' children.

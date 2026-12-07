@@ -98,6 +98,17 @@ mirrored rules):
     block over the dotted id with the dotted sibling node in the ledger
     namespace, and the starts asserted against the actual spawn trace.
     wfcommon.fan_item_record_id is the ONE predicate; nothing re-derives it.
+  O ledger-ownership law (run 11, exact-head hold 3 on #835): the NAME law is
+    necessary and not sufficient, because a filename carries neither fact that
+    decides ownership — that the writer DECLARES a fan-out, and that the row's
+    name is not another node's id. `fan.7` beside the fan `fan`, and `fix.7`
+    beside a `fix` that is no fan at all, are the two shapes the holds struck:
+    the door's redrive scan archived and unlinked a receipt the fan never wrote,
+    the rework round re-spawned the child (test_rework_bounded_790 legE3/legE4),
+    a foreign lane's running row was handed out as this lane's kill handle, and
+    the adoption face listed an item index no roster holds. The ONE enumeration
+    seam (wfcommon.fan_item_record_paths) now reads the graph, and every consumer
+    hands it the graph.
 
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style, as
 #692's). Children are tests/fake_hermes.py under FAKE_MODE=create_fail with
@@ -972,6 +983,139 @@ check("N8 (teeth: the ledger glob claiming this node's record as item 7report, w
       and side_calls10 == 0,
       json.dumps({"bytes_moved": rec_sha(r10, DSIDE) != sha10_side,
                   "status": rec_opt(r10, DSIDE).get("status"), "calls": side_calls10}))
+
+# ============ run 11: O — the LEDGER OWNERSHIP LAW (exact-head hold 3) =======
+# Holds 1 and 2 on this branch struck one inference twice, and the third hold
+# named it: that the SHAPE of a record's name proves which fan wrote it. The
+# name law added for hold 2 (`fan_item_record_id`) rejects `fan.7report`, but
+# `<fan id>.<decimal>` IS an item-record name, so the sibling node `fan.7` was
+# still claimed as item 7 of `fan`, and a target that declares no fan-out at all
+# (`fix` beside `fix.7`) was still claiming a ledger it never wrote. A filename
+# cannot carry either deciding fact — which node ids exist, and which of them
+# declare a fan-out — so the ONE enumeration seam now asks the GRAPH, and every
+# consumer hands it the graph. Run 11 pins that seam and the three read seams
+# that consume it (the door's redrive scan, the kill/steer handle lookup, the
+# adoption/liveness enumeration) over a hand-built graph: no child, no clock, no
+# runner. The rows are the worst case the layout allows — the decimal sibling's
+# aggregate carries the FAN's fingerprint, so the efp half that already protects
+# the seed path is deliberately blind here and only ownership can refuse it.
+C = door._common
+R11 = RUNS / "fx40-own"
+(R11 / "nodes").mkdir(parents=True)
+O_NODES = [
+    {"id": "fan", "type": "agent", "goal": "GOAL-FX40 fan",
+     "fanout": {"items": ["alpha", "beta", "gamma", "delta"], "goal": "member {item}"}},
+    {"id": "fan.2", "type": "agent", "goal": "GOAL-FX40 SIB-INRANGE"},
+    {"id": "fan.9", "type": "agent", "goal": "GOAL-FX40 SIB-OUT"},
+    {"id": "fix", "type": "agent", "goal": "GOAL-FX40 fixer"},
+    {"id": "fix.7", "type": "agent", "goal": "GOAL-FX40 SIB-NONFAN"},
+    {"id": "fix.8", "type": "agent", "goal": "GOAL-FX40 SIB-NONFAN2"},
+    {"id": "wave.batch", "type": "agent", "goal": "GOAL-FX40 dotted",
+     "fanout": {"items": ["d0", "d1", "d2"], "goal": "member {item}"}},
+    {"id": "wave.batch.2", "type": "agent", "goal": "GOAL-FX40 SIB-DOTTED"},
+    {"id": "wave.batch.1report", "type": "agent", "goal": "GOAL-FX40 SIB-NONDEC"},
+]
+BYID11 = {n["id"]: n for n in O_NODES}
+TOKEN = sys.argv[0]                     # an exact argv token of this very process
+
+
+def own_rec(stem, status, of, **kw):
+    """One node record under the shipped validity law: `efp` of the def `of`,
+    plus whatever liveness fields the caller names (a real `running` row carries
+    pid/skey; a pre-Popen marker carries pid=None + skey)."""
+    rec = {"node": stem, "status": status, "skey": f"wf-own:{stem}",
+           "efp": C.efp(BYID11, of), "started": "2026-12-07T00:00:00+00:00"}
+    rec.update(kw)
+    (R11 / "nodes" / f"{stem}.json").write_text(json.dumps(rec))
+    return rec
+
+
+own_rec("fan.0", "done", BYID11["fan"])
+own_rec("fan.1", "failed", BYID11["fan"])
+own_rec("fan.2", "failed", BYID11["fan"])                      # sibling's aggregate, wearing the FAN's efp
+own_rec("fan.3", "running", BYID11["fan"], pid=os.getpid(), skey=TOKEN)
+own_rec("fan.9", "running", BYID11["fan"], pid=os.getpid(), skey=TOKEN)     # ditto, out of range
+own_rec("fix.7", "running", BYID11["fix.7"], pid=None)         # pre-Popen marker: counts live
+own_rec("fix.8", "failed", BYID11["fix.8"])
+own_rec("wave.batch.0", "done", BYID11["wave.batch"])
+own_rec("wave.batch.1", "failed", BYID11["wave.batch"])
+own_rec("wave.batch.2", "running", BYID11["wave.batch.2"], pid=None)
+own_rec("wave.batch.1report", "done", BYID11["wave.batch.1report"])
+(R11 / "graph.json").write_text(json.dumps({"nodes": O_NODES}))
+
+
+def own_paths(node):
+    """The ONE enumeration seam, graph in scope. The held head takes a bare id
+    and infers ownership from the filename, so a refusal to accept the graph IS
+    the red: at that head no seam can tell a leg from a neighbour's receipt."""
+    try:
+        return [(i, p.name) for i, p in C.fan_item_record_paths(R11, node, BYID11)]
+    except TypeError:
+        return "NO GRAPH AUTHORITY (TypeError: the seam takes an id and guesses)"
+
+
+def own_handles(nid):
+    try:
+        return sorted(str(h.get("skey")) for h in C.spawn_record_live(R11, nid, BYID11))
+    except TypeError:
+        return ["NO GRAPH AUTHORITY (TypeError: the seam takes an id and guesses)"]
+
+
+check("O1 (red at 3d0d6354: the seam enumerated by filename, so the fan's ledger held "
+      "the sibling nodes' aggregates as items 2 and 9) a fan's ledger is what the graph "
+      "says it is: its own three item rows, and neither the in-range nor the out-of-range "
+      "decimal sibling",
+      own_paths(BYID11["fan"]) == [("0", "fan.0.json"), ("1", "fan.1.json"),
+                                   ("3", "fan.3.json")],
+      json.dumps(own_paths(BYID11["fan"])))
+check("O2 (red at 3d0d6354: `fix.[0-9]*` claimed the aggregates of `fix.7` and `fix.8` "
+      "for a node that declares no fan-out) a node with no declared fan-out owns no item "
+      "ledger, whatever names sit beside it",
+      own_paths(BYID11["fix"]) == [], json.dumps(own_paths(BYID11["fix"])))
+check("O3 (teeth both ways — a cure that excluded every dotted suffix would redden "
+      "this) the dotted fan keeps its own legs and refuses only what the graph gives "
+      "elsewhere: `wave.batch.0/.1` are items, `wave.batch.2` is a node, "
+      "`wave.batch.1report` never was a leg",
+      own_paths(BYID11["wave.batch"]) == [("0", "wave.batch.0.json"),
+                                          ("1", "wave.batch.1.json")],
+      json.dumps(own_paths(BYID11["wave.batch"])))
+_pres11, _fail11, _start11 = C.fan_item_replay_scan(R11, BYID11, BYID11["fan"])
+check("O4 (red at 3d0d6354 on the DOOR's own computation: the failed delete-set held "
+      "the sibling's record, so one redrive archived and unlinked a receipt the fan "
+      "never wrote) the door's redrive scan claims item 0 done and item 1 failed, and "
+      "names no sibling",
+      sorted(_pres11) == ["0"] and sorted(_start11) == ["3"]
+      and sorted(p.name for p in _fail11) == ["fan.1.json"],
+      json.dumps({"preserved": sorted(_pres11), "started": sorted(_start11),
+                  "failed": sorted(p.name for p in _fail11)}))
+_pres_fix, _fail_fix, _start_fix = C.fan_item_replay_scan(R11, BYID11, BYID11["fix"])
+check("O4b the same scan over a non-fan node claims nothing at all (the delete-set is "
+      "the shape-free half of the NAME law, not of the OWNERSHIP law)",
+      _pres_fix == {} and _start_fix == [] and _fail_fix == [],
+      json.dumps({"preserved": _pres_fix, "started": _start_fix,
+                  "failed": [p.name for p in _fail_fix]}))
+check("O5 (red at 3d0d6354: a foreign lane's running record was returned as THIS lane's "
+      "handle — and for `fix`, a node with no fan-out at all) the kill/steer handle set "
+      "is exactly the lane's own live rows, and every sibling keeps its own handle",
+      own_handles("fan") == [TOKEN] and own_handles("wave.batch") == []
+      and own_handles("fix") == [] and own_handles("fan.9") == [TOKEN]
+      and own_handles("fix.7") == ["wf-own:fix.7"],
+      json.dumps({n: own_handles(n) for n in ("fan", "wave.batch", "fix", "fan.9", "fix.7")}))
+_live11 = C._active_spawns(R11, BYID11["fan"], BYID11)
+check("O6 (red at 3d0d6354: the adoption/liveness enumeration listed item 9 beside item "
+      "3, because the sibling's row wore the fan's fingerprint and the efp half could not "
+      "refuse it) the live-children face sees one item — the fan's own leg 3",
+      sorted(x["index"] for x in _live11) == [3],
+      json.dumps([{"index": x["index"], "skey": x.get("ledger_skey")} for x in _live11]))
+check("O7 (teeth: a cure that trusted the caller's dict over the graph) the CURRENT def "
+      "in the graph wins: a stale copy of the fan node with no fanout still enumerates the "
+      "ledger the graph declares, and a stale copy with a phantom fanout enumerates nothing",
+      own_paths({"id": "fan", "type": "agent"}) == [("0", "fan.0.json"), ("1", "fan.1.json"),
+                                                    ("3", "fan.3.json")]
+      and own_paths({"id": "fix", "type": "agent", "fanout": {"items": []}}) == [],
+      json.dumps({"fan": own_paths({"id": "fan", "type": "agent"}),
+                  "fix": own_paths({"id": "fix", "type": "agent", "fanout": {"items": []}})}))
+
 
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",

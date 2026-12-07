@@ -5166,6 +5166,17 @@ def is_external_kill(reason):
 #       fan silently deleted a node outside the cone and re-spawned it.
 # Every reader of a fan's ledger therefore asks ONE question of a filename —
 # `fan_item_record_id` — and nothing re-derives identity from a shape again.
+# THE LEDGER OWNERSHIP LAW (exact-head hold 3 on #835). The name predicate is
+# necessary and not sufficient, because a name carries neither fact that
+# decides ownership: a decimal row is a leg only of a node that DECLARES a
+# fan-out (`fix.7.json` is the aggregate of the non-fan node `fix.7`, never a
+# leg of the fixer `fix`), and no row whose name is another node's id is
+# anybody's leg (`fan.7.json` is the aggregate of the node `fan.7`, and the fan
+# `fan` with two items has no item 7 that could own it). Both were holds: one
+# claim from a filename silently deleted an independent node's receipt, and a
+# reader that skipped the claim step went on treating a foreign record as this
+# node's live work. Ownership is therefore read from the GRAPH at the ONE
+# enumeration seam below, and every consumer hands that seam the graph.
 def fan_item_record_id(node_id, name):
     """The ONE fan-item identity law: the decimal item index when filename
     `name` is node `node_id`'s OWN item record, else None. The id matches as a
@@ -5174,26 +5185,45 @@ def fan_item_record_id(node_id, name):
     `fan.7report.json` is the aggregate of the node `fan.7report` and never a
     leg of `fan`). Node ids carry no glob metacharacters ([A-Za-z0-9_.-] per
     the validator), which is what lets callers use a cheap literal-prefix glob
-    as a prefilter and confirm here."""
+    as a prefilter and confirm here. Name-shaped, deliberately not
+    ownership-shaped: `fan_item_record_paths` adds the graph half that says
+    whether this node has an item ledger at all."""
     m = re.fullmatch(re.escape(str(node_id)) + r"\.([0-9]+)\.json\Z", str(name))
     return m.group(1) if m else None
 
-def fan_item_record_paths(r, node_id):
-    """[(index, path)] for every item record this fan node owns, in the named
+def fan_item_record_paths(r, node, byid):
+    """[(index, path)] for every item record this fan node OWNS, in the named
     scan order (sorted filenames, est-1n7gx). The glob is a prefilter, never
-    the law: a dotted id makes `<id>.[0-9]*` reach an unrelated node's
-    aggregate, so every hit is confirmed by `fan_item_record_id` before it is
-    claimed. A missing or unreadable nodes dir means the ledger is absent, not
-    corrupt, and yields no records."""
+    the law: a hit is claimed only when the graph agrees this node wrote it
+    (the LEDGER OWNERSHIP LAW above). `node` is the node whose ledger is asked
+    for, and the CURRENT def in `byid` wins whenever the graph knows the id, so
+    a stale node dict can neither invent a ledger nor erase one. A name the
+    graph does not know has no fan-out fact to consult and yields no records —
+    unless the caller's own dict declares a fan-out, which is the kill/steer
+    handle law (bd_2026-11-13-oaro O-9) deliberately over-claiming one more
+    handle rather than refusing a live child whose node an amend just dropped.
+    A missing or unreadable nodes dir means the ledger is absent, not corrupt,
+    and yields no records."""
+    nid = node.get("id") if isinstance(node, dict) else str(node)
+    cur = (byid or {}).get(nid)
+    if isinstance(cur, dict):
+        if not cur.get("fanout"):
+            return []                # the graph says: this node has no ledger
+    elif not isinstance(node, dict) or not node.get("fanout"):
+        return []                    # unknown to the graph, undeclared by hand
     out = []
     try:
-        cands = sorted((Path(r) / "nodes").glob(f"{node_id}.*.json"))
+        cands = sorted((Path(r) / "nodes").glob(f"{nid}.*.json"))
     except OSError:
         return out
     for p in cands:
-        _idx = fan_item_record_id(node_id, p.name)
-        if _idx is not None:
-            out.append((_idx, p))
+        _idx = fan_item_record_id(nid, p.name)
+        # `<id>.<decimal>` that is also a NODE's id is that node's aggregate:
+        # one path cannot carry both facts, and the graph's word resolves it
+        # toward the node — the leg re-runs, a receipt is never deleted.
+        if _idx is None or f"{nid}.{_idx}" in (byid or {}):
+            continue
+        out.append((_idx, p))
     return out
 
 def fan_item_replay_scan(r, byid, node, memo=None):
@@ -5206,7 +5236,7 @@ def fan_item_replay_scan(r, byid, node, memo=None):
     # `running` rows are not claims at all (exact-head hold 2: claiming them
     # advertised item bytes the wholesale re-launch overwrites).
     static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
-    for _idx, p in fan_item_record_paths(r, n["id"]):
+    for _idx, p in fan_item_record_paths(r, n, byid):
         try:
             irec = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
@@ -6533,7 +6563,7 @@ def _spawn_rec_identity(rec):
             "skey": title, **({"ppid": ppid} if isinstance(ppid, int) and ppid > 0 else {})}
 
 
-def spawn_record_live(r, nid):
+def spawn_record_live(r, nid, byid):
     """bd_2026-11-13-oaro (overwatch O-9): the KILL/STEER handle for a lane is
     keyed by the SPAWN RECORD, not by current graph membership. An amendment
     may drop a node's graph entry while its child is still running; the
@@ -6547,14 +6577,20 @@ def spawn_record_live(r, nid):
     _spawn_rec_identity code the adoption law uses. A pre-Popen marker (pid not
     yet stamped) counts as live: the kill is then refused at the child's own
     launch seam, and the kill marker keeps it refused — a killed lane stays
-    killed. The item half rides the ledger name law (fan_item_record_paths,
-    est-sy342.40): the old `<nid>.[0-9]*.json` glob also matched an independent
-    node's own aggregate (`fan.7report` under the fan `fan`), and a foreign
-    lane's handle is not this lane's to return.
+    killed. The item half rides the ledger name law AND the ledger ownership law
+    (fan_item_record_paths, est-sy342.40). The old `<nid>.[0-9]*.json` glob
+    matched an independent node's own aggregate on either half — `fan.7report` by
+    name shape, `fan.7` or `fix.7` (exact-head hold 3) because a decimal tail
+    proves nothing about who wrote the row — and a foreign lane's handle is not
+    this lane's to return. A name the graph knows is enumerated by the graph's
+    word; an amended-away name has no def to consult, so the handle law
+    over-claims by shape (one extra handle beats stranding a live child).
     """
     out = []
     nd = Path(r) / "nodes"
-    for path in [nd / f"{nid}.json", *[p for _i, p in fan_item_record_paths(r, nid)]]:
+    _nd = (byid or {}).get(nid) or {"id": nid, "fanout": {}}
+    for path in [nd / f"{nid}.json",
+                 *[p for _i, p in fan_item_record_paths(r, _nd, byid or {})]]:
         rec = jload(path)
         if not isinstance(rec, dict) or rec.get("status") != "running":
             continue
@@ -6622,23 +6658,21 @@ def _active_spawns(r, n, byid):
     """All verified uncommitted child identities, never historical DB liveness.
     A live runner's own ledger-proven child in a foreign pid namespace is listed
     too, marked verified=False (est-2ek.1.818). The item half is the ledger name
-    law (fan_item_record_paths, est-sy342.40) — the same confirmation the index
-    extraction below already applied, now deciding the enumeration too."""
-    records = [r / "nodes" / f"{n['id']}.json"]
-    if n.get("fanout"):
-        records.extend(p for _i, p in fan_item_record_paths(r, n["id"]))
+    law AND the ledger ownership law (fan_item_record_paths, est-sy342.40): a
+    node that declares no fan-out owns no ledger to enumerate, and a row whose
+    name is another node's id is that node's live child, never this node's item.
+    The index rides the same enumeration, so no filename is re-parsed here."""
+    records = [(r / "nodes" / f"{n['id']}.json", None)]
+    records.extend((p, int(_i)) for _i, p in fan_item_record_paths(r, n, byid))
     active = []
-    for path in records:
+    for path, _idx in records:
         rec = jload(path)
         v = _verify_spawn_rec(n, byid, rec) or _foreign_ns_spawn(r, n, byid, rec)
         if v and isinstance(rec, dict):
             # Keep the verified attempt title for liveness/session joins, and
             # the exact stored key for the ledger's distinct representation.
-            item = re.fullmatch(re.escape(n["id"]) + r"\.([0-9]+)\.json", path.name)
-            active.append({**v, "ledger_skey": rec["skey"],
-                           "index": int(item[1]) if item else None})
+            active.append({**v, "ledger_skey": rec["skey"], "index": _idx})
     return active
-
 def _progress_for(r, n):
     """#128 artifact-mtime progress channel: the write-first file IS the heartbeat.
     The child work dir <run>/work/<node>[.<i>]/ (child_work_dir, wf.py — the dir

@@ -3572,8 +3572,8 @@ def _rework_steering(run, nid, nodes):
                        json.dumps(face.get("feedback"), ensure_ascii=False, default=str)))
     return None
 
-def _rework_record_unlink(run, cid):
-    """Unlink one node's WHOLE committed ledger: the aggregate record AND its
+def _rework_record_unlink(run, cid, byid):
+    """Unlink one node's WHOLE committed ledger: the aggregate record AND the
     fan-out item records (nodes/<id>.<i>.json — the stem shape
     wfcommon.fan_item_replay_scan reads). est-sy342.40 (exact-head hold 1):
     the wave now consults that scan for replay-preservation, so an
@@ -3584,29 +3584,44 @@ def _rework_record_unlink(run, cid):
     only at the round's transition points, so legs the round itself has
     already committed recover by the ordinary scan on a mid-round resume.
 
-    The item half is the LEDGER NAME LAW, not a wildcard (exact-head hold 2 on
-    #835): `wfcommon.fan_item_record_paths` claims the records whose names carry
-    this node's FULL id and a decimal index. `glob(f"{cid}.[0-9]*.json")` looked
-    equivalent and was not — a valid graph may hold an independent node named
-    `fan.7report`, whose own aggregate record matches that pattern for the fan
-    `fan`, so a round that invalidated the fan deleted an unrelated node's
-    receipt and re-spawned it (test_rework_bounded_790 legE2, red at 340b3ad0)."""
-    _nd = Path(run) / "nodes"
-    for _p in [_nd / f"{cid}.json",
-               *(_p for _i, _p in wfcommon.fan_item_record_paths(run, cid))]:
+    Which item records that hand may touch is the LEDGER NAME LAW and the LEDGER
+    OWNERSHIP LAW, not a wildcard — both halves live in
+    `wfcommon.fan_item_record_paths`, and this seam hands it the graph. Hold 2
+    struck the name half: `glob(f"{cid}.[0-9]*.json")` matched the aggregate of
+    an independent node `fan.7report`, so a round that invalidated the fan
+    deleted an unrelated node's receipt and re-spawned it (legE2, red at
+    340b3ad0). Hold 3 struck the ownership half, which the name predicate cannot
+    express: a valid graph may hold the node `fan.7` beside the fan `fan` — that
+    aggregate IS the item-record shape, and only the graph's NODE SET says whose
+    record it is (a roster bound would still read `fan.2` as item 2 of a
+    three-item fan, and the filename gives no answer at all) — and a target that
+    declares no fan-out owns no ledger at all, so `fix.7` is not the fixer's to
+    drop either. A record the
+    graph assigns to another node (or to no fan) survives the round byte-exact
+    at its own session key; the round's chain still re-runs its own ledger
+    (legE3/legE4, red at 3d0d6354). A name the graph no longer knows has no
+    fan-out fact to consult and drops its aggregate only: an amended-away fan's
+    item rows are inert residue, since every reader claims rows through the
+    graph too."""
+    _nd = (byid or {}).get(cid)
+    if not isinstance(_nd, dict):
+        _nd = {"id": cid}          # an amended-away name: aggregate only
+    for _p in [(Path(run) / "nodes" / f"{cid}.json"),
+               *(_p for _i, _p in wfcommon.fan_item_record_paths(run, _nd, byid or {}))]:
         try:
             os.unlink(_p)
         except OSError:
             pass
 
 
-def _rework_invalidate(run, states, cids):
+def _rework_invalidate(run, states, cids, byid):
     """Unlink the committed records of `cids` and read the pass-state PENDING,
     so the SAME pass's ordinary ready pick re-drives them (the settle mechanism,
     reused for the round chain — a transition pass that launched nothing would
-    fall through to `graph stuck`)."""
+    fall through to `graph stuck`). The graph rides the unlink so a decimal row
+    owned by another node is never taken as this cid's ledger."""
     for cid in cids:
-        _rework_record_unlink(run, cid)
+        _rework_record_unlink(run, cid, byid)
         states[cid] = "pending"
 
 
@@ -3652,7 +3667,7 @@ def _rework_settle(run, n, byid, face, settled, inter=()):
         if cid in (nid, face["to"]) or cid in inter \
                 or isinstance((byid.get(cid) or {}).get("rework"), dict):
             continue
-        _rework_record_unlink(run, cid)   # est-sy342.40: WHOLE ledger, both
+        _rework_record_unlink(run, cid, byid)   # est-sy342.40: WHOLE ledger, both
                                           # file shapes (see the helper)
     rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
     rec["rework"] = {"rounds": face["round"], "to": face["to"], "settled": settled}
@@ -3745,7 +3760,7 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                     round=face["round"], why="rework target failed")
                 continue
             if _h == face.get("replaces"):   # the anchored commit is still the live
-                _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
+                _rework_invalidate(run, states, {tgt}, rs.byid)   # one: re-drive the fixer by
                 states[nid] = "running"      # unlinking (pending alone dies with
                 continue                     # the pass — the unlink IS the state)
             if st_t in ("done", "partial"):  # the new fix landed -> the round
@@ -3759,7 +3774,7 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 # is durable (the MF3b settle law, #795 review MF2): a hard exit in
                 # this window resumes to a re-driven chain, never to a stale in-round
                 # commit certified as current by the re-review downstream of it.
-                _rework_invalidate(run, states, inter | {nid})
+                _rework_invalidate(run, states, inter | {nid}, rs.byid)
                 _rework_face_save(run, nid, face)
                 continue
             # Target gone (a sibling carrier's re-drive unlinked it) or skipped:
@@ -3827,7 +3842,7 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             # UNLINK lands it before the same pass's ready pick, so a transition
             # pass never falls through to `graph stuck` and no re-derived state
             # ever reads an in-loop commit as done.
-            _rework_invalidate(run, states, inter | {tgt})
+            _rework_invalidate(run, states, inter | {tgt}, rs.byid)
             states[nid] = "running"
             log(run, "node.rework_round", node=nid, to=tgt, round=face["round"],
                 max_iters=face["max_iters"])

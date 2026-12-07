@@ -569,16 +569,18 @@ def _reap_silent_death(r):
         events = [{"ts": now_iso, "event": "runner.reaped", "prev_pid": pid, "reason": reason}]
         for n in graph.get("nodes", []):
             paths = [(r / "nodes" / f"{n['id']}.json", None)]
-            if n.get("fanout"):
-                # est-sy342.40 (the ledger name law): the item half comes from
-                # wfcommon.fan_item_record_paths, which confirms the FULL id and
-                # a decimal index. The glob-and-strip shape claimed any
-                # `<id>.<digit>...json`, so the aggregate record of an
-                # independent node `fan.7report` was filed as item `7report` of
-                # the fan `fan` — one death wrote two claims, the second with an
-                # index no roster holds.
-                paths.extend((p, _idx) for _idx, p in
-                             _common.fan_item_record_paths(r, n["id"]))
+            # est-sy342.40 (the ledger name law AND the ledger ownership law):
+            # the item half comes from _common.fan_item_record_paths, which
+            # confirms the FULL id, a decimal index, and the two graph facts a
+            # filename cannot carry — that this node declares a fan-out, and
+            # that the row's name is not another node's id. The glob-and-strip
+            # shape claimed any `<id>.<digit>...json`, so the aggregate record
+            # of an independent node (`fan.7report` by name shape, `fan.7` by
+            # pure name) was filed as an item of the fan `fan` — one death wrote
+            # two claims, the second with an index no roster holds, and the
+            # second one another node's whole record.
+            paths.extend((p, _idx) for _idx, p in
+                         _common.fan_item_record_paths(r, n, byid))
             for p, idx in paths:
                 if _common.node_rec(r, n, byid)[0] != "pending":
                     continue   # committed truth (done/partial/failed) is never a false claim
@@ -4731,7 +4733,7 @@ def act_steer(args):
         # accepts the line; the delivery note below is honest that no next
         # spawn is scheduled for an amended-away node (bake-at-spawn is the one
         # guaranteed channel).
-        if not _common.spawn_record_live(r, str(args.get("node") or "")):
+        if not _common.spawn_record_live(r, str(args.get("node") or ""), byid):
             return {"error": "no such node"}
         node = {"id": args.get("node"), "type": "agent"}
         node_status = "running"
@@ -5320,7 +5322,9 @@ def act_kill(args):
     if bad:
         return bad
     graph = jload(r / "graph.json", {}) or {}
-    if nid not in {n.get("id") for n in graph.get("nodes") or []}:
+    byid = {n["id"]: n for n in graph.get("nodes") or []
+            if isinstance(n, dict) and n.get("id")}
+    if nid not in byid:
         # bd_2026-11-13-oaro (overwatch O-9): an amendment may drop a node's
         # graph entry while its child is still running. The kill handle is
         # keyed by the SPAWN RECORD, not by current graph membership — the
@@ -5329,7 +5333,7 @@ def act_kill(args):
         # the NEW graph strands a live child the kill could still reach (run
         # 20261201-174544: an amend stranded 25 minutes behind exactly such an
         # unkillable sibling).
-        if not _common.spawn_record_live(r, nid):
+        if not _common.spawn_record_live(r, nid, byid):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
