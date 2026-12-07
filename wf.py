@@ -2218,15 +2218,27 @@ def _wake_coalesce_check(run, event, key, now=None, window=None, refire=False):
     except Exception:
         return True   # fall-through law: the coalescer never eats a transition
 
-def _wake_recheck_armed(run, event):
-    """est-sy342.22: does the coalescer hold a trailing re-check for this
-    event RIGHT NOW? For a coalesced notice this is the only re-drive it ever
-    gets (admission writes pending:false; only a duplicate inside the open
-    window re-arms), so a miss beside a false marker is a loss like any other
-    event the redrive machinery does not hold."""
+def _wake_recheck_armed(run, event, key):
+    """est-sy342.22: does the coalescer hold a trailing re-check RIGHT NOW?
+    For a coalesced notice this is the only re-drive it ever gets (admission
+    writes pending:false; only a duplicate inside the open window re-arms),
+    so a miss beside a false marker is a loss like any other event the
+    redrive machinery does not hold.
+    est-sy342.45 (r807d follow-up): the promise binds to the EXACT wake key,
+    not to the event class. A controlled overlapping wave proved why: waves
+    share one event class and one marker slot, so a second wave's suppression
+    arms the re-check under ITS key while the first wave's miss reads
+    `pending:true` and calls itself deferred — a retry promise for an
+    instance the re-check will never re-drive. A miss therefore defers only on
+    a marker that names its own key. The comparison runs over a canonical JSON
+    rendering of both sides: the marker round-trips through json.dumps, so a
+    container key would not compare equal to its raw value."""
     try:
         st = jload(_wake_marker_path(run, event), None)
-        return isinstance(st, dict) and bool(st.get("pending"))
+        if not isinstance(st, dict) or not st.get("pending"):
+            return False
+        dump = lambda v: json.dumps(v, sort_keys=True, default=str)  # noqa: E731
+        return st.get("event") == event and dump(st.get("key")) == dump(key)
     except Exception:
         return False
 
@@ -2317,7 +2329,12 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        (missing_endpoint | http_status | redirect |
 #                        timeout | transport | native_* | notify_prep).
 #                        notice.deferred promises a re-drive; notice.drop
-#                        means nothing will retry.
+#                        means nothing will retry. For the coalescer term the
+#                        promise binds to the marker's EXACT key, not its
+#                        event class: one slot per event, so a re-check armed
+#                        by a sibling wave under another key re-drives that
+#                        instance and promises nothing to this one
+#                        (est-sy342.45).
 #   NoticeRouteStamp   — notice_route.json {"reachable", "error_class",
 #                        "at"} — written at runner admission (E11: the
 #                        accepted run states its drop risk, not a silent
@@ -2975,7 +2992,8 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     `retry_queued` decides how an undelivered miss NAMES itself (est-sy342.22):
     True/False = the caller knows a re-drive is/isn't armed (terminal ladder
     rungs; finalize's last boundary); unset = observe the open cascade record
-    or the coalescer's trailing re-check. A miss with a re-drive armed says
+    or the coalescer's trailing re-check FOR THIS EXACT KEY (est-sy342.45). A
+    miss with a re-drive armed says
     notice.deferred with the retry handle; any other miss says notice.drop,
     the loss main reported.
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
@@ -3109,13 +3127,15 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             # a re-drive is ARMED for this instance: the caller declares one
             # (a terminal-ladder rung still to fire, finalize's last-boundary
             # False), else an open cascade record (the caller passes the
-            # `cascade` trio it holds) or an armed trailing re-check keeps it.
-            # Retryability alone promises nothing: with nothing armed this is
-            # the loss main reported.
+            # `cascade` trio it holds) or a trailing re-check armed on THIS
+            # exact wake key (est-sy342.45: the coalescer's slot is per event,
+            # so an armed re-check under a sibling wave's key promises nothing
+            # here). Retryability alone promises nothing: with nothing armed
+            # this is the loss main reported.
             _notice_miss(run, event, rec,
                          deferred=(retry_queued if retry_queued is not None
                                    else isinstance(cascade, dict)
-                                   or _wake_recheck_armed(run, event)))
+                                   or _wake_recheck_armed(run, event, key)))
         if _d is True:
             return "delivered"
         if _d is False:
