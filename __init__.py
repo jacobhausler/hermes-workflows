@@ -265,13 +265,14 @@ def _input_graph(args, *, run_id=False, library=False):
         # library_not_found nudge — the walk never raises, a typo never reads
         # as a silently broken entry.
         try:
-            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy roots stay replayable
+            _probed = []
+            raw = jload(_lib_read(args["from"], _probed))   # F1 #14: legacy roots stay replayable
         except ValueError as e:
             return None, {"error": str(e)}
         entry = _common.library_entry(raw)
         graph = entry.get("graph")
         if graph is None:
-            return None, _from_unknown_error(args["from"])
+            return None, _from_unknown_error(args["from"], _probed)
         # l8i (instance-label-first law): an envelope's meta.description is
         # instance datum — inject it when the graph root has no non-empty one.
         _gd = graph.get("description")
@@ -2016,21 +2017,32 @@ def _packaged_general_root():
     Resolution order: runs_root library > legacy launch-root library > packaged."""
     return Path(__file__).resolve().parent / "library" / _GENERAL_PREFIX
 
-def _lib_read(name):
+def _lib_read(name, probed=None):
     """READ resolver mirroring find_run: resolved first, legacy only for an EXISTING
     graph absent from the resolved root, and — for `general/<name>` (#51) — the
     packaged starter set LAST. Returns the path whether or not it exists
-    (callers keep their own None/not-exists handling on the primary shape)."""
+    (callers keep their own None/not-exists handling on the primary shape).
+    est-orcj9.65 round 3: when `probed` is a list, every candidate path this
+    resolver STATS is appended in probe order — the library_not_found reply
+    reports the roots the lookup actually consulted, so a private shadow that
+    short-circuits the chain cannot be reported as "searched packaged"."""
     p = _lib_path(name)
+    if probed is not None:
+        probed.append(p)
     if not p.exists():
         n = str(name or "").strip().lower()
         if n.startswith(_GENERAL_PREFIX) and LIB_OK.match(n[len(_GENERAL_PREFIX):]):
             packaged = _packaged_general_root() / f"{n[len(_GENERAL_PREFIX):]}.json"
-            if packaged != p and packaged.exists():
-                return packaged
+            if packaged != p:
+                if probed is not None:
+                    probed.append(packaged)
+                if packaged.exists():
+                    return packaged
         elif LIB_OK.match(n):
             for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
                 legacy = twin / f"{n}.json"
+                if probed is not None:
+                    probed.append(legacy)
                 if legacy.exists():
                     return legacy
     return p
@@ -3442,23 +3454,27 @@ def act_inbox(args):
             "hint": "list only — promotion to the library is the quartermaster's "
                     "operator-gated loop; consume off-box, door never auto-joins"}
 
-def _from_unknown_error(name):
+def _from_unknown_error(name, probed=()):
     """Name the missing recipe and optional alternatives without curation duties.
     Closest names come from the same library walk used by explicit discovery.
 
     est-orcj9.65: name the roots consulted, so "the library is empty" can never
     mislead when the file sits on disk under another root (the 2026-12-02
-    starvation symptom). Review round 2 (verdict comment 7469283885): SILENCE the
-    claim, never overstate it — `searched roots:` lists ONLY roots this lookup
-    actually consulted, in _lib_read resolution order (resolved runs_root
-    library; the legacy launch-root twin when _library_roots does not collapse
-    it, F1 #14; the packaged general root LAST and only for a `general/<name>`
-    ask, the ONE shape _lib_read probes it for). A bare name never reaches the
-    packaged set, so it is listed under `not searched:` — discoverable but
-    never claimed as consulted — with a note telling the operator the prefix
-    that reaches it, and pointing at the exact re-ask when the packaged set
-    holds the file. Claiming the fallback as searched re-created, for every
-    bare name, the "empty even though the file is there" misdiagnosis."""
+    starvation symptom). Review round 2 (verdict comment 7469283885): a BARE
+    name lists packaged under `not searched:`. Review round 3 (verdict comment
+    7482184323): EVERY root claim is probe-derived, never inferred from the
+    ask's spelling. `probed` is the resolver's stat record (the _lib_read path
+    list; empty for a discovery-only miss — act_library runs no lookup at all).
+    The private roots are always listed as searched (the closest-name walk stats
+    them on every call); packaged joins `searched roots:` ONLY when this call
+    actually probed inside it — a private shadow stops the chain before it, and
+    a discovery listing never reaches it. The optional recovery probes fail
+    open (os.path.exists swallows EACCES on every Python, where pathlib's
+    .exists() re-raises it on <=3.13), and the exact re-ask is advertised only
+    when no higher-priority private file would intercept it: a re-ask that walks
+    into the same broken shadow sends the operator back to the failure. A bare
+    miss always gets the `general/` prefix rule; a discovery miss also gets the
+    listing-vs-lookup distinction."""
     rows, _skipped, _quarantined = _library_rows()
     names = [r["name"] for r in rows]
     closest = _did_you_mean(name, names)
@@ -3469,19 +3485,38 @@ def _from_unknown_error(name):
     bare = n[len(_GENERAL_PREFIX):] if n.startswith(_GENERAL_PREFIX) else n
     qualified = n.startswith(_GENERAL_PREFIX) and bool(LIB_OK.match(bare))
     roots = _library_roots()
+    packaged = _packaged_general_root()
+    probed_paths = [Path(str(p)) for p in probed]
+    packaged_root = Path(str(packaged))
+    probed_packaged = any(p.parent == packaged_root for p in probed_paths)
     searched = [f"{roots[0]} (resolved runs_root library)"]
     if len(roots) > 1:
         searched.append(f"{roots[1]} (legacy launch-root library)")
-    packaged = _packaged_general_root()
-    if qualified:
+    if probed_packaged:
         searched.append(f"{packaged} (packaged general root)")
     err += "; searched roots: " + ", ".join(searched)
-    if not qualified:
+    if not probed_packaged:
         err += f"; not searched: {packaged} (packaged general root)"
-        note = "; the packaged general root is read-only and answers only a 'general/<name>' ask"
-        if LIB_OK.match(bare) and (packaged / f"{bare}.json").exists():
-            note += f" — '{bare}' sits there: re-ask with from=\"{_GENERAL_PREFIX}{bare}\""
-        err += note
+        sits = LIB_OK.match(bare) and os.path.exists(str(packaged / f"{bare}.json"))
+        if not qualified:
+            note = "; the packaged general root is read-only and answers only a 'general/<name>' ask"
+            if sits:
+                shadow = library_root() / _GENERAL_PREFIX / f"{bare}.json"
+                if os.path.exists(str(shadow)):
+                    note += (f" — '{bare}' sits there, but the private {shadow} would"
+                             " intercept that ask: repair or remove the shadow first")
+                else:
+                    note += f" — '{bare}' sits there: re-ask with from=\"{_GENERAL_PREFIX}{bare}\""
+            err += note
+        elif probed_paths:
+            err += f"; the private {probed_paths[0]} shadowed this lookup"
+            if sits:
+                err += " — repair or remove it to reach the packaged copy"
+        else:
+            err += ("; the library listing walks the private shelf only — the packaged"
+                    " root is consulted by an exact lookup")
+            if sits:
+                err += f" — '{bare}' sits there: run with from=\"{_GENERAL_PREFIX}{bare}\""
     out = {"error": err, "error_class": "library_not_found", "closest": closest,
            "hint": "workflow library lists recipes; run with graph or graph_path launches a one-off without saving"}
     return out
