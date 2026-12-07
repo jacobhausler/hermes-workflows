@@ -148,6 +148,11 @@ class DoorSearchedRoots965(unittest.TestCase):
             # (E) F1 #14: the twin's name feeds the fuzzy set, so the reader sees
             # the file they can actually cd to — nudge and roots agree.
             self.assertIn("nightly-sweep", r.get("closest", []))
+            # (round 3, preservation): the suggestion must be in the PROSE too,
+            # not only the machine list — the reviewer's battery deleted the
+            # `closest:` clause while retaining the key and round 2's file could
+            # not see it (a surviving mutation named in comment 7482184323).
+            self.assertIn("closest: nightly-sweep", err)
 
     def test_bare_name_never_searched_the_packaged_root(self):
         # THE REVIEWER'S COUNTEREXAMPLE: empty, distinct private roots; the
@@ -214,7 +219,7 @@ class DoorSearchedRoots965(unittest.TestCase):
         err = r.get("error", "")
         self.assertIn("'general/decision-park'", err)              # exact requested name
         self.assertIn("the library is empty", err)                 # private walk really is empty
-        self.assertTrue(r.get("hint"))                             # one-off-launch hint retained
+        self.assertIn("graph or graph_path", r.get("hint", ""))    # one-off-launch hint retained (and its text pinned: the reviewer's battery shortened it and round 2's truthiness check waved)
         searched, not_searched = _sections(err)                    # RED at 2fd9c849: packaged sat in searched
         self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
                                     f"{legacy} {LEGACY_LABEL}"])   # only what this lookup walked/read
