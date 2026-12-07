@@ -11,7 +11,7 @@ the door.
 
 | Address | Reach for it when | Showcase |
 |---|---|---|
-| `general/pr-review-light` | an open PR needs an advisory second read before a human looks | fan-out over a string list; run-dir scratch |
+| `general/pr-review-light` | an open PR needs an advisory second read before the operator looks | fan-out over a string list; run-dir scratch |
 | `general/issue-triage` | a queue needs the standing rule applied while you sleep | the `{run.KEY}` seed contract, declared in the description |
 | `general/test-first-feature-slice` | one behavior is worth a red-green-proof slice | build chain + independent verifier that re-runs, not re-reads |
 | `general/fan-out-audit-census` | a tree needs a per-file audit with an honest tally | the 8 KB per-parent input cap by example: paths in item goals, schemas pin the `path` key |

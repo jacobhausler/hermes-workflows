@@ -49,7 +49,7 @@ others.
 | parent-output injection (`after` orders AND injects) | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | [`incident-response.json`](ops/incident-response.json) (probe records into the verdict seat) |
 | operator gate (holds until released) | [`human-atom.json`](basics/human-atom.json) | [`approve-publish.json`](basics/approve-publish.json), [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json), [`submit-pr.workflow.json`](release/submit-pr.workflow.json) |
 | complementary `when` + `on_skip: "prune"` pair | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json), [`issue-to-pr.workflow.json`](release/issue-to-pr.workflow.json), [`incident-response.json`](ops/incident-response.json) |
-| fan-out — default race (zero-loss at majority) | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json) (`batch-run`) |
+| fan-out — explicit-`quorum` race (SIGKILL straggler) ‖ `quorum_mode:"all"` barrier | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json) (`batch-run`, no-quorum wave) |
 | fan-out — wait-all barrier (`quorum_mode: "all"`, every lane answered or named missing) | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | [`crew-shape.workflow.json`](build/crew-shape.workflow.json), [`incident-response.json`](ops/incident-response.json) (per-member live probes via `items_from`) |
 | machine gate — bare timer (`wait_s`) | [`incident-response.json`](ops/incident-response.json) (`confirm-live` debounce) | — |
 | machine gate — polling probe (`until_argv`, zero tokens while parked) | [`machine-watch.workflow.json`](release/machine-watch.workflow.json) | [`incident-response.json`](ops/incident-response.json) (`recovery-probe`), [`release-lifecycle.workflow.json`](release/release-lifecycle.workflow.json) (`await-ci`) |
@@ -79,9 +79,9 @@ close. Read it after the teachers: it is the catalog's pieces, assembled.
 | [`triage-route.workflow.json`](build/triage-route.workflow.json) | intake → classifier → when-guarded arm heads | Queue triage: a boolean the grammar *can* see (`has_urgent`) routes either an operator escalation or a rule-driven batch; the complementary `when` rides on each arm head itself. |
 | [`bulk-transform.workflow.json`](build/bulk-transform.workflow.json) | manifest → per-item lanes → audit | Barrier fan-out: the audit reconciles `all_results` against the declared manifest *and* re-checks the filesystem — evidence-without-command is a failed lane. |
 | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | roster → pinned wait-all barrier → tally | Deterministic tally over N machines: every item answered or *named missing*, counts computed from the record, a dead gauge prints as a loud red row, never silent loss. |
-| [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | raced probe ‖ reconciled barrier | The speed/coverage contrast in one run: the default majority race cancels un-started lanes and an explicit `quorum` cancels stragglers too (report them honestly); the `quorum_mode:"all"` barrier reconciles survivors against a master catalog. |
+| [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | raced probe ‖ reconciled barrier | The speed/coverage contrast in one run: an explicit-`quorum` race SIGKILLs the straggler at the quorum moment and the report states the cancelled set honestly; the `quorum_mode:"all"` barrier reconciles survivors against a master catalog. |
 | [`rubric-repair.workflow.json`](build/rubric-repair.workflow.json) | author → blind rubric → one repair → re-score → stop rule | The smallest honest admission pipeline: the rubric seat re-reads the record AS COMMITTED, exactly one repair round exists, a second disagreement is the stop rule (never another loop), and the disposition node fires on its one live dependency whichever path the gates took. |
-| [`admission-lap.workflow.json`](build/admission-lap.workflow.json) | typed params + door-time seams | The worked launch contract: `pin`/`tune` slots, a `where` depth-ladder that removes the peer seat at launch time, a `by` verb-family patch on the report's context — and one refusal naming every missing/unknown/undomain binding before any write. |
+| [`admission-lap.workflow.json`](build/admission-lap.workflow.json) | typed params + door-time seams | The worked launch contract: `pin`/`tune` slots, a `where` depth-ladder that keeps the audit lane out of the committed graph unless depth=full, a `by` verb-family patch on the work node's goal — and one refusal naming every missing/unknown/undomain binding before any write. |
 | [`crew-shape.workflow.json`](build/crew-shape.workflow.json) | orders → crew barrier → re-run verify → closeout | The canonical crew shape: a barrier fan-out executes one stock command per order, and the verify seat re-runs every command ITSELF — evidence-without-command is a failed lane, an unreproducible `ok:true` outranks the lane's own claim, and every unsaid order is NAMED, never counted out. |
 
 ## review/ — independent judgment
@@ -108,7 +108,7 @@ close. Read it after the teachers: it is the catalog's pieces, assembled.
 | File | Shape | Teaches |
 |---|---|---|
 | [`incident-response.json`](ops/incident-response.json) | alert → debounce → fan-out probe barrier → verdict-branch → recovery probe → close | The flagship: every primitive class in one lifecycle — verdict-branch gate pair, wait-all live-probe fan-out (`items_from` the triage cluster), machine recovery probe with sticky-zero flapping law, merge-gated close. Adapt the lanes to your stack; one state root per incident — path-bind `IR_STATE_ROOT`, never a shared global scratch. |
-| [`bead-to-prod.json`](ops/bead-to-prod.json) | intake → plan → lane → verify → arm pair → owner gate → publish | The carrier-scale reference: the first bead-to-shipped lifecycle at carrier size — suite proof gates publication, a when-guarded pair lands a red verify on a halt arm, and a person sits between green and ship. |
+| [`bead-to-prod.json`](ops/bead-to-prod.json) | intake → plan → lane → verify → arm pair → owner gate → publish | The carrier-scale reference: the first bead-to-shipped lifecycle at carrier size — suite proof gates publication, a when-guarded pair lands a red verify on a halt arm, and the operator sits between green and ship. |
 
 ## Running one
 
@@ -135,7 +135,8 @@ workflow { "action": "run",
 
 `graph_path` is resolved by the door on the machine running it — pass the
 absolute path, not a repo-relative one. Seeds for each graph are listed in its
-`description`. Author settings (model,
-provider, effort) come from your plugin settings block — the templates
-deliberately don't pin them. Then `wait` on the returned `run_id` until the
+`description`. Author settings resolve through your plugin settings block — the
+templates pin no vendor model id, though a few pin a capability class
+(`council_a`/`council_b`), an effort level (`reasoning`), or a `tier` that your
+`settings.models` binds. Then `wait` on the returned `run_id` until the
 terminal status; held gates surface in the same call.
