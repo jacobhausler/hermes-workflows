@@ -4,6 +4,16 @@ lookup ACTUALLY searched from the packaged general fallback, so "the library is
 empty" can never mislead a reader whose recipe sits on disk under another root
 (the 2026-12-02 starvation symptom, triage comment on est-orcj9.65).
 
+Review round 3 (verdict comment 7482184323 at 2fd9c849) pinned here: the root
+claims are PROBE-DERIVED, never inferred from the ask's spelling. A malformed
+private shadow stops a qualified lookup BEFORE the packaged root is stat'ed, so
+that reply must list packaged under `not searched:` and name the shadow; a bare
+miss must not advertise the exact re-ask when the qualified ask would hit that
+same shadow; a discovery listing (`library name=`) walks the private shelf only,
+so it must never claim packaged either; and the optional re-ask probe must fail
+open — a denied stat (Python <=3.13 pathlib re-raises EACCES) may not replace
+the typed reply with a traceback.
+
 Review round 2 (verdict comment 7469283885 at 5bce3c1e) pinned here:
   (A) _lib_read reaches the packaged general root ONLY through a `general/<name>`
       name, so a BARE-name miss lists it under `not searched:` — never as
@@ -29,6 +39,7 @@ Review round 2 (verdict comment 7469283885 at 5bce3c1e) pinned here:
 Standalone script (no pytest): python3 tests/test_from_searched_roots_orcj965.py
 """
 import importlib.util
+import errno
 import json
 import os
 import tempfile
@@ -113,6 +124,12 @@ class DoorSearchedRoots965(unittest.TestCase):
         # NOT searched — discoverable, but never claimed as consulted.
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
         self.assertIn(str(self.packaged), err)
+        # (round 3, gap named in comment 7482184323): the generic prefix rule
+        # needs its OWN no-match assertion — round 2's mutation battery caught it
+        # only riding the exact re-ask, which also contains "general/". Packaged
+        # is EMPTY here, so the note must stand alone and no re-ask may appear.
+        self.assertIn("'general/<name>'", err)
+        self.assertNotIn("re-ask", err)
 
     def test_alt_root_starvation_names_every_consulted_root(self):
         legacy = self._distinct_legacy([("nightly-sweep", dict(G, name="nightly-sweep"))])
@@ -171,6 +188,95 @@ class DoorSearchedRoots965(unittest.TestCase):
         self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
                                     f"{legacy} {LEGACY_LABEL}",
                                     f"{self.packaged} {PACKAGED_LABEL}"])
+
+    # ---- round 3 (verdict comment 7482184323 at 2fd9c849): claims ride the
+    # probe record, not the ask's spelling ----
+
+    def _shadow_fixture(self):
+        """Reviewer's fixture: malformed private shadow over a real packaged
+        starter copy, private roots DISTINCT. `_lib_read` stops at the shadow —
+        the packaged root is never stat'ed."""
+        legacy = self._distinct_legacy()
+        (self.packaged / "decision-park.json").write_text(json.dumps(dict(G, name="decision-park")))
+        shadow = door.library_root() / "general" / "decision-park.json"
+        shadow.parent.mkdir(parents=True, exist_ok=True)
+        shadow.write_text("{ not json")
+        return legacy, shadow
+
+    def test_shadowed_qualified_lookup_does_not_claim_packaged(self):
+        # BLOCKER 1a: invalid JSON at <resolved>/library/general/decision-park.json,
+        # shipped starter present, from="general/decision-park". The round-2 head
+        # listed packaged as searched although _lib_read never reached it.
+        legacy, shadow = self._shadow_fixture()
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
+            r = door.act_run({"from": "general/decision-park"})
+        self.assertEqual(r.get("error_class"), "library_not_found", r)
+        err = r.get("error", "")
+        self.assertIn("'general/decision-park'", err)              # exact requested name
+        self.assertIn("the library is empty", err)                 # private walk really is empty
+        self.assertTrue(r.get("hint"))                             # one-off-launch hint retained
+        searched, not_searched = _sections(err)                    # RED at 2fd9c849: packaged sat in searched
+        self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
+                                    f"{legacy} {LEGACY_LABEL}"])   # only what this lookup walked/read
+        self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
+        self.assertIn(str(shadow), err)                            # names the actual stopping point
+
+    def test_bare_reask_omitted_when_the_shadow_intercepts(self):
+        # BLOCKER 2: the SAME fixture, bare ask. Advertising from="general/decision-park"
+        # sends the operator into the same broken shadow (test above proves that ask
+        # never reaches packaged). Explain the shadow instead of the doomed re-ask.
+        legacy, shadow = self._shadow_fixture()
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
+            r = door.act_run({"from": "decision-park"})
+        self.assertEqual(r.get("error_class"), "library_not_found", r)
+        err = r.get("error", "")
+        searched, not_searched = _sections(err)
+        self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
+        self.assertIn("'general/<name>'", err)                      # prefix rule still taught
+        self.assertNotIn('re-ask with from="general/decision-park"', err)  # RED at 2fd9c849
+        self.assertIn(str(shadow), err)                              # the reason, not silence
+
+    def test_discovery_only_miss_does_not_claim_packaged(self):
+        # BLOCKER 1b: `library name=general/<name>` on empty private shelves ran the
+        # DISCOVERY walk only — the same composer must keep that walk distinct from
+        # an exact lookup and never claim the packaged root.
+        legacy = self._distinct_legacy()
+        (self.packaged / "decision-park.json").write_text(json.dumps(dict(G, name="decision-park")))
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
+            r = door.act_library({"name": "general/decision-park"})
+        self.assertEqual(r.get("error_class"), "library_not_found", r)
+        err = r.get("error", "")
+        searched, not_searched = _sections(err)                    # RED at 2fd9c849: packaged sat in searched
+        self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
+                                    f"{legacy} {LEGACY_LABEL}"])
+        self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
+        self.assertIn("listing", err)                              # discovery-vs-lookup stated
+        self.assertIn('from="general/decision-park"', err)         # points at the real lookup
+        self.assertIsInstance(r.get("closest"), list)
+        self.assertTrue(r.get("hint"))
+
+    def test_denied_packaged_probe_keeps_the_typed_reply(self):
+        # BLOCKER 3: models the reviewer's real mode-000 packaged dir on Python
+        # <=3.13, where pathlib.Path.exists() RE-RAISES EACCES (3.14 suppresses it,
+        # which is why a 3.14-only replay looked healthy). The optional recovery
+        # diagnostic must fail open: lose the re-ask line, never the typed reply.
+        class DeniedDir(Path):
+            def exists(self, follow_symlinks=True):
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        legacy = self._distinct_legacy()
+        (self.packaged / "decision-park.json").write_text(json.dumps(dict(G, name="decision-park")))
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent), \
+             patch.object(door, "_packaged_general_root", return_value=DeniedDir(self.packaged)):
+            r = door.act_run({"from": "decision-park"})            # RED at 2fd9c849: PermissionError escapes
+        self.assertEqual(r.get("error_class"), "library_not_found", r)
+        err = r.get("error", "")
+        searched, not_searched = _sections(err)
+        self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
+                                    f"{legacy} {LEGACY_LABEL}"])
+        self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
+        self.assertIn("general/", err)
+        self.assertIsInstance(r.get("closest"), list)
+        self.assertTrue(r.get("hint"))
 
 
 if __name__ == "__main__":
