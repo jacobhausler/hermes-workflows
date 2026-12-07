@@ -1,9 +1,9 @@
 name: hermes-workflows
-version: 2.4.0
+version: 2.4.1
 description: Agent-owned workflow graphs — nodes, fan-outs, gates, fingerprint-resume, desktop DAG view
 description_long: |
   Adds a `workflow` tool: the spawning agent owns a JSON graph of agent nodes and
-  human gates; a background runner executes it with replay-skip resume, fan-outs,
+  operator gates; a background runner executes it with replay-skip resume, fan-outs,
   and effective-fingerprint staleness. Ships a desktop DAG view, an inline
   ::workflow{id} transcript card, and the authoring skill.
 author: "Jacob Hausler"

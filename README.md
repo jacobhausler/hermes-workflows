@@ -1,10 +1,10 @@
 # Hermes Workflows
 
-![Version](https://img.shields.io/badge/version-2.4.0-blue)
+![Version](https://img.shields.io/badge/version-2.4.1-blue)
 
 **Agent-owned workflow graphs for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
 Your agent describes a job as a small JSON graph — tasks for agent sessions, what
-runs after what, and where a human decides — and a background process executes
+runs after what, and where the operator decides — and a background process executes
 it and hands results back through the same `workflow` tool the job was launched
 from. Hermes Desktop draws the graph live while it runs.
 
@@ -29,7 +29,7 @@ re-paid.
 |---|---|
 | **Graph runs** | Agent nodes with `goal`, `after` edges, per-node `model`/`provider`/`reasoning`, and `max_turns`/`timeout` caps; graph-level `concurrency`/`item_concurrency` are set once at launch (`amend` never changes them) and clamped to owner caps |
 | **Fan-out** | One node → N live children from `fanout.items` or `items_from:"<node>.items"`. From three items up the default is a zero-loss race: the node is decided once a majority answers, lanes that never started are cancelled, and a running lane always gets to finish; `quorum` names your own threshold, `quorum_mode:"all"` waits for every item |
-| **Human + machine gates** | A `gate` holds on a question until you `release` it, at zero token cost; a machine gate holds on a timer or a probe command; `when` conditions branch on an upstream answer and `on_skip:"prune"` retires the losing arm |
+| **Operator + machine gates** | A `gate` holds on a question until you `release` it, at zero token cost; a machine gate holds on a timer or a probe command; `when` conditions branch on an upstream answer and `on_skip:"prune"` retires the losing arm |
 | **Resume, not restart** | Crash, restart, or edit the graph mid-flight: nodes whose definitions still match keep their results and only what actually changed re-runs. `run`/`amend` accept `dry_run:true` for a preview that writes nothing |
 | **Cooperative steer** | `steer` queues a message for a running node; the child picks it up at its next natural break — a prompt is never rewritten mid-flight |
 | **Profile delegation** | A node can run *as* another local Hermes profile (its instructions, memory, tools) when that profile has consented in its own file — multi-personality graphs on one machine, no isolation claimed |
@@ -45,7 +45,7 @@ re-paid.
 
 <table><tr>
 <td width="50%"><img src="assets/fanout.png" alt="A fan-out node at 3/3 terminal with its three item rows (host-a, host-b, host-c) expanded, feeding a join node"><br><sub><b>Fan-out.</b> One node, N live children; expanded items each carry their own status and duration, and the join releases when the quorum is terminal.</sub></td>
-<td width="50%"><img src="assets/branch-gate.png" alt="A held human gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Human gates.</b> A held gate parks the run at zero token cost; the answer (tool or desktop card) releases the waiting arm.</sub></td>
+<td width="50%"><img src="assets/branch-gate.png" alt="A held operator gate in the middle of the run graph: question 'Ship v1.4.0?' with its two answer options pending, the completed upstream node green, the downstream node pending"><br><sub><b>Operator gates.</b> A held gate parks the run at zero token cost; the answer (tool or desktop card) releases the waiting arm.</sub></td>
 </tr></table>
 
 ## The `workflow` tool
@@ -59,7 +59,7 @@ matter:
 | `start` | One plain sentence in, a launched run out: a `goal` synthesizes a single agent node, or a small spec `{name?, goal \| nodes:[{id, goal, items_from?, after?, shape?}]}` synthesizes a fixed fan-out. Model unset means the seat's own route; a `shape` sets the measured time/turn budgets; a second `start` on the same lane dedupes like `run`. It goes through the same validation as `run`, and a misuse refusal carries an example of the accepted shape. |
 | `status` | Read-only view: per-node state, metrics, the held gate, failure facts, and suggested `next` steps — never starts a runner. Pass `lane_key` instead of `run_id` to read a lane; a lane whose run directory is gone reports `orphaned`. |
 | `wait` | The resume-and-watch verb: the only read action that restarts an idle runner. Blocks to the next boundary (default 600 s, capped 1800 s), yielding early with a "call wait again" note so it can never hit your harness's own deadline. |
-| `release` | Answer a held gate (`gate_id`, `answer`); restarts the runner when idle. A human answer pre-empts a machine gate's timer. |
+| `release` | Answer a held gate (`gate_id`, `answer`); restarts the runner when idle. An operator answer pre-empts a machine gate's timer. |
 | `release_lock` | Operator escape hatch for a wedged runner lock: moves the stranded file aside and gives the lane a fresh lock. REFUSES unless zero live holders are proven — never heals over a live holder. |
 | `steer` | Queue steering text for a running node (refused on gates and finished nodes; the child pulls it via `inbox` — never injected mid-prompt). `cmd:"kill"` with `node` is shorthand for `kill`. The runner also queues its own pre-cap budget warning on this channel, so a steer count of one does not mean the owner steered — a runner-written line is flagged `budget_cue: true` ([references/budgets.md](references/budgets.md)). |
 | `inbox` | A running child pulls the steering lines addressed to it — once per spawn. From the parent side, `kind:"submissions"` lists `submit` items, newest first. |
@@ -70,7 +70,7 @@ matter:
 | `redrive` | Retry a failed run without redoing finished work: drops the failed lanes' records, relaunches the runner, and reuses the committed results. Omitting `mode` resumes lanes whose definitions are unchanged; `mode:"new-fingerprint-rerun"` re-drives lanes whose definitions moved, and a drifted receipt under the default mode refuses with the node names instead of spending tokens. CLI: `wf.py redrive <run_id> [--mode=<mode>]`. |
 | `list` | All runs, with full counts and per-run provenance rollup when present. |
 | `save` | Shelve a graph in the library under a name (overwriting = making it the current best). `description` and 1–10 `tags` (flat or `facet:value`; reuse `library`'s live vocabulary) make it findable; optional `source` attribution records provenance, never access control. |
-| `submit` | Quarantine a hand-rolled graph that the library didn't cover, for human-gated study — requires a `why_not_library` reason of at least 80 characters; it never joins the library. |
+| `submit` | Quarantine a hand-rolled graph that the library didn't cover, for operator-gated study — requires a `why_not_library` reason of at least 80 characters; it never joins the library. |
 | `library` | List shelved graphs (nodes, gates, fan-outs, description, tags, provenance), filtered by ALL-match tags — an empty filtered result names which tag starved. `name:"<name>"` returns the graph's required inputs and a ready launch command. |
 | `validate` | Run the door's validation without pinging providers or writing anything: `{ok, errors:[{node,field,msg}], resolved_routes}`. The same pipeline from the shell — for CI, pre-commit, or any caller without the tool: `python3 wf.py validate [--json] <graph.json>` (exit 0 ok, 1 refused, 2 usage/IO). |
 | `gc` | The ONE bounded reap-or-commit pass over sealed runs (est-orcj9.305; supersedes the unwired `scripts/retention.py`). Default DRY RUN reports the plan; `apply:true` cuts. Deletion is gated three ways: only dirs matching the run-id shape `^\d{8}-\d{6}-`, only dirs whose `runner_exit.json` is PRESENT (terminality by presence — the reason is recorded, never matched, so the stopped/blocked class folds into terminal), only past `grace_days` (default 2). Metadata (graph/nodes/logs/transcripts, minus `work/` and `*.corpus/`) is tarred to `<runs_root>/gc-archive` with a verified sha256 sidecar BEFORE any cut; past `age_days` (default 14) the whole dir goes, in between the depth-2 `work/` subtree is cut, and a dir still over `cap_bytes` (default 4 GiB) additionally loses payload shapes. The lane pass audits worktrees DECLARED in terminal graphs (`repo:` lanes) and prunes only MERGED-and-clean linked worktrees — dirty, unmerged, detached and main checkouts are reported, never touched; `protect` names and `.owner-held`/`OWNER_HELD` markers skip a dir whole. Everything unmatched is reported. CLI: `python3 wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] [--cold-store=PATH] [--runs-root=PATH]... [--protect=NAME]... [--json]` — the same door pipeline, no second janitor. |
@@ -144,7 +144,7 @@ caller's process tree. Run states (`pending`, `running`, `held`, `interrupted`,
 
 ```sh
 hermes plugins install hermes-workflows      # from the catalog (pinned SHA)
-hermes plugins install <git-url>@v2.4.0      # fallback until the catalog entry merges (see INSTALL.md for the zip)
+hermes plugins install <git-url>@v2.4.1      # fallback until the catalog entry merges (see INSTALL.md for the zip)
 hermes plugins enable hermes-workflows
 ```
 
@@ -218,7 +218,7 @@ fresh install can run a real DAG out of the box:
 | `general/fan-out-audit-census` | a tree needs a per-file audit with an honest tally (the 8 KB per-parent input cap, taught by example) |
 | `general/report-and-verify` | a producer will drop a report later and you want zero tokens while waiting (machine `wait` gate exemplar) |
 | `general/queue-executor` | a tracker/file queue has open items to execute in parallel with receipts, not vibes (resume-from-disk + re-run verify exemplar) |
-| `general/decision-park` | one parked decision waits on a human and you want a bounded, self-releasing human atom with zero authoring (the `hold_timeout` + default-option exemplar) |
+| `general/decision-park` | one parked decision waits on the operator and you want a bounded, self-releasing operator atom with zero authoring (the `hold_timeout` + default-option exemplar) |
 
 Resolution order for `from: general/<name>`: your **runs-root library first**
 (`<runs_root>/library/general/<name>.json`), legacy launch root second, the

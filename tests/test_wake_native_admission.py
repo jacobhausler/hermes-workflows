@@ -497,6 +497,127 @@ try:
         wf.notify = _real_notify
         os.environ.pop("WF_WAKE_TERMINAL_DELAYS", None)
 
+    # ---- est-sy342.58: discovery verdicts ride their core reason code ----
+    # The old discover() collapsed EVERY inaccessible verdict into
+    # discovery_refused/retry=False, so a 2 s control-socket timeout (core's
+    # control_timeout) was recorded as a permanent refusal and the code was
+    # lost. The fix: a boundary-proving code stays refused (named); every
+    # other coded verdict retries, riding its true code.
+    import types as _types
+    from types import SimpleNamespace as _NS
+
+    _hc_saved = {k: sys.modules.get(k) for k in
+                 ("hermes_cli", "hermes_cli.gateway_runtime")}
+
+    def _install_core_discovery(fn):
+        pkg = sys.modules.get("hermes_cli") or _types.ModuleType("hermes_cli")
+        mod = _types.ModuleType("hermes_cli.gateway_runtime")
+        mod.discover_gateway_endpoint = fn
+        sys.modules["hermes_cli"] = pkg
+        sys.modules["hermes_cli.gateway_runtime"] = mod
+
+    nw.discover = _real_discover
+    try:
+        # Unit shape: coded verdicts at the discover() seam itself.
+        _install_core_discovery(lambda home, timeout=2.0: _NS(
+            state="inaccessible", reason_code="control_timeout", endpoint=None))
+        try:
+            nw.discover(FAKE_HOME)
+            check("58: control_timeout must raise at the discover seam", False, "returned")
+        except nw.NativeAdmissionError as exc:
+            check("58: control_timeout rides its code as outcome retry",
+                  exc.reason == "control_timeout" and exc.retry is True, repr(exc))
+        for _code in ("authorization", "profile_mismatch", "profile_parked",
+                      "profile_runs_elsewhere"):
+            _install_core_discovery(lambda home, timeout=2.0, _c=_code: _NS(
+                state="inaccessible", reason_code=_c, endpoint=None))
+            try:
+                nw.discover(FAKE_HOME)
+                check(f"58: {_code} must raise", False, "returned")
+            except nw.NativeAdmissionError as exc:
+                check(f"58: boundary-proving {_code} stays refused, named by its code",
+                      exc.reason == _code and exc.retry is False, repr(exc))
+        # Uncoded verdicts keep the conservative legacy shape (secret-leak
+        # law: core's detail prose never becomes a reason).
+        _install_core_discovery(lambda home, timeout=2.0: _NS(
+            state="inaccessible",
+            reason_code="socket /run/user/0/hermes/gw.sock: Permission denied (uid 0)",
+            endpoint=None))
+        try:
+            nw.discover(FAKE_HOME)
+            check("58: prose reason_code must raise", False, "returned")
+        except nw.NativeAdmissionError as exc:
+            check("58: unbounded reason_code never leaks prose — legacy refused shape",
+                  exc.reason == "discovery_refused" and exc.retry is False
+                  and "denied" not in exc.reason, repr(exc))
+        _install_core_discovery(lambda home, timeout=2.0: _NS(
+            state="inaccessible", reason_code=None, endpoint=None))
+        try:
+            nw.discover(FAKE_HOME)
+            check("58: uncoded inaccessible must raise", False, "returned")
+        except nw.NativeAdmissionError as exc:
+            check("58: uncoded inaccessible keeps refused",
+                  exc.reason == "discovery_refused" and exc.retry is False, repr(exc))
+
+        # Ladder (the row's acceptance 3): fake discovery inaccessible/
+        # control_timeout then ready DELIVERS on the in-call ladder under the
+        # same tid — one notify(), one ledger row, one submit, stable input_id.
+        _seq = iter([
+            _NS(state="inaccessible", reason_code="control_timeout", endpoint=None),
+            _NS(state="ready", reason_code=None, endpoint="EP-58"),
+        ])
+        _discover_calls = {"n": 0}
+
+        def _scripted(home, timeout=2.0):
+            _discover_calls["n"] += 1
+            return next(_seq)
+        _install_core_discovery(_scripted)
+        client58 = FakeClient({
+            "session.resume": exact_sid_resume(STORED_SID),
+            "prompt.submit": {"admission_id": "adm-58", "status": "queued"},
+            "prompt.receipt": {"admission_id": "adm-58", "status": "queued",
+                               "ref": {"session_id": STORED_SID}},
+        })
+        nw._connect = fake_connect(client58, [])
+        r58 = mk_run("nv-58-control-timeout", "local")
+        os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "3"
+        out = wf.notify(r58, "gate.held", key="g1")
+        rows = ledger(r58)
+        submits58 = [p for m, p in client58.calls if m == "prompt.submit"]
+        check("58 in-call ladder: control_timeout redrives and lands inside ONE notify",
+              out == "delivered" and len(rows) == 1 and rows[0].get("delivered") is True
+              and rows[0].get("wake_attempts") == 2 and _discover_calls["n"] == 2,
+              f"out={out} rows={rows} discovers={_discover_calls['n']}")
+        check("58 in-call ladder re-drives under the SAME tid (one submit, input_id = row id)",
+              len(submits58) == 1 and submits58[0].get("input_id") == rows[0].get("id"),
+              str(submits58))
+
+        # Refused NEVER re-drives and the code names the refusal on the row
+        # (not the collapsed discovery_refused), fail-closed with zero sink POSTs.
+        _refused_calls = {"n": 0}
+
+        def _always_authorization(home, timeout=2.0):
+            _refused_calls["n"] += 1
+            return _NS(state="inaccessible", reason_code="authorization", endpoint=None)
+        _install_core_discovery(_always_authorization)
+        nw._connect = fake_connect(FakeClient({"session.resume": exact_sid_resume(STORED_SID)}), [])
+        rA = mk_run("nv-58-authorization", "local")
+        beforeA = len(posts)
+        out = wf.notify(rA, "gate.held", key="g1")
+        rows = ledger(rA)
+        check("58: authorization stays refused, refused-with-code, one discovery call, no sink",
+              out == "undelivered" and rows[0].get("delivered") is False
+              and rows[0].get("error_class") == "native_refused"
+              and rows[0].get("error") == "native refused: authorization"
+              and _refused_calls["n"] == 1 and len(posts) == beforeA, str(rows))
+        os.environ.pop("WF_WAKE_NATIVE_ATTEMPTS", None)
+    finally:
+        for _k, _v in _hc_saved.items():
+            if _v is None:
+                sys.modules.pop(_k, None)
+            else:
+                sys.modules[_k] = _v
+
 finally:
     with contextlib.suppress(Exception):
         nw.discover, nw._connect = _real_discover, _real_connect

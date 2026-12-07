@@ -17,7 +17,7 @@ the door.
 | `general/fan-out-audit-census` | a tree needs a per-file audit with an honest tally | the 8 KB per-parent input cap by example: paths in item goals, schemas pin the `path` key |
 | `general/report-and-verify` | a producer will drop a report later and you want zero tokens while waiting | machine `wait` gate: fixed `until_argv`, `every_s`/`timeout_s`, timeout = failure |
 | `general/queue-executor` | a tracker/file queue has open items you want executed in parallel with receipts, not vibes | resume-from-disk lanes, independent re-run verify, owner's done-contract closing |
-| `general/decision-park` | one parked decision waits on a human and you want a bounded, self-releasing human atom with zero authoring | `hold_timeout` + a one-option `defer` default; the capture treats the answer as data (timer default != a result); the #475 hold-vs-wall law with its day cap pins the consumer to the hold ceiling |
+| `general/decision-park` | one parked decision waits on the operator and you want a bounded, self-releasing operator atom with zero authoring | `hold_timeout` + a one-option `defer` default; the capture treats the answer as data (timer default != a result); the #475 hold-vs-wall law with its day cap pins the consumer to the hold ceiling |
 
 All seven route every agent through model **tiers** — no graph names a
 vendor model. Configure at least `worker` and `manager` in the plugin

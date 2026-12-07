@@ -47,7 +47,7 @@ others.
 |---|---|---|
 | agent + schema + shape | [`smoke.json`](basics/smoke.json) | everything below |
 | parent-output injection (`after` orders AND injects) | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | [`incident-response.json`](ops/incident-response.json) (probe records into the verdict seat) |
-| human gate (holds until released) | [`human-atom.json`](basics/human-atom.json) | [`approve-publish.json`](basics/approve-publish.json), [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json), [`submit-pr.workflow.json`](release/submit-pr.workflow.json) |
+| operator gate (holds until released) | [`human-atom.json`](basics/human-atom.json) | [`approve-publish.json`](basics/approve-publish.json), [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json), [`submit-pr.workflow.json`](release/submit-pr.workflow.json) |
 | complementary `when` + `on_skip: "prune"` pair | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json), [`issue-to-pr.workflow.json`](release/issue-to-pr.workflow.json), [`incident-response.json`](ops/incident-response.json) |
 | fan-out — default race (zero-loss at majority) | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json) (`batch-run`) |
 | fan-out — wait-all barrier (`quorum_mode: "all"`, every lane answered or named missing) | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | [`crew-shape.workflow.json`](build/crew-shape.workflow.json), [`incident-response.json`](ops/incident-response.json) (per-member live probes via `items_from`) |
@@ -67,16 +67,16 @@ close. Read it after the teachers: it is the catalog's pieces, assembled.
 | File | Shape | Teaches |
 |---|---|---|
 | [`smoke.json`](basics/smoke.json) | agent → 2-way fan-out → agent | The provider smoke test: the shortest legal path that proves a route answers before you trust a real graph with it. No seeds, no gates; the first two nodes carry minimal `{result}` schemas — a route that answers with garbage fails the smoke instead of passing it quietly. |
-| [`approve-publish.json`](basics/approve-publish.json) | draft → human gate → single arm | The two gate laws: a human `gate` holds until released, and complementary `when` + `on_skip: "prune"` branches route exactly one arm. |
-| [`branch-on-verdict.json`](basics/branch-on-verdict.json) | judge → verdict-branch pair | Routing on a *machine* answer instead of a human one. |
-| [`human-atom.json`](basics/human-atom.json) | brief echo → human hold → join | The decision-park starter: a human hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is from a fresh clone. |
+| [`approve-publish.json`](basics/approve-publish.json) | draft → operator gate → single arm | The two gate laws: an operator `gate` holds until released, and complementary `when` + `on_skip: "prune"` branches route exactly one arm. |
+| [`branch-on-verdict.json`](basics/branch-on-verdict.json) | judge → verdict-branch pair | Routing on a *machine* answer instead of an operator one. |
+| [`human-atom.json`](basics/human-atom.json) | brief echo → operator hold → join | The decision-park starter: an operator hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is from a fresh clone. |
 | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | echo → courier → leaf | Byte portability: a graph travels save → library → re-run and the hand-off is proven by re-reading committed records, never chat memory. |
 
 ## build/ — fan-out, barriers, ledgers
 
 | File | Shape | Teaches |
 |---|---|---|
-| [`triage-route.workflow.json`](build/triage-route.workflow.json) | intake → classifier → when-guarded arm heads | Queue triage: a boolean the grammar *can* see (`has_urgent`) routes either a human escalation or a rule-driven batch; the complementary `when` rides on each arm head itself. |
+| [`triage-route.workflow.json`](build/triage-route.workflow.json) | intake → classifier → when-guarded arm heads | Queue triage: a boolean the grammar *can* see (`has_urgent`) routes either an operator escalation or a rule-driven batch; the complementary `when` rides on each arm head itself. |
 | [`bulk-transform.workflow.json`](build/bulk-transform.workflow.json) | manifest → per-item lanes → audit | Barrier fan-out: the audit reconciles `all_results` against the declared manifest *and* re-checks the filesystem — evidence-without-command is a failed lane. |
 | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | roster → pinned wait-all barrier → tally | Deterministic tally over N machines: every item answered or *named missing*, counts computed from the record, a dead gauge prints as a loud red row, never silent loss. |
 | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | raced probe ‖ reconciled barrier | The speed/coverage contrast in one run: the default majority race cancels un-started lanes and an explicit `quorum` cancels stragglers too (report them honestly); the `quorum_mode:"all"` barrier reconciles survivors against a master catalog. |
@@ -90,7 +90,7 @@ close. Read it after the teachers: it is the catalog's pieces, assembled.
 |---|---|---|
 | [`blind-council.workflow.json`](review/blind-council.workflow.json) | blind seats → synthesis | Independent review: seats never see each other, synthesis must carry a verify-list; seats pin capability *classes*, not vendor models. |
 | [`portable-review.workflow.json`](review/portable-review.workflow.json) | recon → 2-way fan-out → synth | A review that runs on any estate with no host vocabulary in its goals. Seeded run: `run_context` `target_dir` = the directory to review (every node spawns in an empty per-node work dir, so the target must be named). |
-| [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json) | builder → verifier → branch | Verify-then-branch: a fresh verifier outranks the builder's claim; verified lands behind a human gate, failed escalates the *whole packet* to a human hold. `after_partial` keeps a partially-dead verifier from darkening the packet. |
+| [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json) | builder → verifier → branch | Verify-then-branch: a fresh verifier outranks the builder's claim; verified lands behind an operator gate, failed escalates the *whole packet* to an operator hold. `after_partial` keeps a partially-dead verifier from darkening the packet. |
 | [`council-shape.workflow.json`](review/council-shape.workflow.json) | docket → blind review barrier → adjudicate → report | The canonical council shape: seats are fan-out children that never see each other, the adjudicator counts voices FROM the record, and the pinned `quorum_mode:"all"` surfaces every silent seat in `missing[]` — a straggler dropped quietly is a broken council, not a unanimous one. |
 
 ## release/ — the SDLC back half
@@ -99,8 +99,8 @@ close. Read it after the teachers: it is the catalog's pieces, assembled.
 |---|---|---|
 | [`issue-to-pr.workflow.json`](release/issue-to-pr.workflow.json) | triage → halt ‖ work → verify → gate → publish | The distilled *→PR lifecycle: abort *before* investment on non-work, baseline-then-delta testing, and a publish arm that cannot run unless the verify arm said ok. |
 | [`release-lifecycle.workflow.json`](release/release-lifecycle.workflow.json) | preflight → prep → **verify** → publish → **await-ci** ‖ channel checks → closeout | Fail-closed drift: an *independent* verify node catches a bump that touched one artifact but not another and structurally halts; await-ci is a **machine gate** parking on a fixed probe argv while CI finishes (zero tokens while parked). |
-| [`submit-pr.workflow.json`](release/submit-pr.workflow.json) | preflight → validate → draft → gate → submit → **verify** | The reusable *→PR stub: whatever built the branch (issue-to-pr, a hand session, anything), this owns 'code done' → 'PR verified live' — secret-scan preflight, the repo's own validation re-run by the workflow itself, a human submit gate, and an independent API read-back that never trusts the submitter's word. Plug it in wherever; never merges. |
-| [`gated-publish.workflow.json`](release/gated-publish.workflow.json) | draft → owner gate → one arm | The template-of-templates for human-authorized publishes. |
+| [`submit-pr.workflow.json`](release/submit-pr.workflow.json) | preflight → validate → draft → gate → submit → **verify** | The reusable *→PR stub: whatever built the branch (issue-to-pr, a hand session, anything), this owns 'code done' → 'PR verified live' — secret-scan preflight, the repo's own validation re-run by the workflow itself, an operator submit gate, and an independent API read-back that never trusts the submitter's word. Plug it in wherever; never merges. |
+| [`gated-publish.workflow.json`](release/gated-publish.workflow.json) | draft → owner gate → one arm | The template-of-templates for operator-authorized publishes. |
 | [`machine-watch.workflow.json`](release/machine-watch.workflow.json) | zero-token poll → release on exit 0 | Scheduled watching: `until_argv` machine gate, `lane_key` dedup for cron double-fire. Parallel lanes must never share one global scratch — path-bind `MW_STATE_ROOT` per lane at the shelf launch ([state roots](../references/example-tour.md#state-roots--the-handoff-file-law-for-machine-gates)). |
 
 ## ops/ — incident & fleet

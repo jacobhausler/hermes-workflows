@@ -73,5 +73,5 @@
       "max_turns": 4
     }
   ],
-  "description": "draft -> human approval -> complementary prune gates -> exactly one publish|rewrite arm"
+  "description": "draft -> operator approval -> complementary prune gates -> exactly one publish|rewrite arm"
 }

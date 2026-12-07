@@ -3,7 +3,7 @@
     {
       "dot": "cyan",
       "items": [
-        "The owner decides, the grammar parks: the human gate carries no wall, so the answer can never arrive from a timer",
+        "The owner decides, the grammar parks: the operator gate carries no wall, so the answer can never arrive from a timer",
         "A hold_timeout with a default_option answers in the owner's place \u2014 the dead-knob trap this atom teaches against",
         "Smallest contract lap for testing gate answer plumbing end to end"
       ],
@@ -67,7 +67,7 @@
       "label": "Decision",
       "lane": "gates",
       "sublabel": "how do you rule",
-      "tag": "human hold",
+      "tag": "operator hold",
       "type": "security",
       "width": 104
     },

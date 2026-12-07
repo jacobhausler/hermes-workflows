@@ -67,8 +67,10 @@ The cascade LEAD is noticed IMMEDIATELY when its commit is observed (the 610
 actionable-transition law: a committed failure wakes the owner while
 independent siblings still run) and opens the record marked notified; a
 delivery miss REOPENS it, and the next drain point (scheduler pass,
-terminal flush, runner boot — the same boundary law as the trailing
-re-checks) re-notifies it once, naming the root AND the members folded so far
+terminal flush — including the last-boundary drain every failed-close verdict
+runs before returning: aborted, blocked-by-failed, dead end, effect receipt,
+graph stuck — and any other runner exit that shares that code path; runner
+boot) re-notifies it once, naming the root AND the members folded so far
 (`cascade_root`, `cascade_members`, `cascade_member_ids` pointer fields).
 Folded members never fire their own notice: one audit row names the root.
 Fold order: a causal `after`-ancestor with a committed failed record wins over
@@ -76,18 +78,51 @@ the same-error-class window (CASCADE_COALESCE_S = 120 s, the measured fan:
 9 notices over 74 s). Redrives of an already-accounted commit are silent.
 
 `NoticeDropRow` / drop store — `notice_drop.json`:
-`{"rows": [{"event": ..., "class": ..., "at": ..., "tid": ...}, ...]}` (last
-200). One row per delivery miss. `class` is the typed wake-row `error_class`
-closed set: `missing_endpoint | http_status | redirect | timeout | transport |
-native_retry | native_<outcome> | notify_prep` (`_wake_deliver` classes every
-miss; `_notice_class_of_error` derives the class for any pre-typing row).
-Every miss ALSO writes an `events.jsonl` row named `notice.drop` (subject
-under `notice_event` — never `event=`, which `log()` would spread over the
-row's own event name into a lifecycle duplicate) and a field-loud
-stdout line `WORKFLOW_NOTICE_DROP <run> <event> <class>`, and the finalize
-line carries the LAST recorded class next to the verdict:
-`WORKFLOW_DONE <run> notice_drop=<class>` (E11: a run that could not tell its
-owner never looks silently done from outside).
+`{"rows": [{"event": ..., "class": ..., "at": ..., "tid": ..., "outcome": ...,
+"retry_handle": ...?}, ...]}` (last 200). One row per delivery miss. `class`
+is the typed wake-row `error_class` closed set: `missing_endpoint | http_status
+| redirect | timeout | transport | native_retry | native_<outcome> |
+notify_prep` (`_wake_deliver` classes every miss; `_notice_class_of_error`
+derives the class for any pre-typing row).
+Est-sy342.22 names a miss by the retry obligation actually held over it, not
+by the transport verdict (`retryable` is not `scheduled`): a `delivered:false`
+miss whose instance a re-drive machinery holds — a remaining terminal exit
+ladder rung, an open cascade record, or a trailing re-check armed on the
+coalescer marker FOR THIS EXACT WAKE KEY (est-sy342.45: the marker is one slot
+per event carrying the latest suppressed key, so a re-check armed by a sibling
+wave under another key re-drives THAT instance and promises nothing to this
+miss; finalize's own last-boundary drains excepted) — names
+itself `notice.deferred` and carries the `retry_handle` (the instance id the
+wake row rides, same value as the Idempotency-Key); the marker row's
+`outcome` is `deferred` until the instance resolves — `delivered` when a
+re-drive lands, `dropped` when the last attempt dies, and never later than
+the runner itself: a deferral is armed by a FUTURE pass, so a runner return
+that schedules no further pass settles every open deferral at that same
+last-boundary drain (a `_recheck_or` reload re-pass keeps it armed instead). Any other undelivered
+miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
+the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
+exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
+ATTEMPTED instance also gains a wake-ledger settle row (`delivered:null`,
+`error_class:"retry_exhausted"`, the id of the last try-later row — never a
+recomputed identity, so a generation an amend minted mid-send still gets its
+wake). Every miss writes an `events.jsonl` row (`notice.deferred`/
+`notice.drop`; subject under `notice_event` — never `event=`, which `log()`
+would spread over the row's own event name into a lifecycle duplicate) and a
+field-loud stdout line `WORKFLOW_NOTICE_DROP`/`WORKFLOW_NOTICE_DEFERRED <run>
+<event> <class>`, and the runner's TERMINAL lifecycle line — finalize's, and
+every failed-close verdict that shares its last-boundary drain — carries the
+wake tally and the LAST UNRESOLVED loss class next to the verdict, computed
+AFTER that drain (open and resolved deferrals are skipped — a wake that
+deferred then landed is not a miss):
+`WORKFLOW_DONE <run> wake: 1/2 delivered notice_drop=<class>` and
+`WORKFLOW_FAILED <run> (root) wake: 0/2 delivered notice_drop=<class>`
+(E11: a run that could not tell its owner never looks silently done, or
+silently blocked, from outside). STOP PRECEDENCE (r807c): when the recheck
+before that drain consumed an accepted stop, `WORKFLOW_STOPPED` has already
+printed, the run did not end failed, and the failed-close line is not
+printed — the drain still settles every open deferral, but the last
+lifecycle line on stdout stays `WORKFLOW_STOPPED` (a stale failure line
+after the true verdict contradicts `runner_exit.json`).
 
 `NoticeRouteStamp` — `notice_route.json`:
 `{"reachable": <bool>, "error_class": <str|null>, "at": "<iso>"}` — written ONCE

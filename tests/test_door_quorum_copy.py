@@ -53,7 +53,7 @@ hw.register(ctx)
 selection = ctx.tools["workflow"]["schema"]["description"]
 check("registered selection names delegate_task", "delegate_task" in selection, selection)
 check("registered selection names independent lanes / human gate / resumable graph",
-      all(s in selection for s in ("independent lanes", "human gate", "resumable graph")), selection)
+      all(s in selection for s in ("independent lanes", "operator gate", "resumable graph")), selection)
 check("registered selection avoids one or two independent calls",
       "one or two independent calls" in selection, selection)
 

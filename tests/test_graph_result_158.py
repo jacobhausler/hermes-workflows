@@ -39,7 +39,12 @@ class GraphResult158(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         (self.root / "home").mkdir()
-        self.env = {"WF_RUNS_ROOT": str(self.root / "runs"), "HERMES_HOME": str(self.root / "home")}
+        # est-orcj9.591 fixture hygiene: a blank WF_OWNER_SESSION stamps the
+        # armed run pane-only (door _owner_stamp), so its run.done wake is
+        # "skipped" instead of landing in the live chat that runs this suite.
+        self.env = {"WF_RUNS_ROOT": str(self.root / "runs"),
+                    "HERMES_HOME": str(self.root / "home"),
+                    "WF_OWNER_SESSION": ""}
         env = patch.dict(os.environ, self.env)
         env.start()
         self.addCleanup(env.stop)

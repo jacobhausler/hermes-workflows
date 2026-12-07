@@ -7,6 +7,16 @@ without responded_at, rerun without receipts (run_id, runner_exit_reason,
 fresh_output_digests), count-vs-rows drift, malformed admission_laps."""
 import re
 
+# The ONE 64-hex spelling law is wfcommon._SHA_OK = r"\A[0-9a-fA-F]{64}\Z"
+# (uppercase admitted), and it governs the DOOR surface: hand-authored
+# graph payloads. This CLI reads a DIFFERENT surface — machine-written
+# receipt ledgers whose digests are hashlib sha256(...).hexdigest()
+# output, canonically lowercase by the writer's format. Lowercase-only
+# here is a deliberate boundary tightening, not a second spelling of the
+# law: an uppercase digest in a receipt names a non-conforming writer,
+# and converging onto _SHA_OK would launder that anomaly through the one
+# validator whose job is to refuse it (est-sy342.27 ruling). Anchors
+# ride the callers' .fullmatch, not the pattern.
 HEX64 = re.compile(r"[0-9a-f]{64}")
 RESPONSES = {"granted", "denied", "timeout", "unanswered"}
 ACTIONS = {"rerun", "noop"}

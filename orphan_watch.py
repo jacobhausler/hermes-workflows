@@ -1,6 +1,6 @@
 """Orphan-held awareness (docs/orphan-held.md).
 
-A run parked at a human gate whose OWNER session is dead waits silently forever.
+A run parked at an operator gate whose OWNER session is dead waits silently forever.
 Core fires `on_session_end` / `on_session_finalize` / `agent_loop_stopped` /
 `on_session_delete` at the moments "this session will never answer again"; these
 observers turn that into a
