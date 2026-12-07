@@ -609,9 +609,11 @@ check("legE3 the sibling is one child call, one node.started, its own receipt at
       and wf._rework_rec_hash(runs / "bnd_fanledger_decimal", "fan.7")
           == (rows[0]["before"] if rows else None),
       (c["indep"], len(side), side, wf._rework_rec_hash(runs / "bnd_fanledger_decimal", "fan.7")))
-check("legE3 the whole-ledger law stands: both members ran in round 0 and again "
-      "inside the round",
-      o["status"] == "done" and c["alpha"] >= 2 and c["beta"] >= 2, (o["status"], c))
+check("legE3 the whole-ledger law stands, at the acceptance's count: BOTH members ran "
+      "in round 0 and again inside the round — exactly two each (the fan is in `inter`, "
+      "so `_rework_settle` exempts it from a third unlink and the invalidation-induced "
+      "generations are two, not one and not three)",
+      o["status"] == "done" and c["alpha"] == 2 and c["beta"] == 2, (o["status"], c))
 check("legE3 the loop closes over an untouched decimal-suffix sibling: settled "
       "approved, downstream once, no faces",
       (rec_of(runs, "bnd_fanledger_decimal", "review").get("rework") or {}).get("settled") == "approved"
