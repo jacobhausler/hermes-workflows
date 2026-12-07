@@ -63,11 +63,15 @@ The floor was measured against the flags the spawn passed at that pin
 `hermes_cli/quiet_single_query.py`. That walk measures the HISTORICAL argv.
 Today's spawn argv is a different set and neither set is a subset of the
 other: `--oneshot` always rides (`wf.py:9888`) and `--display-title` /
-`--max-provider-requests` ride behind feature gates (`wf.py:9918,9925`),
-while `--max-turns`/`--run-budget`/`--reasoning`/`--toolsets` are no longer
-built (runner-side caps since SLIM-30 WP-10, docs/catalog/disclosure-check.md §2).
-Today's argv is therefore proven by the CI pin below (a clone of `hermes-agent`
-at `v0.23.6`), not by the older walk, and the published floor ships as the
+`--max-provider-requests` are optional shapes (`wf.py:9918,9925`), while
+`--max-turns`/`--run-budget`/`--reasoning`/`--toolsets` are no longer built
+(runner-side caps since SLIM-30 WP-10, docs/catalog/disclosure-check.md §2).
+The CI pin below (a clone of `hermes-agent` at `v0.23.6`) therefore proves only
+the baseline `--oneshot` argv — not the older walk, and not the optional shapes:
+at that pin `--display-title` and `--max-provider-requests` are unrecognized
+arguments (rc 2), so each rides only on a newer core — `--display-title` behind
+the capability probe at `wf.py:9907`, `--max-provider-requests` unprobed
+whenever `max_api_calls` is set (`wf.py:9924`). The published floor ships as the
 historical measurement it is. Walking published
 tags newest → older: `v2026.9.24` PASS, `v2026.9.21` PASS, `v2026.9.14` FAIL
 (flags present, turn report absent). `v2026.9.21` is `pyproject.toml` version
