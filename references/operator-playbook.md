@@ -137,18 +137,7 @@ for unfinished work with no verified live runner (see operations.md).
 - Every child gets the same hard-rules preamble in `context`: read-only on
   production, writes only under one named scratch dir, forbidden hosts named,
   honest-unknown valid, invented evidence not, cite exact commands + values.
-- **Fan-out waiting and committing are separate rules:** with `quorum` unset the
-  node waits for EVERY item (no straggler cancellation) but COMMITS at majority
-  (`len(items)//2 + 1`) — one flake in a lane of 3+ still commits with partial
-  credit and survivors in `output.items`. Set `quorum:<n>` explicitly when you
-  want early straggler cancellation or a stricter/looser commit bar. When the
-  stragglers may still land useful work, add `quorum_drain_s:<seconds>` (>= 0,
-  only legal with `quorum`): the kill is deferred by one drain window armed at
-  the quorum moment — anything that lands inside it commits, and only what is
-  still running at the deadline is cancelled. Default `0` = immediate cancel at
-  quorum. And read
-  `failed_items`/`failed_detail` on a committed node — done does not mean every
-  item passed.
+- **Fan-out waiting and committing are separate rules:** the commit bar is majority (`len(items)//2 + 1`) everywhere. The WAIT default flipped (bd_2026-11-13-eh1): with `quorum` unset and 3+ items a wave RACES at the implicit majority — un-started lanes are cancelled at the quorum moment and already-running lanes are never auto-cancelled (zero-loss: they land their answers and commit); a wave of 2 or fewer waits for every item. The pre-flip wait-all behavior is now the authored opt-out: `quorum_mode:"all"`. An explicit `quorum:<n>` keeps the pre-flip cancel behavior at an exact bar. When stragglers may still land useful work, add `quorum_drain_s:<seconds>` (>= 0, legal on any racing wave): on an explicit-`quorum` wave it defers the authored cancel by one drain window (unset/0 = immediate kill at quorum); on the flipped-default wave it replaces the zero-loss shape with a bounded kill (0 = bare-majority full immediate cancel). Read `failed_items`/`failed_detail` on a committed node — done does not mean every item passed.
 - **A launch that answered with an error may still have launched.** When a
   `run` response dies in parse/transport, check `list` or
   `status lane_key=<key>` before re-issuing; launch pollers with a `lane_key` so
@@ -243,9 +232,10 @@ Read the class, not the prose.
 | `cancelled` | A `stop`, or a fan-out straggler at quorum; the run reads `stopped` | `wait` re-drives it — never a failure |
 | `cap_exhausted` | The core's own `max_iterations_reached(n/m)` stamp | Raise the cap with answer-writing calls counted, or split the node (budgets.md) |
 | `ceiling_exceeded` | A telemetry sample observed the node over its declared `max_api_calls`/`max_input_tokens`; the child tree is killed and the error names ceiling and observed value | Amend the declared ceiling, or tighten the node's work so it fits — terminal, neither ladder touches it (grammar.md) |
-| `config_input` | rc!=0 within ~1 s of spawn + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
+| `config_input` | rc!=0 within ~3.5 s of spawn (WF_CONFIG_INPUT_WINDOW_MS retimes) + `Unknown provider '<alias>' …` marker | Fix the provider pin or seat config; a re-run dies identically |
 | `crashed` | Lane exited without a typed artifact receipt (e.g. `crashed: graph invalid`) | Correct the graph/definition and amend — a recorded fatal crash is not wait-recoverable |
 | `declared_failure` | The child's own `node_outcome` token declared failure | Read the child's answer; deterministic, outside both ladders |
+| `door_wait` | The W0 admission door refused the spawn BEFORE Popen: create-rate red (>=3 convoy+create outcomes in 180 s, DOOR_STORM_WINDOW_S) and the bounded park could not be afforded or was still red — the seat_wait twin, the child never existed | Re-drive re-gates once the storm window ages out; read the door (`seats:true`); `WORKFLOW_DOOR=off` bypasses the broker (operations.md, admission door) |
 | `early_death` | Progressed death, bounded set | Automatic: ONE machine-resume re-drive (`retry.bounded`) |
 | `effect_receipt` | Declared effects with no provable receipt at commit; proven-fail | Write/prove the artifact, then re-drive — outside both ladders |
 | `fanout_empty` | A settled router with no satisfiable edge (`on_fail:"skip"` included) | Fix the items source; the empty router fails the run by law |
@@ -264,15 +254,17 @@ Read the class, not the prose.
 | `quorum` | A fan-out node died so N is unreachable; survivors still commit | Read `failed_detail`; re-drive only the dead items |
 | `quota_exhausted` | The deterministic account-state 429 (E21): the machine form `quota_exhausted{identity, reset}` rides the record (`reset: null` when the provider names no horizon); fails at ATTEMPT 1, zero transient draws, and the class never consumes the attempt cap | Amend to a funded identity, or wait the named horizon out — a bare re-drive re-meets the same account fact (AGENTS.md §3d) |
 | `ratelimit` | The `credentials are rate-limited for <model>` banner; parks at jittered ~5-min intervals | Wait the window out or switch model — the error text is verbatim for the switch |
-| `route_inexpressible` | A `require_route` lane whose pin cannot survive the spawn funnel's UNCONDITIONAL creation-override strip (always on since #709 — there is no host switch to lift anymore) | Route the pin through a profile the host resolves, repin an expressible seat, or opt the lane into the fallback (`require_route:false`) |
+| `route_inexpressible` | A `require_route` lane whose pin the FINAL launch argv cannot express: the gateway freezes creation overrides at `session.create` (the old est-yq2xq/#709 funnel strip is deleted, est-2fdpl), so the builder must carry `-m`/`--provider` (or a `-p` profile face) onto the argv — a pin it did not carry refuses typed | Route the pin through a profile the host resolves, repin an expressible seat, or opt the lane into the fallback (`require_route:false`) |
 | `route_substitution_denied` | A post-admission substitution would bill a route other than the proved-alive receipt | Amend the node to the route you accept (or delete the receipts and re-admit through the door ping) |
 | `route_unavailable` | The door's submit ping proved a pinned route dead, or `served_model` contradicts the receipt | Fix the pin/fallback ladder — never a silent re-billing |
 | `schema` | Answer missed the schema after its one correction retry (enum misses included) | Fix the schema or the goal prose; a misspelled verdict never commits |
 | `seat_cap` | The seats knob named a non-integer or a value outside [4, 128]; the door refuses the whole launch | Fix `WORKFLOW_MAX_SEATS` / config `workflows.max_seats` |
 | `seat_unsupported` | Semaphore full and the host exposes no process-ancestry channel | Set `WORKFLOW_MAX_SEATS=0` on such a host — nested runners there are unsupported |
 | `seat_wait` | No global agent seat freed within the node wall; `exhaustion_reason: queue_timeout`, zero tokens spent | Re-drive when seats free; size waves to the resolved seat cap |
+| `session_create_failed` | The CLI could not find or create the exact titled workflow session; the trailer is CAUSE-BLIND; TRANSIENT UNDER LADDER (est-sy342.34, reversing #787) | Read attempts_log (class verbatim per attempt); a permanent denial costs the node its capped ladder, not the roster |
 | `spawn` | Spawn-time death (e.g. the target profile deleted before Popen) | Restore the target profile/consent; never a silent fallback |
 | `stale_graph` | An amend moved the efp at the Popen instant; the queued definition never launches | Usually none — the scheduler consumes `restart.request` within one tick and re-drives under the CURRENT definition (bd_2026-11-13-oaro: the wave is deleted) |
+| `submit_outcome_unknown` | The child's report cannot establish whether the gateway accepted its prompt | Check the existing admission and effects before resubmitting |
 | `timeout` | The node wall closed; bounded set | Raise the wall/shape presets, or split the work (budgets.md) |
 | `transport` | A transient provider sentinel line, marker verbatim on the record | Automatic: the bounded transient ladder (transient-retry-window.md) |
 | `transport_exhausted` | The persisted retry window met the author cap before the first spawn of the boot | Fresh lap after provider recovery — restarts cannot re-grant a spent cap |
