@@ -8574,13 +8574,22 @@ def amend_preview(r, new_nodes, new_defaults=None):
                               if _a is not _absent else None),
                 "new_chars": (len(json.dumps(_b, ensure_ascii=False))
                               if _b is not _absent else None)}
+    def _canon(_v):
+        # est-sy342.51 (review round 3): the compact compare uses the SAME
+        # canonical JSON the fingerprint hashes (def_hash dumps sort_keys,
+        # ensure_ascii). Native Python equality collapses 1 and True (and the
+        # int/float families), so a structurally nested `value: 1 -> true`
+        # moved the head and entered graph_diff while changed_fields said []
+        # — a rerun explained by no field. Compare canonically; report sizes
+        # only (len of the JSON dump is key-order independent).
+        return json.dumps(_v, sort_keys=True, ensure_ascii=False)
     def _diff(_src, _dst, _skip=None):
         out = []
         for _k in sorted(set(_src) | set(_dst)):
             if _skip is not None and _k in _skip:
                 continue
             _a, _b = _src.get(_k, _absent), _dst.get(_k, _absent)
-            if _a is not _absent and _b is not _absent and _a == _b:
+            if _a is not _absent and _b is not _absent and _canon(_a) == _canon(_b):
                 continue
             out.append(_size_row(_k, _a, _b))
         return out

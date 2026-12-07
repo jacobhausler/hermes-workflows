@@ -274,5 +274,59 @@ check("T7 the goal TEXT appears nowhere in the compact changed_fields payload",
       not in json.dumps(outc.get("changed_fields") or []),
       json.dumps(outc.get("changed_fields") or [])[:300])
 
+# ---- T8: a structurally nested number-vs-boolean edit NAMES the field -------
+# Review round 3: native Python equality collapses 1 and True, so an edit of
+# fanout.items[0].value from 1 to true moved the effective JSON (the def hash
+# hashes canonical JSON and the full diff shows the line) while the compact
+# row reported fields []. The compact compare must use the SAME canonical
+# JSON the fingerprint sees. Sizes only, no text, exact on both sides.
+FO_OLD = {"items": [{"value": 1}], "goal": "GO {item}"}
+FO_NEW = {"items": [{"value": True}], "goal": "GO {item}"}
+def fanout_head(fan):
+    return {"name": "probe51", "defaults": {"context": CTX}, "nodes": [
+        {"id": "a", "type": "agent", "model": "manager", "fanout": fan,
+         "context": CTX}]}
+def seed_fanout(rid):
+    from wfcommon import efp
+    g = fanout_head(FO_OLD)
+    err, _, _ = door._resolve_models(g["nodes"])
+    assert err is None, err
+    r = RUNS / rid
+    (r / "nodes").mkdir(parents=True)
+    (r / "graph.json").write_text(json.dumps(g))
+    (r / "run.json").write_text(json.dumps({"name": "probe51"}))
+    byid = {n["id"]: n for n in g["nodes"]}
+    (r / "nodes" / "a.json").write_text(json.dumps(
+        {"status": "done", "efp": efp(byid, g["nodes"][0]),
+         "fp_rule_version": door._common.FP_RULE_VERSION}))
+    (r / "runner.lock").touch()
+    (r / "events.jsonl").write_text(
+        '{"ts":"2026-12-06T00:00:00+00:00","event":"run.started"}\n')
+    return r, g
+r8, g8 = seed_fanout("run-nested-bool")
+out8 = door.act_amend({"run_id": "run-nested-bool",
+                       "graph": fanout_head(FO_NEW), "dry_run": True})
+dump8 = json.dumps(out8)
+cf8 = {row["node"]: row["fields"] for row in out8.get("changed_fields") or []}
+check("T8 the nested 1->true edit changes and reruns a (the fingerprint sees it)",
+      out8.get("ok") and out8.get("changed") == ["a"]
+      and "a" in (out8.get("will_rerun") or []),
+      f"changed={out8.get('changed')} will_rerun={out8.get('will_rerun')} err={out8.get('error')}")
+fo8 = next((f for f in cf8.get("a") or [] if f.get("field") == "fanout"), None)
+check("T8 the compact row names fanout with EXACT sizes (held head returns fields [])",
+      fo8 is not None and fo8.get("old_chars") == len(json.dumps(FO_OLD, ensure_ascii=False))
+      and fo8.get("new_chars") == len(json.dumps(FO_NEW, ensure_ascii=False)),
+      json.dumps(cf8.get("a"))[:300])
+check("T8 the sizes differ only by the literal (1 -> true): the row cannot be a text leak",
+      fo8 is not None and fo8["new_chars"] - fo8["old_chars"]
+      == len("true") - len("1") and set(fo8) == {"field", "old_chars", "new_chars"},
+      json.dumps(fo8))
+check("T8 fanout is the ONLY field named (context bytes did not move)",
+      [f["field"] for f in cf8.get("a") or []] == ["fanout"],
+      json.dumps(cf8.get("a"))[:300])
+check("T8 no value text leaks into the compact payload",
+      "GO {item}" not in json.dumps(out8.get("changed_fields") or []),
+      json.dumps(out8.get("changed_fields") or [])[:300])
+
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)
