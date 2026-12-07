@@ -96,6 +96,7 @@ def _node_log_tail(r, nid, index, attempt, kind, tail):
         with open(rp, "rb") as f:
             if size > tail:
                 f.seek(-tail, os.SEEK_END)
+            # read-to-EOF is right here: rows an appender lands after the size sample are the log's own newer tail; this reader enforces no byte budget
             data = f.read()
     except OSError:
         return None

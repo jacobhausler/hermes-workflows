@@ -6757,6 +6757,7 @@ def _progress_for(r, n):
                 if size > 65536:
                     fh.seek(-65536, os.SEEK_END)
                     fh.readline()  # drop the window's own head: it may itself be torn
+                    # read-to-EOF is right here: rows an appender lands after the size sample are the artifact's own newer tail; this reader enforces no byte budget
                     data = fh.read()
                 else:
                     data = fh.read()
