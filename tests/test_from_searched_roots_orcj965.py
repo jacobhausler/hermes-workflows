@@ -4,37 +4,37 @@ lookup ACTUALLY searched from the packaged general fallback, so "the library is
 empty" can never mislead a reader whose recipe sits on disk under another root
 (the 2026-12-02 starvation symptom, triage comment on est-orcj9.65).
 
-Review round 3 (verdict comment 7482184323 at 2fd9c849) pinned here: the root
-claims are PROBE-DERIVED, never inferred from the ask's spelling. A malformed
-private shadow stops a qualified lookup BEFORE the packaged root is stat'ed, so
-that reply must list packaged under `not searched:` and name the shadow; a bare
-miss must not advertise the exact re-ask when the qualified ask would hit that
-same shadow; a discovery listing (`library name=`) walks the private shelf only,
-so it must never claim packaged either; and the optional re-ask probe must fail
-open — a denied stat (Python <=3.13 pathlib re-raises EACCES) may not replace
-the typed reply with a traceback.
+OPERATOR RULING (round 4, verdict comment 7484085531; the lane owner decided the
+shape) NARROWED this reply to facts. The bead asks ONE thing — that the reply
+name the roots the lookup actually consulted — and every hold after the first
+attacked the recovery ADVICE this PR had stacked on top (`re-ask with from=`,
+`run with from=`), each round on another fixture where the advised command was
+wrong. That advice and the helper that predicted whether another spelling would
+resolve are DELETED. What remains, pinned here:
 
-Review round 2 (verdict comment 7469283885 at 5bce3c1e) pinned here:
-  (A) _lib_read reaches the packaged general root ONLY through a `general/<name>`
-      name, so a BARE-name miss lists it under `not searched:` — never as
-      searched. The reviewer's counterexample (empty, DISTINCT private roots;
-      packaged root holds decision-park.json; from="decision-park") must not
-      claim the packaged root was searched, and must tell the operator about the
-      `general/` prefix — pointing at the file when the packaged set holds it.
-  (B) The QUALIFIED miss (from="general/<name>") DID probe the packaged root, so
-      it belongs IN the searched section — and then there is no not-searched
-      line at all. The bare/qualified pair is what shows when the fallback
-      applies.
-  (C) The section's CONTENTS are pinned exactly (paths, role labels, order):
-      moving the paths into an empty section, mislabelling the legacy twin, or
-      reversing the list each fail here — all three mutations passed the
-      round-1 test.
-  (D) Resolution order is preserved: resolved runs_root library first, legacy
-      launch-root library second (omitted when _library_roots collapses the
-      pair, F1 #14), packaged general root last when consulted; the collapsed
-      pair prints once.
-  (E) Round-1 teeth kept: heading, the path strings, the legacy fuzzy
-      suggestion, the typed class, and the missing-graph phrase.
+  * the PROBE-DERIVED sections — `searched roots:` lists ONLY roots this call
+    consulted (the resolver's stat record, never the ask's spelling: a malformed
+    private shadow stops the chain before the packaged root is stat'ed, and a
+    `library name=` listing runs no lookup at all), and `not searched:` names the
+    packaged general root when it was not. Exact paths, exact role labels, exact
+    resolution order, de-duplicated when F1 #14 collapses the private pair;
+  * the typed `library_not_found` class, the requested name echoed, the
+    empty-library and `closest:` prose, and the standing hint — BOTH of its
+    halves (comment 7484085531's battery deleted the `workflow library` half and
+    round 3's file could not see it): test_standing_hint_is_pinned_whole;
+  * the bare miss's `general/<name>` prefix rule, stated as the fact it is
+    (packaged is read-only and answers only a qualified ask) — with no command;
+  * the plain shadow fact: when the discovery walk read a private file it could
+    not use, the reply names that file and the walk's own reason (path + reason,
+    no instruction what to run);
+  * a denied packaged directory still yields the typed reply: the reply path
+    performs no packaged stat at all, so nothing can raise on it.
+
+Comment 7484085531's combined fixture — malformed private shadow at
+library/general/decision-park.json, shipped starter intact, asked through BOTH
+doors — is the round-4 addition: RED at the held head 21d8ac41 (the discovery
+reply advertised `run with from="general/decision-park"`, and following that
+command returns library_not_found again), GREEN at the narrowed head.
 
 Standalone script (no pytest): python3 tests/test_from_searched_roots_orcj965.py
 """
@@ -58,6 +58,16 @@ G = {"name": "nightly-sweep", "nodes": [{"id": "e", "type": "echo", "output": 1}
 RESOLVED_LABEL = "(resolved runs_root library)"
 LEGACY_LABEL = "(legacy launch-root library)"
 PACKAGED_LABEL = "(packaged general root)"
+
+# The standing hint (main's text, untouched by this PR). The reply's only other
+# prose besides the root sections, so it is pinned whole, not by truthiness.
+STANDING_HINT = ("workflow library lists recipes; run with graph or graph_path"
+                 " launches a one-off without saving")
+
+# The command shapes the operator ruling deleted. Absence is asserted with these,
+# not with one literal string, so a reworded re-ask cannot survive the test.
+NO_COMMAND = ("re-ask", "run with from=", 'from="general/', "repair or remove",
+              "would intercept")
 
 
 def _sections(err):
@@ -110,6 +120,12 @@ class DoorSearchedRoots965(unittest.TestCase):
             (legacy / "library" / f"{name}.json").write_text(json.dumps(graph))
         return legacy / "library"
 
+    def assertNoRecoveryCommand(self, err):
+        """The operator ruling's absence pins: no advised command of any shape,
+        and no prediction about a spelling the caller did not use."""
+        for frag in NO_COMMAND:
+            self.assertNotIn(frag, err, f"recovery advice survived: {frag!r}")
+
     def test_empty_library_error_names_resolved_root(self):
         r = door.act_run({"from": "nightly-swee"})
         self.assertEqual(r.get("error_class"), "library_not_found", r)
@@ -124,12 +140,11 @@ class DoorSearchedRoots965(unittest.TestCase):
         # NOT searched — discoverable, but never claimed as consulted.
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
         self.assertIn(str(self.packaged), err)
-        # (round 3, gap named in comment 7482184323): the generic prefix rule
-        # needs its OWN no-match assertion — round 2's mutation battery caught it
-        # only riding the exact re-ask, which also contains "general/". Packaged
-        # is EMPTY here, so the note must stand alone and no re-ask may appear.
+        # The generic prefix rule (comment 7482184323's named gap) must stand on
+        # its OWN here: packaged is EMPTY, so no re-ask could ride it, and after
+        # the ruling no command may ride anything.
         self.assertIn("'general/<name>'", err)
-        self.assertNotIn("re-ask", err)
+        self.assertNoRecoveryCommand(err)
 
     def test_alt_root_starvation_names_every_consulted_root(self):
         legacy = self._distinct_legacy([("nightly-sweep", dict(G, name="nightly-sweep"))])
@@ -153,6 +168,7 @@ class DoorSearchedRoots965(unittest.TestCase):
             # `closest:` clause while retaining the key and round 2's file could
             # not see it (a surviving mutation named in comment 7482184323).
             self.assertIn("closest: nightly-sweep", err)
+            self.assertNoRecoveryCommand(err)
 
     def test_bare_name_never_searched_the_packaged_root(self):
         # THE REVIEWER'S COUNTEREXAMPLE: empty, distinct private roots; the
@@ -170,11 +186,13 @@ class DoorSearchedRoots965(unittest.TestCase):
                                     f"{legacy} {LEGACY_LABEL}"])
         self.assertNotIn(str(self.packaged), searched)              # never CLAIMED searched for a bare name
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
-        # (A): tell the operator about the general/ prefix — and point at the
-        # file the packaged set actually holds, with the exact re-ask.
+        # (A), narrowed by the ruling: the prefix rule is taught as a FACT. The
+        # reply does NOT point at the packaged file or advise the qualified
+        # re-ask — pointing there is the prediction the ruling deleted, because
+        # it can only ever be a guess about a lookup this call did not perform.
         self.assertIn("general/", err)
-        self.assertIn('from="general/decision-park"', err)
         self.assertIn("read-only", err)
+        self.assertNoRecoveryCommand(err)
 
     def test_qualified_miss_reports_packaged_root_searched(self):
         # (B): `general/<name>` IS the shape _lib_read probes the packaged set
@@ -193,9 +211,11 @@ class DoorSearchedRoots965(unittest.TestCase):
         self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
                                     f"{legacy} {LEGACY_LABEL}",
                                     f"{self.packaged} {PACKAGED_LABEL}"])
+        self.assertNoRecoveryCommand(err)
 
     # ---- round 3 (verdict comment 7482184323 at 2fd9c849): claims ride the
-    # probe record, not the ask's spelling ----
+    # probe record, not the ask's spelling. Round 4 (operator ruling, verdict
+    # comment 7484085531): the recovery ADVICE that rode those claims is gone ----
 
     def _shadow_fixture(self):
         """Reviewer's fixture: malformed private shadow over a real packaged
@@ -219,32 +239,44 @@ class DoorSearchedRoots965(unittest.TestCase):
         err = r.get("error", "")
         self.assertIn("'general/decision-park'", err)              # exact requested name
         self.assertIn("the library is empty", err)                 # private walk really is empty
-        self.assertIn("graph or graph_path", r.get("hint", ""))    # one-off-launch hint retained (and its text pinned: the reviewer's battery shortened it and round 2's truthiness check waved)
+        self.assertEqual(r.get("hint"), STANDING_HINT)             # standing hint intact (comment 7482184323 named a shortening of it a survivor)
         searched, not_searched = _sections(err)                    # RED at 2fd9c849: packaged sat in searched
         self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
                                     f"{legacy} {LEGACY_LABEL}"])   # only what this lookup walked/read
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
-        self.assertIn(str(shadow), err)                            # names the actual stopping point
+        # The plain shadow FACT (ruling item 2): the file the walk really read and
+        # could not use, plus the walk's own reason. No repair instruction — the
+        # round-3 text ending "repair or remove the shadow first" is deleted, and
+        # pinning the path WITHOUT it is what makes that deletion visible here.
+        self.assertIn(str(shadow), err)
+        self.assertIn("invalid: not a JSON object", err)
+        self.assertNoRecoveryCommand(err)
 
-    def test_bare_reask_omitted_when_the_shadow_intercepts(self):
-        # BLOCKER 2: the SAME fixture, bare ask. Advertising from="general/decision-park"
-        # sends the operator into the same broken shadow (test above proves that ask
-        # never reaches packaged). Explain the shadow instead of the doomed re-ask.
+    def test_bare_miss_over_a_shadow_carries_no_command(self):
+        # BLOCKER 2 (round 2), narrowed by the ruling: the SAME fixture, bare ask.
+        # The bare lookup never consulted the qualified private path, so the reply
+        # may not name it either — that name was the prediction the ruling
+        # deleted ("the private X would intercept that ask"). Sections + prefix
+        # rule, and nothing else.
         legacy, shadow = self._shadow_fixture()
         with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
             r = door.act_run({"from": "decision-park"})
         self.assertEqual(r.get("error_class"), "library_not_found", r)
         err = r.get("error", "")
         searched, not_searched = _sections(err)
+        self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
+                                    f"{legacy} {LEGACY_LABEL}"])   # RED at 21d8ac41: the shadow inference
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
         self.assertIn("'general/<name>'", err)                      # prefix rule still taught
-        self.assertNotIn('re-ask with from="general/decision-park"', err)  # RED at 2fd9c849
-        self.assertIn(str(shadow), err)                              # the reason, not silence
+        self.assertNotIn(str(shadow), err)                           # RED at 21d8ac41: it named the un-probed shadow
+        self.assertNoRecoveryCommand(err)                            # RED at 21d8ac41: "repair or remove"
 
     def test_discovery_only_miss_does_not_claim_packaged(self):
         # BLOCKER 1b: `library name=general/<name>` on empty private shelves ran the
         # DISCOVERY walk only — the same composer must keep that walk distinct from
-        # an exact lookup and never claim the packaged root.
+        # an exact lookup and never claim the packaged root. Round 3 pinned a
+        # `run with from=` command here; the ruling DELETES it (that command is
+        # what comment 7484085531 followed into the shadow).
         legacy = self._distinct_legacy()
         (self.packaged / "decision-park.json").write_text(json.dumps(dict(G, name="decision-park")))
         with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
@@ -256,15 +288,18 @@ class DoorSearchedRoots965(unittest.TestCase):
                                     f"{legacy} {LEGACY_LABEL}"])
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
         self.assertIn("listing", err)                              # discovery-vs-lookup stated
-        self.assertIn('from="general/decision-park"', err)         # points at the real lookup
+        self.assertEqual(r.get("hint"), STANDING_HINT)
+        self.assertNoRecoveryCommand(err)                          # RED at 21d8ac41: the run-with command
         self.assertIsInstance(r.get("closest"), list)
-        self.assertTrue(r.get("hint"))
 
     def test_denied_packaged_probe_keeps_the_typed_reply(self):
         # BLOCKER 3: models the reviewer's real mode-000 packaged dir on Python
         # <=3.13, where pathlib.Path.exists() RE-RAISES EACCES (3.14 suppresses it,
-        # which is why a 3.14-only replay looked healthy). The optional recovery
-        # diagnostic must fail open: lose the re-ask line, never the typed reply.
+        # which is why a 3.14-only replay looked healthy). The round-3 composer
+        # made its optional probes fail open; the ruling then removed the probes
+        # along with the advice they fed, so the reply path stats packaged not at
+        # all — this pin keeps the invariant: a denied packaged root still yields
+        # the typed reply, never a traceback.
         class DeniedDir(Path):
             def exists(self, follow_symlinks=True):
                 raise PermissionError(errno.EACCES, "Permission denied", str(self))
@@ -280,8 +315,51 @@ class DoorSearchedRoots965(unittest.TestCase):
                                     f"{legacy} {LEGACY_LABEL}"])
         self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
         self.assertIn("general/", err)
+        self.assertNoRecoveryCommand(err)
         self.assertIsInstance(r.get("closest"), list)
         self.assertTrue(r.get("hint"))
+
+    def test_combined_shadow_fixture_both_doors(self):
+        # Comment 7484085531's COMBINED fixture: malformed private shadow at
+        # library/general/decision-park.json, shipped starter intact, asked
+        # through BOTH doors. RED at the held head: the discovery reply advertised
+        # `run with from="general/decision-park"` — an ask the shadow intercepts,
+        # so the advertised command returns library_not_found again and never
+        # reaches the packaged copy — and the run-door reply carried the matching
+        # repair instruction. GREEN at the narrowed head: BOTH replies name the
+        # shadow that stopped them, list packaged under `not searched:`, and carry
+        # no command to run.
+        legacy, shadow = self._shadow_fixture()
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
+            r_lib = door.act_library({"name": "general/decision-park"})
+            r_run = door.act_run({"from": "general/decision-park"})
+        for label, r in (("library name=", r_lib), ("run from=", r_run)):
+            self.assertEqual(r.get("error_class"), "library_not_found", r)
+            err = r.get("error", "")
+            searched, not_searched = _sections(err)
+            self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
+                                        f"{legacy} {LEGACY_LABEL}"], label)
+            self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"], label)
+            self.assertIn(str(shadow), err, f"{label}: the shadow is not named")
+            self.assertIn("invalid: not a JSON object", err, label)
+            self.assertNoRecoveryCommand(err)
+        # The two doors stay distinct: the listing says the walk it ran, the
+        # lookup says the lookup it ran. Neither says what to do next.
+        self.assertIn("listing", r_lib.get("error", ""))
+        self.assertIn("no library graph named 'general/decision-park'", r_run.get("error", ""))
+
+    def test_standing_hint_is_pinned_whole(self):
+        # Comment 7484085531, live acceptance: "deleting only the `workflow
+        # library` half of the hint ... still passes". The hint is main's text and
+        # pre-dates this PR, so the ruling keeps it — pinned byte-exact, on both
+        # doors, so a half-deletion cannot survive.
+        legacy = self._distinct_legacy()
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
+            r_run = door.act_run({"from": "decision-park"})
+            r_lib = door.act_library({"name": "decision-park"})
+        for r in (r_run, r_lib):
+            self.assertEqual(r.get("error_class"), "library_not_found", r)
+            self.assertEqual(r.get("hint"), STANDING_HINT)
 
 
 if __name__ == "__main__":
