@@ -3451,6 +3451,18 @@ def _from_unknown_error(name):
     err = (f"no library graph named {name!r}"
            + (f"; closest: {', '.join(closest)}" if closest else
               ("; the library is empty" if not names else "")))
+    # est-orcj9.65: name every root the walk consulted, so "the library is
+    # empty" can never mislead when the file sits on disk under another root
+    # (the 2026-12-02 starvation symptom). Order is the _lib_read resolution
+    # order — resolved runs_root library, then the legacy launch-root twin
+    # (omitted when _library_roots collapses it onto the resolved root, F1 #14),
+    # then the packaged general root — and each path carries its role label.
+    roots = _library_roots()
+    searched = [f"{roots[0]} (resolved runs_root library)"]
+    if len(roots) > 1:
+        searched.append(f"{roots[1]} (legacy launch-root library)")
+    searched.append(f"{_packaged_general_root()} (packaged general root)")
+    err += "; searched roots: " + ", ".join(searched)
     out = {"error": err, "error_class": "library_not_found", "closest": closest,
            "hint": "workflow library lists recipes; run with graph or graph_path launches a one-off without saving"}
     return out
