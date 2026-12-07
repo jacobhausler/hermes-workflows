@@ -59,7 +59,7 @@ Laps (facts; re-derivable by re-running the exact command):
   command: `bd show bd_2026-11-13-oaro`
   verdict: close comment carries this receipt's path and the ship sha
 
-- lap: census-cadence tail (2026-12-02, ship/oaro-census-tail, PR #<<PR>>)
+- lap: census-cadence tail (2026-12-02, ship/oaro-census-tail, PR #748)
   command: `node --experimental-strip-types
   tests/test_poll_census_wide_w1.mjs` and the listQuery-region `.mjs` set
   (`test_census_full_fetch_yjp`, `test_metrics_missing_ui`,

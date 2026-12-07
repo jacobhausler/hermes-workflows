@@ -194,21 +194,28 @@ Three surfaces, distinct effects:
   never resurrects it, and expanding answers nothing and resumes nothing).
   The jump action "View exact gate" only selects that run and gate on the
   records page; viewing writes nothing anywhere.
-- **The rail is always on, per chat.** One pill per live run the focused
-  chat owns (`runtray` rail: folded into at most three pills with the run's
-  name, state tone, and `${nodes_done}/${nodes_total}` progress); clicking
-  the open pill closes it, clicking another opens that one.
+- **The rail is always on, per chat.** The `PillRail` shows the focused
+  chat's owned runs: held (needs-you) pills render uncapped, explicit
+  failures ride next, the running bucket previews at three with the
+  remainder counted as `+N` opening the full index in place; each pill
+  carries the run's name, state tone, and `${nodes_done}/${nodes_total}`
+  progress; clicking the open pill closes it, clicking another opens that
+  one.
 - **The tray is opt-in and separate.** The collapsible live-run tray in the
   composer area is hidden by default until the owner setting answers —
   `plugins.entries.hermes-workflows.settings.tray` through the door's
   settings read — and it stays optional while the native tray area lands
   upstream. The rail is untouched by that gate.
 
-The records page folds the fleet into two tables — RUNNING on top, THE
-REST below: every other status (held and finished rows included, sorted by
-last action, interleaved as history, uncapped; pending husks — dead runner,
-no events.jsonl — never render). Every row is a read-model row; nothing on
-that page resumes a run.
+The records page shows the fleet through the 2.1 bucket model — four
+sections (Held, Interrupted, Running, Finished) in held-first order, each
+bucket sorted by `updated` DESC, plus an `All` pill that filters to the
+union of the four and is not a fifth section. The index fetch is bounded
+(30 pages of 100 rows; a clipped walk renders as a disclosed partial —
+`loaded N of M`, or `first N loaded — more unknown (page cap)`), and
+rendering the loaded buckets adds no further row cap; pending husks —
+dead runner, no events.jsonl — never render. Every row is a read-model row;
+nothing on that page resumes a run.
 
 For a council or census that must hear from every lane, the waiting policy is
 the default: leave numeric `quorum` unset on that fan-out:
@@ -241,7 +248,7 @@ names this same surface).
 
 | Path | What writes it | When |
 |---|---|---|
-| `graph.json` | door at submit; runner on amend consumption | frozen plan — the committed definitions whose efp decides staleness |
+| `graph.json` | door at submit; door on amend (the scheduler re-reads it on the `restart.request` hot reload; the launch-instant staleness guard reads it before every spawn, so a queued spawn never launches old work) | frozen plan — the committed definitions whose efp decides staleness |
 | `run.json` | door | meta: hermes_bin, name, launch-frozen knob bake (concurrency, retry ladder) |
 | `amends.jsonl` | door | one row per admitted amendment; the physical line ordinal IS the amendment revision |
 | `events.jsonl` | runner + door | the append-only event log: `node.*`, `steer.*`, `budget_cue.drained`, `runner.reaped`, `graph.amended`/`graph.reloaded`, `gate.held`/`gate.released` … |

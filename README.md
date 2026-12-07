@@ -10,7 +10,7 @@ from. Hermes Desktop draws the graph live while it runs.
 
 ![Graph lifecycle: the launch check admits and validates the graph, the runner starts one guarded process, the agent tasks fan out, a gate holds at zero cost, amend swaps the rest — every failure lands in the ledger beside the report](docs/pr-diagrams/showcase-dag-lifecycle.png)
 
-Four production diagrams, glossed two lines each:
+Four production diagrams, each glossed in a short paragraph:
 [docs/showcase.md](docs/showcase.md).
 
 ## Why this exists
@@ -56,7 +56,7 @@ matter:
 | Action | What it does |
 |---|---|
 | `run` | Launch a graph from `graph` (inline), `graph_path` (a local file, max 1 MiB), or `from` (a library name). `dry_run:true` validates fully and writes nothing. `lane_key` dedupes: a second run on an unfinished key returns the existing run instead of spawning (a key whose run directory is gone is reported `superseded_orphan` and replaced). `run_context` fills the graph's `{run.KEY}` placeholders at launch — values land in prompts, so put no secrets in them. `team` is a display label for `list`. |
-| `start` | One plain sentence in, a launched run out: a `goal` synthesizes a single agent node, or a small spec `{name?, goal \| nodes:[{id, goal, items_from?, after?, shape?}]}` synthesizes a fixed fan-out. Model unset means the seat's own route; a `shape` sets the measured time/turn budgets; a second `start` on the same lane dedupes like `run`. It goes through the same validation as `run`, and a misuse refusal carries an example of the accepted shape. |
+| `start` | One plain sentence in, a launched run out: a `goal` synthesizes a single agent node, or a small spec `{name?, goal \| nodes:[{id, goal, items_from?, after?, shape?}], shape?}` synthesizes a fixed fan-out. Model unset means the seat's own route; a `shape` sets the measured time/turn budgets; a second `start` on the same lane dedupes like `run`. It goes through the same validation as `run`, and a misuse refusal carries an example of the accepted shape. |
 | `status` | Read-only view: per-node state, metrics, the held gate, failure facts, and suggested `next` steps — never starts a runner. Pass `lane_key` instead of `run_id` to read a lane; a lane whose run directory is gone reports `orphaned`. |
 | `wait` | The resume-and-watch verb: the only read action that restarts an idle runner. Blocks to the next boundary (default 600 s, capped 1800 s), yielding early with a "call wait again" note so it can never hit your harness's own deadline. |
 | `release` | Answer a held gate (`gate_id`, `answer`); restarts the runner when idle. An operator answer pre-empts a machine gate's timer. |
@@ -68,7 +68,7 @@ matter:
 | `stop` | Stop at the next boundary; in-flight children are killed. Stop is not failure: cancelled work re-drives on resume and the lane key frees for the next dispatch. |
 | `kill` | Kill one lane (`run_id` + `node`): SIGKILLs that node's children and finishes the node `failed` (`error_class=killed`) while siblings and the run keep going. The kill is permanent for that lane. |
 | `redrive` | Retry a failed run without redoing finished work: drops the failed lanes' records, relaunches the runner, and reuses the committed results. Omitting `mode` resumes lanes whose definitions are unchanged; `mode:"new-fingerprint-rerun"` re-drives lanes whose definitions moved, and a drifted receipt under the default mode refuses with the node names instead of spending tokens. CLI: `wf.py redrive <run_id> [--mode=<mode>]`. |
-| `list` | All runs, with full counts and per-run provenance rollup when present. |
+| `list` | Full counts and totals across every run, with up to 50 run rows (resolved root first, then the legacy root; run-dir names descending within each) and, when any run carries the dispatch stamp, a top-level `provenance:{dispatched_by_set, total}` tally. |
 | `save` | Shelve a graph in the library under a name (overwriting = making it the current best). `description` and 1–10 `tags` (flat or `facet:value`; reuse `library`'s live vocabulary) make it findable; optional `source` attribution records provenance, never access control. |
 | `submit` | Quarantine a hand-rolled graph that the library didn't cover, for operator-gated study — requires a `why_not_library` reason of at least 80 characters; it never joins the library. |
 | `library` | List shelved graphs (nodes, gates, fan-outs, description, tags, provenance), filtered by ALL-match tags — an empty filtered result names which tag starved. `name:"<name>"` returns the graph's required inputs and a ready launch command. |
@@ -125,8 +125,10 @@ live in [examples/](examples/), grouped by role — `basics/` (one idea each),
 `build/` (fan-out and ledgers), `review/` (independent judgment), `release/`
 (issue→PR, release lifecycle, gates and watchers), `ops/` (incidents).
 [examples/README.md](examples/README.md) is the map: one line per template,
-what it teaches, and which arm its receipts proved. Every example carries a
-diagram derived from its graph bytes under [examples/diagrams/](examples/diagrams/).
+what it teaches, and which arm its receipts proved. Every example whose render
+has landed carries a diagram derived from its graph bytes under
+[examples/diagrams/](examples/diagrams/); the two pending renders are named
+`(render pending)` in that directory's README.
 
 ## What a run leaves behind
 

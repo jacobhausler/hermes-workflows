@@ -46,8 +46,9 @@ notify() call under the same tid (`wake_attempts` on the row counts the
 attempts; `WF_WAKE_NATIVE_ATTEMPTS`, default 3), and the terminal wake gets
 an exit-cadence re-notify grace (`WF_WAKE_TERMINAL_DELAYS`) — a last event
 has no next event to piggyback. A named admission refusal rides its code
-(`session_busy`, `runtime_coordination_required`); only an un-named exception
-keeps `transport_error`. The watchdog's reap-wake dedupe follows the same
+(`session_busy`, `runtime_coordination_required`, `session_locked`); only an
+un-named exception keeps `transport_error`. The watchdog's reap-wake dedupe
+follows the same
 settle law: a `delivered:false` row does not dedupe a re-drive.
 
 `StateIdentityLedger` — `notices/state_seen.json`:
@@ -163,9 +164,10 @@ precedent extended by the E13 owner ruling):
 * `gate_hold_dwell_s` — age since the hold marker's `since`
   (`gates/<id>.held.json`), else since the previous hold notice;
 * `gate_question` / `gate_options` / `gate_context` — the rendered question,
-  read AT THE NOTIFY POINT from the run's COMMITTED `graph.json` (never a
-  call-site string), clamped at GATE_HOLD_TEXT_CLAMP=2000 chars — the full
-  text always stays in `status`/`events.jsonl`.
+  options and context, read AT THE NOTIFY POINT from the run's COMMITTED
+  `graph.json` (never a call-site string); the two text fields are clamped at
+  GATE_HOLD_TEXT_CLAMP=2000 chars, the options list rides as authored — the
+  full text always stays in `status`/`events.jsonl`.
 
 The ledger row itself carries `gate` and `gate_fields` (the digests) so the
 diff verdict is durable and the re-fire adjudication never re-reads the wire.
