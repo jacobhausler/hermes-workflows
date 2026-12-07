@@ -71,6 +71,16 @@ mirrored rules):
     (the failed verdict itself went stale with the graph), the resume boot
     re-launches ALL SIX legs, and the re-committed records carry the NEW efp:
     invalidated items must still re-run.
+  D dynamic-roster law (run 9, exact-head hold finding 2 on #835): the scan's
+    success/marker classification is STATIC-roster-only. An items_from leg has
+    no 1:1 mapping onto a graph index the efp can prove (its values ride an
+    upstream record's OUTPUT and can move under a byte-identical efp), so
+    dispatch re-launches a dynamic wave wholesale — and then the door's
+    preserved reply, the run.redriven event, the child ledger and the spawn
+    trace must ALL agree nothing item-level was preserved. A dynamic done row
+    advertised as preserved is a receipt the wave overwrites (main's false
+    claim, red at cf0a5b1b). Reply, ledger, events and canonical bytes are
+    tested together.
 
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style, as
 #692's). Children are tests/fake_hermes.py under FAKE_MODE=create_fail with
@@ -685,10 +695,90 @@ for _tag, _done, _leg, _pfx, _label in (
           f"child calls for item 3 stay at 1 (the boot-1 answer main never harvests)",
           child_calls(_pfx + "3") == 1, str(child_calls(_pfx + "3")))
 
+# ============ run 9: DYNAMIC roster — the door advertises EXACTLY what the wave
+# reuses (exact-head hold finding 2) ============
+# Door and wave ride ONE scan, so one gate in that scan decides both sides at
+# once. At cf0a5b1b the scan gates its FINGERPRINT CHECK on `static_roster` —
+# and lets a dynamic roster's done rows through UNVERIFIED as `preserved`.
+# Dispatch replays only static rosters (an items_from roster's values ride an
+# upstream OUTPUT that can move under a byte-identical efp — the cj2 law), so
+# the reply named .0/.1/.3 preserved while the wave launched all six and every
+# claimed record gained a fresh session and output under the same efp. Main has
+# the same false claim; the grammar's law is the opposite: a DYNAMIC roster
+# preserves nothing. Reply, child ledger, events and canonical bytes, together.
+def dyn_nodes():
+    f = fan_nodes()[0]
+    items = f["fanout"].pop("items")
+    f["fanout"]["items_from"] = "src.items"
+    f["after"] = ["src"]
+    return [{"id": "src", "type": "echo", "output": {"items": items}}, f]
+
+# Token-gated create deaths cannot shape the FIRST pass here: an items_from
+# fan takes `after`, so every child's Inputs carry the WHOLE roster (both
+# tokens in every prompt). The shared counter at width 1 does it index-
+# deterministically instead: draws 1-3 (items 0,1,2) die at create, 3,4,5
+# answer; the counter is never reset, so the redrive boot's six launches are
+# all past the bound and land — the incident's ledger, rebuilt honestly.
+os.environ["FAKE_MODE"] = "create_fail"
+os.environ.pop("FAKE_CREATE_FAIL_IF", None)
+os.environ["FAKE_CREATE_FAILS"] = "3"
+os.environ["FAKE_CREATE_SHARED"] = "1"
+os.environ["FAKE_ATTEMPT_DIR"] = str(HOME / "attempt-dyn")
+r9 = mk("fx40-dyn", dyn_nodes(), item_concurrency=1)
+booted9 = boot("fx40-dyn")
+done9 = [i for i in range(6) if rec(r9, f"f.{i}")["status"] == "done"]
+check("D0 the items_from setup reproduces the incident's ledger shape: three done legs, "
+      "three session_create_failed legs, the aggregate failed",
+      "WORKFLOW_FAILED" in booted9 and done9 == [3, 4, 5]
+      and all(rec(r9, f"f.{i}").get("error_class") == "session_create_failed" for i in (0, 1, 2))
+      and rec(r9, "f")["status"] == "failed",
+      booted9[-160:] + " " + str({i: rec(r9, f"f.{i}")["status"] for i in range(6)}))
+efp9 = {i: rec(r9, f"f.{i}")["efp"] for i in done9}
+skey9 = {i: rec(r9, f"f.{i}").get("skey") for i in done9}
+sha9 = {i: rec_sha(r9, f"f.{i}") for i in done9}
+mark = n_events(r9)
+out9 = call(action="redrive", run_id="fx40-dyn")    # default mode: same-fingerprint-resume
+st9 = settle("fx40-dyn", {"done", "failed"})
+started9 = started_indices_since(r9, mark)
+claims9 = sorted(p["item"] for p in out9.get("preserved", [])
+                 if p.get("node") == "f" and "item" in p)
+check("D1 (red at cf0a5b1b: claimed ['3','4','5']) the door claims NOTHING item-preserved on a "
+      "dynamic roster — every f item row it names is a byte the wave re-commits",
+      out9.get("ok") is True and out9.get("re_drive") == ["f"] and claims9 == [],
+      json.dumps(out9)[:260])
+_pres_ev9 = [e for e in events(r9)[mark:] if e.get("event") == "run.redriven"]
+check("D2 (red at cf0a5b1b) the durable run.redriven receipt names no item stem either — the "
+      "event, the reply and the ledger tell the same story",
+      _pres_ev9
+      and not [s for s in next(iter(_pres_ev9), {}).get("preserved", []) if "." in str(s)],
+      json.dumps(next(iter(_pres_ev9), {}).get("preserved")))
+check("D3 dispatch re-launches EVERY dynamic leg: item.started covers all six (the fresh "
+      "captured-pair law #692-F, identical to main's trace)",
+      started9 == set(range(6)), f"started={sorted(started9)}")
+check("D4 (red at cf0a5b1b) P5's law generalized to both roster shapes: the claimed set is "
+      "EXACTLY the legs that never restarted — reply == spawn trace",
+      {p["item"] for p in out9.get("preserved", []) if "item" in p}
+      == {str(i) for i in set(range(6)) - started9},
+      f"claims={claims9} started={sorted(started9)}")
+check("D5 (red at cf0a5b1b: all three claimed bytes drifted) whatever the reply calls "
+      "preserved keeps its bytes — and the reply calls NOTHING preserved, so all three "
+      "standing legs land as fresh sessions under the SAME efp",
+      all(rec(r9, f"f.{i}")["efp"] == efp9[i] and rec(r9, f"f.{i}")["skey"] != skey9[i]
+          and (f"f.{i}" not in {f'f.{c}' for c in claims9}
+               or rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9)
+      and (bool(claims9) or all(rec_sha(r9, f"f.{i}") != sha9[i] for i in done9)),
+      json.dumps({i: (rec(r9, f"f.{i}")["efp"] == efp9[i], rec(r9, f"f.{i}").get("skey"),
+                      rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9}))
+check("D6 the wave converges done over six outputs (a dynamic redrive pays for itself)",
+      st9.get("status") == "done" and rec(r9, "f")["status"] == "done"
+      and len((rec(r9, "f").get("output") or {}).get("items") or []) == 6,
+      json.dumps({"status": st9.get("status"), "agg": rec(r9, "f")["status"],
+                  "n_items": len((rec(r9, "f").get("output") or {}).get("items") or [])}))
+
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
-             "fx40-mix-replay-last", "fx40-mix-live-last"):
+             "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
