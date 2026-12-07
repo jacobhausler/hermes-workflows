@@ -1037,6 +1037,11 @@ own_rec("fan.3", "running", BYID11["fan"], pid=os.getpid(), skey=TOKEN)
 own_rec("fan.9", "running", BYID11["fan"], pid=os.getpid(), skey=TOKEN)     # ditto, out of range
 own_rec("fix.7", "running", BYID11["fix.7"], pid=None)         # pre-Popen marker: counts live
 own_rec("fix.8", "failed", BYID11["fix.8"])
+# `fix.9.json` is the ONLY pin on the fan-out-declared half: its name is not a node
+# id (so the node-set half cannot refuse it) and it wears `fix`'s own fingerprint (so
+# the comparison half cannot either) — only the fact that `fix` declares no fan-out
+# refuses it. Drop that half and O2/O4b go red; keep it and every other cure fails.
+own_rec("fix.9", "failed", BYID11["fix"])
 own_rec("wave.batch.0", "done", BYID11["wave.batch"])
 own_rec("wave.batch.1", "failed", BYID11["wave.batch"])
 own_rec("wave.batch.2", "running", BYID11["wave.batch.2"], pid=None)
@@ -1070,7 +1075,9 @@ check("O1 (red at 3d0d6354: the seam enumerated by filename, so the fan's ledger
       json.dumps(own_paths(BYID11["fan"])))
 check("O2 (red at 3d0d6354: `fix.[0-9]*` claimed the aggregates of `fix.7` and `fix.8` "
       "for a node that declares no fan-out) a node with no declared fan-out owns no item "
-      "ledger, whatever names sit beside it",
+      "ledger, whatever names sit beside it — including `fix.9.json`, which is not a node "
+      "id and wears this node's own fingerprint, so ONLY the missing fan-out declaration "
+      "can refuse it (mutB's pin: drop that half and this check goes red)",
       own_paths(BYID11["fix"]) == [], json.dumps(own_paths(BYID11["fix"])))
 check("O3 (teeth both ways — a cure that excluded every dotted suffix would redden "
       "this) the dotted fan keeps its own legs and refuses only what the graph gives "
@@ -1089,8 +1096,9 @@ check("O4 (red at 3d0d6354 on the DOOR's own computation: the failed delete-set 
       json.dumps({"preserved": sorted(_pres11), "started": sorted(_start11),
                   "failed": sorted(p.name for p in _fail11)}))
 _pres_fix, _fail_fix, _start_fix = C.fan_item_replay_scan(R11, BYID11, BYID11["fix"])
-check("O4b the same scan over a non-fan node claims nothing at all (the delete-set is "
-      "the shape-free half of the NAME law, not of the OWNERSHIP law)",
+check("O4b the same scan over a non-fan node claims nothing at all, and `fix.9.json` is "
+      "the row that makes it a test of the DECLARATION and not of the node set (drop the "
+      "fan-out gate and the door's delete-set gains a foreign record)",
       _pres_fix == {} and _start_fix == [] and _fail_fix == [],
       json.dumps({"preserved": _pres_fix, "started": _start_fix,
                   "failed": [p.name for p in _fail_fix]}))
