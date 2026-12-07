@@ -4880,18 +4880,29 @@ def _amend_reload_wait_s():
         v = float(raw)
     except ValueError:
         return AMEND_RELOAD_WAIT_S
-    return v if v >= 0.0 else AMEND_RELOAD_WAIT_S
+    # est-sy342.50 (review): the bound is a DEADLINE — 'inf' parsed clean and
+    # made it unreachable, so the watch could wait forever for an event that
+    # may never come. A non-finite value is parser-rejected to the shipped
+    # default, the same fail direction as garbage (nan already fails >=).
+    return v if (v >= 0.0 and math.isfinite(v)) else AMEND_RELOAD_WAIT_S
 
 
-def _await_graph_reloaded(r, offset, wait_s=None, poll_s=AMEND_RELOAD_POLL_S):
+def _await_graph_reloaded(r, offset, wait_s=None, poll_s=AMEND_RELOAD_POLL_S, sha=None):
     """est-sy342.50: watch for the reload THIS amend caused. events.jsonl is
     append-only, so `offset` (the byte size taken right after this amend's own
     graph.amended line) is the exact "at or after" boundary — a same-second
     reload counts and a prior cycle's graph.reloaded line cannot be credited.
-    Returns the event dict when it appears inside the bound, else None: the
-    watch can only ever ADD an observation, never invent one (an unreadable
-    events file is the honest not-observed, same fail direction as the ping
-    matrix)."""
+    `sha` is the sha256[:16] of the graph.json bytes THIS amend wrote: the
+    runner stamps every graph.reloaded with the sha of the bytes its load
+    actually read, and only that identity makes the credit — an in-flight
+    reload of pre-amend bytes that logs after the offset is a reload OF OTHER
+    BYTES (e.g. it consumed the marker, so no second line will come) and the
+    watch keeps waiting until the bound honestly passes rather than claiming
+    observation. An event without a sha (or with a None target) is never
+    credited. Returns the event dict when it appears inside the bound, else
+    None: the watch can only ever ADD an observation, never invent one (an
+    unreadable events file is the honest not-observed, same fail direction as
+    the ping matrix)."""
     if wait_s is None:
         wait_s = _amend_reload_wait_s()
     deadline = time.monotonic() + wait_s
@@ -4904,7 +4915,8 @@ def _await_graph_reloaded(r, offset, wait_s=None, poll_s=AMEND_RELOAD_POLL_S):
                         ev = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(ev, dict) and ev.get("event") == "graph.reloaded":
+                    if (isinstance(ev, dict) and ev.get("event") == "graph.reloaded"
+                            and sha is not None and ev.get("sha") == sha):
                         return ev
         except OSError:
             return None
@@ -5256,6 +5268,9 @@ def act_amend(args):
         tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2))
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
+        # est-sy342.50 (review): the sha16 half of the new head is the identity
+        # the reload watch credits — it names the exact bytes THIS amend wrote.
+        _new_sha = _new_rev.split(":", 1)[1] if _new_rev else None
         _common.append_event(r, "graph.amended")
         # est-sy342.50: the file-order boundary of THIS amend. events.jsonl is
         # append-only, so the size right after our own graph.amended line is
@@ -5330,11 +5345,17 @@ def act_amend(args):
     # est-sy342.50: a hot reload keeps the runner ALIVE, so the death-watch
     # above can never see it — watch the journal instead. Only when this reply
     # would otherwise answer "not observed" (live mode with work scheduled):
-    # an inert amend owes no wait, a respawn/consumed owes none.
+    # an inert amend owes no wait, a respawn owes none. The consumed handoff
+    # (review round: reload happened, then the runner exited inside the grace)
+    # gets a single no-wait scan instead — the event is durable BEFORE the
+    # death this door already observed, so the recorded timestamp rides the
+    # reply rather than being discarded with the runner.
     _reload_ev = None
-    if (mode == "live" and _amend_ev_off is not None
-            and preview.get("will_rerun")):
-        _reload_ev = _await_graph_reloaded(r, _amend_ev_off)
+    if (_amend_ev_off is not None and preview.get("will_rerun")
+            and (mode == "live" or (mode == "consumed" and _observed))):
+        _reload_ev = _await_graph_reloaded(
+            r, _amend_ev_off, sha=_new_sha,
+            wait_s=(0.0 if mode == "consumed" else None))
     if _observed and _lane_wreckage:
         applies = ("amend durable; the re-drive is BLOCKED by the clean-lane assert: "
                    + ", ".join(f"{o['node']}@{o['lane']} ({len(o['dirty'])} tracked change(s))"
@@ -5344,14 +5365,19 @@ def act_amend(args):
                 + " (or save a patch at the named bank_patch), then wait re-drives — "
                   "the graph swap itself is committed and stands")
     elif _observed:
-        applies = ("runner respawned; efp replay-skip re-runs changed nodes and everything downstream"
-                   if mode == "respawned" else
-                   "runner consumed the amend at its boundary; efp replay-skip re-runs changed nodes and everything downstream")
+        if mode == "consumed" and _reload_ev is not None:
+            applies = ("runner consumed the amend at its boundary; graph.reloaded at "
+                       + str(_reload_ev.get("ts") or "unknown")
+                       + "; efp replay-skip re-runs changed nodes and everything downstream")
+        else:
+            applies = ("runner respawned; efp replay-skip re-runs changed nodes and everything downstream"
+                       if mode == "respawned" else
+                       "runner consumed the amend at its boundary; efp replay-skip re-runs changed nodes and everything downstream")
         hint = "continuation is automatic and the owner session wakes at the next transition; wait only blocks to a boundary or revives an interrupted runner"
     elif _reload_ev is not None:
         # est-sy342.50: the reply the field deserved six times out of six —
         # the consumption observed AT the door, quotable against events.jsonl
-        # by its own timestamp.
+        # by its own timestamp, and matched to THIS head's graph bytes.
         applies = ("amend durable; live-runner consume OBSERVED: graph.reloaded at "
                    + str(_reload_ev.get("ts") or "unknown")
                    + "; efp replay-skip re-runs changed nodes and everything downstream")

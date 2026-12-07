@@ -9,15 +9,20 @@ alive, so consumption at the scheduler pass head was never observable.
 
 The law this row pins: the door waits for ITS OWN consumption evidence — a
 graph.reloaded event appended at-or-after its graph.amended (file-order, so a
-same-second reload counts and a prior cycle's line does not) — bounded by one
-scheduler tick plus margin (WORKFLOW_AMEND_RELOAD_WAIT_S retimes the bound);
-it answers 'observed' carrying the event's timestamp when it saw the line, and
-keeps today's honest not-observed copy only when the bound really passed.
+same-second reload counts and a prior cycle's line does not) — and the event
+must NAME the graph.json bytes the load actually read (sha256[:16], stamped by
+the loader): an in-flight reload of pre-amend bytes that logs late is NOT the
+reload this amend caused. Bounded by one scheduler tick plus margin
+(WORKFLOW_AMEND_RELOAD_WAIT_S retimes the bound; a non-finite value is
+parser-rejected — the deadline stays finite). It answers 'observed' carrying
+the event's timestamp when it saw its own line — including the consumed path
+(runner reloaded, then exited inside the grace) — and keeps today's honest
+not-observed copy only when the bound really passed.
 
 Pure door test, liveness faked by call sequence (the #83v pattern), respawn
 captured, no network. Stdlib only.
 """
-import importlib, json, os, sys, tempfile, threading, time
+import hashlib, importlib, json, os, sys, tempfile, threading, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -85,14 +90,18 @@ _real_alive = door.runner_alive
 
 # ---- T1: live runner consumes at its boundary — the reply must say OBSERVED --
 # The fake runner stands in for the measured shape: at its next scheduler pass
-# head it unlinks restart.request and logs graph.reloaded (same second).
+# head it unlinks restart.request and logs graph.reloaded (same second). The
+# review round adds the identity rule to the fixture: the event names the
+# sha256[:16] of the graph.json bytes the load actually read, and the door
+# credits only its own head's sha (T4 is the mismatched-bytes leg).
 r, g = base_run("run-observed", pre_reloaded=True)   # stale line must not count
 ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
 def _consume_soon():
     time.sleep(0.15)
     (r / "restart.request").unlink(missing_ok=True)
+    sha = hashlib.sha256((r / "graph.json").read_bytes()).hexdigest()[:16]
     with open(r / "events.jsonl", "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ts": ts, "event": "graph.reloaded"}) + "\n")
+        f.write(json.dumps({"ts": ts, "event": "graph.reloaded", "sha": sha}) + "\n")
 threading.Thread(target=_consume_soon, daemon=True).start()
 setattr(door, "runner_alive", ALIVE)
 try:
@@ -138,6 +147,92 @@ check("T3 no will_rerun -> no reload watch (reply within the grace window only)"
       dt < 3.0 and out3.get("will_rerun") == [], f"{dt:.2f}s {out3.get('will_rerun')}")
 check("T3 inert copy unchanged", "nothing scheduled to re-run" in out3.get("applies", ""),
       out3.get("applies"))
+
+# ---- T4: a reload OF OTHER BYTES logs late and must NOT be credited ---------
+# The review's forced-ordering counterexample (wf.py consume_markers): an
+# in-flight reload had ALREADY read the pre-amend graph.json ([a]), paused
+# between the read and the event, and logs its graph.reloaded AFTER this
+# amend's offset — while the graph it loaded never contained b. The event
+# names the sha of the bytes loaded; a line that names different bytes than
+# the head this reply wrote is observed-but-not-this-amend: the reply keeps
+# the honest not-observed copy for it.
+r4, g4 = base_run("run-stale-reload")
+_stale_sha = hashlib.sha256((r4 / "graph.json").read_bytes()).hexdigest()[:16]
+ts4 = datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _consume_stale():
+    time.sleep(0.15)
+    (r4 / "restart.request").unlink(missing_ok=True)   # the marker is really gone
+    with open(r4 / "events.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": ts4, "event": "graph.reloaded",
+                            "sha": _stale_sha}) + "\n")
+threading.Thread(target=_consume_stale, daemon=True).start()
+setattr(door, "runner_alive", ALIVE)
+try:
+    out4 = door.act_amend({"run_id": "run-stale-reload", "graph": heal_graph(g4)})
+finally:
+    setattr(door, "runner_alive", _real_alive)
+check("T4 a graph.reloaded naming other bytes is NOT credited as observation",
+      out4.get("ok") and "not observed inside the handoff window"
+      in out4.get("applies", "").lower(), out4.get("applies"))
+check("T4 no timestamp is quoted for an uncredited event",
+      ts4 not in out4.get("applies", ""), out4.get("applies"))
+check("T4 the durable write stands regardless", (r4 / "graph.json").read_text()
+      .count('"b"') == 1 and RESPAWN == [], out4.get("applies"))
+
+# ---- T5: reload happens, runner exits inside the grace — consumed carries ts -
+# The verdict's dropped-timestamp leg: the new graph REALLY reloads (event
+# names this head's sha), then the runner exits within the handoff window. The
+# reply is the consumed copy, and it must still carry the recorded
+# graph.reloaded timestamp instead of discarding the observation.
+r5, g5 = base_run("run-reload-then-exit")
+ALIVE5 = {"v": True}
+setattr(door, "runner_alive", lambda _r: ALIVE5["v"])
+ts5 = datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _consume_then_exit():
+    time.sleep(0.15)
+    (r5 / "restart.request").unlink(missing_ok=True)
+    sha = hashlib.sha256((r5 / "graph.json").read_bytes()).hexdigest()[:16]
+    with open(r5 / "events.jsonl", "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": ts5, "event": "graph.reloaded", "sha": sha}) + "\n")
+    ALIVE5["v"] = False   # only after the event is durable: exit follows reload
+threading.Thread(target=_consume_then_exit, daemon=True).start()
+try:
+    out5 = door.act_amend({"run_id": "run-reload-then-exit", "graph": heal_graph(g5)})
+finally:
+    setattr(door, "runner_alive", _real_alive)
+check("T5 reload-then-exit: consumed reply carries the graph.reloaded timestamp",
+      out5.get("ok") and "consumed" in out5.get("applies", "").lower()
+      and ts5 in out5.get("applies", "") and RESPAWN == [], out5.get("applies"))
+check("T5 the consumed copy names the event itself",
+      "graph.reloaded" in out5.get("applies", ""), out5.get("applies"))
+
+# ---- T6: the bound is a deadline — a non-finite env value never defeats it ---
+# WORKFLOW_AMEND_RELOAD_WAIT_S=inf parsed clean and made the deadline
+# unreachable (the watch waits forever for an event that may never come). A
+# non-finite value is parser-rejected to the shipped default, the same fail
+# direction as garbage; end-to-end the paused-runner reply still lands bounded
+# and honest.
+os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "inf"
+_v = door._amend_reload_wait_s()
+check("T6 'inf' is rejected — the bound falls back to the shipped default",
+      _v == door.AMEND_RELOAD_WAIT_S, repr(_v))
+os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "nan"
+_v = door._amend_reload_wait_s()
+check("T6 'nan' is rejected too", _v == door.AMEND_RELOAD_WAIT_S, repr(_v))
+os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "inf"
+r6, g6 = base_run("run-inf-bound")
+setattr(door, "runner_alive", ALIVE)   # alive, never consumes
+t0 = time.monotonic()
+try:
+    out6 = door.act_amend({"run_id": "run-inf-bound", "graph": heal_graph(g6)})
+finally:
+    setattr(door, "runner_alive", _real_alive)
+    os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "0.6"
+dt6 = time.monotonic() - t0
+check("T6 paused runner under env=inf answers bounded with the honest copy "
+      "(held head hangs here — the deadline-defeat red)",
+      dt6 < 5.0 and "not observed inside the handoff window"
+      in out6.get("applies", "").lower(), f"{dt6:.2f}s {out6.get('applies')}")
 
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)

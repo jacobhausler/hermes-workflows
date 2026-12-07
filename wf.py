@@ -13930,9 +13930,23 @@ class Run:
     """Mutable graph snapshot; hot-reloadable at wave boundaries."""
     def __init__(self, run):
         self.run = run
+        self.sha = None
         self.reload()
     def reload(self):
-        self.graph = jload(self.run / "graph.json")
+        # est-sy342.50 (review): name the BYTES loaded. The applied-amend door
+        # credits a graph.reloaded event only when it names the sha256[:16] of
+        # THIS amend's head — an in-flight reload that parsed pre-amend bytes
+        # and logs late must not be credited, so the identity is taken from the
+        # exact bytes this load read, never recomputed from the file after the
+        # fact. Unreadable/corrupt: sha=None and the ORIGINAL jload failure
+        # surface stands (honest no-identity, same fail direction).
+        try:
+            data = (self.run / "graph.json").read_bytes()
+            self.graph = json.loads(data.decode("utf-8"))
+            self.sha = hashlib.sha256(data).hexdigest()[:16]
+        except (OSError, ValueError):
+            self.graph = jload(self.run / "graph.json")
+            self.sha = None
         self.nodes = wfcommon.workflow_nodes(self.graph)
         self.byid = {n["id"]: n for n in self.graph["nodes"]}
 
@@ -14278,7 +14292,10 @@ def main(run_id):
             try: (run / "restart.request").unlink()  # consume AFTER parsing, always
             except OSError: pass
             if ok:
-                rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded")
+                # est-sy342.50 (review): the event names the sha256[:16] of the
+                # graph.json bytes rs.reload() actually read, so the door can
+                # match its OBSERVED claim to the graph actually loaded.
+                rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded", sha=rs.sha)
                 # bd_2026-11-13-oaro (session_wake_matrix law): one gate.held
                 # per PARK GENERATION, no per-tick noise. Hold-announcement
                 # memory is generation-scoped — after a reload the gate may
