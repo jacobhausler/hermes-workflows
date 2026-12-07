@@ -5156,9 +5156,12 @@ def is_external_kill(reason):
 def fan_item_replay_scan(r, byid, node, memo=None):
     n = byid[node["id"]]
     preserved, failed, started = {}, [], []
-    # est-cj2-dyn-efp (static-scoping precedent): `item` claim lines are
-    # ledger rows for ANY fan, but their replay meaning exists only where a
-    # record maps 1:1 onto an index of the graph itself — see the docstring.
+    # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
+    # ledger row for ANY fan, but a replay claim exists only where a record
+    # maps 1:1 onto an index of the graph itself — see the docstring. A
+    # dynamic roster therefore contributes only its failed legs; its done and
+    # `running` rows are not claims at all (exact-head hold 2: claiming them
+    # advertised item bytes the wholesale re-launch overwrites).
     static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
     for p in sorted((Path(r) / "nodes").glob(f"{n['id']}.[0-9]*.json")):
         try:
@@ -5168,11 +5171,28 @@ def fan_item_replay_scan(r, byid, node, memo=None):
         if irec.get("status") == "failed":
             failed.append(p)            # Path: the caller archives and unlinks
             continue
-        if static_roster and not record_efp_valid(irec, byid, n, memo=memo):
+        if not static_roster:
+            continue                    # est-sy342.40 (exact-head hold 2): a
+                                        # dynamic leg is NEVER replayed, so it
+                                        # can be neither a preserved fact nor
+                                        # an exempt marker. The efp check
+                                        # below could not have proven such a
+                                        # row anyway (an items_from roster
+                                        # rides an upstream record's OUTPUT,
+                                        # which can move under a byte-
+                                        # identical efp) — gating only the
+                                        # CHECK let unverified done rows out
+                                        # as `preserved` while dispatch re-
+                                        # launched and re-committed exactly
+                                        # those bytes: the door advertised
+                                        # item bytes it overwrote (main's
+                                        # false claim). Only the delete-set
+                                        # above is shape-free.
+        if not record_efp_valid(irec, byid, n, memo=memo):
             continue
         if irec.get("status") in ("done", "partial", "skipped"):
             preserved[p.stem.split(".", 1)[1]] = irec
-        elif static_roster and irec.get("status") == "running":
+        elif irec.get("status") == "running":
             started.append(p.stem.split(".", 1)[1])
     return preserved, failed, started
 
