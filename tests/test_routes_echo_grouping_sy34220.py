@@ -23,14 +23,29 @@ RED-first contract, in the order the 12-07 hold named it:
          text, and validate stays offline.
   S7     a REFUSED launch echoes the same grouped rows — the hold's mutation that
          returned the UNGROUPED per-node dict on the refusal path passed the old
-         test.
+         test — AND keeps the recovery instruction (the knob the operator turns).
   S8     echo bytes follow the distinct-resolved-route count, not the number of
-         authored spellings.
+         authored spellings, with EXACT row/node/variant membership over three
+         spellings (a nine-node fixture that silently lost one id passed the
+         byte-only check).
+The 12-07 re-review's blocker B (six mutants survived this file) is answered by
+the guards below, each pinned against the mutation named on it:
+  S9  validate issues NO ping on routes it COULD ping (the old offline check used
+      an un-pinnable pair, so "validate pings a copy of the pinned routes" lived).
+  S10 liveness is IN the group key (one resolved route observed dead by a warn-only
+      node and alive by a #116-substituted node is TWO rows), and per-node partial
+      evidence (`provider_override`, `substituted_from`, `note`) survives the
+      collapse — asserted against a snapshot of the exact dict the gates produced.
+  S11 the plain CLI prints each authored value under its OWN label: joining
+      `provider + "/" + model` re-fuses a prefix the resolver just stripped, so an
+      author of `provider: openai, model: openai/m-1` was shown the route
+      `openai/openai/m-1` — a route nobody wrote and no resolver emits. A spelling
+      a whole group shares names the whole group, not its first id.
 Hermetic (sandboxed HOME, fake launcher, ping stubbed, runner spawn stubbed).
 Stdlib-only; PASS/FAIL lines; exit 0 = green.
 """
 import copy
-import importlib.util, json, os, sys, tempfile
+import importlib.util, json, os, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
@@ -41,7 +56,7 @@ os.environ["HERMES_HOME"] = str(tmp_dir.name)
 os.environ["WF_RUNS_ROOT"] = str(Path(tmp_dir.name) / "workflows")
 os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "tests" / "fake")
 os.environ["WF_QUOTA_CACHE"] = str(Path(tmp_dir.name) / "quota-cache.json")
-ALIASES = ("  aliases:\n    alias-a: prov-a/model-a\n")
+ALIASES = ("  aliases:\n    alias-a: prov-a/model-a\n    alias-m: openai/m-1\n")
 (Path(tmp_dir.name) / "config.yaml").write_text("model:\n  default: seat-default\n" + ALIASES)
 spec = importlib.util.spec_from_file_location("door_rtg", HERE / "__init__.py")
 door = importlib.util.module_from_spec(spec); spec.loader.exec_module(door)
@@ -190,14 +205,19 @@ same_dict(rebuild(rows), pernode,
 # its own redundant provider prefix. Resolution strips the prefix, so BOTH obey
 # `openai/m-1` and the ping layer already bills that pair ONCE; two rows would
 # re-inflate the table per authored spelling and misreport the work done.
-def alias_graph(n_prefixed=1, opt_out=True):
-    def node(nid, model):
-        n = {"id": nid, "type": "agent", "goal": "x", "provider": "openai", "model": model}
+def alias_graph(n_prefixed=1, opt_out=True, alx=0):
+    def node(nid, model, provider="openai"):
+        n = {"id": nid, "type": "agent", "goal": "x", "model": model}
+        if provider:
+            n["provider"] = provider
         if opt_out:
             n["require_route"] = False
         return n
     nodes = [node("bare", "m-1")]
     nodes += [node(f"pref{i}", "openai/m-1") for i in range(n_prefixed)]
+    # A third authored spelling of the SAME resolved route: a seat alias whose
+    # target names that pair, authored with no provider byte at all.
+    nodes += [node(f"alx{i}", "alias-m", provider=None) for i in range(alx)]
     return {"name": "alias", "nodes": nodes}
 
 
@@ -276,6 +296,9 @@ check("refusal keeps its error", bool(ref.get("error")), ref.get("error"))
 check("the refusal error names every failing node",
       "'bare'" in ref.get("error", "") and "'pref0'" in ref.get("error", "")
       and "'pref1'" in ref.get("error", ""), ref.get("error", ""))
+check("the refusal states the recovery KNOB, not only the dead fact",
+      "require_route: false ON THAT NODE" in ref.get("error", "")
+      and "repoint it" in ref.get("error", ""), ref.get("error", ""))
 rrows = ref.get("routes")
 check("the refusal echo is grouped rows, one per resolved tuple (not a per-node dict)",
       isinstance(rrows, list) and len(rrows) == 1
@@ -290,11 +313,199 @@ door._ping_route_once = lambda p, m: {"liveness": "alive"}
 same_dict(rebuild(rrows) if isinstance(rrows, list) else None, dead_ungated,
           "refusal rows rebuild the per-node dict byte-identically (dead route)")
 
+# The other refusal branch makes a DIFFERENT operator decision (accept a ladder
+# answer rather than repoint), so its copy is pinned separately: a mutation that
+# dropped the knob from either branch left a refusal with no instruction.
+door._ping_route_once = lambda p, m: {"liveness": "unknown", "wrong_route": True,
+                                      "note": "answered model=seat-default"}
+wref = door.act_run({"graph": alias_graph(1, opt_out=False)})
+check("a fallback-ladder surprise refuses and states ITS recovery instruction",
+      "FALLBACK LADDER" in wref.get("error", "")
+      and "accept fallback with require_route: false ON THAT NODE" in wref.get("error", ""),
+      wref.get("error", ""))
+check("the surprise refusal echoes grouped rows carrying its own liveness",
+      isinstance(wref.get("routes"), list) and len(wref["routes"]) == 1
+      and wref["routes"][0].get("liveness") == "unknown"
+      and wref["routes"][0].get("nodes") == ["bare", "pref0"],
+      json.dumps(wref.get("routes"))[:400])
+door._ping_route_once = lambda p, m: (pings.append((p, str(m))), {"liveness": "alive"})[1]
+
 # --- 8. bytes follow distinct routes, not authored spellings --------------------
-b_nine = len(json.dumps(json.loads(door.handle({"action": "run", "graph": alias_graph(8),
-                                                "dry_run": True}))["routes"]))
-check("9 spellings of one route still echo one row (near-constant bytes)",
-      0 <= b_nine - len(json.dumps(arows)) <= 9 * 20, f"d9-d2={b_nine - len(json.dumps(arows))}")
+# The held check kept this fixture at TWO spellings and compared ONLY bytes, so a
+# projection that lost one node's id never moved the number. Pin exact membership
+# over THREE spellings of one route — a bare id, that id carrying its redundant
+# prefix, and a seat alias naming the pair — then price the scaling separately.
+SPELLED = alias_graph(8, alx=1)
+SPELL_IDS = sorted(n["id"] for n in SPELLED["nodes"])
+srows = json.loads(door.handle({"action": "run", "graph": SPELLED,
+                                "dry_run": True}))["routes"]
+check("10 nodes across THREE spellings of one route echo exactly ONE row",
+      isinstance(srows, list) and len(srows) == 1, json.dumps(srows)[:400])
+check("the row names every node exactly once (a dropped id FAILS, not a byte delta)",
+      named_ids(srows) == SPELL_IDS and (srows or [{}])[0].get("nodes") == SPELL_IDS,
+      json.dumps(srows)[:400])
+check("all three authored spellings survive, each naming the ids that wrote it",
+      (srows or [{}])[0].get("requested_variants") == [
+          {"value": {"provider": None, "model": "alias-m"}, "nodes": ["alx0"]},
+          {"value": {"provider": "openai", "model": "m-1"}, "nodes": ["bare"]},
+          {"value": {"provider": "openai", "model": "openai/m-1"},
+           "nodes": [f"pref{i}" for i in range(8)]}],
+      json.dumps(srows)[:700])
+WIDE = alias_graph(18, alx=2)
+wide_rows = json.loads(door.handle({"action": "run", "graph": WIDE,
+                                    "dry_run": True}))["routes"]
+check("20 spellings of one route still echo ONE row naming all 20 ids",
+      len(wide_rows or []) == 1
+      and (wide_rows or [{}])[0].get("nodes") == sorted(n["id"] for n in WIDE["nodes"]),
+      json.dumps(wide_rows)[:300])
+b_spelled = len(json.dumps(srows))
+_wide_nodes = len(WIDE["nodes"]) - len(SPELLED["nodes"])
+_wide_d = len(json.dumps(wide_rows)) - b_spelled
+check(f"a node joining an echoed route costs its id, not a row copy"
+      f" ({_wide_d} B / {_wide_nodes} nodes)",
+      0 <= _wide_d <= _wide_nodes * 25,
+      f"d={_wide_d} over {_wide_nodes} nodes = {_wide_d / _wide_nodes:.1f} B/node")
+
+# --- 9. validate's offline guarantee, measured on routes it COULD ping ----------
+# The held guard measured the no-ping claim on `default_pair_graph()`, whose pairs
+# are UNPINNABLE, so a mutation that made validate ping a COPY of the pinned
+# routes moved no number. Measure the seam where the claim actually matters.
+door._ping_route_once = lambda p, m: (pings.append((p, str(m))), {"liveness": "alive"})[1]
+pings.clear()
+door.act_validate({"graph": alias_graph(4)})
+check("validate issues ZERO pings even when every node pins a real provider+model",
+      pings == [], pings)
+_vrows = door.act_validate({"graph": alias_graph(4)})["resolved_routes"]
+check("and its rows carry no ping partial at all (nothing was observed)",
+      all("liveness" not in r and "retry_after_s" not in r for r in _vrows),
+      json.dumps(_vrows)[:400])
+
+# --- 10. liveness is IN the group key; per-node evidence is not aggregate --------
+# One resolved route can honestly carry TWO rows at the same instant: a warn-only
+# node that watched the preflight call the route dead (retry 44), and a node whose
+# own dead pin the #116 substrate substituted ONTO that route, where the rung's OWN
+# ping answers alive (the ladder law — a rung serves only on its own ping). Keying
+# on the resolved pair alone merges them and rewrites the substituted node as dead.
+# Fields only SOME nodes carry (a provider_override, a substituted_from, a real
+# ping note) must survive the collapse, or the rows state facts they cannot explain.
+os.environ["WF_CONFIDENCE_SUBSTRATE"] = "alt/live-model"
+_SEQ = {("alt", "dead-model"): [{"liveness": "dead", "retry_after_s": 61,
+                                 "note": "HTTP 404"}],
+        ("alt", "live-model"): [{"liveness": "dead", "retry_after_s": 44,
+                                 "note": "HTTP 404"},
+                                {"liveness": "alive"}],
+        ("prov-a", "model-a"): [{"liveness": "alive"}]}
+
+
+def mixed_graph():
+    return {"name": "mixed",
+            "defaults": {"provider": "inherited-prov", "model": "seat-default"},
+            "nodes": [
+                {"id": "a-deadpin", "type": "agent", "goal": "x", "provider": "alt",
+                 "model": "dead-model", "require_route": False},
+                {"id": "b-flapper", "type": "agent", "goal": "x", "provider": "alt",
+                 "model": "live-model", "require_route": False},
+                {"id": "c-subs", "type": "agent", "goal": "x", "provider": "alt",
+                 "model": "dead-model"},
+                {"id": "d-alias", "type": "agent", "goal": "x", "model": "alias-a"},
+            ]}
+
+
+def _scripted(p, m):
+    seq = _SEQ[(p, str(m))]
+    pings.append((p, str(m)))
+    return dict(seq.pop(0) if len(seq) > 1 else seq[0])
+
+
+door._ping_route_once = _scripted
+pings.clear()
+snap = {}
+_real_echo = door._routes_echo
+door._routes_echo = lambda r: (snap.update(routes=copy.deepcopy(r)), _real_echo(r))[1]
+mrows = json.loads(door.handle({"action": "run", "graph": mixed_graph(),
+                                "dry_run": True}))["routes"]
+door._routes_echo = _real_echo
+door._ping_route_once = lambda p, m: (pings.append((p, str(m))), {"liveness": "alive"})[1]
+os.environ.pop("WF_CONFIDENCE_SUBSTRATE", None)
+
+check("one resolved route observed two ways echoes TWO rows (liveness is a key)",
+      isinstance(mrows, list) and len(mrows) == 4, json.dumps(mrows)[:800])
+alive_row = row_for(mrows, "c-subs")
+dead_row = row_for(mrows, "b-flapper")
+check("the substituted node lands on the ALIVE row of the route it was substituted onto",
+      alive_row.get("liveness") == "alive"
+      and alive_row.get("resolved") == {"provider": "alt", "model": "live-model"}
+      and alive_row.get("nodes") == ["c-subs"], json.dumps(alive_row)[:400])
+check("the warn-only node keeps its own DEAD row on that same route",
+      dead_row.get("liveness") == "dead"
+      and dead_row.get("resolved") == {"provider": "alt", "model": "live-model"}
+      and dead_row.get("retry_after_s") == 44, json.dumps(dead_row)[:400])
+check("liveness itself is never a variant field (it cannot disagree inside a row)",
+      not any("liveness_variants" in r for r in mrows), json.dumps(mrows)[:600])
+check("the substituted row names what it replaced and the substrate that served it",
+      alive_row.get("substituted_from") == "alt/dead-model"
+      and "confidence_substrate" in alive_row.get("note", ""),
+      json.dumps(alive_row)[:400])
+check("a real ping note dedupes ACROSS rows and names its anchor",
+      dead_row.get("note_ref") == "a-deadpin" and "note" not in dead_row,
+      json.dumps(dead_row)[:400])
+_ovr_row = row_for(mrows, "d-alias")
+check("a provider_override rides the row of the ONE node that earned it",
+      _ovr_row.get("provider_override") == {"from": "inherited-prov", "to": "prov-a",
+                                            "named_by": "alias-a"}
+      and _ovr_row.get("nodes") == ["d-alias"], json.dumps(_ovr_row)[:400])
+check("the alias byte the author wrote survives the override it expanded through",
+      _ovr_row.get("requested") == {"provider": "inherited-prov", "model": "alias-a"},
+      json.dumps(_ovr_row)[:400])
+check("the preflight pings each distinct pair ONCE and a substrate rung pings again",
+      pings == [("alt", "dead-model"), ("alt", "live-model"),
+                ("prov-a", "model-a"), ("alt", "live-model")], pings)
+same_dict(rebuild(mrows), snap.get("routes"),
+          "the echo rebuilds the POST-GATE per-node dict (override, substitution, notes)")
+
+# --- 11. the plain CLI restates each authored VALUE, never a re-fused token -------
+# The JSON echo separates `provider` from `model` because the author's model byte
+# may ALREADY carry the prefix (openai/openai/m-1 resolves to openai/m-1). The
+# human surface must print each field the author wrote under its OWN label: the
+# held printer concatenated them again and reported a token that resolves to a
+# THIRD, unroutable provider/model pair.
+def cli_validate(gname, gdict):
+    gpath = Path(tmp_dir.name) / gname
+    gpath.write_text(json.dumps(gdict))
+    cp = subprocess.run([sys.executable, str(HERE / "wf.py"), "validate", str(gpath)],
+                        cwd=str(HERE), capture_output=True, text=True, timeout=180,
+                        env=dict(os.environ, HOME=str(tmp_dir.name)))
+    return cp.returncode, cp.stdout.splitlines(), cp.stderr
+
+
+_rc, _out, _err = cli_validate("cli-alias.json", alias_graph(1, alx=1))
+check("CLI validate exits 0 on a valid graph", _rc == 0,
+      f"rc={_rc} {_err[-400:]} {_out[-3:]}")
+check("CLI states the resolved route once for the group",
+      "  alx0, bare, pref0 -> openai/m-1" in _out, _out)
+check("CLI prints an authored model that carries its prefix WITHOUT re-fusing it",
+      "      pref0 authored provider=openai model=openai/m-1" in _out, _out)
+check("CLI prints an omitted provider as absent, not as a guessed prefix",
+      "      alx0 authored model=alias-m" in _out, _out)
+check("CLI never prints a route token it did not resolve to",
+      not any("openai/openai/" in ln for ln in _out), _out)
+check("CLI stays silent on the spelling that IS the resolved route",
+      not any("bare authored" in ln for ln in _out), _out)
+_rc2, _out2, _err2 = cli_validate("cli-mixed.json", mixed_graph())
+check("CLI prints an inherited provider as the byte the author wrote, labeled",
+      _rc2 == 0 and "      d-alias authored provider=inherited-prov model=alias-a" in _out2,
+      f"rc={_rc2} {_out2[-6:]} {_err2[-300:]}")
+check("a labeled provider cannot be read as the resolved provider",
+      not any("inherited-prov/prov-a" in ln for ln in _out2), _out2)
+_UNIFORM = {"name": "cli-uniform",
+            "defaults": {"provider": "inherited-prov", "model": "seat-default"},
+            "nodes": [{"id": f"al{i}", "type": "agent", "goal": "x", "model": "alias-a"}
+                      for i in (1, 2, 3)]}
+_rc3, _out3, _err3 = cli_validate("cli-uniform.json", _UNIFORM)
+check("a spelling the WHOLE group wrote names the whole group, not one id",
+      _rc3 == 0 and "  al1, al2, al3 -> prov-a/model-a" in _out3
+      and "      al1, al2, al3 authored provider=inherited-prov model=alias-a" in _out3,
+      f"rc={_rc3} {_out3} {_err3[-300:]}")
 
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAIL'}")
 sys.exit(1 if fails else 0)

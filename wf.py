@@ -15467,9 +15467,16 @@ def _cli_validate(argv):
                     if (_req.get("provider") == _r.get("provider")
                             and _req.get("model") == _r.get("model")):
                         continue
-                    print("      " + ", ".join(sorted(_ids)) + " authored "
-                          + (f"{_req.get('provider') or '?'}/" if _req.get("provider") else "")
-                          + str(_req.get("model")))
+                    # Print the author's OWN bytes under their OWN labels. The model byte
+                    # may already carry the provider prefix ("openai/m-1" beside provider
+                    # "openai"), and the resolver STRIPS that prefix — so joining the two
+                    # fields here re-adds what resolution removed and reports a token
+                    # (openai/openai/m-1) that resolves to a THIRD, unroutable pair. An
+                    # omitted provider stays unprinted rather than wearing a guessed one.
+                    _line = "      " + ", ".join(sorted(_ids)) + " authored"
+                    if _req.get("provider"):
+                        _line += f" provider={_req['provider']}"
+                    print(_line + f" model={_req.get('model')}")
                 _txts = [_row["note"]] if _row.get("note") else [
                     _e["value"] for _e in _row.get("note_variants") or [] if "value" in _e]
                 for _txt in _txts:
