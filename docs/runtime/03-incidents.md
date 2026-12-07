@@ -96,7 +96,7 @@ quarantine instant.
 - **Study quarantine** — `workflow submit` parks a hand-rolled graph as
   `runs_root()/inbox/<ts-slug>.json` (`{submitted_at, submitted_by,
   why_not_library, lane, graph}`); `inbox kind=submissions` lists them
-  newest-first. Promotion is the quartermaster's human-gated loop.
+  newest-first. Promotion is the quartermaster's operator-gated loop.
 
 ## Post-kill recovery: `wf.py recover <run_id>` (E16; merged #691)
 

@@ -88,7 +88,10 @@ Est-sy342.22 names a miss by the retry obligation actually held over it, not
 by the transport verdict (`retryable` is not `scheduled`): a `delivered:false`
 miss whose instance a re-drive machinery holds — a remaining terminal exit
 ladder rung, an open cascade record, or a trailing re-check armed on the
-coalescer marker (finalize's own last-boundary drains excepted) — names
+coalescer marker FOR THIS EXACT WAKE KEY (est-sy342.45: the marker is one slot
+per event carrying the latest suppressed key, so a re-check armed by a sibling
+wave under another key re-drives THAT instance and promises nothing to this
+miss; finalize's own last-boundary drains excepted) — names
 itself `notice.deferred` and carries the `retry_handle` (the instance id the
 wake row rides, same value as the Idempotency-Key); the marker row's
 `outcome` is `deferred` until the instance resolves — `delivered` when a

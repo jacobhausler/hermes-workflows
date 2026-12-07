@@ -43,6 +43,14 @@ shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
 os.environ["HERMES_WF_HERMES_BIN"] = FAKE
+# est-orcj9.591 fixture hygiene: an act_run-armed run otherwise inherits the LIVE
+# session's HERMES_SESSION_ID into owner.session_id (door _owner_stamp), so a
+# gateway-served runner publishes real run.done wakes into the chat that ran this
+# test. An EMPTY WF_OWNER_SESSION states "no chat owns this run" (the estate-shape
+# law): owner keys land null, the runner's wake seam returns "skipped" — zero
+# POSTs, zero notices, pane-only. Precedent: test_blocked_legibility_100,
+# test_convoy_splice_ij0.
+os.environ["WF_OWNER_SESSION"] = ""
 
 spec = importlib.util.spec_from_file_location("asks166_door", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)

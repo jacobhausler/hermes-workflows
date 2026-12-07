@@ -36,7 +36,7 @@
         "id": "await-report",
         "type": "gate",
         "after": ["prepare"],
-        "context": "Machine gate - no human question. Parked until the producer writes ROOT/report.md and a ROOT/ready file containing ok. Timeout at 900s FAILS this run; that is the design (a missing report is a failure, not an approval).",
+        "context": "Machine gate - no operator question. Parked until the producer writes ROOT/report.md and a ROOT/ready file containing ok. Timeout at 900s FAILS this run; that is the design (a missing report is a failure, not an approval).",
         "wait": {
           "until_argv": [
             "/usr/bin/python3",

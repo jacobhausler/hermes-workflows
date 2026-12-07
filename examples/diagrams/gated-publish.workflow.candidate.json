@@ -12,7 +12,7 @@
     {
       "dot": "rose",
       "items": [
-        "3 human gate, 2 branch gates, 3 agents: draft -> approve -> publish | rewrite",
+        "3 operator gate, 2 branch gates, 3 agents: draft -> approve -> publish | rewrite",
         "Built from the shipped approve-publish seed: same branch grammar with real payloads on both arms",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ],
@@ -67,7 +67,7 @@
   "meta": {
     "output": "examples/diagrams/gated-publish.html",
     "quality_profile": "standard",
-    "subtitle": "Human-gated publish, built from the shipped approve-publish seed: draft -> human approval gate -> branch on th",
+    "subtitle": "Operator-gated publish, built from the shipped approve-publish seed: draft -> operator approval gate -> branch",
     "title": "gated-publish"
   },
   "nodes": [
@@ -86,7 +86,7 @@
       "label": "Approve",
       "lane": "gates",
       "sublabel": "publish the drafted",
-      "tag": "human hold",
+      "tag": "operator hold",
       "type": "security",
       "width": 104
     },

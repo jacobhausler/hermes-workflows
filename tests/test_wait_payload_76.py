@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Item #76 (verb-roadmap/wait-payload): mid-run status/wait must NOT
 re-ship every committed node output (measured 91% of a real wait payload).
-Compact default while running/pending (output pointer: keys + bytes + how to
-get the bytes); detail="full" opts in; terminal payloads are always full.
+Compact default while a run is NON-terminal — running, pending, held at a
+human gate, interrupted (est-sy342.41: 746 KB shipped at a gate hold) — with
+output pointers (keys + bytes + how to get the bytes) deciding the pay-for-
+detail call; detail="full" opts in; terminal payloads are always full.
 """
-import importlib.util, json, os, shutil, sys, time
+import importlib.util, json, os, shutil, signal, sys, time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,8 +26,16 @@ os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
 scout_output = {"result": "ok", "goal": "a" * 80,
                 "items": [{"i": i, "blob": ("x%d" % i) * 50} for i in range(60)]}
+# est-sy342.41: the field shape — one node commits a LARGE output (>=100 KB,
+# string leaves under the 100 KB clip) and the run then holds at a human gate.
+big_output = {"result": "ok",
+              "items": [{"i": i, "blob": ("y%d" % (i % 97)) * 60} for i in range(800)]}
+big_json = json.dumps(big_output)
+assert len(big_json) >= 100_000, f"fixture too small: {len(big_json)} bytes"
 held = HOME / "b.started"
 release = HOME / "b.release"
+held2 = HOME / "b2.started"
+release2 = HOME / "b2.release"
 fake = HOME / "fake76"
 fake.write_text(f"""#!/usr/bin/env python3
 import json, sys, time
@@ -37,14 +47,18 @@ if '--query-file' not in args:
 prompt = Path(args[args.index('--query-file') + 1]).read_text()
 if 'WAIT-PAYLOAD-PRODUCER' in prompt:
     answer = {scout_output!r}
+elif 'F76-BIG' in prompt and 'F76-SLOW' not in prompt and 'WAIT-PAYLOAD-HOLD' not in prompt:
+    answer = {big_output!r}
 else:
-    assert 'WAIT-PAYLOAD-HOLD' in prompt
-    Path({str(held)!r}).touch()
+    assert 'WAIT-PAYLOAD-HOLD' in prompt or 'F76-SLOW' in prompt
+    second = 'F76-SLOW' in prompt
+    Path({str(held2)!r} if second else {str(held)!r}).touch()
     print('holding the second child', flush=True)
+    rel = Path({str(release2)!r} if second else {str(release)!r})
     limit = time.monotonic() + 45
-    while not Path({str(release)!r}).is_file() and time.monotonic() < limit:
+    while not rel.is_file() and time.monotonic() < limit:
         time.sleep(.05)
-    assert Path({str(release)!r}).is_file()
+    assert rel.is_file()
     answer = {{'result': 'released'}}
 print('```json\\n' + json.dumps(answer) + '\\n```', flush=True)
 """)
@@ -165,4 +179,108 @@ with (patch.object(door._common, "node_rec", reader_without_last_record),
     check("wait does not respawn a run with a valid done receipt and an unreadable node",
           (waiting.get("runner_exit") or {}).get("reason") == "done" and not respawn.called,
           f"exit={waiting.get('runner_exit')!r} respawns={respawn.call_count}")
+
+# ---- est-sy342.41: held and interrupted are NON-terminal: compact too ----
+# The field failure: a run HELD at a human gate shipped every committed output
+# on a default status read (746,231 bytes measured on the routing gauntlet;
+# 98.7% committed bytes). The compaction above only ever covered running/pending
+# while a child was in flight. The rule is now the read model's ONE terminal
+# truth (wfcommon.run_is_terminal / RUN_TERMINAL): non-terminal => compact,
+# terminal => full. These cases have NO live child at the read.
+gate_graph = {"name": "f76-held", "nodes": [
+    {"id": "a", "type": "agent", "goal": "F76-BIG"},
+    {"id": "g1", "type": "gate", "after": ["a"], "question": "Ship the report?",
+     "options": ["ship", "hold"], "context": "the big lane is done"},
+]}
+rid2 = door.act_run({"graph": gate_graph, "name": "f76-held"})["run_id"]
+st2 = {}
+try:
+    for _ in range(160):
+        st2 = door.act_status({"run_id": rid2})
+        if (st2.get("status") == "held" and st2.get("nodes", {}).get("a", {}).get("status") == "done"
+                and (st2.get("gate") or {}).get("id") == "g1"):
+            break
+        time.sleep(.25)
+    check("setup: run held at the human gate after a committed the big output",
+          st2.get("status") == "held" and st2["nodes"]["a"]["status"] == "done"
+          and st2["gate"]["id"] == "g1", json.dumps(st2)[:200])
+    check("held is non-terminal on the read model's own truth",
+          st2.get("terminal") is False and st2.get("status") == "held", str(st2.get("terminal")))
+    ptr2 = st2["nodes"]["a"].get("output")
+    check("held default carries NO committed output bytes — pointer only",
+          isinstance(ptr2, dict) and ptr2.get("output_ptr", "").startswith("nodes")
+          and ptr2.get("output_bytes") == len(big_json)
+          and ptr2.get("output_keys") == sorted(big_output), json.dumps(ptr2)[:200])
+    held_bytes = len(json.dumps(st2))
+    check("held default payload is under 20 KB despite a >=100 KB committed output",
+          held_bytes < 20_000, f"payload={held_bytes} committed={len(big_json)}")
+    check("the gate block rides the compact payload unchanged",
+          st2["gate"]["question"] == "Ship the report?"
+          and st2["gate"]["options"] == ["ship", "hold"]
+          and st2["gate"]["context"] == "the big lane is done", json.dumps(st2.get("gate")))
+    w2 = door.act_wait({"run_id": rid2, "timeout": 1})
+    check("act_wait at the hold boundary shares the compact shaping (same code path)",
+          w2.get("status") == "held" and "output_ptr" in json.dumps(w2["nodes"]["a"].get("output"))
+          and w2["gate"]["question"] == "Ship the report?"
+          and len(json.dumps(w2)) < 20_000, json.dumps(w2.get("nodes", {}).get("a"))[:200])
+    full2 = door.act_status({"run_id": rid2, "detail": "full"})
+    check("held detail=full still attaches the bytes",
+          full2["nodes"]["a"].get("output") == big_output,
+          json.dumps(full2["nodes"]["a"].get("output"))[:120])
+    check("held detail=full ships the big bytes (> the compact cap)",
+          len(json.dumps(full2)) > 100_000, str(len(json.dumps(full2))))
+    print(f"INFO est-sy342.41: held default payload={held_bytes}B vs full="
+          f"{len(json.dumps(full2))}B (committed output={len(big_json)}B)")
+finally:
+    door.act_release({"run_id": rid2, "gate_id": "g1", "answer": "ship"})
+stt2 = {}
+for _ in range(120):
+    stt2 = door.act_status({"run_id": rid2})
+    if stt2.get("status") == "done":
+        break
+    time.sleep(0.5)
+check("terminal (released) payload stays full — the existing contract",
+      stt2.get("status") == "done" and stt2.get("terminal") is True
+      and stt2["nodes"]["a"].get("output") == big_output, json.dumps(stt2)[:200])
+
+# interrupted: unfinished work, runner SIGKILLed, nothing live.
+int_graph = {"name": "f76-int", "nodes": [
+    {"id": "a2", "type": "agent", "goal": "F76-BIG"},
+    {"id": "b2", "type": "agent", "goal": "F76-SLOW", "after": ["a2"]},
+]}
+rid3 = door.act_run({"graph": int_graph, "name": "f76-int"})["run_id"]
+run3 = door.run_dir(rid3)
+st3 = {}
+for _ in range(160):
+    st3 = door.act_status({"run_id": rid3})
+    if (st3.get("status") == "running" and st3["nodes"]["a2"]["status"] == "done"
+            and st3["nodes"]["b2"]["status"] == "running"):
+        break
+    time.sleep(.25)
+check("setup: a2 done, b2 running in the live runner",
+      st3.get("status") == "running" and st3["nodes"]["a2"]["status"] == "done"
+      and st3["nodes"]["b2"]["status"] == "running", json.dumps(st3)[:200])
+try:
+    os.kill(int((run3 / "wf.pid").read_text()), signal.SIGKILL)
+except (ProcessLookupError, ValueError, FileNotFoundError):
+    pass
+release2.touch()   # let the orphan child retire quickly
+st3 = {}
+for _ in range(80):
+    st3 = door.act_status({"run_id": rid3})
+    if st3.get("status") == "interrupted":
+        break
+    time.sleep(.25)
+check("setup: dead runner + unfinished work reads interrupted",
+      st3.get("status") == "interrupted" and st3.get("terminal") is False, json.dumps(st3)[:200])
+ptr3 = st3["nodes"]["a2"].get("output")
+check("interrupted default is compact: pointer, no bytes, under 20 KB",
+      isinstance(ptr3, dict) and ptr3.get("output_ptr", "").startswith("nodes")
+      and ptr3.get("output_bytes") == len(big_json) and len(json.dumps(st3)) < 20_000,
+      f"ptr={json.dumps(ptr3)[:160]} payload={len(json.dumps(st3))}")
+full3 = door.act_status({"run_id": rid3, "detail": "full"})
+check("interrupted detail=full attaches the bytes (the pre-wait inspection path)",
+      full3["nodes"]["a2"].get("output") == big_output,
+      json.dumps(full3["nodes"]["a2"].get("output"))[:120])
+
 print("ALL PASS" if not fails else "FAILURES PRESENT"); sys.exit(0 if not fails else 1)

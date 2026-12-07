@@ -13,7 +13,7 @@
       "dot": "rose",
       "items": [
         "15 nodes: preflight -> 4-way route -> prep -> verify -> approve -> publish -> await-ci -> per-channel fan-out -> closeout",
-        "Human gates carry the launch/answer surface; await-ci is a machine gate parking at no token cost at all",
+        "Operator gates carry the launch/answer surface; await-ci is a machine gate parking at no token cost at all",
         "closeout joins every arm, live or pruned, from machine records auto-injected in ## Inputs",
         "Derived from this example's bytes by scripts/graph_diagram.py"
       ],
@@ -244,7 +244,7 @@
       "label": "Approve",
       "lane": "gates",
       "sublabel": "release run version",
-      "tag": "human hold",
+      "tag": "operator hold",
       "type": "security",
       "width": 104
     },
@@ -291,7 +291,7 @@
       "id": "publish",
       "label": "Publish",
       "lane": "work",
-      "sublabel": "the human answered",
+      "sublabel": "the operator",
       "type": "backend",
       "width": 104,
       "yOffset": 184
