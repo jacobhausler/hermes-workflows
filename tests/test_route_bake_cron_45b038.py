@@ -24,6 +24,13 @@ def check(label, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + label + (" " + str(detail) if not ok else ""))
     failures += not ok
 
+def rrow(routes, nid):
+    """est-sy342.20: the run echo groups by resolved route — one row per distinct
+    route listing its `nodes`."""
+    if isinstance(routes, dict):
+        return routes.get(nid) or {}
+    return next((r for r in routes or [] if nid in (r.get("nodes") or [])), {})
+
 with tempfile.TemporaryDirectory(prefix="wf-route-cron-") as scratch:
     home = Path(scratch)
     os.environ["HERMES_HOME"] = str(home)
@@ -76,7 +83,7 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
         "goal": "x", "provider": "openai", "model": "m-1"}]}
     answer = door.act_run({"graph": graph})
     check("cron submit launches", bool(answer.get("run_id")), answer)
-    check("subprocess proves route alive", answer.get("routes", {}).get("a", {}).get("liveness") == "alive", answer)
+    check("subprocess proves route alive", rrow(answer.get("routes"), "a").get("liveness") == "alive", answer)
     committed = observed[0] if observed else {}
     check("atomic pre-spawn graph bake", committed.get("nodes", [{}])[0].get("route_verified") == "openai/m-1", committed)
     lines = (home / "ping.log").read_text().splitlines() if (home / "ping.log").exists() else []
@@ -89,7 +96,7 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
     shim.chmod(0o755)
     os.environ["HERMES_WF_HERMES_BIN"] = str(shim)
     via_shim = door.act_run({"graph": graph})
-    check("cron shell launcher resolves its actual venv Python", via_shim.get("routes", {}).get("a", {}).get("liveness") == "alive", via_shim)
+    check("cron shell launcher resolves its actual venv Python", rrow(via_shim.get("routes"), "a").get("liveness") == "alive", via_shim)
     os.environ["HERMES_WF_HERMES_BIN"] = str(launcher)
     os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "other", "model": "fallback"})
     wrong = door.act_run({"graph": graph})
@@ -98,13 +105,13 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
     os.environ["WF_FAKE_CATALOG"] = json.dumps(["other-model"])
     echo = door.act_run({"graph": graph})
     check("subprocess echo-only (catalog omits the echoed model) is NOT alive, still launches",
-          bool(echo.get("run_id")) and echo["routes"]["a"]["liveness"] == "unknown"
-          and "catalog" in echo["routes"]["a"].get("note", ""), echo)
+          bool(echo.get("run_id")) and rrow(echo.get("routes"), "a").get("liveness") == "unknown"
+          and "catalog" in rrow(echo.get("routes"), "a").get("note", ""), echo)
     del os.environ["WF_FAKE_CATALOG"]
     os.environ["HERMES_WF_HERMES_BIN"] = str(home / "missing-hermes")
     offline = door.act_run({"graph": graph})
     check("missing launcher stays unknown and fail-open", bool(offline.get("run_id"))
-          and offline["routes"]["a"]["liveness"] == "unknown", offline)
+          and rrow(offline.get("routes"), "a").get("liveness") == "unknown", offline)
     unpinned = {"name": "solo", "nodes": [{"id": "a", "type": "agent", "goal": "x"}]}
     original = dict(unpinned)
     solo = door.act_run({"graph": unpinned})

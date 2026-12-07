@@ -143,13 +143,23 @@ def submit_run(g=None):
     out = door.act_run({"graph": g or graph_two_routes()})
     return out
 
+def rrow(routes, nid):
+    """est-sy342.20: the run/validate echo groups by resolved route — one row per
+    distinct route listing its `nodes`; amend's echo keeps the per-node dict shape."""
+    if isinstance(routes, dict):
+        return routes.get(nid) or {}
+    for row in routes or []:
+        if nid in (row.get("nodes") or []):
+            return row
+    return {}
+
 # ---- 1. happy path: alive annotation, pinned call args, ONE ping per distinct route
 set_ping({})
 out = submit_run()
 r = out.get("routes", {})
 check("run launches (run_id + spawn)", bool(out.get("run_id")) and len(_spawned) == 1, out)
-check("alive annotated", r.get("a", {}).get("liveness") == "alive"
-      and r.get("b", {}).get("liveness") == "alive" and r.get("c", {}).get("liveness") == "alive", r)
+check("alive annotated", rrow(r, "a").get("liveness") == "alive"
+      and rrow(r, "b").get("liveness") == "alive" and rrow(r, "c").get("liveness") == "alive", r)
 check("one ping per DISTINCT route (dedupe: 3 pinned nodes -> 2 pings)",
       len(CALLS) == 2, CALLS)
 check("pinned args: task/provider/model/max_tokens=1/timeout, single attempt",
@@ -159,12 +169,12 @@ check("pinned args: task/provider/model/max_tokens=1/timeout, single attempt",
       and {(c["provider"], c["model"]) for c in CALLS} ==
           {("openai", "m-1"), ("openai-codex", "m-2")}, CALLS)
 check("unpinnable routes: liveness='unknown', ping skipped",
-      r.get("d", {}).get("liveness") == "unknown" and r.get("e", {}).get("liveness") == "unknown", r)
+      rrow(r, "d").get("liveness") == "unknown" and rrow(r, "e").get("liveness") == "unknown", r)
 check("hint offers blocking wait (no dead-route detail)",
       out.get("hint", "").startswith(PASTE) and "preflight liveness" not in out.get("hint", ""), out)
-check("annotation rides the EXISTING routes dict (requested/resolved kept)",
-      set(("requested", "resolved", "liveness")) <= set(r["a"]) and
-      r["a"]["resolved"] == {"provider": "openai", "model": "m-1"}, r["a"])
+check("annotation rides the EXISTING routes echo (requested/resolved kept)",
+      set(("requested", "resolved", "liveness")) <= set(rrow(r, "a")) and
+      rrow(r, "a")["resolved"] == {"provider": "openai", "model": "m-1"}, rrow(r, "a"))
 check("no new door schema keys (params speak no liveness)",
       "liveness" not in json.dumps(door.WORKFLOW_PARAMS)
       and "retry_after_s" not in json.dumps(door.WORKFLOW_PARAMS))
@@ -182,12 +192,12 @@ set_ping({"raise_": _quota_dead_429})
 out = submit_run()
 r = out.get("routes", {})
 check("429 -> dead (both sharing nodes annotated)",
-      r.get("a", {}).get("liveness") == "dead" and r.get("b", {}).get("liveness") == "dead", r)
+      rrow(r, "a").get("liveness") == "dead" and rrow(r, "b").get("liveness") == "dead", r)
 check("Retry-After survives: retry_after_s == 3600.0",
-      r["a"].get("retry_after_s") == 3600.0, r["a"])
+      rrow(r, "a").get("retry_after_s") == 3600.0, rrow(r, "a"))
 check("dead run LAUNCHES anyway (run_id + spawn + other route's verdict kept)",
       bool(out.get("run_id")) and len(_spawned) == 2
-      and r.get("c", {}).get("liveness") == "alive", out)
+      and rrow(r, "c").get("liveness") == "alive", out)
 h = out.get("hint", "")
 check("hint retains blocking wait plus original dead-route detail",
       h.startswith(PASTE) and "preflight liveness:" in h
@@ -197,7 +207,7 @@ check("hint retains blocking wait plus original dead-route detail",
 # ---- 3. 429 WITHOUT the header: retry_after_s None — honest, never fabricated ------
 set_ping({"raise_": FakeHTTPError(429, None)})
 out = submit_run()
-a = out["routes"]["a"]
+a = rrow(out.get("routes"), "a")
 check("429 no header -> dead + retry_after_s None (not fabricated)",
       a.get("liveness") == "dead" and "retry_after_s" in a and a["retry_after_s"] is None, a)
 check("hint says retry-after absent", "retry-after absent" in out.get("hint", ""), out.get("hint"))
@@ -207,13 +217,13 @@ exc = EscapeLineOnly("Error code: 429 - {'error': {'message': 'Rate limit reache
 set_ping({"raise_": exc})
 out = submit_run()
 check("escape-line-only 429 classified dead (str regex path)",
-      out["routes"]["a"].get("liveness") == "dead", out["routes"]["a"])
+      rrow(out.get("routes"), "a").get("liveness") == "dead", rrow(out.get("routes"), "a"))
 
 # ---- 5. auth-ish dead statuses: 401 (and 403/404) -> dead --------------------------
 for st in (401, 403, 404):
     set_ping({"raise_": FakeHTTPError(st)})
     out = submit_run()
-    check(f"{st} -> dead", out["routes"]["a"].get("liveness") == "dead", out["routes"]["a"])
+    check(f"{st} -> dead", rrow(out.get("routes"), "a").get("liveness") == "dead", rrow(out.get("routes"), "a"))
 
 # ---- 6. THE FAIL-OPEN CONTRACT: every failure path -> unknown AND the run launches -
 def contract(label, behavior, expect_note=None):
@@ -222,11 +232,11 @@ def contract(label, behavior, expect_note=None):
     out = submit_run()
     ok = ("error" not in out and bool(out.get("run_id"))
           and len(_spawned) == n_before + 1
-          and all((out.get("routes", {}).get(k) or {}).get("liveness") in ("unknown", "alive")
-                  and (out.get("routes", {}).get(k) or {}).get("liveness") != "dead"
+          and all(rrow(out.get("routes"), k).get("liveness") in ("unknown", "alive")
+                  and rrow(out.get("routes"), k).get("liveness") != "dead"
                   for k in ("a", "b", "c")))
     if expect_note:
-        ok = ok and expect_note in str(out.get("routes", {}).get("a", {}).get("note", ""))
+        ok = ok and expect_note in str(rrow(out.get("routes"), "a").get("note", ""))
     check(label, ok, out)
 
 contract("timeout -> unknown + LAUNCHES", {"raise_": TimeoutError("read timed out")})
@@ -250,7 +260,7 @@ class KeyLeak(Exception):
 set_ping({"raise_": KeyLeak(
     "Error code: 429 - leak: sk-ABCDEFGHIJKLMNOP and api_key = hunter2hunter2")})
 out = submit_run()
-note = out["routes"]["a"].get("note", "")
+note = rrow(out.get("routes"), "a").get("note", "")
 check("note scrubs key-shaped strings (never echoes credentials)",
       "sk-ABCDEFGHIJKLMNOP" not in note and "hunter2hunter2" not in note
       and "[redacted]" in note and "429" in note, note)

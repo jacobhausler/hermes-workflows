@@ -1563,6 +1563,104 @@ def _route_liveness_ping(routes):
                          f"{', '.join(ids)} before dispatch")
     return notes
 
+def _echo_key(value):
+    """Canonical JSON of one route-entry value — the identity test for grouping, for
+    "identical across this row's nodes", and the total order over a field's variants.
+    est-sy342.20."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _routes_echo(routes):
+    """est-sy342.20: the GROUPED echo of resolved routes for run/validate replies.
+    The per-node routes dict stays the working truth through the gates (ping, quota,
+    enforcement mutate it in place); only the ECHO groups.
+
+    One row per DISTINCT RESOLVED ROUTE — (provider, model, liveness): what the run
+    actually obeys, and the unit ONE ping is billed under. Resolution rewrites an
+    alias/tier into its target pair and drops a redundant `provider/` prefix, so N
+    authored spellings can name one route; keying on the AUTHORED entry would echo
+    one row per spelling and re-inflate exactly the table this row asks to shrink.
+
+    A row states ONCE what is identical across every one of its nodes (`requested`,
+    `provider_override`, a dead route's `retry_after_s` — that wait belongs to THAT
+    route and never rides another row). A field whose nodes disagree, or that only
+    some nodes carry, rides `<field>_variants`: `[{"value": v, "nodes": [ids]}]`, one
+    element per distinct value — a value several nodes authored is stated once with
+    their ids, and a node named by no element simply lacks the field. The repetition
+    that dies is the repetition that was never information; no per-node fact is
+    dropped.
+
+    `note` is the ONE field deduplicated ACROSS rows: the first statement of a text
+    carries it, every later row or variant that would repeat it carries `note_ref` =
+    the anchoring node id of that statement (node ids are unique across the reply, so
+    the anchor names the statement, and a text is never referenced before it is
+    stated). Two un-pinnable route classes — a fully implicit node and a node naming
+    the configured default model — share one explanation; printing the 190-char note
+    twice is the same spam as printing it per node.
+
+    Order is TOTAL (collapse-to-one law): rows by (resolved, liveness) canonical
+    JSON, `nodes` and variant `nodes` in sorted node-id order, a field's variants in
+    canonical-JSON order of the value. Lossless: the per-node entry is the row's inline
+    fields, its `<field>_variants` spread over the named nodes, and any `note_ref`
+    resolved through the statement it names. 17 nodes on one seat-default route echo
+    1 row, not 17 near-identical 190-byte objects. The per-node shape stays untouched
+    on `amend` (its reply is a separate surface)."""
+    order = []              # group keys; rows are emitted in canonical order below
+    ids_by_key = {}         # key -> every node id resolving to it, sorted
+    resolved_by_key = {}    # key -> the ONE resolved route the key names
+    liveness_by_key = {}    # key -> (liveness value, was the key present)
+    fields_by_key = {}      # key -> {field: [(canonical json of value, value, node id)]}
+    for nid in sorted(routes or {}):
+        ent = routes[nid] or {}
+        key = (_echo_key(ent.get("resolved")), str(ent.get("liveness")),
+               "liveness" in ent)
+        if key not in ids_by_key:
+            order.append(key)
+            ids_by_key[key] = []
+            fields_by_key[key] = {}
+            resolved_by_key[key] = ent.get("resolved")
+            liveness_by_key[key] = (ent.get("liveness"), "liveness" in ent)
+        ids_by_key[key].append(nid)
+        for field, val in ent.items():   # EVERY node contributes, first included
+            if field in ("resolved", "liveness"):
+                continue
+            fields_by_key[key].setdefault(field, []).append((_echo_key(val), val, nid))
+    rows, stated_notes = [], {}          # note identity -> anchoring node id
+    for key in sorted(order):
+        ids = ids_by_key[key]
+        row = {}
+        if resolved_by_key[key] is not None:
+            row["resolved"] = resolved_by_key[key]
+        liveness, live = liveness_by_key[key]
+        if live:
+            row["liveness"] = liveness
+        for field in sorted(fields_by_key[key]):
+            vals = fields_by_key[key][field]
+            by_value = {}                # value json -> [value, [node ids]]
+            for vj, val, nid in vals:
+                by_value.setdefault(vj, [val, []])[1].append(nid)
+            if len(by_value) == 1 and len(vals) == len(ids):
+                vj, value = next((vj, g[0]) for vj, g in by_value.items())
+                if field == "note":
+                    if vj in stated_notes:
+                        row["note_ref"] = stated_notes[vj]
+                        continue
+                    stated_notes[vj] = ids[0]
+                row[field] = value
+                continue
+            els = []
+            for vj, value in sorted(by_value.items()):
+                if field == "note":
+                    if vj in stated_notes:
+                        els.append({"note_ref": stated_notes[vj], "nodes": value[1]})
+                        continue
+                    stated_notes[vj] = value[1][0]
+                els.append({"value": value[0], "nodes": value[1]})
+            row[field + "_variants"] = els
+        row["nodes"] = list(ids)
+        rows.append(row)
+    return rows
+
 def _liveness_hint_suffix(notes):
     """Dead-route copy appended to the run/amend hint (agent-visible, warn-and-surface):
     states the verdict AND the resolution-not-liveness caveat verbatim-flavored."""
@@ -2801,6 +2899,8 @@ def act_validate(args):
     """Dry-run the door's validation pipeline WITHOUT liveness ping or any write:
     the same defaults fill, defect collection, and model/route policy run/amend do,
     in the same order, returning {ok, errors:[{node,field,msg,example}], resolved_routes}.
+    est-sy342.20: resolved_routes is the GROUPED echo — one row per distinct
+    (resolved, liveness) listing its `nodes`, the seat-default note once.
     #85: given run_id, the #85 artifact-admission guard additionally measures the
     declared artifact bytes against that run dir (the same law amend applies)."""
     graph, bad = _input_graph(args)
@@ -2840,7 +2940,7 @@ def act_validate(args):
         return {"ok": False, "error": err,
                 "errors": [{"node": None, "field": "model", "msg": err,
                             "example": None}]}
-    out = {"ok": True, "errors": [], "resolved_routes": routes,
+    out = {"ok": True, "errors": [], "resolved_routes": _routes_echo(routes),
            "hint": "validated only — nothing pinged or written; run it: workflow run graph=..."}
     # est-vj8m (#256 ask 2), UNION with s12 (#421): shape-p95 budget advisory
     # rides the SAME warnings channel, appended AFTER defaults fill so
@@ -3779,13 +3879,13 @@ def act_run(args):
     # route_verified so the runner holds served_model to it at commit.
     _r = _route_enforcement(graph, routes, models=models)
     if _r:
-        return {"error": _r, "routes": routes}
+        return {"error": _r, "routes": _routes_echo(routes)}
     # run dry_run — the amend dry_run shape on the launch path: every gate above
     # (validate, bind, profile, policy, model resolve, quota, route enforcement) has
     # run; return their verdict WITHOUT touching the lane registry, creating a run
     # dir, or spawning a runner.
     if args.get("dry_run"):
-        out = {"ok": True, "dry_run": True, "models": models, "routes": routes,
+        out = {"ok": True, "dry_run": True, "models": models, "routes": _routes_echo(routes),
                "hint": "nothing written — re-run without dry_run to launch"
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
@@ -4068,7 +4168,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # own writes are already proved and synced at this point; only an external
     # removal lands here).
     _raise_if_run_dir_vanished(r)
-    out = {"run_id": rid, "models": models, "routes": routes, "hint":
+    out = {"run_id": rid, "models": models, "routes": _routes_echo(routes), "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'
