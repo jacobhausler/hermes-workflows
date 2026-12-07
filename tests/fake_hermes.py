@@ -685,6 +685,17 @@ if "DEADSEAT" in q:
         print(open(_dsp).read(), flush=True)
     sys.exit(int(os.environ.get("FAKE_RC", "1")))
 if _FAKE_MODE == "create_fail":
+    # est-sy342.40 (FAKE_CREATE_FAIL_IF): marker-gated create deaths — a comma-
+    # separated token list; a spawn whose prompt carries NONE of the tokens
+    # takes the success path. Redrive tests need per-item discrimination the
+    # counter (goal-line/shared keys) cannot express: which leg dies on a
+    # (re-)launch is keyed on its rendered goal text. Inert without the env:
+    # counter behavior unchanged.
+    _cf_gate = os.environ.get("FAKE_CREATE_FAIL_IF")
+    if _cf_gate is not None and not any(t in q for t in _cf_gate.split(",") if t):
+        print("```json\n" + json.dumps({"result": "created-on-redrive",
+                                        "goal": q.splitlines()[0][:80]}) + "\n```", flush=True)
+        sys.exit(0)
     # est-sy342.2 / est-orcj9.110 (field shape, run 20261205-115318 width 20):
     # the titled-session create times out at the gateway — the CLI prints its
     # refusal verbatim and exits rc=1 with an EMPTY session behind it. First K

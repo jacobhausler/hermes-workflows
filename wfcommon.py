@@ -5129,6 +5129,53 @@ def is_external_kill(reason):
             and reason.startswith("terminated: SIGTERM")
             and "(external:" in reason)
 
+# ---------- fan item-leg ledger classification (est-sy342.40) ----------
+# est-1n7gx: every ledger walk names its scan order before the first read —
+# the one total order here is `sorted()` over the record filenames; the door's
+# preserved enumeration and the scheduler's seeding both ride it, so receipt
+# bytes and the resume spawn trace are stable across boots and machines.
+# est-sy342.40: this is that ONE computation — the same call the redrive door
+# answers with and the wave consults at dispatch, so the door's reply and the
+# scheduler's behavior cannot drift out of each other. The reply:
+#   preserved {stem: rec} — committed done/partial/skipped facts under a
+#       CURRENT efp. Only static rosters: an `items_from` list rides an
+#       upstream record's OUTPUT, which can move under a byte-identical efp
+#       (bd_2026-11-13-cj2 leg D — efp hashes the node def, not the produced
+#       items), so a dynamic leg re-launches as one fresh captured pair
+#       (#692-F) and claiming preservation there overstates the evidence.
+#   failed [paths]       — committed `failed` facts (a cancel straggler's
+#       failed+cancelled record is the same kind of fact: replaying it would
+#       erase a decision this ledger already made). Any roster: a failed
+#       record's bytes stand as the verdict whether or not the leg is
+#       re-drivable; the caller archives and unlinks before the re-drive.
+#   started [stems]      — `running` markers under a CURRENT efp (static
+#       rosters): the leg STARTED and its commit never finished. A marker is
+#       the only evidence a wave may be interrupted at, and the only kind
+#       that ENTAILS loss when destroyed — which is why the recovery
+#       exemption keys on it and never on an absence.
+def fan_item_replay_scan(r, byid, node, memo=None):
+    n = byid[node["id"]]
+    preserved, failed, started = {}, [], []
+    # est-cj2-dyn-efp (static-scoping precedent): `item` claim lines are
+    # ledger rows for ANY fan, but their replay meaning exists only where a
+    # record maps 1:1 onto an index of the graph itself — see the docstring.
+    static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    for p in sorted((Path(r) / "nodes").glob(f"{n['id']}.[0-9]*.json")):
+        try:
+            irec = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if irec.get("status") == "failed":
+            failed.append(p)            # Path: the caller archives and unlinks
+            continue
+        if static_roster and not record_efp_valid(irec, byid, n, memo=memo):
+            continue
+        if irec.get("status") in ("done", "partial", "skipped"):
+            preserved[p.stem.split(".", 1)[1]] = irec
+        elif static_roster and irec.get("status") == "running":
+            started.append(p.stem.split(".", 1)[1])
+    return preserved, failed, started
+
 # ---------- node state (the ONE validity rule: stored efp == current efp) ----------
 
 def _legacy_chain_unchanged(r, n, byid, memo=None):
