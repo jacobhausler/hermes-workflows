@@ -3203,7 +3203,8 @@ def _padded_eq_len(a, b):
 
 _FILE_VERSION_OMITTED = object()
 
-def door_reload_note(file_version=_FILE_VERSION_OMITTED):
+def door_reload_note(file_version=_FILE_VERSION_OMITTED, file_is_serving_install=True,
+                     file_dir=None):
     """#509(b): the reload-boundary signature. plugin.yaml (file truth) vs
     CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
@@ -3221,17 +3222,35 @@ def door_reload_note(file_version=_FILE_VERSION_OMITTED):
     and, with the fixture reversed, a warning naming 99.99.99 — a version the
     reply identified nowhere else; the round-2 head conflated an explicit
     None with the sentinel and warned about the serving version when the
-    reported version was null."""
+    reported version was null.
+    est-sy342.43 round 4: the ADVICE is scoped to the evidence exactly like
+    the version is. A caller that inspected a manifest OUTSIDE this install's
+    dir passes file_is_serving_install=False plus file_dir — a real split is
+    still a real boundary (the note fires and names both versions AND the
+    inspected directory), but the restart advice is conditional on THAT
+    directory serving the plugin: an uninstalled dir must not order a healthy
+    serving process to restart, because no reload can fix that mismatch. The
+    no-argument banner path (serving install, file_version omitted) keeps
+    the original unconditional sentence byte-for-byte. An unorderable version
+    (a digit-run past the integer-string cap, which version_tuple now folds
+    to None) reads "divergent" — the note degrades, it never raises and
+    erases the caller's reply."""
     file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
     fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
     rel = ("newer" if (fa and fb and fa > fb) else
            "older" if (fa and fb and fa < fb) else "divergent")
+    if file_is_serving_install:
+        advice = "restart/reload the process that serves the plugin"
+    else:
+        where = (file_dir + " ") if file_dir else "that directory "
+        advice = (f"{where}is not the directory this door was loaded from — the "
+                  "restart applies only if that directory is the install that "
+                  "serves the plugin")
     return (f"RELOAD BOUNDARY: the plugin file on disk is {file_v} but this "
-            f"process runs {CODE_VERSION} (file is {rel}) — restart/reload the "
-            "process that serves the plugin; keys from the file's version are "
-            "not live in this door")
+            f"process runs {CODE_VERSION} (file is {rel}) — {advice}; keys from "
+            "the file's version are not live in this door")
 
 def unknown_graph_key_msg(key, allowed):
     """The full refusal text for ONE unknown top-level graph key (#509). The
@@ -3366,7 +3385,8 @@ def plugin_version():
 
 def version_tuple(v):
     """Dot-integer tuple for coarse >= comparison; None when not parseable
-    ('99.0.0' -> (99, 0, 0); 'latest' -> None)."""
+    ('99.0.0' -> (99, 0, 0); 'latest' -> None; a digit-run past the integer
+    string-conversion cap -> None, never a raise)."""
     if not isinstance(v, str) or not v.strip():
         return None
     parts = v.strip().split(".")
@@ -3374,7 +3394,17 @@ def version_tuple(v):
     for p in parts:
         if not p.isdigit():
             return None
-        out.append(int(p))
+        try:
+            out.append(int(p))
+        except ValueError:
+            # A numeric component past CPython's integer-string conversion
+            # cap (default 4300 digits) raises HERE; for ordering that is
+            # exactly "not parseable" — fold it, never propagate. est-sy342.43
+            # round 4: a 4,400-digit manifest version turned the
+            # doctor_version reload note into a ValueError that erased the
+            # five provenance fields main still returns. A diagnostic never
+            # out-ranks the evidence it annotates.
+            return None
     return tuple(out) or None
 
 def requires_plugin_errors(graph):

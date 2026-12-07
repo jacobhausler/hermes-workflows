@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""est-sy342.43 (round 3, narrowed): doctor_version reports PROCESS truth
-beside FILE truth, in one read, as version STRINGS — and nothing more.
+"""est-sy342.43 (round 4, review of 936a7401): doctor_version reports PROCESS
+truth beside FILE truth, in one read, as version STRINGS — and nothing more.
 
 The field: the verb read only plugin.yaml/install.json from disk, so it
 answered live_version of the NEW files while the serving process still ran
@@ -19,17 +19,38 @@ the OLD code. The narrowed reply (operator ruling after the second hold):
    import machinery — the round-2 loader recorder chased a P3 diagnostic
    verb into a process-wide side effect and is deleted.
 
-Legs marked (RED at round-2 head) reproduce the reviewer's counterexamples
-at 876608cedafcece4edfa913ea1fb05f7c94f5b30 and fail there; the lane receipt
-records the transplant run.
+Round 4 (review of head 936a7401) narrowed the ADVICE and hardened the
+pins under one decision — the process channel may only claim, order, and
+advise within what this call actually inspected and what this door can
+prove:
+  * a plugin_dir that is NOT the serving install must not order a healthy
+    serving process to restart — the note names the inspected directory and
+    conditions the restart advice on that directory serving the plugin
+    (P12a);
+  * a version the note cannot order (digit-run past CPython's integer-string
+    cap) reports as divergent; the note never erases the reply (P11a/b/c);
+  * the rollback step conditions door_matches_disk on the RESTORED door
+    carrying the process channel (P10b) — published v2.4.1 answers with the
+    file-truth fields only;
+  * the read contract, the explicit JSON null, the warm-cache fixture, and
+    the rollback instructions are pinned separately (P2b, P5a/P5d, P7warm,
+    P10a/b/c) — the reviewer's round-4 mutants passed the round-3 legs.
+
+Legs marked (RED at held head) fail at
+936a7401b37f7d0a3d04dc8196d729d21c26906a; legs marked (RED at round-2 head)
+reproduce the reviewer's counterexamples at
+876608cedafcece4edfa913ea1fb05f7c94f5b30 and stay for the regression
+history. The receipt records the transplant and mutation runs.
 
 The door under test is loaded from a MINI INSTALL (a temp dir holding copies
 of the door's own modules + plugin.yaml), so serving-manifest and
 selected-manifest fixtures are explicit and the real repo tree is never
 touched.
 """
+import builtins
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -74,16 +95,38 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
         dirp.mkdir(parents=True, exist_ok=True)
         (dirp / "plugin.yaml").write_text(text, encoding="utf-8")
 
+    def call_counting_manifest_reads(**a):
+        """Call the verb with the open() the door uses spied; return
+        (payload, [manifest paths opened]). pathlib routes Path.open through
+        io.open looked up at call time, so both bindings are wrapped."""
+        reads = []
+        real_io, real_bi = io.open, builtins.open
+        def spy(file, *rest, **kw):
+            name = str(file)
+            if name.endswith("plugin.yaml") or name.endswith("install.json"):
+                reads.append(name)
+            return real_io(file, *rest, **kw)
+        io.open = builtins.open = spy
+        try:
+            out = json.loads(hw.handle(a))
+        finally:
+            io.open, builtins.open = real_io, real_bi
+        return out, reads
+
     # Capture the stdlib loader's read path BEFORE the door imports anything:
     # the door must not patch it, not even briefly, so identity is checked
     # after every door load below (P9).
     loader_get_data_before = importlib.machinery.SourceFileLoader.get_data
 
     # A real deployment warms __pycache__ (the seat's ambient
-    # PYTHONDONTWRITEBYTECODE must not make P7's warm leg vacuous). Restored
-    # after P7; reading a cache is never flag-gated, only writing.
+    # PYTHONDONTWRITEBYTECODE and PYTHONPYCACHEPREFIX must not make P7's warm
+    # leg vacuous — a prefix redirects caches OUT of the install tree, so the
+    # warm fixture would silently never be warm). Restored after P7; reading a
+    # cache is never flag-gated, only writing.
     _no_bc = sys.dont_write_bytecode
+    _prefix_saved = sys.pycache_prefix
     sys.dont_write_bytecode = False
+    sys.pycache_prefix = None
 
     spec = importlib.util.spec_from_file_location("hw43", str(tmp / "__init__.py"))
     hw = importlib.util.module_from_spec(spec)
@@ -101,6 +144,13 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           set(out) == {"live_version", "newest_packaged", "source_commit",
                        "source_repo", "drift", "door_version", "reload_note",
                        "door_matches_disk"}, repr(sorted(out)))
+    _out2b, _reads2b = call_counting_manifest_reads(action="doctor_version",
+                                                    plugin_dir=str(tmp))
+    check("P2b one read, COUNTED: the selected plugin.yaml was opened exactly once "
+          "and no other manifest was opened at all (RED under the reviewer's round-4 "
+          "P2 mutant: a second manifest read passed 18/18 — the field-set pin has no "
+          "teeth on read count)",
+          _reads2b == [str(tmp / "plugin.yaml")], repr(_reads2b))
     check("P3 untouched install, both versions known and equal: no reload note, "
           "door_matches_disk true",
           out.get("reload_note") == "" and out.get("door_matches_disk") is True,
@@ -130,20 +180,32 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     # no version line gave live_version:null plus a reload warning about the
     # SERVING manifest's version (an explicit None was conflated with "omitted"),
     # and the digest boolean confirmed true. The null fallback itself was
-    # unpinned — mutating it to true passed 19/19; it dies here now.
+    # unpinned — mutating it to true passed 19/19; it dies here. Round 4: the
+    # null must be an EXPLICIT JSON null — the round-3 legs passed a mutant that
+    # simply omitted the field.
     dirB = Path(td) / "selectedB"
     yaml_at(dirB, "name: hermes-workflows\n")   # a manifest with NO version line
     out = call(action="doctor_version", plugin_dir=str(dirB))
     note = out.get("reload_note") or ""
     check("P5a unversioned selected manifest: live_version null and door_matches_disk "
-          "NULL — not true, not false (RED at round-2 head: true; a null fallback "
-          "mutated to true dies here)",
-          out.get("live_version") is None and out.get("door_matches_disk") is None,
+          "PRESENT as an explicit JSON null — not true, not false, not omitted (RED "
+          "at round-2 head: true; RED under the reviewer's round-4 omission mutant: "
+          "the key vanished and .get() still said None)",
+          out.get("live_version") is None and "door_matches_disk" in out
+          and out["door_matches_disk"] is None,
           repr(out))
     check("P5b the note stays SILENT on an unknown selected version and never borrows "
           "the serving install's version into the answer (RED at round-2 head: the "
           "serving manifest here is 99.99.99 and the note warned about it)",
           note == "", repr(note))
+    _out5d, _reads5d = call_counting_manifest_reads(action="doctor_version",
+                                                    plugin_dir=str(dirB))
+    check("P5d the selected read never touches the serving install: dirB's "
+          "plugin.yaml opened exactly once, the SERVING plugin.yaml zero times "
+          "(RED under the reviewer's second-read mutant shape — a borrowed read is "
+          "invisible to a field-set pin)",
+          _reads5d.count(str(dirB / "plugin.yaml")) == 1
+          and str(tmp / "plugin.yaml") not in _reads5d, repr(_reads5d))
 
     # ---------- 4) the note derives from the REPORTED read, both directions ----------
     # (kept from round 2 — these pin the same-manifest fix and pass at both heads)
@@ -173,6 +235,52 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           "RELOAD BOUNDARY" in (hw._common.door_reload_note() or ""),
           repr(hw._common.door_reload_note()))
 
+    # ---------- 4b) round 4: the note cannot out-rank its own evidence ----------
+    # Reviewer round-4 acceptance: an UNINSTALLED plugin_dir at 99.99.99 told a
+    # healthy serving install to restart (reloading the unchanged serving
+    # fixture changed nothing), and a 4,400-digit version component made the
+    # note's int() ordering raise ValueError and erase the whole reply that
+    # main still returns.
+    dirC = Path(td) / "selectedC"
+    huge = "9" * 4400
+    yaml_at(dirC, versioned_yaml(huge))
+    try:
+        out11 = call(action="doctor_version", plugin_dir=str(dirC))
+        crash11 = ""
+    except Exception as e:                    # the held head lands here
+        out11, crash11 = {}, repr(e)
+    note11 = out11.get("reload_note") or ""
+    check("P11a an unorderable manifest version (digit-run past the CPython "
+          "integer-string cap) still returns the WHOLE reply — a diagnostic note "
+          "must not erase provenance (RED at held head: ValueError dropped all "
+          "eight fields)",
+          crash11 == "" and out11.get("live_version") == huge
+          and out11.get("newest_packaged") is None
+          and out11.get("source_repo") is None and "drift" in out11
+          and out11.get("door_version") == code_version, crash11 or repr(out11))
+    check("P11b the split reports as divergent (ordering unavailable) — named, not "
+          "silent, not a crash (RED at held head: the reply died)",
+          "RELOAD BOUNDARY" in note11 and "divergent" in note11, repr(note11[:200]))
+    check("P11c both versions known and unequal: door_matches_disk false even when "
+          "they cannot be ordered (RED at held head: the reply died)",
+          out11.get("door_matches_disk") is False, repr(out11.get("door_matches_disk")))
+    yaml_at(dirB, versioned_yaml("99.99.99"))   # dirB is NOT this door's install dir
+    out12 = call(action="doctor_version", plugin_dir=str(dirB))
+    note12 = out12.get("reload_note") or ""
+    check("P12a inspecting a plugin_dir that is not the serving install names that "
+          "directory and CONDITIONS the restart advice (RED at held head: an "
+          "uninstalled dir told a healthy serving process to restart on advice no "
+          "reload could follow)",
+          "RELOAD BOUNDARY" in note12 and str(dirB) in note12
+          and "only if" in note12, repr(note12))
+    note12s = call(action="doctor_version").get("reload_note") or ""  # default dir == THIS install
+    check("P12b the serving install's own split keeps the unconditional #509 advice "
+          "byte-for-byte (the banner shape P6c and test_door_ux_509 pin)",
+          "RELOAD BOUNDARY" in note12s
+          and "restart/reload the process that serves the plugin" in note12s
+          and "only if" not in note12s, repr(note12s))
+    yaml_at(dirB, versioned_yaml(code_version))
+
     # ---------- 5) warm restart with bytecode caches answers TRUE, not null ----------
     # Reviewer round-2 finding 2, first counterexample: an ordinary second
     # process reading the SAME unchanged install with normal .pyc caches got
@@ -180,12 +288,22 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     # a cache hit, so the recorder bound nothing and the boolean degraded to
     # unknown on a perfectly ordinary restart). Deterministic replay
     # IN-PROCESS: the first import wrote __pycache__ under
-    # tmp (cache files are named for the requested MODULE name); put the
+    # tmp (PEP 3147: cache files are named from the source filename — the
+    # entrypoint lands as __init__.cpython-NN.pyc, siblings by module stem);
+    # put the
     # serving manifest back in step (so P7's expectation equals P3's), then
     # re-import the same install under the SAME module name — the caches are
     # fresh, CPython reuses them, no source read happens — and the unchanged
-    # install must still read equal.
+    # install must still read equal. Round 4: the fixture is ASSERTED warm
+    # first — the reviewer's mutant "disabling cache creation also passed"
+    # means an unstated-warm warm leg pins nothing.
     yaml_at(tmp, versioned_yaml(code_version))
+    _pycs = {p.name.split(".")[0] for p in (tmp / "__pycache__").glob("*.pyc")}
+    check("P7warm the bytecode-cache fixture is actually warm: the first load wrote "
+          ".pyc files for the door entrypoint AND its first sibling import (PEP 3147 "
+          "names the entrypoint cache by file stem — __init__; RED under the "
+          "reviewer's round-4 mutant 'disabling cache creation also passed')",
+          {"__init__", "wfcommon"} <= _pycs, repr(sorted(_pycs)))
     spec_w = importlib.util.spec_from_file_location("hw43", str(tmp / "__init__.py"))
     hw_w = importlib.util.module_from_spec(spec_w)
     spec_w.loader.exec_module(hw_w)
@@ -199,6 +317,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           out_w.get("door_matches_disk") is True and out_w.get("reload_note") == "",
           repr(out_w))
     sys.dont_write_bytecode = _no_bc
+    sys.pycache_prefix = _prefix_saved
 
     # ---------- 6) the door patches NO import machinery ----------
     # Reviewer round-2 scope finding: the loader recorder was a process-wide
@@ -233,6 +352,8 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     # Reviewer round-2 finding 4: the executed-byte claims, the reload-note
     # guarantee, and the rollback expectation of `true` did not hold under the
     # probes. The narrowed verb must not CLAIM them, and must state the limit.
+    # Round 4 splits the docs pins — one combined leg let a mutant delete the
+    # rollback caveat or drop the README channel distinction and still pass.
     desc = hw.WORKFLOW_PARAMS["properties"]["action"]["description"]
     clause = next((c for c in desc.split(";") if c.strip().startswith("doctor_version=")), "")
     check("P9a the schema's doctor_version clause names both field groups, names "
@@ -255,13 +376,30 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     row = next((ln for ln in readme.splitlines() if ln.startswith("| `doctor_version`")), "")
     install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
-    check("P10 the README verb row and INSTALL state the limit, distinguish the two "
-          "channels, and no longer claim the executed-bytes digest (RED at round-2 "
-          "head: both surfaces claimed it)",
+    m_rb = re.search(r"(?ms)^## Rollback\b.*?(?=^## \S)", install)
+    rb_flat = " ".join((m_rb.group(0) if m_rb else "").split())
+    check("P10a the README verb row states the limit, names door_matches_disk, and "
+          "keeps the FILE-truth/PROCESS-truth channel distinction (RED under the "
+          "reviewer's round-4 P10 mutant: the row loses the distinction while the "
+          "limit sentence survives elsewhere)",
           "do not prove equal code" in row and "door_matches_disk" in row
-          and "door_source_digest" not in row
-          and "do not PROVE equal code" in install
-          and "door_source_digest" not in install,
+          and "FILE truth" in row and "PROCESS truth" in row
+          and "door_source_digest" not in row,
           repr(row[:160]))
+    check("P10b the rollback step CONDITIONS door_matches_disk on the restored door "
+          "carrying the process channel, says a legacy restore's missing field is "
+          "'not a failed check', and directs checking the loaded version when "
+          "reported (RED at held head: it promised '`door_matches_disk` reads true "
+          "for the restored install' unconditionally — the reviewer restored "
+          "published v2.4.1 and got the five file-truth fields, drift:false, and NO "
+          "such field)",
+          "predates" in rb_flat and "not a failed check" in rb_flat
+          and "LOADED version" in rb_flat
+          and "`door_matches_disk` reads true for the restored install" not in rb_flat,
+          rb_flat[:200])
+    check("P10c INSTALL states the string-equality limit and carries no digest "
+          "claims (kept from round 3)",
+          "do not PROVE equal code" in install and "door_source_digest" not in install,
+          repr(install[:120]))
 
 sys.exit(0 if ok else 1)

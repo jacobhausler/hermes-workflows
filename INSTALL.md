@@ -249,15 +249,20 @@ promise about parsing receipts written by a newer one.
    `doctor_version`'s file truth compares the restored `plugin.yaml`
    declared version against the `install.json` provenance on disk: a manual
    hotpatch carried inside the backup is invisible to `drift`, which reports
-   version/provenance mismatch only. The process channel compares the
-   restored manifest's version string against the constant the freshly
-   restarted process loads, so after this restart `door_matches_disk` reads
-   true for the restored install — but equal version strings do not PROVE
-   equal code: a hotpatch that kept the version string stays invisible to
-   this verb. If the backup may carry local
-   edits, reconcile it against your host receipt notes and the release
-   `SHA256SUMS`; that check is rollback work on the host, not something
-   this release detects for you.
+   version/provenance mismatch only. Verify the LOADED version too, when the
+   restored door reports one: `door_version` and `door_matches_disk` exist
+   only on doors from the process-channel release onward, and a rollback can
+   restore a door that predates them. If the restored door carries the
+   process channel, after this restart its loaded `door_version` should
+   equal the restored manifest's version and `door_matches_disk` should read
+   true; if it predates the process channel, the reply carries the file-truth
+   fields only — a missing `door_matches_disk` there is the restored door's
+   own version, not a failed check, and the live smoke is your load proof.
+   Either way equal version strings do not PROVE equal code: a hotpatch that
+   kept the version string stays invisible to this verb. If the backup may
+   carry local edits, reconcile it against your host receipt notes and the
+   release `SHA256SUMS`; that check is rollback work on the host, not
+   something this release detects for you.
 
 If there is no backup (rolling back a fresh install), disable and remove the
 paths listed in Removal instead.
