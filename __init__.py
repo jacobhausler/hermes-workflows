@@ -2888,7 +2888,7 @@ def act_validate(args):
     the same defaults fill, defect collection, and model/route policy run/amend do,
     in the same order, returning {ok, errors:[{node,field,msg,example}], resolved_routes}.
     est-sy342.20: resolved_routes is the GROUPED echo — one row per distinct
-    (requested, resolved, liveness) listing its `nodes`, the seat-default note once.
+    (resolved, liveness) listing its `nodes`, the seat-default note once.
     #85: given run_id, the #85 artifact-admission guard additionally measures the
     declared artifact bytes against that run dir (the same law amend applies)."""
     graph, bad = _input_graph(args)

@@ -354,7 +354,7 @@ check("all three authored spellings survive, each naming the ids that wrote it",
 WIDE = alias_graph(18, alx=2)
 wide_rows = json.loads(door.handle({"action": "run", "graph": WIDE,
                                     "dry_run": True}))["routes"]
-check("20 spellings of one route still echo ONE row naming all 20 ids",
+check("one route's 21 nodes still echo ONE row naming all 21 ids",
       len(wide_rows or []) == 1
       and (wide_rows or [{}])[0].get("nodes") == sorted(n["id"] for n in WIDE["nodes"]),
       json.dumps(wide_rows)[:300])
