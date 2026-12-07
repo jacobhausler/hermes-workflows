@@ -1,7 +1,7 @@
 ---
 name: Bug report
 about: Reproduce a defect with the exact command that manifests it
-labels: bug, needs-repro
+labels: needs-repro
 ---
 <!-- One line: what broke, where. -->
 
