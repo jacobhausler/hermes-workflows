@@ -243,30 +243,84 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           repr(hw._common.door_reload_note()))
 
     # ---------- 4b) round 4: the note cannot out-rank its own evidence ----------
-    # Reviewer round-4 acceptance: an UNINSTALLED plugin_dir at 99.99.99 told a
-    # healthy serving install to restart (reloading the unchanged serving
-    # fixture changed nothing), and a 4,400-digit version component made the
-    # note's int() ordering raise ValueError and erase the whole reply that
-    # main still returns.
-    dirC = Path(td) / "selectedC"
-    huge = "9" * 4400
-    yaml_at(dirC, versioned_yaml(huge))
+    # P11/P12: the unorderable-version precondition is the interpreter's
+    # integer-string CONVERSION CAP, so the fixture sets it (64 digits) rather
+    # than trusting a machine default — the round-3 hold showed this leg going
+    # red or green on `sys.set_int_max_str_digits(0)` alone. An interpreter
+    # with no cap at all (<3.11) has no ValueError to catch, so the same reply
+    # shape is pinned through a version whose last component is empty, which
+    # version_tuple refuses on every interpreter.
+    _set_cap = getattr(sys, "set_int_max_str_digits", None)
+    _prev_cap = sys.get_int_max_str_digits() if _set_cap else None
+    unorderable = "9" * 4400
+    if _set_cap is None:
+        unorderable = "99.99."            # version_tuple -> None, cap or no cap
+    else:
+        _set_cap(640)
     try:
-        out11 = call(action="doctor_version", plugin_dir=str(dirC))
-        crash11 = ""
-    except Exception as e:                    # the held head lands here
-        out11, crash11 = {}, repr(e)
+        dirC = Path(td) / "selectedC"
+        yaml_at(dirC, versioned_yaml(unorderable))
+        try:
+            out11 = call(action="doctor_version", plugin_dir=str(dirC))
+            crash11 = ""
+        except Exception as e:                    # the held head lands here
+            out11, crash11 = {}, repr(e)
+        # P13 (scope): the shared parser and the shared handshake keep MAIN's
+        # behavior for this same input — they raise. Round 4 folded the
+        # ValueError inside version_tuple itself, which silently turned a
+        # requires_plugin refusal into a None elsewhere in the lane's blast
+        # radius; RED at the round-4 head, green from round 5 because the fold
+        # lives in door_reload_note (the reply legs below pin that outcome).
+        # Skipped where the interpreter has no cap to exceed (<3.11), the same
+        # shape test_door_ux_509's R3 uses.
+        if _set_cap is None:
+            print("skip P13/P13b: no integer-string cap on this interpreter "
+                  "(the reply shape is still pinned through an unparseable version)")
+        else:
+            try:
+                hw._common.version_tuple(unorderable)
+                raised = ""
+            except ValueError as e:
+                raised = repr(e)
+            check("P13 the shared version_tuple keeps main's past-cap behavior (it "
+                  "RAISES; the fold belongs to the doctor's note, not to the shared "
+                  "parser — RED at the round-4 head, which swallowed it and refused "
+                  "requires_plugin differently than main)",
+                  bool(raised), "no ValueError — the shared helper swallowed it")
+            try:
+                hw._common.requires_plugin_errors({"requires_plugin": unorderable})
+                _rpe_raised, _rpe_note = False, "no ValueError"
+            except ValueError as e:
+                _rpe_raised, _rpe_note = True, ""
+            try:
+                hw._common.version_handshake_error(unorderable, code_version)
+                hs_raised = False
+            except ValueError:
+                hs_raised = True
+            check("P13b both shared callers of the parser keep main's past-cap "
+                  "behavior: requires_plugin_errors raises (main crashed too — the "
+                  "fold turned it into a NAMED validation error main never returned) "
+                  "and version_handshake_error raises rather than reading the past-cap "
+                  "requirement as 'no requirement stated' (None = arm the run)",
+                  hs_raised and bool(_rpe_raised), _rpe_note)
+    finally:
+        if _set_cap is not None:
+            _set_cap(_prev_cap)
     note11 = out11.get("reload_note") or ""
     check("P11a an unorderable manifest version (digit-run past the CPython "
           "integer-string cap) still returns the WHOLE reply — a diagnostic note "
           "must not erase provenance (RED at held head: ValueError dropped all "
           "eight fields)",
-          crash11 == "" and out11.get("live_version") == huge
+          crash11 == "" and out11.get("live_version") == unorderable
+          and set(out11) == {"live_version", "newest_packaged", "source_commit",
+                             "source_repo", "drift", "door_version", "reload_note",
+                             "door_matches_disk"}
           and out11.get("newest_packaged") is None
           and out11.get("source_repo") is None and "drift" in out11
           and out11.get("door_version") == code_version, crash11 or repr(out11))
     check("P11b the split reports as divergent (ordering unavailable) — named, not "
-          "silent, not a crash (RED at held head: the reply died)",
+          "silent, not a crash (RED at held head: the reply died; the cap is set by "
+          "this fixture, not by the machine default)",
           "RELOAD BOUNDARY" in note11 and "divergent" in note11, repr(note11[:200]))
     check("P11c both versions known and unequal: door_matches_disk false even when "
           "they cannot be ordered (RED at held head: the reply died)",
@@ -279,7 +333,9 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           "uninstalled dir told a healthy serving process to restart on advice no "
           "reload could follow)",
           "RELOAD BOUNDARY" in note12 and str(dirB) in note12
-          and "only if" in note12, repr(note12))
+          and "only if" in note12
+          and "restart/reload the process that serves the plugin" not in note12,
+          repr(note12))
     note12s = call(action="doctor_version").get("reload_note") or ""  # default dir == THIS install
     check("P12b the serving install's own split keeps the unconditional #509 advice "
           "byte-for-byte (the banner shape P6c and test_door_ux_509 pin)",
