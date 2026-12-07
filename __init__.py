@@ -12,38 +12,81 @@ import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-# Bind our sibling by path, never another plugin's already-imported wfcommon.
-_COMMON_PATH = Path(__file__).resolve().parent / "wfcommon.py"
-_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfcommon", _COMMON_PATH)
-_common = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_common)
-run_state = _common.run_state
-validate_graph_errors = _common.validate_graph_errors
-admission_ledger_errors = _common.admission_ledger_errors   # #85: the artifact-admission guard
-efp = _common.efp
-jload = _common.jload
-amend_preview = _common.amend_preview
-quote_json_parse_error = _common.quote_json_parse_error
-kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE_TYPES) via this
+# est-sy342.43 (review round 2, finding 2): the import-time digest frozen below
+# must describe the bytes this process ACTUALLY EXECUTED, not a re-read of the
+# files after the last bind. The held head hashed the four files by reading
+# them again at the end of this import block, so a replacement that landed
+# after a sibling executed but before the freeze was CONFIRMED as matching —
+# false confirmation inside the exact install/reload boundary the verb exists
+# to diagnose (reviewer counterexample: atomically replace wfcommon.py between
+# its execution and wfstart.py's read; the bare verb said door_matches_disk:
+# true while the old and freshly loaded doors served different code). Fix: arm
+# a recorder on the source loader's one read path for the duration of this
+# import block; the freeze takes the recorded (executed) bytes.
+import importlib.machinery
+
+_door_exec_bytes = {}
+_door_get_data_base = importlib.machinery.SourceFileLoader.get_data
 
 
-# bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
-# siblings, and handed this door's own wfcommon so one YAML policy serves both.
-_ws_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfstart",
-                                                  Path(__file__).resolve().parent / "wfstart.py")
-assert _ws_spec is not None and _ws_spec.loader is not None
-_wfstart = importlib.util.module_from_spec(_ws_spec)
-_ws_spec.loader.exec_module(_wfstart)
-_wfstart.bind_wfcommon(_common)
-# PR-4: orphan-held awareness — advisory session-lifecycle observers (docs/orphan-held.md).
-_ow_spec = importlib.util.spec_from_file_location("_hermes_workflows_orphan_watch",
-                                                  Path(__file__).resolve().parent / "orphan_watch.py")
-assert _ow_spec is not None and _ow_spec.loader is not None
-_orphan_watch = importlib.util.module_from_spec(_ow_spec)
-_ow_spec.loader.exec_module(_orphan_watch)
-_orphan_watch.bind(_common)
+def _door_recording_get_data(self, path):
+    """Return the loader's bytes unchanged, remembering what was read (keyed by
+    realpath so the freeze's lookups agree across symlinked install paths)."""
+    data = _door_get_data_base(self, path)
+    if data is not None:
+        _door_exec_bytes[os.path.realpath(str(path))] = data
+    return data
 
 
+importlib.machinery.SourceFileLoader.get_data = _door_recording_get_data
+try:
+    # This file's OWN bytes were read by the machinery before any line here
+    # could arm the recorder; re-reading at the first executable moment is
+    # bound-by-reread, and the one remaining blind spot is a replacement
+    # landing inside __init__.py's read->first-line compile window (disclosed
+    # in the verb docs). Every swap AFTER this line is caught by construction.
+    try:
+        _door_exec_bytes[os.path.realpath(__file__)] = Path(__file__).resolve().read_bytes()
+    except OSError:
+        _door_exec_bytes[os.path.realpath(__file__)] = None
+
+    # Bind our sibling by path, never another plugin's already-imported wfcommon.
+    _COMMON_PATH = Path(__file__).resolve().parent / "wfcommon.py"
+    _spec = importlib.util.spec_from_file_location("_hermes_workflows_wfcommon", _COMMON_PATH)
+    _common = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_common)
+    run_state = _common.run_state
+    validate_graph_errors = _common.validate_graph_errors
+    admission_ledger_errors = _common.admission_ledger_errors   # #85: the artifact-admission guard
+    efp = _common.efp
+    jload = _common.jload
+    amend_preview = _common.amend_preview
+    quote_json_parse_error = _common.quote_json_parse_error
+    kind = _common.kind   # the door consults the ONE node-kind table (wfcommon.NODE_TYPES) via this
+
+
+    # bd_2026-11-13-9i1: the `start` verb's synthesizer — bound by path like its
+    # siblings, and handed this door's own wfcommon so one YAML policy serves both.
+    _ws_spec = importlib.util.spec_from_file_location("_hermes_workflows_wfstart",
+                                                      Path(__file__).resolve().parent / "wfstart.py")
+    assert _ws_spec is not None and _ws_spec.loader is not None
+    _wfstart = importlib.util.module_from_spec(_ws_spec)
+    _ws_spec.loader.exec_module(_wfstart)
+    _wfstart.bind_wfcommon(_common)
+    # PR-4: orphan-held awareness — advisory session-lifecycle observers (docs/orphan-held.md).
+    _ow_spec = importlib.util.spec_from_file_location("_hermes_workflows_orphan_watch",
+                                                      Path(__file__).resolve().parent / "orphan_watch.py")
+    assert _ow_spec is not None and _ow_spec.loader is not None
+    _orphan_watch = importlib.util.module_from_spec(_ow_spec)
+    _ow_spec.loader.exec_module(_orphan_watch)
+    _orphan_watch.bind(_common)
+    # Every covered sibling must appear in the capture; a loader that never
+    # handed bytes for one (an exotic packer) records None, and the freeze
+    # below withholds the boolean rather than confirming what it cannot see.
+    for _sib in (_COMMON_PATH, Path(_ws_spec.origin), Path(_ow_spec.origin)):
+        _door_exec_bytes.setdefault(os.path.realpath(str(_sib)), None)
+finally:
+    importlib.machinery.SourceFileLoader.get_data = _door_get_data_base
 # est-sy342.43: the door's own CODE digest, taken once at import. A version
 # string cannot prove what this process is running — plugin.yaml is read from
 # disk, so after a files-swapped-before-restart deploy the verb cheerfully
@@ -54,38 +97,64 @@ _orphan_watch.bind(_common)
 # covered without a second list to keep true) and doctor_version compares that
 # frozen import-time digest against the same digest of those files as they now
 # sit on disk. Stdlib only, no knob, bounded cost: one pass over the door's own
-# ~1 MB at import; the verb rehashes only when asked.
+# ~1 MB at import (the bytes the recorder already read for the siblings; only
+# __init__.py is read a second time); the verb rehashes only when asked.
 _DOOR_SOURCE_MODULES = tuple(dict.fromkeys(
     p for p in (Path(__file__).resolve(), _COMMON_PATH.resolve(),
                 Path(_ws_spec.origin).resolve(),
                 Path(_ow_spec.origin).resolve())))
 
 
-def _door_source_digest(paths=None):
-    """One sha256 over the door's own module bytes: per file the name, NUL, the
-    byte length, NUL, the bytes; an unreadable file contributes the literal
-    ``unreadable`` marker in place of the length-and-bytes segment, so a deleted
-    module CHANGES the digest instead of raising (honest degradation, rule 8).
-    Files feed in ascending filename order — the names in the set are distinct,
-    so that order is TOTAL and install-path independent (because-clause per the
-    collapse-to-one law, est-1n7gx: two installs with the same bytes always
-    produce the same digest, wherever they sit)."""
+def _door_digest_items(items):
+    """One sha256 over (filename, bytes-or-None) pairs in the caller's order:
+    per file the name, NUL, then either the byte length, NUL, the bytes, or —
+    for None, i.e. a file unreadable at hashing time — the literal
+    ``unreadable`` marker segment, so a deleted module CHANGES the digest
+    instead of raising (honest degradation, rule 8). Callers feed ascending
+    filename order — the names in the set are distinct, so that order is TOTAL
+    and install-path independent (because-clause per the collapse-to-one law,
+    est-1n7gx: two installs with the same bytes always produce the same
+    digest, wherever they sit)."""
     h = hashlib.sha256()
-    for p in sorted((Path(x) for x in (paths or _DOOR_SOURCE_MODULES)),
-                    key=lambda q: q.name):
-        try:
-            data = p.read_bytes()
-            seg = str(len(data)).encode("utf-8") + b"\0" + data
-        except OSError:
-            seg = b"unreadable\0"
-        h.update(p.name.encode("utf-8") + b"\0" + seg)
+    for name, data in items:
+        h.update(name.encode("utf-8") + b"\0")
+        if data is None:
+            h.update(b"unreadable\0")
+        else:
+            h.update(str(len(data)).encode("utf-8") + b"\0")
+            h.update(data)
     return h.hexdigest()
 
 
-# Frozen at import: THIS process's code truth. A later file swap moves the
-# verb's disk leg, never this value — that split IS the answer to "did my
-# install load?".
-_DOOR_SOURCE_DIGEST = _door_source_digest()
+def _door_read_or_none(p):
+    try:
+        return Path(p).read_bytes()
+    except OSError:
+        return None
+
+
+def _door_source_digest(paths=None):
+    """The DISK leg: the recipe of _door_digest_items recomputed over the door's
+    module files AS THEY NOW SIT ON DISK, unreadable files marked, files fed in
+    ascending filename order. The verb calls this on demand; the import-time
+    freeze does NOT use it — it hashes the executed bytes captured above."""
+    return _door_digest_items(sorted(
+        ((Path(p).name, _door_read_or_none(p)) for p in (paths or _DOOR_SOURCE_MODULES)),
+        key=lambda t: t[0]))
+
+
+# Frozen at import: THIS process's code truth — the bytes the import machinery
+# EXECUTED (recorder above), hashed once, never re-read. A later file swap
+# moves the verb's disk leg, never this value — that split IS the answer to
+# "did my install load?". _DOOR_DIGEST_BOUND says the freeze actually saw
+# every covered file; when it did not (a loader that bypassed the source read),
+# the verb reports door_matches_disk:null — withhold the answer rather than
+# fabricate a match.
+_door_items = [(p.name, _door_exec_bytes.get(os.path.realpath(str(p))))
+               for p in _DOOR_SOURCE_MODULES]
+_DOOR_DIGEST_BOUND = all(data is not None for _, data in _door_items)
+_DOOR_SOURCE_DIGEST = _door_digest_items(sorted(_door_items, key=lambda t: t[0]))
+del _door_items, _door_exec_bytes
 
 
 def _coerce_graph(graph):
@@ -879,7 +948,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir) beside process truth (door_version + reload_note = the version THIS served process loaded, door_matches_disk + door_source_digest/disk_source_digest = whether the running door IS the code on disk, answered by a content digest of the door's own modules taken at import vs the same digest of those files now, est-sy342.43); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir) beside process truth (door_version = the version THIS served process loaded, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires when the two split), door_matches_disk + door_source_digest/disk_source_digest = whether the running door IS the code on disk, answered by a content digest of the module bytes this process EXECUTED (frozen at import via a loader-read recorder, the door's own file bound at its first executable line) vs the same digest of those files now, null when the import-time identity could not be bound, est-sy342.43); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -5659,12 +5728,26 @@ def act_doctor_version(args):
         live_version, newest_packaged, source_commit, source_repo, drift;
       PROCESS truth (THIS running door):
         door_version — wfcommon.CODE_VERSION, the version this process loaded;
-        reload_note — '' when file and process versions agree, else the #509
-          RELOAD BOUNDARY note (fires on the split, never on agreement);
+        reload_note — '' when the FILE version this reply reports agrees with
+          door_version, else the #509 RELOAD BOUNDARY sentence. Round 2 (review):
+          the note is derived from the SAME manifest read that produced
+          live_version, never a second read of the serving install — a
+          plugin_dir pointing at another install once produced
+          live_version=99.99.99, door_version=2.4.1, reload_note="" and,
+          reversed, a warning naming a version the reply never identified.
+          The door's unknown-key banner keeps the serving-install meaning
+          (it passes no file_version).
         door_matches_disk + door_source_digest / disk_source_digest — the answer
           to "is the running door the code on disk?" by CONTENT, not version
-          string: the digest of the door's own modules frozen at import beside
-          the same digest recomputed over those files now. A same-version
+          string: the digest of the module bytes the import machinery EXECUTED,
+          frozen once at import (a loader-read recorder, so a replacement that
+          lands mid-import after a sibling executed splits the legs instead of
+          being confirmed), beside the same digest recomputed over those files
+          now. The door's own file is re-read at the first executable moment of
+          its body, so the single remaining blind spot is a replacement landing
+          inside __init__.py's read->first-line compile window. null when the
+          import-time identity could not be bound at all (a loader that bypassed
+          the source read): no answer, never a fabricated match. A same-version
           dev-tree swap (main between releases keeps one version across many
           commits, and a dev tree has no install.json) flips the boolean even
           though every version string still agrees."""
@@ -5693,8 +5776,19 @@ def act_doctor_version(args):
             "source_commit": commit, "source_repo": repo,
             "drift": bool(packaged is not None and live is not None and packaged != live),
             "door_version": _common.CODE_VERSION,
-            "reload_note": _common.door_reload_note(),
-            "door_matches_disk": disk_digest == _DOOR_SOURCE_DIGEST,
+            # Round 2 (review finding 1): the note derives from `live`, the SAME
+            # file-version read this reply reports — never a second read of the
+            # serving manifest, which with plugin_dir set mixed two installs
+            # into one answer (missed split one way, a dangling version the
+            # reply never named the other).
+            "reload_note": _common.door_reload_note(live),
+            # Round 2 (review finding 2): the frozen leg is the bytes the
+            # import machinery EXECUTED (loader recorder at the top of this
+            # file), so a replacement landing between a sibling's execution
+            # and the freeze splits the legs instead of being confirmed. null
+            # when the import-time identity could not be bound at all.
+            "door_matches_disk": ((disk_digest == _DOOR_SOURCE_DIGEST)
+                                  if _DOOR_DIGEST_BOUND else None),
             "door_source_digest": _DOOR_SOURCE_DIGEST,
             "disk_source_digest": disk_digest}
 
