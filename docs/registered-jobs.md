@@ -37,9 +37,10 @@ active, by the self-terminating watchdog cron tick (`cron_bridge.py` +
 that revives dead-runner runs — cadence resolved by `cron_bridge.tick_schedule`
 (env `WF_TICK_SCHEDULE` > config `workflows.tick_schedule` > every 2m) — and
 the tick body removes the job itself at drain, so an
-interrupted run needs no manual sweep and the idle cost is zero wakes. The door writes
-a graph-bound typed exit receipt and claim-bound interruption receipts under
-`interruptions/`. The node read model exposes current interrupted truth while
+interrupted run needs no manual sweep and the idle cost is zero wakes. The door
+writes a graph-bound typed exit receipt (`runner_exit.json`) and claim-bound
+interruption receipts under `interruptions/`. The node read model exposes
+current interrupted truth while
 preserving original spawn bytes as cold incident evidence. Reads remain pure.
 
 ## The tick launcher is interpreter-pinned (P41)
