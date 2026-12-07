@@ -1,8 +1,10 @@
 # Patched core: typed turn-cap deaths (optional)
 
-> **DELETE THIS FILE when upstream PR #121041 merges.** After that release, stock
-> hermes writes the field natively, the patch is a no-op, and the two install
-> branches below collapse into one.
+> **Delete this file when a stock hermes release writes `turn_exit_reason`
+> natively.** (Upstream PR #121041 closed UNMERGED 2026-12-07 — the patch
+> remains the only typed channel; re-file or adopt upstream if that changes.)
+> After such a release, stock hermes writes the field natively, the patch is a
+> no-op, and the two install branches below collapse into one.
 
 **Stock hermes? Skip this file entirely.** The plugin works on a stock install and
 degrades honestly: without the patch, a node that dies on its turn cap is recorded
@@ -12,8 +14,9 @@ patch is an operator choice; the plugin never patches your core by itself.
 
 ## What the patch adds
 
-Workflow children are spawned as `hermes chat --query-file -Q --max-turns N` and
-report through the quiet turn report (`HERMES_QUIET_TURN_REPORT_FILE`). Stock hermes
+Workflow children are spawned as `hermes chat --query-file … --oneshot -Q
+--source workflow` (turn caps enforced runner-side) and report through the
+quiet turn report (`HERMES_QUIET_TURN_REPORT_FILE`). Stock hermes
 writes `{pid, exit_code, error, reply}` there — enough to know a child died, not
 *how*. The CLI's machine-readable turn outcome (`turn_exit_reason`) is exported only
 by the `-z` usage-file path, which this spawn contract does not use.

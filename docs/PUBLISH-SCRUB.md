@@ -27,7 +27,7 @@ with the `scripts/.scrub-guards` allow-list.
 | file:line | why |
 |---|---|
 | tests/test_skill_docs.py:16 | `assert "haus " not in skill.lower()` — the ban itself; its own text necessarily contains the banned token. |
-| tests/test_packaging.py:84→85 | old blacklist assertion naming the excluded owner-local example. Rewritten to a neutral whitelist (no member under `examples/` outside the public trio) — equivalent-or-stronger guarantee with zero estate strings. |
+| tests/test_packaging.py:84→85 | old blacklist assertion naming the excluded owner-local example. Rewritten to a neutral required-membership assertion (every listed `examples/` member is a public-neutral path; zero estate strings in the assertion). |
 
 ## FALSE-POSITIVE — `haus` inside `exhaust*` (kept)
 
