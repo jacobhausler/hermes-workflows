@@ -3201,21 +3201,53 @@ def _padded_eq_len(a, b):
     n = max(len(a), len(b))
     return a + (0,) * (n - len(a)), b + (0,) * (n - len(b))
 
-def door_reload_note():
+_FILE_VERSION_OMITTED = object()
+
+def door_reload_note(file_version=_FILE_VERSION_OMITTED, file_is_serving_install=True,
+                     file_dir=None):
     """#509(b): the reload-boundary signature. plugin.yaml (file truth) vs
-    CODE_VERSION (process truth) — equal or unreadable = no note. Divergent =
+    CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
-    allowed-list: name it so a cold reader reloads instead of archaeologizing."""
-    file_v = plugin_version()
+    allowed-list: name it so a cold reader reloads instead of archaeologizing.
+    est-sy342.43: a caller that already chose which manifest to report
+    (doctor_version's plugin_dir) passes file_version so the note describes
+    THAT file — one reply never mixes two manifests. Omission and unknown are
+    DIFFERENT states: the sentinel default (no argument) reads this install's
+    manifest and keeps the #509 serving-install meaning (the unknown-key
+    banner, whose unconditional sentence is unchanged byte-for-byte); an
+    explicit None means the reported version is UNKNOWN and the note stays
+    silent — it must not borrow the serving install's version into another
+    manifest's answer. A caller that inspected a manifest OUTSIDE this install
+    passes file_is_serving_install=False plus file_dir: the split is still a
+    real boundary (the note names both versions AND the inspected directory),
+    but the restart advice is conditional on THAT directory serving the plugin
+    — no reload can fix a mismatch against a directory that does not serve the
+    plugin. Ordering is best-effort and lives HERE, in the diagnostic:
+    version_tuple keeps main's behavior for every input (None for an
+    unparseable version, RAISES on a digit-run past the integer-string
+    conversion cap, as it always did), and both cases fold the same way — the
+    two versions differ and cannot be compared, so the note says "divergent"
+    and claims no direction. A diagnostic degrades; it never raises and erases
+    the reply it annotates."""
+    file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
-    fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    try:
+        fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    except ValueError:
+        fa, fb = None, None
     rel = ("newer" if (fa and fb and fa > fb) else
            "older" if (fa and fb and fa < fb) else "divergent")
+    if file_is_serving_install:
+        advice = "restart/reload the process that serves the plugin"
+    else:
+        where = (file_dir + " ") if file_dir else "that directory "
+        advice = (f"{where}is not the directory this door was loaded from — the "
+                  "restart applies only if that directory is the install that "
+                  "serves the plugin")
     return (f"RELOAD BOUNDARY: the plugin file on disk is {file_v} but this "
-            f"process runs {CODE_VERSION} (file is {rel}) — restart/reload the "
-            "process that serves the plugin; keys from the file's version are "
-            "not live in this door")
+            f"process runs {CODE_VERSION} (file is {rel}) — {advice}; keys from "
+            "the file's version are not live in this door")
 
 def unknown_graph_key_msg(key, allowed):
     """The full refusal text for ONE unknown top-level graph key (#509). The

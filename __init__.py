@@ -836,7 +836,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install; gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -5770,9 +5770,49 @@ def act_doctor_version(args):
     source_repo — the ORIGIN pack.py stamped ({version, source_commit,
     packaged_at, source_repo} is the whole sidecar, installed with the single
     package copy — one copy, no separate write step). A sidecar predating the
-    field still loads: source_repo:null,
-    honest absence, never an invented origin."""
+    field still loads: source_repo:null, honest absence, never an invented origin.
+
+    est-sy342.43: the same read now ALSO answers process truth, because FILE
+    truth alone lied once — a seat install swapped the files and the verb
+    reported the NEW version while the serving process still ran the OLD code.
+    Two channels, one payload, both version strings:
+      FILE truth (read from disk at CALL time, under plugin_dir, default this
+        install's dir): live_version, newest_packaged, source_commit,
+        source_repo, drift;
+      PROCESS truth (what THIS running door holds IN MEMORY):
+        door_version — wfcommon.CODE_VERSION, the version constant this process
+          carries (release tests pin it equal to plugin.yaml at each release);
+        reload_note — the #509 RELOAD BOUNDARY sentence when the file version
+          this reply reports and door_version are BOTH known and differ; ''
+          when they agree and '' when the reported file version is unknown —
+          never answered by borrowing the serving install's version. Derived
+          from the SAME manifest read that produced live_version, never a
+          second read of another install; the door's own unknown-key banner
+          keeps the serving-install meaning (it passes no file_version). When
+          plugin_dir names a directory that is NOT this install's, the note
+          names that directory and the restart advice is CONDITIONAL on that
+          directory serving the plugin; an unorderable version reads
+          "divergent" — the note degrades, it never raises and erases the
+          reply's provenance.
+        door_matches_disk — live_version == door_version: true or false ONLY
+          when both versions are known, null when the selected manifest
+          carries no version.
+    THE LIMIT, stated honestly: equal version strings do not PROVE equal code.
+    main between releases keeps one version across many commits and a dev tree
+    carries no install.json, so a same-version dev-tree edit is invisible to
+    this verb — it puts two version readings side by side (disk and memory);
+    it is not a byte-identity check of the running code."""
     d = Path(args["plugin_dir"]).expanduser() if args.get("plugin_dir") else HERE
+    # est-sy342.43: refuse the path AS GIVEN (main's own first act is this
+    # stat), then resolve once, strictly, and derive every path below from
+    # that one target. The as-given stat is what catches a broken walk on
+    # 3.11/3.12, where resolve(strict=True) collapses `<file>/..` unchecked.
+    if not (d / "plugin.yaml").is_file():
+        return {"error": f"no plugin.yaml under {d}"}
+    try:
+        d = d.resolve(strict=True)
+    except OSError:
+        return {"error": f"no plugin.yaml under {d}"}
     yaml_p, inst_p = d / "plugin.yaml", d / "install.json"
     if not yaml_p.is_file():
         return {"error": f"no plugin.yaml under {d}"}
@@ -5792,9 +5832,38 @@ def act_doctor_version(args):
             # est-opuob: a legacy three-key sidecar has no source_repo — .get
             # reads it null; the door never fabricates an origin.
             repo = rec.get("source_repo")
+    door_v = _common.CODE_VERSION
+    # Round 4 (review of 936a7401): the note may not advise a restart of the
+    # serving process when this call inspected some OTHER directory's
+    # manifest. Boundary-ness is real wherever the two reported strings
+    # split; the RESTART advice belongs only to the install that actually
+    # serves this process. Round 5: `d` is already the one resolved target
+    # bound before the reads, so this comparison and the manifest bytes above
+    # are about the same directory by construction.
+    _serving = d == HERE
+    # Round 3 (operator ruling): process truth is the version constant this
+    # module already holds in memory; file truth is the selected manifest's
+    # version, read from disk above at call time. Two strings, no import-
+    # machinery games — equal strings do not prove equal code (docstring).
+    matches = (live == door_v) if (live is not None and door_v) else None
     return {"live_version": live, "newest_packaged": packaged,
             "source_commit": commit, "source_repo": repo,
-            "drift": bool(packaged is not None and live is not None and packaged != live)}
+            "drift": bool(packaged is not None and live is not None and packaged != live),
+            "door_version": door_v,
+            # The note derives from `live` — the SAME file-version read this
+            # reply reports. An explicit None says the reported version is
+            # UNKNOWN, and the sentinel-signature door_reload_note keeps it
+            # silent (round-2 review finding 1: None was conflated with
+            # "omitted" and borrowed the serving install's version into
+            # another manifest's answer). Round 4: serving-ness and the
+            # inspected path ride the call so the restart advice is scoped to
+            # what this read could actually fix (RED-at-held legs P12a/P11a).
+            "reload_note": _common.door_reload_note(
+                live, file_is_serving_install=_serving, file_dir=str(d)),
+            # null when either side is unknown — no answer, never a
+            # fabricated match (round-2 review finding 3: the null fallback
+            # is pinned by the unversioned-manifest leg of the focused test).
+            "door_matches_disk": matches}
 
 
 _GC_RUNID_RE = re.compile(r"^\d{8}-\d{6}-")
