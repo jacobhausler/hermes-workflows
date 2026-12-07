@@ -40,7 +40,7 @@ the guards below, each pinned against the mutation named on it:
       `provider + "/" + model` re-fuses a prefix the resolver just stripped, so an
       author of `provider: openai, model: openai/m-1` was shown the route
       `openai/openai/m-1` — a route nobody wrote and no resolver emits. A spelling
-      a whole group shares names the whole group, not its first id.
+      a whole group wrote names the whole group, not one representative id.
 Hermetic (sandboxed HOME, fake launcher, ping stubbed, runner spawn stubbed).
 Stdlib-only; PASS/FAIL lines; exit 0 = green.
 """
