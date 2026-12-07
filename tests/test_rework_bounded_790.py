@@ -507,6 +507,41 @@ check("legE settled approved, downstream once, no faces",
       (rec_of(runs, "bnd_fanbetween", "review").get("rework"),
        counts(o["lines"], report="REPORT-work"), faces(runs, "bnd_fanbetween")))
 
+# --- leg E2 (est-sy342.40, exact-head hold 2 on #835): the fan's item ledger is
+# named by the fan's FULL id. A node id may carry dots and digits
+# (`fan.7report` validates), so a `<fan>.[0-9]*` filename wildcard is NOT a
+# statement about the fan: it also matches the aggregate record of that
+# independent node. The whole-ledger unlink must drop the fan's OWN item
+# records only — the sibling's receipt and its invocation count stand.
+root, runs = fresh("bnd_fanledger", [
+    fix_node(),
+    {"id": "fan", "type": "agent", "after": ["fix"], "goal": "fan-work",
+     "fanout": {"items": ["alpha", "beta"], "goal": "member {item}"}},
+    {"id": "fan.7report", "type": "agent", "goal": "INDEPENDENT-CHILD"},
+    rev("review", "j", 1, mi=1, after=("fan", "fan.7report")),
+    {"id": "report", "type": "agent", "after": ["review"], "goal": "REPORT-work"}])
+drive(root, runs, "bnd_fanledger")
+o = observe(root, runs, "bnd_fanledger")
+c = counts(o["lines"], alpha="member alpha", beta="member beta",
+           indep="INDEPENDENT-CHILD", report="REPORT-work")
+side = started_at(o["ev"], "fan.7report")
+side_rec = rec_of(runs, "bnd_fanledger", "fan.7report")
+check("legE2 the fan's OWN item ledger still drops with the fan: both members ran "
+      "in round 0 and again inside the round (the whole-ledger law stands)",
+      o["status"] == "done" and c["alpha"] >= 2 and c["beta"] >= 2,
+      (o["status"], c))
+check("legE2 (red at 340b3ad0: `fan.[0-9]*.json` matched this node's aggregate and "
+      "the round re-spawned it) a numeric-prefix node OUTSIDE the fan's ledger is "
+      "not invalidated with it: one child call, one node.started, its own receipt",
+      c["indep"] == 1 and len(side) == 1 and side_rec.get("status") == "done",
+      (c, side, {k: side_rec.get(k) for k in ("status", "committed_at")}))
+check("legE2 the loop closes over an untouched sibling: settled approved, downstream "
+      "once, no faces",
+      (rec_of(runs, "bnd_fanledger", "review").get("rework") or {}).get("settled") == "approved"
+      and c["report"] == 1 and faces(runs, "bnd_fanledger") == [],
+      (rec_of(runs, "bnd_fanledger", "review").get("rework"), c,
+       faces(runs, "bnd_fanledger")))
+
 # ---------------------------------------------------------------- leg F (MF5)
 # The carrier itself prunes on the re-drive: explicit typed abort, honest
 # done, no face left behind.

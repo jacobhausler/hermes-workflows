@@ -80,7 +80,24 @@ mirrored rules):
     trace must ALL agree nothing item-level was preserved. A dynamic done row
     advertised as preserved is a receipt the wave overwrites (main's false
     claim, red at cf0a5b1b). Reply, ledger, events and canonical bytes are
-    tested together.
+    tested together. D7-D9 (the exact-head review of #835) close this file's
+    two blind spots on that shape: the standing PRODUCER receipt must survive
+    the wholesale re-drive, every re-driven leg must leave its archive line,
+    and the start claims are checked against the ACTUAL spawns (the fake
+    child's invocation log and the runner's spawn ledger) — an
+    `item.started`-only assertion can agree with a wave that never spawned.
+  N ledger-name law (run 10, exact-head hold 1 on #835): a fan's item receipt
+    is `<full node id>.<decimal index>.json`, and a node id may legally carry
+    dots and digits. Read relative to the fan's own id, `nodes/wave.batch.0.json`
+    is item 0 of the fan `wave.batch` — a first-dot split called it `batch.0`,
+    dispatch could not use the key, the door advertised a name no file has, and
+    the wave relaunched all six and re-killed the three receipts it promised.
+    Read as a `<fan>.[0-9]*` wildcard, the same rule claimed the aggregate
+    record of the independent node `wave.batch.7report` as an item of the fan
+    (the rework-side face: test_rework_bounded_790 legE2). Run 10 is run 1's P
+    block over the dotted id with the dotted sibling node in the ledger
+    namespace, and the starts asserted against the actual spawn trace.
+    wfcommon.fan_item_record_id is the ONE predicate; nothing re-derives it.
 
 Style: PASS/FAIL lines + exit code (test_failures_0923 house style, as
 #692's). Children are tests/fake_hermes.py under FAKE_MODE=create_fail with
@@ -89,7 +106,7 @@ without the env): items carrying 'DurableDone'/'DurableFail' in their rendered
 goal answer or die at create per phase. Event latches with bounds — no sleep
 decides pass or fail.
 """
-import hashlib, importlib.util, json, os, shutil, subprocess, sys, time
+import hashlib, importlib.util, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -164,12 +181,53 @@ def n_events(r):
 def rec(r, stem):
     return json.loads((r / "nodes" / f"{stem}.json").read_text())
 
-def rec_sha(r, stem):
-    return hashlib.sha256((r / "nodes" / f"{stem}.json").read_bytes()).hexdigest()
+def rec_opt(r, stem):
+    """A check's DETAIL text must never be what kills a run: a mutation that
+    deletes a record reports `{"missing": stem}`, not a traceback."""
+    try:
+        return rec(r, stem)
+    except FileNotFoundError:
+        return {"missing": stem}
 
-def started_indices_since(r, mark):
+def rec_sha(r, stem):
+    """Record bytes as a digest, or a sentinel naming the absence: a check's
+    DETAIL must not be what kills a mutation round, and `== sha` against a
+    missing record is a FAIL, which is the truth (a leg whose receipt vanished
+    did not keep its bytes)."""
+    try:
+        return hashlib.sha256((r / "nodes" / f"{stem}.json").read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return "MISSING:" + stem
+
+def started_indices_since(r, mark, node="f"):
     return {e["index"] for e in events(r)[mark:]
-            if e.get("event") == "item.started" and e.get("node") == "f"}
+            if e.get("event") == "item.started" and e.get("node") == node}
+
+def ledger_rows(r):
+    """The runner's own spawn ledger (one row per admitted runner/child spawn)."""
+    try:
+        return [json.loads(l) for l in (r / "spawn-ledger.jsonl").read_text().splitlines()
+                if l.strip()]
+    except FileNotFoundError:
+        return []
+
+def ledger_child_indices(r, nid, since=0):
+    """Item indices of THIS node's child spawns, read from the ledger rows
+    appended after `since` — the actual spawn trace, not the event log."""
+    return [e.get("index") for e in ledger_rows(r)[since:]
+            if e.get("role") == "child" and e.get("node") == nid]
+
+def fake_index_calls(pattern, n, since=0):
+    """Actual fake invocations per fan item: ONE FAKE_LOG line is ONE spawn, so
+    the count of lines whose goal matches `pattern` (one anchored group, digits
+    0..n-1) is the count of spawns that item's leg saw."""
+    out = {i: 0 for i in range(n)}
+    rx = re.compile(pattern)
+    for ln in FAKELOG.read_text().splitlines()[since:]:
+        m = rx.search(ln)
+        if m:
+            out[int(m[1])] += 1
+    return out
 
 def settle(rid, want, timeout=120):
     # Latch on the durable verdict, then DRAIN liveness: a runner can publish
@@ -737,9 +795,13 @@ efp9 = {i: rec(r9, f"f.{i}")["efp"] for i in done9}
 skey9 = {i: rec(r9, f"f.{i}").get("skey") for i in done9}
 sha9 = {i: rec_sha(r9, f"f.{i}") for i in done9}
 mark = n_events(r9)
+led9 = len(ledger_rows(r9))                  # spawn-ledger rows at the boundary
+lines9 = len(FAKELOG.read_text().splitlines())   # fake invocations at the boundary
 out9 = call(action="redrive", run_id="fx40-dyn")    # default mode: same-fingerprint-resume
 st9 = settle("fx40-dyn", {"done", "failed"})
 started9 = started_indices_since(r9, mark)
+calls9 = fake_index_calls(r"GOAL-FX40 alpha([0-5]) ", 6, since=lines9)
+led_children9 = sorted(ledger_child_indices(r9, "f", since=led9))
 claims9 = sorted(p["item"] for p in out9.get("preserved", [])
                  if p.get("node") == "f" and "item" in p)
 check("D1 (red at cf0a5b1b: claimed ['3','4','5']) the door claims NOTHING item-preserved on a "
@@ -774,11 +836,147 @@ check("D6 the wave converges done over six outputs (a dynamic redrive pays for i
       and len((rec(r9, "f").get("output") or {}).get("items") or []) == 6,
       json.dumps({"status": st9.get("status"), "agg": rec(r9, "f")["status"],
                   "n_items": len((rec(r9, "f").get("output") or {}).get("items") or [])}))
+# D7-D9 (the exact-head review of #835 named both holes): D1-D6 assert the
+# ITEM-level claim and the event, so a redrive that dropped the standing
+# producer receipt, or left a re-driven generation unarchived, or logged starts
+# no child ever earned, still passed them. Reply, durable event, the runner's
+# spawn ledger and the fake child's own invocation log are the same fact at four
+# surfaces — check all four.
+_pro9 = [p for p in out9.get("preserved", []) if p.get("node") == "src"]
+check("D7 the wholesale re-drive keeps the ONE claim a dynamic fan may make: the standing "
+      "producer receipt rides the reply AND the run.redriven event, as its own node row",
+      len(_pro9) == 1 and _pro9[0].get("status") == "done" and "item" not in _pro9[0]
+      and _pro9[0].get("efp") == rec(r9, "src").get("efp")
+      and "src" in next(iter(_pres_ev9), {}).get("preserved", []),
+      json.dumps(out9.get("preserved"))[:300])
+check("D8 every re-driven leg archived the generation it replaced: the three create-failed "
+      "records left redrive-history lines and the three standing legs left none",
+      all((r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in (0, 1, 2))
+      and not any((r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in (3, 4, 5)),
+      str({i: (r9 / "nodes" / f"f.{i}.redrive-history.jsonl").exists() for i in range(6)}))
+check("D9 the starts ride the ACTUAL spawns, not the event log: the fake child took six new "
+      "invocations (one per leg) and the runner's spawn ledger names exactly items 0-5",
+      sum(calls9.values()) == 6 and all(v == 1 for v in calls9.values())
+      and led_children9 == [0, 1, 2, 3, 4, 5] and led_children9 == sorted(started9),
+      json.dumps({"fake_calls": calls9, "ledger": led_children9,
+                  "events": sorted(started9)}))
+
+# ============ run 10: N — the same acceptance over a DOTTED fan ID (hold 1) ====
+# Only the fan's id moved (`wave.batch`) and one independent node joined the
+# same ledger namespace (`wave.batch.7report` — a legal id, NOT item `7report`
+# of the fan). At 340b3ad0 the scan keyed item 0 as `batch.0` (first-dot split),
+# so dispatch could not use the key: the reply advertised `batch.0/.1/.3`, the
+# durable event wrote identities no file ever had (`wave.batch.batch.0`), and
+# the wave relaunched ALL SIX and re-killed the three receipts it had just
+# promised to preserve. Item identity must be relative to the FULL fan id —
+# the same rule that keeps an independent `wave.batch.7report` out of the fan's
+# ledger. The dotted sibling also catches the other half of the split at the
+# door: an independent numeric-prefix node's aggregate record is not a fan leg,
+# so it is never archived, never deleted, and never re-spawned.
+def dotted_nodes():
+    f = fan_nodes()[0]
+    f["id"] = "wave.batch"
+    f["fanout"]["items"] = [{"q": f"dt{i} " + ("DurableDone" if i in (0, 1, 3) else "DurableFail")}
+                            for i in range(6)]
+    return [f, {"id": "wave.batch.7report", "type": "agent", "goal": "GOAL-FX40 INDEP"}]
+
+DFAN = "wave.batch"
+DSIDE = "wave.batch.7report"
+os.environ["FAKE_MODE"] = "create_fail"
+for _k in ("FAKE_CREATE_FAILS", "FAKE_CREATE_SHARED", "FAKE_ATTEMPT_DIR"):
+    os.environ.pop(_k, None)                # token gating decides, not the counter
+os.environ["FAKE_CREATE_FAIL_IF"] = "DurableFail"
+r10 = mk("fx40-dotted", dotted_nodes(), item_concurrency=1)
+booted10 = boot("fx40-dotted")
+check("N0 the dotted setup reproduces the incident's ledger under a dotted id: items 0,1,3 "
+      "done and 2,4,5 create-failed at nodes/wave.batch.<i>.json, the aggregate failed, and "
+      "the independent numeric-prefix node committed done beside them",
+      "WORKFLOW_FAILED" in booted10
+      and [rec(r10, f"{DFAN}.{i}")["status"] for i in range(6)]
+      == ["done", "done", "failed", "done", "failed", "failed"]
+      and all(rec(r10, f"{DFAN}.{i}").get("error_class") == "session_create_failed"
+              for i in (2, 4, 5))
+      and rec(r10, DFAN)["status"] == "failed"
+      and rec(r10, DSIDE)["status"] == "done"
+      and (r10 / "nodes" / f"{DSIDE}.json").exists(),
+      booted10[-160:] + " " + str({i: rec(r10, f"{DFAN}.{i}")["status"] for i in range(6)}))
+sha10 = {i: rec_sha(r10, f"{DFAN}.{i}") for i in (0, 1, 3)}
+rec10 = {i: rec(r10, f"{DFAN}.{i}") for i in (0, 1, 3)}
+sha10_side = rec_sha(r10, DSIDE)
+led10 = len(ledger_rows(r10))
+lines10 = len(FAKELOG.read_text().splitlines())
+os.environ["FAKE_CREATE_FAIL_IF"] = "DurableDone,DurableFail"   # EVERY (re-)launched create dies
+mark = n_events(r10)
+out10 = call(action="redrive", run_id="fx40-dotted")
+st10 = settle("fx40-dotted", {"done", "failed"})
+started10 = started_indices_since(r10, mark, node=DFAN)
+calls10 = fake_index_calls(r"\bdt([0-5])\b", 6, since=lines10)
+led_children10 = sorted(ledger_child_indices(r10, DFAN, since=led10))
+side_calls10 = sum(1 for ln in FAKELOG.read_text().splitlines()[lines10:]
+                   if "GOAL-FX40 INDEP" in ln)
+_pres_ev10 = [e for e in events(r10)[mark:] if e.get("event") == "run.redriven"]
+check("N1 (red at 340b3ad0: item keys batch.0/batch.1/batch.3) the redrive answer names the "
+      "dotted fan's three DONE legs by INDEX, and re-drives only the fan",
+      out10.get("ok") is True and out10.get("mode") == "same-fingerprint-resume"
+      and out10.get("re_drive") == [DFAN]
+      and sorted(p["item"] for p in out10.get("preserved", [])
+                 if p.get("node") == DFAN and "item" in p) == ["0", "1", "3"]
+      and any(p.get("node") == DSIDE for p in out10.get("preserved", [])),
+      json.dumps(out10)[:300])
+check("N2 (red at 340b3ad0: wave.batch.batch.0) the durable run.redriven receipt names the "
+      "three kept legs exactly as wave.batch.0/.1/.3 — no doubled identity, none missing",
+      _pres_ev10
+      and sorted(next(iter(_pres_ev10), {}).get("preserved", []))
+      == ["wave.batch.0", "wave.batch.1", "wave.batch.3", DSIDE],
+      json.dumps(next(iter(_pres_ev10), {}).get("preserved")))
+check("N3 (red at 340b3ad0: all six relaunched) item.started fired ONLY for the failed legs "
+      "2,4,5 of the dotted fan",
+      started10 == {2, 4, 5}, f"started={sorted(started10)}")
+check("N4 (red at 340b3ad0) the starts are the ACTUAL spawn trace: three new fake invocations "
+      "(one each on 2,4,5; zero on the kept legs and on the independent node) and three child "
+      "rows in the runner's spawn ledger for wave.batch",
+      calls10 == {0: 0, 1: 0, 2: 1, 3: 0, 4: 1, 5: 1}
+      and led_children10 == [2, 4, 5] and side_calls10 == 0,
+      json.dumps({"fake_calls": calls10, "ledger": led_children10, "side": side_calls10}))
+check("N5 (red at 340b3ad0: three rewritten receipts) the DONE legs' record bytes are "
+      "sha256-identical across a redrive where every resumed create died, and the kept legs "
+      "are still done at the same skey",
+      all(rec_sha(r10, f"{DFAN}.{i}") == sha10[i]
+          and rec_opt(r10, f"{DFAN}.{i}").get("status") == "done"
+          and rec_opt(r10, f"{DFAN}.{i}").get("skey") == rec10[i].get("skey")
+          for i in (0, 1, 3)),
+      str({i: (rec_sha(r10, f"{DFAN}.{i}")[:8] != sha10[i][:8],
+               rec_opt(r10, f"{DFAN}.{i}").get("status")) for i in (0, 1, 3)}))
+check("N6 the door's word is the spawn trace: the preserved item set is exactly the legs that "
+      "never restarted",
+      {p["item"] for p in out10.get("preserved", [])
+       if p.get("node") == DFAN and "item" in p} == {str(i) for i in {0, 1, 2, 3, 4, 5} - started10},
+      f"preserved={sorted(p['item'] for p in out10.get('preserved', []) if 'item' in p)}")
+check("N7 (teeth: a delete that runs before the scan's efp validation — mutation class B) only "
+      "the re-driven legs archived a generation: history lines exist for 2,4,5 and for none of "
+      "0,1,3, and the run ends failed again with all six legs holding a typed verdict",
+      all((r10 / "nodes" / f"{DFAN}.{i}.redrive-history.jsonl").exists() for i in (2, 4, 5))
+      and not any((r10 / "nodes" / f"{DFAN}.{i}.redrive-history.jsonl").exists() for i in (0, 1, 3))
+      and st10.get("status") == "failed"
+      and all(rec_opt(r10, f"{DFAN}.{i}").get("status") == "failed"
+              for i in (2, 4, 5)),
+      json.dumps({"status": st10.get("status"),
+                  "legs": {i: rec_opt(r10, f"{DFAN}.{i}") for i in (2, 4, 5)},
+                  "hist": {i: (r10 / "nodes" / f"{DFAN}.{i}.redrive-history.jsonl").exists()
+                           for i in range(6)}}))
+check("N8 (teeth: the ledger glob claiming this node's record as item 7report, which the "
+      "door's efp half happens to catch at 340b3ad0 and the rework half does NOT — see "
+      "test_rework_bounded_790 legE2) the independent numeric-prefix node stands untouched "
+      "through the fan's redrive: same bytes, still done, and it spawned zero times",
+      rec_sha(r10, DSIDE) == sha10_side and rec_opt(r10, DSIDE).get("status") == "done"
+      and side_calls10 == 0,
+      json.dumps({"bytes_moved": rec_sha(r10, DSIDE) != sha10_side,
+                  "status": rec_opt(r10, DSIDE).get("status"), "calls": side_calls10}))
 
 # teardown: stop anything still live so no daemon outlives the file
 for _rid in ("fx40-preserve", "fx40-rerun", "fx40-amend", "fx40-q4", "fx40-maj", "fx40-crash",
              "fx40-src-marker", "fx40-src-commit", "fx40-src-replay",
-             "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn"):
+             "fx40-mix-replay-last", "fx40-mix-live-last", "fx40-dyn", "fx40-dotted"):
     _st = call(action="status", run_id=_rid)
     if _st.get("status") in ("running", "pending", "interrupted"):
         call(action="stop", run_id=_rid)
