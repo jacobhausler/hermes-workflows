@@ -101,16 +101,25 @@ that schedules no further pass settles every open deferral at that same
 last-boundary drain (a `_recheck_or` reload re-pass keeps it armed instead). Any other undelivered
 miss (nowhere-ever at the row, or a try-later with no re-drive armed — e.g.
 the once-per-wave straggler send) is `notice.drop` with `outcome:"dropped"`,
-exactly the loss reporting v2.3.1 gave. When the terminal ladder runs out the
-ATTEMPTED instance also gains a wake-ledger settle row (`delivered:null`,
-`error_class:"retry_exhausted"`, the id the last send carried — handed across
+exactly the loss reporting v2.3.1 gave. EVERY terminal exit — not only the ladder
+that ran out — settles the ids it carried: each gains a wake-ledger settle row
+(`delivered:null`, `error_class:"retry_exhausted"`, the id the last send carried —
+handed across
 the delivery-RESULT boundary: only an attempt whose send call returned a
 disposition rides, and a raise in preparation or inside the adapter settles
 nothing; never scanned back
 out of the ledger or recomputed: a dead
 append erases the attempted row and a scan would settle some older open row,
 while a recompute would stamp a generation an amend minted mid-send, so the
-amended generation still gets its own wake). The settle is also the marker's
+amended generation still gets its own wake). One row per carried id, and the
+instance the exit itself settled is exempted BY IDENTITY (`carried["tid"]`), never
+by position: a mid-ladder amend whose `events.jsonl` read fails open recomputes the
+id BACKWARD, so the delivered generation need not ride last, and a slice would
+tombstone an accepted delivery — the read model reporting a wake that landed as a
+miss — while the superseded id stayed deferred. A `skipped` exit (the `[SILENT]`
+marker, a wake tier, the funnel) returned before that boundary: it attempted
+nothing, so it exempts nothing and every id the ladder carried closes. The settle
+is also the marker's
 last boundary for every deferral that ladder carried: any row still `deferred`
 under an id the send handed across the delivery-RESULT boundary — an earlier
 tid a mid-ladder amend recomputed included — flips to `dropped`
