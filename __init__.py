@@ -5638,21 +5638,12 @@ def act_doctor_version(args):
     this verb — it puts two version readings side by side (disk and memory);
     it is not a byte-identity check of the running code."""
     d = Path(args["plugin_dir"]).expanduser() if args.get("plugin_dir") else HERE
-    # est-sy342.43 round 5 (review of be54a418, ruling item 2): bind the
-    # selected dir to ONE resolved target before the first read. Every path
-    # below — the manifest, the sidecar, and the directory the reload advice
-    # names — derives from this value, so the reply can never read one target
-    # and advise about another (a symlink retargeted between the read and the
-    # advice used to leave the sentence describing the post-retarget dir while
-    # the bytes came from the pre-retarget one).
-    # Round 6 (review of a2b3ff5a): resolve STRICTLY. The non-strict resolve
-    # collapsed a MISSING component (`stagin/../current`) and a DANGLING alias
-    # (`old-staging/../current` -> an already-removed directory) lexically onto
-    # a healthy sibling and reported that install's facts, where a stat of the
-    # requested plugin.yaml fails ENOENT in every kernel walk and main answers
-    # `no plugin.yaml under …`. A path that cannot be walked answers exactly
-    # that way here, naming the path as given — all main ever saw — while a
-    # walkable `..` still resolves to the same target (P14c).
+    # est-sy342.43: refuse the path AS GIVEN (main's own first act is this
+    # stat), then resolve once, strictly, and derive every path below from
+    # that one target. The as-given stat is what catches a broken walk on
+    # 3.11/3.12, where resolve(strict=True) collapses `<file>/..` unchecked.
+    if not (d / "plugin.yaml").is_file():
+        return {"error": f"no plugin.yaml under {d}"}
     try:
         d = d.resolve(strict=True)
     except OSError:

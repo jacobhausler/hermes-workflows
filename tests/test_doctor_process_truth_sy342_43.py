@@ -67,10 +67,22 @@ ENOENT in every tree. Witnessed by P14/P14b (RED at a2b3ff5a), with P14c the
 walkable-`..` control and P12c kept as the valid-alias control. The other item
 is the PR title, which still named the deleted digest mechanism — no code.
 
+Round 7 (closing pass at head 9080510, operator ruling: the lane closes on
+one item): the ENOTDIR sibling of the round-6 ENOENT case. On CPython
+3.11/3.12 resolve(strict=True) collapses `<file>/..` before proving `<file>`
+is a directory, so `root/staging-file/../current` (staging-file an ordinary
+file) reported `current`'s facts on the supported floor interpreters where
+main refuses. The verb now performs main's own first act — the plugin.yaml
+stat of the path AS GIVEN — before resolving, and resolves once after.
+Witnessed by P14d.
+
 Legs marked (RED at the round-3 head) fail at
 936a7401b37f7d0a3d04dc8196d729d21c26906a; legs P12c, P13 and P13b are RED at the
-round-4 head be54a418872751304d646cdc83cb1848f46566f5, and legs P14 and P14b
-are RED at the round-5 head a2b3ff5a38d321723205525bd970c438f1e0368c, green
+round-4 head be54a418872751304d646cdc83cb1848f46566f5, legs P14 and P14b
+are RED at the round-5 head a2b3ff5a38d321723205525bd970c438f1e0368c, and leg
+P14d is RED at the round-6 head 9080510decb004af174cec5ef53ac449eba91758 but
+only under CPython 3.11.15/3.12.13 — on 3.13+ the kernel itself refuses the
+walk, so the red proof must run on the declared floor interpreters — green
 here — they are this pass's evidence that each ruling item was actually broken
 before it was fixed. legs marked (RED at round-2 head)
 reproduce the reviewer's counterexamples at
@@ -410,7 +422,10 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     # where fresh main replied `no plugin.yaml under …`. A path the kernel can
     # walk (`staging/../current`, staging exists) is not such a case: strict
     # resolution refuses unwalkable paths, not `..` itself (P14c), and P12c
-    # stays the valid-alias positive control.
+    # stays the valid-alias positive control. Round 7: a NON-DIRECTORY
+    # component (`staging-file/..`, an ordinary file) fails the walk with
+    # ENOTDIR, but only 3.13+ refuses it in resolve(strict=True) — so the
+    # door stats the as-given manifest first and P14d pins that case.
     root43 = Path(td) / "root43"
     yaml_at(root43 / "current", versioned_yaml(code_version))
     _gone = root43 / "staging-gone"
@@ -432,6 +447,16 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           "component also collapsed onto current)",
           out14b == {"error": f"no plugin.yaml under {_dangling_path}"},
           repr(out14b))
+    (root43 / "staging-file").write_text("an ordinary file\n")
+    _enotdir_path = str(root43 / "staging-file" / ".." / "current")
+    out14d = call(action="doctor_version", plugin_dir=_enotdir_path)
+    check("P14d the same shape through a NON-DIRECTORY component (staging-file is an "
+          "ordinary FILE) answers the same reply (RED at 9080510 under CPython "
+          "3.11.15/3.12.13: there resolve(strict=True) collapses <file>/.. before "
+          "proving <file> is a directory, so the sibling install's healthy facts "
+          "were reported; 3.13+ refuses the walk in the kernel, so the leg is green "
+          "there for the kernel's reason, not the door's)",
+          out14d == {"error": f"no plugin.yaml under {_enotdir_path}"}, repr(out14d))
     (root43 / "staging").mkdir()       # an EXISTING directory: the .. is walkable
     _walkable_path = str(root43 / "staging" / ".." / "current")
     out14c = call(action="doctor_version", plugin_dir=_walkable_path)
