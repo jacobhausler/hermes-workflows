@@ -3201,19 +3201,28 @@ def _padded_eq_len(a, b):
     n = max(len(a), len(b))
     return a + (0,) * (n - len(a)), b + (0,) * (n - len(b))
 
-def door_reload_note(file_version=None):
+_FILE_VERSION_OMITTED = object()
+
+def door_reload_note(file_version=_FILE_VERSION_OMITTED):
     """#509(b): the reload-boundary signature. plugin.yaml (file truth) vs
-    CODE_VERSION (process truth) — equal or unreadable = no note. Divergent =
+    CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
     allowed-list: name it so a cold reader reloads instead of archaeologizing.
-    est-sy342.43 round 2: a caller that ALREADY chose which manifest to report
-    (doctor_version's plugin_dir) passes file_version, so the note describes
-    THAT file; leaving it None keeps the #509 serving-install meaning (the
-    unknown-key banner reads its own install). One reply must never mix two
-    manifests: the held head printed live_version=99.99.99, door_version=2.4.1,
-    reload_note="" (split missed) and, with the fixture reversed, a warning
-    naming 99.99.99 — a version the reply identified nowhere else."""
-    file_v = plugin_version() if file_version is None else file_version
+    est-sy342.43 rounds 2-3: a caller that ALREADY chose which manifest to
+    report (doctor_version's plugin_dir) passes file_version, so the note
+    describes THAT file — the same read the reply reports. Omission and
+    unknown are DIFFERENT states: the sentinel default (no argument) reads
+    this install's manifest and keeps the #509 serving-install meaning (the
+    unknown-key banner); an explicit None means the reported file version is
+    UNKNOWN (a manifest without a version line) and the note stays silent —
+    it must not borrow the serving install's version into another manifest's
+    answer. One reply must never mix two manifests: the round-1 head printed
+    live_version=99.99.99, door_version=2.4.1, reload_note="" (split missed)
+    and, with the fixture reversed, a warning naming 99.99.99 — a version the
+    reply identified nowhere else; the round-2 head conflated an explicit
+    None with the sentinel and warned about the serving version when the
+    reported version was null."""
+    file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
     fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))

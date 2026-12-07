@@ -182,22 +182,20 @@ agent drives it.
    release commit; `drift` reports a mismatch between the declared
    `plugin.yaml` version and the `install.json` provenance actually on disk
    — that half is a version/provenance comparison over the declared fields.
-   The same read answers the deployment question the version strings cannot:
-   `door_version` is what THIS process loaded, `reload_note` fires when the
-   file version THIS reply reports (`live_version`, from the manifest under
-   `plugin_dir`) and the loaded version split (restart/reload the serving
-   process), and `door_matches_disk` compares a content digest of the module
-   bytes the import machinery EXECUTED, frozen once at import, against those
-   files now — so a swap of the files under a running process says false even
-   when both sides carry the same version string, and a replacement that lands
-   mid-import (after a sibling executed, before the freeze) splits the legs
-   instead of being confirmed (est-sy342.43). The one case the digest cannot
-   bind is a replacement of the door's own file landing inside that file's
-   read->first-line compile window. A `null` boolean means the import-time
-   identity could not be bound at all: no answer, never a fabricated match.
-   It compares loaded bytes against disk bytes, not against a manifest: it
-   proves "the door is running the code it installed", not "the code on disk
-   is genuine".
+   The same read answers the deployment question the version strings alone
+   could not: `door_version` is the version constant THIS process holds in
+   memory, `reload_note` fires when the file version THIS reply reports
+   (`live_version`, from the manifest under `plugin_dir`, read at call time)
+   and the loaded version are both known and split (restart/reload the
+   serving process), and `door_matches_disk` reports `live_version ==
+   door_version` — true or false only when both versions are known, `null`
+   when the selected manifest carries no version (an unknown is never
+   answered by borrowing the serving install's version; est-sy342.43). The
+   limit, stated honestly: equal version strings do not PROVE equal code.
+   main between releases keeps one version across many commits and a dev
+   tree carries no `install.json`, so a same-version dev-tree edit is
+   invisible to this verb — it puts two version readings side by side (disk
+   and memory); it is not a byte-integrity check of the running code.
 3. **Tool + skill registration.** The `workflow` tool answers in a fresh
    session on this profile; the skill is served by the plugin registration
    (no separate install step).
@@ -251,12 +249,12 @@ promise about parsing receipts written by a newer one.
    `doctor_version`'s file truth compares the restored `plugin.yaml`
    declared version against the `install.json` provenance on disk: a manual
    hotpatch carried inside the backup is invisible to `drift`, which reports
-   version/provenance mismatch only. The process channel hashes the door's
-   own modules from the bytes the import machinery executed at load and
-   compares against those files as they now sit on disk, so after this restart
-   it reads `door_matches_disk:true` even for a hotpatched restore — the
-   digest proves the running door and the installed bytes agree, not that
-   they are the release's. If the backup may carry local
+   version/provenance mismatch only. The process channel compares the
+   restored manifest's version string against the constant the freshly
+   restarted process loads, so after this restart `door_matches_disk` reads
+   true for the restored install — but equal version strings do not PROVE
+   equal code: a hotpatch that kept the version string stays invisible to
+   this verb. If the backup may carry local
    edits, reconcile it against your host receipt notes and the release
    `SHA256SUMS`; that check is rollback work on the host, not something
    this release detects for you.

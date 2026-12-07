@@ -1,32 +1,33 @@
 #!/usr/bin/env python3
-"""est-sy342.43: doctor_version reports PROCESS truth beside FILE truth, and
-answers "is the running door the code on disk?" by content digest.
+"""est-sy342.43 (round 3, narrowed): doctor_version reports PROCESS truth
+beside FILE truth, in one read, as version STRINGS — and nothing more.
 
-The field (dogfood, seat install of a new main over an old dev tree): the verb
-read only plugin.yaml/install.json from disk, so it answered live_version of
-the NEW files while the serving process still ran the OLD code — and version
-strings alone cannot tell two dev-tree installs of one version apart. The
-acceptance this file drives:
+The field: the verb read only plugin.yaml/install.json from disk, so it
+answered live_version of the NEW files while the serving process still ran
+the OLD code. The narrowed reply (operator ruling after the second hold):
 
-1) one single read carries door_version (wfcommon.CODE_VERSION — what this
-   process loaded) and the reload note when file and process versions differ,
-   beside the file-truth fields;
-2) the same read answers loaded-vs-disk by CONTENT: a sha256 digest of the
-   door's own modules taken at import, compared with the same digest of those
-   files as they now sit on disk (one boolean + both digests). Stdlib only, no
-   new knob, bounded: the process leg hashes once at import; the verb rehashes
-   on demand;
-3) the swap test below — files changed under a loaded door say loaded != disk,
-   untouched (or byte-identical re-written) files say equal;
-4) the verb's description in the tool schema names which fields are file truth
-   and which are process truth.
+1) one single read carries door_version (wfcommon.CODE_VERSION — the version
+   constant THIS process holds in memory; release tests pin it equal to
+   plugin.yaml at each release) beside the five file-truth fields, and the
+   reload note derives from the SAME manifest read the reply reports;
+2) door_matches_disk is the version-equality boolean: true/false ONLY when
+   both versions are known, null when the selected manifest carries no
+   version — never answered by borrowing the serving install's version;
+3) THE LIMIT is pinned in the docs surfaces: equal version strings do not
+   prove equal code; a same-version dev-tree edit is invisible to this verb.
+   No digest, no executed-bytes channel, and the door process patches NO
+   import machinery — the round-2 loader recorder chased a P3 diagnostic
+   verb into a process-wide side effect and is deleted.
 
-The door under test is loaded from a MINI INSTALL (a temp dir holding copies of
-the door's own modules + plugin.yaml), so "swap the files under a loaded door"
-means rewriting those copies after import — the real repo tree is never
+Legs marked (RED at round-2 head) reproduce the reviewer's counterexamples
+at 876608cedafcece4edfa913ea1fb05f7c94f5b30 and fail there; the lane receipt
+records the transplant run.
+
+The door under test is loaded from a MINI INSTALL (a temp dir holding copies
+of the door's own modules + plugin.yaml), so serving-manifest and
+selected-manifest fixtures are explicit and the real repo tree is never
 touched.
 """
-import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -40,31 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
-# The recipe the door implements, restated independently here so a refactor
-# that silently changes what the digest covers goes red: sha256 fed, per file,
-# name + NUL, then the byte length + NUL + the bytes (a file that cannot be
-# read contributes the literal marker b"unreadable" + NUL in place of the
-# length-and-bytes segment), files in ascending filename order (the names are
-# distinct, so the order is TOTAL and install-path independent).
 MODULE_NAMES = {"__init__.py", "wfcommon.py", "wfstart.py", "orphan_watch.py"}
-
-
-def ref_digest(install_dir):
-    h = hashlib.sha256()
-    for name in sorted(MODULE_NAMES):
-        p = install_dir / name
-        try:
-            data = p.read_bytes()
-        except OSError:
-            data = None
-        h.update(name.encode("utf-8") + b"\0")
-        if data is None:
-            h.update(b"unreadable\0")
-        else:
-            h.update(str(len(data)).encode("utf-8") + b"\0")
-            h.update(data)
-    return h.hexdigest()
-
 
 ok = True
 def check(label, cond, detail=""):
@@ -88,6 +65,26 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     home.mkdir()
     os.environ["HERMES_HOME"] = str(home)
     os.environ["WF_RUNS_ROOT"] = str(home / "workflows")
+
+    def versioned_yaml(version):
+        return re.sub(r"(?m)^version:.*$", f"version: {version}",
+                      (ROOT / "plugin.yaml").read_text(encoding="utf-8"))
+
+    def yaml_at(dirp, text):
+        dirp.mkdir(parents=True, exist_ok=True)
+        (dirp / "plugin.yaml").write_text(text, encoding="utf-8")
+
+    # Capture the stdlib loader's read path BEFORE the door imports anything:
+    # the door must not patch it, not even briefly, so identity is checked
+    # after every door load below (P9).
+    loader_get_data_before = importlib.machinery.SourceFileLoader.get_data
+
+    # A real deployment warms __pycache__ (the seat's ambient
+    # PYTHONDONTWRITEBYTECODE must not make P7's warm leg vacuous). Restored
+    # after P7; reading a cache is never flag-gated, only writing.
+    _no_bc = sys.dont_write_bytecode
+    sys.dont_write_bytecode = False
+
     spec = importlib.util.spec_from_file_location("hw43", str(tmp / "__init__.py"))
     hw = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hw)
@@ -96,210 +93,175 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
 
     # ---------- 1) process truth beside file truth, in the SAME single read ----------
     out = call(action="doctor_version", plugin_dir=str(tmp))
-    check("P1 the verb answers door_version with what THIS process loaded",
+    check("P1 the verb answers door_version with the constant THIS process holds",
           out.get("door_version") == code_version, repr(out.get("door_version")))
     check("P2 the read is one read: file truth and process truth share one payload "
-          "(exact field set)",
+          "(exact 8-key field set — the five file-truth fields plus three process-"
+          "truth fields, no digest fields; RED at round-2 head, which answered 10)",
           set(out) == {"live_version", "newest_packaged", "source_commit",
                        "source_repo", "drift", "door_version", "reload_note",
-                       "door_matches_disk", "door_source_digest",
-                       "disk_source_digest"}, repr(sorted(out)))
-    check("P3 an untouched install says no reload note (file version == process version)",
-          out.get("reload_note") == "", repr(out.get("reload_note")))
+                       "door_matches_disk"}, repr(sorted(out)))
+    check("P3 untouched install, both versions known and equal: no reload note, "
+          "door_matches_disk true",
+          out.get("reload_note") == "" and out.get("door_matches_disk") is True,
+          repr(out))
 
-    # ---------- 2/3) loaded-vs-disk by CONTENT ----------
-    check("P4 untouched files: door_matches_disk true, both digests equal the "
-          "independently computed recipe digest",
-          out.get("door_matches_disk") is True
-          and out.get("door_source_digest") == out.get("disk_source_digest")
-          == ref_digest(tmp), repr(out))
-
-    frozen = out.get("door_source_digest")
-
-    # swap a module's bytes UNDER the loaded door: the process keeps its loaded
-    # code, so the disk leg must split from the frozen import-time leg.
-    (tmp / "wfcommon.py").write_bytes(
-        (tmp / "wfcommon.py").read_bytes() + b"\n# swapped under the loaded door\n")
-    out = call(action="doctor_version", plugin_dir=str(tmp))
-    check("P5 swapped files: door_matches_disk false",
-          out.get("door_matches_disk") is False, repr(out.get("door_matches_disk")))
-    check("P6 the process digest is frozen at import (hashed once, not per call); "
-          "the disk digest is the bytes now on disk",
-          out.get("door_source_digest") == frozen
-          and out.get("disk_source_digest") == ref_digest(tmp) != frozen,
-          repr((out.get("door_source_digest"), out.get("disk_source_digest"))))
-
-    # a touch that changes nothing: content addressing, not mtime.
-    (tmp / "wfcommon.py").write_bytes(
-        (tmp / "wfcommon.py").read_bytes()[:-len(b"\n# swapped under the loaded door\n")])
-    out = call(action="doctor_version", plugin_dir=str(tmp))
-    check("P7 byte-identical rewrite: equal again (digest of CONTENT, not mtime)",
-          out.get("door_matches_disk") is True
-          and out.get("disk_source_digest") == frozen, repr(out.get("door_matches_disk")))
-
-    # the digest covers the door's MODULES, not only its own file: swap a sibling.
-    (tmp / "wfstart.py").write_bytes(
-        (tmp / "wfstart.py").read_bytes() + b"\n# sibling swapped\n")
-    out = call(action="doctor_version", plugin_dir=str(tmp))
-    check("P8 a swapped sibling (not __init__.py) also flips the boolean",
-          out.get("door_matches_disk") is False, repr(out.get("door_matches_disk")))
-    (tmp / "wfstart.py").write_bytes(
-        (tmp / "wfstart.py").read_bytes()[:-len(b"\n# sibling swapped\n")])
-
-    # the covered set is the door's import-time module set, pinned so a newly
-    # bound sibling forces a conscious update here rather than silent drift.
-    check("P9 the digest covers exactly the door's own module set",
-          {p.name for p in hw._DOOR_SOURCE_MODULES} == MODULE_NAMES,
-          repr([str(p) for p in hw._DOOR_SOURCE_MODULES]))
-
-    # ---------- 1 (cont.) the reload note fires on the version split ----------
-    (tmp / "plugin.yaml").write_text(
-        re.sub(r"(?m)^version:.*$", "version: 99.99.99",
-               (tmp / "plugin.yaml").read_text()), encoding="utf-8")
+    # ---------- 2) the version split flips the boolean and fires the note ----------
+    yaml_at(tmp, versioned_yaml("99.99.99"))
     out = call(action="doctor_version", plugin_dir=str(tmp))
     note = out.get("reload_note") or ""
-    check("P10 a newer plugin.yaml beside the old process: reload_note names the "
+    check("P4a a newer plugin.yaml beside the old process: reload_note names the "
           "boundary and both versions",
           "RELOAD BOUNDARY" in note and code_version in note and "99.99.99" in note,
           repr(note))
-    check("P11 the two channels are independent: the version note fired while the "
-          "code on disk still equals the code loaded",
-          out.get("door_matches_disk") is True, repr(out))
-    check("P12 file truth still rides the same read and disagrees with process truth",
+    check("P4b known versions that differ: door_matches_disk FALSE (RED at round-2 "
+          "head: the content-digest boolean said TRUE here — files were content-"
+          "unchanged while the two version channels split. The narrowed verb "
+          "compares the two reported strings, so boolean and note can never tell "
+          "two stories)",
+          out.get("door_matches_disk") is False, repr(out.get("door_matches_disk")))
+    check("P4c the two channels report independently: file truth 99.99.99, process "
+          "truth still the loaded constant",
           out.get("live_version") == "99.99.99" and out.get("door_version") == code_version,
           repr(out))
 
-    # ---------- 4) the verb's description names the split ----------
-    desc = hw.WORKFLOW_PARAMS["properties"]["action"]["description"]
-    clause = next((c for c in desc.split(";") if c.strip().startswith("doctor_version=")), "")
-    check("P13 the schema's doctor_version clause says which fields are file truth "
-          "and which are process truth, and names BOTH digest fields (the equality "
-          "is only interpretable if the reader can tell the loaded leg from the "
-          "disk leg; a clause that drops one digest name goes red here)",
-          "file truth" in clause and "process truth" in clause
-          and "door_matches_disk" in clause
-          and "door_source_digest" in clause and "disk_source_digest" in clause,
-          repr(clause))
-
-    # ---------- 5) review round 2, finding 1: the reload note must be derived
-    # from the SAME file-version read the payload reports, never from a second
-    # manifest. Counterexample (reviewer, at held head): serve the door from an
-    # install whose plugin.yaml agrees with CODE_VERSION, ask about a DIFFERENT
-    # plugin_dir whose plugin.yaml is 99.99.99 — the reply said
-    # live_version=99.99.99, door_version=2.4.1, reload_note="" (the note read
-    # the serving manifest, not the reported one). Reversed: serving manifest
-    # 99.99.99, reported manifest == CODE_VERSION — the reply agreed on both
-    # versions yet warned about 99.99.99, a version named nowhere else in it.
-    def _yaml_at(dirp, version):
-        src = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
-        dirp.mkdir(parents=True, exist_ok=True)
-        (dirp / "plugin.yaml").write_text(
-            re.sub(r"(?m)^version:.*$", f"version: {version}", src), encoding="utf-8")
-
-    serving_yaml = (tmp / "plugin.yaml").read_text(encoding="utf-8")
+    # ---------- 3) unknown file version: no answer, never a borrowed one ----------
+    # Reviewer round-2 finding 1 + finding 3: a present selected plugin.yaml with
+    # no version line gave live_version:null plus a reload warning about the
+    # SERVING manifest's version (an explicit None was conflated with "omitted"),
+    # and the digest boolean confirmed true. The null fallback itself was
+    # unpinned — mutating it to true passed 19/19; it dies here now.
     dirB = Path(td) / "selectedB"
-    # P16a: reported manifest newer, serving manifest agrees — the note must FIRE.
-    (tmp / "plugin.yaml").write_text(serving_yaml.replace("99.99.99", code_version),
-                                     encoding="utf-8")
-    _yaml_at(dirB, "99.99.99")
+    yaml_at(dirB, "name: hermes-workflows\n")   # a manifest with NO version line
     out = call(action="doctor_version", plugin_dir=str(dirB))
     note = out.get("reload_note") or ""
-    check("P16a a split manifest under plugin_dir fires the note off the REPORTED "
-          "file version (live_version=99.99.99 vs the loaded version, no note = "
-          "false 'no boundary')",
+    check("P5a unversioned selected manifest: live_version null and door_matches_disk "
+          "NULL — not true, not false (RED at round-2 head: true; a null fallback "
+          "mutated to true dies here)",
+          out.get("live_version") is None and out.get("door_matches_disk") is None,
+          repr(out))
+    check("P5b the note stays SILENT on an unknown selected version and never borrows "
+          "the serving install's version into the answer (RED at round-2 head: the "
+          "serving manifest here is 99.99.99 and the note warned about it)",
+          note == "", repr(note))
+
+    # ---------- 4) the note derives from the REPORTED read, both directions ----------
+    # (kept from round 2 — these pin the same-manifest fix and pass at both heads)
+    # reported manifest newer, serving manifest agrees -> the note MUST fire
+    yaml_at(tmp, versioned_yaml(code_version))
+    yaml_at(dirB, versioned_yaml("99.99.99"))
+    out = call(action="doctor_version", plugin_dir=str(dirB))
+    note = out.get("reload_note") or ""
+    check("P6a a split manifest under plugin_dir fires the note off the REPORTED "
+          "file version (live_version=99.99.99 vs the loaded version; no note would "
+          "be a false 'no boundary')",
           out.get("live_version") == "99.99.99"
           and "RELOAD BOUNDARY" in note and "99.99.99" in note and code_version in note,
           repr(out))
-    # P16b: reported manifest agrees with the process, serving manifest does not —
-    # the note must stay SILENT (and never dangle a version the reply omits).
-    (tmp / "plugin.yaml").write_text(serving_yaml, encoding="utf-8")
-    _yaml_at(dirB, code_version)
+    # reported manifest agrees with the process, serving manifest diverges -> SILENT
+    yaml_at(tmp, versioned_yaml("99.99.99"))
+    yaml_at(dirB, versioned_yaml(code_version))
     out = call(action="doctor_version", plugin_dir=str(dirB))
-    check("P16b an unrelated serving-manifest split cannot warn about a version "
-          "the reply does not report (live_version == door_version -> no note)",
+    check("P6b an unrelated serving-manifest split cannot warn about a version the "
+          "reply does not report (live_version == door_version -> no note)",
           out.get("live_version") == code_version
           and out.get("door_version") == code_version
           and out.get("reload_note") == "", repr(out))
+    check("P6c omission still keeps the #509 serving-install meaning: the no-argument "
+          "door_reload_note() reads THIS install's manifest (the serving manifest here "
+          "is the diverged 99.99.99)",
+          "RELOAD BOUNDARY" in (hw._common.door_reload_note() or ""),
+          repr(hw._common.door_reload_note()))
 
-    # ---------- 6) review round 2, finding 2: the loaded digest must bind to the
-    # bytes the import machinery ACTUALLY EXECUTED. The held head hashed the
-    # four files by RE-READING them at the end of the import block, so a
-    # replacement that lands after a sibling executed but before the freeze was
-    # confirmed as matching — false confirmation during the exact install/reload
-    # boundary this verb exists to diagnose. Deterministic control: hook the
-    # source loader so wfcommon.py is atomically replaced at the moment the door
-    # reads wfstart.py — after wfcommon executed, before the freeze — then the
-    # frozen leg must still carry the OLD executed bytes.
-    tmp2 = Path(td) / "install2"
-    tmp2.mkdir()
-    for name in MODULE_NAMES:
-        shutil.copyfile(ROOT / name, tmp2 / name)
-    shutil.copyfile(ROOT / "plugin.yaml", tmp2 / "plugin.yaml")
-    pre2 = ref_digest(tmp2)
-    _gd_base = importlib.machinery.SourceFileLoader.get_data
-    fired = {"hit": False}
+    # ---------- 5) warm restart with bytecode caches answers TRUE, not null ----------
+    # Reviewer round-2 finding 2, first counterexample: an ordinary second
+    # process reading the SAME unchanged install with normal .pyc caches got
+    # door_matches_disk:null at the round-2 head (get_data is never called on
+    # a cache hit, so the recorder bound nothing and the boolean degraded to
+    # unknown on a perfectly ordinary restart). Deterministic replay
+    # IN-PROCESS: the first import wrote __pycache__ under
+    # tmp (cache files are named for the requested MODULE name); put the
+    # serving manifest back in step (so P7's expectation equals P3's), then
+    # re-import the same install under the SAME module name — the caches are
+    # fresh, CPython reuses them, no source read happens — and the unchanged
+    # install must still read equal.
+    yaml_at(tmp, versioned_yaml(code_version))
+    spec_w = importlib.util.spec_from_file_location("hw43", str(tmp / "__init__.py"))
+    hw_w = importlib.util.module_from_spec(spec_w)
+    spec_w.loader.exec_module(hw_w)
+    import wf_test_isolation as _iso43w
+    _iso43w.install(hw_w)
+    out_w = json.loads(hw_w.handle(dict(action="doctor_version", plugin_dir=str(tmp))))
+    check("P7 bytecode-cache WARM re-import of an unchanged install: door_matches_disk "
+          "true and no note — identical to the cold reply P3 (RED at round-2 head: "
+          "null — an unchanged restart became 'unknown' merely because CPython "
+          "reused its cache)",
+          out_w.get("door_matches_disk") is True and out_w.get("reload_note") == "",
+          repr(out_w))
+    sys.dont_write_bytecode = _no_bc
 
-    def _swap_under_load(self, path):
-        if not fired["hit"] and Path(path).name == "wfstart.py":
-            fired["hit"] = True
-            victim = tmp2 / "wfcommon.py"
-            staging = tmp2 / "wfcommon.py.swap"
-            staging.write_bytes(victim.read_bytes() + b"\n# replaced during load\n")
-            os.replace(staging, victim)   # atomic, mid-import
-        return _gd_base(self, path)
-
-    importlib.machinery.SourceFileLoader.get_data = _swap_under_load
+    # ---------- 6) the door patches NO import machinery ----------
+    # Reviewer round-2 scope finding: the loader recorder was a process-wide
+    # hook; overlapping door imports left a stale recorder and an UNRELATED
+    # import died with NameError: _door_exec_bytes. The mechanism is deleted;
+    # these legs make its return impossible to re-introduce quietly.
+    door_src = (ROOT / "__init__.py").read_text(encoding="utf-8")
+    check("P8a the shipped door source contains no loader patch at all — no "
+          "'importlib.machinery', no 'SourceFileLoader', no get_data assignment "
+          "(RED at round-2 head, whose __init__.py named all three)",
+          "importlib.machinery" not in door_src
+          and "SourceFileLoader" not in door_src
+          and not re.search(r"\bget_data\s*=", door_src))
+    unrelated = Path(td) / "unrelated_mod.py"
+    unrelated.write_text("VALUE = 43\n", encoding="utf-8")
+    u_spec = importlib.util.spec_from_file_location("hw43_unrelated", str(unrelated))
+    u_mod = importlib.util.module_from_spec(u_spec)
+    imported_ok = True
     try:
-        spec_b = importlib.util.spec_from_file_location("hw43b", str(tmp2 / "__init__.py"))
-        hw43b = importlib.util.module_from_spec(spec_b)
-        spec_b.loader.exec_module(hw43b)
-    finally:
-        importlib.machinery.SourceFileLoader.get_data = _gd_base
-    import wf_test_isolation as _iso43b
-    _iso43b.install(hw43b)
-    check("P14a the control fired: the replacement landed inside the import block, "
-          "between wfcommon's execution and the digest freeze", fired["hit"])
-    def call_b(**a):
-        return json.loads(hw43b.handle(a))
-    out = call_b(action="doctor_version", plugin_dir=str(tmp2))
-    check("P14b a sibling replaced DURING load: no false confirmation — the frozen "
-          "digest carries the bytes that EXECUTED (the pre-swap file), the disk "
-          "digest moves, the boolean says false",
-          out.get("door_source_digest") == pre2
-          and out.get("disk_source_digest") == ref_digest(tmp2) != pre2
-          and out.get("door_matches_disk") is False,
-          repr((out.get("door_source_digest"), out.get("disk_source_digest"),
-                out.get("door_matches_disk"))))
-    check("P14c the version strings stayed equal (a comment-only swap): only the "
-          "executed-bytes channel can see this deploy",
-          out.get("reload_note") == "" and out.get("live_version") == code_version,
-          repr(out))
+        u_spec.loader.exec_module(u_mod)
+        imported_ok = u_mod.VALUE == 43
+    except Exception as e:
+        imported_ok = False
+        print("  unrelated import error:", repr(e))
+    check("P8b an unrelated module loaded AFTER the door imports compiles and runs "
+          "cleanly (the reviewer's NameError shape)", imported_ok)
+    check("P8c SourceFileLoader.get_data is still the object that existed before "
+          "any door import: no net patch survives from either door",
+          importlib.machinery.SourceFileLoader.get_data is loader_get_data_before)
 
-    # ---------- 7) review round 2, finding 3: import-time freezing itself must
-    # be pinned. The held-head test swapped AFTER a first call, so a door that
-    # deferred its digest to the FIRST doctor_version call (instead of import)
-    # passed every leg. Green at the held head BY DESIGN; red under that lazy
-    # mutant (proof recorded in the lane receipt).
-    tmp3 = Path(td) / "install3"
-    tmp3.mkdir()
-    for name in MODULE_NAMES:
-        shutil.copyfile(ROOT / name, tmp3 / name)
-    shutil.copyfile(ROOT / "plugin.yaml", tmp3 / "plugin.yaml")
-    spec_c = importlib.util.spec_from_file_location("hw43c", str(tmp3 / "__init__.py"))
-    hw43c = importlib.util.module_from_spec(spec_c)
-    spec_c.loader.exec_module(hw43c)
-    import wf_test_isolation as _iso43c
-    _iso43c.install(hw43c)
-    pre3 = ref_digest(tmp3)
-    (tmp3 / "wfcommon.py").write_bytes(
-        (tmp3 / "wfcommon.py").read_bytes() + b"\n# swapped BEFORE the first call\n")
-    out = json.loads(hw43c.handle(dict(action="doctor_version", plugin_dir=str(tmp3))))
-    check("P15 swap BEFORE any verb call: the process digest is frozen at IMPORT, "
-          "not lazily at the first call",
-          out.get("door_source_digest") == pre3
-          and out.get("disk_source_digest") == ref_digest(tmp3) != pre3
-          and out.get("door_matches_disk") is False,
-          repr((out.get("door_source_digest"), out.get("disk_source_digest"),
-                out.get("door_matches_disk"))))
+    # ---------- 7) the docs surfaces state the limit and dropped the old claims ----------
+    # Reviewer round-2 finding 4: the executed-byte claims, the reload-note
+    # guarantee, and the rollback expectation of `true` did not hold under the
+    # probes. The narrowed verb must not CLAIM them, and must state the limit.
+    desc = hw.WORKFLOW_PARAMS["properties"]["action"]["description"]
+    clause = next((c for c in desc.split(";") if c.strip().startswith("doctor_version=")), "")
+    check("P9a the schema's doctor_version clause names both field groups, names "
+          "door_matches_disk, states the string-equality limit, and DROPS the "
+          "digest-field claims the narrowed verb no longer makes (RED at round-2 "
+          "head: it named door_source_digest/disk_source_digest and claimed "
+          "executed-bytes content addressing)",
+          "file truth" in clause and "process truth" in clause
+          and "door_matches_disk" in clause
+          and "do not prove equal code" in clause and "invisible" in clause
+          and "door_source_digest" not in clause
+          and "disk_source_digest" not in clause,
+          repr(clause[:200]))
+    doc = hw.act_doctor_version.__doc__ or ""
+    check("P9b the verb docstring states the limit and carries no digest/executed-"
+          "byte claims (RED at round-2 head on both halves)",
+          "do not PROVE equal code" in doc and "invisible" in doc
+          and "digest" not in doc.lower(),
+          repr(doc[-160:]))
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    row = next((ln for ln in readme.splitlines() if ln.startswith("| `doctor_version`")), "")
+    install = (ROOT / "INSTALL.md").read_text(encoding="utf-8")
+    check("P10 the README verb row and INSTALL state the limit, distinguish the two "
+          "channels, and no longer claim the executed-bytes digest (RED at round-2 "
+          "head: both surfaces claimed it)",
+          "do not prove equal code" in row and "door_matches_disk" in row
+          and "door_source_digest" not in row
+          and "do not PROVE equal code" in install
+          and "door_source_digest" not in install,
+          repr(row[:160]))
 
 sys.exit(0 if ok else 1)
