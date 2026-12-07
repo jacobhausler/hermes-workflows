@@ -8388,7 +8388,7 @@ def _author_view(n, defaults):
 
 
 def amend_preview(r, new_nodes, new_defaults=None):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    """{added, removed, changed, changed_fields, will_rerun, unchanged, will_reset_running,
     will_keep_running, runner_live?, invalidate_committed} for a proposed graph
     against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
@@ -8541,7 +8541,33 @@ def amend_preview(r, new_nodes, new_defaults=None):
         and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
                  and not record_efp_valid(receipt[n["id"]], _old_byid,
                                           _old_byid[n["id"]], memo={}))]
+    # est-sy342.51: WHAT moved, without quoting it. Every changed node names its
+    # changed FIELDs with value sizes (chars of the JSON serialization; null =
+    # the field is absent on that side) instead of the reply shipping the diff
+    # text — the field that made a 3-node append print ~60 KB was baked
+    # defaults.context, repeated per added node. The compare is AUTHOR bytes
+    # (_author_view, the same law as the ack blast above), so re-bake churn on a
+    # committed-mismatch node names no fields and the row reads `fields: []`.
+    # Total order: rows follow `changed` (sorted), fields sorted by name.
+    changed_fields = []
+    _absent = object()
+    for _nid in changed:
+        _ov = (_author_view(_old_byid[_nid], old_defaults) if _nid in _old_byid
+               else {})
+        _nv = _author_view(byid[_nid], new_defaults)
+        _flds = []
+        for _k in sorted(set(_ov) | set(_nv)):
+            _a, _b = _ov.get(_k, _absent), _nv.get(_k, _absent)
+            if _a is not _absent and _b is not _absent and _a == _b:
+                continue
+            _flds.append({"field": _k,
+                          "old_chars": (len(json.dumps(_a, ensure_ascii=False))
+                                        if _a is not _absent else None),
+                          "new_chars": (len(json.dumps(_b, ensure_ascii=False))
+                                        if _b is not _absent else None)})
+        changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
+            "changed_fields": changed_fields,
             "will_rerun": will_rerun, "unchanged": unchanged,
             "will_reset_running": will_reset_running,
             "will_keep_running": will_keep_running,

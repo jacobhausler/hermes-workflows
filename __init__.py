@@ -877,11 +877,11 @@ WORKFLOW_PARAMS = {
         "node": {"type": "string", "description": "steer/kill: target node id (steer: a pending node picks it up at spawn; a LIVE child pulls it at its next seam via its own inbox call — the prompt is never rewritten. kill: see action=kill)."},
         "text": {"type": "string", "description": "steer: the steering message."},
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
-        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, will_rerun, unchanged, invalidate_committed, graph_diff} ONLY — nothing is written, the runner is not touched. Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
+        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
-        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only; terminal payloads always include outputs."},
+        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only; terminal payloads always include outputs. amend/diff: 'full' returns today's payload — the unified graph_diff and per-node models/routes rows for EVERY node; the default preview stays small (est-sy342.51): lists + changed_fields (names+sizes) + route rows for changed/added nodes only."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx; est-sy342.34: create_failed outcomes arm the storm signal too, counted in create_recent). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
         "plugin_dir": {"type": "string", "description": "doctor_version only: the plugin directory to read plugin.yaml/install.json from (default: this install's own dir). No other action reads it."},
         "apply": {"type": "boolean", "description": "gc (optional, default false): true cuts; the default is a DRY RUN that reports the plan and touches nothing (est-orcj9.305: dry cycle, then applied cycle)."},
@@ -4859,6 +4859,79 @@ def _graph_unified_diff(old, new, max_lines=400):
             "changed_lines": sum(1 for ln in d if ln[:1] in "+-" and ln[:3] not in ("+++", "---"))}
 
 
+# est-sy342.50: the bounded reload watch on the applied-amend reply. The pump
+# consumes restart.request at its scheduler pass head (wf.py consume_markers):
+# at most one poll slice (_POLL_S 0.25 s) plus pass-head work after the marker
+# lands — the six measured consumes all landed ≤1 s after their graph.amended.
+# One tick plus margin is the bound the door waits for the runner's OWN
+# graph.reloaded line before it is allowed to answer "not observed"; the
+# honest copy stays exactly for the case where the bound really passes.
+# WORKFLOW_AMEND_RELOAD_WAIT_S retimes the bound (tests pause the fake runner
+# past it; 0 answers immediately, the pre-fix shape).
+AMEND_RELOAD_WAIT_S = 1.5
+AMEND_RELOAD_POLL_S = 0.05
+
+
+def _amend_reload_wait_s():
+    raw = str(os.environ.get("WORKFLOW_AMEND_RELOAD_WAIT_S") or "").strip()
+    if not raw:
+        return AMEND_RELOAD_WAIT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        return AMEND_RELOAD_WAIT_S
+    return v if v >= 0.0 else AMEND_RELOAD_WAIT_S
+
+
+def _await_graph_reloaded(r, offset, wait_s=None, poll_s=AMEND_RELOAD_POLL_S):
+    """est-sy342.50: watch for the reload THIS amend caused. events.jsonl is
+    append-only, so `offset` (the byte size taken right after this amend's own
+    graph.amended line) is the exact "at or after" boundary — a same-second
+    reload counts and a prior cycle's graph.reloaded line cannot be credited.
+    Returns the event dict when it appears inside the bound, else None: the
+    watch can only ever ADD an observation, never invent one (an unreadable
+    events file is the honest not-observed, same fail direction as the ping
+    matrix)."""
+    if wait_s is None:
+        wait_s = _amend_reload_wait_s()
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            with open(Path(r) / "events.jsonl", encoding="utf-8") as f:
+                f.seek(offset)
+                for line in f:
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(ev, dict) and ev.get("event") == "graph.reloaded":
+                        return ev
+        except OSError:
+            return None
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll_s)
+
+
+def _amend_touched(preview):
+    """est-sy342.51: the node set whose rows the compact amend preview carries.
+    Added or changed only — the rows an amendment actually moves; unchanged
+    siblings' routes were already reported when they launched (the ~60 KB
+    three-node-append field). Total order: sorted ids."""
+    return sorted(set(preview.get("added") or []) | set(preview.get("changed") or []))
+
+
+def _amend_echo_tables(models, routes, preview, full):
+    """est-sy342.51: the per-node tables an amend/diff reply echoes. detail=full
+    returns today's payload (every node); the default echoes the touched nodes
+    only, so the reply scales with the amendment, not the graph."""
+    if full:
+        return models, routes
+    keep = set(_amend_touched(preview))
+    return ({k: v for k, v in (models or {}).items() if k in keep},
+            {k: v for k, v in (routes or {}).items() if k in keep})
+
+
 def apply_node_patch(old_graph, patch_obj):
     """est-2del: per-node patch for amend — change a couple of fields without
     resubmitting the whole (multi-KB) graph. Pure + fail-closed:
@@ -4928,7 +5001,8 @@ def apply_node_patch(old_graph, patch_obj):
 def act_diff(args):
     """est-2del action=diff: the confirm surface for an amend — same door, same
     gates, dry_run FORCED true. Accepts patch or graph; returns the preview
-    (added/removed/changed/will_rerun) plus graph_diff; touches nothing."""
+    (added/removed/changed/changed_fields/will_rerun; the unified graph_diff
+    rides detail='full', est-sy342.51); touches nothing."""
     return act_amend(dict(args or {}, dry_run=True))
 
 
@@ -5109,11 +5183,20 @@ def act_amend(args):
                           "children under unchanged defs; the hot reload never re-launches them and "
                           "their commits land normally")
         _rz_note = " — " + "; ".join(_parts) + "."
+    _full = str(args.get("detail") or "").lower() == "full"
     if args.get("dry_run"):
-        return {"ok": True, "dry_run": True, "models": _models, "routes": _routes, **preview,
-                "graph_diff": _graph_unified_diff(old, new),
-                "hint": "nothing written — re-run without dry_run to apply"
-                        + _rz_note + _liveness_hint_suffix(_liveness_notes)}
+        # est-sy342.51: the default preview is compact — lists, changed_fields
+        # (names+sizes), routes for touched nodes only; the unified graph_diff
+        # (which quotes every baked defaults.context verbatim) rides
+        # detail=full, which returns today's payload exactly.
+        _echo_models, _echo_routes = _amend_echo_tables(_models, _routes, preview, _full)
+        out = {"ok": True, "dry_run": True, "models": _echo_models, "routes": _echo_routes,
+               **preview,
+               "hint": "nothing written — re-run without dry_run to apply"
+                       + _rz_note + _liveness_hint_suffix(_liveness_notes)}
+        if _full:
+            out["graph_diff"] = _graph_unified_diff(old, new)
+        return out
     # est-orcj9.141 (reworked per the #786 review): the author-error guard, scoped
     # to COLLATERAL. A def edit the amendment itself makes IS the expressed
     # intent — the documented amended-roster flow ("change a done node's def, it
@@ -5174,6 +5257,14 @@ def act_amend(args):
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
         _common.append_event(r, "graph.amended")
+        # est-sy342.50: the file-order boundary of THIS amend. events.jsonl is
+        # append-only, so the size right after our own graph.amended line is
+        # the exact "at or after" the reload watch scans past (iso-seconds ts
+        # would admit same-second ambiguity; the byte offset does not).
+        try:
+            _amend_ev_off = (r / "events.jsonl").stat().st_size
+        except OSError:
+            _amend_ev_off = None   # unreadable surface: no observation possible
     # est-2ek.1.641: an applied amend re-proves routes through this submit's
     # ping — bake the proved-alive receipts for the NEW defs (frozen replay-skip
     # nodes keep their committed receipt: the file is merged, never rewritten).
@@ -5236,6 +5327,14 @@ def act_amend(args):
     # restart marker is observed gone; a live handoff names its re-drive
     # instead of promising automatic success.
     _observed = mode == "respawned" or (mode == "consumed" and not (r / "restart.request").exists())
+    # est-sy342.50: a hot reload keeps the runner ALIVE, so the death-watch
+    # above can never see it — watch the journal instead. Only when this reply
+    # would otherwise answer "not observed" (live mode with work scheduled):
+    # an inert amend owes no wait, a respawn/consumed owes none.
+    _reload_ev = None
+    if (mode == "live" and _amend_ev_off is not None
+            and preview.get("will_rerun")):
+        _reload_ev = _await_graph_reloaded(r, _amend_ev_off)
     if _observed and _lane_wreckage:
         applies = ("amend durable; the re-drive is BLOCKED by the clean-lane assert: "
                    + ", ".join(f"{o['node']}@{o['lane']} ({len(o['dirty'])} tracked change(s))"
@@ -5249,6 +5348,14 @@ def act_amend(args):
                    if mode == "respawned" else
                    "runner consumed the amend at its boundary; efp replay-skip re-runs changed nodes and everything downstream")
         hint = "continuation is automatic and the owner session wakes at the next transition; wait only blocks to a boundary or revives an interrupted runner"
+    elif _reload_ev is not None:
+        # est-sy342.50: the reply the field deserved six times out of six —
+        # the consumption observed AT the door, quotable against events.jsonl
+        # by its own timestamp.
+        applies = ("amend durable; live-runner consume OBSERVED: graph.reloaded at "
+                   + str(_reload_ev.get("ts") or "unknown")
+                   + "; efp replay-skip re-runs changed nodes and everything downstream")
+        hint = "the reload is on this run's events.jsonl; continuation is automatic and the owner session wakes at the next transition"
     elif preview.get("will_rerun"):
         applies = ("amend durable; live-runner consume NOT observed inside the handoff window"
                    if mode == "live" else
@@ -5260,7 +5367,8 @@ def act_amend(args):
     else:
         applies = "amend durable; nothing scheduled to re-run, no re-drive needed"
         hint = "nothing to follow: the replay-skip law re-runs no node for this graph and no runner is bound to it"
-    return {"ok": True, "models": _models, "routes": _routes, "applies": applies,
+    _echo_models, _echo_routes = _amend_echo_tables(_models, _routes, preview, _full)
+    return {"ok": True, "models": _echo_models, "routes": _echo_routes, "applies": applies,
             "graph_revision": _new_rev,   # #19: the new head — the token a next CAS writes against
             "hint": hint + _rz_note + _liveness_hint_suffix(_liveness_notes),
             # est-sy342.21 ask 1: the structured verdict rides whenever non-empty —

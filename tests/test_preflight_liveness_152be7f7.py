@@ -283,7 +283,11 @@ CALLS.clear()
 # Baseline = what section 8's APPLIED amend wrote; "nothing written" means unchanged
 # from the moment before the dry_run, not from the pre-amend graph.
 _on_disk_before = (rdir / "graph.json").read_text()
-dr = door.act_amend({"run_id": "amend-live", "dry_run": True, "graph": graph_two_routes()})
+# est-sy342.51: an identical-graph dry_run touches no nodes, so the compact
+# default echoes no route rows at all — this leg pins the PING ANNOTATION,
+# which rides the detail=full payload.
+dr = door.act_amend({"run_id": "amend-live", "dry_run": True, "detail": "full",
+                     "graph": graph_two_routes()})
 check("dry_run previews liveness (dead annotated, hint carries copy, nothing written)",
       dr.get("dry_run") is True and dr["routes"]["a"].get("liveness") == "dead"
       and "preflight liveness:" in dr.get("hint", "")
