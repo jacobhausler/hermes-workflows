@@ -382,18 +382,26 @@ check("and its rows carry no ping partial at all (nothing was observed)",
 
 # --- 10. liveness is IN the group key; per-node evidence is not aggregate --------
 # One resolved route can honestly carry TWO rows at the same instant: a warn-only
-# node that watched the preflight call the route dead (retry 44), and a node whose
-# own dead pin the #116 substrate substituted ONTO that route, where the rung's OWN
-# ping answers alive (the ladder law — a rung serves only on its own ping). Keying
+# node that watched the preflight call the route dead (retry 61), and a node whose
+# own dead pin the #116 substrate walked to a LATER rung that pinged alive onto
+# that same route (the ladder law — a rung serves only on its own ping). Keying
 # on the resolved pair alone merges them and rewrites the substituted node as dead.
-# Fields only SOME nodes carry (a provider_override, a substituted_from, a real
-# ping note) must survive the collapse, or the rows state facts they cannot explain.
-os.environ["WF_CONFIDENCE_SUBSTRATE"] = "alt/live-model"
+# The 12-07 re-review's survivor: every row here was single-member, so each of
+# `provider_override`, `substituted_from`, `note`, `retry_after_s` was trivially
+# "carried by every node of its row" — and a projection that drops a field some
+# member lacks (skipping any field where its carrier count differs from the row's
+# node count) lost the fact and passed. Every partial field now rides a row with an
+# EQUAL-LIVENESS peer that carries none of it, and the checks are per member: the
+# fact must surface as a `<field>_variants` naming exactly its carrier, the peer's
+# rebuild must not gain it, and the post-gate dict must rebuild exactly.
+os.environ["WF_CONFIDENCE_SUBSTRATE"] = "alt/live-model,alt/dead-model"
 _SEQ = {("alt", "dead-model"): [{"liveness": "dead", "retry_after_s": 61,
-                                 "note": "HTTP 404"}],
-        ("alt", "live-model"): [{"liveness": "dead", "retry_after_s": 44,
                                  "note": "HTTP 404"},
                                 {"liveness": "alive"}],
+        ("alt", "live-model"): [{"liveness": "alive"}, {"liveness": "alive"},
+                                {"liveness": "dead", "note": "HTTP 418"}],
+        ("alt", "dead2-model"): [{"liveness": "dead", "retry_after_s": 77,
+                                  "note": "HTTP 403"}],
         ("prov-a", "model-a"): [{"liveness": "alive"}]}
 
 
@@ -403,11 +411,15 @@ def mixed_graph():
             "nodes": [
                 {"id": "a-deadpin", "type": "agent", "goal": "x", "provider": "alt",
                  "model": "dead-model", "require_route": False},
-                {"id": "b-flapper", "type": "agent", "goal": "x", "provider": "alt",
-                 "model": "live-model", "require_route": False},
                 {"id": "c-subs", "type": "agent", "goal": "x", "provider": "alt",
                  "model": "dead-model"},
+                {"id": "b-flapper", "type": "agent", "goal": "x", "provider": "alt",
+                 "model": "dead2-model"},
                 {"id": "d-alias", "type": "agent", "goal": "x", "model": "alias-a"},
+                {"id": "f-direct", "type": "agent", "goal": "x", "provider": "prov-a",
+                 "model": "model-a", "require_route": False},
+                {"id": "g-direct", "type": "agent", "goal": "x", "provider": "alt",
+                 "model": "live-model", "require_route": False},
             ]}
 
 
@@ -430,36 +442,64 @@ os.environ.pop("WF_CONFIDENCE_SUBSTRATE", None)
 
 check("one resolved route observed two ways echoes TWO rows (liveness is a key)",
       isinstance(mrows, list) and len(mrows) == 4, json.dumps(mrows)[:800])
-alive_row = row_for(mrows, "c-subs")
-dead_row = row_for(mrows, "b-flapper")
-check("the substituted node lands on the ALIVE row of the route it was substituted onto",
-      alive_row.get("liveness") == "alive"
-      and alive_row.get("resolved") == {"provider": "alt", "model": "live-model"}
-      and alive_row.get("nodes") == ["c-subs"], json.dumps(alive_row)[:400])
-check("the warn-only node keeps its own DEAD row on that same route",
+rb = rebuild(mrows)
+dead_row = row_for(mrows, "a-deadpin")
+check("the warn-only node keeps its own DEAD row on the route a rung later pinged alive",
       dead_row.get("liveness") == "dead"
-      and dead_row.get("resolved") == {"provider": "alt", "model": "live-model"}
-      and dead_row.get("retry_after_s") == 44, json.dumps(dead_row)[:400])
+      and dead_row.get("resolved") == {"provider": "alt", "model": "dead-model"}
+      and dead_row.get("retry_after_s") == 61
+      and dead_row.get("nodes") == ["a-deadpin"], json.dumps(dead_row)[:400])
+back_row = row_for(mrows, "b-flapper")
+check("the node rung back onto the preflight-dead route owns the ALIVE row of that SAME route",
+      back_row.get("liveness") == "alive"
+      and back_row.get("resolved") == {"provider": "alt", "model": "dead-model"}
+      and back_row.get("nodes") == ["b-flapper"]
+      and back_row.get("substituted_from") == "alt/dead2-model"
+      and back_row.get("retry_after_s") == 77, json.dumps(back_row)[:400])
 check("liveness itself is never a variant field (it cannot disagree inside a row)",
       not any("liveness_variants" in r for r in mrows), json.dumps(mrows)[:600])
-check("the substituted row names what it replaced and the substrate that served it",
-      alive_row.get("substituted_from") == "alt/dead-model"
-      and "confidence_substrate" in alive_row.get("note", ""),
-      json.dumps(alive_row)[:400])
-check("a real ping note dedupes ACROSS rows and names its anchor",
-      dead_row.get("note_ref") == "a-deadpin" and "note" not in dead_row,
-      json.dumps(dead_row)[:400])
+pair_row = row_for(mrows, "g-direct")
+check("a substituted node shares its ALIVE row with an equal-liveness direct pin",
+      pair_row.get("liveness") == "alive"
+      and pair_row.get("resolved") == {"provider": "alt", "model": "live-model"}
+      and pair_row.get("nodes") == ["c-subs", "g-direct"], json.dumps(pair_row)[:400])
+check("every substitution fact on the shared row names ONLY its carrier",
+      pair_row.get("substituted_from_variants") == [
+          {"value": "alt/dead-model", "nodes": ["c-subs"]}]
+      and pair_row.get("retry_after_s_variants") == [{"value": 61, "nodes": ["c-subs"]}]
+      and [(el.get("nodes"), "confidence_substrate" in el.get("value", ""))
+           for el in pair_row.get("note_variants") or []] == [(["c-subs"], True)],
+      json.dumps(pair_row)[:600])
+check("the shared row carries no inline copy of a field one member lacks",
+      not any(k in pair_row for k in ("substituted_from", "note", "retry_after_s")),
+      json.dumps(pair_row)[:400])
+check("the peer rebuilds without the substitution evidence",
+      all(k not in rb["g-direct"] for k in ("substituted_from", "note", "retry_after_s")),
+      json.dumps(rb.get("g-direct"), sort_keys=True)[:400])
+check("the carrier rebuilds with all three facts",
+      rb["c-subs"].get("substituted_from") == "alt/dead-model"
+      and rb["c-subs"].get("retry_after_s") == 61
+      and "confidence_substrate" in rb["c-subs"].get("note", ""),
+      json.dumps(rb.get("c-subs"), sort_keys=True)[:400])
 _ovr_row = row_for(mrows, "d-alias")
-check("a provider_override rides the row of the ONE node that earned it",
-      _ovr_row.get("provider_override") == {"from": "inherited-prov", "to": "prov-a",
-                                            "named_by": "alias-a"}
-      and _ovr_row.get("nodes") == ["d-alias"], json.dumps(_ovr_row)[:400])
-check("the alias byte the author wrote survives the override it expanded through",
-      _ovr_row.get("requested") == {"provider": "inherited-prov", "model": "alias-a"},
+check("a provider_override names ONLY the alias node on the row it shares with a plain pin",
+      _ovr_row.get("nodes") == ["d-alias", "f-direct"]
+      and _ovr_row.get("provider_override_variants") == [
+          {"value": {"from": "inherited-prov", "to": "prov-a", "named_by": "alias-a"},
+           "nodes": ["d-alias"]}],
       json.dumps(_ovr_row)[:400])
-check("the preflight pings each distinct pair ONCE and a substrate rung pings again",
-      pings == [("alt", "dead-model"), ("alt", "live-model"),
-                ("prov-a", "model-a"), ("alt", "live-model")], pings)
+check("the alias byte the author wrote survives the override it expanded through",
+      {"value": {"provider": "inherited-prov", "model": "alias-a"},
+       "nodes": ["d-alias"]} in (_ovr_row.get("requested_variants") or []),
+      json.dumps(_ovr_row)[:400])
+check("the peer pinning the route directly rebuilds with no override",
+      "provider_override" not in rb["f-direct"],
+      json.dumps(rb.get("f-direct"), sort_keys=True)[:400])
+check("preflight pings each distinct pair once and each substrate rung answers on its own ping",
+      pings == [("alt", "dead-model"), ("alt", "dead2-model"),
+                ("prov-a", "model-a"), ("alt", "live-model"),
+                ("alt", "live-model"), ("alt", "live-model"),
+                ("alt", "dead-model")], pings)
 same_dict(rebuild(mrows), snap.get("routes"),
           "the echo rebuilds the POST-GATE per-node dict (override, substitution, notes)")
 
