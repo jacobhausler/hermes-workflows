@@ -10,7 +10,7 @@ A run may be running, held, interrupted, done, partial, failed or stopped. Runni
 
 `steer` queues text without interrupting a child. A child can pull its spawn-time steering through `inbox`; its high-watermark excludes later lines until a future spawn. A failed branch does not block steering to an eligible sibling while the runner is verified live. Failed nodes still require `amend`, and a terminal run without a live runner refuses steering. Revision checks and child inbox authorization are unchanged.
 
-**Seat-pool occupancy (`status` + `seats:true`).** The opt-in attaches the W0 admission door's canonical answer — `door:{signal, ewma_per_min, convoy_recent, create_recent, storm_newest_ts, ledger_path}`, plus `lines_in_window` on the readable-ledger path (`wfcommon.door_view`) — derived from the shared create-rate ledger tail; an unreadable ledger reports `signal:unknown` with `ewma_per_min`, `convoy_recent`, `create_recent` and `storm_newest_ts` present as JSON `null`, and only `lines_in_window` is absent (never a fabricated number); absent the opt-in the payload is byte-identical. Pool truth is also readable from disk where you need it: the ledger files admission itself writes — `<seats>/*.json` tickets, `<seats>/.cap` (+ `.cap.src` provenance, w2N-14), `<seats>/queue/*.json` FIFO markers — and seat starvation still arrives typed as `seat_wait` with the `queue_timeout` clock (death table). A future supervision surface re-derives from those bytes; the read that retires pgrep is an open item, not a promise.
+**Seat-pool occupancy (`status` + `seats:true`).** The opt-in attaches the W0 admission door's canonical answer — `door:{signal, ewma_per_min, convoy_recent, create_recent, storm_newest_ts, storm_newest_count, ledger_path}`, plus `lines_in_window` on the readable-ledger path (`wfcommon.door_view`) — derived from the shared create-rate ledger tail; an unreadable ledger reports `signal:unknown` with `ewma_per_min`, `convoy_recent`, `create_recent`, `storm_newest_ts` and `storm_newest_count` present as JSON `null`, and only `lines_in_window` is absent (never a fabricated number); absent the opt-in the payload is byte-identical. Pool truth is also readable from disk where you need it: the ledger files admission itself writes — `<seats>/*.json` tickets, `<seats>/.cap` (+ `.cap.src` provenance, w2N-14), `<seats>/queue/*.json` FIFO markers — and seat starvation still arrives typed as `seat_wait` with the `queue_timeout` clock (death table). A future supervision surface re-derives from those bytes; the read that retires pgrep is an open item, not a promise.
 
 `amend` accepts a whole replacement graph or `patch:{"nodes":{"<existing id>":{"<field>":value}}}`. The patch merges fields per node; null deletes a field, and `name` is the only optional top-level field. Unknown ids, id changes, new nodes, and other patch keys are refused. Patch and graph sources are exclusive. Both forms pass validation, revision checks, and route admission; an amend applied to a run whose launch baked the knob family answers `knobs_frozen` naming the values that stay in effect (grammar.md §Per-run concurrency). `amends.jsonl` records the resolved whole graph.
 
@@ -270,12 +270,14 @@ skipped (the file can only shrink or stay), reads `unknown`, and two skipped
 stamps in a row re-attempt the trim ONCE; success clears. There is no state
 where the broker grows the file while unable to bound it. The read surface is
 `status` with `seats:true`:
-`door:{signal, ewma_per_min, convoy_recent, create_recent, storm_newest_ts,
-ledger_path}` — one
+`door:{signal, ewma_per_min, convoy_recent, create_recent,
+storm_newest_ts, storm_newest_count, ledger_path}` — one
 canonical answer to "is the door open?" (`create_recent` added by est-sy342.34,
-`storm_newest_ts` — the newest in-window storm-arm outcome's ts, the datum the
-red re-read uses to tell an aging red from a live one — added by est-sy342.59,
-both additive), retiring the per-minute errors.log greps.
+`storm_newest_ts` + `storm_newest_count` — the newest in-window storm-arm
+outcome's ts and how many rows carry it, the PAIR the red re-read compares
+with itself (pre-park against post) to tell an aging red from a live storm,
+so whole-second stamps are never cut against a fractional clock — added by
+est-sy342.59, all additive), retiring the per-minute errors.log greps.
 The watchdog consumes the same signal: a red tick DEFERS every respawn to the
 next tick (`watchdog.respawn_deferred`) instead of re-doing the fleet-night
 shape wholesale — the structural fix for the synchronized-respawn class.

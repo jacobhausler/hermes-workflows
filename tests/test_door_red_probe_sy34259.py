@@ -620,21 +620,26 @@ check("(G2) the storm leg parked at the door (door.park events exist) — the "
 # ---- (H) the docs the change touches say the new truth ---------------------
 dt_ext = (BUILD / "references" / "death-table.md").read_text()
 row = next((l for l in dt_ext.splitlines() if l.startswith("| `door_wait`")), "")
-check("(H1) the death table's door_wait row names the probe rule (a red that is "
-      "only the old outcomes aging passes as door.probe; refusal rides NEW "
-      "outcomes / unaffordable parks)",
-      "door.probe" in row and "park" in row.lower() and len(row) > 0,
+check("(H1) the death table's door_wait row carries the probe rule AND both "
+      "probe-era refusal causes (a NEW storm outcome during the park; a probe "
+      "spacing that cannot fit the remaining wall), states that a park cut "
+      "short ends `cancelled` and NOT door_wait, and its payload list names "
+      "the new pair",
+      "door.probe" in row and "probe spacing" in row and "cancelled" in row
+      and "cut short, or" not in row
+      and "storm_newest_ts" in row and "storm_newest_count" in row,
       row[:300])
 ops = (BUILD / "references" / "operations.md").read_text()
 _ops_flat = " ".join(ops.split())
 check("(H2) operations.md no longer says red-after-the-park is flatly terminal: "
       "the red sentence decides by NEW storm outcomes during the park, carries "
-      "the spacing law, and the seats:true payload enumeration carries the new "
-      "field",
+      "the spacing law, and BOTH payload enumerations carry the new pair "
+      "(and the unreadable-ledger null list does too)",
       "still red, or a wall that cannot afford the park, dies typed"
       not in _ops_flat
-      and "storm_newest_ts" in ops and "door.probe" in ops
-      and "probe_spacing" in ops)
+      and ops.count("storm_newest_ts") >= 2 and "storm_newest_count" in ops
+      and ops.count("storm_newest_count") >= 3
+      and "door.probe" in ops and "probe_spacing" in ops)
 
 print(f"TOTAL {total - fails} PASS {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
