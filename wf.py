@@ -2646,7 +2646,12 @@ def _notice_funnel_after_deliver(run, event, funnel):
             with _NOTICE_LEDGER_LOCK:
                 p = _notice_path(run, "state_seen.json")
                 ids = (jload(p, {}) or {}).get("ids") or []
-                _notice_write(p, {"ids": [ident] + [i for i in ids if i != ident][:NOTICE_SEEN_CAP]})
+                # est-sy342.64 A2: the doc caps the LEDGER at
+                # NOTICE_SEEN_CAP; the old expression sliced the TAIL to the
+                # cap and prepended the new id outside the slice, so the
+                # steady state was 201. Cap the whole list — newest first.
+                _notice_write(p, {"ids": ([ident] + [i for i in ids
+                                                     if i != ident])[:NOTICE_SEEN_CAP]})
     except Exception:
         pass
 
@@ -3032,7 +3037,7 @@ def _notice_abandon(run, tids):
                     r["outcome"] = "dropped"
                     flipped.append(r)
             if flipped:
-                p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+                _notice_write(p, {"rows": rows[-200:]})
                 # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
                 # silent loss — name each closed deferral exactly like _notice_miss
                 # would, from the row's own fields, after the durable write. The
