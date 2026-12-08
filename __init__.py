@@ -4845,8 +4845,11 @@ def act_status(args, _derived=None):
     # largest output first, ties by node id ascending, and the graph's declared
     # `result` node LAST — the small outputs are the verdicts the caller branches
     # on and the declared result is the run's answer, so the values worth keeping
-    # inline are pointed last. Candidates come from the committed records, and an
-    # output is pointed only when its pointer is SMALLER than the output:
+    # inline are pointed last. Candidates come from the committed records: in a
+    # default terminal answer every node output IS the committed output, never a
+    # pointer, so no pointer-looking check belongs here (agent data may
+    # legitimately carry an `output_ptr` key), and an output is pointed only
+    # when its pointer is SMALLER than the output:
     # pointing an output that is no bigger than its own pointer cannot help, so
     # an answer may go out over the budget only when every output that pointing
     # would shrink has been pointed (R4, amended). The running total moves by
@@ -4875,8 +4878,7 @@ def act_status(args, _derived=None):
                 _rec = recmap.get(_nid)
                 _out = _v.get("output")
                 if (_rec is not None and _v.get("status") in ("done", "partial", "failed")
-                        and "output" in _v
-                        and not (isinstance(_out, dict) and "output_ptr" in _out)):
+                        and "output" in _v):
                     _ptr = _output_pointer(_rec)
                     _inl, _psz = len(_dj(_out)), len(_dj(_ptr))
                     if _psz < _inl:                     # pointing must actually shrink

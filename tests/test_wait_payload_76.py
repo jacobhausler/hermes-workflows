@@ -43,6 +43,7 @@ assert len(big_json) >= 100_000, f"fixture too small: {len(big_json)} bytes"
 small_verdict = {"verdict": "ship"}                       # 19 B inline — never worth a pointer
 def _blob(n): return {"result": "ok", "blob": "y" * n}    # ~n+28 B serialized
 big60, med30, sm5 = _blob(60_000), _blob(30_000), _blob(5_000)
+optr_output = {"output_ptr": "artifact.md", "blob": "y" * 90_000}   # ~90.3 KB serialized (leaf under the 100 KB clip): a legit committed output that merely CONTAINS an output_ptr key
 held = HOME / "b.started"
 release = HOME / "b.release"
 held2 = HOME / "b2.started"
@@ -66,6 +67,8 @@ elif 'F76-M30' in prompt:
     answer = {med30!r}
 elif 'F76-S5' in prompt:
     answer = {sm5!r}
+elif 'F76-OPTR' in prompt:
+    answer = {optr_output!r}
 elif 'F76-BIG' in prompt and 'F76-SLOW' not in prompt and 'WAIT-PAYLOAD-HOLD' not in prompt:
     answer = {big_output!r}
 else:
@@ -602,5 +605,27 @@ del os.environ["WORKFLOW_STATUS_BUDGET"]
 check("(i) over budget with nothing to point: no receipt, answer exactly as it ships today",
       "output_budget" not in np_small and np_small_bytes == np_base_bytes,
       json.dumps(np_small.get("output_budget"))[:120])
+
+# (j) item 2: a committed output that is a dict CONTAINING a key named
+#     `output_ptr` is agent data, not a pointer — it is pointed like any other
+#     oversized output (a reserved-looking key must not shield 120 KB inline).
+g_j = {"name": "f76-j", "nodes": [
+    {"id": "h", "type": "agent", "goal": "F76-OPTR"},
+    {"id": "v2", "type": "agent", "goal": "F76-VERD", "after": ["h"]},
+]}
+rid_j = door.act_run({"graph": g_j, "name": "f76-j"})["run_id"]
+def_j, def_j_bytes = settle(rid_j)
+full_j = door.act_status({"run_id": rid_j, "detail": "full"})
+check("(j) a large committed output containing an output_ptr KEY is pointed like any other",
+      isinstance(def_j["nodes"]["h"].get("output"), dict)
+      and def_j["nodes"]["h"]["output"].get("output_ptr") == 'nodes (detail="full")'
+      and def_j["nodes"]["h"]["output"].get("output_bytes") == json.dumps(optr_output, ensure_ascii=False).__len__()
+      and def_j["nodes"]["h"]["output"].get("output_keys") == sorted(optr_output)
+      and def_j.get("output_budget", {}).get("pointed") == 1
+      and len(def_j_bytes) <= 80_000,
+      json.dumps({"out": def_j["nodes"]["h"].get("output"), "ob": def_j.get("output_budget")})[:260])
+check("(j) detail=full still ships that output's bytes inline",
+      full_j["nodes"]["h"].get("output") == optr_output,
+      json.dumps(full_j["nodes"]["h"].get("output"))[:120])
 
 print("ALL PASS" if not fails else "FAILURES PRESENT"); sys.exit(0 if not fails else 1)
