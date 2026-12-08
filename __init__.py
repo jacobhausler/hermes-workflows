@@ -5412,24 +5412,49 @@ def _stop_custody(r, node=None):
                 continue
             seen.add((title, pid))
             out.append({"node": nid, "title": title, "pid": pid})
+    # est-orcj9.121 blocker 2 (HOLD 7522212882): resolve and PIN the canonical
+    # session NOW, at the custody snapshot — a title looked up after the marker
+    # can name a replacement session opened under the same title inside the
+    # handoff window (the witness interrupted the replacement and reported the
+    # original untouched). A lookup that refuses here is custody refused at the
+    # seam, recorded, not dropped. The dial still re-reads the gateway's own
+    # resume snapshot for the exact execution_generation — the pin fixes the
+    # session identity, the fence still comes from the authority being dialled.
+    for e in out:
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            e["refuse"] = why
+        else:
+            e["session_id"] = ident[0]
     return out
 
 def _gateway_cancel_suffix(custody):
     """Dial the canonical cancel for captured custody and compose the truthful
-    reply-note suffix (empty string = nothing to say: no verified live
+    reply-note suffix (empty string = nothing to say: no launch-proven
     children). Absent/ambiguous custody refuses the DIAL for that lane and is
     reported as refused — the verb stays ok; an honest non-cancel always beats
-    a claimed one. NEVER raises: wake_native.cancel_attempts is built the same
-    way (every failure is a bounded reason on its report)."""
+    a claimed one. Custody carries the session PINNED at the snapshot (blocker
+    2, HOLD 7522212882): one open title match at dial time proves no
+    continuity — a replacement opened under the same title inside the handoff
+    window is a different canonical session and is left alone; the pinned
+    session must still be the open row under its title to be dialled. NEVER
+    raises: wake_native.cancel_attempts is built the same way (every failure
+    is a bounded reason on its report)."""
     if not custody:
         return ""
     entries, refused = [], []
     for e in custody:
+        if e.get("refuse"):
+            refused.append(e["refuse"])
+            continue
         ident, why = _steer_session_row(e["title"])
         if ident is None:
             refused.append(why)
             continue
-        entries.append({"session_id": ident[0], "title": e["title"], "node": e["node"]})
+        if ident[0] != e["session_id"]:
+            refused.append("custody changed: another open session row under the launched title")
+            continue
+        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"]})
     reports = None
     if entries:
         wn = _wake_native()
@@ -5471,7 +5496,7 @@ def _gateway_cancel_suffix(custody):
     if refused:
         uniq = sorted(set(refused))
         shown = "; ".join(u[:90] for u in uniq[:3]) + ("; ..." if len(uniq) > 3 else "")
-        parts.append(f"{len(refused)} live lane(s) never dialled ({shown}) — refused, "
+        parts.append(f"{len(refused)} lane(s) never dialled ({shown}) — refused, "
                      "never guessed")
     if not parts:
         return ""

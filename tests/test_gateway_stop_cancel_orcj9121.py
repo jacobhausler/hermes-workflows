@@ -13,12 +13,17 @@ under ONE total bounded budget. The reply reports what actually settled, went
 stale, revived, or remained unresolved; it makes no claim about future arrivals.
 
 Custody is captured at the stop/kill seam (before the marker can let a runner
-finalize the record) and refusal is absolute: absent or ambiguous rows, a
-pre-Popen launch marker (proves no process), a recycled title, or an unloadable
-wake module dial NOTHING (a detached native rollback guardian's session and an
-unrelated sibling turn are never touched). The OS-side kill (runner killpg +
-orphan sweep), the marker/event ordering and the run_child watch loop are
-unchanged; this pass only adds the gateway half.
+finalize the record) and rides durable launch proof, not PID liveness: a
+launched-attempt record whose CLI exited and was reaped still names the exact
+session to stop (the bead's orphan-turn shape), and the canonical session is
+RESOLVED AND PINNED at that snapshot — a same-title replacement opened inside
+the handoff window is a different session and is left alone (custody changed:
+refused, never dialled). Refusal is absolute: absent or ambiguous rows, a
+pre-Popen launch marker (proves no process), a recycled or rebuilt title, or
+an unloadable wake module dial NOTHING (a detached native rollback guardian's
+session and an unrelated sibling turn are never touched). The OS-side kill
+(runner killpg + orphan sweep), the marker/event ordering and the run_child
+watch loop are unchanged; this pass only adds the gateway half.
 
 Every row runs the REAL door and the REAL wake transport against a scripted
 fake gateway: only `_connect`/`discover` are patched, so the dial sequence, the
