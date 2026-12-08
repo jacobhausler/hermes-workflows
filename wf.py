@@ -3236,7 +3236,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         return [], {}
 
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
-           retry_queued=None, tid_out=None):
+           retry_queued=None, tid_out=None, dead_end=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
     (tests, CLI, tool hosts without a session env) writes NOTHING — the door's
     silent degradation, unchanged. The transition instance (B3 law) is a
@@ -3293,6 +3293,15 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     a dead append erases exactly the row a re-derive would need. The dict
     persists across rungs: each rung that returns a disposition refreshes it, so the
     id settled is the last one with a delivery result.
+    `dead_end` (optional, est-sy342.56 hold 1/review 7525653016): the runner-COMPUTED
+    dead-end cause rows ({pruned, decided_by} from wfcommon.dead_end_forks) handed by
+    the dead-end close site, rendered as an inert JSON-quoted pointer field on the
+    run.failed wake — the same #501/est-mnd pointer position as failed_delta/the
+    digest, so the authority law holds (structured facts, never caller prose; the
+    discriminant reads nothing it carries). Without it the owner wake of a dead-end
+    close renders `failed_delta=[] failed_set=[]` and names neither the pruned nodes
+    nor the deciding owners — the incident's silent wake, just relocated. An empty
+    or absent value omits the field (honest absence).
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
@@ -3368,6 +3377,12 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         if event == "run.failed":
             ptr_pairs.append(("failed_delta", mnd_ptr.get("failed_delta")))
             ptr_pairs.append(("failed_set", mnd_ptr.get("failed_set")))
+            # est-sy342.56 hold 1: a dead-end close carries its runner-computed
+            # cause rows into the rendered wake (inert JSON-quoted pointer; the
+            # failed set itself stays empty — nothing failed). Honest absence:
+            # None/empty omits the field, so every non-dead-end run.failed wake
+            # renders byte-identical to main.
+            ptr_pairs.append(("dead_end", dead_end or None))
         if event == "node.action_required" and isinstance(cascade, dict):
             _cm = sorted({m for m in (cascade.get("members") or []) if isinstance(m, str)})
             ptr_pairs.append(("cascade_root", cascade.get("root")))
@@ -16104,12 +16119,15 @@ def main(run_id):
                 # runner_exit reason and status.next all say "<pruned> decided
                 # by <owner>"; a done node the prunes merely ordered after
                 # (an order_only predecessor) is never named as a cause, and
-                # the failed set stays empty — nothing failed.
+                # the failed set stays empty — nothing failed. est-sy342.56
+                # hold 1: the same rows ride the owner wake itself as the
+                # structured dead_end pointer, not just stdout.
                 _names = "; ".join(f"{d['pruned']} decided by "
                                    + ",".join(d["decided_by"]) for d in _de)
                 log(run, "run.blocked", failed=[], blocked=[],
                     error_class="dead_end", dead_end=_de)
-                _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
+                _notify_terminal(run, "run.failed", key="dead end",
+                                 graph=rs.graph, dead_end=_de)
                 _v = _recheck_or("blocked by failed dead_end: " + _names)
                 if _v is _REPASS: continue
                 _notice_last_boundary_drain(
@@ -16302,7 +16320,7 @@ def finalize(run, graph, status):
     emit(f"WORKFLOW_{status.upper()} {run.name}" + _wake_verdict_suffix(run))
 
 
-def _notify_terminal(run, event, nodes=None, key=None, graph=None):
+def _notify_terminal(run, event, nodes=None, key=None, graph=None, dead_end=None):
     """The terminal wake with an EXIT-CADENCE grace (bd_2026-11-13-efps).
     Retry-on-next-event is not a recovery path for a last event: finalize()
     is the runner's last word, so a dropped run.done/run.failed had no next
@@ -16321,19 +16339,22 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     effect receipt, graph stuck, and the crash net all end the runner too,
     and a one-shot notify() there re-created exactly the dropped-terminal-wake
     hole this ladder exists to close. `key`/`graph` ride through unchanged so
-    the instance identity stays the call site's own; `nodes` is finalize's
+    the instance identity stays the call site's own; `dead_end` (est-sy342.56
+    hold 1) is the dead-end close's cause rows, re-ridden on every rung so the
+    re-drive carries the same facts the first send did; `nodes` is finalize's
     shorthand for graph={"nodes": nodes}."""
     if graph is None and nodes is not None:
         graph = {"nodes": nodes}
     delays = _wake_terminal_retry_delays()
     carried = {}
     out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays),
-                 tid_out=carried)
+                 tid_out=carried, dead_end=dead_end)
     if out == "undelivered":
         for i, delay in enumerate(delays):
             time.sleep(delay)
             out = notify(run, event, key=key, graph=graph,
-                         retry_queued=i + 1 < len(delays), tid_out=carried)
+                         retry_queued=i + 1 < len(delays), tid_out=carried,
+                         dead_end=dead_end)
             if out != "undelivered":
                 break
     if out == "undelivered":

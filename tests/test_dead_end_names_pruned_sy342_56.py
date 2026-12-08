@@ -16,7 +16,8 @@ after.
 
 Run: python3 tests/test_dead_end_names_pruned_sy342_56.py  (exit code is the verdict)
 """
-import importlib.util, json, os, shutil, subprocess, sys, tempfile
+import importlib.util, json, os, shutil, subprocess, sys, tempfile, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -33,16 +34,53 @@ os.environ["WF_RUNS_ROOT"] = str(RUNS)
 FAKE = HERE / "fake"
 ENV = {**os.environ, "WF_HERMES_BIN": str(FAKE),
        "PATH": f"{FAKE.parent}:{os.environ.get('PATH', '')}"}
+# A run declaring itself test-scratch suppresses EVERY owner wake; the wake
+# leg below needs the transport, so the scratch marker must never leak in.
+ENV.pop("WF_TEST_SCRATCH", None)
+ENV.pop("WF_TEST_SUITE", None)
 PY = sys.executable
 FAILS = []
 
 def check(name, cond, detail=""):
-    print(("PASS " if cond else "FAIL ") + name
+    print(("PASS " if cond else "FAIL " ) + name
           + (f"  [{detail}]" if detail and not cond else ""))
     if not cond:
         FAILS.append(name)
 
-def fresh(run_id, nodes):
+# est-sy342.56 hold 2 (review 7525653016) wake capture: the regression must
+# assert the ACTUAL rendered/transported run.failed message, so the owner
+# stamp is a delivery target (a dict stamp with a session id — the old
+# owner: "test" skipped owner notification altogether) and the wake lands on
+# a local sink on WF_WAKE_SINK_PORT (the test-only transport hook).
+POSTS = []
+
+class _Sink(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        POSTS.append((self.headers.get("Idempotency-Key"), body))
+        self.send_response(202)
+        self.end_headers()
+        self.wfile.write(b"{}")
+    def log_message(self, *args):
+        pass
+
+SRV = ThreadingHTTPServer(("127.0.0.1", 0), _Sink)
+threading.Thread(target=SRV.serve_forever, daemon=True).start()
+ENV["WF_WAKE_SINK_PORT"] = str(SRV.server_port)
+
+def _wake_pointer(text, field):
+    """Parse the JSON-quoted pointer field `field` out of a rendered wake
+    message (None when the field is absent — honest absence, the renderer
+    never fabricates)."""
+    i = text.find(" " + field + "=")
+    if i < 0:
+        return None
+    try:
+        return json.JSONDecoder().raw_decode(text[i + 1 + len(field) + 1:])[0]
+    except ValueError:
+        return None
+
+def fresh(run_id, nodes, owner="test"):
     r = RUNS / run_id
     shutil.rmtree(r, ignore_errors=True)
     for d in ("nodes", "gates", "logs"):
@@ -52,7 +90,7 @@ def fresh(run_id, nodes):
                                             "concurrency": 4, "node_timeout": 30,
                                             "retry_backoff": [0.05, 0.05],
                                             "started": "2026-12-08T00:00:00+00:00",
-                                            "owner": "test"}))
+                                            "owner": owner}))
     return r
 
 def run_runner(r, timeout=120):
@@ -136,6 +174,8 @@ check("unit: a whole-output comparison names the output's owner, not self",
       json.dumps(_DE_V))
 
 # ---- 2. runner: the incident row shape closes failed, naming prunes + owner ----
+# Owner is a DICT stamp so the terminal run.failed wake is a real delivery
+# (hold 2: the first regression's owner "test" skipped notify entirely).
 r = fresh("de-names", [
     echo("review", {"verdict": "hold"}),
     echo("sib", {"ok": True}),
@@ -143,7 +183,7 @@ r = fresh("de-names", [
           when="out.review.verdict == 'merge'", on_skip="prune"),
     agent("m2", ["review", "sib"], order_only=["sib"],
           when="out.review.verdict == 'merge'", on_skip="prune"),
-])
+], owner={"session_id": "de-names-owner"})
 out = run_runner(r)
 check("row: the run FAILS closed dead_end (fail-closed per est-f1w4u)",
       out.startswith("WORKFLOW_FAILED de-names"), out[:160])
@@ -180,6 +220,30 @@ check("row: the merges committed skipped (when-false, zero spawns)",
       (rec(r, "m1") or {}).get("status") == "skipped"
       and (rec(r, "m2") or {}).get("status") == "skipped")
 check("row: the run NEVER finalizes done", not (r / "summary.md").exists())
+
+# ---- 2b. the TRANSPORTED owner wake carries the cause rows (hold 2) ----
+# The runner-authored run.failed message that actually rode the wake
+# transport must name each prune and its deciding owner via the structured
+# dead_end pointer, with failed_set/failed_delta staying empty.
+_de_msgs = [m.get("content", "") for _, b in POSTS
+            for m in b.get("messages", [])
+            if 'event="run.failed"' in b.get("messages", [{}])[0].get("content", "")]
+_wake_msg = _de_msgs[0] if _de_msgs else ""
+check("wake: the owner-stamped close actually rode the wake transport",
+      bool(_wake_msg), f"posts={len(POSTS)}")
+check("wake: the transported run.failed message carries dead_end cause rows",
+      _wake_pointer(_wake_msg, "dead_end") == [
+          {"pruned": "m1", "decided_by": ["review"]},
+          {"pruned": "m2", "decided_by": ["review"]}],
+      json.dumps(_wake_pointer(_wake_msg, "dead_end")))
+check("wake: the dead_end pointer never names the order_only sibling",
+      "sib" not in json.dumps(_wake_pointer(_wake_msg, "dead_end") or ""),
+      json.dumps(_wake_pointer(_wake_msg, "dead_end")))
+check("wake: the transported wake keeps failed_delta/failed_set EMPTY",
+      _wake_pointer(_wake_msg, "failed_delta") == []
+      and _wake_pointer(_wake_msg, "failed_set") == [],
+      json.dumps([_wake_pointer(_wake_msg, "failed_delta"),
+                  _wake_pointer(_wake_msg, "failed_set")]))
 
 st = wfcommon.run_state(r, telemetry=False)
 check("row: the read model reads failed", st["status"] == "failed", st["status"])
