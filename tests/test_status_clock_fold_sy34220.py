@@ -16,7 +16,10 @@ with extra evidence keeps exactly that evidence inline while the shared
 vocabulary still lifts. R3-R5 pin the no-fold shapes. R8 (the est-sy342.61 hold)
 pins WHAT uniformity means: equal canonical JSON TEXT, not Python `==` — a
 `timeout: 90` and a `timeout: 90.0` compare equal and serialize differently,
-and a lifted template hands a node another node's number. Every LOSSLESS check
+and a lifted template hands a node another node's number. R9/R10 (est-sy342.72)
+pin the two remaining shapes of that equality at the fold function itself —
+nested int 1 vs boolean true never folds; object member order always does.
+Every LOSSLESS check
 therefore compares serialized JSON text (keys sorted), which is the contract.
 
 Hermetic (sandboxed HOME, hand-built run dirs, no runner, no network).
@@ -276,6 +279,59 @@ with tempfile.TemporaryDirectory(prefix="clkfold-") as td:
     check("R8: WAIT rebuild == the detail:full clocks as serialized JSON text",
           ser(rebuilt8(wait8)) == ser(want8),
           json.dumps({"rebuilt_b": rebuilt8(wait8)["b"], "full_b": want8["b"]})[:600])
+
+    # --- R9/R10 (est-sy342.72, PR #842 follow-up): the fold's equality DIRECTLY.
+    # R8 pinned 90-vs-90.0 through the queued fixture; the two shapes the hold
+    # names but nothing exercised are pinned here at the fold function itself,
+    # so a future equality swap cannot pass by accident:
+    #   R9  a nested row value that is int 1 in one node and boolean true in
+    #       another must NOT fold — Python `==` calls the rows equal (1 == True),
+    #       serialized JSON does not.
+    #   R10 the same nested clock object written with its MEMBERS in a different
+    #       insertion order must fold — sort_keys normalizes order, which is
+    #       deliberately not part of the contract.
+    # Hermetic by construction: hand-built compact payloads, no runner, no events.
+    def fold(nodes):
+        payload = {"nodes": {nid: {"clocks": json.loads(json.dumps(blk))}
+                             for nid, blk in nodes.items()}}
+        door._fold_compact_clocks(payload)
+        return payload
+
+    r9 = fold({"a": {"queue": [{"configured_timeout_s": 1, "elapsed_s": 4},
+                               {"configured_timeout_s": 30, "elapsed_s": 9}],
+                     "task_total_ceiling": "not_enforced"},
+               "b": {"queue": [{"elapsed_s": 4, "configured_timeout_s": True},
+                               {"elapsed_s": 9, "configured_timeout_s": 30}],
+                     "task_total_ceiling": "not_enforced"}})
+    check("R9 premise: Python `==` calls the two queue blocks equal (1 == True, order-free)",
+          r9["nodes"]["a"]["clocks"] is not None
+          and [{"configured_timeout_s": 1, "elapsed_s": 4},
+               {"configured_timeout_s": 30, "elapsed_s": 9}]
+          == [{"elapsed_s": 4, "configured_timeout_s": True},
+              {"elapsed_s": 9, "configured_timeout_s": 30}], "")
+    check("R9: nested int 1 vs boolean true NEVER fold as equal — the queue rows stay inline on BOTH nodes",
+          "queue" not in (r9.get("clocks_template") or {})
+          and r9["nodes"]["a"]["clocks"]["queue"][0]["configured_timeout_s"] == 1
+          and type(r9["nodes"]["a"]["clocks"]["queue"][0]["configured_timeout_s"]) is int
+          and r9["nodes"]["b"]["clocks"]["queue"][0]["configured_timeout_s"] is True,
+          json.dumps(r9)[:400])
+
+    r10 = fold({"a": {"queue": [{"configured_timeout_s": 1, "elapsed_s": 4}],
+                      "task_total_ceiling": "not_enforced"},
+                "b": {"queue": [{"elapsed_s": 4, "configured_timeout_s": 1}],
+                      "task_total_ceiling": "not_enforced"}})
+    check("R10: the same nested clock object with members in a different insertion order FOLDS",
+          r10.get("clocks_template")
+          == {"queue": [{"configured_timeout_s": 1, "elapsed_s": 4}],
+              "task_total_ceiling": "not_enforced"}
+          and r10["nodes"]["a"]["clocks"] == {} and r10["nodes"]["b"]["clocks"] == {},
+          json.dumps(r10)[:400])
+    check("R10: LOSSLESS — template deep-merged over the pruned nodes rebuilds each original",
+          all(ser(deep_merge(r10["clocks_template"], r["clocks"])) == ser(o)
+              for r, o in ((r10["nodes"]["a"], {"queue": [{"configured_timeout_s": 1, "elapsed_s": 4}],
+                                                "task_total_ceiling": "not_enforced"}),
+                           (r10["nodes"]["b"], {"queue": [{"elapsed_s": 4, "configured_timeout_s": 1}],
+                                                "task_total_ceiling": "not_enforced"}))), "")
 
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAIL'}")
 sys.exit(1 if fails else 0)
