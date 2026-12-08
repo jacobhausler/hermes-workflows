@@ -47,9 +47,10 @@ jobs:
           set -eu
           PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
           test -n "$PIN"
-          HOST=${GITHUB_SERVER_URL#https://}
-          HOST=${HOST#http://}
-          HOST=${HOST%%/*}
+          # The registry answers on the instance's public name (caddy, https);
+          # GITHUB_SERVER_URL is the runner's LAN connection URL (plain http),
+          # which the docker daemon refuses for a registry.
+          HOST=git.hausler.cc
           REF="$HOST/${GITHUB_REPOSITORY%%/*}/hw-ci"
           TAG=$(printf '%s' "$PIN" | cut -c1-12)-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)
           printf '%s' "$REGISTRY_TOKEN" | docker login "$HOST" -u "$REGISTRY_USER" --password-stdin
