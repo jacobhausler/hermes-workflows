@@ -41,7 +41,7 @@ jobs:
     runs-on: hwci
     timeout-minutes: 20
     container:
-      image: git.hausler.cc/haus/hw-ci@sha256:4279f60ef82ab5304df785d1cd749bdabedb041c749fbaf9bea092b61f7173d2
+      image: git.hausler.cc/haus/hw-ci@sha256:6012ddd78983c0f74b03879ed95cc6f8f6e4f218ca762c8adfc1a087e4ce4c2e
       credentials:
         username: forge_api_bot
         password: ${{ secrets.FJ_ESTATE_TOKEN }}
@@ -82,7 +82,7 @@ jobs:
     runs-on: hwci
     timeout-minutes: 10
     container:
-      image: git.hausler.cc/haus/hw-ci@sha256:4279f60ef82ab5304df785d1cd749bdabedb041c749fbaf9bea092b61f7173d2
+      image: git.hausler.cc/haus/hw-ci@sha256:6012ddd78983c0f74b03879ed95cc6f8f6e4f218ca762c8adfc1a087e4ce4c2e
       credentials:
         username: forge_api_bot
         password: ${{ secrets.FJ_ESTATE_TOKEN }}
@@ -121,7 +121,7 @@ jobs:
     runs-on: hwci
     timeout-minutes: 10
     container:
-      image: git.hausler.cc/haus/hw-ci@sha256:4279f60ef82ab5304df785d1cd749bdabedb041c749fbaf9bea092b61f7173d2
+      image: git.hausler.cc/haus/hw-ci@sha256:6012ddd78983c0f74b03879ed95cc6f8f6e4f218ca762c8adfc1a087e4ce4c2e
       credentials:
         username: forge_api_bot
         password: ${{ secrets.FJ_ESTATE_TOKEN }}
