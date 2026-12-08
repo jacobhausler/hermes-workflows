@@ -188,14 +188,15 @@ r = mk("t4b-whenskip",
 wf4 = load_wf("wf_under_test_5c37b19_t4b")
 real_when_true = wf4.when_true
 deleted = []
-def when_true_then_delete(gate, outputs, records=None):
-    # #459 G6 forge-lag repair: the runner now binds records= (the meta reader);
-    # a wrapper that swallows it TypeErrors under the loop's catch and the gate
-    # silently stops skipping. Forward the kwarg verbatim.
+def when_true_then_delete(gate, outputs, **kwargs):
+    # The runner binds keyword args to when_true (records= per #459 G6 forge-lag
+    # repair, byid= per est-sy342.42); a wrapper with a fixed signature TypeErrors
+    # under the loop's catch and the gate silently stops skipping. Forward every
+    # keyword the runner binds, verbatim, so the case keeps testing the skip write.
     if gate.get("id") == "go" and not deleted:
         deleted.append(True)
         shutil.rmtree(r / "gates", ignore_errors=True)   # mid-loop subtree deletion
-    return real_when_true(gate, outputs, records=records)
+    return real_when_true(gate, outputs, **kwargs)
 wf4.when_true = when_true_then_delete
 try:
     reason4 = wf4.main("t4b-whenskip")
