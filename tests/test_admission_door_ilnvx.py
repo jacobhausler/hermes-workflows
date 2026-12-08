@@ -321,8 +321,8 @@ def _storm_during_park():
                                                  # leg to fail honestly
     for _ in range(10):                          # 0.25 s cadence for ~2.5 s
                                                  # of a 3 s park: at least
-                                                 # one stamp lands AFTER the
-                                                 # re-read took its snapshot
+                                                 # one stamp lands BEFORE the
+                                                 # re-read takes its snapshot
         with open(SEATS / "d1" / wfc.DOOR_FILE_NAME, "a") as f:
             f.write(line(time.time(), "convoy") + "\n")
         time.sleep(0.25)
