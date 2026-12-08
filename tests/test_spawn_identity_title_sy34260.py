@@ -67,6 +67,7 @@ never the scratch. The door's route probe is stubbed: no network.
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -256,7 +257,33 @@ def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
     return r
 
 pidH = dead_pid()
-rH = foreign_dir("t-sy34260-fns", pidH, rec(pid=pidH, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+# est-sy342.79 item 3 note: the run-dir name IS the run id the metrics LIKE guards on
+# ('wf:<run_id>:%'), and the record's SKEY carries run slot `t-sy34260` — the fixture
+# directory must be named for that slot or a faithful fold correctly sees nothing.
+rH = foreign_dir("t-sy34260", pidH, rec(pid=pidH, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+# ---- est-sy342.79 item 3: seed the metrics DB BEFORE any join runs ----
+# The old (h) metrics row (`live == 1` on an empty database) passed whichever title
+# joined: it proved liveness, not identity. Two rows, distinct activity, and the
+# #a0 row — the title the child was LAUNCHED with — carries the LOWER activity:
+# only a title-exact join reads 200. A latest-wins read returns the #a9 row's 300;
+# the reversed claim (rebuild the title from the record's attempt -> '#a2') has no
+# row and returns None; an empty DB passed every world.
+_db = HOME / "home" / "state.db"
+_c = sqlite3.connect(_db)
+# The SAME 15-column shape tests/fake_hermes.py creates (its retry_progress seed does a
+# columnless `insert or replace into sessions values (?,?,...)` — a wider table would
+# crash that leg; a missing-column table would too). Without expiry_finalized the fold
+# reads never-expired, as _sessions_ro_conn's pragma tail promises.
+_c.execute("create table if not exists sessions (id text primary key, title text, model text,"
+           " billing_provider text, input_tokens int, output_tokens int, cache_read_tokens int,"
+           " reasoning_tokens int, api_call_count int, tool_call_count int, estimated_cost_usd real,"
+           " last_activity_at real, last_activity_description text, ended_at real, started_at real)")
+for _t, _act in ((SKEY + "#a0", 200), (SKEY + "#a9", 300)):
+    _c.execute("insert into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               ("s-" + _t, _t, "fake", "fake", 0, 0, 0, 0, 3, 2, 0.0,
+                _act, "seed sy34260", _act, _act - 100))
+_c.commit()
+_c.close()
 disp = wfcommon.jload(rH / "nodes" / "carry.json")
 check("(h) the cross-namespace display row carries the LAUNCHED title and stays verified:false",
       (wfcommon._foreign_ns_spawn(rH, NODE, BYID, disp) or {}).get("skey") == REFIRE, "")
@@ -267,8 +294,13 @@ check("(h) run_state publishes that title through active_spawn, with the stored 
       and (nH.get("active_spawn") or {}).get("skey") == REFIRE
       and (nH.get("active_spawn") or {}).get("ledger_skey") == SKEY
       and (nH.get("active_spawn") or {}).get("verified") is False, json.dumps(nH))
-check("(h) the attempt metrics join the same title the child was launched with",
-      wfcommon.current_attempt({}, nH["active_spawns"])["live"] == 1, json.dumps(nH["active_spawns"]))
+_cmH = wfcommon.child_metrics(rH.name, str(HOME / "home"))
+_hbH = wfcommon.current_attempt(_cmH, nH["active_spawns"])
+check("(h) the attempt-metrics join names the title the child was LAUNCHED with: the '#a0' row's own "
+      "activity 200 — not the higher suffix's newer row (300), and not nothing (an empty-DB `live == 1` "
+      "could not tell which title joined)",
+      _hbH.get("live") == 1 and _hbH.get("last_activity") == 200,
+      json.dumps({"hb": _hbH, "fold_keys": sorted(_cmH.get(SKEY, {}).get("sessions", {}))}))
 pidI = dead_pid()
 rI = foreign_dir("t-sy34260-fns-none", pidI, rec(pid=pidI, skey=SKEY, attempt=2,
                                                  spawn_cmd=argv(SKEY + "#a7")), ledger=False)
