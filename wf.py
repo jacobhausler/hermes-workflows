@@ -96,6 +96,8 @@ _pw_spec.loader.exec_module(park_watch)
 # sibling into sys.modules as bare 'wfcommon' (the exact leak this module's
 # purity law forbids; the probe in tests/test_import_purity_133387.py pins it).
 efp = wfcommon.efp
+table_memo = wfcommon.table_memo
+own_table_memo = wfcommon.own_table_memo
 graph_fingerprint = wfcommon.graph_fingerprint
 jload = wfcommon.jload
 validate_graph = wfcommon.validate_graph
@@ -3689,7 +3691,7 @@ def save_node(run, node, byid, rec):
     # nothing reported; re-commit updates, never duplicates).
     _fold_redrive_history(rec, run, node["id"])
     _ensure_metrics_block(rec)
-    rec["efp"] = efp(byid, node)
+    rec["efp"] = efp(byid, node, memo=own_table_memo(byid, node))
     rec["fp_rule_version"] = FP_RULE_VERSION
     p = run / "nodes" / f"{node['id']}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -4762,7 +4764,7 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
     rec = {"status": "running",
            "spawn_cmd": argv,
            "log_path": str(lp), "pid": pid, "started": started or now(),
-           "skey": skey, "attempt": spawn_no, "efp": efp(byid, node),
+           "skey": skey, "attempt": spawn_no, "efp": efp(byid, node, memo=own_table_memo(byid, node)),
            "fp_rule_version": FP_RULE_VERSION}
     if started_ns is not None:                 # est-c4wx4 R4: ns spawn instant — the adopted-death
         rec["started_ns"] = started_ns         # mtime anchor `started` alone cannot prove
@@ -4915,7 +4917,7 @@ def commit_item_record(run, node, byid, index, result):
     # item_records_certified (a >clip claim is compared on identically
     # normalized bytes, never refused for the clip itself).
     rec = _clip_record(rec)
-    rec["efp"] = efp(byid, node)
+    rec["efp"] = efp(byid, node, memo=own_table_memo(byid, node))
     rec["fp_rule_version"] = FP_RULE_VERSION
     # Test-only deterministic crash hook (same discipline as WF_HARVEST_SCAN_MAX_BYTES):
     # SIGKILL the runner at the finalize instant of item <i> — the exact window a
@@ -10153,7 +10155,13 @@ def _spawn_def_moved(run, node, byid):
     efp-stale, and the node re-drives under the current definition by the
     existing replay-skip path."""
     try:
-        queued = efp(byid, node)
+        # The queued side reads the table the spawn was queued under: that
+        # table's own memo WHEN the def handed in is the table's own — a
+        # queued _drive can carry a pre-reload def, and own_table_memo falls
+        # back to the classic walk for a foreign pair, so the memo is never
+        # filled with a value that is not pure for this table. (The efp law
+        # still forbids sharing a memo across graphs: this is one graph.)
+        queued = efp(byid, node, memo=own_table_memo(byid, node))
     except Exception:
         return None
     try:
@@ -10171,7 +10179,11 @@ def _spawn_def_moved(run, node, byid):
     nid = node.get("id")
     if nid in cur:
         try:
-            now_efp = efp(cur, cur[nid])
+            # cur is a FRESH table re-read from graph.json: its own memo scope,
+            # structurally never the runner's — an amend landing mid-wait would
+            # make the runner's cached values stale, and this read exists
+            # precisely to see that amend.
+            now_efp = efp(cur, cur[nid], memo={})
         except Exception:
             return None
         if now_efp == queued:
@@ -10520,7 +10532,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                # the node's CURRENT efp so a journal row is stamped with the
                # definition it was executed under (an amend then orphans it).
                **{EFFECTS_FILE_ENV: str(_effects_path(run)),
-                  EFFECTS_EFP_ENV: (efp(byid, node) if node.get("id") in byid else "")},
+                  EFFECTS_EFP_ENV: (efp(byid, node, memo=own_table_memo(byid, node))
+                                    if node.get("id") in byid else "")},
                # #61c: survivor-registry pins (#61b B3/B2). SPREAD, not kwargs:
                # kwargs spell the constant NAMES literally into the child env
                # (SIDECAR_ENV_PATH=…) and the token-keyed adoption channel
@@ -12393,7 +12406,7 @@ def skey_for(run, byid, node, index=None):
     amend re-run) a fresh session, so `--continue` can never load a dead
     child's transcript into a new one."""
     k = wfcommon.skey_base_for(run.name, node['id'], index) + (f":{index}" if index is not None else "")
-    return f"{k}:{efp(byid, node)[:8]}.{uuid.uuid4().hex[:6]}"
+    return f"{k}:{efp(byid, node, memo=own_table_memo(byid, node))[:8]}.{uuid.uuid4().hex[:6]}"
 
 
 # bd_2026-11-13-cj2 (CJ2 input capture): ONE relation, ONE writer. The value
@@ -14745,7 +14758,11 @@ class Run:
             self.graph = jload(self.run / "graph.json")
             self.sha = None
         self.nodes = wfcommon.workflow_nodes(self.graph)
-        self.byid = {n["id"]: n for n in self.graph["nodes"]}
+        # MemoById: the table carries its OWN efp memo for its whole life (the
+        # efp sharing law — one frozen graph per load, pure values). An amend
+        # or reload builds a NEW table and therefore a NEW memo, so no read can
+        # ever pair a memo with a different table than the one that filled it.
+        self.byid = wfcommon.MemoById({n["id"]: n for n in self.graph["nodes"]})
 
 
 def _load_watchdog():
@@ -15304,6 +15321,14 @@ def main(run_id):
         _cascade_drain(run, graph=rs.graph)
 
         states, outputs, prov = {}, {}, {}
+        # ONE efp memo for this pass (efp law: pure values of one frozen
+        # table). rs.byid cannot move under this iteration: a reload lands at
+        # consume_markers, which returns or continues the pass — the memo
+        # never outlives the table that filled it. The defs walked here are
+        # rs.nodes' — by construction the table's OWN def objects (reload
+        # builds both from one graph load), so the stale-pair hazard the
+        # own_table_memo guard exists for cannot arise inside a pass.
+        fp_memo = {}
         # READ-ORDER LAW (est-sy342.29): _drive commits the lane's record and
         # pops its live-id in THAT order, so every pass must sample liveness
         # FIRST and read the record SECOND: not-live at the sample makes the
@@ -15332,7 +15357,7 @@ def main(run_id):
             _pinned = bool(_live_ids.get(n["id"]))
             if _pinned:
                 _was_live.add(n["id"])
-            st, rec = node_rec(run, n, rs.byid)
+            st, rec = node_rec(run, n, rs.byid, memo=fp_memo)
             if st in ("partial", "failed") and _pinned:
                 # bd_2026-11-13-oaro: a lane whose retry ladder is still live
                 # carries PROVISIONAL records — the harvest-on-death partial is
@@ -15350,7 +15375,7 @@ def main(run_id):
                 if _live_ids.get(n["id"]):
                     st = "running"
                 else:
-                    st, rec = node_rec(run, n, rs.byid)
+                    st, rec = node_rec(run, n, rs.byid, memo=fp_memo)
             states[n["id"]] = st
             if st == "failed":
                 _notify_node_failure(run, n["id"])
@@ -15434,7 +15459,7 @@ def main(run_id):
         # one released set, consulted by BOTH the typed pass and release_law.
         released = released_partials(
             rs.nodes, states,
-            {n["id"]: (node_rec(run, n, rs.byid)[1] or {})
+            {n["id"]: (node_rec(run, n, rs.byid, memo=fp_memo)[1] or {})
              for n in rs.nodes if states[n["id"]] == "partial"})
         # FB-E1 (est-orcj9.60): the graph-level consumption default. The key is
         # already baked onto every agent/gate node (apply_graph_defaults); we read
@@ -15683,7 +15708,7 @@ def main(run_id):
             # sit inside a pump pass. The run parks/exits `held` only once the
             # rest of the graph can no longer progress; a release that lands
             # meanwhile reads exactly like an answer (pass-head commit).
-            _akey = (gate["id"], efp(rs.byid, gate))
+            _akey = (gate["id"], efp(rs.byid, gate, memo=fp_memo))
             if _akey not in _announced_holds:
                 _announced_holds.add(_akey)
                 log(run, "gate.held", node=gate["id"],
@@ -15980,7 +16005,7 @@ def main(run_id):
             for n in rs.nodes:
                 if states[n["id"]] == "skipped":
                     continue
-                _st, rec = node_rec(run, n, rs.byid)
+                _st, rec = node_rec(run, n, rs.byid, memo=fp_memo)
                 receipts = wfcommon.external_effect_receipts(n, rec)
                 missing = [r["target"] for r in receipts if not r["verdict"]]
                 if missing:

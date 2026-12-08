@@ -308,6 +308,58 @@ def _efp(byid, node, _seen, rule, memo):
     return hashlib.sha256(_EFP_SEP.join(parts).encode()).hexdigest()[:16], tainted
 
 
+class MemoById(dict):
+    """A byid table that carries its OWN efp memo for its whole life.
+
+    The efp sharing law (efp docstring): memo values are pure functions of one
+    frozen graph, so a table holding one graph may share one memo across all
+    reads of it. The runner's graph table (wf.Run.reload) is built from ONE
+    graph.json load and its node definitions are never mutated in place — it
+    is exactly that table, and this class is the memo's home: `fp_memo`. The
+    memo is born with the table and dies with the table: an amend or reload
+    builds a NEW table and therefore a NEW memo, so no read can ever pair a
+    memo with a different table than the one that filled it, and an in-flight
+    reader holding an older table keeps the older (table, memo) pair, still
+    consistent for it. The memo is shared across the runner's threads by
+    design — entries are pure values of one immutable table, and a duplicate
+    computation writes the same bytes. Readers fetch it with table_memo();
+    the guarded entry point own_table_memo() additionally verifies the def
+    identity before handing the memo out (the stale-pair law — see there). A
+    plain-dict table — the read model's, the door's, a fresh graph.json
+    re-read — carries none and walks the classic way.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fp_memo = {}
+
+
+def table_memo(byid):
+    """The efp memo this byid table carries, or None (see MemoById)."""
+    return getattr(byid, "fp_memo", None)
+
+
+def own_table_memo(byid, node):
+    """The table's efp memo ONLY when `node` IS the table's own def object for
+    its id — else None, and the call walks unmemoized (exactly the base
+    behaviour for that call).
+
+    The memo is keyed (id, rule) and its values are pure for the table's OWN
+    defs, so reading or filling it is sound only when the def handed in IS the
+    def the table holds. The runner can hand it a foreign one: _drive captures
+    the def at launch and reads rs.byid when the queued thread runs, so a hot
+    reload in between gives the thread the NEW table with the OLD def.
+    Unguarded, skey_for would store the old generation's efp under that id in
+    the new table's memo, every later read of the current def would answer the
+    stale value, and the staleness door would refuse forever (2026-12-08 break
+    attempt: concurrency-1 livelock, 1603 false refusals in 50 s, run never
+    done). ONE helper, so no site can forget the identity check.
+    """
+    if byid.get(node.get("id")) is node:
+        return table_memo(byid)
+    return None
+
+
 def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
     """Stable signature of the node definitions that a runner verdict describes."""
     nodes = (graph or {}).get("nodes")
@@ -6640,7 +6692,7 @@ def _verify_spawn_rec(n, byid, rec):
     doors need only this — bd_2026-11-13-oaro).
     """
     if not isinstance(rec, dict) or rec.get("status") != "running" \
-            or not record_efp_valid(rec, byid, n):
+            or not record_efp_valid(rec, byid, n, memo=own_table_memo(byid, n)):
         return None
     return _spawn_rec_identity(rec)
 
