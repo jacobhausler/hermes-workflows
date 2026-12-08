@@ -819,14 +819,39 @@ def find_run(rid):
     [resolved, legacy] -> iter_run_dirs' name-ASC -> first dir yielding a view);
     two dirs with the same NAME cannot coexist within one root (directory-entry
     uniqueness), so the pick key cannot tie and no traversal luck reaches it."""
+    return find_run_state(rid)[0]
+
+
+def find_run_state(rid):
+    """find_run plus the run_state the pick law already derived for the winner:
+    (dir, state-or-None), the state None exactly when no dir yields a view.
+    A read verb that answers with a state takes it from the SAME derivation
+    instead of deriving the run a second time — bd_2026-11-25-cj2's one-revision
+    law wants ONE revision per response, and a re-derivation microseconds after
+    the view check can only drift from it (or pay for it twice).
+
+    Single-root shape (legacy == root): directory-entry uniqueness makes
+    (root / rid) the enumeration's ONLY same-name candidate, so the direct
+    probe answers the same total order — same winner in every intact, torn,
+    dot-name and absent-id case — without scanning the runs root (the estate
+    root carries thousands of dirs; the scan was linear per read verb).
+
+    Two-root shape: the documented enumeration runs UNCHANGED (the resolved-first
+    twin law above and the realpath dedupe, est-2ek.1.762 / est-7ps8, live
+    there); only the winner's derived state rides back."""
     root = runs_root()
     legacy = launch_runs_root()
-    for cand in iter_run_dirs([root, legacy] if legacy != root else [root]):
-        if cand.name == rid and run_state(cand):
-            return cand
-    if legacy != root and (legacy / rid).is_dir() and not (root / rid).exists():
-        return legacy / rid
-    return root / rid
+    if legacy == root:
+        direct = root / rid
+        return direct, (run_state(direct) if direct.is_dir() else None)
+    for cand in iter_run_dirs([root, legacy]):
+        if cand.name == rid:
+            st = run_state(cand)
+            if st:
+                return cand, st
+    if (legacy / rid).is_dir() and not (root / rid).exists():
+        return legacy / rid, None
+    return root / rid, None
 
 
 def iter_run_dirs(roots, reverse=False):
@@ -5160,12 +5185,17 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
-def runner_exit_read(r, pid_path=None):
+def runner_exit_read(r, pid_path=None, graph=None):
     """Graph-bound runner verdict, or a crash when a previous pid lacks identity.
-    No pid file means a fresh, not-yet-spawned run, not a crash."""
+    No pid file means a fresh, not-yet-spawned run, not a crash. `graph` is the
+    caller's already-read committed revision when the caller holds one (the read
+    model hands in the SAME graph.json parse its state publishes —
+    bd_2026-11-25-cj2: one response, one revision, so the verdict validates
+    against the revision the response ships); graph=None keeps the standalone
+    read byte-identical (exactly one internal graph load)."""
     rec = jload(Path(r) / "runner_exit.json")
     if isinstance(rec, dict) and rec.get("reason"):
-        current_graph = jload(Path(r) / "graph.json")
+        current_graph = jload(Path(r) / "graph.json") if graph is None else graph
         if ("fp_rule_version" in rec and rec["fp_rule_version"] not in FP_RULES) or not fingerprint_valid(rec.get("graph_fingerprint"),
                                  lambda rule: graph_fingerprint(current_graph, rule=rule),
                                  rec.get("fp_rule_version")):
@@ -7202,8 +7232,15 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     live = runner_alive(r, lock_state=_lock_state)
     # The writer commits node records before publishing its exit receipt.
     # Read in reverse order so a new done verdict cannot promote an older
-    # snapshot that missed the last node's output.
-    exit_state = runner_exit_read(r)
+    # snapshot that missed the last node's output. The exit verdict validates
+    # against the SAME graph parse this state publishes (bd_2026-11-25-cj2:
+    # one response, one revision — no second graph.json read here).
+    exit_state = runner_exit_read(r, graph=stored_graph)
+    # The whole file is read ONCE per derivation (the base read twice per
+    # status via the double derivation); a bounded tail was tried and is NOT
+    # taken: a verdict that depends on what writers will never write (a line
+    # over the window, invalid UTF-8 before it) is not worth the saving —
+    # the full strict read answers every byte shape identically to base.
     try:
         events_text = (r / "events.jsonl").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -7587,13 +7624,18 @@ def precondition_facts(rec):
         return None
     return "failed (precondition: " + ", ".join(str(m) for m in missing) + ")"
 
-def node_child_home(r, nid, index=None):
+def node_child_home(r, nid, index=None, rec=None):
     """The state.db HOME a node's children ran under (1.1 RATIFY F2/B7): the record's
     `profile_home` when the node was profile-routed (deriving `<profiles_root>/<profile>`
     when only `profile` survived), else None = the caller's hermes_home() — byte-identical
-    for no-team runs. Absent/unreadable record → None (never guess a teammate DB)."""
+    for no-team runs. Absent/unreadable record → None (never guess a teammate DB).
+    `rec` is the caller's already-read record for this node file when the caller holds
+    one (the door's status response reads every record once and hands it down —
+    bd_2026-11-25-cj2: one response, one revision); rec=None keeps the standalone
+    read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
-    rec = jload(Path(r) / "nodes" / f"{name}.json")
+    if rec is None:
+        rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
         return None
     ph = rec.get("profile_home")
@@ -7604,7 +7646,7 @@ def node_child_home(r, nid, index=None):
         return profile_home(prof)
     return None
 
-def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
+def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=None):
     """fb 904f5101496be8c1: the run-wide fold the STATUS/WAIT views use — per node
     record through its OWN child DB home (node_child_home), NOT a single query against
     the caller's state.db. A profile-routed node's sessions rows live in the TARGET
@@ -7623,7 +7665,16 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
     era's chat (the mixed p-chip-opening-q failure) nor half-demote the era the
     response ships; the next read converges, fail-closed. `graph=None` (door
     status, direct callers) keeps the standalone read byte-identical: exactly one
-    internal graph load."""
+    internal graph load.
+
+    bd_2026-11-25-cj2 (graph-work), records leg: `records` is the caller's ONE
+    read per node file for this response — a {record stem: parsed record-or-None}
+    map (the door's status loop and the claims pass ride the same map, so no
+    record is read twice and the fold cannot drift from the loop's view
+    mid-call). A stem the map holds rides verbatim (a None value = the record
+    could not be read, the jload's own failure answer); a stem outside the map
+    falls back to the standalone read. records=None keeps the three standalone
+    passes byte-identical."""
     r = Path(r)
     nodes = r / "nodes"
     out = {}
@@ -7636,7 +7687,8 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
     for name in names:
         stem = name[:-5]
         nid, _, index = stem.partition(".")
-        home = node_child_home(r, nid, index or None)
+        home = node_child_home(r, nid, index or None,
+                               rec=records.get(stem) if records is not None else None)
         if home is None:
             continue                      # solo path: folded once, below, from default home
         mkey = str(home)
@@ -7688,9 +7740,17 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
                         _atm[_sid] = _att
                 _ids.sort(key=lambda _s: _at.get(_s) or (0, 0.0, 0))
     # Any node record without a profile home (and the whole-run case where NONE exist)
-    # folds from the caller's home — but at most once.
-    unowned = [p.name[:-5] for p in (nodes.glob("*.json") if nodes.is_dir() else [])
-               if (lambda s: node_child_home(r, s.partition(".")[0], s.partition(".")[2] or None))(p.name[:-5]) is None]
+    # folds from the caller's home — but at most once. With a caller-held record
+    # map the same pass rides the ONE glob the fold already took (no second
+    # directory walk, no re-read); without it the standalone shape stands.
+    if records is not None:
+        unowned = [name[:-5] for name in names
+                   if node_child_home(r, name[:-5].partition(".")[0],
+                                     name[:-5].partition(".")[2] or None,
+                                     rec=records.get(name[:-5])) is None]
+    else:
+        unowned = [p.name[:-5] for p in (nodes.glob("*.json") if nodes.is_dir() else [])
+                   if (lambda s: node_child_home(r, s.partition(".")[0], s.partition(".")[2] or None))(p.name[:-5]) is None]
     if unowned or not seen_skeys:
         for k, v in child_metrics(Path(r).name).items():
             out.setdefault(k, v)
@@ -7750,7 +7810,8 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
 
     claims = {}
     for name in names:
-        rec = jload(nodes / name)
+        stem = name[:-5]
+        rec = records[stem] if records is not None and stem in records else jload(nodes / name)
         if not isinstance(rec, dict):
             continue
         att = rec.get("attempt")
@@ -8361,7 +8422,8 @@ def _aggregate_item_fact(r, nid, index, graph=None, byid=None, fp_memo=None, leg
     return parent + ".json", row
 
 
-def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None):
+def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None,
+               inbox_msgs=None):
     """Record facts for one node (fan-out item via `index`), plus its steer truth.
     A current done aggregate supersedes leftover running item spawn facts.
     None when the node has no record at all (never fabricate a record).
@@ -8380,7 +8442,10 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     the ONE byid table and the ONE fingerprint memo pair its read already
     holds (`byid`, `fp_memo`, `legacy_memo`) — the facts join is a pure reuse
     of the same revision's walk (efp's documented sharing law), not another
-    per-node map or an unmemoized ancestor re-walk."""
+    per-node map or an unmemoized ancestor re-walk. `inbox_msgs` is the same
+    reuse for the steer fact: the caller's ONE read AND parse of inbox.jsonl
+    per response (`_INBOX_ABSENT` = that probe found no inbox); None keeps
+    the standalone per-call read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
     rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
@@ -8417,7 +8482,7 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-    facts["steer"] = _steer_state(Path(r), name)
+    facts["steer"] = _steer_state(Path(r), name, inbox_msgs=inbox_msgs)
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
         facts["profile_home"] = rec.get("profile_home") or "unknown"
@@ -8440,7 +8505,16 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["stale_because"] = sb
     return facts
 
-def _steer_state(r, name):
+# The absent-inbox answer, already answered: the caller's ONE probe found
+# inbox.jsonl unreadable, so every node's steer state is None — the
+# standalone read's own law (an unreadable inbox answers None, bake files
+# included) — without a per-node re-probe of the same absent file. Identity-
+# compared, the _UNSET pattern; distinct from None ("not provided, read it
+# yourself"), which would re-probe per node and cost N+1 failed opens for an
+# absent inbox instead of the ONE probe.
+_INBOX_ABSENT = object()
+
+def _steer_state(r, name, inbox_msgs=None):
     """B1 + #17 evidence read model for one node/item record, keyed by the
     COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
     names the per-spawn bake files): queued = lines addressed to the node in
@@ -8449,17 +8523,30 @@ def _steer_state(r, name):
     fan-out lane's own bake files visible); consumed = how far the spawn's
     cursor advanced (inbox pulls; also echoed as `delivered` for existing
     readers). All derived from files only — no model self-report is
-    trusted."""
-    try:
-        raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    except OSError:
+    trusted. `inbox_msgs` is the caller's ONE read AND ONE parse of
+    inbox.jsonl for the response (the door's status loop hands the same
+    parsed lines to every node — the file is read once and each line is
+    parsed once, not per node); `_INBOX_ABSENT` is that law already answered
+    by the caller's probe (None, no re-read); None keeps the standalone
+    per-call read byte-identical — including the absent-inbox law (an
+    unreadable inbox answers None, bake files included)."""
+    if inbox_msgs is _INBOX_ABSENT:
         return None
-    addressed = 0
-    for l in raw:
+    if inbox_msgs is None:
         try:
-            m = json.loads(l)
-        except Exception:
-            continue
+            raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        except OSError:
+            return None
+        msgs = []
+        for l in raw:
+            try:
+                msgs.append(json.loads(l))
+            except Exception:
+                continue
+    else:
+        msgs = inbox_msgs
+    addressed = 0
+    for m in msgs:
         if m.get("node") == name and m.get("text") is not None and m.get("cmd") != "kill":
             addressed += 1
     baked = delivered = 0

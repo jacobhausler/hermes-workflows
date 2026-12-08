@@ -142,7 +142,10 @@ try:
     check("compact payload sheds the committed bytes during the held window",
           cmax + int(0.8 * committed_bytes) <= fmin,
           f"compact={cmax} full={fmin} committed={committed_bytes}")
-    with patch.object(door, "run_state", overlapping_read):
+    # The wsr one-derivation fix moved the status read's derivation into
+    # wfcommon.find_run_state (the pick law's view check IS the derivation) —
+    # the overlap forge rides the seam the derivation now runs through.
+    with patch.object(door._common, "run_state", overlapping_read):
         overlap = door.act_status({"run_id": rid})
     assert release.is_file(), f"did not overlap the read and the final commit: {run}"
     check("a terminal snapshot cannot omit the last child output",
