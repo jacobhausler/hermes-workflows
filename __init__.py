@@ -5485,8 +5485,17 @@ def act_amend(args):
             _why = ("the runner is not live — a fresh-runner recovery re-runs each from zero and "
                     "reaps in-flight prior-generation children; live workers do NOT survive this apply"
                     if not preview.get("runner_live") else
+                    # est-sy342.49 (option 2): the live branch names what the engine
+                    # REALLY does with a def-moved lane — the apply never stops the
+                    # running child (the hot reload keeps live lanes; there is no
+                    # kill-and-re-drive), the child runs to its own end or its wall,
+                    # the wall grants NO extension once the def moved (wf.py
+                    # _spawn_def_moved gate), and the node then re-runs from zero
+                    # under the new definition (the efp replay-skip path).
                     "their defs moved, their spawn records are dead, or their children sit outside "
-                    "the live runner — the live runner re-drives each at its next pass")
+                    "the live runner — the apply stops no running child: a lane whose def moved "
+                    "runs to its own end or its wall WITHOUT a wall extension, and the node then "
+                    "re-runs from zero under the new definition")
             _parts.append(f"{len(_rz)} RUNNING node(s) WILL be reset: {', '.join(_rz)} ({_why})")
         if _rk:
             _parts.append(f"{len(_rk)} RUNNING lane(s) kept: {', '.join(_rk)} — the live runner's own "
