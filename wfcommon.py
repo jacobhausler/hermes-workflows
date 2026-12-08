@@ -10016,6 +10016,13 @@ def door_estimate(lines, now):
                      weight 0.5**(a/H), and under a Poisson arrival the kernel
                      integrates to H/ln2, so rate = ln2/H * 60 * sum(w).
       convoy_recent  convoy outcomes with age <= DOOR_STORM_WINDOW_S.
+      storm_newest_ts  est-sy342.59: the NEWEST in-window storm-arm outcome's
+                     ts (convoy or create_failed — exactly the rows that arm
+                     red), or None when the window holds none. The gate point
+                     compares it against its own park start to tell a red
+                     that is only the old outcomes AGING (probe through) from
+                     one a NEW storm outcome landed under (refuse). Honest
+                     absence, never a fabricated zero (4c.8).
     Future-stamped lines (ts > now + DOOR_FUTURE_SKEW_S — a clock rollback) are
     IGNORED, not trusted. Lines older than DOOR_AGE_CAP_S are outside the EWMA
     window the ledger itself can hold, and are skipped.
@@ -10055,6 +10062,13 @@ def door_estimate(lines, now):
                 if out == "convoy" and now - ts <= DOOR_STORM_WINDOW_S)
     crea = sum(1 for ts, out in evs
                if out == "create_failed" and now - ts <= DOOR_STORM_WINDOW_S)
+    # est-sy342.59: one extra datum over the SAME rows that arm red (convoy +
+    # create_failed in the storm window): the newest of their stamps. Counted
+    # aggregates cannot say whether a re-read after a park is the same aging
+    # storm or one a fresh outcome landed under; the newest ts can.
+    armed_ts = [ts for ts, out in evs
+                if out in ("convoy", "create_failed")
+                and now - ts <= DOOR_STORM_WINDOW_S]
     w = 0.0
     for ts, out in evs:
         if out == "accepted":
@@ -10065,6 +10079,7 @@ def door_estimate(lines, now):
               else "amber" if armed >= 1 else "green")
     return {"signal": signal, "ewma_per_min": ewma,
             "convoy_recent": storm, "create_recent": crea,
+            "storm_newest_ts": max(armed_ts) if armed_ts else None,
             "lines_in_window": len(evs)}
 
 
@@ -10108,14 +10123,16 @@ def door_degraded(path):
 def door_view(path=None, now=None):
     """The canonical read surface — one canonical answer to "is the door
     open?": {signal, ewma_per_min, convoy_recent, ledger_path} (plus
-    lines_in_window). Unreadable ledger or a degraded writer for this process
-    => signal "unknown" with un-derivable numbers as None — honest absence,
-    never a fabricated value (4c.8)."""
+    lines_in_window and est-sy342.59's storm_newest_ts — the newest in-window
+    storm-arm outcome's ts, None when none or unknown). Unreadable ledger or a
+    degraded writer for this process => signal "unknown" with un-derivable
+    numbers as None — honest absence, never a fabricated value (4c.8)."""
     import time as _t
     p = Path(path) if path is not None else door_ledger_path()
     now = _t.time() if now is None else float(now)
     out = {"signal": "unknown", "ewma_per_min": None, "convoy_recent": None,
-           "create_recent": None, "ledger_path": str(p)}
+           "create_recent": None, "storm_newest_ts": None,
+           "ledger_path": str(p)}
     if str(p) in _DOOR_DEGRADED:
         return out
     try:
@@ -10127,6 +10144,7 @@ def door_view(path=None, now=None):
                 "ewma_per_min": round(est["ewma_per_min"], 4),
                 "convoy_recent": est["convoy_recent"],
                 "create_recent": est["create_recent"],
+                "storm_newest_ts": est["storm_newest_ts"],
                 "lines_in_window": est["lines_in_window"]})
     return out
 

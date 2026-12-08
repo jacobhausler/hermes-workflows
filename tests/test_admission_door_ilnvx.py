@@ -22,8 +22,8 @@ Scale law this suite proves at every fan size the owner demanded (1/10/100/
 Self-lockup (the owner's fail-open directive) is structural, and B/C/D pin it
 as behavior: red needs >=3 real convoy events inside a 180 s window that the
 EWMA window can even hold, so a lone stale stamp can never starve the fleet;
-a parked broker records nothing new (D1 asserts the ledger line count does not
-move across parked spawns), so red ages out at the storm window by itself
+a parked broker records nothing new (D1 asserts the parked launch itself
+stamps nothing), so red ages out at the storm window by itself
 (A5: the same 3 convosys 200 s old read green); and an unreadable ledger, a
 degraded writer, or WORKFLOW_DOOR=off all spawn blind like today, verbatim.
 
@@ -42,6 +42,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -217,13 +218,22 @@ t0 = time.time()
 r = wfmod._door_gate_wait(RUN_DIR, NODE, 0, 1, 4, lambda: False)
 dt = time.time() - t0
 evs = [json.loads(l) for l in (RUN_DIR / "events.jsonl").read_text().splitlines()]
-check("C1 red ledger parks the spawn and refuses typed door_wait after the park",
-      r is not None and r["error_class"] == "door_wait"
-      and 1.5 < dt < 6.0 and r["door"]["signal"] == "red"
-      and any(e["event"] == "door.park" and e["signal"] == "red" for e in evs),
+# est-sy342.59: the -1/-2/-3 rows age during the 2 s wall-clamped park and
+# NOTHING NEW can land (a parked broker records nothing) — refusing an aged
+# red dead-lettered every retried create whatever the retry budget. The
+# aged-only red now passes as a probe; the live-storm refusal (a NEW outcome
+# landing during the park) is the D1 contract leg below and the (C) leg of
+# tests/test_door_red_probe_sy34259.py.
+check("C1 red ledger parks the spawn; a re-read red ONLY from aging passes as a probe",
+      r is None and 1.5 < dt < 6.0
+      and any(e["event"] == "door.park" and e["signal"] == "red" for e in evs)
+      and any(e["event"] == "door.probe" and e["signal"] == "red" for e in evs),
       f"dt={dt:.2f} r={r}")
-check("C1b the door_wait error names the escape hatch",
-      "WORKFLOW_DOOR=off" in r["error"])
+_probes = [e for e in evs if e.get("event") == "door.probe"]
+check("C1b the probe pass carries the park field set (signal red, counts, ewma)",
+      len(_probes) == 1 and _probes[0]["signal"] == "red"
+      and _probes[0]["convoy_recent"] == 3 and "ewma_per_min" in _probes[0],
+      str(_probes))
 n_lines = LED.read_text().count("\n")
 check("C1c a parked broker records nothing new (no self-starvation fuel)",
       n_lines == 3, f"{n_lines} lines")
@@ -285,10 +295,38 @@ def mk_run(name, env_extra, timeout_node=6):
     spawns = len(list((r / "logs").glob("*.a*.log"))) if (r / "logs").exists() else 0
     return rec, evs, led_lines, spawns
 
-# D1 hand-stamped red: the launch parks, dies typed door_wait, ZERO spawns,
-# ZERO convoy-shaped deaths — the contract half of the spec.
+# D1 hand-stamped red PLUS a storm outcome landing mid-park (the true field
+# shape — the storm is still firing while the spawn waits): the launch parks,
+# dies typed door_wait, ZERO spawns, ZERO convoy-shaped deaths — the contract
+# half of the spec. est-sy342.59 narrowed the refusal to NEW outcomes during
+# the park, so the leg supplies one. The stamp is EVENT-DRIVEN: it waits for
+# this run's own `door.park signal:red` line (written at park start), lands
+# ~0.4 s into the 3 s wall-clamped park (>= 2 s margin to the re-read) and
+# never races the runner's boot time. The refusal itself still costs no
+# ledger row: the 4th line is the test's own mid-park stamp, not the parked
+# launch's.
 seed(SEATS / "d1" / wfc.DOOR_FILE_NAME,
      [line(time.time() - i, "convoy") for i in (1, 2, 3)])
+def _storm_during_park():
+    _ev = RUNS / "d1" / "events.jsonl"
+    for _ in range(500):                         # <= 25 s of waiting
+        try:
+            if '"door.park"' in _ev.read_text() and '"red"' in _ev.read_text():
+                break
+        except FileNotFoundError:
+            pass
+        time.sleep(0.05)
+    else:
+        return                                   # no park seen: leave the
+                                                 # leg to fail honestly
+    for _ in range(10):                          # 0.25 s cadence for ~2.5 s
+                                                 # of a 3 s park: at least
+                                                 # one stamp lands AFTER the
+                                                 # re-read took its snapshot
+        with open(SEATS / "d1" / wfc.DOOR_FILE_NAME, "a") as f:
+            f.write(line(time.time(), "convoy") + "\n")
+        time.sleep(0.25)
+threading.Thread(target=_storm_during_park, daemon=True).start()
 rec, evs, led_lines, spawns = mk_run("d1", {})
 check("D1 red ledger: node fails door_wait with ZERO spawns (nothing reached Popen)",
       rec["status"] == "failed" and rec["error_class"] == "door_wait" and spawns == 0,
@@ -297,8 +335,11 @@ check("D1b >0 door.park events rode the run; no convoy-class death was invented"
       any(e["event"] == "door.park" for e in evs)
       and not [e for e in evs if e.get("error_class") in
                ("early_death", "transport", "unknown")])
-check("D1c the parked launch stamped nothing (the ledger still holds only the 3 hand lines)",
-      len(led_lines) == 3 and all(r0["runner"] == "hand" for r0 in led_lines))
+check("D1c the parked launch stamped nothing (every ledger row is a hand row — "
+      "none carries the run's own stamp; the mid-park storm bursts are the "
+      "test's)",
+      len(led_lines) >= 4 and all(r0["runner"] == "hand" for r0 in led_lines),
+      str(led_lines)[:200])
 
 # D2 the escape hatch against the same red: byte-identical blind spawn.
 seed(SEATS / "d2r" / wfc.DOOR_FILE_NAME,
