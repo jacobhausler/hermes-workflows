@@ -520,7 +520,11 @@ check("(g1b) the appended node ran on the reloaded graph and the run closed clea
 # an applied amend to a FAILED node — on the same single real-runner leg: node `a` first
 # launches through a prompt-token wrapper that dies rc=1 with prose only (the `unknown` verdict
 # — no auto re-drive), while node `hold` keeps both the run and the runner alive. The
-# amended graph (pure append PLUS a goal patch on `a`) is consumed by the live runner; the
+# amended graph (pure append PLUS a goal patch on `a`) is APPLIED with act_amend
+# through the door — the operator's path (PR #869 review item 2; the held head
+# hand-replaced graph.json and hand-wrote restart.request here) — and the consumed
+# reload (graph.reloaded naming this reply's graph_revision) is asserted before the
+# re-fire is read; the
 # re-drive re-fires `a` at #a0 on a fresh skey (that node's cumulative spawn 2, record
 # `attempt: 1`) and the lane must read LIVE, not PENDING. The door_wait retry trigger is
 # left out BY RULING (receipt): it would cost a second real-runner leg and the red door's
@@ -572,20 +576,31 @@ check("(g3) setup: the prompt-token wrapper death settled `failed` under the `un
 G3B = {"name": rG3.name,
        "nodes": [dict(G3A, goal="GOAL-A3-AMENDED sy34260"), G3["nodes"][1],
                  {"id": "x", "type": "agent", "timeout": 60, "after": [], "goal": "GOAL-X3 sy34260"}]}
-tmpG3 = rG3 / "graph.json.tmp"
-tmpG3.write_text(json.dumps(G3B))
-os.replace(tmpG3, rG3 / "graph.json")
-(rG3 / "restart.request").write_text("1")
+# PR #869 review item 2: drive the reload through the PRODUCTION applied-amend
+# action (the operator's path, as the amend tests in tests/ do it). At the held
+# head this leg hand-replaced graph.json and hand-wrote restart.request, so it
+# proved the runner's consume path but not the door's apply path — and the
+# consumed event it matched named the hand-written "1", not an amend revision.
+am3 = door.act_amend({"run_id": rG3.name, "graph": G3B})
+check("(g3) the amended graph is APPLIED through the production action: act_amend through the door",
+      "error" not in am3, json.dumps(am3)[:300])
+_rev3 = am3.get("graph_revision")
 evG3 = lambda: [json.loads(l) for l in (rG3 / "events.jsonl").read_text().splitlines() if l.strip()] \
     if (rG3 / "events.jsonl").exists() else []
-reloaded3 = wait_for(lambda: any(e.get("event") == "graph.reloaded" for e in evG3()), timeout=40)
+# The runner echoes the consumed marker's own content into graph.reloaded as
+# `amend`: matching THIS reply's revision proves the reload consumed by the
+# runner is the reload this action applied — asserted BEFORE the re-fire is read.
+reloaded3 = wait_for(lambda: any(e.get("event") == "graph.reloaded" and e.get("amend") == _rev3
+                                 for e in evG3()), timeout=40)
+check("(g3) the runner CONSUMED that reload before the re-fire is read: graph.reloaded names this "
+      "amend's revision " + str(_rev3), reloaded3, str(evG3()[-3:]))
 titles3 = lambda: spawn_titles(envG3["FAKE_ARGV_LOG"], "a")
 _got3r = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "running",
                   timeout=30)
 snap3 = (wfcommon.jload(rG3 / "nodes" / "a.json") or {}) if _got3r else {}
 check("(g3) the applied amend re-fired the failed node: record RUNNING (not pending), "
       "cumulative spawn 2 for that node (`attempt: 1`) on a FRESH skey",
-      reloaded3 and snap3.get("status") == "running" and snap3.get("attempt") == 1
+      snap3.get("status") == "running" and snap3.get("attempt") == 1
       and isinstance(snap3.get("skey"), str) and snap3.get("skey") != recA3_1.get("skey"),
       json.dumps({k: snap3.get(k) for k in ("status", "attempt", "skey", "error_class")}))
 stG3 = wfcommon.run_state(rG3)
