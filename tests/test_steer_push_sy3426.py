@@ -170,6 +170,24 @@ def marker_child_run(name):
     return rid, r, f"wf:{rid}:c"
 
 
+def gone_child_run(name):
+    """Amend removed node 'gone' from the graph while its child record stays
+    running with a PROVEN pid (O-9 handle: the steer targets a node absent
+    from graph.json and the kill/steer law still owns the lane). Returns
+    (run_id, run, the launched attempt title the record exposes)."""
+    rid, r = make_run(name, node_recs={"a": {"status": "done", "output": {"ok": True}}})
+    (r / "events.jsonl").write_text(json.dumps({"event": "run.started"}) + "\n")
+    title = f"wf:{rid}:gone#a1"
+    pid = stub_child(title)
+    (r / "nodes" / "gone.json").write_text(json.dumps({
+        "status": "running", "pid": pid, "skey": f"wf:{rid}:gone", "attempt": 1,
+        "log_path": "logs/gone.a1.log"}))
+    graph = json.loads((r / "graph.json").read_text())
+    graph["nodes"] = [n for n in graph["nodes"] if n["id"] != "c"]
+    (r / "graph.json").write_text(json.dumps(graph))
+    return rid, r, title
+
+
 class FakeGateway:
     """The fake gateway client placed BELOW the real wake_native.steer_push:
     records every RPC the transport actually fires (method, kwargs, and the
@@ -193,18 +211,25 @@ class FakeGateway:
         return self.reply
 
 
-def under_gateway(name, rows, reply, marker=False, sleep_s=0.0, timeout=None):
-    """Steer the live node of a run through the REAL door seam and the REAL
+def under_gateway(name, rows, reply, mode="live", sleep_s=0.0, timeout=None,
+                  revision=None):
+    """Steer the run's eligible node through the REAL door seam and the REAL
     wake_native transport, with a fake gateway client below it. `rows` seeds
     state.db as (sid, gen, ended) tuples under the run's launched title;
-    marker=True swaps the proven child for the amended-away pre-Popen launch
-    marker (steer targets that node). Returns (act_steer reply, gateway
-    recorder, run dir)."""
+    mode "marker" swaps the proven child for the amended-away pre-Popen launch
+    marker, mode "gone" steers a proven child whose graph entry an amend
+    removed; `revision` sends a graph_revision CAS token. Returns (act_steer
+    reply, gateway recorder, run dir)."""
     wipe_sessions()
-    if marker:
+    if mode == "marker":
         _rid, r, title = marker_child_run(name)
+        node = "c"
+    elif mode == "gone":
+        _rid, r, title = gone_child_run(name)
+        node = "gone"
     else:
         _rid, r, title, _st = live_child_run(name)
+        node = "b"
     for sid, gen, ended in rows:
         seed_session(title, sid, gen, ended=ended)
     gw = FakeGateway(reply=reply, sleep_s=sleep_s,
@@ -217,10 +242,12 @@ def under_gateway(name, rows, reply, marker=False, sleep_s=0.0, timeout=None):
     p_to = (patch.object(door, "STEER_PUSH_TIMEOUT_S", timeout)
             if timeout is not None else contextlib.nullcontext())
     p1, p2 = RUNNING_PAIR()
+    args = {"run_id": r.name, "node": node, "text": "under the wire"}
+    if revision is not None:
+        args["graph_revision"] = revision
     with p1, p2, patch.object(wn, "discover", lambda home: "gateway://fake"), \
             patch.object(wn, "_connect", _connect), p_to:
-        out = door.act_steer({"run_id": r.name, "node": "c" if marker else "b",
-                              "text": "under the wire"})
+        out = door.act_steer(args)
     return out, gw, r
 
 
@@ -244,46 +271,43 @@ def lock_free(r):
         fcntl.flock(lk, fcntl.LOCK_UN)
         return True
 
-class Seam:
-    """Replaces the door's ONE seam: records calls, answers from a script."""
-    def __init__(self, answer):
-        self.answer = dict(answer)
-        self.calls = []
-    def __call__(self, r, node_id, text):
-        self.calls.append({"r": Path(r), "node_id": node_id, "text": text,
-                           "lock_free": lock_free(Path(r))})
-        return dict(self.answer)
-
 def RUNNING_PAIR():
     return (patch.object(door, "runner_alive", lambda *a, **k: True),
             patch.object(door._common, "runner_alive", lambda *a, **k: True))
 
-# ================= (a) live child, seam DELIVERS =================
-wipe_sessions()
+# ================= (a) live child DELIVERS through the real transport =================
+# Every transport row runs the REAL wake_native.steer_push against a fake
+# gateway client placed BELOW it (hold comment 7507164470 item 3): the RPC
+# method, target, generation and bound are asserted at the wire, the graph
+# lock state is probed from inside the call, and the closed-row / timeout
+# paths are exercised for real — not against a stub above the seam.
 p1, p2 = RUNNING_PAIR()
 with p1, p2:
-    _, r, title, st = live_child_run("sy3426-a")
-    check("setup: live-child node reads running",
-          st["nodes"]["b"]["status"] == "running" and st["status"] == "running",
-          json.dumps({k: v["status"] for k, v in st["nodes"].items()}))
-    seed_session(title, "sess-sy3426-a", 77)
-    seam = Seam({"delivered": True, "session_id": "sess-sy3426-a"})
-    with patch.object(door, "_steer_push", seam):
-        ans = door.act_steer({"run_id": r.name, "node": "b", "text": "push me"})
-check("a: seam called exactly once for the live child", len(seam.calls) == 1, seam.calls)
-check("a: the seam ran while the graph lock was free (R4)",
-      seam.calls and seam.calls[0]["lock_free"] and seam.calls[0]["node_id"] == "b",
-      seam.calls)
+    _, r0, title0, st = live_child_run("sy3426-setup")
+check("setup: live-child node reads running",
+      st["nodes"]["b"]["status"] == "running" and st["status"] == "running",
+      json.dumps({k: v["status"] for k, v in st["nodes"].items()}))
+out, gw, r = under_gateway("sy3426-a", [("sess-sy3426-a", 77, None)],
+                           {"status": "queued", "execution_generation": 77})
+check("a: exactly one RPC — method session.steer, the row's session id, its runtime_generation, 15s bound (R2/R4)",
+      len(gw.calls) == 1 and gw.calls[0]["method"] == "session.steer"
+      and gw.calls[0]["session_id"] == "sess-sy3426-a"
+      and gw.calls[0]["execution_generation"] == 77
+      and gw.calls[0]["_timeout"] == door.STEER_PUSH_TIMEOUT_S
+      and door.STEER_PUSH_TIMEOUT_S <= 15, json.dumps(gw.calls))
+check("a: the RPC ran while the graph lock was free (R4)",
+      gw.calls and gw.calls[0]["lock_free"] is True, json.dumps(gw.calls))
 ev = steer_events(r)
 check("a: steer.delivered event names node, chars and the session id",
       any(e["event"] == "steer.delivered" and e.get("node") == "b"
-          and e.get("chars") == len("push me") and e.get("session_id") == "sess-sy3426-a"
+          and e.get("chars") == len("under the wire")
+          and e.get("session_id") == "sess-sy3426-a"
           for e in ev), json.dumps(ev))
 check("a: a delivered line is NOT written to the inbox (R3)", inbox_lines(r) == [],
       inbox_lines(r))
 check("a: reply ok with the gateway-accepted delivery wording",
-      ans.get("ok") is True and "accepted" in ans.get("delivery", "").lower()
-      and "tool-result boundary" in ans.get("delivery", ""), json.dumps(ans))
+      out.get("ok") is True and "accepted" in out.get("delivery", "").lower()
+      and "tool-result boundary" in out.get("delivery", ""), json.dumps(out))
 
 # ===== (a2) R2 round 2: the pre-Popen launch marker is NOT a live child =====
 # The runner writes a status=running record with no pid BEFORE Popen, and
@@ -293,7 +317,7 @@ check("a: reply ok with the gateway-accepted delivery wording",
 # 7507164470 finding 1) — the line takes the queue path.
 out, gw, rM = under_gateway("sy3426-marker", [("sess-sy3426-mk", 77, None)],
                             {"status": "queued", "execution_generation": 77},
-                            marker=True)
+                            mode="marker")
 check("marker: a pid-less launch marker makes ZERO RPC calls even with a matching open row",
       gw.calls == [], json.dumps(gw.calls))
 check("marker: the line queues — exactly one inbox row",
@@ -349,111 +373,68 @@ for key, label, ack, reason in (
               and "push_timed_out" not in e for e in steer_events(rr)),
           json.dumps(steer_events(rr)))
 
-# ============ seam internals: the real door half vs the transport ============
-class Transport:
-    """Replaces only wake_native.steer_push: records the RPC half's inputs."""
-    def __init__(self, outcome):
-        self.outcome = outcome
-        self.calls = []
-    def steer_push(self, session_id, text, execution_generation, home, timeout=None):
-        self.calls.append({"session_id": session_id, "text": text,
-                           "execution_generation": execution_generation,
-                           "timeout": timeout})
-        if isinstance(self.outcome, Exception):
-            raise self.outcome
-        return dict(self.outcome)
+# ===== (b) the row fence and the transport's failure modes, below the wire =====
+out, gw, r2 = under_gateway("sy3426-norows", [],
+                            {"status": "queued", "execution_generation": 77})
+check("b/zero rows: no push, queued fallback names the row absence",
+      gw.calls == [] and out.get("ok") is True and "queued" in out.get("delivery", "")
+      and any(e["event"] == "steer.queued"
+              and e.get("push_reason") == "no open session row for the launched title"
+              for e in steer_events(r2)), json.dumps([gw.calls, out, steer_events(r2)]))
 
-def real_seam_run(transport_outcome, rows):
-    """Live-child run + seeded session rows + transport recorder; runs the REAL
-    door-half seam against act_steer and returns (reply, transport, run)."""
-    wipe_sessions()
-    p1, p2 = RUNNING_PAIR()
-    with p1, p2:
-        _, r2, title2, _st = live_child_run("sy3426-seam")
-        for row in rows:
-            seed_session(title2, *row)
-        tr = Transport(transport_outcome)
-        saved = door._WAKE_NATIVE
-        door._WAKE_NATIVE = tr
-        try:
-            out = door.act_steer({"run_id": r2.name, "node": "b", "text": "gen fence"})
-        finally:
-            door._WAKE_NATIVE = saved
-    return out, tr, r2
-
-out, tr, r2 = real_seam_run({"delivered": True, "status": "queued"},
-                            [("sess-sy3426-g", 77)])
-check("seam: the RPC rides the session row's id and its runtime_generation (R2), 15s bound",
-      len(tr.calls) == 1 and tr.calls[0]["session_id"] == "sess-sy3426-g"
-      and tr.calls[0]["execution_generation"] == 77
-      and tr.calls[0]["timeout"] == door.STEER_PUSH_TIMEOUT_S
-      and door.STEER_PUSH_TIMEOUT_S <= 15, json.dumps(tr.calls))
-check("seam: delivered rides the reply and no inbox line lands",
-      out.get("ok") is True and "accepted" in out.get("delivery", "").lower()
-      and inbox_lines(r2) == [], json.dumps(out))
-
-out, tr, r2 = real_seam_run({"delivered": True, "status": "queued"}, [])
-check("seam: zero open session rows -> no push, queued fallback names the row absence",
-      tr.calls == [] and out.get("ok") is True and "queued" in out.get("delivery", "")
-      and any(e["event"] == "steer.queued" and "session row" in str(e.get("push_reason", ""))
-              for e in steer_events(r2)), json.dumps([tr.calls, out, steer_events(r2)]))
-
-out, tr, r2 = real_seam_run({"delivered": True, "status": "queued"},
-                            [("sess-sy3426-x1", 1), ("sess-sy3426-x2", 2)])
-check("seam: two open rows -> no push (ambiguous), queued with the reason",
-      tr.calls == [] and "queued" in out.get("delivery", "")
+out, gw, r2 = under_gateway("sy3426-tworows",
+                            [("sess-sy3426-x1", 1, None), ("sess-sy3426-x2", 2, None)],
+                            {"status": "queued", "execution_generation": 77})
+check("b/two open rows: no push (ambiguous), queued with the reason",
+      gw.calls == [] and "queued" in out.get("delivery", "")
       and any(e["event"] == "steer.queued" and "ambiguous" in str(e.get("push_reason", ""))
-              for e in steer_events(r2)), json.dumps([tr.calls, steer_events(r2)]))
+              for e in steer_events(r2)), json.dumps([gw.calls, steer_events(r2)]))
 
-out, tr, r2 = real_seam_run({"delivered": True, "status": "queued"},
-                            [("sess-sy3426-nogen", None)])
-check("seam: a row without runtime_generation is never steered (R2)",
-      tr.calls == [] and any("runtime_generation" in str(e.get("push_reason", ""))
+out, gw, r2 = under_gateway("sy3426-nogen", [("sess-sy3426-nogen", None, None)],
+                            {"status": "queued", "execution_generation": 77})
+check("b/row without runtime_generation is never steered (R2)",
+      gw.calls == [] and any("runtime_generation" in str(e.get("push_reason", ""))
                              for e in steer_events(r2)
                              if e["event"] == "steer.queued"), json.dumps(steer_events(r2)))
 
-out, tr, r2 = real_seam_run({"delivered": False, "reason": "transport_error"},
-                            [("sess-sy3426-e", 9)])
-check("seam: an RPC-level not-delivered falls back to the queue with the reason",
-      len(tr.calls) == 1 and "queued" in out.get("delivery", "")
+out, gw, r2 = under_gateway("sy3426-ended", [("sess-sy3426-closed", 77,
+                                              "2026-12-07T00:00:00+00:00")],
+                            {"status": "queued", "execution_generation": 77})
+check("b/closed row only (ended_at set): excluded from the lookup — no push, queue",
+      gw.calls == [] and len(inbox_lines(r2)) == 1
+      and any(e["event"] == "steer.queued"
+              and e.get("push_reason") == "no open session row for the launched title"
+              for e in steer_events(r2)), json.dumps([gw.calls, steer_events(r2)]))
+
+out, gw, r2 = under_gateway("sy3426-endedtwin",
+                            [("sess-sy3426-closed", 5, "2026-12-07T00:00:00+00:00"),
+                             ("sess-sy3426-open", 77, None)],
+                            {"status": "queued", "execution_generation": 77})
+check("b/ended + open twin: the closed row is NOT counted (no ambiguity) — push the OPEN row",
+      len(gw.calls) == 1 and gw.calls[0]["session_id"] == "sess-sy3426-open"
+      and gw.calls[0]["execution_generation"] == 77
+      and inbox_lines(r2) == [], json.dumps([gw.calls, inbox_lines(r2)]))
+
+out, gw, r2 = under_gateway("sy3426-raises", [("sess-sy3426-e", 9, None)],
+                            RuntimeError("boom in the transport — never rides out"))
+check("b/a raising client never escapes: queued with a bounded reason (R4, secret-leak law)",
+      len(gw.calls) == 1 and "queued" in out.get("delivery", "")
       and any(e["event"] == "steer.queued" and e.get("push_reason") == "transport_error"
               for e in steer_events(r2)), json.dumps(steer_events(r2)))
 
-out, tr, r2 = real_seam_run(RuntimeError("boom in the transport"),
-                            [("sess-sy3426-r", 9)])
-check("seam: a raising transport never escapes — queued with a reason (R4)",
-      len(tr.calls) == 1 and "queued" in out.get("delivery", "")
-      and any(e["event"] == "steer.queued" and str(e.get("push_reason", "")).startswith("push error")
-              for e in steer_events(r2)), json.dumps(steer_events(r2)))
-
-# ================= (b) seam answers not delivered =================
-for label, reason, timed in (
-        ("no session row", "no open session row for the launched title", False),
-        ("two rows", "2 open session rows for the launched title (ambiguous)", False),
-        ("RPC error", "not_found", False),
-        ("timeout", "push timed out", True)):
-    wipe_sessions()
-    p1, p2 = RUNNING_PAIR()
-    with p1, p2:
-        _, r3, t3, _st = live_child_run("sy3426-b")
-        seed_session(t3, "sess-sy3426-b", 5)
-        seam = Seam({"delivered": False, "reason": reason,
-                     **({"timed_out": True} if timed else {})})
-        with patch.object(door, "_steer_push", seam):
-            ans = door.act_steer({"run_id": r3.name, "node": "b", "text": "queue me"})
-    lines = inbox_lines(r3)
-    check(f"b/{label}: exactly one inbox line in today's shape",
-          len(lines) == 1 and lines[0]["node"] == "b" and lines[0]["text"] == "queue me"
-          and set(lines[0]) == {"node", "text", "at"}, json.dumps(lines))
-    ev3 = steer_events(r3)
-    good = any(e["event"] == "steer.queued" and e.get("node") == "b"
-               and e.get("chars") == len("queue me") and e.get("push_reason") == reason
-               and (e.get("push_timed_out") is True if timed else "push_timed_out" not in e)
-               for e in ev3)
-    check(f"b/{label}: steer.queued carries the reason"
-          + (" and says the push timed out" if timed else ""), good, json.dumps(ev3))
-    check(f"b/{label}: reply keeps the queue wording",
-          ans.get("ok") is True and ans.get("delivery", "").startswith("queued"), json.dumps(ans))
+out, gw, r2 = under_gateway("sy3426-timeout", [("sess-sy3426-t", 9, None)],
+                            {"status": "queued", "execution_generation": 77},
+                            sleep_s=0.8, timeout=0.3)
+lines = inbox_lines(r2)
+check("b/real timeout in the client: queued fallback, exactly one inbox line in today's shape",
+      len(gw.calls) == 1 and len(lines) == 1 and lines[0]["node"] == "b"
+      and lines[0]["text"] == "under the wire" and set(lines[0]) == {"node", "text", "at"},
+      json.dumps([gw.calls, lines]))
+check("b/real timeout: steer.queued says so (push_timed_out) and the reply keeps queue wording",
+      any(e["event"] == "steer.queued" and e.get("push_reason") == "push timed out"
+          and e.get("push_timed_out") is True for e in steer_events(r2))
+      and out.get("ok") is True and out.get("delivery", "").startswith("queued"),
+      json.dumps([out, steer_events(r2)]))
 
 # ================= (c) every refusal: seam zero calls, nothing written =================
 CALLED = []
@@ -493,6 +474,21 @@ for rr in (r4, r5, r6, r7):
     check(f"c: no steer surface written under {rr.name}",
           inbox_lines(rr) == [] and steer_events(rr) == [])
 
+# ===== (c2) stale graph revision on a node ELIGIBLE for a real push =====
+# The (c) stale row steers a run with no live child; it passes even without
+# the pre-push gate. This one puts a proven live child AND its open session
+# row in place, so only the revision check can stop the RPC: the refusal must
+# make zero RPC calls and write nothing (mutation 1 catcher).
+out, gw, rS = under_gateway("sy3426-stale-live", [("sess-sy3426-sl", 77, None)],
+                            {"status": "queued", "execution_generation": 77},
+                            revision="999:deadbeefdeadbeef")
+check("stale-live: refused graph_revision_stale on a push-eligible node",
+      out.get("error") == "graph_revision_stale", json.dumps(out))
+check("stale-live: the refusal made ZERO RPC calls", gw.calls == [], json.dumps(gw.calls))
+check("stale-live: nothing written",
+      inbox_lines(rS) == [] and steer_events(rS) == []
+      and not (rS / "restart.request").exists(), json.dumps(steer_events(rS)))
+
 # ================= (d) pending node: queues without the seam =================
 p1, p2 = RUNNING_PAIR()
 with p1, p2:
@@ -508,30 +504,23 @@ with p1, p2:
           and all("push_reason" not in e for e in steer_events(r9)), json.dumps(steer_events(r9)))
 
 # ================= (e) the amended-away caveat stays truthful =================
-p1, p2 = RUNNING_PAIR()
-with p1, p2:
-    ridA, rA = make_run("sy3426-e")
-    titleA = f"wf:{ridA}:gone#a1"
-    pidA = stub_child(titleA)
-    (rA / "nodes" / "gone.json").write_text(json.dumps(
-        {"status": "running", "pid": pidA, "skey": f"wf:{ridA}:gone", "attempt": 1,
-         "log_path": "logs/gone.a1.log"}))
-    graphA = json.loads((rA / "graph.json").read_text())
-    graphA["nodes"] = [n for n in graphA["nodes"] if n["id"] != "c"]
-    (rA / "graph.json").write_text(json.dumps(graphA))
-    seam = Seam({"delivered": True, "session_id": "sess-sy3426-e"})
-    with patch.object(door, "_steer_push", seam):
-        ans = door.act_steer({"run_id": ridA, "node": "gone", "text": "amended-away push"})
-    check("e: amended-away live child: a delivered push is the delivery",
-          ans.get("ok") is True and "accepted" in ans.get("delivery", "").lower()
-          and inbox_lines(rA) == [] and len(seam.calls) == 1, json.dumps(ans))
-    seam = Seam({"delivered": False, "reason": "no open session row for the launched title"})
-    with patch.object(door, "_steer_push", seam):
-        ans = door.act_steer({"run_id": ridA, "node": "gone", "text": "amended-away queue"})
-    check("e: a failed push leaves the inbox pull as the only channel (caveat intact)",
-          ans.get("ok") is True and ans.get("delivery", "").startswith("queued")
-          and "amended away" in ans.get("delivery", "")
-          and "inbox pull" in ans.get("delivery", ""), json.dumps(ans))
+# A PROVEN live child whose graph entry an amend removed (O-9 handle): the
+# delivered push is the delivery; a failed push leaves the inbox pull as the
+# only channel. Both below the real transport.
+out, gw, rA = under_gateway("sy3426-gone-ok", [("sess-sy3426-gone", 77, None)],
+                            {"status": "queued", "execution_generation": 77},
+                            mode="gone")
+check("e: amended-away live child: a delivered push is the delivery",
+      out.get("ok") is True and "accepted" in out.get("delivery", "").lower()
+      and inbox_lines(rA) == [] and len(gw.calls) == 1, json.dumps([out, gw.calls]))
+out, gw, rA = under_gateway("sy3426-gone-queue", [],
+                            {"status": "queued", "execution_generation": 77},
+                            mode="gone")
+check("e: a failed push leaves the inbox pull as the only channel (caveat intact)",
+      out.get("ok") is True and out.get("delivery", "").startswith("queued")
+      and "amended away" in out.get("delivery", "")
+      and "inbox pull" in out.get("delivery", "")
+      and gw.calls == [] and len(inbox_lines(rA)) == 1, json.dumps([out, gw.calls]))
 
 for p in CHILDREN:
     p.terminate()
