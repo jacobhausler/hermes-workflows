@@ -6,8 +6,7 @@ Pins: every CI job names the SAME digest-pinned hw-ci image; the shard matrix
 is exactly range(SHARDS) and the lane names agree; the build job reads the core
 pin from .github/workflows/ci.yml with the same expression every CI job uses to
 assert it; `gates` merges every lane, demands plugin-contract by name; no `uses:`
-anywhere under .forgejo/workflows; the publish tree never ships .forgejo/ (nor does the release ZIP, so the
-unpacked package SKIPs this file).
+anywhere under .forgejo/workflows; the publish tree never ships .forgejo/.
 Stdlib only; prints PASS/FAIL lines, exit 0 = green.
 """
 import re
@@ -19,12 +18,6 @@ CI = ROOT / ".forgejo" / "workflows" / "ci.yml"
 IMG = ROOT / ".forgejo" / "workflows" / "ci-image.yml"
 GH = ROOT / ".github" / "workflows" / "ci.yml"
 fails = []
-
-if not CI.exists():
-    # .forgejo/ is source-only: neither the release ZIP nor the publish tree
-    # carries it, so an unpacked package has nothing to check.
-    print("SKIP .forgejo/ is source-only (absent from this tree)")
-    sys.exit(0)
 
 
 def check(name, ok, detail=""):
@@ -68,10 +61,8 @@ for path in sorted((ROOT / ".forgejo" / "workflows").glob("*.yml")):
     check(f"{path.name}: runs on the hwci label only",
           set(re.findall(r"runs-on: (\S+)", text)) == {"hwci"})
 
-import importlib.util  # noqa: E402
-_spec = importlib.util.spec_from_file_location("_make_public_mwm7b", ROOT / "scripts" / "make_public.py")
-make_public = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(make_public)
+sys.path.insert(0, str(ROOT / "scripts"))
+import make_public  # noqa: E402
 check("publish tree excludes .forgejo/",
       make_public.excluded(".forgejo/workflows/ci.yml") and make_public.excluded(".forgejo/image/Dockerfile"))
 

@@ -406,6 +406,9 @@ EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
                     "wf.py"}
 # Checkout-only tests stay in repository CI, not the release's test glob.
 SOURCE_ONLY_TESTS = {
+    # est-mwm7b: checks the source-only .forgejo/ CI tree and executes
+    # source-only scripts/make_public.py; neither exists at an unpacked root.
+    "tests/test_forgejo_ci_mwm7b.py": "checks source-only .forgejo/ and imports scripts/make_public.py",
     "tests/test_diagram_law.py": "needs diagrams/README.md and the source-only renderer",
     "tests/test_example_census_fanout.py": "imports source-only scripts/make_public.py",
     # #704: the example-shape pin spec-loads the source-only publish auditor to reuse

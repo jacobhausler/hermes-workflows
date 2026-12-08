@@ -9,6 +9,8 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_ONLY_TESTS = {
+    # est-mwm7b: forge CI contract — source-only .forgejo/ + make_public.py
+    "tests/test_forgejo_ci_mwm7b.py",
     "tests/test_diagram_law.py", "tests/test_example_census_fanout.py",
     "tests/test_example_issue_to_pr.py", "tests/test_example_release_lifecycle.py",
     # #704 suite-arrival: same shape as the example-test siblings — loads the
