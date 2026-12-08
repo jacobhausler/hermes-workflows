@@ -1788,10 +1788,16 @@ def _wake_append(run, rec):
         with open(run / "wake.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return True
-    except OSError as e:              # probe un-writable: loud on stderr, never fatal
-        print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
-              file=sys.stderr, flush=True)
-        return False
+    except Exception as e:            # est-sy342.46 r6 (R6): the APPEND itself
+        try:                          # may die ANY way — OSError (ENOSPC,
+            print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
+                  file=sys.stderr, flush=True)
+        except Exception:             # EPIPE, CLOSED-stream ValueError) or a
+            pass                      # UnicodeEncodeError from a non-UTF-8
+        return False                  # locale (ValueError class, not OSError).
+                                      # Any append fault, like any report
+                                      # fault, must never change the delivery
+                                      # disposition the caller already earned.
 
 def _wake_rev(run):
     """Durable amendment generation: how many graph.amended events the run's own
@@ -2785,6 +2791,61 @@ def _notice_settle(run, tid):
     except Exception:
         pass
 
+def _notice_abandon(run, tids):
+    """est-sy342.46 r3 (R6/R8): the settle seam's twin of _notice_settle. A
+    deferral's life ends with the runner: docs/notice-ledger.md — it becomes
+    `dropped` when the last attempt dies, never later than the runner itself.
+    When the terminal ladder EXHAUSTS, the settle row is that last boundary;
+    no subsequent miss can name a deferral's tid and flip it after the runner
+    is gone (the flip loop lives in _notice_miss) — the marker would promise a
+    re-drive forever that the dedupe law already forbids. Close those rows as
+    dropped alongside the settle append, naming each loss on events.jsonl and
+    stdout exactly like _notice_miss does (est-sy342.46 r4: a flip the
+    loss-readers cannot see is a silent loss). r6 (est-tuabe): the r3 filter
+    named only the tid carried in tid_out["tid"], and an amend between an
+    early rung and the final one recomputes the id mid-ladder — the OLD tid's
+    rows strand with no boundary left to name them, the same class r3 killed
+    one seam wider. So the abandonment names EVERY id the ladder carried at a
+    delivery-result boundary (`tid_out["tids"]`): exactly the instances whose
+    rung-armed promises died with this ladder. NOT marker-wide and NOT
+    event-wide — a deferral another arm holds (an open cascade record, an
+    armed trailing re-check — the last-boundary drain's, §8/§8c) rides a tid
+    this ladder never carried, and flipping it here would steal the drain's
+    final re-drive (r6 measured it: a marker-wide read reds §8's refused and
+    §8b's delivered faces). Fail-open like every marker write."""
+    try:
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        flipped = []
+        for r in rows:
+            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                    and r.get("tid") in tids):
+                r["outcome"] = "dropped"
+                flipped.append(r)
+        if flipped:
+            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+            # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
+            # silent loss — name each closed deferral exactly like _notice_miss
+            # would, from the row's own fields, after the durable write. The
+            # ordinary path flipped its rows inside _notice_miss already, so
+            # this fires only for the abandonment and never duplicates.
+            # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
+            # forfeits its own line only; every flipped row's events.jsonl
+            # name is attempted regardless of an earlier stdout fault.
+            for r in flipped:
+                cls = r.get("class") or "unknown"
+                try:
+                    log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+                except Exception:
+                    pass
+                try:
+                    emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
 def _notice_drop_suffix(run):
     """The finalize line's tail (E11 acceptance: a later failed delivery
     appends notice_drop=<class> next to run.done) — the LAST recorded miss
@@ -2953,7 +3014,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         return [], {}
 
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
-           retry_queued=None):
+           retry_queued=None, tid_out=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
     (tests, CLI, tool hosts without a session env) writes NOTHING — the door's
     silent degradation, unchanged. The transition instance (B3 law) is a
@@ -2996,6 +3057,20 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     miss with a re-drive armed says
     notice.deferred with the retry handle; any other miss says notice.drop,
     the loss main reported.
+    `tid_out` (optional dict) receives the instance id AT THE DELIVERY-RESULT
+    BOUNDARY under `tid_out["tid"]` — the moment `_wake_deliver` RETURNS a
+    disposition (any tri-state), before the ledger append that records it — and
+    every such id of the call sequence accumulates under `tid_out["tids"]`
+    (est-sy342.46 r6: a mid-ladder amend can recompute the id, and the
+    abandonment must be able to name the earlier ones). An
+    attempt that raises in preparation (a corrupt stamp) or inside the adapter
+    (endpoint expansion, the native seam) POSTS nothing, learns no disposition,
+    and never rides the carry. The terminal ladder carries it
+    into the settle seam (est-sy342.46): the id a send attempted is what the
+    settle stamps, and the probe may not re-derive it from wake.jsonl, because
+    a dead append erases exactly the row a re-derive would need. The dict
+    persists across rungs: each rung that returns a disposition refreshes it, so the
+    id settled is the last one with a delivery result.
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
@@ -3109,6 +3184,22 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         if event not in _WAKE_TEMPLATES:
             rec["catchall"] = True      # probe row is typed: template vs catch-all distinguishable
         rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner)   # tri-state row mirrors the outcome
+        if tid_out is not None:
+            tid_out["tid"] = tid     # the DELIVERY-RESULT boundary (est-sy342.46
+                                     # r2): only an attempt whose _wake_deliver call
+                                     # RETURNED a disposition rides the carry. A
+                                     # raise in notify's own prep or inside the
+                                     # adapter (endpoint expansion, the native seam)
+                                     # POSTs nothing and settles nothing; the publish
+                                     # sits BEFORE the append so a dead append still
+                                     # lets the POSTed id reach the settle (§3b).
+            tid_out.setdefault("tids", []).append(tid)   # est-sy342.46 r6 (est-tuabe):
+                                                         # the full list of ids the
+                                                         # ladder ATTEMPTED — an amend
+                                                         # can recompute the tid
+                                                         # mid-ladder, and every id
+                                                         # ever carried is a deferral
+                                                         # this ladder armed
         _wake_append(run, rec)
         # est-mnd (E10/E11): a SETTLED outcome (delivered or nowhere-ever —
         # the same classes the ledger dedupe treats as closed) moves the
@@ -15572,45 +15663,110 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     if graph is None and nodes is not None:
         graph = {"nodes": nodes}
     delays = _wake_terminal_retry_delays()
-    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays))
+    carried = {}
+    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays),
+                 tid_out=carried)
     if out == "undelivered":
         for i, delay in enumerate(delays):
             time.sleep(delay)
             out = notify(run, event, key=key, graph=graph,
-                         retry_queued=i + 1 < len(delays))
+                         retry_queued=i + 1 < len(delays), tid_out=carried)
             if out != "undelivered":
                 break
     if out == "undelivered":
-        _notify_terminal_exhausted(run, event)
+        _notify_terminal_exhausted(run, event, carried.get("tid"),
+                                   carried.get("tids"))
+    else:
+        # est-sy342.46 r7 (B1): the settle is the last boundary for EVERY
+        # deferral this ladder carried, on EVERY terminal exit — not only the
+        # exhausted one. A delivered/nowhere-ever exit settles its OWN id
+        # (disposition row + _notice_settle / _notice_miss); any EARLIER id an
+        # amend recomputed away ends here too, or its promise outlives the
+        # runner with nothing armed. Ids the ladder never carried (cascade
+        # records, trailing re-checks) stay the last-boundary drain's — §8/§8b.
+        _ids = [t for t in dict.fromkeys((carried.get("tids") or [])
+                                        + [carried.get("tid")]) if t]
+        # est-sy342.46 r9 (B1): the exempt instance is picked by IDENTITY, not by
+        # position. A slice assumed the id the exit settled rides LAST in carry
+        # order; an amend whose events.jsonl read fails open (the documented
+        # _wake_rev degradation: an unreadable ledger reads rev 0) recomputes the
+        # id BACKWARD, so the delivered generation rides FIRST in dedupe order —
+        # the slice then tombstoned an ACCEPTED delivery (the read model reported
+        # a wake that landed as a miss) and left the genuinely superseded id
+        # deferred with no boundary left to name it. The id the exit settles is
+        # the one its own delivery result published: carried["tid"] — and only
+        # when the exit IS such a result. r9 (B2): a "skipped" exit (the [SILENT]
+        # marker, a wake tier, the notice funnel) returns BEFORE that boundary,
+        # so it attempted nothing, settled nothing, and exempts nothing: every
+        # id the ladder carried closes, or a rung-armed deferral outlives the
+        # runner with no boundary left — §3j's class on the one exit §3j did not
+        # loop over.
+        _exit_tid = carried.get("tid") if out != "skipped" else None
+        _prior = [t for t in _ids if t != _exit_tid]
+        for t in _prior:                    # ledger view: close the open row
+            try:                            # under the dedupe law, per id
+                _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                                   "id": t, "delivered": None,
+                                   "error": "terminal ladder closed the instance "
+                                            f"(exit={out})",
+                                   "error_class": "retry_exhausted"})
+            except Exception:
+                pass
+        if _prior:
+            _notice_abandon(run, set(_prior))
     return out
 
 
-def _notify_terminal_exhausted(run, event):
+def _notify_terminal_exhausted(run, event, tid, tids=None):
     """est-sy342.22: the exit ladder ran out — SETTLE the instance that was
-    ATTEMPTED. The id comes back from the ladder's LAST try-later wake row,
-    never recomputed from the current graph: an amend landing during the
-    final send mints a generation that was never attempted, and stamping IT
-    closes the wrong row and dedupes the new generation's first wake (r807
-    must_fix 2 — main sends it). The settle row (delivered:None, error_class
-    retry_exhausted) closes the open row under the ledger's dedupe law, so an
-    owner reading wake.jsonl alone sees the final observed outcome on a run
-    with no boundary left. The LOSS itself was already named on marker/events/
-    stdout by the final attempt, whose retry_queued=False said nothing more
-    will re-drive. Fail-open: no attempted id, no settle row — the miss stays
-    visible as a try-later row exactly as before this seam."""
-    try:
-        rows, _ = _wake_ledger_read(run)
-        tid = next((r.get("id") for r in reversed(rows)
-                    if r.get("event") == event and r.get("delivered") is False
-                    and r.get("id")), None)
-        if tid is None:
-            return
-        _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
-                           "id": tid, "delivered": None,
-                           "error": "terminal retry ladder exhausted",
-                           "error_class": "retry_exhausted"})
-    except Exception:
-        pass
+    ATTEMPTED. The id is the one the LAST send carried, handed through the
+    ladder's `tid_out` seam; est-sy342.46 removed the ledger scan that used to
+    re-derive it. A scan settles the WRONG instance when a dead append left
+    the attempted row never recorded (WORKFLOW_WAKE_RECORD_FAILED): the stamp
+    rides an older open row, closes its retry path, and the instance the send
+    actually attempted stays nowhere in the probe (r807d carried follow-up,
+    reproduced by the append-fault adversarial). Never recomputed from the
+    current graph either: an amend landing during the final send mints a
+    generation that was never attempted, and stamping IT closes the wrong row
+    and dedupes the new generation's first wake (r807 must_fix 2 — main sends
+    it). The settle row (delivered:None, error_class retry_exhausted) closes
+    the open row under the ledger's dedupe law, so an owner reading wake.jsonl
+    alone sees the final observed outcome on a run with no boundary left. The
+    LOSS itself was already named on marker/events/stdout by the final
+    attempt, whose retry_queued=False said nothing more will re-drive.
+    Fail-open: no attempted id, no settle row — the miss stays visible as a
+    try-later row exactly as before this seam. The settle is also the LAST
+    boundary for the marker side: every deferral this ladder carried — the
+    earlier tids a mid-ladder amend recomputed included — resolves to
+    `dropped` here (est-sy342.46 r3/r6; _notice_abandon). r7: the settle rows
+    cover EVERY carried id (the ledger view must not lag the marker), and the
+    delivered/nowhere-ever exits gained the same closing leg in
+    _notify_terminal — no terminal exit may leave a ladder-owned deferral
+    open."""
+    if tid is None:
+        return
+    # est-sy342.46 r7 (B2): EVERY id this ladder carried gets the settle row,
+    # not just the last — a marker that says `dropped` while the ledger row
+    # stays try-later splits the two persisted views, and wake_tally then
+    # reports unsettled=1 with no runner left to settle it. Rows land in carry
+    # order; the last id (the one the final send attempted) rides last.
+    for t in [x for x in dict.fromkeys(list(tids or []) + [tid]) if x]:
+        try:
+            _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                               "id": t, "delivered": None,
+                               "error": "terminal retry ladder exhausted",
+                               "error_class": "retry_exhausted"})
+        except Exception:
+            pass
+    _notice_abandon(run, set(tids or []) | {tid})  # est-sy342.46 r3/r6: the
+                               # settle IS the last boundary for every deferral
+                               # this ladder carried — each resolves to dropped
+                               # here or never will. A tid-changing amend
+                               # mid-ladder leaves the earlier ids unnameable
+                               # by any later flip; deferrals of other arms
+                               # (cascade records, trailing re-checks) ride
+                               # tids this ladder never carried and the
+                               # last-boundary drain owns them.
 
 
 # ---------- CLI: validate (issue #474) ----------
