@@ -313,5 +313,8 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
           mirror(run).get("owner_routing", {}).get("owner") == "sess-a"
           and mirror(run)["owner_routing"].get("dispatched_by") == "duty",
           mirror(run).get("owner_routing", "<absent>"))
+    check("real probe: the parked mirror carries no via (the tag belongs to the answer)",
+          "via" not in mirror(run).get("owner_routing", {}),
+          mirror(run).get("owner_routing", "<absent>"))
 
 sys.exit(1 if failures else 0)
