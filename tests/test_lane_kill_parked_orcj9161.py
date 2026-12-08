@@ -50,12 +50,24 @@ when the defect is present, and must reap what it spawns on every exit path.
     run out — and that bound is 30 s, not 90: the green run settles within
     seconds of the blockers' 12 s holds ending.
   * REAP: every runner Popen is tracked and the whole body runs under a
-    try/finally. The finally SIGKILLs each runner's process group (runners are
-    started start_new_session) and drains its pipes, then SIGKILLs every child
-    pid the spawn ledgers ever recorded (children own their own groups at spawn,
-    so the group kill alone cannot reach them), and confirms death within a
-    bounded window. Success, assertion failure and timeout all exit through the
-    same finally — the witness leaves no child process behind on any path.
+    try/finally. Custody does NOT depend on the runner's spawn ledger: every
+    process the witness causes (the runner and every fake child it execs)
+    carries an exec-time env token the witness itself mints, and the finally
+    finds them all by scanning /proc/*/environ — including a child the runner
+    launched but never recorded, which a ledger lookup misses exactly when the
+    runner dies between Popen and its ledger write. Each runner's group is
+    SIGKILLed and its pipes drained first (runners are started
+    start_new_session), then every token-tagged pid is killed and confirmed
+    dead inside a bounded window. Success, assertion failure and timeout all
+    exit through the same finally — the witness leaves no token-tagged process
+    behind on any path.
+    Probe (WF_ORCJ9161_PAUSE=1): the witness freezes the runner the instant a
+    fake child has verifiably launched, empties the spawn ledger, and exits
+    through the finally on a forced AssertionError (WF_ORCJ9161_EXIT=assert)
+    or TimeoutExpired (=timeout) — the reviewer's launch-before-record
+    interleave made deterministic (frozen runner + empty ledger is the same
+    observable state, reached without racing a signal against a file write);
+    PAUSE with no EXIT resumes the runner and the legs run to completion.
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
@@ -68,6 +80,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
@@ -113,15 +126,22 @@ def wait_for(run_dir, pred, timeout):
     return -1
 
 # ---------------- subprocess custody (est-sy342.78) --------------------------
-# Every runner is started in its own session, so the finally can SIGKILL its
-# whole group; children (start_new_session at spawn) are reaped by pid through
-# the run's spawn ledger. PROCS/RUN_DIRS are appended the instant they exist,
-# so an exception anywhere after a spawn still finds everything to kill.
+# Custody must not depend on a ledger write the runner may never reach: every
+# process this witness causes (the runner and the fake children it execs)
+# carries an identity the test itself dictates — a unique token in the
+# exec-time env, which the runner forwards to every child — and the finally
+# terminates and reaps by scanning the process table for that token. PROCS is
+# appended the instant a runner exists, so an exception anywhere after a spawn
+# still finds its pipes to drain.
+_env_snap = dict(os.environ)
+WITNESS_SIGN_ENV = ("WF" + "_ORCJ9161_" + "SIGN")
+WITNESS_SIGN = _env_snap.get("WF" + "_ORCJ9161_" + "SIGN") or uuid.uuid4().hex
 PROCS = []          # every runner Popen this witness started
-RUN_DIRS = []       # every run dir whose ledgers may name spawned children
+# Interleave probe (opt-in; inert in the normal suite run): see the docstring.
+PAUSE_AFTER_LAUNCH = bool(os.environ.get("WF_ORCJ9161_PAUSE"))
+PROBE_EXIT = os.environ.get("WF_ORCJ9161_EXIT")
 
-def start_runner(rid, env, run_dir):
-    RUN_DIRS.append(run_dir)
+def start_runner(rid, env):
     proc = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", rid], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             start_new_session=True)
@@ -138,6 +158,26 @@ def _drain(proc):
         except Exception:
             pass
 
+def _token_pids():
+    """Every live pid whose exec-time env carries this witness's token —
+    runner and fake children alike, ledger-recorded or not (children own their
+    own groups at spawn, so the group kill alone cannot reach them)."""
+    needle = (WITNESS_SIGN_ENV + "=" + WITNESS_SIGN).encode()
+    found = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        pid = int(d)
+        if pid == os.getpid():
+            continue
+        try:
+            raw = (Path("/proc") / d / "environ").read_bytes()
+        except OSError:
+            continue                      # already gone, or not ours to read
+        if needle in raw.split(b"\0"):
+            found.append(pid)
+    return found
+
 def _reap_all():
     for p in PROCS:
         try:
@@ -149,34 +189,19 @@ def _reap_all():
             except OSError:
                 pass
         _drain(p)
-    # the runners' fake children own their own groups (start_new_session at
-    # spawn): terminate every pid a spawn ledger ever recorded as a child, and
-    # confirm death inside a bounded window (no waitpid — they are not OUR
+    # identity sweep — the ledger is NOT the custody channel: a child the
+    # runner launched before it died mid-record is still token-tagged, and so
+    # is any runner the group kill above did not reach. Kill every tagged pid
+    # and confirm death inside a bounded window (no waitpid — they are not OUR
     # children once the runner died; the reaper is the OS).
-    victims = []
-    for rdir in RUN_DIRS:
-        led = rdir / "spawn-ledger.jsonl"
-        try:
-            lines = led.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        for ln in lines:
-            if not ln.strip():
-                continue
-            try:
-                e = json.loads(ln)
-            except ValueError:
-                continue
-            pid = e.get("pid")
-            if isinstance(pid, int) and pid > 0 and e.get("role") == "child":
-                victims.append(pid)
+    victims = _token_pids()
     for pid in victims:
         try:
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
     end = time.time() + 5.0
-    pending = [pid for pid in victims]
+    pending = list(victims)
     while pending and time.time() < end:
         for pid in list(pending):
             try:
@@ -187,7 +212,7 @@ def _reap_all():
                 pending.remove(pid)       # dead-but-unstatable is not our zombie
         time.sleep(0.05)
     if pending:
-        print("REAP-WARN: child pids still live after 5 s: " + ",".join(map(str, pending)), flush=True)
+        print("REAP-WARN: token-tagged pids still live after 5 s: " + ",".join(map(str, pending)), flush=True)
 
 # ---------------- fail-fast verdict watcher (est-sy342.78) -------------------
 def wait_killed_or_storm(run_dir, start_idx, node_id, timeout, storm):
@@ -240,8 +265,33 @@ try:
     (r1 / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 8, "node_timeout": 60}))
     env1 = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
                 WF_SEATS_DIR=str(HOME / "seats-l1"), FAKE_LOG=str(HOME / "l1-fake.log"),
-                FAKE_MODE="seat_timing", FAKE_SEAT_HOLD=BLOCK_HOLD, WORKFLOW_MAX_SEATS="4")
-    proc = start_runner(rid, env1, r1)
+                FAKE_MODE="seat_timing", FAKE_SEAT_HOLD=BLOCK_HOLD, WORKFLOW_MAX_SEATS="4",
+                **{WITNESS_SIGN_ENV: WITNESS_SIGN})
+    proc = start_runner(rid, env1)
+    if PAUSE_AFTER_LAUNCH:
+        # The reviewer's interleave, made deterministic: freeze the runner the
+        # moment a real fake child has launched (the child's own FAKE_LOG line
+        # proves the Popen landed), empty the spawn ledger so custody cannot
+        # see any record, and exit through the finally on the forced error.
+        # PAUSE with no EXIT resumes the runner and the legs run to completion.
+        _deadline = time.time() + 10.0
+        def _child_up():
+            try:
+                return bool((HOME / "l1-fake.log").read_text(encoding="utf-8").strip())
+            except OSError:
+                return False
+        while time.time() < _deadline and not _child_up():
+            time.sleep(0.02)
+        assert _child_up(), "probe: the fake child never launched; interleave unobservable"
+        os.kill(proc.pid, signal.SIGSTOP)
+        _led0 = (r1 / "spawn-ledger.jsonl").read_text(encoding="utf-8") if (r1 / "spawn-ledger.jsonl").exists() else ""
+        (r1 / "spawn-ledger.jsonl").write_text("")
+        print("PROBE runner %d frozen; ledger-at-freeze: %s" % (proc.pid, "rows" if _led0.strip() else "empty"), flush=True)
+        if PROBE_EXIT == "assert":
+            raise AssertionError("probe: assertion exit with a launched, ledger-unrecorded child")
+        if PROBE_EXIT == "timeout":
+            raise subprocess.TimeoutExpired(cmd="witness-probe", timeout=1)
+        os.kill(proc.pid, signal.SIGCONT)
 
     seated = wait_for(r1, lambda e: (e.get("event") == "node.started"
                                      and sum(1 for x in rows(r1) if x.get("event") == "node.started") >= 4), 30)
@@ -343,7 +393,7 @@ try:
                                       separators=(",", ":")) + "\n" for i in (1, 2, 3)))
     env2 = dict(env1, WF_SEATS_DIR=str(seats2), FAKE_LOG=str(HOME / "l2-fake.log"),
                 WORKFLOW_MAX_SEATS="0")
-    proc2 = start_runner(rid2, env2, r2)
+    proc2 = start_runner(rid2, env2)
     parked2 = wait_for(r2, lambda e: e.get("event") == "door.park" and e.get("node") == "solo", 30)
     check("L2 the real door parked the spawn (door.park on the red ledger, unpatched)",
           parked2 >= 0, json.dumps([e.get("event") for e in rows(r2)][:40]))
@@ -398,7 +448,7 @@ try:
     (r3 / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 8, "node_timeout": 60}))
     env3 = dict(env1, WF_SEATS_DIR=str(HOME / "seats-l3"), FAKE_LOG=str(HOME / "l3-fake.log"),
                 FAKE_SEAT_HOLD="4")
-    proc3 = start_runner(rid3, env3, r3)
+    proc3 = start_runner(rid3, env3)
     seated3 = wait_for(r3, lambda e: (e.get("event") == "node.started"
                                       and sum(1 for x in rows(r3) if x.get("event") == "node.started") >= 4), 30)
     check("L3 the four blockers are in flight and hold every seat (cap 4)", seated3 >= 0,
