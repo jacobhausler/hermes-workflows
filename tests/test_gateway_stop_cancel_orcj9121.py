@@ -30,7 +30,8 @@ reads BOTH receipt fields (the installed gateway's cancelled receipt is the
 pair status "terminal" + outcome "cancelled"; "cancelled" is not a status);
 settled requires affirmative readback (running explicitly false, pending
 explicitly present), never drops refused/unverified cancel evidence, and
-post-action reads never cancel an admission this attempt never observed.
+post-action reads are readback only — they never cancel and never expand the
+pre-interrupt admission snapshot that revival attribution is measured against.
 The OS-side kill
 (runner killpg + orphan sweep), the marker/event ordering and the run_child
 watch loop are unchanged; this pass only adds the gateway half.
@@ -726,6 +727,41 @@ check("S the post-action read sends no prompt.cancel for an unattributed admissi
       methods(fake) == ["session.resume", "session.interrupt", "session.resume"], methods(fake))
 check("S an independently queued admission blocks settle (queue_not_drained)",
       "settled" not in note and "queue_not_drained" in note, note)
+
+# ==== T: post-action reads are READBACK ONLY — they never expand attribution ====
+# HOLD 7526403707 item 1 (the reviewer's sequence, forced for BOTH verbs): the
+# initial snapshot runs generation 51 with only its started admission; the first
+# post-interrupt read STILL shows 51 running and first sees an independent
+# queued automation admission; the next read shows that admission started as
+# generation 52. An admission first seen on a read taken AFTER the first
+# interrupt is not this attempt's work: the pass sends exactly ONE
+# session.interrupt (for 51), never re-interrupts 52, and says
+# revival_unattributed — never attributable, never settled. Attribution rides
+# the pre-interrupt snapshot alone (test J is that positive control).
+for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
+                    ("kill", lambda i: door.act_kill({"run_id": i, "node": "b"}))):
+    rid16, _r16 = make_run("gst", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                         pid=stub_child(f"wf:{i}:b#a0"))})
+    wipe_sessions(); seed_session(f"wf:{rid16}:b#a0", "sess-b")
+    fake = FakeGateway([snap("sess-b", True, 51, [adm("A51", "started")]),
+                        {"status": "interrupted"},
+                        snap("sess-b", True, 51, [adm("A51", "started"), adm("Q52", "queued")]),
+                        snap("sess-b", True, 52, [adm("Q52", "started", gen=52)])],
+                       tail=snap("sess-b", False, 52, [adm("A51", "terminal"),
+                                                       adm("Q52", "terminal")]))
+    with_alive((True,))
+    try:
+        with dialing(fake):
+            outt = _act(rid16)
+    finally:
+        restore_alive()
+    note = json.dumps(outt)
+    ints = [kw.get("execution_generation") for m, kw, _p in fake.calls
+            if m == "session.interrupt"]
+    check(f"T {_verb}: an admission first seen after the interrupt buys no second interrupt",
+          ints == [51], (methods(fake), ints))
+    check(f"T {_verb}: the queued-then-started generation 52 is revival_unattributed, never settled",
+          "revival_unattributed" in note and "settled" not in note, note)
 
 for _p in CHILDREN:
     try:

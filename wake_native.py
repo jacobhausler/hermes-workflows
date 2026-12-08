@@ -336,9 +336,11 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
     present — plus a drained post-action queue and no lost cancel evidence;
     every re-read is terminal authority. A later generation may be
     interrupted a second time ONLY when independently attributable to this
-    same attempt: the admission running under it was observed by this pass.
-    Anything else about a later generation is reported ``revival_unattributed``
-    and left alone. Outcomes per session: ``settled`` (idle readback),
+    same attempt: the admission running under it was in the admission snapshot
+    taken BEFORE the first interrupt. Post-action reads are readback only —
+    they never expand that snapshot. Anything else about a later generation is
+    reported ``revival_unattributed`` and left alone. Outcomes per session:
+    ``settled`` (idle readback),
     ``revived_settled`` (attributable revival, re-interrupted, idle readback),
     ``stale`` (the gateway named our generation stale: the turn had already
     moved — we touched nothing past the fence), ``unresolved`` (with the
@@ -371,7 +373,11 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                     and row["admission_id"]}
 
         sid = entry["session_id"]
-        observed = set()
+        #: The admission snapshot taken BEFORE the first interrupt — the ONLY set
+        #: trusted for re-interruption. A post-action read is readback only (HOLD
+        #: 7526403707 item 1): an admission first seen on a read after that
+        #: interrupt is not this attempt's work, so no later read may expand it.
+        pre_interrupt = set()
         acted = set()   # queued admissions this pass has already sent prompt.cancel for
 
         def _bucket(key, aid):
@@ -397,7 +403,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             for aid in sorted(a for a, st in rows.items()
                               if st == "queued" and a not in acted):
                 acted.add(aid)
-                observed.add(aid)
+                pre_interrupt.add(aid)
                 try:
                     rcpt = await _rpc("prompt.cancel", session_id=sid, admission_id=aid)
                 except NativeAdmissionError:
@@ -421,7 +427,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             if not _same_session(snap, sid):
                 rep.update(outcome="unresolved", reason="identity_mismatch")
                 return
-            observed |= set(_rows(snap))
+            pre_interrupt |= set(_rows(snap))
             rep["generation_seen"] = snap.get("execution_generation")
             if snap.get("running"):
                 gen = snap.get("execution_generation")
@@ -453,7 +459,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                     if (rep["interrupted_generations"] and isinstance(g2, int)
                             and g2 not in rep["interrupted_generations"]):
                         started = {a for a, st in rows.items() if st == "started"}
-                        if started and started <= observed:
+                        if started and started <= pre_interrupt:
                             try:
                                 await _rpc("session.interrupt", session_id=sid,
                                            execution_generation=g2, hold_queue=True)
@@ -463,12 +469,10 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                                     return
                                 raise
                             rep["interrupted_generations"].append(g2)
-                            observed |= set(rows)
                             continue
                         rep.update(outcome="unresolved", reason="revival_unattributed",
                                    revival_generation=g2)
                         return
-                    observed |= set(rows)
                     left = deadline - loop.time()
                     if left <= CANCEL_POLL_S * 2:
                         raise NativeAdmissionError("budget_exhausted")
