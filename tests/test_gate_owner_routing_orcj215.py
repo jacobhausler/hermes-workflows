@@ -221,11 +221,9 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     wc = events(run, "gate.wait_owner_conflict")
     check("conflicted park: warn stayed at exactly one across the re-park",
           len(wc) == 1, events(run, "gate.wait_owner_conflict"))
-    # (est-sy342.18) the owner_routing echo itself now rides the real-child
-    # scenario; only this conflicted fixture can prove the mirror's CONFLICTS
-    # disclosure, so that is what this check keeps.
-    check("conflicted park: parked mirror discloses the conflicts",
-          bool(mirror(run).get("owner_routing", {}).get("conflicts")), mirror(run))
+    check("conflicted park: parked face echoed owner_routing",
+          mirror(run).get("owner_routing", {}).get("owner") == "sess-a"
+          and bool(mirror(run)["owner_routing"].get("conflicts")), mirror(run))
 
     # 7. (consumer law: unknown registration never replayed — the verdict-owns-the-
     #    record law) A conflicted check gate that times out commits its death
