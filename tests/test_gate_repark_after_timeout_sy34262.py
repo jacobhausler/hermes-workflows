@@ -36,6 +36,12 @@ Laws pinned here:
   4 [342.63, RED before] a multi-line, over-long stderr yields ONE line of at
      most 160 characters with no control characters, and a credential inside
      probe output is redacted by the ONE choke the error text already rides.
+     The invisible characters sit INSIDE the first 40 characters of the shown
+     line — U+0080 (C1 control), U+202E (bidi override), U+0007, U+2028 (line
+     separator) — so a leg whose fold did nothing cannot pass by clipping them
+     past character 160; the words on both sides of each must survive, and the
+     shown line must equal the folded text cut at 160 (the fold precedes the
+     clip, so the clip counts what the operator sees).
   F [342.63] a gate that ran no probe, and a timer (`wait_s`) gate, keep today's
      text byte-for-byte.
   C [342.63] the `gate.wait_timeout` EVENT keeps the tail stripped: the read model
@@ -53,6 +59,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -114,6 +121,9 @@ MSG.write_text("seeded-research phase failed: NotFoundError provider=research-fa
 PROBE = [str(home / "probe.sh")]
 ENV = {**os.environ, "HERMES_HOME": str(home), "WF_RUNS_ROOT": str(runs),
        "WF_ARGV_STABLE_ROOTS": str(home), "HERMES_WF_HERMES_BIN": "offline",
+       # the fixture's invisible characters ride the probe's stderr as UTF-8: pin
+       # the codec on both sides so no leg depends on the seat's locale.
+       "PYTHONUTF8": "1",
        "FAKE_LOG": str(home / "fake.log"), "FAKE_PROMPT_LOG": str(home / "prompts.log")}
 _seq = [0]
 
@@ -155,7 +165,7 @@ def drive(run, wait, eats=None):
 
 def events(run):
     try:
-        return [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
+        return [json.loads(l) for l in (run / "events.jsonl").read_text(encoding="utf-8").splitlines()]
     except FileNotFoundError:
         return []
 
@@ -170,11 +180,11 @@ def ts(run, event, node):
 
 
 def mirror(run):
-    return json.loads((run / "gates" / "w.parked.json").read_text())
+    return json.loads((run / "gates" / "w.parked.json").read_text(encoding="utf-8"))
 
 
 def rec(run):
-    return json.loads((run / "nodes" / "w.json").read_text())
+    return json.loads((run / "nodes" / "w.json").read_text(encoding="utf-8"))
 
 
 def probes():
@@ -194,15 +204,16 @@ def wait_terminal(rid, deadline_s=60.0):
 
 def failing(msg=None):
     """Reset the fixture probe to its failing phase (leg 1's release leg leaves the
-    flag behind, and every other leg needs the probe to keep saying no)."""
+    flag behind, and every other leg needs the probe to keep saying no). Written as
+    UTF-8 so a leg's invisible characters reach the probe regardless of locale."""
     FLAG.unlink(missing_ok=True)
     if msg is not None:
-        MSG.write_text(msg)
+        MSG.write_text(msg, encoding="utf-8")
 
 
 def jload(path):
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -319,7 +330,14 @@ if "G" in LEGS:
 
 # ---- 4 [342.63]: a long multi-line stderr collapses to one clean bounded line ----
 if "4" in LEGS:
-    failing("first line\nsecond line\twith tab\n" + "y" * 200 + "\x01tail-marker\n")
+    # The invisible characters sit WITHIN the first 40 characters of the line, and
+    # each is flanked by a visible word: a fold that does nothing cannot pass this
+    # leg by clipping the control past character 160 (the shape the first review
+    # caught — its only control sat past 200, outside the displayed window).
+    STDERR_4 = ("first line\nsecond line\twith tab\n"
+                "alpha\u2028beta\x07gamma\x80delta\u202e"
+                "epsilon" + "y" * 200 + "\n")
+    failing(STDERR_4)
     run = mkrun("longerr", WALL)
     boot(run)
     err = rec(run).get("error", "")
@@ -327,10 +345,18 @@ if "4" in LEGS:
     tail = err.split("; last probe exit 1: ", 1)[1] if "; last probe exit 1: " in err else ""
     check("\n" not in tail and len(tail) <= 160,
           f"ONE line, at most 160 characters (got {len(tail)})")
-    check(not re.search(r"[\x00-\x1f\x7f\u200b\ufeff]", tail),
-          f"no control characters survive: {tail!r}")
-    check(tail == ("y" * 200 + "tail-marker")[:160],
-          f"the LAST non-empty line, cleaned and clipped to the bound: {tail[:40]}...")
+    _cats = {unicodedata.category(c) for c in tail}
+    check(not [c for c in _cats if c[0] == "C" or c in ("Zl", "Zp")],
+          f"no control/format/surrogate/private-use/unassigned/line-or-paragraph-"
+          f"separator character survives: {tail!r}")
+    for _ch, _name in ((("\u2028"), "U+2028"), ("\x07", "U+0007"),
+                       ("\x80", "U+0080"), ("\u202e", "U+202E")):
+        check(_ch not in err, f"{_name} is absent from the decoded error")
+    check(all(w in tail for w in ("alpha", "beta", "gamma", "delta", "epsilon")),
+          f"the visible words on BOTH SIDES of every control are present: {tail[:60]}...")
+    check(tail == ("alpha beta gamma delta epsilon" + "y" * 200)[:160],
+          "the fold happens BEFORE the clip: the shown line is the cleaned text cut "
+          f"at 160 (got {tail[-20:]!r} at the cut)")
     # and the ONE redaction choke the error text already rides covers the tail too
     MSG.write_text("provider rejected the request: Authorization: Bearer ***")
     run = mkrun("redact", WALL)

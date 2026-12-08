@@ -26,6 +26,7 @@ import fcntl
 import hashlib
 import math
 import importlib.util
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -14071,6 +14072,30 @@ def gate_owner_routing(run):
     return {"owner": owner, "dispatched_by": dispatched, "env": env, "conflicts": conflicts}
 
 
+_PROBE_TAIL_CHARS = 160          # what ONE probe line may cost the operator
+
+
+def _probe_line_for_operator(text):
+    """The one line of probe output the timeout diagnostic shows, cleaned and
+    bounded (est-sy342.63). EVERY character in a Unicode general category that
+    starts with C (Cc control, Cf format, Cs surrogate, Co private-use, Cn
+    unassigned) or is Zl/Zp (line/paragraph separator) becomes one space, then
+    whitespace runs collapse to one space: a hand-listed range was the first cut
+    and it leaked U+0080 (C1 control) and U+202E (bidi override), which are as
+    invisible in a terminal as C0 and just as able to make the reader's column
+    count lie. The fold runs BEFORE the clip, so the bound counts characters the
+    operator actually sees. Lines are selected by LF alone: an in-line U+2028 or
+    U+0085 must reach the fold rather than silently move the boundary the reader
+    never learns about. Returns '' for a tail with nothing displayable in it."""
+    def fold(line):
+        return "".join(" " if (cat := unicodedata.category(ch))[0] == "C"
+                       or cat in ("Zl", "Zp") else ch for ch in line)
+    for line in reversed(str(text or "").split("\n")):
+        if shown := " ".join(fold(line).split()):
+            return shown[:_PROBE_TAIL_CHARS]
+    return ""
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the operator hold (kind="hold" — sprint101 #14):
@@ -14285,22 +14310,18 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             # tail; the OPERATOR face is the error text that status ships as
             # `failed_nodes[].error`. So a check gate that dispatched a probe
             # ends its failure text with that probe's exit code and ONE bounded
-            # line of its stderr: the last non-empty line, control characters
-            # folded to spaces, 160 chars max. A gate that ran no probe, and a
-            # timer gate, keep today's text — there is no exit code to name. The
-            # string goes down save_node's redact-then-clip choke (`_clip_record`),
-            # so a credential inside probe output is scrubbed on the way to the
-            # record, the wake and the status reply: no second redaction here.
+            # line of its stderr — `_probe_line_for_operator`: the last non-empty
+            # line, every invisible character folded to a space BEFORE the cut at
+            # 160, so the bound counts what the operator reads. A gate that ran no
+            # probe, and a timer gate, keep today's text — there is no exit code to
+            # name. The string goes down save_node's redact-then-clip choke
+            # (`_clip_record`), so a credential inside probe output is scrubbed on
+            # the way to the record, the wake and the status reply: no second
+            # redaction here.
             _lp = last.get("last_exit")
             if kind == "check" and isinstance(_lp, int):
-                for _line in reversed(str(last.get("stderr_tail") or "").splitlines()):
-                    # control characters (the probe's own \r, \x01, BOM, ZWSP) fold to
-                    # ONE space and the split() collapses runs: the tail is one line,
-                    # never a multi-line blob, by construction.
-                    if (_tail := " ".join(re.sub(r"[\x00-\x1f\x7f\u200b\ufeff]+", " ",
-                                                    _line).split())):
-                        _err += f"; last probe exit {_lp}: {_tail[:160]}"
-                        break
+                if (_tail := _probe_line_for_operator(last.get("stderr_tail"))):
+                    _err += f"; last probe exit {_lp}: {_tail}"
                 else:
                     _err += f"; last probe exit {_lp}"
             save_node(run, gate, byid, {"status": "failed", "error": _err, "output": out})
