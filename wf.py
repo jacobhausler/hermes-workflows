@@ -8147,8 +8147,9 @@ PROCREE_TERM_GRACE_S = 1.0   # SIGTERM grace inside a quarantine before SIGKILL 
 # REMOVED (review #777 round 2): descendants attach at unbounded times over
 # a spawn's life, so any shared snapshot can predate one, and once the
 # intermediary dies that descendant's ancestry is unrecoverable (#61b B1) —
-# a watch must read FRESH every tick. Coalescing that read needs a design
-# that preserves while-attached attribution; est-40zxg.17 keeps it open.
+# a watch must read FRESH every tick. Coalescing that read needed a design
+# that preserves while-attached attribution: est-40zxg.17 ships it as the
+# targeted subtree read under _proc_children_of, not as a shared snapshot.
 _CUE_LOCK = threading.Lock()          # dict touch only — never across a fetch
 _CUE_FETCHERS = {}                    # key -> (fetch, last-demand monotonic);
                                       # the fold cycle evicts expired keys
@@ -8441,6 +8442,81 @@ def _proc_snapshot():
             out[pid] = (ppid, pgid)
     return out
 
+_PROC_TARGETED_OK = None  # est-40zxg.17: one-shot CONFIG_PROC_CHILDREN probe
+
+def _proc_targeted_supported():
+    """Can /proc/<pid>/task/<tid>/children be read (CONFIG_PROC_CHILDREN=y)?
+    Probed ONCE per runner process — the answer cannot change mid-life and a
+    re-probe would add back, per tick, the very reads this saves. False keeps
+    every walk on the whole-table snapshot path (macOS/BSD and kernels
+    without the feature): exactly the pre-fix shape."""
+    global _PROC_TARGETED_OK
+    if _PROC_TARGETED_OK is None:
+        ok = False
+        try:
+            tids = os.listdir("/proc/self/task")
+        except OSError:
+            tids = []
+        for tid in tids:
+            try:
+                Path(f"/proc/self/task/{tid}/children").read_text(errors="replace")
+                ok = True
+                break
+            except OSError:
+                continue
+        _PROC_TARGETED_OK = ok
+    return _PROC_TARGETED_OK
+
+def _proc_children_of_targeted(pid):
+    """est-40zxg.17: the spawn's OWN subtree, read bottom-up through
+    /proc/<pid>/task/<tid>/children, frontier-expanded over every tid of
+    every pid reached — the cost scales with the subtree, not with the
+    host's live-pid count. The children list is the same ppid view the
+    snapshot samples, only read per-task instead of whole-table: attribution
+    is bounded by the identical while-attached window (#61b B1) and the read
+    is FRESH every call — no cross-tick cache (review #777 round 2 removed
+    the shared ride rather than trade false-clean verdicts for read counts;
+    this removes the reads instead). Same verdict space as the snapshot
+    walk: zombie = dead (excluded), a vanished row is honest absence
+    (skipped), an unreadable row or file answers None so the caller falls
+    back to the snapshot walk — which carries the #61b B2 fail-closed law
+    verbatim. Sums over EVERY tid of each frontier pid."""
+    rest = _proc_stat_rest(pid)
+    if not isinstance(rest, list) or not rest or rest[0].startswith("Z"):
+        return None            # leader gone/zombie/unreadable: the snapshot decides
+    found, stack = set(), [pid]
+    while stack:
+        cur = stack.pop()
+        try:
+            tids = os.listdir(f"/proc/{cur}/task")
+        except (FileNotFoundError, ProcessLookupError):
+            continue           # died mid-walk: its children reparented the same moment
+        except OSError:
+            return None        # unknown: fail through to the snapshot's law
+        for tid in tids:
+            try:
+                kids_txt = Path(f"/proc/{cur}/task/{tid}/children").read_text(errors="replace")
+            except (FileNotFoundError, ProcessLookupError):
+                continue       # thread gone mid-walk: same reparent moment
+            except OSError:
+                return None
+            for tok in kids_txt.split():
+                if not tok.isdigit():
+                    continue
+                c = int(tok)
+                if c in found or c == os.getpid():
+                    continue
+                crest = _proc_stat_rest(c)
+                if crest is _PROC_ROW_GONE:
+                    continue   # vanished between list and row: honest absence
+                if not isinstance(crest, list) or not crest:
+                    return None        # unreadable/malformed: the snapshot decides
+                if crest[0].startswith("Z"):
+                    continue           # zombie = dead, the same law as the table
+                found.add(c)
+                stack.append(c)        # cycle-proof: a pid enters `found` once
+    return sorted(found)
+
 def _proc_children_of(pid):
     """The FULL live process SUBTREE under `pid` (not just direct children):
     a double-fork (+setsid) grandchild that reparents when the intermediary
@@ -8450,7 +8526,19 @@ def _proc_children_of(pid):
     reparent and vanish from this view — that is why run_child snapshots
     DURING the spawn's lifetime and persists the tracked set). Returns None
     when /proc is unreadable (#61b B2 — the caller fails closed, never 'no
-    children')."""
+    children'). On Linux with CONFIG_PROC_CHILDREN the answer comes from the
+    spawn's own subtree files (_proc_children_of_targeted, est-40zxg.17);
+    every other platform, kernel config, or unanswerable read lands on the
+    whole-table snapshot walk below — identical verdicts, one less storm."""
+    state = _proc_state()
+    if state == "none":
+        return []                  # no procfs: the snapshot's honest empty
+    if state == "unknown":
+        return None                # unreadable table: fail closed, unchanged
+    if _proc_targeted_supported():
+        kids = _proc_children_of_targeted(pid)
+        if kids is not None:
+            return kids
     snap = _proc_snapshot()
     if snap is None:
         return None
