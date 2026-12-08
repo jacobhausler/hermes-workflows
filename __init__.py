@@ -4823,6 +4823,41 @@ def _wait_foreign(args, st, resolved_via):
         out["resolved_via_note"] = note
     return out
 
+# wait-poll gate constants (perf lane wait-poll, measured on 2.4.1): a poll
+# tick is ONE stat of the run's exit receipt (~µs, no child process, no parse);
+# the full-read backstop keeps the base loop's own 2 s cadence, so a quiet long
+# wait derives exactly as often as the base loop did.
+_WAIT_POLL_FIRST_S = 0.1   # first tick gap after a full read; doubles per tick
+_WAIT_POLL_CAP_S = 0.4     # tick cap — deliberately NOT the base 2 s: the tick
+                           # is what notices the receipt between backstop reads,
+                           # so a 2 s cap would hand the fixed-2 s completion
+                           # latency straight back for any run that finishes
+                           # after the first few seconds. 0.4 s keeps the
+                           # worst-case receipt→return notice under half a
+                           # second at ANY point in the wait.
+_WAIT_FULL_S = 2.0         # full-read backstop: the base loop's sleep(2)
+
+
+def _wait_receipt_sig(r):
+    """The wait gate's cheap change signal: (mtime_ns, size) of the run's exit
+    receipt, None when absent. Stat-only — the receipt is the runner's ONE
+    terminal write per process (first verdict wins, wf.py write_runner_exit's
+    _EXIT_WRITTEN guard; a resumed runner unlinks it for a fresh verdict), so a
+    trigger on it is bounded to ~one extra derivation per verdict event — and
+    that derivation is the one that returns. The receipt is deliberately the
+    ONLY file watched: events.jsonl moves on every node commit, and a trigger
+    on it would make the derivation rate track run chattiness; progress-driven
+    states (held, all-settled) ride the backstop grid exactly as before. A MISS
+    is safe by construction: the backstop in act_wait still fires, so the
+    worst-case detection latency for anything this stat cannot see (a silently
+    dead runner releases its flock without writing a byte) stays exactly the
+    base loop's 2 s."""
+    try:
+        st = (r / "runner_exit.json").stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
 def act_wait(args):
     """Explicit resume/watch verb. Read-only status/list never spawn; wait may
     resume pending or interrupted work, then block while a verified runner lives."""
@@ -4883,8 +4918,45 @@ def act_wait(args):
         last_spawn, spawn_tries = time.time(), spawn_tries + 1
         _respawn_runner(r)
         return True
+    # The wait-poll gate (perf lane wait-poll): the base loop re-derived the
+    # ENTIRE read model every 2 s inside the gateway (~17 ms + one lock-probe
+    # child per tick, up to the 330 s self-yield) and noticed a finished run
+    # only at the next tick (measured: median 1.96 s / worst 2.19 s after
+    # runner_exit.json landed). A tick now costs ONE stat — the exit receipt's
+    # (mtime_ns, size), see _wait_receipt_sig — and a full derivation happens
+    # when (a) the receipt moved, so a finished run is noticed within the next
+    # sub-second tick at ANY point in the wait, or (b) _WAIT_FULL_S passed
+    # since the last full read: the BACKSTOP, which is the base loop's own 2 s
+    # cadence, so anything a stat cannot see (a silently dead runner releases
+    # its flock without writing a byte) is still caught within the base 2 s and
+    # a quiet long wait derives exactly as often as the base loop did. Every
+    # DECISION below stays byte-identical and still stands on ONE full
+    # run_state read (the A2 one-read law): the gate can only make that read
+    # happen sooner, never skip one the backstop owes, and never feeds a
+    # decision itself — the published answer always comes from THE one read.
+    sig = _wait_receipt_sig(r)
+    full_due = time.monotonic() + _WAIT_FULL_S
+    poll = _WAIT_POLL_FIRST_S
+    derive = True   # first tick: the post-revive truth, exactly as the base loop
+    def _pacing():
+        """The base loop's time.sleep(2) lived here: back off the TICK gaps
+        (0.1 → 0.2 → 0.4 s, capped) but never sleep past the full-read
+        backstop deadline, so the 2 s derivation grid is hit to the millisecond
+        and the tick gaps stay short enough to notice the receipt in time."""
+        nonlocal poll
+        time.sleep(min(poll, max(0.0, full_due - time.monotonic())))
+        poll = min(poll * 2, _WAIT_POLL_CAP_S)
     while True:
+        cur = _wait_receipt_sig(r)
+        if not (derive or cur != sig or time.monotonic() >= full_due):
+            _pacing()
+            continue
         st = run_state(r)
+        sig = cur   # the stat state the read began from: anything written during
+        # or after it re-trips the gate on the next tick (an extra read, never
+        # a skipped one — the safe direction)
+        full_due = time.monotonic() + _WAIT_FULL_S
+        derive = False
         alive = st.get("runner_live", False)   # THE ONE read (91b9a3de companion) —
         # a re-probe microseconds later can flip across a dying runner's flock and
         # leave status/alive disagreeing (the R6 regression shape).
@@ -4897,13 +4969,14 @@ def act_wait(args):
             if st["status"] == "interrupted" and top_alive \
                     and _respawn_throttled():
                 time.sleep(0.25)
+                derive = True   # the base loop re-read immediately here; keep that
                 continue
             return _echo(act_status(args, _derived=(r, st)))
         if time.time() - t0 > cap:
             return _echo({**act_status(args, _derived=(r, st)), "note": f"still running after {cap}s (wait again)"})
         if time.time() - t0 > seg:
             return _echo({**act_status(args, _derived=(r, st)), "note": f"still running after {int(time.time()-t0)}s — call wait again (self-yield at {int(seg)}s keeps us under the harness tool deadline)"})
-        time.sleep(2)
+        _pacing()
 
 # ---------- graph revision CAS (issue #19) ----------
 # The revision is DERIVED, never stored: "seq:sha16" over the run's own bytes
