@@ -81,16 +81,23 @@ when the defect is present, and must reap what it spawns on every exit path.
     land and the runner's own spawn.ledger.error(child) proves the record was
     owed and lost — nothing is truncated after the fact. The order is GATED,
     not observed: the runner is launched through a launcher of the probe's own
-    (a test-side hook over `ledger_row`, no production edit) that refuses to
-    ATTEMPT the child-row append until the child's latch file exists, under a
-    bounded wait, and records what it saw before attempting — so delaying the
-    latch inverts the record and reddens the leg. The witness then freezes the
-    runner and calls a REAL bounded wait that must time out and must CONSUME
-    its bound; WF_ORCJ9161_EXIT=assert exits through the finally on an
-    AssertionError and =timeout propagates that real TimeoutExpired verbatim
-    (never a hand-constructed one); PAUSE with no EXIT resumes the runner and
-    the legs run to completion. In every mode the finally must reap the stopped
-    runner and the launched, unrecorded, token-tagged child with no ledger.
+    (a test-side hook over `ledger_row`, no production edit) with ONE deadline
+    for the gated child-row append. A missing latch at the deadline is an
+    EXPLICIT FAILED WITNESS — the append is never attempted — and the hook
+    records what it saw before deciding, so delaying the latch inverts the
+    record and reddens the leg. The order row is evidence of ORDER only, never
+    the signal that an append happened: the witness WAITS, under a bound, for
+    the runner's OWN child-role spawn.ledger.error — the evidence that the
+    append executed — and only then freezes the runner; on either missing fact
+    it FAILS and unwinds without the freeze (the held head froze on the order
+    row and reddened its own claim at a 0.5 s delay between publishing the row
+    and calling the real ledger writer). The witness then calls a REAL bounded
+    wait that must time out and must CONSUME its bound; WF_ORCJ9161_EXIT=assert
+    exits through the finally on an AssertionError and =timeout propagates that
+    real TimeoutExpired verbatim (never a hand-constructed one); PAUSE with no
+    EXIT resumes the runner and the legs run to completion. In every mode the
+    finally must reap the stopped runner and the launched, unrecorded,
+    token-tagged child with no ledger.
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
@@ -367,11 +374,14 @@ if CUSTODY_ONLY:
 # directory, so the child append can only fail and the runner itself reports
 # spawn.ledger.error — no post-facto truncation. The ORDER is ENFORCED, not
 # observed: the runner is launched through a launcher of the probe's own (this
-# test-side hook over `ledger_row` is the only seam; no production edit) that
-# will not ATTEMPT the child-row append until the child's latch exists, under a
-# bounded wait, and records what it saw BEFORE attempting. The child is a
-# /bin/sh wrapper that touches the latch as its first action. Delaying that
-# touch inverts the record and reddens the order check below. The frozen runner
+# test-side hook over `ledger_row` is the only seam; no production edit) with
+# ONE deadline for the gated child-row append — no latch by the deadline means
+# no attempt, an explicit failed witness — and the hook records what it saw
+# before deciding. The child is a /bin/sh wrapper that touches the latch as its
+# first action; delaying that touch inverts the record and reddens the order
+# check below. The pre-append row proves only the gate's ORDER: the evidence
+# that the append EXECUTED is the runner's own child-role spawn.ledger.error,
+# which the parent waits for under a bound before freezing. The frozen runner
 # then times out a REAL bounded wait; the reported exception is that object.
 def _custody_selfprobe():
     ridp = "orcj9161-probe"
@@ -407,23 +417,29 @@ def _custody_selfprobe():
         "_real = wf.ledger_row\n"
         "def _gated(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None):\n"
         "    if role == 'child':                 # a runner-role row has no child yet\n"
-        "        _end = time.time() + 0.5        # the bounded gate: expired = attempt anyway\n"
-        "        seen = _latch.exists()\n"
-        "        while not seen and time.time() < _end:\n"
+        "        _end = time.time() + 5.0        # ONE deadline for the gated append\n"
+        "        seen, _lm = False, None\n"
+        "        while True:\n"
+        "            if _latch.exists():\n"
+        "                try:\n"
+        "                    _lm = _latch.stat().st_mtime\n"
+        "                except OSError:\n"
+        "                    pass                # vanished between exists and stat: keep waiting\n"
+        "                else:\n"
+        "                    seen = True\n"
+        "                    break\n"
+        "            if time.time() >= _end:\n"
+        "                break\n"
         "            time.sleep(0.01)\n"
-        "            seen = _latch.exists()\n"
-        "        _lm = None\n"
-        "        if seen:\n"
-        "            try:\n"
-        "                _lm = _latch.stat().st_mtime\n"
-        "            except OSError:\n"
-        "                seen = False\n"
-        "        try:  # recorded BEFORE the attempt: the leg asserts the order from this row\n"
+        "        try:  # the pre-append row: evidence of ORDER only (and of a refusal)\n"
         "            with _order.open('a') as f:\n"
         "                f.write(json.dumps({'ev': 'append_attempted', 'ts': time.time(),\n"
         "                                    'latch_seen': bool(seen), 'latch_mtime': _lm}) + '\\n')\n"
         "        except OSError:\n"
         "            pass\n"
+        "        if not seen:\n"
+        "            return None    # missing latch = explicit failed witness: the child-row\n"
+        "                           # append is never attempted, so no child-role error can exist\n"
         "    return _real(meta_or_run, role, pid, node=node, index=index, skey=skey,\n"
         "                 started_ns=started_ns)\n"
         "wf.ledger_row = _gated\n"
@@ -439,11 +455,9 @@ def _custody_selfprobe():
     def _ledger_child_error():                  # role-filtered: a boot-time runner-role
         return [e for e in rows(rp) if e.get("event") == "spawn.ledger.error"      # error is
                 and e.get("role") == "child"]                                     # not this one
+    _latched = wait_for_path(latch, 10.0)
     check("PROBE the child tripped its latch after launch, inside the bound",
-          wait_for_path(latch, 10.0), "latch never written")
-    # The hook writes its row BEFORE attempting the append, so that row — not the
-    # event log — bounds when SIGSTOP may land: freezing mid-gate would strand the
-    # record this leg exists to read.
+          _latched, "latch never written")
     _orow = None
     _end = time.time() + 3.0
     while time.time() < _end and _orow is None:
@@ -455,10 +469,29 @@ def _custody_selfprobe():
             _orow = _orows[0]
         else:
             time.sleep(0.02)
+    if not (_latched and _orow is not None and _orow.get("latch_seen") is True):
+        # The hook's ONE deadline expired without the latch (or the decision was
+        # never recorded): an explicit failed witness. The append was not attempted
+        # — the child-role error count in the detail is that proof — and the runner
+        # is NOT frozen.
+        check("PROBE a missing latch fails the witness explicitly: the gated child-row "
+              "append is never attempted and the runner is not frozen", False,
+              "latch=%s row=%s child-role errors=%d" % (
+                  _latched, json.dumps(_orow), len(_ledger_child_error())))
+        return
+    # The order row proves the gate was PASSED, not that the append executed. The
+    # evidence is the runner's OWN child-role spawn.ledger.error, waited for under a
+    # bound; SIGSTOP may only land once it is in the log. The held head froze on the
+    # row itself and reddened its own claim at a 0.5 s delay between publishing the
+    # row and calling the real ledger writer.
+    wait_for(rp, lambda e: e.get("event") == "spawn.ledger.error" and e.get("role") == "child", 10.0)
     check("PROBE the launch-before-record interleave is structural, not truncated: the ledger is a "
-          "directory and the runner's OWN child-role spawn.ledger.error reports the lost record",
+          "directory and the runner's OWN child-role spawn.ledger.error reports the lost record "
+          "(waited for under a bound, never inferred from the order row)",
           (rp / "spawn-ledger.jsonl").is_dir() and bool(_ledger_child_error()),
           json.dumps([(e.get("event"), e.get("role")) for e in rows(rp)][:10]))
+    if not _ledger_child_error():
+        return                                  # failed fact: unwind without freezing
     os.kill(procp.pid, signal.SIGSTOP)          # freeze the runner post-Popen
     _wait_t0 = time.time()
     try:
