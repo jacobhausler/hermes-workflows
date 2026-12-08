@@ -10227,6 +10227,14 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # seat_wait twin: typed, the spawn never happened, re-drive re-gates.
     _door_r = _door_gate_wait(run, node, index, spawn_no, wall, _cancelled)
     if _door_r is not None:
+        # est-orcj9.161: a lane killed while parked at the door is a KILL, not a
+        # cancel. The door's park refusals carry `cancelled`, and the resume law
+        # re-drives `cancelled` (wfcommon node_rec), so the run-lifetime marker
+        # would re-spend a zero-ms attempt every pass. Relabelled AT THIS RETURN
+        # SITE only — the door's bytes and its park timing are untouched.
+        if _door_r.get("error_class") == "cancelled" and _lane_killed(run, node["id"]):
+            _door_r = {**_door_r, "error": "killed by lane kill before spawn",
+                       "error_class": "killed"}
         return {**_door_r, "spawn": spawn_no, "attempts": 1, **route}
     try:
         _seat_cap, _seat_src = _seat_pool_seed()
@@ -10268,6 +10276,14 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "spawn": spawn_no, "attempts": 1, **route}
     if seat is None:
         if _cancelled():
+            if _lane_killed(run, node["id"]):
+                # est-orcj9.161: kill first. The marker is run-lifetime, so a
+                # `cancelled` commit here is re-driven by the resume law while the
+                # seat stays full — the incident's zero-ms re-admission storm — and
+                # the prose blames a quorum the graph never declared. Same shape as
+                # the spawn guard below; a real quorum/stop keeps its bytes.
+                return {"status": "failed", "error": "killed by lane kill before spawn",
+                        "error_class": "killed", "ms": 0, **route}
             return {"status": "failed", "error": "cancelled while waiting for an agent seat"
                     + ("" if meta["_stop"].is_set() else " (quorum already met)"),
                     "error_class": "cancelled", "ms": 0, **route}
@@ -10419,6 +10435,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # so cancellation is never outrun by a spawn.
                 if _cancelled():
                     logf.close()
+                    if _lane_killed(run, node["id"]):   # est-orcj9.161: same law as the seat-wait site
+                        return {"status": "failed", "error": "killed by lane kill before spawn",
+                                "error_class": "killed", "ms": 0, **route}
                     return {"status": "failed", "error": "cancelled at launch instant"
                             + ("" if meta["_stop"].is_set() else " (quorum already met)"),
                             "error_class": "cancelled", "ms": 0, **route}
