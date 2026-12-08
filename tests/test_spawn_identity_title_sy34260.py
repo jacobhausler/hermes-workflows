@@ -103,18 +103,24 @@ def check(name, cond, detail=""):
 procs = []
 stubs = []                       # stub runners (kill_live_runner-owned), defined at the top so
 HOLDERS = []                     # the cleanup registry is complete before the first spawn
-RUNNER_PG = []                   # session leaders (stamped runners): the GROUP is the unit
+RUNNER_PG = []                   # stamped runner Popens: reaped as OWNED LEADERS (item 3d
+#                                 deleted the group pass that signalled their pids directly)
 
 # est-sy342.80 item 3: ONE owned teardown for every process this fixture starts
 # (live stubs, lock holders, stub runners, and the (g1)/(g3) real runners and
 # their fake-child trees), registered with atexit so ANY exit path — including
 # a raise after a registration or a readiness failure — lands here. Fallback
 # kills carry a bounded wait; a child that outlives the bound is a reported
-# FAIL line, never a silent survivor. PR #869 review item 3: the real runners'
-# fake children are separate process-group leaders (wf.py spawns with
-# start_new_session), so a runner frozen against TERM leaks them through a
-# group kill — teardown snapshots their pid-reuse-proof identities BEFORE
-# terminating the parent and kills only those; the (g1)/(g3) reader threads are
+# FAIL line, never a silent survivor. PR #869 review items 3 and 3d: the real
+# runners' fake children are separate process-group leaders (wf.py spawns with
+# start_new_session), so the runner's own death never reaches them — teardown
+# snapshots their pid-reuse-proof identities, only from owners a poll() proves
+# are still alive and ours, BEFORE terminating the parent, and kills only
+# those. Item 3d deleted the direct runner-GROUP signals: between the group
+# lookup and the kill a reaped pid can be reused, so runner leaders die ONLY
+# through their owned Popen in _reap_popen — a historical pid is never walked
+# and no signal is ever aimed at it or its (reused) group (negative control:
+# WF_SY34260_NEGCTL). The (g1)/(g3) reader threads are
 # joined under a bound; and the (i) report is emitted FROM the cleanup itself,
 # so an unwinding exception can neither skip it nor make an exhausted bound
 # silent.
@@ -202,28 +208,29 @@ def _teardown():
     if _TEARDOWN_DONE:
         return
     _TEARDOWN_DONE = True
-    for _h in HOLDERS + RUNNER_PG:         # snapshot descendants BEFORE the kill: holder
-        _KIDS_AT_KILL[_h.pid] = _desc_snap(_h.pid)   # children and real-runner fake-child
-    for _r in RUNNER_PG:                   # trees, each identity a (starttime, pgid)
-        try:                               # pair — after re-parenting, parentage alone
-            if _r.poll() is None:          # cannot find them
-                os.killpg(os.getpgid(_r.pid), signal.SIGTERM)
-        except OSError:
-            pass
+    # Snapshot descendants BEFORE the kill, and only from owners poll() proves
+    # are still alive and ours (item 3d: a reaped pid may already be reused, and
+    # walking it captures SOMEONE ELSE's tree). Holder children and real-runner
+    # fake-child trees, each identity a (starttime, pgid) pair — after
+    # re-parenting, parentage alone cannot find them.
+    for _h in HOLDERS + RUNNER_PG:
+        if _h.poll() is None:
+            _KIDS_AT_KILL[_h.pid] = _desc_snap(_h.pid)
+    # Runner leaders need no separate group signal (item 3d deleted both the
+    # pre-reap SIGTERM pass and the post-reap SIGKILL retry — each called
+    # os.getpgid on a possibly-HISTORICAL pid and killed whatever group
+    # answered): every registered runner is also in procs and dies through the
+    # owned terminate->kill ladder.
     for p_ in procs:
         _reap_popen(p_, "pid %s" % p_.pid)
-    for _r in RUNNER_PG:                   # the group may still hold fake children the runner lost
-        try:
-            os.killpg(os.getpgid(_r.pid), signal.SIGKILL)
-        except OSError:
-            pass
-        if _r.poll() is None:
-            _reap_popen(_r, "runner %s after group kill" % _r.pid)
-    for _snap in _KIDS_AT_KILL.values():   # the snapshotted fake-child tree: identity-checked,
-        for _k, (_st_, _pg_) in _snap.items():      # scoped signals only — a frozen runner never
-            _cur = _proc_stat_tail(_k)              # handled its TERM, so its children outlived
-            if _cur is None or _cur[0] != _st_:     # the group kill and must be reached by the
-                continue                            # capture (gone or pid-reused: not ours)
+    # The snapshotted fake-child tree: identity-checked, scoped signals only — a
+    # frozen runner never handled its TERM, so its children outlived it and must
+    # be reached by the capture (gone or pid-reused: not ours).
+    for _snap in _KIDS_AT_KILL.values():
+        for _k, (_st_, _pg_) in _snap.items():
+            _cur = _proc_stat_tail(_k)
+            if _cur is None or _cur[0] != _st_:
+                continue
             try:
                 if _pg_ == _k:
                     os.killpg(_k, signal.SIGKILL)   # separate group leader (fake child): whole
@@ -259,6 +266,62 @@ def _r_alive(pid):
     return Path(f"/proc/{int(pid)}").exists()
 def reap(*ps):
     procs.extend(ps)
+
+if os.environ.get("WF_SY34260_NEGCTL"):
+    # PR #869 review item 3d — fully in-memory NEGATIVE CONTROL, run as the whole
+    # process (this branch exits before the first real spawn): exercise _teardown's
+    # body with every /proc tree walk and every signal call INTERCEPTED, over one
+    # historical runner entry (a reaped Popen whose pid is simulated as already
+    # reused: getpgid answers _STALE_PGID for it) plus one live directly-owned
+    # outsider. Even the outsider is only ever signalled through the intercepted
+    # seam, so ZERO real signals leave the probe toward anything outside
+    # fixture-owned children. Held head RED: the post-reap group pass looks the
+    # historical pid up and SIGKILLs the simulated foreign group (and the snapshot
+    # pass walks the historical pid at all). Fixed head GREEN: a dead entry is
+    # never walked and no signal is aimed at it or at its (reused) group, while
+    # the live runner leader still receives the owned terminate->kill ladder.
+    _walks, _pgid_calls, _sigs = [], [], []
+    _STALE_PGID = 987654                        # simulated new owner of the reaped pid
+    _gone = subprocess.Popen(["true"]); _gone.wait()            # reaped: historical
+    _out = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                            start_new_session=True)             # live, directly owned
+    reap(_gone); reap(_out); RUNNER_PG.append(_gone); RUNNER_PG.append(_out)
+    def _spy_walk(pid):
+        _walks.append(int(pid))
+        return {}                              # nothing captured: no descendant signals at all
+    _real_getpgid, _real_killpg, _real_kill = os.getpgid, os.killpg, os.kill
+    def _spy_getpgid(pid):
+        _pgid_calls.append(int(pid))
+        return _STALE_PGID if int(pid) == _gone.pid else _real_getpgid(pid)
+    def _spy_killpg(pgid, sig):
+        _sigs.append((pgid, sig))
+    def _spy_kill(pid, sig):
+        _sigs.append((pid, sig))
+    _desc_snap, os.getpgid, os.killpg, os.kill = _spy_walk, _spy_getpgid, _spy_killpg, _spy_kill  # type: ignore[assignment]
+    _teardown()
+    os.getpgid, os.killpg, os.kill = _real_getpgid, _real_killpg, _real_kill
+    try:
+        _out.kill()
+    except OSError:
+        pass
+    try:
+        _out.wait(5)
+    except Exception:
+        pass
+    _viol = []
+    if _gone.pid in _walks:
+        _viol.append("walked the historical pid %d (process-tree walk of a pid whose "
+                     "ownership is not proven)" % _gone.pid)
+    if _gone.pid in _pgid_calls:
+        _viol.append("os.getpgid on the historical pid %d (PID-reuse window before a "
+                     "group signal)" % _gone.pid)
+    for _t_, _s_ in _sigs:
+        if _t_ in (_STALE_PGID, _gone.pid):
+            _viol.append("signal %d aimed at %d: the historical runner's group" % (_s_, _t_))
+    if (_out.pid, signal.SIGTERM) not in _sigs:
+        _viol.append("live runner leader never received the owned terminate")
+    print("NEGCTL PASS" if not _viol else "NEGCTL FAIL — " + "; ".join(_viol))
+    sys.exit(0 if not _viol else 1)
 
 def live_stub(*tokens):
     """A live, non-zombie process whose argv carries each token as its own word."""
@@ -504,7 +567,8 @@ def spawn_live_runner(r, token):
                             start_new_session=True)
     # est-sy342.80 item 3: OWNED before the readiness wait — a stub runner that
     # never stamps ready still has a live handler loop and a real child; the
-    # process GROUP is the cleanup unit, so no ledger row is needed to reach it.
+    # owned Popen plus the descendant capture are the cleanup unit (item 3d: no
+    # group signal on a runner pid), so no ledger row is needed to reach it.
     reap(proc); RUNNER_PG.append(proc)
     for _ in range(200):
         cp = r / "test_child_pid"
@@ -626,9 +690,11 @@ envG = dict(os.environ, HERMES_HOME=str(HOME / "home"), WF_RUNS_ROOT=str(RUNS),
             FAKE_LOG=str(RUNS / f"fake-{rG1.name}.log"),
             FAKE_ARGV_LOG=str(RUNS / f"argv-{rG1.name}.log"))
 boxG = {}
-# est-sy342.80 item 3: the (g1) runner is a REGISTERED session leader (own process
-# group = its fake-child tree), driven to EOF by the thread — a raise anywhere in
-# this leg now unwinds to an owned group kill instead of stranding a live runner.
+# est-sy342.80 item 3: the (g1) runner is a REGISTERED session leader, driven to
+# EOF by the thread — a raise anywhere in this leg now unwinds to the owned
+# bounded reap of its Popen plus identity-scoped kills of the captured fake-child
+# tree (item 3d: no group signal aimed at a runner pid) instead of stranding a
+# live runner.
 # The thread kills on the 180 s wall exactly as the inline subprocess.run did.
 pG = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", rG1.name],
                       env=envG, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -836,10 +902,27 @@ check("(g3) the lane rode the amend through: node `a` committed done (spawn 1, z
 # it happens, so an unwinding exception can neither skip the (i) report (emitted
 # inside the teardown, once, on every path) nor make an exhausted bound silent.
 # The holder-descendant snapshot keeps est-sy342.79 item 1's finding 2 shape and
-# now covers the real runners too: descendants are read BEFORE the kill, with
-# starttime identities (a frozen runner never handled its TERM; its separately-
-# grouped fakes outlive the group kill and are reached by the capture), and
-# nothing of the fixture may answer to /proc after teardown.
+# now covers the real runners too: descendants are read BEFORE the kill, from a
+# still-alive owner (item 3d: never a reaped/historical pid), with starttime
+# identities (a frozen runner never handles its TERM; its separately-grouped
+# fakes outlive the runner and are reached by the capture), and nothing of the
+# fixture may answer to /proc after teardown.
+# ---- PR #869 review item 3d: the historical-PID negative control ----
+# Re-executes this file in NEGCTL mode (see the intercepted branch above): a
+# fully in-memory replay of the cleanup body over a REAPED runner entry whose pid
+# is simulated as reused. It proves the two 3d claims — no process-tree walk of a
+# historical pid, and no signal aimed at a stale completed entry or its (reused)
+# group — with zero real signals to anything outside fixture-owned children.
+_ngenv = {k: v for k, v in os.environ.items()
+          if k not in ("WF_SY34260_RAISE", "WF_SY34260_G3_STOP")}
+_ngenv["WF_SY34260_NEGCTL"] = "1"
+_ng = subprocess.run([sys.executable, str(Path(__file__).resolve())], env=_ngenv,
+                     capture_output=True, text=True, timeout=120)
+check("(3d) negative control: the intercepted teardown walked no historical pid and aimed no "
+      "signal at a reaped runner's (reused) group; the live runner leader still takes the "
+      "owned terminate->kill ladder; zero real signals outside fixture-owned children",
+      _ng.returncode == 0 and "NEGCTL PASS" in _ng.stdout,
+      "rc=%s %s" % (_ng.returncode, (_ng.stdout + _ng.stderr)[-400:]))
 _teardown()
 
 print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)")
