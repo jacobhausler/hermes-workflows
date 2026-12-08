@@ -248,7 +248,13 @@ spaced >= 1.5 s apart (`door.park` with `signal=probe_spacing`, the wait
 wall-bounded by the same 15 % respawn reserve as every other park; spacing
 that can no longer fit the remaining wall dies the same typed refusal now,
 never an open-ended pause) so a run's retried creates never share a start
-second. A wall that cannot afford the park at all dies the immediate typed
+second. The spacing decision is taken at one instant
+inside `_DOOR_PROBE_LOCK`, from clock reads made inside that lock, and the
+time lost after the lock releases — a late start of the spacing sleep, a
+sleep that overshoots, the gap between the gate returning and the spawn — is
+deliberately outside the gate: the seat wait and the spawn measure the node
+wall themselves. A wall that cannot afford the park at all dies the
+immediate typed
 refusal, as ever. `amber` is ONE
 bounded 15 s pause then spawn-anyway. A parked broker records nothing new, so
 red ages out at the storm window by itself: no

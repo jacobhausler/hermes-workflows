@@ -136,7 +136,7 @@ check("Do NOT tag" in nodes["prep"]["goal"].upper() or "NEVER" in nodes["prep"][
 #     dict items, since the fan-out carries no goal override ---
 import wf  # noqa: E402
 check("{channel}" in nodes["verify-channels"]["goal"] and "{item." not in nodes["verify-channels"]["goal"],
-      "the fan-out prompt binds dict fields as BARE {FIELD} (dotted {item.field} never interpolates - fmt_goal law)")
+      "the fan-out prompt binds dict fields as BARE {FIELD} (dotted {item.field} resolves to the same value - fmt_goal renders both spellings in one pass; the bare form is this example's house style)")
 sample = {"channel": "c", "check": "true"}
 rendered = wf.fmt_goal(nodes["verify-channels"]["goal"], sample, 0)
 check(not wf._dangling_placeholders(rendered, sample),

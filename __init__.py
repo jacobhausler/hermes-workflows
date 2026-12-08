@@ -4816,6 +4816,16 @@ def act_status(args, _derived=None):
                  (out["nodes"][nid].get("node_facts")
                   or _common.node_facts(r, nid) or {}).get("error_class", "unknown")}
                 for nid, v in st["nodes"].items() if v["status"] == "failed"]
+        if not rows and st.get("dead_end"):
+            # est-sy342.56: a dead_end close fails with NOTHING failed — the
+            # row names the pruned node and, under decided_by, the node whose
+            # committed output decided the prune (never an order_only
+            # predecessor), and error_class reads dead_end, not the unknown
+            # fall-through. The run still reads failed per est-f1w4u.
+            rows = [{"action": "amend", "node": d.get("pruned"),
+                     "error_class": "dead_end",
+                     "decided_by": d.get("decided_by") or []}
+                    for d in st["dead_end"]]
         # failed with no failed node visible (e.g. a recorded crashed runner): amend the run.
         out["next"] = rows or [{"action": "amend", "node": None, "error_class": "unknown"}]
     elif s in ("done", "partial", "stopped"):
@@ -5332,6 +5342,196 @@ def _steer_session_row(title):
     if not isinstance(gen, int) or isinstance(gen, bool):
         return None, "session row carries no runtime_generation (never steer without it)"
     return (sid, gen), None
+
+# ---------- est-orcj9.121: canonical gateway cancellation on stop / lane kill ----------
+#: A child PID disappearing is NOT a stopped gateway turn: each child CLI's
+#: conversation is a canonical session the GATEWAY owns and keeps running
+#: after the CLI died (field shape 2026-12-08). `stop` and `kill` therefore
+#: also dial the canonical control path (wake_native.cancel_attempts): the
+#: exact session_id read from gateway authority (the open state.db row under
+#: the title the LIVE child ACTUALLY carries — never guessed, never
+#: re-derived from the recycled attempt counter) and the exact
+#: execution_generation read from the gateway's own session.resume snapshot.
+#: A CLI that exited and was reaped leaves LAUNCH EVIDENCE only (stamped pid
+#: + argv title): the launch proves a process existed, not which session owns
+#: the turn, and no durable attempt-to-canonical-session-ID link exists on
+#: main, so those lanes keep the OS handoff, report the gateway turn
+#: unresolved, and dial zero RPCs (HOLD 7524578894). The OS-side cleanup the
+#: runner performs (killpg + orphan sweep) and the marker/event ordering are
+#: untouched: this pass only adds the gateway half, rides ONE total budget,
+#: and reports — never claims — what actually settled, went stale, revived,
+#: or remained unresolved. Unrelated sessions (an operator seat turn, a
+#: detached native rollback guardian) are never dialed: custody is captured
+#: per VERIFIED live spawn record of THIS run, so nothing pattern-matched
+#: ever enters the dial list.
+GATEWAY_CANCEL_BUDGET_S = 12.0
+
+def _stop_custody(r, node=None):
+    """The gateway-cancel custody list, captured at the stop/kill seam BEFORE
+    the marker is written (a live runner can consume the marker and finalize
+    every record inside the handoff window — the custody must be this verb's
+    own past-tense snapshot, not a re-read of bytes a runner replaced).
+    Returns [{"node","title","pid"}] over the live-child half —
+    spawn_record_live's process-proven verification (pid alive, carrying the
+    launched title in argv) — plus [{"node","pid","dead_cli": True}] for
+    every status=running record whose stamped pid the live half did NOT
+    claim (blocker 1, re-ruled by HOLD 7524578894): a reaped (or pid-
+    recycled) CLI leaves LAUNCH EVIDENCE only — the stamp proves a process
+    existed, not which canonical session owns the turn — and main carries no
+    durable attempt-to-canonical-session-ID link, so those lanes are
+    reported UNRESOLVED and never dialled (a pre-Popen marker, pid
+    un-stamped, proves no process at all and adds no claim either).
+    `node=None` covers the whole run INCLUDING lanes an amendment dropped
+    from the graph while its child stayed live (O-9's lesson, read at the
+    records seam): every nodes/*.json stem is resolved through the record
+    bytes, so a stem can never launder an unverified process into custody.
+    """
+    if node is not None:
+        nids = [node]
+    else:
+        nids = [n.get("id") for n in (_common.jload(Path(r) / "graph.json", {}) or {}).get("nodes") or []
+                if isinstance(n.get("id"), str) and n["id"]]
+        try:
+            nids += [p.stem for p in (Path(r) / "nodes").glob("*.json")]
+        except OSError:
+            pass
+    out, seen = [], set()
+    live_pids, dead, dead_seen = set(), [], set()
+    for nid in dict.fromkeys(nids):
+        try:
+            live = _common.spawn_record_live(r, nid)
+        except Exception:
+            live = []
+        for it in live:
+            pid, title = it.get("pid"), it.get("skey")
+            if not (isinstance(pid, int) and pid > 0 and isinstance(title, str) and title):
+                continue
+            if (title, pid) in seen:
+                continue
+            seen.add((title, pid))
+            live_pids.add(pid)
+            out.append({"node": nid, "title": title, "pid": pid})
+        try:
+            paths = [Path(r) / "nodes" / f"{nid}.json",
+                     *[p for _i, p in _common.fan_item_record_paths(r, nid)]]
+        except Exception:
+            paths = []
+        for p in paths:
+            rec = _common.jload(p)
+            if not isinstance(rec, dict) or rec.get("status") != "running":
+                continue
+            pid = rec.get("pid")
+            # est-orcj9.121 blocker 1 (HOLD 7524578894): the stamped pid is
+            # LAUNCH evidence. A pid the live half process-proved is already
+            # carried; a stamped pid WITHOUT that proof is an exited/reaped
+            # (or pid-recycled) CLI — no title lookup, no pin, no dial, just
+            # the honest UNRESOLVED report. A pre-Popen marker (pid
+            # un-stamped) proves no process ever existed and says nothing.
+            if not (isinstance(pid, int) and pid > 0) or pid in live_pids:
+                continue
+            if pid in dead_seen:
+                continue
+            dead_seen.add(pid)
+            dead.append({"node": nid, "pid": pid, "dead_cli": True})
+    # est-orcj9.121 blocker 2 (HOLD 7522212882): resolve and PIN the canonical
+    # session NOW, at the custody snapshot — a title looked up after the marker
+    # can name a replacement session opened under the same title inside the
+    # handoff window (the witness interrupted the replacement and reported the
+    # original untouched). A lookup that refuses here is custody refused at the
+    # seam, recorded, not dropped. The dial still re-reads the gateway's own
+    # resume snapshot for the exact execution_generation — the pin fixes the
+    # session identity, the fence still comes from the authority being dialled.
+    for e in out:
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            e["refuse"] = why
+        else:
+            e["session_id"] = ident[0]
+    return out + dead
+
+def _gateway_cancel_suffix(custody):
+    """Dial the canonical cancel for captured custody and compose the truthful
+    reply-note suffix (empty string = nothing to say: no launch-proven
+    children). Absent/ambiguous custody refuses the DIAL for that lane and is
+    reported as refused — the verb stays ok; an honest non-cancel always beats
+    a claimed one. Custody carries the session PINNED at the snapshot (blocker
+    2, HOLD 7522212882): one open title match at dial time proves no
+    continuity — a replacement opened under the same title inside the handoff
+    window is a different canonical session and is left alone; the pinned
+    session must still be the open row under its title to be dialled. NEVER
+    raises: wake_native.cancel_attempts is built the same way (every failure
+    is a bounded reason on its report)."""
+    if not custody:
+        return ""
+    entries, refused, dead = [], [], []
+    for e in custody:
+        if e.get("dead_cli"):
+            dead.append(e)
+            continue
+        if e.get("refuse"):
+            refused.append(e["refuse"])
+            continue
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            refused.append(why)
+            continue
+        if ident[0] != e["session_id"]:
+            refused.append("custody changed: another open session row under the launched title")
+            continue
+        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"]})
+    reports = None
+    if entries:
+        wn = _wake_native()
+        cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
+        if cancel is None:
+            refused.append("wake_native unavailable")
+        else:
+            reports = cancel(entries, _common.hermes_home(),
+                             budget_s=GATEWAY_CANCEL_BUDGET_S) or {}
+    parts = []
+    reports = reports or {}
+    sess = reports.get("sessions") or []
+    if sess and reports.get("endpoint"):
+        settled = [s for s in sess if s.get("outcome") == "settled"]
+        revived = [s for s in sess if s.get("outcome") == "revived_settled"]
+        stale = [s for s in sess if s.get("outcome") == "stale"]
+        unres = [s for s in sess
+                 if s.get("outcome") not in ("settled", "revived_settled", "stale")]
+        seg = []
+        if settled:
+            seg.append(f"{len(settled)} settled")
+        if revived:
+            seg.append(f"{len(revived)} revived then settled (attributable admission, "
+                       "re-interrupted, idle readback)")
+        if stale:
+            seg.append(f"{len(stale)} stale-generation (the turn had already moved)")
+        if unres:
+            reasons = "; ".join(sorted({str(s.get("reason") or "unknown") for s in unres}))
+            seg.append(f"{len(unres)} unresolved ({reasons})")
+        cancelled = sum(len(s.get("cancelled_admissions") or []) for s in sess)
+        if cancelled:
+            seg.append(f"{cancelled} observed queued admission(s) cancelled")
+        term = sum(len(s.get("already_terminal_admissions") or []) for s in sess)
+        if term:
+            seg.append(f"{term} observed queued admission(s) already terminal (not cancelled)")
+        parts.append("canonical gateway cancel: " + "; ".join(seg)
+                     + " — hold_queue is a temporary shield, nothing claimed about "
+                     "future arrivals")
+    elif sess:
+        parts.append(f"canonical gateway cancel: gateway not discoverable — {len(sess)} "
+                     "canonical turn(s) NOT cancelled (honest unknown, not stopped)")
+    if dead:
+        parts.append(f"{len(dead)} gateway turn(s) unresolved (CLI exited and reaped: "
+                     "launch evidence, not session custody — no durable session link, "
+                     "nothing dialled)")
+    if refused:
+        uniq = sorted(set(refused))
+        shown = "; ".join(u[:90] for u in uniq[:3]) + ("; ..." if len(uniq) > 3 else "")
+        parts.append(f"{len(refused)} lane(s) never dialled ({shown}) — refused, "
+                     "never guessed")
+    if not parts:
+        return ""
+    return "; " + "; ".join(parts)
 
 def _steer_push(r, node_id, text):
     """est-sy342.6: the steer-push DELIVERY — one helper doing the lookup, the
@@ -6158,12 +6358,21 @@ def act_stop(args):
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
+    # est-orcj9.121: capture gateway custody at the stop seam, BEFORE the
+    # marker — inside the handoff window a live runner can consume the marker
+    # and finalize every record, and the dial must name this run's own past.
+    custody = _stop_custody(r)
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "stop", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
         pass
     mode = _resume_after_action(r, consumed=lambda: not (r / "stop.request").exists())
+    # The gateway half rides AFTER the OS-cleanup dispatch: whatever the
+    # runner/respawned runner does to the child processes, the canonical turns
+    # belong to the gateway and only this dial stops them (the 12-08 field
+    # shape: CLI dead, turn alive, stop replied ok).
+    cancel = _gateway_cancel_suffix(custody)
     # est-gexk5 (sibling sweep of #518; #518 R8 adversary review): promise only
     # observed effect — recheck the marker itself rather than trust the mode
     # string. The est-3acn branch answers "consumed" for a run that closed
@@ -6171,16 +6380,16 @@ def act_stop(args):
     # that marker is then residue this verb's terminal guard reports past as
     # `already` on any re-submit.
     if mode == "respawned":
-        return {"ok": True, "note": "runner spawned to consume the stop marker"}
+        return {"ok": True, "note": "runner spawned to consume the stop marker" + cancel}
     if mode == "consumed" and not (r / "stop.request").exists():
-        return {"ok": True, "note": "stop committed: the runner consumed the marker at its boundary"}
+        return {"ok": True, "note": "stop committed: the runner consumed the marker at its boundary" + cancel}
     if mode == "live":
         return {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
                 "observed inside the handoff window: verify at the next status read; if the run "
-                "stalls, re-drive by resubmitting the stop once the run reads interrupted"}
+                "stalls, re-drive by resubmitting the stop once the run reads interrupted" + cancel}
     return {"ok": True, "note": "stop recorded; the run is terminal — no runner will consume the "
             "marker and nothing will: the stop is inert for this run, no re-drive exists "
-            "(the marker stays as residue)"}
+            "(the marker stays as residue)" + cancel}
 
 def act_kill(args):
     """est-cl7t: node-targeted lane kill (action=kill). SIGKILLs the
@@ -6209,6 +6418,7 @@ def act_kill(args):
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
+    custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
     marker = kd / f"{nid}.json"
@@ -6216,7 +6426,10 @@ def act_kill(args):
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "
-                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."}
+                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."
+                    # est-orcj9.121: and the KILLED lane's canonical gateway turn is dialled to
+                    # a stop — one lane's custody only; the sibling lanes keep their turns.
+                    + _gateway_cancel_suffix(custody)}
 
 _REDRIVE_MODES = ("same-fingerprint-resume", "new-fingerprint-rerun")
 

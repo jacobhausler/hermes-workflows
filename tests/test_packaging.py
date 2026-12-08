@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -321,6 +322,80 @@ def main() -> None:
                     missing.setdefault(test_file.name, []).append(failure)
             check("every shipped tests/test_*.py import-closure resolves from the unpacked package root",
                   not missing and repr(missing) == "{}")
+
+    # --- est-sy342.76 (PR #847 follow-ups F2/F3): the publish loop reads each
+    # listed file ONCE (sniff off the same bytes, no re-open) and an unreadable
+    # listed file is skipped exactly like a binary — the docstring law is now
+    # TRUE end to end. Red on origin/main: scripts/make_public.py:150 ran
+    # `raw = p.read_bytes()` before the sniff, so the fixture's dangling
+    # symlink below died with a FileNotFoundError traceback. The smaller
+    # alternative (drop the sentence) is what #847 reviewed; the double read
+    # was the other half of this row's title, so the loop took the one-read
+    # shape and keeps the documented behavior with a pin instead.
+    # Repo-side premise only: make_public.py is source-only (pack.py
+    # SOURCE_ONLY_SCRIPTS), so an unpacked-ZIP run has no script to execute —
+    # same SKIP posture as the pack-list leg.
+    if (ROOT / ".git").exists():
+        def publish_fixture(files: dict[str, bytes]) -> tuple[int, str, set[str] | None]:
+            """Minimal git repo holding `files`, run make_public into a fresh
+            target; return (exit code, stdout+stderr, exported rel-path set or
+            None on refusal). Fixture transport cloned from
+            tests/test_scrub_nul_readme_580.py's run_export (same guard
+            self-containment: the fixture carries its own scrub-list + guards,
+            so repo guard line numbers never leak into a fixture verdict)."""
+            fixture_root = Path(tempfile.mkdtemp(prefix=".tmp-publish-", dir=HERE))
+            try:
+                src, dst = fixture_root / "src", fixture_root / "dst"
+                src.mkdir()
+                for cfg in (["git", "init", "-q"],
+                            ["git", "config", "user.email", "t@t"],
+                            ["git", "config", "user.name", "t"]):
+                    subprocess.run(cfg, cwd=src, check=True)
+                (src / "README.md").write_bytes(b"# fixture\n")
+                (src / "scripts").mkdir()
+                (src / "scripts" / "scrub-list.txt").write_text("zzfixture-probe-9x7\n")
+                (src / "scripts" / ".scrub-guards").write_text("scripts/scrub-list.txt\n")
+                for rel, payload in files.items():
+                    target = src / rel
+                    target.parent.mkdir(exist_ok=True)
+                    target.write_bytes(payload)
+                os.symlink("missing-target", src / "dangling.sh")  # unreadable: rc follows -> ENOENT
+                subprocess.run(["git", "add", "-A"], cwd=src, check=True)
+                subprocess.run(["git", "commit", "-qm", "fixture"], cwd=src, check=True)
+                # The parenthesized (ROOT / "scripts") / "<file>" join form is
+                # load-bearing: the SCRIPT_REF sweep in
+                # tests/test_package_source_only_756.py reads the unparenthesized
+                # two-quoted-segment form of a scripts/ path in a SHIPPED test as
+                # an unshipped hard dependency (sweep is text-based, comments
+                # included — do not spell it out here), and make_public.py is
+                # source-only (pack.py SOURCE_ONLY_SCRIPTS). The .git guard
+                # above already carries the runtime premise; bare names are the
+                # shipped-test idiom for source-only scripts (see
+                # test_side_source_only).
+                proc = subprocess.run([sys.executable, str((ROOT / "scripts") / "make_public.py"),
+                                       str(dst), "--repo", str(src)],
+                                      capture_output=True, text=True)
+                exported = None
+                if proc.returncode == 0 and dst.exists():
+                    exported = {str(f.relative_to(dst)) for f in dst.rglob("*")
+                                if f.is_file() and ".git" not in f.parts}
+                return proc.returncode, proc.stdout + proc.stderr, exported
+            finally:
+                shutil.rmtree(fixture_root, ignore_errors=True)
+
+        rc, out, exported = publish_fixture({"helper.sh": b"# clean helper\n"})
+        check("est-sy342.76: an unreadable listed file is SKIPPED like a binary — export survives, no OSError traceback",
+              rc == 0 and exported is not None
+              and "dangling.sh" not in exported and "helper.sh" in exported
+              and "Traceback" not in out and "0 scrub hits" in out,
+              )
+        stray = subprocess.run(["git", "ls-files", "--", ".ci-job-2754082.sh", ".diag7.sh"],
+                               cwd=ROOT, capture_output=True, text=True).stdout.split()
+        check("est-sy342.76: neither stray scratch script rides the tracked tree make_public publishes"
+              + ("" if not stray else f" (still tracked: {stray})"), not stray)
+    else:
+        print("SKIP make_public publish legs: no .git — running from an unpacked "
+              "ZIP/archive, where the source-only exporter is absent")
 
     print("ALL PASS")
 

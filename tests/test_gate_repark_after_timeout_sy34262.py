@@ -27,6 +27,20 @@ Laws pinned here:
      park-watchdog clock: a redrive over a dead park whose elapsed box already
      passed the timebox must PROBE, not settle the fresh park failed before its
      first dispatch.
+  W [342.83, RED before] the park watchdog's own settlement ends the park on the
+     mirror already stored: `gate.watchdog_settled` stamps `state:
+     "watchdog_settled"`, so a same-fingerprint redrive takes the fresh-park
+     branch exactly as it does over a mirror stamped `timeout` — probe dispatched
+     before any settle, new window, attempt reset, watchdog clock restarted, one
+     new `gate.parked` row, no second settle — while live re-entry of a still-open
+     park keeps its exact window (leg B).
+  L [342.83 close, RED before] the settled mirror the build SHIPPED before this
+     stamp exists is normal persisted data, not malformed input: fingerprint-
+     valid, with the terminal evidence ONLY inside the watch dict
+     (`watch.settled: "timebox"`, no top-level `state`). The ended-park guards
+     must read that evidence too, so the FIRST admitted retry after an upgrade
+     dispatches — fresh window, watchdog clock restarted, one new `gate.parked`
+     row, no second settle — with no record migration and no second record.
   2 [342.63, RED before] a check gate whose probe exits 1 with a known stderr
      line: after the timeout the `status` answer shows that line in the failed
      node's error, as `...; last probe exit 1: <line>`.
@@ -41,11 +55,17 @@ Laws pinned here:
      separator) — so a leg whose fold did nothing cannot pass by clipping them
      past character 160; the words on both sides of each must survive, and the
      shown line must equal the folded text cut at 160 (the fold precedes the
-     clip, so the clip counts what the operator sees).
+     clip, so the clip counts what the operator sees). est-sy342.84: the same
+     witnesses also read the DECODED public status answer — the
+     `failed_nodes[].error` that the real serialized status door ships must
+     carry that identical bounded line and window-exit code, not just the
+     node record.
   E [342.63, RED before] re-entry over a LIVE park seeds the last probe's
      evidence from the mirror: the park's own timeout diagnostic names the
      newest probe that ran in it, whichever pass ran it, with the window, the
-     attempt and the single `gate.parked` row untouched.
+     attempt and the single `gate.parked` row untouched. est-sy342.84: the
+     decoded `failed_nodes[].error` from the real serialized status door must
+     give that same bounded line and exit code directly.
   R [342.63 control] nothing is carried across a REDRIVE: a fresh window over a
      mirror stamped `timeout` reports no exit code and no stale line.
   F [342.63] a gate that ran no probe, and a timer (`wait_s`) gate, keep today's
@@ -224,7 +244,7 @@ def jload(path):
         return {}
 
 
-LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C,E,R").split(","))
+LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C,E,R,W,L").split(","))
 WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
 
 # ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------
@@ -334,6 +354,99 @@ if "G" in LEGS:
           > m1["watch"]["blocked_since"] + 3600,
           f"the attempt count AND the watchdog clock restarted: {json.dumps(m2)[:200]}")
 
+# ---- W [342.83]: a redrive over a WATCHDOG-settled mirror re-parks fresh ----
+if "W" in LEGS:
+    failing()
+    W_LIVE = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 600}
+    run = mkrun("wdogpark", W_LIVE)
+    check(drive(run, W_LIVE, [None]) == "stopped",
+          "the first park polled once and the marker ended the pass")
+    m1 = mirror(run)
+    m1.update(attempt=4)                                    # a park with real history
+    m1["watch"]["blocked_since"] = time.time() - 7 * 3600   # its box elapsed for real
+    (run / "gates" / "w.parked.json").write_text(json.dumps(m1))
+    check(drive(run, W_LIVE, [None]) == "failed",
+          "the aged clock settles the park failed through the watchdog")
+    rows = evts(run, "gate.watchdog_settled", "w")
+    check(len(rows) == 1, f"exactly ONE watchdog-settle row journalled: {len(rows)}")
+    n_rec = rec(run)
+    check(n_rec.get("status") == "failed"
+          and str(n_rec.get("error", "")).startswith("park-watchdog: gate w parked (check)"),
+          f"the committed record is the watchdog death: {json.dumps(n_rec)[:160]}")
+    m2 = mirror(run)
+    check(m2.get("state") == "watchdog_settled"
+          and (m2.get("watch") or {}).get("settled") == "timebox"
+          and m2.get("started") == m1.get("started"),
+          "the ENDED park is decided by the ONE mirror already stored — its own "
+          f"terminal stamp, no duplicate record: {json.dumps(m2)[:200]}")
+    (run / "nodes" / "w.json").unlink()       # the redrive verb unlinks the record and nothing else
+    n_before = probes()
+    verdict = drive(run, W_LIVE, [None])
+    check(verdict == "stopped",
+          f"the redrive keeps parking — it does NOT settle before its first probe: {verdict}")
+    check(probes() > n_before,
+          f"the redrive DISPATCHED before any settle ({n_before} -> {probes()} dispatches)")
+    check(len(evts(run, "gate.watchdog_settled", "w")) == 1,
+          "the ended park's elapsed box settled nothing on the redrive")
+    check(len(ts(run, "gate.parked", "w")) == 2,
+          "the redrive bought its own gate.parked row (the fresh-park branch)")
+    m3 = mirror(run)
+    check("state" not in m3 and m3.get("attempt", 99) < 4
+          and m3.get("started", 0) > m2.get("started", 0)
+          and (m3.get("watch") or {}).get("blocked_since", 0)
+          > m2["watch"]["blocked_since"] + 3600,
+          f"the fresh window restarted the wall AND the watchdog clock: {json.dumps(m3)[:200]}")
+
+# ---- L [342.83 close]: a SHIPPED-format settled mirror ends the park too ----
+# The reviewer's repro used the persisted data the build ALREADY shipped
+# generates, not this file's settled mirror: no top-level stamp existed, so
+# the terminal evidence rides ONLY inside the watch dict as
+# `watch.settled: "timebox"`. Downgrading the settled mirror to that exact
+# shape (dropping the stamp) makes the FIRST admitted retry after an upgrade
+# read the shipped bytes: it must dispatch, not inherit the dead park's
+# elapsed clock and re-settle with zero probes.
+if "L" in LEGS:
+    failing()
+    W_LIVE = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 600}
+    run = mkrun("legacywdog", W_LIVE)
+    check(drive(run, W_LIVE, [None]) == "stopped",
+          "the first park polled once and the marker ended the pass")
+    m1 = mirror(run)
+    m1.update(attempt=4)                                    # a park with real history
+    m1["watch"]["blocked_since"] = time.time() - 7 * 3600   # its box elapsed for real
+    (run / "gates" / "w.parked.json").write_text(json.dumps(m1))
+    check(drive(run, W_LIVE, [None]) == "failed",
+          "the aged clock settles the park failed through the watchdog")
+    m2 = mirror(run)
+    check(m2.get("state") == "watchdog_settled", "the settle stamped this build's mirror")
+    m2.pop("state", None)                     # the shipped build had no stamp to write
+    (run / "gates" / "w.parked.json").write_text(json.dumps(m2))
+    check("state" not in m2
+          and (m2.get("watch") or {}).get("settled") == "timebox"
+          and wf.record_efp_valid(m2, {"w": gate_node(W_LIVE)}, gate_node(W_LIVE), "_def"),
+          "the fixture is now the shipped format: fingerprint-valid, terminal evidence "
+          f"only as watch.settled: {json.dumps(m2)[:200]}")
+    (run / "nodes" / "w.json").unlink()       # the redrive verb unlinks the record and nothing else
+    n_before = probes()
+    verdict = drive(run, W_LIVE, [None])
+    check(verdict == "stopped",
+          f"the FIRST admitted retry keeps parking — it does NOT settle before its "
+          f"first probe: {verdict}")
+    check(probes() > n_before,
+          f"the FIRST admitted retry DISPATCHED ({n_before} -> {probes()} dispatches)")
+    check(len(evts(run, "gate.watchdog_settled", "w")) == 1,
+          "the legacy park's elapsed box settled nothing on the retry (no second settle row)")
+    check(len(ts(run, "gate.parked", "w")) == 2,
+          "the retry bought its own gate.parked row (the fresh-park branch)")
+    m3 = mirror(run)
+    check("state" not in m3 and m3.get("attempt", 99) < 4
+          and m3.get("started", 0) > m2.get("started", 0)
+          and (m3.get("watch") or {}).get("blocked_since", 0)
+          > m2["watch"]["blocked_since"] + 3600
+          and "settled" not in (m3.get("watch") or {}),
+          f"the fresh window restarted the wall AND the watchdog clock, un-settled: "
+          f"{json.dumps(m3)[:200]}")
+
 # ---- 4 [342.63]: a long multi-line stderr collapses to one clean bounded line ----
 if "4" in LEGS:
     # The invisible characters sit WITHIN the first 40 characters of the line, and
@@ -363,6 +476,17 @@ if "4" in LEGS:
     check(tail == ("alpha beta gamma delta epsilon" + "y" * 200)[:160],
           "the fold happens BEFORE the clip: the shown line is the cleaned text cut "
           f"at 160 (got {tail[-20:]!r} at the cut)")
+    # est-sy342.84: the operator's face is the DECODED public status answer, not the
+    # on-disk record — the same serialized status door the review crossed must ship
+    # this exact bounded line and window-exit code in failed_nodes[].error.
+    fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+          or [{}])[0]
+    check(fn.get("id") == "w" and fn.get("error") == err,
+          f"the status door's failed_nodes row equals the node record byte-for-byte "
+          f"(est-sy342.84): {err[:120]}")
+    check(str(fn.get("error")).endswith("; last probe exit 1: " + tail),
+          "the public answer ITSELF ends with the bounded sanitized line and the "
+          "same window's exit code")
     # and the ONE redaction choke the error text already rides covers the tail too
     MSG.write_text("provider rejected the request: Authorization: Bearer ***")
     run = mkrun("redact", WALL)
@@ -370,6 +494,13 @@ if "4" in LEGS:
     err = rec(run).get("error", "")
     check("SUPERSECRETV" not in err and "[redacted]" in err,
           f"the tail rode save_node's ONE redaction choke (no second pass): {err}")
+    fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+          or [{}])[0]
+    check(fn.get("error") == err and "SUPERSECRETV" not in str(fn.get("error"))
+          and "[redacted]" in str(fn.get("error"))
+          and "; last probe exit 1: " in str(fn.get("error")),
+          f"the redacted bounded line and the exit code reach the public door identical "
+          f"to the record (est-sy342.84): {fn.get('error')}")
 
 # ---- E [342.63]: a live re-park keeps the last probe's evidence for its own wall ----
 if "E" in LEGS:
@@ -390,6 +521,17 @@ if "E" in LEGS:
     check(err.endswith("; last probe exit 1: live-reentry evidence: seeded-research "
                        "phase failed provider=research-fast"),
           f"the wall names the probe that ran in THIS park, from the other pass: {err}")
+    # est-sy342.84: and it must say so AT THE DOOR — the decoded public answer,
+    # not just the record the reviewer happens to open.
+    fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+          or [{}])[0]
+    check(fn.get("id") == "w" and fn.get("error") == err,
+          f"the status door's failed_nodes row equals this park's node record "
+          f"(est-sy342.84): {err}")
+    check(str(fn.get("error")).endswith("; last probe exit 1: live-reentry evidence: "
+                                        "seeded-research phase failed provider=research-fast"),
+          "the public answer itself carries the seeded line and exit code through the "
+          "real serialized status door")
     m2 = mirror(run)
     check(m2.get("state") == "timeout" and m2.get("attempt") == m1.get("attempt") == 1
           and m2.get("started") == m1.get("started")
