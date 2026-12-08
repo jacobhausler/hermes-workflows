@@ -7,7 +7,7 @@ state (one runner process per run, detached out of the caller's tree at spawn #8
 """
 import asyncio
 import contextlib
-import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, time
+import importlib.util, json, math, os, re, select, shlex, shutil, stat, subprocess, sys, time
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -5344,15 +5344,22 @@ def _stop_custody(r, node=None):
     the marker is written (a live runner can consume the marker and finalize
     every record inside the handoff window — the custody must be this verb's
     own past-tense snapshot, not a re-read of bytes a runner replaced).
-    Returns [{"node","title","pid"}] over the ONE spawn-record verification
-    law (spawn_record_live's process-proven half: pid alive, carrying the
-    launched title in argv — a pre-Popen launch marker proves NO process and
-    is refused here, unlike the kill law which counts it live). `node=None`
-    covers the whole run INCLUDING lanes an amendment dropped from the graph
-    while its child stayed live (O-9's lesson, read at the records seam):
-    every nodes/*.json stem is resolved through spawn_record_live, which
-    re-verifies the identity from the record bytes, so a stem can never
-    launder an unverified process into custody.
+    Returns [{"node","title","pid"}] over BOTH halves of the launched-attempt
+    evidence (est-orcj9.121): the live-child half is spawn_record_live's
+    process-proven verification (pid alive, carrying the launched title in
+    argv), and the dead-CLI half (blocker 1, HOLD 7522212882) is a
+    status=running record with a stamped pid whose process is gone — the
+    bead's orphan-turn shape, where the CLI exited but the canonical gateway
+    turn lives on. Custody there rides the DURABLE launch proof, never PID
+    liveness: the pid stamp proves the launch reached Popen (a pre-Popen
+    launch marker proves NO process and stays refused by both halves), and
+    the title is read from the record's own argv — never re-derived from the
+    recycled attempt counter and never the skey/attempt rebuild, which can
+    name a title the process never carried once no live pid can vouch for it.
+    `node=None` covers the whole run INCLUDING lanes an amendment dropped
+    from the graph while its child stayed live (O-9's lesson, read at the
+    records seam): every nodes/*.json stem is resolved through the record
+    bytes, so a stem can never launder an unverified process into custody.
     """
     if node is not None:
         nids = [node]
@@ -5368,12 +5375,40 @@ def _stop_custody(r, node=None):
         try:
             live = _common.spawn_record_live(r, nid)
         except Exception:
-            continue
+            live = []
         for it in live:
             pid, title = it.get("pid"), it.get("skey")
             if not (isinstance(pid, int) and pid > 0 and isinstance(title, str) and title):
                 continue
             if (title, pid) in seen:
+                continue
+            seen.add((title, pid))
+            out.append({"node": nid, "title": title, "pid": pid})
+        try:
+            paths = [Path(r) / "nodes" / f"{nid}.json",
+                     *[p for _i, p in _common.fan_item_record_paths(r, nid)]]
+        except Exception:
+            paths = []
+        for p in paths:
+            rec = _common.jload(p)
+            if not isinstance(rec, dict) or rec.get("status") != "running":
+                continue
+            pid = rec.get("pid")
+            if not (isinstance(pid, int) and pid > 0):
+                continue          # a pre-Popen launch marker proves no process
+            cmd = rec.get("spawn_cmd")
+            if isinstance(cmd, str):
+                try:
+                    cmd = shlex.split(cmd)
+                except ValueError:
+                    cmd = []
+            title = None
+            if isinstance(cmd, (list, tuple)):
+                toks = [t for t in cmd if isinstance(t, str)]
+                for i, t in enumerate(toks):
+                    if t == "--continue" and i + 1 < len(toks) and toks[i + 1]:
+                        title = toks[i + 1]   # the argv is the durable launch record
+            if not title or (title, pid) in seen:
                 continue
             seen.add((title, pid))
             out.append({"node": nid, "title": title, "pid": pid})

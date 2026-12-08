@@ -88,6 +88,14 @@ def seed_session(title, sid, gen=1, ended=None):
     finally:
         c.close()
 
+def close_session(sid):
+    c = sqlite3.connect(str(DB))
+    try:
+        c.execute("update sessions set ended_at='2099-12-08T00:00:00' where id=?", (sid,))
+        c.commit()
+    finally:
+        c.close()
+
 def wipe_sessions():
     c = sqlite3.connect(str(DB))
     c.execute("create table if not exists sessions (id text primary key, title text, "
@@ -468,6 +476,93 @@ check("M a run without verified live children returns today's reply byte-identic
       out13 == {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
               "observed inside the handoff window: verify at the next status read; if the run "
               "stalls, re-drive by resubmitting the stop once the run reads interrupted"}, out13)
+
+# ====== N: the bead's orphan shape — CLI exited/reaped, launched record lives ======
+# Blocker 1 (HOLD comment 7522212882): custody of the exact launched attempt must
+# survive PID liveness. The record proves the launch (pid stamped at Popen, the
+# launched title sitting in its own argv); the turn is the gateway's to stop.
+title_n = None
+rid11, r11 = None, None
+def _rec_dead_b(i, g):
+    global title_n
+    title_n = f"wf:{i}:b#a0"
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", title_n])
+    p.kill(); p.wait()                     # exited AND reaped: no live-PID evidence left
+    return rec(i, g, "b", title_n, pid=p.pid)
+rid11, r11 = make_run("gsn", {"b": _rec_dead_b})
+wipe_sessions(); seed_session(title_n, "sess-n")
+fake = FakeGateway([snap("sess-n", True, 3, [adm("Q2", "queued")]),
+                    {"status": "interrupted"},
+                    {"admission_id": "Q2", "status": "cancelled"},
+                    snap("sess-n", False, 3)],
+                   probe=lambda: {"stop_request": (r11 / "stop.request").exists()})
+with_alive((True,))
+try:
+    with dialing(fake):
+        out14 = door.act_stop({"run_id": rid11})
+finally:
+    restore_alive()
+note = json.dumps(out14)
+check("N stop dials the exact launched attempt after the CLI exited and was reaped",
+      sids(fake) == ["sess-n"] * 4 and methods(fake) == ["session.resume", "session.interrupt",
+                                                         "prompt.cancel", "session.resume"],
+      (methods(fake), sids(fake)))
+check("N the dead-PID stop reports the settle truthfully",
+      "settled" in note and "temporary shield" in note, note)
+
+fake = FakeGateway([snap("sess-n", True, 4, []), {"status": "interrupted"},
+                    snap("sess-n", False, 4)],
+                   probe=lambda: {"kill_marker": (r11 / "kill" / "b.json").exists()})
+with_alive((True,))
+try:
+    with dialing(fake):
+        out15 = door.act_kill({"run_id": rid11, "node": "b"})
+finally:
+    restore_alive()
+note = json.dumps(out15)
+check("N lane kill dials the exact launched attempt after the CLI exited and was reaped",
+      sids(fake) == ["sess-n"] * 3 and fake.calls and fake.calls[0][2]["kill_marker"] is True,
+      (methods(fake), fake.calls[:1]))
+check("N the dead-PID lane kill reports the settle truthfully",
+      "lane kill recorded" in note and "settled" in note, note)
+# The pre-Popen launch marker still proves NO process: N must not have loosened G.
+rid_g2, _r_g2 = make_run("gsg2", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b", status="running")})
+wipe_sessions(); seed_session(f"wf:{rid_g2}:b#a0", "sess-g2")
+fake = FakeGateway([])
+with_alive((True,))
+try:
+    with dialing(fake):
+        out16 = door.act_stop({"run_id": rid_g2})
+finally:
+    restore_alive()
+check("N a dead-CLI custody law keeps the pre-Popen refusal: no pid stamp, no dial",
+      fake.calls == [] and "canonical gateway cancel" not in json.dumps(out16), (fake.calls, out16))
+
+# ====== O: the session is PINNED at the custody snapshot, not at dial time =========
+# Blocker 2 (HOLD comment 7522212882): after the marker the original row closed and
+# another session opened under the SAME title. A title lookup at dial time would
+# interrupt the replacement and never touch the original. The pinned custody must
+# refuse on the custody change instead.
+rid12, r12 = make_run("gso", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                    pid=stub_child(f"wf:{i}:b#a0"))})
+wipe_sessions(); seed_session(f"wf:{rid12}:b#a0", "sess-orig")
+def _replace(i, r=r12, t=f"wf:{rid12}:b#a0"):
+    if i == 0:   # inside the handoff window: original closes, a replacement opens
+        close_session("sess-orig")
+        seed_session(t, "sess-repl", gen=9)
+with_alive((False,), hook=_replace)
+fake = FakeGateway([snap("sess-repl", True, 9, []), {"status": "interrupted"},
+                    snap("sess-repl", False, 9)])
+try:
+    with dialing(fake):
+        out17 = door.act_stop({"run_id": rid12})
+finally:
+    restore_alive()
+note = json.dumps(out17)
+check("O a same-title replacement after the marker is never interrupted",
+      "sess-repl" not in sids(fake), (methods(fake), sids(fake)))
+check("O the custody change is refused as an unverified canonical turn, not a settle",
+      "custody changed" in note and "settled" not in note and "never dialled" in note, note)
 
 for _p in CHILDREN:
     try:
