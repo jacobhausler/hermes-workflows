@@ -48,11 +48,17 @@ Laws pinned here:
      separator) — so a leg whose fold did nothing cannot pass by clipping them
      past character 160; the words on both sides of each must survive, and the
      shown line must equal the folded text cut at 160 (the fold precedes the
-     clip, so the clip counts what the operator sees).
+     clip, so the clip counts what the operator sees). est-sy342.84: the same
+     witnesses also read the DECODED public status answer — the
+     `failed_nodes[].error` that the real serialized status door ships must
+     carry that identical bounded line and window-exit code, not just the
+     node record.
   E [342.63, RED before] re-entry over a LIVE park seeds the last probe's
      evidence from the mirror: the park's own timeout diagnostic names the
      newest probe that ran in it, whichever pass ran it, with the window, the
-     attempt and the single `gate.parked` row untouched.
+     attempt and the single `gate.parked` row untouched. est-sy342.84: the
+     decoded `failed_nodes[].error` from the real serialized status door must
+     give that same bounded line and exit code directly.
   R [342.63 control] nothing is carried across a REDRIVE: a fresh window over a
      mirror stamped `timeout` reports no exit code and no stale line.
   F [342.63] a gate that ran no probe, and a timer (`wait_s`) gate, keep today's
@@ -413,6 +419,17 @@ if "4" in LEGS:
     check(tail == ("alpha beta gamma delta epsilon" + "y" * 200)[:160],
           "the fold happens BEFORE the clip: the shown line is the cleaned text cut "
           f"at 160 (got {tail[-20:]!r} at the cut)")
+    # est-sy342.84: the operator's face is the DECODED public status answer, not the
+    # on-disk record — the same serialized status door the review crossed must ship
+    # this exact bounded line and window-exit code in failed_nodes[].error.
+    fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+          or [{}])[0]
+    check(fn.get("id") == "w" and fn.get("error") == err,
+          f"the status door's failed_nodes row equals the node record byte-for-byte "
+          f"(est-sy342.84): {err[:120]}")
+    check(str(fn.get("error")).endswith("; last probe exit 1: " + tail),
+          "the public answer ITSELF ends with the bounded sanitized line and the "
+          "same window's exit code")
     # and the ONE redaction choke the error text already rides covers the tail too
     MSG.write_text("provider rejected the request: Authorization: Bearer ***")
     run = mkrun("redact", WALL)
@@ -420,6 +437,13 @@ if "4" in LEGS:
     err = rec(run).get("error", "")
     check("SUPERSECRETV" not in err and "[redacted]" in err,
           f"the tail rode save_node's ONE redaction choke (no second pass): {err}")
+    fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+          or [{}])[0]
+    check(fn.get("error") == err and "SUPERSECRETV" not in str(fn.get("error"))
+          and "[redacted]" in str(fn.get("error"))
+          and "; last probe exit 1: " in str(fn.get("error")),
+          f"the redacted bounded line and the exit code reach the public door identical "
+          f"to the record (est-sy342.84): {fn.get('error')}")
 
 # ---- E [342.63]: a live re-park keeps the last probe's evidence for its own wall ----
 if "E" in LEGS:
@@ -440,6 +464,17 @@ if "E" in LEGS:
     check(err.endswith("; last probe exit 1: live-reentry evidence: seeded-research "
                        "phase failed provider=research-fast"),
           f"the wall names the probe that ran in THIS park, from the other pass: {err}")
+    # est-sy342.84: and it must say so AT THE DOOR — the decoded public answer,
+    # not just the record the reviewer happens to open.
+    fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+          or [{}])[0]
+    check(fn.get("id") == "w" and fn.get("error") == err,
+          f"the status door's failed_nodes row equals this park's node record "
+          f"(est-sy342.84): {err}")
+    check(str(fn.get("error")).endswith("; last probe exit 1: live-reentry evidence: "
+                                        "seeded-research phase failed provider=research-fast"),
+          "the public answer itself carries the seeded line and exit code through the "
+          "real serialized status door")
     m2 = mirror(run)
     check(m2.get("state") == "timeout" and m2.get("attempt") == m1.get("attempt") == 1
           and m2.get("started") == m1.get("started")
