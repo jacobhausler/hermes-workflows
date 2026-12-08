@@ -110,10 +110,18 @@ class RouteDoorAv3oj(unittest.TestCase):
                                       "HERMES_WF_HERMES_BIN": "offline"})
         env.start()
         self.addCleanup(env.stop)
+        # The seat's own provider table is the surface an explicit `provider:` pin
+        # contradicts; the seam is patched below so the answer does not depend on what
+        # config reader this host happens to have warm.
+        (self.home / "config.yaml").write_text(
+            "model:\n  default: seat-default\n"
+            "providers:\n  lite-llm:\n    name: Lite-LLM\n"
+            "    base_url: http://lan.invalid:4000/v1\n")
         for target, value in (("_seat_model_cfg", lambda: dict(SEAT)),
                               ("model_tiers", lambda: {}),
                               ("_credentialed_provider_catalog",
                                lambda: (set(CRED_IDS), set(AGG_VENDORS), dict(PROV))),
+                              ("_configured_provider_ids", lambda: {"lite-llm"}),
                               ("_provider_listing", lambda p: None),
                               ("_spawn_runner", lambda r: None)):
             p = patch.object(door, target, value, create=True)
@@ -158,7 +166,7 @@ class RouteDoorAv3oj(unittest.TestCase):
         # (a): provenance — source, as-of, configured-provider catalog
         self.assertIn("evidence submit-time preflight ping", err, out)
         self.assertRegex(err, r"as-of \d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
-        self.assertIn("configured providers: openai-codex", err, out)
+        self.assertRegex(err, r"configured providers: [^\]]*\bopenai-codex\b")
 
     def test_quota_refusal_carries_evidence_asof_and_catalog(self):
         cache = self.home / "quota.json"
@@ -175,7 +183,7 @@ class RouteDoorAv3oj(unittest.TestCase):
         self.assertIn("resets", err, out)                                   # the horizon note stays
         self.assertIn("evidence runner quota cache", err, out)
         self.assertRegex(err, r"as-of \d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
-        self.assertIn("configured providers: openai-codex", err, out)
+        self.assertRegex(err, r"configured providers: [^\]]*\bopenai-codex\b")
 
     # ---------- (c′) unknown compound prefix → typed refusal ----------
     def test_plan_test_12_vectors_are_refused_at_the_door(self):
@@ -241,13 +249,32 @@ class RouteDoorAv3oj(unittest.TestCase):
         self.assertIsNone(out.get("error"), out)
         self.assertEqual("lite-llm", n["provider"], n)
 
-    # ---------- (f) fail-open when no catalog can answer ----------
-    def test_empty_seat_catalog_keeps_todays_prefix_rule(self):
-        """No provider surface of its own (stdlib-only door host, bare seat config): the
-        door has nothing to prove a name unknown against, so it stays quiet."""
-        p = patch.object(door, "_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}})
+    def test_pin_without_a_provider_table_launches_but_a_prefix_does_not(self):
+        """An explicit `provider:` pin contradicts the seat's OWN declaration, so with no
+        `providers:` table it rides today's rule (the fixture-provider shape other tests
+        pin); the compound prefix only needs the seat to name providers at all, so it still
+        refuses off an alias-prefixed surface."""
+        p = patch.object(door, "_configured_provider_ids", lambda: set())
         p.start()
         self.addCleanup(p.stop)
+        self.ping_behavior["default"] = {"record": {"provider": "alt", "model": "dead-model"}}
+        out = door.act_run({"graph": {"name": "f-table", "nodes": [
+            agent_node("pin_node", provider="alt", model="dead-model")]}, "dry_run": True})
+        self.assertIsNone(out.get("error"), out)
+        out2 = door.act_run({"graph": {"name": "f-table-2", "nodes": [
+            agent_node("prefix_node", model="astra/gpt-6-astra")]}, "dry_run": True})
+        self.assertIn("provider_unrouted at submit", out2.get("error") or "", out2)
+
+    # ---------- (f) fail-open when no catalog can answer ----------
+    def test_empty_seat_catalog_keeps_todays_prefix_rule(self):
+        """No provider surface of its own (stdlib-only door host, bare seat config: no
+        `providers:` keys and no provider-prefixed alias or tier target): the door has
+        nothing to prove a name unknown against, so it stays quiet."""
+        for target, value in (("_seat_model_cfg", lambda: {"default": "seat-default", "aliases": {}}),
+                              ("_configured_provider_ids", lambda: set())):
+            p = patch.object(door, target, value)
+            p.start()
+            self.addCleanup(p.stop)
         self.ping_behavior["default"] = {"record": {"provider": "", "model": "astra/gpt-6-astra"}}
         n = agent_node("a", model="astra/gpt-6-astra")
         out = door.act_run({"graph": {"name": "f-open", "nodes": [n]}, "dry_run": True})

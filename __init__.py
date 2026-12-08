@@ -1997,6 +1997,18 @@ def _credentialed_provider_catalog():
             ids.add(slug)
     return ids, vendors, {"source": "core list_authenticated_providers", "as_of": as_of}
 
+def _configured_provider_ids():
+    """The seat's own `providers:` table keys, lowercase-free (hermes_cli read, empty on
+    a stdlib-only host or a seat with no table). est-av3oj W3-S1 (e) uses it alone: an
+    explicit `provider:` pin is a claim about what the seat DECLARED it serves, so that
+    half of the door refusal needs a table to be unknown against — a seat that names
+    providers only inside alias targets has declared no provider surface of its own."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        return {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
+    except Exception:
+        return set()
+
 def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
     """Provider ids the SEAT itself routes through: the 'provider/' prefix of every seat
     alias and tier target, plus the configured `providers:` keys when hermes_cli is
@@ -2018,11 +2030,7 @@ def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
         p, sep, rest = str(target).partition("/")
         if sep and p.strip() and rest.strip():
             out.add(p.strip())
-    try:
-        from hermes_cli.config import load_config_readonly
-        out |= {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
-    except Exception:
-        pass
+    out |= _configured_provider_ids()
     if credentialed:
         out |= {str(x) for x in (credentialed[0] or set())} | {str(x) for x in (credentialed[1] or set())}
     return out
@@ -2043,20 +2051,26 @@ def _provider_door_refusal(graph, routes=None):
     whole and UNsplit (the pinned est-2ek.1.46 exclusion, read from data rather than from
     a list of provider names this repo would have to keep current).
 
-    Fail-open law (#25): the refusal needs a catalog to prove a name unknown AGAINST. A
-    seat that declares no provider surface of its own, or a host where core cannot answer,
-    keeps today's prefix-only rule and launches — the same "missing evidence never blocks"
-    the liveness gate runs on, and the clause that keeps a stdlib-only door host unchanged.
+    Fail-open law (#25): each claim class is measured against the surface that defines it,
+    and a class with no surface to be unknown against stays today's prefix-only rule. The
+    compound prefix needs a seat that names providers at all (a `providers:` key or a
+    provider-prefixed alias/tier target); the explicit `provider:` pin needs the seat's OWN
+    `providers:` table, because that pin contradicts a declaration rather than a hint. Both
+    need the credential read to answer: a host where core cannot be asked, or a seat with no
+    provider surface, keeps today's rule and launches — the same "missing evidence never
+    blocks" the liveness gate runs on, and the clause that keeps a stdlib-only door host
+    unchanged.
     The catalog also rides stderr (delta (e)); a closed or hostile stderr cannot lose the
     refusal, which is in the returned text. Returns the error string or None.
     """
     tiers, seat = model_tiers(), _seat_model_cfg()
     configured = _seat_provider_ids(tiers, seat)
     if not configured:
-        return None
+        return None                                   # no provider surface: today's rule
+    declared = _configured_provider_ids()             # the (e) half's own surface
     cred, vendors, prov = _credentialed_provider_catalog()
     if prov.get("source") == _CRED_CATALOG_UNAVAILABLE:
-        return None
+        return None                                   # core cannot answer: today's rule
     accept = _seat_provider_ids(tiers, seat, credentialed=(cred, vendors))
     lowered = {str(a).strip().lower() for a in accept}
     bad = []
@@ -2068,6 +2082,8 @@ def _provider_door_refusal(graph, routes=None):
         written = (ent.get("requested") or {}).get("model") or n.get("model")
         pin = n.get("provider")
         if pin:
+            if not declared:
+                continue             # (e) needs the seat's own providers: table to contradict
             claim, form = str(pin), "provider pin"
         else:
             pre, sep, rest = str(written).partition("/")
