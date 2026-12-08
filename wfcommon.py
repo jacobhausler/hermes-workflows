@@ -6040,7 +6040,10 @@ def dead_end_forks(nodes, states, rec_of=None):
     a cause (the incident row blamed a DONE merge node that the prunes merely
     listed as an order_only predecessor). Each returned row names a PRUNED
     node and, under `decided_by`, the node whose committed output decided the
-    prune: a false `when` answers with its own out./meta. operand owners; an
+    prune: a false `when` answers with its own out./meta. operand owners (the
+    heads are parsed from the WHEN_TOKEN lex — a quoted string literal that
+    looks like a ref is a value, never an owner, and a whole-output
+    `out.<id>` comparison names its node); an
     all-deps-pruned record traces through its skipped deps (a failed dep
     answers directly); no on-disk decider answers with the node itself. Rows
     dedupe by pruned node, sorted by pruned id, owners sorted; [] when no
@@ -6075,11 +6078,16 @@ def dead_end_forks(nodes, states, rec_of=None):
                 return owners
         expr = n.get("when")
         if expr is not None:
-            expr = str(expr)
-            owners = {m for m in re.findall(r"out\.([A-Za-z0-9_-]+)\.", expr)
-                      if m in byid}
-            owners |= {m for m in re.findall(r"meta\.([A-Za-z0-9_-]+)\.", expr)
-                       if m in byid}
+            # est-sy342.56 hold 2 (review 7525653016): read PARSED operand
+            # heads, not raw predicate text. A quoted string literal that
+            # merely looks like a ref ('out.done_node.ok') is a VALUE, never
+            # a reference, and must not add its node to decided_by; conversely
+            # a whole-output comparison (`out.judge == None`) references
+            # judge and must not fall back to self-blame. _include_when_heads
+            # is the WHEN_TOKEN tokenizer's head extractor — the same lex the
+            # include pass existence-checks, so the two id-ref surfaces stay
+            # in lockstep.
+            owners = {m for m in _include_when_heads(str(expr)) if m in byid}
             if owners:
                 return owners
         return {nid}

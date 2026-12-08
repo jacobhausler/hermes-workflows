@@ -113,6 +113,28 @@ SFL = {"root": "done", "arm": "failed", "f": "done"}
 check("unit: a failed consumer edge is not a dead end",
       wfcommon.dead_end_forks(NFL, SFL) == [])
 
+# ---- 1b. hold 2 (review 7525653016): operand heads are PARSED, not raw-text
+# searched. A quoted comparison value that merely LOOKS like a ref is a
+# string literal, never a reference: merged_prior appears only inside
+# 'out.merged_prior.ok' and the node is an order_only done predecessor — it
+# must not ride decided_by. Conversely `out.judge_runtime == None` is a
+# valid whole-output comparison: the owner is judge_runtime, not the pruned
+# node answering for itself. Both legs go RED on the raw-regex head.
+NV = [{"id": "judge_docs"}, {"id": "judge_runtime"}, {"id": "merged_prior"},
+      {"id": "merge_docs", "after": ["judge_docs", "merged_prior"],
+       "when": "out.judge_docs.verdict == 'out.merged_prior.ok'"},
+      {"id": "merge_runtime", "after": ["judge_runtime", "merged_prior"],
+       "when": "out.judge_runtime == None"}]
+SV = {"judge_docs": "done", "judge_runtime": "done", "merged_prior": "done",
+      "merge_docs": "skipped", "merge_runtime": "skipped"}
+_DE_V = wfcommon.dead_end_forks(NV, SV)
+check("unit: a string literal that looks like a ref never adds an owner",
+      {"pruned": "merge_docs", "decided_by": ["judge_docs"]} in _DE_V
+      and "merged_prior" not in json.dumps(_DE_V), json.dumps(_DE_V))
+check("unit: a whole-output comparison names the output's owner, not self",
+      {"pruned": "merge_runtime", "decided_by": ["judge_runtime"]} in _DE_V,
+      json.dumps(_DE_V))
+
 # ---- 2. runner: the incident row shape closes failed, naming prunes + owner ----
 r = fresh("de-names", [
     echo("review", {"verdict": "hold"}),
