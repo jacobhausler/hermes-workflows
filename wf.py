@@ -4083,14 +4083,13 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             if (states.get(nid) == "done" and _rework_hold(_rec)
                     and not isinstance(_rec.get("rework_exhausted"), dict)
                     and not live_ids.get(nid) and not live_ids.get(tgt)):
-                face = {"carrier": nid, "to": tgt,
+                face = {"to": tgt,
                         "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
                         "round": 1, "phase": "fixing",
-                        "efp": cur_efp, "fp_rule_version": FP_RULE_VERSION,
+                        "efp": cur_efp,
                         "replaces": _rework_rec_hash(run, tgt),
                         "feedback": _rec.get("output"),
-                        "history": [{"round": 0, "verdict": "hold", "at": now()}],
-                        "opened_at": now()}
+                        "history": [{"round": 0, "verdict": "hold", "at": now()}]}
                 _rework_face_save(run, nid, face)
                 log(run, "node.rework_open", node=nid, to=tgt, round=1,
                     max_iters=face["max_iters"])
@@ -4131,14 +4130,11 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
                 states[nid] = "running"      # unlinking (pending alone dies with
                 continue                     # the pass — the unlink IS the state)
-            if st_t in ("done", "partial"):  # the new fix landed -> the round
-                _snap = {"status": states.get(nid),                         # chain RE-RUNS INSIDE the round
-                         "output": (jload(run / "nodes" / f"{nid}.json", {}) or {}).get("output"),
-                         "round": face["round"]}
-                face["phase"] = "reviewing"  # (per-round fan-out, #459 G3): the
-                face["replaces"] = _rework_rec_hash(run, nid)   # carrier's own stale
-                face["snapshot"] = _snap     # commit rides in the face while its
-                # record is invalid — and the UNLINK lands BEFORE the flipped face
+            if st_t in ("done", "partial"):  # the new fix landed -> the round's chain
+                face["phase"] = "reviewing"  # RE-RUNS INSIDE the round (per-round
+                face["replaces"] = _rework_rec_hash(run, nid)   # fan-out, #459 G3): the carrier's
+                face["snapshot"] = {"status": states.get(nid)}  # own stale commit's STATUS rides
+                # in the face while its record is invalid — and the UNLINK lands BEFORE the flipped face
                 # is durable (the MF3b settle law, #795 review MF2): a hard exit in
                 # this window resumes to a re-driven chain, never to a stale in-round
                 # commit certified as current by the re-review downstream of it.
@@ -4202,8 +4198,7 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             face["phase"] = "fixing"
             face["replaces"] = _rework_rec_hash(run, tgt)
             face["feedback"] = _rec.get("output")
-            face["snapshot"] = {"status": _st, "output": _rec.get("output"),
-                                "round": face["round"] - 1}
+            face["snapshot"] = {"status": _st}
             _rework_face_save(run, nid, face)
             # The fixer's just-superseded commit is the new stale anchor and the
             # chain's fresh commit is stale the moment the next round opens: the
@@ -4215,9 +4210,8 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             log(run, "node.rework_round", node=nid, to=tgt, round=face["round"],
                 max_iters=face["max_iters"])
             continue
-        face["snapshot"] = {"status": _st, "output": _rec.get("output"),
-                            "round": face["round"]}
-        _rework_face_save(run, nid, face)    # the settle verdict rides the face
+        face["snapshot"] = {"status": _st}   # the settle verdict rides the face
+        _rework_face_save(run, nid, face)
         _rework_settle(run, n, rs.byid, face,
                        "exhausted" if _pv == "hold" else "approved", inter)
         # settled: the face is gone and the cone's stale records are unlinked —

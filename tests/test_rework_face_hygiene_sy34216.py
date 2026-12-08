@@ -13,14 +13,46 @@ Legs (each RED on the pre-successor main, GREEN at this PR's head):
      round-chain exemption runs on every re-drive (legs 1/2/5 of
      tests/test_rework_loop_459.py, leg A of tests/test_rework_bounded_790.py).
 
+  B  NO WRITE-ONLY FACE KEYS: one real rework round (fake children, in-process
+     `wf.main`) captures every face the pass saves — no open face may carry a
+     trimmed top-level key (`carrier` — the filename stem IS the carrier;
+     `fp_rule_version`; `opened_at`) and every `snapshot` must carry exactly
+     `status`, the MF5 typed-abort proof the scheduler reads. Census on
+     origin/main: zero readers of all five in wf.py/wfcommon.py/desktop/
+     dashboard/scripts/docs.
+
 Standalone script (no pytest): python3 tests/test_rework_face_hygiene_sy34216.py
 """
 import ast
+import importlib.util
+import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = (ROOT / "wf.py").read_text()
+
+_spec_iso = importlib.util.spec_from_file_location(
+    "wf_spawn_isolation_762_face_hygiene", Path(__file__).parent / "fixtures" / "wf_spawn_isolation_762.py")
+assert _spec_iso and _spec_iso.loader
+_iso = importlib.util.module_from_spec(_spec_iso)
+_spec_iso.loader.exec_module(_iso)
+pin_env = _iso.pin_env
+
+FAKE = str(ROOT / "tests" / "fake")
+assert os.path.exists(FAKE), "missing %s -- run from the repo checkout root" % FAKE
+
+_spec_wf = importlib.util.spec_from_file_location("wf_face_hygiene", ROOT / "wf.py")
+assert _spec_wf and _spec_wf.loader
+wf = importlib.util.module_from_spec(_spec_wf)
+_spec_wf.loader.exec_module(wf)
+WFC = wf.wfcommon
+
+TRIMMED_TOP = {"carrier", "opened_at", "fp_rule_version"}   # face-level write-only keys (census on
+TRIMMED_SNAP = {"output", "round"}                          # origin/main: zero readers anywhere)
 
 fails = 0
 total = 0
@@ -57,6 +89,69 @@ for _fn in ("_rework_freeze_ids", "_rework_pass"):
     check(f"A3 `{_fn}` still exists", _d is not None)
     check(f"A4 `{_fn}` routes through wfcommon._after_closure",
           _d is not None and calls_shared_walk(_d))
+
+
+# ---------------------------------------------------------------- leg B
+# The face dict is written by three snapshot sites and one open site inside
+# `_rework_pass`. The snapshot is the MF5 typed-abort proof and needs ONE
+# payload key — `status` (read at the reviewing branch and carried across
+# crash/resume as superset bytes: every face read is .get-based). The five
+# trimmed keys had zero readers at the successor base (fresh census on
+# origin/main). This leg drives one real loop (fix + review, HOLD once,
+# approve) with the fake child and inspects EVERY face the pass wrote.
+def fresh_run(name, graph):
+    root = Path(tempfile.mkdtemp(prefix="face_hygiene_"))
+    runs = root / "workflows"
+    r = runs / name
+    r.mkdir(parents=True)
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4}))
+    return root, runs
+
+
+captures = []
+_real_save = wf._rework_face_save
+
+
+def _spy_save(run, nid, face):
+    captures.append(json.loads(json.dumps(face, default=str)))
+    return _real_save(run, nid, face)
+
+
+wf._rework_face_save = _spy_save
+_root, _runs = fresh_run("hygiene_trim1", [
+    {"id": "fix", "type": "agent", "goal": "FIXIT-work"},
+    {"id": "review", "type": "agent", "after": ["fix"],
+     "goal": "REVIEW b1 VERDICT-SEQ b1 HOLD=1 MUSTFIX=mf",
+     "rework": {"to": "fix", "max_iters": 2}},
+])
+_env = pin_env(dict(os.environ, HERMES_HOME=str(_root)), _runs, home=_root)
+_env["FAKE_LOG"] = str(_root / "fake.log")
+_env["FAKE_PROMPT_LOG"] = str(_root / "prompts.log")
+_env["FAKE_ATTEMPT_DIR"] = str(_root / "attempts")
+if wf._LOCK_FD is not None:
+    os.close(wf._LOCK_FD)
+    setattr(wf, "_LOCK_FD", None)
+wf._EXIT_WRITTEN[0] = False
+with patch.dict(os.environ, _env, clear=True):
+    wf.main("hygiene_trim1")
+if wf._LOCK_FD is not None:
+    os.close(wf._LOCK_FD)
+    setattr(wf, "_LOCK_FD", None)
+
+check("B1 the loop ran and settled (face lifecycle captured)",
+      len(captures) >= 2 and
+      WFC.run_state(_runs / "hygiene_trim1")["status"] == "done",
+      f"captures={len(captures)}")
+check("B2 at least one snapshot site wrote (a capture carries `snapshot`)",
+      any("snapshot" in f for f in captures))
+check("B3 no open face carries a write-only top-level key",
+      all(not (TRIMMED_TOP & set(f)) for f in captures),
+      next((sorted(TRIMMED_TOP & set(f)) for f in captures if TRIMMED_TOP & set(f)), None))
+check("B4 every snapshot carries exactly the typed-abort proof `status`",
+      all(set(f["snapshot"]) == {"status"} for f in captures if "snapshot" in f),
+      next((f["snapshot"].keys() for f in captures
+            if "snapshot" in f and set(f["snapshot"]) != {"status"}), None))
 
 print(f"\n{total - fails}/{total} legs green")
 sys.exit(1 if fails else 0)
