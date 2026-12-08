@@ -402,7 +402,7 @@ titles = lambda: spawn_titles(envG["FAKE_ARGV_LOG"], "a")
 refired = wait_for(lambda: len(titles()) == 2, timeout=90)
 snap = (wfcommon.jload(rG1 / "nodes" / "a.json") or {})
 check("(g1) setup: the transport death with tool progress produced the incident's record — "
-      "cumulative attempt 2 while its argv carries a FRESH skey at #a0",
+      "the SECOND cumulative spawn (record attempt 1) while its argv carries a FRESH skey at #a0",
       refired and snap.get("attempt") == 1 and isinstance(snap.get("skey"), str)
       and snap.get("skey") != (recA0.get("skey") if isinstance(recA0, dict) else None)
       and titles()[1] == snap["skey"] + "#a0"
