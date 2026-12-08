@@ -24,6 +24,14 @@ sentence true):
     unchanged — this row re-pins it so a future reword of the live branch
     cannot silently eat the recovery truth.
 
+  * the runbook copy (references/death-table.md timeout row,
+    references/operations.md reset paragraph, this PR's changelog fragment)
+    scopes the no-extension rule to the NORMAL SPAWN PUMP: a child adopted
+    after a runner restart still receives its `node.extended`
+    (`adopted: true`) after an amend of its definition — the adopted path
+    is unchanged (review 12-07 follow-up; pinned by rows 4-6, row 6
+    fold-safe: the fragment is absent after release).
+
 Isolated by construction (est-sy342.38 fixture convention): hand-written
 records around a fake_runner-shaped stub runner (guard argv `wf.py run <id>`,
 self-stamped wf.pid, WF_RUNS_ROOT-pinned env) whose seat child carries a
@@ -199,11 +207,29 @@ check("row 3 recovery copy unchanged: the dead-runner branch still says live wor
 check("row 3: the respawn seam is what the dead-runner note stands on (respawn attempted once)",
       RESPAWN_CALLS == ["sy34249-d1"], RESPAWN_CALLS)
 
+# ---- rows 4-6: runbook copy scopes the rule to the normal spawn pump and
+# spares the adopted path (review 12-07 follow-up; RED at the held head:
+# the shipped statements are unqualified) ----
+_DT = (BUILD / "references" / "death-table.md").read_text(encoding="utf-8")
+_dtrow = next((ln for ln in _DT.splitlines() if ln.startswith("| `timeout` |")), "")
+check("row 4 death-table timeout row scopes the no-extension rule to the normal spawn pump and spares the adopted path",
+      "normal spawn pump" in _dtrow and "adopted" in _dtrow, _dtrow[:300])
+_OPS = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
+_opsrow = next((ln for ln in _OPS.splitlines()
+                if ln.startswith("On a live run, amendment admission")), "")
+check("row 5 operations.md reset paragraph carries the same scope",
+      "normal spawn pump" in _opsrow and "adopted: true" in _opsrow, _opsrow[:300])
+_CH = BUILD / "changelog.d" / "845.md"
+check("row 6 the 845 changelog fragment carries the same scope (fold-safe: absent after release = pass)",
+      (not _CH.exists())
+      or ("normal spawn pump" in _CH.read_text(encoding="utf-8") and "adopted" in _CH.read_text(encoding="utf-8")),
+      _CH.read_text(encoding="utf-8")[:300] if _CH.exists() else "")
+
 for entry in list(STUBS):
     kill_live_runner(entry)
     STUBS.remove(entry)
 _tmp.cleanup()
 
 print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)} "
-      f"({7 - len(FAILS)}/7)")
+      f"({10 - len(FAILS)}/10)")
 sys.exit(1 if FAILS else 0)
