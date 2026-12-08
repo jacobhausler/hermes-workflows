@@ -670,7 +670,7 @@ try:
     # stdout), and its census must still catch the dummy child tagged with that
     # minted value (no REAP-WARN below).
     _fixed = "ORCJ9161-FIXED-INHERITED-TOKEN"
-    _wrapper = Path(__file__).resolve().parent / "a1-wrapper.sh"   # same pattern as the run dirs under tests/
+    _wrapper = HOME / "a1-wrapper.sh"   # inside the ignored tests/home* dir — no repo strays
     _wrapper.write_text("#!/bin/sh\n" + sys.executable + " \"" + str(Path(__file__).resolve()) + "\"\n"
                         "_rc=$?\necho ALIVE\nexit $_rc\n")
     _wrapper.chmod(0o755)
