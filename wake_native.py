@@ -325,10 +325,12 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
     snapshot, never trusted from the caller. A running turn is interrupted
     with ``hold_queue=True`` (temporary shielding only); every queued
     admission the pass observes is explicitly cancelled — the field revival
-    rode one — and accounted BY ITS RECEIPT: only a ``cancelled`` receipt is
-    tallied as cancelled (terminal/completed = already terminal, started =
-    claim race ruled by the started-row readback, refusal or a missing status
-    = unresolved; the handler returns the current admission receipt for the
+    rode one — and accounted BY ITS RECEIPT, BOTH FIELDS: the installed
+    gateway tallies a real cancellation as the pair status ``terminal`` +
+    outcome ``cancelled`` (there is no status ``cancelled`` on this wire);
+    terminal with any other outcome = already terminal, started = claim race
+    ruled by the started-row readback, refusal or a missing status =
+    unresolved; the handler returns the current admission receipt for the
     already-terminal and claim-race cases too). Settled requires idle
     readback AND a drained post-action queue; every re-read is terminal
     authority. A later generation may be
@@ -374,16 +376,22 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
             rep[key] = (rep.get(key) or []) + [aid]
 
         async def _cancel_queued(rows):
-            # Explicitly cancel every queued admission this pass observed and
+            # Explicitly cancel every queued admission this pass has observed and
             # has not yet attempted — the field revival rode one. BOOKKEEPING
             # RIDES THE RECEIPT, not the transport ok: the canonical handler
             # returns the current admission receipt (already-terminal and
-            # claim-race cases included), so only status "cancelled" proves
-            # this pass cancelled it. terminal/completed = already terminal
-            # (nothing was cancelled by us); started = claim race, ruled below
-            # by the started-row readback, never tallied as cancelled; a
-            # missing or unknown status is missing evidence. A refusal,
-            # missing evidence or budget exhaustion never becomes success.
+            # claim-race cases included), and the installed gateway's real
+            # cancelled-queued-admission receipt is the field PAIR status
+            # "terminal" + outcome "cancelled" — asdict(AdmissionReceipt) has
+            # no status "cancelled" at all (gateway/session_contract.py,
+            # session_authority::_receipt, persistence/authority/admissions.py
+            # outcome vocabulary). So BOTH fields are read: terminal +
+            # cancelled = this pass cancelled it; terminal + anything else
+            # (completed, interrupted, absent) = already terminal, nothing
+            # cancelled by us; started = claim race, ruled by the started-row
+            # readback, never tallied as cancelled; any other or missing status
+            # is missing evidence. A refusal, missing evidence or budget
+            # exhaustion never becomes success.
             for aid in sorted(a for a, st in rows.items()
                               if st == "queued" and a not in acted):
                 acted.add(aid)
@@ -396,9 +404,10 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                     _bucket("cancel_failed", aid)
                     continue
                 rs = rcpt.get("status") if isinstance(rcpt, dict) else None
-                if rs == "cancelled":
+                oc = rcpt.get("outcome") if isinstance(rcpt, dict) else None
+                if rs == "terminal" and oc == "cancelled":
                     rep["cancelled_admissions"].append(aid)
-                elif rs in ("terminal", "completed"):
+                elif rs == "terminal":
                     _bucket("already_terminal_admissions", aid)
                 elif rs == "started":
                     _bucket("cancel_raced", aid)

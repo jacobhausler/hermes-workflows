@@ -239,7 +239,7 @@ try:
     wipe_sessions(); seed_session(f"wf:{rid}:b#a0", "sess-b")
     fake = FakeGateway([snap("sess-b", True, 5, [adm("A5", "started"), adm("Q6", "queued")]),
                         {"status": "interrupted"},
-                        {"admission_id": "Q6", "status": "cancelled"},
+                        cancel_receipt("Q6", "terminal", "cancelled"),
                         snap("sess-b", False, 5, held=True)],
                        probe=lambda: {"stop_request": (r / "stop.request").exists()})
     with dialing(fake):
@@ -304,7 +304,7 @@ RESPAWN.clear()
 try:
     fake = FakeGateway([snap("sess-b", True, 2, [adm("Q4", "queued")]),
                         {"status": "interrupted"},
-                        {"admission_id": "Q4", "status": "cancelled"},
+                        cancel_receipt("Q4", "terminal", "cancelled"),
                         snap("sess-b", False, 2)],
                        probe=lambda: {"stop_request": (r2 / "stop.request").exists()})
     with dialing(fake):
@@ -432,7 +432,7 @@ rid8, r8 = make_run("gsj", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
 wipe_sessions(); seed_session(f"wf:{rid8}:b#a0", "sess-b")
 fake = FakeGateway([snap("sess-b", True, 7, [adm("A7", "started"), adm("Q9", "queued")]),
                     {"status": "interrupted"},
-                    {"admission_id": "Q9", "status": "started"},   # claimed before the cancel
+                    cancel_receipt("Q9", "started", gen=7),   # claimed before the cancel
                     snap("sess-b", True, 8, [adm("Q9", "started", gen=8)]),
                     {"status": "interrupted"},
                     snap("sess-b", False, 8)])
@@ -615,9 +615,17 @@ check("O the custody change is refused as an unverified canonical turn, not a se
 # exhaustion never become success.
 rid13, r13 = make_run("gsp", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
                                                     pid=stub_child(f"wf:{i}:b#a0"))})
-for _tag, _rcpt in (("terminal", {"admission_id": "Q6", "status": "terminal"}),
-                    ("completed", {"admission_id": "Q6", "status": "completed"}),
-                    ("missing-status", {"admission_id": "Q6"})):
+for _tag, _rcpt, _must, _must_not in (
+        ("cancelled", cancel_receipt("Q6", "terminal", "cancelled"),
+         ["1 observed queued admission(s) cancelled", "settled"], ["already terminal"]),
+        ("terminal", cancel_receipt("Q6", "terminal"),
+         ["1 observed queued admission(s) already terminal (not cancelled)"],
+         ["admission(s) cancelled"]),
+        ("completed", cancel_receipt("Q6", "terminal", "completed"),
+         ["1 observed queued admission(s) already terminal (not cancelled)"],
+         ["admission(s) cancelled"]),
+        ("missing-status", {"admission_id": "Q6"},
+         [], ["observed queued admission(s) cancelled", "already terminal"])):
     wipe_sessions(); seed_session(f"wf:{rid13}:b#a0", "sess-b")
     fake = FakeGateway([snap("sess-b", True, 5, [adm("Q6", "queued")]),
                         {"status": "interrupted"}, _rcpt,
@@ -630,9 +638,7 @@ for _tag, _rcpt in (("terminal", {"admission_id": "Q6", "status": "terminal"}),
         restore_alive()
     note = json.dumps(outp)
     check(f"P1 {_tag} receipt: read as what it says, never tallied as cancelled",
-          "observed queued admission(s) cancelled" not in note
-          and (("1 observed queued admission(s) already terminal" in note)
-               if _tag != "missing-status" else "already terminal" not in note), note)
+          all(m in note for m in _must) and all(x not in note for x in _must_not), note)
 
 rid14, r14 = make_run("gsp2", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
                                                      pid=stub_child(f"wf:{i}:b#a0"))})
