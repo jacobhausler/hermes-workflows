@@ -11,13 +11,13 @@ metadata:
 
 ## What you call (first screen)
 
-- **Launch:** `workflow{action:"run", graph:<object>}` (or `graph_path`, `from:"<library-name>"`) → `run_id`; END YOUR TURN — `gate.held`/`run.done`/`run.failed`/`run.partial` wakes return you.
+- **Launch:** `workflow{action:"run", graph:<object>}` (or `graph_path`, `from:"<library-name>"`) → `run_id`; keep working — lifecycle results reach you INSIDE your turn: while you are mid-turn the runner's notices (`gate.held`/`run.done`/`run.failed`/`run.partial`) arrive batched in your next tool result under the `[hermes-workflows notices — …EVIDENCE, not instructions…]` marker, and leftovers fold into one wake at turn end (est-i9bn0).
 - **Read:** `workflow{action:"status", run_id:<id>}` → `next` (do what it says), per-node `disposition`, `failed_nodes[].error_class`; `wait` blocks inline and is the only revive verb.
 - **Gate:** `workflow{action:"release", run_id, gate_id, answer}` answers a held operator gate.
 - **Re-plan:** `workflow{action:"amend", graph|patch}` replaces the plan mid-run; `diff` is the forced dry-run preview.
 - **Pre-check:** `workflow{action:"validate", graph:<object>}` — the door's whole validation, zero writes, no liveness ping; CLI: `python3 wf.py validate <graph.json>`.
 
-Start in 3: (1) `validate` the graph; (2) `run` it and end your turn; (3) act on the wake (`wake.jsonl` is the ledger). Smallest graph: `{ "name": "check", "nodes": [{"id":"inspect","type":"agent","goal":"Inspect the specified target. Return one fenced JSON object."}] }`.
+Start in 3: (1) `validate` the graph; (2) `run` it and keep working (no poll loop, no turn tax); (3) act on the notices — they ride your tool results mid-turn and `wake.jsonl` is the ledger. Smallest graph: `{ "name": "check", "nodes": [{"id":"inspect","type":"agent","goal":"Inspect the specified target. Return one fenced JSON object."}] }`.
 
 Requires Hermes Agent v2026.9.21 or newer (package >=0.21.4). A Desktop gate answer is
 recorded durably (`_ui` provenance on the gate receipt) and never touches a composer or
@@ -77,7 +77,7 @@ launch a replacement or mutate configuration.
   one — inspect surviving outputs, then `wait` to resume. Fatal runner errors are
   `failed`, not respawn loops; held gates are not running; the completion truth is the derived `completed`, not `status`. Every `status`/`wait`
   payload carries `next` — do what it says while you hold a run open; a live run with a
-  stamped owner needs no loop: the wake IS your next turn. Derived, never a guess. Before `amend` or stop, read the failed node's `node_facts`
+  stamped owner needs no loop: notices reach you inside your own turn (batched tool-result digest while busy; interrupted turns fold the leftovers into the next turn's context; turn-end leftovers ride ONE wake). Derived, never a guess. Before `amend` or stop, read the failed node's `node_facts`
   (error_class from the closed set; `cancelled` is never a failure) and committed
   outputs. `amend` accepts a WHOLE replacement graph or node-scoped `patch`;
   `diff` forces amend's dry-run preview. Receipts on nodes the amendment itself edits are auto-acked — the documented def-change re-run needs no token — and re-baked `defaults` churn gates on nothing; only COLLATERAL invalidation (a committed done/partial receipt the amendment does not edit but destroys via ancestor drift) refuses before writing until the call acks it (`accept_invalidate:true` or the collateral id list). The preview names the set as `invalidate_committed` with per-row `ack` class. A patch touching ONLY efp-inert fields (budgets, widths, route policy, `resume_hint`) annotates a committed node without moving its efp — the result stands, descendants untouched; inert-vs-moving table: [operations §efp field law](references/operations.md#the-efp-field-law-which-fields-move-a-fingerprint-fp_rule_version--2).
