@@ -28,6 +28,11 @@ Legs (each RED on the pre-successor main, GREEN at this PR's head):
      block say an open round carries the superseded carrier's committed
      STATUS (the typed-abort proof) — and the #804/#808 sentences of the
      rework paragraph survive the graft byte-identical on one physical line.
+     C5 pins the compatibility rationale itself, in the changelog fragment
+     and in this file's bytes: no reader requires any retired field and
+     `status` is the only consumed snapshot key — never the false universal
+     `.get`-based read claim (a guarded subscript reads `snapshot.status`
+     at the reviewing branch).
 
   D  RESUME SAVES DROP THE RETIRED TRIO (PR #878 hold 1): a run hard-cut
      right after a MAIN-shaped round-2 face save, resumed at this head, must
@@ -109,8 +114,10 @@ for _fn in ("_rework_freeze_ids", "_rework_pass"):
 # ---------------------------------------------------------------- leg B
 # The face dict is written by three snapshot sites and one open site inside
 # `_rework_pass`. The snapshot is the MF5 typed-abort proof and needs ONE
-# payload key — `status` (read at the reviewing branch and carried across
-# crash/resume as superset bytes: every face read is .get-based). The five
+# payload key — `status`: the compatibility invariant across crash/resume is
+# that no reader requires any retired field (the reviewing branch guards its
+# one subscript and consumes only `snapshot.status`), and a resumed runner
+# sheds the retired top-level trio at its next save (leg D). The five
 # trimmed keys had zero readers at the successor base (fresh census on
 # origin/main). This leg drives one real loop (fix + review, TWO HOLDs before
 # approval — so all three snapshot saves run: the flip, the round advance, and
@@ -321,6 +328,18 @@ check("C4 the wf.py layout block teaches the STATUS truth",
       "the superseded carrier's committed STATUS" in SRC
       and "(the typed-abort proof) rides in the face" in SRC
       and "the superseded carrier commit rides" not in SRC)
+_TRUTH = "no reader requires any retired field"   # the real compatibility invariant
+_MARKER = "face read " + "is"                     # the false universal claim (split at
+                                                  # the seam so this file never carries
+                                                  # the marker its own bytes forbid)
+_FRAG = ROOT / "changelog.d" / "878.md"
+_frag_txt = _FRAG.read_text() if _FRAG.exists() else ""
+_self_txt = Path(__file__).read_text()
+check("C5 compat rationale states the true invariant in fragment and in this file's bytes",
+      _TRUTH in _frag_txt and _TRUTH in _self_txt
+      and _MARKER not in _frag_txt and _MARKER not in _self_txt,
+      {"frag_truth": _TRUTH in _frag_txt, "self_truth": _TRUTH in _self_txt,
+       "frag_marker": _MARKER in _frag_txt, "self_marker": _MARKER in _self_txt})
 
 print(f"\n{total - fails}/{total} legs green")
 sys.exit(1 if fails else 0)
