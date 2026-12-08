@@ -3889,21 +3889,6 @@ def _rework_hold(rec):
             and isinstance(out.get(wfcommon.REWORK_VERDICT_FIELD), str)
             and out[wfcommon.REWORK_VERDICT_FIELD].strip().lower() == wfcommon.REWORK_HOLD)
 
-def _rework_ancestors(byid, nid):
-    """Transitive upstream of `nid` along after-edges (what the carrier waits
-    for, joined lanes included) — the round-chain half of MF4: nodes inside the
-    target's cone AND upstream of the carrier are the re-review's prerequisites
-    and must re-run INSIDE the round, not be frozen at their stale commit."""
-    seen, stack = set(), list(byid[nid].get("after") or [])
-    while stack:
-        cur = stack.pop()
-        if cur in seen or cur not in byid:
-            continue
-        seen.add(cur)
-        stack.extend(byid[cur].get("after") or [])
-    return seen
-
-
 def _rework_cone(byid, tgt):
     """Strictly-downstream-of-`tgt` ids over after-edges (the carrier is inside
     it by the validator's ancestor law). The freeze set for an open round."""
@@ -4061,7 +4046,7 @@ def _rework_freeze_ids(byid, m):
     caught the head approving v2 of 3)."""
     tgt = m["rework"]["to"]
     cone = _rework_cone(byid, tgt)
-    inter = (cone & _rework_ancestors(byid, m["id"])) - {tgt, m["id"]}
+    inter = (cone & wfcommon._after_closure(byid[m["id"]], byid)) - {tgt, m["id"]}
     out = []
     for cid in cone:
         if cid in (tgt, m["id"]) or cid in inter:
@@ -4112,7 +4097,12 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             else:
                 continue
         cone = _rework_cone(rs.byid, tgt)
-        inter = (cone & _rework_ancestors(rs.byid, nid)) - {tgt, nid}
+        # The round-chain half of MF4 (what the carrier waits for, joined lanes
+        # included) is wfcommon._after_closure — the ONE ancestor walk the
+        # validator already ships: nodes inside the target's cone AND upstream
+        # of the carrier are the re-review's prerequisites and must re-run
+        # INSIDE the round, not be frozen at their stale commit.
+        inter = (cone & wfcommon._after_closure(rs.byid[nid], rs.byid)) - {tgt, nid}
         # Freeze the cone BEFORE the phase branches: an open round releases
         # nothing downstream — every commit inside the target's cone is
         # provisional until the loop settles (the carrier included), AND a
