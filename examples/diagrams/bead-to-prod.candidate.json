@@ -174,7 +174,7 @@
       "label": "Ship Ask",
       "lane": "gates",
       "sublabel": "verify is green for",
-      "tag": "human hold",
+      "tag": "operator hold",
       "type": "security",
       "width": 104
     }

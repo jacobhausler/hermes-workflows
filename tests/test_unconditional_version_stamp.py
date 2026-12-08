@@ -45,6 +45,10 @@ shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
 os.environ["HERMES_WF_HERMES_BIN"] = FAKE
+# est-orcj9.591 fixture hygiene (same leak and same cure as
+# test_plugin_asks_166_version_handshake.py): pin a blank owner so the armed
+# run's run.done never reaches a live chat.
+os.environ["WF_OWNER_SESSION"] = ""
 
 spec = importlib.util.spec_from_file_location("uvs_door", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)

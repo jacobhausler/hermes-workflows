@@ -9,7 +9,7 @@ restart and a clean wake starts a fresh window.
 
 Checks: kernel strike accumulation, kernel time-box expiry, kernel clean-wake
 reset, park_gate wiring (persisted clock, restart replay, probe-dispatch
-strikes, release clears), human-hold wiring (time-box settle, strike settle,
+strikes, release clears), operator-hold wiring (time-box settle, strike settle,
 one-shot across re-drives, disabled escape).
 """
 import importlib.util

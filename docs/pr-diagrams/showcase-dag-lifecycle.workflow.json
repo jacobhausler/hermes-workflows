@@ -32,7 +32,7 @@
     { "id": "lane_a", "lane": "run", "col": 3, "type": "backend", "label": "agent lane", "sublabel": "own model + budget", "tag": "timeout · max_turns cap", "width": 196 },
     { "id": "lane_b", "lane": "run", "col": 3, "type": "backend", "label": "agent lane ×N", "sublabel": "per-item liveness", "width": 196, "yOffset": 92 },
     { "id": "lane_c", "lane": "run", "col": 3, "type": "backend", "label": "agent lane", "sublabel": "quorum cancels stragglers", "width": 196, "yOffset": 184 },
-    { "id": "gate", "lane": "run", "col": 4, "type": "security", "label": "gate", "sublabel": "human release · machine wait", "tag": "0-token hold", "width": 210, "yOffset": 92 },
+    { "id": "gate", "lane": "run", "col": 4, "type": "security", "label": "gate", "sublabel": "operator release · machine wait", "tag": "0-token hold", "width": 210, "yOffset": 92 },
     { "id": "failed", "lane": "ledger", "col": 4, "type": "security", "label": "node.failed", "sublabel": "error_class + node_facts", "width": 210 },
     { "id": "events", "lane": "ledger", "col": 5, "type": "database", "label": "events.jsonl", "sublabel": "append-only typed log", "width": 196 }
   ],

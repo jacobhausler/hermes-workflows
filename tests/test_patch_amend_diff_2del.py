@@ -103,7 +103,8 @@ check("patch is exclusive with graph", "exclusive" in out.get("error", "")
 
 # 3) action=diff — the confirm surface writes nothing
 fresh()
-out = door.act_diff({"run_id": "r2del", "patch": {"nodes": {"b": {"output": {"y": 99}}}}})
+out = door.act_diff({"run_id": "r2del", "patch": {"nodes": {"b": {"output": {"y": 99}}}},
+                     "detail": "full"})   # est-sy342.51: graph_diff rides the full surface
 gd = out.get("graph_diff") or {}
 check("diff returns the forced-dry_run preview",
       out.get("ok") and out.get("dry_run") and "b" in (out.get("changed") or []), str(out)[:200])

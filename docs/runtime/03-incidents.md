@@ -60,9 +60,11 @@ the named fields, never a live guess.
 
 ## Where quarantine rows are written (E17; merged #691)
 
-The #61 quarantine law: attempt N+1 never shares a worktree with live
-descendants of any prior generation; the kill is proven, then RECORDED at the
-quarantine instant.
+The #61 quarantine law: attempt N+1 never spawns while an earlier
+generation's process tree is still live — the work directory
+`work/<node>[.<index>]` is deliberately reused across attempts, so the
+prior tree is killed and proven dead first; the kill is proven, then
+RECORDED at the moment of quarantine.
 
 - Durable layout: `runs/<run>/quarantine/<node>[.<index>].jsonl` — one row
   per quarantine event on that (node, item):
@@ -96,7 +98,7 @@ quarantine instant.
 - **Study quarantine** — `workflow submit` parks a hand-rolled graph as
   `runs_root()/inbox/<ts-slug>.json` (`{submitted_at, submitted_by,
   why_not_library, lane, graph}`); `inbox kind=submissions` lists them
-  newest-first. Promotion is the quartermaster's human-gated loop.
+  newest-first. Promotion is the quartermaster's operator-gated loop.
 
 ## Post-kill recovery: `wf.py recover <run_id>` (E16; merged #691)
 

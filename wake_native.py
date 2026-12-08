@@ -23,6 +23,45 @@ class NativeAdmissionError(Exception):
         self.retry = retry
 
 
+#: Discovery reason codes that PROVE a permission/identity/tenancy boundary:
+#: the owner refused this client, serves another profile, parked it, runs it
+#: elsewhere, or another user's lock holds the channel. A re-drive cannot
+#: change one inside a wake attempt, so ONLY these coded verdicts stay
+#: refused. Every other coded discovery verdict is a not-ready fact about a
+#: moment — control_timeout (the 2 s control socket did not answer identify),
+#: malformed-mid-boot control responses, invalid_runtime_*/api_origin/
+#: supervisor, runtime_exited, the draining/incompatible vocabulary — and
+#: becomes outcome retry riding its true code. The old line collapsed every
+#: `inaccessible` verdict into `discovery_refused` with retry=False, so a
+#: 2 s control-plane hiccup was recorded as a permanent refusal and core's
+#: reason code was lost (est-sy342.58; wake.jsonl census 2026-12-07).
+DISCOVERY_REFUSAL_REASONS = frozenset({
+    "authorization", "profile_mismatch", "profile_parked",
+    "profile_runs_elsewhere", "foreign_stale_lock", "unsafe_control_path",
+    "unsafe_control_permissions", "unsafe_control_peer",
+})
+
+
+def _discovery_verdict(state, result):
+    """NativeAdmissionError for one non-ready GatewayDiscovery verdict.
+
+    Core's ``reason_code`` rides to the wake row when it is a bounded code;
+    a refusal outcome requires a boundary-proving code (see
+    DISCOVERY_REFUSAL_REASONS). A missing or unbounded code never smuggles
+    core's ``detail`` prose onto the row (secret-leak law) and keeps the
+    conservative legacy shape: ``inaccessible`` -> ``discovery_refused``
+    refused; anything else -> ``discovery_not_ready`` retry.
+    """
+    code = getattr(result, "reason_code", None)
+    code = code.strip() if isinstance(code, str) else ""
+    if _BOUNDED_CODE.match(code):
+        return NativeAdmissionError(code,
+                                    retry=code not in DISCOVERY_REFUSAL_REASONS)
+    if state == "inaccessible":
+        return NativeAdmissionError("discovery_refused", retry=False)
+    return NativeAdmissionError("discovery_not_ready", retry=True)
+
+
 def discover(home):
     try:
         from hermes_cli.gateway_runtime import discover_gateway_endpoint
@@ -36,8 +75,7 @@ def discover(home):
     if state == "absent":
         return None
     if state != "ready":
-        reason = "discovery_refused" if state == "inaccessible" else "discovery_not_ready"
-        raise NativeAdmissionError(reason, retry=state != "inaccessible")
+        raise _discovery_verdict(state, result)
     endpoint = getattr(result, "endpoint", None)
     if endpoint is None:
         raise NativeAdmissionError("discovery_missing_endpoint")

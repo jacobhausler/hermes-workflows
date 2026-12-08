@@ -42,7 +42,8 @@ GOOD = {"name": "v-good", "nodes": [
 # V1 good graph -> ok + resolved_routes, nothing written
 r = call(action="validate", graph=GOOD)
 check("V1 ok", r.get("ok") is True, r)
-check("V1 routes", "a" in (r.get("resolved_routes") or {}), r)
+check("V1 routes", any("a" in (row.get("nodes") or [])
+                       for row in (r.get("resolved_routes") or [])), r)
 check("V1 no errors key leaks", r.get("errors") == [], r)
 check("V1 nothing written", not (HOME / "workflows").exists() or
       not any((HOME / "workflows").glob("*")), list((HOME / "workflows").glob("*")))

@@ -16,7 +16,7 @@ core's 32,000-char subdirectory-hint cap so a mid-run load drops no middle.
 { "id": "hold", "type": "gate", "after": ["judge"], "when": "out.judge.verdict != 'ship'", "on_skip": "prune" }
 ```
 
-A human gate holds until `release`; the desktop view shows the question and hands
+An operator gate holds until `release`; the desktop view shows the question and hands
 the answer back to the owning session. `hold_timeout` + `default_option` makes a
 decorative gate release itself (`gate.auto_released`); `hold_timeout` alone logs
 `gate.expired` once and keeps holding, bounded by the park-watchdog floor (a
@@ -30,7 +30,7 @@ and a running lane always lands its answer (the bounded kill is authored:
 [examples/basics/approve-publish.json](../examples/basics/approve-publish.json),
 [examples/basics/branch-on-verdict.json](../examples/basics/branch-on-verdict.json).
 [examples/release/gated-publish.workflow.json](../examples/release/gated-publish.workflow.json) is a
-human-gated publish TEMPLATE built from the approve-publish seed (draft -> owner
+operator-gated publish TEMPLATE built from the approve-publish seed (draft -> owner
 gate -> complementary `when`+`on_skip:"prune"` pair on the answer -> exactly one
 arm; no node names a vendor model — role vocabulary lives in prose, routing is the
 seat default). Launch seeds `run_context:{"artifact":"<name>"}`. Validate + author
@@ -41,7 +41,7 @@ launch with `lane_key` so cron double-fire dedupes; timeout fails loudly for
 the next deduped dispatch). Validate + smoke-run tested.
 [examples/ops/incident-response.json](../examples/ops/incident-response.json) is a full
 lifecycle TEMPLATE (alert-triggered incident: verdict-branch gate pair, machine
-recovery probe with human escalation, merge-gated close) meant to be adapted —
+recovery probe with operator escalation, merge-gated close) meant to be adapted —
 its `run_context` seeds and the sweep-adapter contract are the swap points; it
 validates but is not smoke-run (real lanes need your stack).
 
@@ -67,7 +67,7 @@ class fails the launch closed. Author-run receipt:
 [receipts/blind-council/author-run.json](../receipts/blind-council/author-run.json).
 [examples/build/triage-route.workflow.json](../examples/build/triage-route.workflow.json) is a
 queue-triage TEMPLATE (intake -> classifier -> complementary `when` +
-`on_skip: prune` carried by the arm heads themselves: human escalation gate with
+`on_skip: prune` carried by the arm heads themselves: operator escalation gate with
 the answer consumed as data, or a rule-driven batch fan-out). The classifier emits
 a `has_urgent` boolean because the when grammar cannot see array length; each arm
 head hangs on the classifier and carries its own predicate (prune law: a cascade
@@ -98,15 +98,16 @@ a NAMED missing row): [receipts/census-fanout/author-run.json](../receipts/censu
 [examples/build/rubric-repair.workflow.json](../examples/build/rubric-repair.workflow.json) is a
 bounded-admission TEMPLATE (author -> blind rubric scoring of the committed artifact ->
 exactly one repair of the named findings -> frontier re-score -> second-disagreement STOP
-RULE -> exactly one disposition, echoed at zero tokens). Core has no loop engine, so the
-loop is structural: the re-score hangs behind the repair and a clean first pass
+RULE -> exactly one disposition, echoed at zero tokens). The core ships no
+general loop engine — only the bounded `rework` loop-back edge (grammar.md:87)
+— so the loop here is structural: the re-score hangs behind the repair and a clean first pass
 cascade-prunes the whole repair arm; the STOP is a machine `when` on the re-score's
 `disagreements` count (>= 2 halts, < 2 admits), and blindness is carried by `inputs` —
 each scoring seat receives the artifact path only, never the author's or the repairer's
 claims. The re-score pins the capability class `council_a` (bind it in `settings.models`;
 an unbound class refuses the launch by name). Validated + pin-tested
 (`tests/test_examples_hw_gft.py`), not smoke-run.
-[examples/review/escalation-ladder.workflow.json](../examples/review/escalation-ladder.workflow.json) is a verify-then-branch TEMPLATE (builder -> fresh independent verifier -> when-pair carried by the two human arm gates themselves: verified lands behind the land gate, failed escalates to a human hold with the whole packet; core has NO loop idiom - retry ownership is spelled out, not implied). Both arms smoke-run: [receipts/escalation-ladder/author-run.json](../receipts/escalation-ladder/author-run.json).
+[examples/review/escalation-ladder.workflow.json](../examples/review/escalation-ladder.workflow.json) is a verify-then-branch TEMPLATE (builder -> fresh independent verifier -> when-pair carried by the two operator arm gates themselves: verified lands behind the land gate, failed escalates to an operator hold with the whole packet; the core's only loop idiom is the bounded `rework` edge (grammar.md:87) - retry ownership is spelled out, not implied). Both arms smoke-run: [receipts/escalation-ladder/author-run.json](../receipts/escalation-ladder/author-run.json).
 [examples/basics/exchange-run.workflow.json](../examples/basics/exchange-run.workflow.json) is the
 byte-portability TEACHING PAIR — the file itself is the artifact that travels the
 save → library → re-run loop (the loop's verbs, told in the description; the proof
@@ -116,8 +117,8 @@ proves the hand-off only by re-reading both committed records from its `## Input
 never from chat memory. No node names a model; children ride seat defaults.
 Author-run receipt: [receipts/exchange-run/author-run.json](../receipts/exchange-run/author-run.json).
 
-[examples/build/rubric-repair.workflow.json](../examples/build/rubric-repair.workflow.json) is the smallest honest admission pipeline TEMPLATE: author -> blind rubric -> one repair -> re-score -> stop rule -> one disposition, on existing grammar only. THE LAWS IT TEACHES: the rubric seat re-reads the record AS COMMITTED (never the author's narrative — an author that grades its own homework was not reviewed); exactly one repair round exists because a second disagreement is the STOP RULE routed to a human with the open question named, not another loop (core has no loop idiom — the round count lives in the bytes); and the disposition node fires on BOTH paths because it keeps one live dependency — the repair arm prunes on agreement, and a terminal-skipped sibling does not cascade-kill a node with a surviving dep. Validates cold.
-[examples/build/admission-lap.workflow.json](../examples/build/admission-lap.workflow.json) is the worked TYPED-LAUNCH-CONTRACT template: a top-level `params` block (pins carry content, a tune knob carries presence and patch), a `where` depth-ladder that removes the peer rubric seat AT THE DOOR when depth=fast, and a `by` verb-family patch that swaps the report seat's context per effective value. Its description walks the dispatcher flow: a zero-LLM guard prints one LAUNCH brief, the session launches with a run_context binding map, and the door refuses every missing/unknown binding in one answer BEFORE any write — while `library name:`/`/wf show` surface the contract (pins unfilled, tune defaults pre-filled) to dispatchers. Validates cold; the seams are door-time, so the run record shows the concrete graph either way.
+[examples/build/rubric-repair.workflow.json](../examples/build/rubric-repair.workflow.json) is the smallest honest admission pipeline TEMPLATE: author -> blind rubric -> one repair -> re-score -> stop rule -> one disposition, on existing grammar only. THE LAWS IT TEACHES: the rubric seat re-reads the record AS COMMITTED (never the author's narrative — an author that grades its own homework was not reviewed); exactly one repair round exists because a second disagreement is the STOP RULE routed to the operator with the open question named, not another loop (the core's only loop idiom is the bounded `rework` edge, grammar.md:87 — the round count lives in the bytes); and the disposition node fires on BOTH paths because it keeps one live dependency — the repair arm prunes on agreement, and a terminal-skipped sibling does not cascade-kill a node with a surviving dep. Validates cold.
+[examples/build/admission-lap.workflow.json](../examples/build/admission-lap.workflow.json) is the worked TYPED-LAUNCH-CONTRACT template: a top-level `params` block (pins carry content, a tune knob carries presence and patch), a `where` depth-ladder that keeps the audit lane OUT of the committed graph unless depth=full (the ladder's removed rung cascade-prunes), and a `by` verb-family patch that swaps the work node's goal per effective value. Its description walks the dispatcher flow: a zero-LLM guard prints one LAUNCH brief, the session launches with a run_context binding map, and the door refuses every missing/unknown binding in one answer BEFORE any write — while `library name:`/`/wf show` surface the contract (pins unfilled, tune defaults pre-filled) to dispatchers. Validates cold; the seams are door-time, so the run record shows the concrete graph either way.
 Library templates: `workflow {"action":"library","name":"<name>"}` or
 `/wf show <name>` lists required `{run.KEY}` inputs and an instantiate command.
 Supply explicit nonempty string values with `run from:<name>`; the door binds
@@ -149,7 +150,7 @@ Or, the 1.0.1 way — settings once, nodes carry only their work:
 
 | What | Where |
 |---|---|
-| Run directories | `<runs_root>/<run_id>/` (`$WF_RUNS_ROOT`, else `<resolved home>/workflows` — core's `get_hermes_home()`, which on a profile-scoped host is the profile's home, not the launch-root `$HERMES_HOME`) — `graph.json`, `run.json`, `events.jsonl`, `nodes/<id>.json`, `logs/<id>.a<n>.log`, `steer/`, `gates/` |
+| Run directories | `<runs_root>/<run_id>/` (`settings.runs_root`, else `$WF_RUNS_ROOT`, else `<resolved home>/workflows` — core's `get_hermes_home()`, which on a profile-scoped host is the profile's home, not the launch-root `$HERMES_HOME`) — `graph.json`, `run.json`, `events.jsonl`, `nodes/<id>.json`, `logs/<id>.a<n>.log`, `steer/`, `gates/` |
 | Library | `<runs_root>/library/` |
 | Child turn report | `HERMES_QUIET_TURN_REPORT_FILE` (per spawn, read then unlinked) |
 | Tier stamp | `<run>/turn_report.tier` (`typed` / `untyped`, write-once) |

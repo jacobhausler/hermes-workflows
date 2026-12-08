@@ -541,11 +541,16 @@
   unmeasurable CLI re-ran the bounded 30 s `chat --help` subprocess — the
   refusal was per-call, not once, contradicting the function's own comment.
   The cache now distinguishes unset from cached-unknown by key membership,
-  so at most one probe runs per runner whatever the verdict, and unknown
-  keeps failing closed (the caller still refuses the spawn). Tests:
-  tests/test_s20_label_child.py gains legs I (dead probe: two labelled
-  refusals share ONE `chat --help` invocation — red at base with
-  `['probe', 'probe']`) and J (not-capable verdict caches identically).
+  so a COMPLETED verdict — capable, not-capable, or unknown (unknown still
+  fails closed; the caller refuses the spawn) — is re-read by every later
+  spawn, not re-probed, for the life of the runner process. The scope,
+  exactly: a completed-verdict-per-runner-process cache, not a once-ever
+  cap — two overlapping first calls can each run the probe (measured on
+  both the pre-fix main and the merged head), and a fresh runner process
+  remeasures. Tests: tests/test_s20_label_child.py gains legs I (dead
+  probe: two sequential labelled refusals share ONE `chat --help`
+  invocation — red at base with `['probe', 'probe']`) and J (not-capable
+  verdict caches identically).
 
 - fix(engine): the shared-fixer mutual freeze inherited from the #790/#795
   rework rounds is fixed and the bounded-overlap leg is now deterministic.
