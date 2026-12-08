@@ -21,15 +21,16 @@ tests/test_gate_park_residency_lenient_orcj9233.py and the #243 re-pin law):
     keys into nodes[<id>].parked for status/wait), the committed machine
     answer, and the failed wait outputs.
 
-Nine scenarios, one per law, ported from the consumer-side binding tests
-banked at incident day (7/7 OK; the estate source paths ride the PR body),
-plus an eighth (est-sy342.17, review followup) pinning the provenance-
-separation `via` tag on the committed answer face and the closed-set
-advisory's acceptance of `owner_routing` on every kind, plus a ninth
-(est-sy342.18, review followup): the pin-baking and mirror-echo laws trade
-their captured env dicts for a REAL python3 child under park_gate's own
-spawn. The stub layer keeps only what a real probe cannot script:
-exit-code sequences, exhaustion, timeout bounds.
+Seven original scenarios, one per law, ported from the consumer-side binding
+tests banked at incident day (7/7 OK; the estate source paths ride the PR
+body), plus two review followups: an eighth (est-sy342.17) pinning the
+provenance-separation `via` tag on the committed answer face and the closed-set
+advisory's acceptance of `owner_routing` on every kind, and a ninth
+(est-sy342.18) that trades the stub's captured env dicts for a REAL python3
+child under park_gate's own spawn — the pin bake and the clean mirror echo are
+witnessed from inside the child. The stub layer keeps only what a real probe
+cannot script: exit-code sequences, exhaustion, timeout bounds, and the
+conflicted re-park mirror's exact owner and conflicts.
 
 Run: python3 tests/test_gate_owner_routing_orcj215.py
 """
