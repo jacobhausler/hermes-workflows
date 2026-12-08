@@ -1668,6 +1668,41 @@ def _routes_echo(routes):
         rows.append(row)
     return rows
 
+# agent-bytes lane (B): the display string _resolve_models writes for a node
+# with no pin (`display = "(seat default)"` there). Kept as its own constant
+# at the wire boundary ONLY — if that string ever changes, this collapse
+# simply stops firing and the full per-node table rides (degrades to the
+# old shape, never to a wrong one).
+_SEAT_DEFAULT_MODEL_ROW = "(seat default)"
+
+
+def _models_echo(table):
+    """agent-bytes lane (B): collapse N identical seat-default rows to one.
+
+    The run answers echo the resolved {node: model} table; on a graph where
+    no node pins a model (the common case — unset rides the seat default)
+    every row is the SAME "(seat default)" string, ~26 B/node of repetition
+    (measured on 25edf80c: 1,040 B of a 2,116 B run answer at 40 nodes,
+    10,400 B at 400 — the agent-cost recon). When EVERY row is the
+    seat-default row, one summarising row says the whole table:
+    {"*": "(seat default)"} — every node rides the seat default, which is
+    all the table ever said. `*` can never collide with a real node id (node
+    ids validate alnum-start [A-Za-z0-9_.-], wfcommon's validator), and the
+    node MEMBERSHIP stays recoverable from the same answer's grouped `routes`
+    echo, which names every node on its route row (the _routes_echo
+    precedent, est-sy342.20). Any node that differs keeps the FULL per-node
+    table verbatim — the differing row is the one an agent checks. The
+    resolved table itself (enforcement, billing, the committed graph) is
+    untouched: this is a wire-only collapse at the two RUN answer sites.
+    The amend/diff surfaces are deliberately NOT folded here: est-sy342.51
+    (#840) already scales the default preview with the amendment (touched
+    nodes only) and `detail:"full"` is the no-compaction verb that echoes
+    every node's row on purpose."""
+    if table and all(v == _SEAT_DEFAULT_MODEL_ROW for v in table.values()):
+        return {"*": _SEAT_DEFAULT_MODEL_ROW}
+    return table
+
+
 def _liveness_hint_suffix(notes):
     """Dead-route copy appended to the run/amend hint (agent-visible, warn-and-surface):
     states the verdict AND the resolution-not-liveness caveat verbatim-flavored."""
@@ -3892,7 +3927,8 @@ def act_run(args):
     # run; return their verdict WITHOUT touching the lane registry, creating a run
     # dir, or spawning a runner.
     if args.get("dry_run"):
-        out = {"ok": True, "dry_run": True, "models": models, "routes": _routes_echo(routes),
+        out = {"ok": True, "dry_run": True, "models": _models_echo(models),
+               "routes": _routes_echo(routes),
                "hint": "nothing written — re-run without dry_run to launch"
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
@@ -4175,7 +4211,8 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # own writes are already proved and synced at this point; only an external
     # removal lands here).
     _raise_if_run_dir_vanished(r)
-    out = {"run_id": rid, "models": models, "routes": _routes_echo(routes), "hint":
+    out = {"run_id": rid, "models": _models_echo(models),
+           "routes": _routes_echo(routes), "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'
