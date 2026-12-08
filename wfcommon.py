@@ -308,6 +308,35 @@ def _efp(byid, node, _seen, rule, memo):
     return hashlib.sha256(_EFP_SEP.join(parts).encode()).hexdigest()[:16], tainted
 
 
+class MemoById(dict):
+    """A byid table that carries its OWN efp memo for its whole life.
+
+    The efp sharing law (efp docstring): memo values are pure functions of one
+    frozen graph, so a table holding one graph may share one memo across all
+    reads of it. The runner's graph table (wf.Run.reload) is built from ONE
+    graph.json load and its node definitions are never mutated in place — it
+    is exactly that table, and this class is the memo's home: `fp_memo`. The
+    memo is born with the table and dies with the table: an amend or reload
+    builds a NEW table and therefore a NEW memo, so no read can ever pair a
+    memo with a different table than the one that filled it, and an in-flight
+    reader holding an older table keeps the older (table, memo) pair, still
+    consistent for it. The memo is shared across the runner's threads by
+    design — entries are pure values of one immutable table, and a duplicate
+    computation writes the same bytes. Readers fetch it with table_memo(); a
+    plain-dict table — the read model's, the door's, a fresh graph.json
+    re-read — carries none and walks the classic way.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fp_memo = {}
+
+
+def table_memo(byid):
+    """The efp memo this byid table carries, or None (see MemoById)."""
+    return getattr(byid, "fp_memo", None)
+
+
 def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
     """Stable signature of the node definitions that a runner verdict describes."""
     nodes = (graph or {}).get("nodes")
@@ -6605,7 +6634,7 @@ def _verify_spawn_rec(n, byid, rec):
     doors need only this — bd_2026-11-13-oaro).
     """
     if not isinstance(rec, dict) or rec.get("status") != "running" \
-            or not record_efp_valid(rec, byid, n):
+            or not record_efp_valid(rec, byid, n, memo=table_memo(byid)):
         return None
     return _spawn_rec_identity(rec)
 
