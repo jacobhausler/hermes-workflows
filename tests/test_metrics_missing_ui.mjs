@@ -138,14 +138,37 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   ].join('\n')
   // bd_2026-11-13-cj2: WorkflowsPage mounts the real marked nav block
   const navBlock = src.match(/\/\/ BEGIN stored-session-nav\n([\s\S]*?)\/\/ END stored-session-nav/)[0].replace(/^export /gm, '')
+  // RC11 reskin: /workflows no longer auto-opens runs[0] — the canvas lands on
+  // the ONE fleet pane and the record header (this file's asserted surface)
+  // renders only on deliberate navigation. The harness therefore navigates:
+  // $selRun carries 'r1' and useValue answers it for the $selRun atom only
+  // (useWorkflowRoute's $selNode read stays null). The module identifiers the
+  // page now references ride verbatim from plugin.js — ID_OK (the validity gate
+  // that decides the record branch) and the unknown-metrics law
+  // countCell/exactCount/idleS/idleCell, so the LIVE span EXECUTES instead of
+  // being stubbed away. WorkflowsPane and SkeletonRows are sibling surfaces
+  // (their laws ride test_pane_render_uncapped.mjs / test_census_full_fetch_yjp.mjs)
+  // and bind like the page's other child components.
+  const moduleLaws = [
+    src.match(/^const ID_OK = [^\n]+/m)[0],
+    src.match(/^const countCell = [^\n]+/m)[0],
+    src.match(/^const exactCount = [^\n]+/m)[0],
+    src.match(/^const idleS = [\s\S]*?^\}/m)[0],
+    src.match(/^const idleCell = [^\n]+/m)[0],
+  ].join('\n')
+  let sel = 'r1'
+  let record = detail
+  const selRunAtom = { get: () => sel, set: v => { sel = v } }
   const { WorkflowsPage } = new Function('useQuery', 'useValue', '$selRun', 'listQuery', 'runQuery', 'box', 'Dot', 'statusLabel',
     'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline', 'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', 'jsx', 'jsxs', 'runHeaderModel', 'PolishStyles', 'originLabel', 'runStatusLabel',
-    `${l8iResolver}\n${navBlock}\nconst $selNode = {}, useEffect = () => {}, useRef = () => ({ current: null })\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
-    q => (q.queryKey?.[2] === 'run' ? { data: detail } : { data: { runs: [{ id: 'r1', status: 'running' }] } }),
-    () => null, { get() { return null }, set() {} }, () => ({ queryKey: ['x', 'runs'] }), id => ({ queryKey: ['x', 'run', id] }),
+    'WorkflowsPane', 'SkeletonRows', 'RETRY_PILL',
+    `${l8iResolver}\n${navBlock}\n${moduleLaws}\nconst $selNode = {}, useEffect = () => {}, useRef = () => ({ current: null })\n${grab('WorkflowsPage')}; return { WorkflowsPage }`)(
+    q => (q.queryKey?.[1] === 'run' ? { data: record } : { data: { runs: [{ id: 'r1', status: 'running' }] } }),
+    a => (a === selRunAtom ? sel : null), selRunAtom, () => ({ queryKey: ['x', 'runs'] }), id => ({ queryKey: ['x', 'run', id] }),
     (t, ...k) => jsx('div', { children: k }), 'Dot', s => s, 'Vitals', 'Badge', 'GraphView', 'Drawer', 'Timeline',
     'EmptyState', 'ScrollArea', 'RunRow', 'Fragment', jsx, jsxs, runHeaderModel, 'PolishStyles', originLabel,
-    r => (r && r.status) || '—')
+    r => (r && r.status) || '—',
+    'WorkflowsPane', 'SkeletonRows', {})
   const nodes0 = walk(WorkflowsPage())
   // Deep review #156 A2 flip: "originator on every row" is the law — an
   // unattributable run shows the honest word, never silence and never a
@@ -158,6 +181,29 @@ const { ItemChips } = new Function('jsx', 'jsxs', '$fanItem', 'Dot', 'EDGE_TONE'
   const nodes = walk(WorkflowsPage())
   assert.ok(!nodes.some(n => n.type === 'Vitals'), 'header shows no Vitals when run.metrics is absent')
   assert.ok(!texts(nodes).some(t => / live$/.test(t)), 'header shows no live count when metrics absent')
+  // The RC11 chrome renders a LIVE span on every running record, so pin the
+  // span itself: with no metrics row it says the honest dash — the word moved
+  // case, the law did not (item #12: never fabricate 0).
+  // (walk visits each element once per ancestor, so texts() repeats — the
+  // LIVE span identity is asserted over the UNIQUE renderings.)
+  const live0 = [...new Set(texts(nodes).filter(t => /(^|\s)LIVE\s/.test(t)))]
+  assert.equal(live0.length, 1, `running record with missing metrics renders exactly one LIVE span: ${live0}`)
+  assert.equal(live0[0], 'LIVE — · IDLE —', 'no metrics row => the LIVE span says —, never fabricates 0')
+  // Positive control (real metrics): the numeric live count and Vitals mount —
+  // the dash above comes from absent data, not from a dead asserted path.
+  record = { ...detail, metrics: { live: 3, tokens_out: 12 } }
+  const nodesM = walk(WorkflowsPage())
+  assert.ok(nodesM.some(n => n.type === 'Vitals'), 'positive control: header Vitals mount when a metrics row exists')
+  const liveM = [...new Set(texts(nodesM).filter(t => /(^|\s)LIVE\s/.test(t)))]
+  assert.equal(liveM.length, 1, `record with metrics renders one LIVE span: ${liveM}`)
+  assert.equal(liveM[0], 'LIVE 3 · IDLE —', `positive control: the real live count renders: ${liveM[0]}`)
+  record = detail
+  // RC11 landing: with no selection the ONE fleet pane owns the canvas
+  // (re-roll cause 1) — it mounts without crashing and paints no record header.
+  sel = null
+  const landing = walk(WorkflowsPage())
+  assert.ok(landing.some(n => n.type === 'WorkflowsPane'), 'unselected /workflows mounts the fleet pane')
+  assert.ok(!texts(landing).some(t => /(^|\s)LIVE\s/.test(t)), 'landing paints no record header')
 }
 
 console.log('ALL PASS: metrics-missing renders unknown, never throws, never fabricates 0')
