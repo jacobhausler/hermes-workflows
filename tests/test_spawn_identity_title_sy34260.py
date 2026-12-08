@@ -60,18 +60,55 @@ while the record counts spawn 2.
     Row (g2) pins that return value (RED at origin/main); stating it needs no
     change to `wf.py`, so `wf.py` stays at origin/main's bytes.
 
+est-sy342.79 item 1 re-founds the cleanup claim below. The bead's finding is
+reproduced on fresh origin/main (see the PR receipt): this seat's flock(1) FORKS,
+so the `flock <lock> sleep 120` holder left its sleeper alive across teardown —
+still holding a lock inside a run directory the fixture had already deleted — and
+the recorded child pid was signalled as a bare number with no bound on the walk
+that followed it. A numeric pid is not safe to inspect or signal after someone
+else may have reaped it: it can be recycled by an unrelated process, and the
+signal lands there. The rules the fixture now enforces, in one driver:
+  * a fixture child dies through its OWN Popen handle (terminate -> bounded wait
+    -> bounded SIGKILL -> bounded wait); an already-reaped handle is never
+    signalled at all, because its pid is historical;
+  * a pid that came from anywhere else (a `test_child_pid` file, a holder's
+    captured child list) is touched only after it passes this fixture's exec-token
+    identity check; a pid that fails it was reaped by the OS, which no signal on a
+    recycled pid could ever mean;
+  * no reader thread and no communicate() call shares that ownership — either can
+    win the reaper race against the driver — so the real-runner legs redirect the
+    runner's stdout/stderr to files inside the private fixture root and the driver
+    alone waits, and the file carries no `threading` import at all;
+  * no group lookup and no group signal aimed at a historical pid: the bottom
+  negative control spies os.getpgid/killpg over an in-memory replay and proves
+  neither is ever called, while the live runner leader still takes the owned
+  terminate->kill ladder;
+  * every wait carries a bound, and an expired bound is a FAIL row, never a
+    silent survivor.
+Items 2 and 3 add the triggers the checked-in real-runner case lacked: an APPLIED
+door amendment to a FAILED node (the exact revision the runner consumed is named
+before the re-fire is read, and the re-fired lane must read LIVE at a fresh #a0,
+attempt 1, with no extra launch), and a metrics seed whose two distinct titles
+make an empty-database or latest-wins join go red. The door_wait re-drive is
+deliberately NOT added here: the earlier closing ruling left that optional case
+outside this PR (receipt), because it costs a second real-runner leg and the red
+door's retry path already has its own real-runner tests.
+
 Serial, stdlib only. HERMES_HOME and WF_RUNS_ROOT are pinned under tests/
 (HERMES_HOME alone is not a sandbox — est-2ek.1.762), so the estate shelf is
 never the scratch. The door's route probe is stubbed: no network.
 """
+import atexit
 import json
 import os
 import shutil
+import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
-import threading
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,9 +138,161 @@ procs = []
 def reap(*ps):
     procs.extend(ps)
 
+# ---------------- est-sy342.79 item 1: ONE fixture driver owns every child ----------------
+# (See the module docstring for the five rules this block implements.)
+FIXTURE_SIGN = uuid.uuid4().hex   # MINTED, never adopted: os.environ does not carry it, so an
+WITNESS_SIGN_ENV = ("WF" + "_SY34260_" + "TOKEN")   # exported value can't aim our signals
+print(FIXTURE_SIGN, flush=True)                   # the one disclosure channel
+CHILD_ENV = {WITNESS_SIGN_ENV: FIXTURE_SIGN}      # merged into every child env below
+TEARDOWN_WAIT_S = 5.0
+HOLDERS = []          # the direct fcntl lock holders (the descendant snapshot's roots)
+stubs = []            # (runner Popen, run dir, recorded child pid) — the real helper's rows
+_EXPIRED = []         # every bounded wait that ran out, labelled with its seam
+_TEARED = False
+_NORMAL = False       # set on the happy path just before the explicit teardown
+
+def _ours(pid):
+    """Ownership, not liveness: our token must sit in /proc/<pid>/environ. A bare live
+    pid proves nothing about whose it is (a recycled pid answers signal 0 too happily),
+    and a pid missing from /proc has been reaped — the fact the original code wanted but
+    could not tell apart from 'not there'."""
+    try:
+        raw = Path("/proc", str(pid), "environ").read_bytes()
+    except OSError:
+        return False
+    return (WITNESS_SIGN_ENV + "=" + FIXTURE_SIGN).encode() in raw.split(b"\0")
+
+def _token_pids():
+    """Every live pid carrying our token — scoped by identity, never an unscoped walk."""
+    needle = (WITNESS_SIGN_ENV + "=" + FIXTURE_SIGN).encode()
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == os.getpid():
+            continue
+        try:
+            raw = Path("/proc", d, "environ").read_bytes()
+        except OSError:
+            continue
+        if needle in raw.split(b"\0"):
+            out.append(int(d))
+    return out
+
+def _children_of(pid):
+    """The kernel's own child list of a LIVE process — read from a root this fixture
+    owns and has not reaped, so the pid is current rather than historical."""
+    try:
+        return sorted({int(x) for p in Path("/proc", str(pid), "task").glob("*/children")
+                       for x in p.read_text().split()})
+    except (OSError, ValueError):
+        return []
+
+def _note_expiry(where):
+    """An expired bound is a FAIL row at the seam where it happened — never silent, and
+    never hidden behind the summary line. On the forced-unwind replay this row is the
+    EXPECTED diagnostic (a SIGSTOPped process cannot honour SIGTERM), which is why it
+    names the seam instead of swallowing the bound."""
+    _EXPIRED.append(where)
+    check("(i) a documented wait expired at " + where + " (reported at its seam, never silent)",
+          False, "bounded wait expired at " + where)
+
+def _reap_popen(p_, label):
+    """The driver's reap of a process this fixture STARTED. An already-exited handle is
+    never signalled: its pid is historical and may already belong to someone else."""
+    try:
+        if p_.poll() is None:
+            p_.terminate()
+    except OSError:
+        pass
+    try:
+        p_.wait(timeout=TEARDOWN_WAIT_S)
+        return
+    except subprocess.TimeoutExpired:
+        _note_expiry(label + " terminate wait")
+    try:
+        p_.kill()
+    except OSError:
+        pass
+    try:
+        p_.wait(timeout=TEARDOWN_WAIT_S)
+    except subprocess.TimeoutExpired:
+        _note_expiry(label + " kill wait")
+
+def wait_runner(proc, label, timeout):
+    """The driver's ONLY wait on a real runner: bounded, in this thread, and `poll()` is
+    the reap — no reader thread, no communicate(), so nothing else can take the exit
+    status behind the driver's back. An expired bound is reported and the leg still
+    asserts, so the diagnosis is the failure and not a hang."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if proc.poll() is not None:
+            return True
+        time.sleep(0.1)
+    _note_expiry(label)
+    return proc.poll() is not None
+
+def _teardown():
+    """atexit, idempotent, no leg state: whatever this fixture started is reaped through
+    its own handle, then the token census proves nothing of it is left answering to
+    /proc. Registered before the first spawn, so a raise anywhere after a registration
+    unwinds through it (the held-head cleanup sat at the module tail and leaked)."""
+    global _TEARED
+    if _TEARED:
+        return
+    _TEARED = True
+    _holder_live = {h.pid: h.poll() is None for h in HOLDERS}      # liveness AT the snapshot
+    _holder_kids = {h.pid: _children_of(h.pid) for h in HOLDERS}   # BEFORE any signal
+    for p_ in procs:
+        _reap_popen(p_, "popen " + str(p_.pid))
+    for entry in list(stubs):
+        kill_live_runner(entry)
+        stubs.remove(entry)
+    _cands = _token_pids()
+    for pid in _cands:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    _surv = []
+    _end = time.time() + 5.0
+    while time.time() < _end:
+        _surv = [pid for pid in _cands if _ours(pid)]
+        if not _surv:
+            break
+        time.sleep(0.05)
+    _desc = [d for kids in _holder_kids.values() for d in kids if _ours(d)]
+    shutil.rmtree(HOME, ignore_errors=True)
+    check("(i) cleanup leaves no fixture child and no descendant standing: every pid carrying "
+          "our exec token is gone inside the bounded window, and a pid that fails the token "
+          "check was reaped by the OS rather than signalled as a bare number. The claim is not "
+          "carried by the census alone: the fixture's lock holders are REGISTERED, were still "
+          "alive at the snapshot, and were CHILDLESS at it — the `flock <lock> sleep 120` holder "
+          "this replaces forks a sleeper that no census of ours could even name (it never "
+          "carried the token), and that sleeper was still holding a lock whose run dir had "
+          "already been deleted",
+          not _surv and not _desc and bool(HOLDERS)
+          and all(_holder_live.values())
+          and all(kids == [] for kids in _holder_kids.values()),
+          "survivors=" + str(sorted(set(_surv + _desc))) + " holder_kids=" + str(_holder_kids)
+          + " holders=" + str(len(HOLDERS)) + " live_at_snapshot=" + str(_holder_live))
+    print("\n(i) expired bounded waits: " + (", ".join(_EXPIRED) if _EXPIRED else "none"))
+    print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)"
+          + ("" if _NORMAL else "   (fixture unwound on an exception — the traceback above stands)"))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # Proven on this CPython (see the PR receipt): for an uncaught exception the interpreter
+    # prints the traceback FIRST and only then runs atexit handlers, so an os._exit here keeps
+    # the original error visible while forcing a non-zero code — a green FAILS list must not
+    # hide a raise, and `raise SystemExit` inside an atexit handler only prints
+    # "Exception ignored" noise instead of setting the code.
+    os._exit(0 if (_NORMAL and not FAILS) else 1)
+
+atexit.register(_teardown)
+# ---------------------------------------------------------------------------------------------
+
 def live_stub(*tokens):
     """A live, non-zombie process whose argv carries each token as its own word."""
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", *tokens])
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", *tokens],
+                         env=dict(os.environ, **CHILD_ENV))
     reap(p)
     for _ in range(200):
         try:
@@ -206,6 +395,35 @@ check("(g2) a FRESH runner ADOPTS the re-fired live child instead of re-launchin
       (wfcommon.active_child(rG, NODE, BYID) or {}).get("skey") == REFIRE, "")
 
 # ---------------- (h) the foreign-namespace DISPLAY path carries the launched title ----------------
+def lock_holder(run_dir):
+    """est-sy342.79 item 1: the cross-namespace twin needs a live pid holding the run's
+    flock — but NOT behind a `flock <lock> sleep 120` wrapper: this seat's flock(1) FORKS
+    (red proof in the PR receipt: the child pid is in
+    /proc/<flock-pid>/task/<flock-pid>/children, and it was still holding the lock after
+    the wrapper was terminated and the run dir deleted). The fixture holds with a direct
+    fcntl.flock in ONE child it owns, so terminate is sufficient, the holder is childless
+    by construction, and the (i) row after teardown proves the property rather than
+    assuming it. The ready file turns the old blind 0.4 s handoff sleep into a bounded
+    wait."""
+    ready = run_dir / "lockholder.ready"
+    src = ("import fcntl, os, pathlib, sys, time\n"
+           "fd = os.open(sys.argv[1], os.O_RDONLY)\n"
+           "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+           "pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))\n"
+           "time.sleep(float(sys.argv[3]))\n")
+    p = subprocess.Popen([sys.executable, "-c", src,
+                          str(run_dir / "runner.lock"), str(ready), "900"],
+                         env=dict(os.environ, **CHILD_ENV),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    HOLDERS.append(p)
+    reap(p)
+    deadline = time.time() + 10.0
+    while not ready.exists():
+        if time.time() > deadline or p.poll() is not None:
+            raise RuntimeError("lock holder never took the flock (rc=%r)" % p.poll())
+        time.sleep(0.02)
+    return p
+
 def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
     r = RUNS / rid
     (r / "nodes").mkdir(parents=True)
@@ -221,12 +439,35 @@ def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
                                                       [row("runner", 1), row("child", pid, SKEY)]))
     (r / "runner.lock").write_text("")
     if holder:   # the runner's flock, held from "another container"
-        reap(subprocess.Popen(["flock", str(r / "runner.lock"), "sleep", "120"]))
-        time.sleep(0.4)
+        lock_holder(r)     # est-sy342.79 item 1: one OWNED childless holder, ready-gated
     return r
 
 pidH = dead_pid()
-rH = foreign_dir("t-sy34260-fns", pidH, rec(pid=pidH, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+# est-sy342.79 item 3 note: the run dir name IS the run id the metrics LIKE guards on
+# ('wf:<run_id>:%'), and the record's SKEY carries run slot `t-sy34260` — the fixture
+# directory must be named for that slot or a faithful fold correctly sees nothing.
+rH = foreign_dir("t-sy34260", pidH, rec(pid=pidH, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+# ---- est-sy342.79 item 3: seed the metrics DB BEFORE the join runs ----
+# The old (h) row (`live == 1` on an empty database) passed whichever title joined: it
+# proved liveness, not identity. Two rows, distinct activity, and the #a0 row — the title
+# the child was LAUNCHED with — carries the LOWER value, so only a title-exact join reads
+# 200. A latest-wins read returns the #a9 row's 300; the reversed claim (rebuild the title
+# from the record's attempt -> '#a2') has no row and reads None; an empty DB passed every
+# world. The create is the SAME 15-column shape tests/fake_hermes.py uses (its
+# retry_progress seed does a columnless `insert or replace into sessions values (?,?,...)`
+# — a wider table would crash that leg); without expiry_finalized the fold reads
+# never-expired, as _sessions_ro_conn's pragma tail promises.
+_c = sqlite3.connect(str(HOME / "home" / "state.db"))
+_c.execute("create table if not exists sessions (id text primary key, title text, model text,"
+           " billing_provider text, input_tokens int, output_tokens int, cache_read_tokens int,"
+           " reasoning_tokens int, api_call_count int, tool_call_count int, estimated_cost_usd real,"
+           " last_activity_at real, last_activity_description text, ended_at real, started_at real)")
+for _t, _act in ((SKEY + "#a0", 200), (SKEY + "#a9", 300)):
+    _c.execute("insert into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               ("s-" + _t, _t, "fake", "fake", 0, 0, 0, 0, 3, 2, 0.0,
+                _act, "seed sy34260", _act, _act - 100))
+_c.commit()
+_c.close()
 disp = wfcommon.jload(rH / "nodes" / "carry.json")
 check("(h) the cross-namespace display row carries the LAUNCHED title and stays verified:false",
       (wfcommon._foreign_ns_spawn(rH, NODE, BYID, disp) or {}).get("skey") == REFIRE, "")
@@ -237,8 +478,19 @@ check("(h) run_state publishes that title through active_spawn, with the stored 
       and (nH.get("active_spawn") or {}).get("skey") == REFIRE
       and (nH.get("active_spawn") or {}).get("ledger_skey") == SKEY
       and (nH.get("active_spawn") or {}).get("verified") is False, json.dumps(nH))
-check("(h) the attempt metrics join the same title the child was launched with",
-      wfcommon.current_attempt({}, nH["active_spawns"])["live"] == 1, json.dumps(nH["active_spawns"]))
+_cmH = wfcommon.child_metrics(rH.name, str(HOME / "home"))
+_hbH = wfcommon.current_attempt(_cmH, nH["active_spawns"])
+check("(h) the attempt-metrics join names the title the child was LAUNCHED with: the '#a0' row's own "
+      "activity 200 — not the higher suffix's newer row (300), and not nothing (the old empty-DB "
+      "`live == 1` passed whichever title joined)",
+      _hbH.get("live") == 1 and _hbH.get("last_activity") == 200,
+      json.dumps({"hb": _hbH, "fold_keys": sorted(_cmH.get(SKEY, {}).get("sessions", {}))}))
+check("(h) and the join key is the launch record's own title, never a title rebuilt from the attempt "
+      "counter (that record says attempt 2, the child was launched at #a0): the rebuilt '#a2' has no "
+      "row, so the leg above would read None",
+      wfcommon._launched_title(rec(pid=pidH, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE))) == REFIRE
+      and REFIRE in _cmH.get(SKEY, {}).get("sessions", {}),
+      json.dumps(sorted(_cmH.get(SKEY, {}).get("sessions", {}))))
 pidI = dead_pid()
 rI = foreign_dir("t-sy34260-fns-none", pidI, rec(pid=pidI, skey=SKEY, attempt=2,
                                                  spawn_cmd=argv(SKEY + "#a7")), ledger=False)
@@ -267,12 +519,14 @@ while _child.poll() is None:
     time.sleep(0.2)
 os._exit(1)
 '''
-stubs = []
 def spawn_live_runner(r, token):
     shim = r.parent / "wf.py"
     shim.write_text(_STUB_SRC)
     proc = subprocess.Popen([sys.executable, str(shim), "run", r.name],
-                            env=dict(os.environ, WF_TEST_SKEY=token))
+                            env=dict(os.environ, WF_TEST_SKEY=token, **CHILD_ENV))
+    reap(proc)              # est-sy342.79 item 1: OWNED before the readiness wait — a stub
+                            # runner that never stamps ready still has a live handler loop
+                            # and a real child, and the atexit cleanup must reach both
     for _ in range(200):
         cp = r / "test_child_pid"
         if cp.exists():
@@ -282,18 +536,24 @@ def spawn_live_runner(r, token):
     raise RuntimeError("stub runner never stamped")
 
 def kill_live_runner(entry):
+    """The real helper, now bounded and anchored (est-sy342.79 item 1). The runner dies
+    through its OWN Popen; the child pid the test RECORDED is signalled only while it
+    still carries our exec token, and the confirmation walk carries a bound. The
+    original signalled the recorded number on sight and then walked /proc for it with no
+    bound and no report: a recycled pid is an unrelated process, and a death slower than
+    the walk simply reported success on borrowed identity."""
     proc, _r, pid = entry
-    proc.terminate()
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill(); proc.wait(timeout=5)
-    for _ in range(100):
+    _reap_popen(proc, "stub runner " + str(proc.pid))
+    _end = time.time() + TEARDOWN_WAIT_S
+    while time.time() < _end:
+        if not _ours(pid):
+            return                      # reaped by its parent: nothing left to signal
         try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
         time.sleep(0.05)
+    _note_expiry("recorded child " + str(pid))
 
 def agent(nid, after=()):
     return {"id": nid, "type": "agent", "after": list(after), "timeout": 30,
@@ -385,15 +645,26 @@ G1 = {"name": rG1.name, "nodes": [{"id": "a", "type": "agent", "timeout": 60, "a
 (rG1 / "run.json").write_text(json.dumps({"hermes_bin": str(FAKE), "concurrency": 2,
                                           "node_timeout": 60}))
 envG = dict(os.environ, HERMES_HOME=str(HOME / "home"), WF_RUNS_ROOT=str(RUNS),
+            **CHILD_ENV,
             FAKE_MODE="retry_progress", FAKE_ATTEMPT_DIR=str(HOME / "att-g1"),
             FAKE_LOG=str(RUNS / f"fake-{rG1.name}.log"),
             FAKE_ARGV_LOG=str(RUNS / f"argv-{rG1.name}.log"))
-boxG = {}
-tG = threading.Thread(daemon=True,
-                      target=lambda: boxG.update(out=subprocess.run(
-                          [sys.executable, str(BUILD / "wf.py"), "run", rG1.name],
-                          env=envG, capture_output=True, text=True, timeout=180).stdout.strip()))
-tG.start()
+# est-sy342.79 item 1: the driver owns this runner outright. Its stdout/stderr go to a
+# NAMED FILE inside the private fixture root — not a PIPE that a reader thread drains,
+# because `communicate()` in that thread is a second waiter that can take the exit status
+# behind the driver's back, and this leg has raise paths between start and join. The
+# driver alone polls and waits; the file is read after that bounded wait.
+with open(HOME / f"runner-{rG1.name}.out", "w", encoding="utf-8") as _fhG:
+    pG = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", rG1.name],
+                          env=envG, stdout=_fhG, stderr=subprocess.STDOUT,
+                          text=True, start_new_session=True)
+reap(pG)                                    # owned before the first wait
+
+def outG():
+    try:
+        return (HOME / f"runner-{rG1.name}.out").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
 
 NODE_A = G1["nodes"][0]
 recA0 = wait_for(lambda: (wfcommon.jload(rG1 / "nodes" / "a.json") or {}).get("skey")) and \
@@ -438,7 +709,9 @@ check("(g1b) and the live runner did NOT re-launch the lane: still exactly two l
       "(the transport death, then the one re-drive) — the `_live_ids` ledger, not the title "
       "law, is the scheduler's anti-relaunch rule",
       len(titles()) == 2, str(titles()))
-tG.join(170)
+check("(g1) the run ended inside the driver's bounded wait — no reader thread, no second waiter, "
+      "and the outcome is the driver's own poll() rather than a thread's report",
+      wait_runner(pG, "(g1) runner wait", 180), "rc=" + str(pG.returncode))
 recA1 = wfcommon.jload(rG1 / "nodes" / "a.json") or {}
 check("(g1b) the lane rode the reload through and committed its answer on the ONE adopted "
       "spawn (winner record banks cumulative spawn 2; no third launch, no second writer)",
@@ -448,21 +721,185 @@ check("(g1b) the appended node ran on the reloaded graph and the run closed clea
       any(e.get("event") == "node.finished" and e.get("node") == "x" for e in evG())
       and (wfcommon.jload(rG1 / "nodes" / "x.json") or {}).get("status") == "done"
       and len(spawn_titles(envG["FAKE_ARGV_LOG"], "x")) == 1
-      and "WORKFLOW_DONE" in boxG.get("out", ""),
-      json.dumps({"out": boxG.get("out", "")[:120], "x": (wfcommon.jload(rG1 / "nodes" / "x.json") or {}).get("status"),
+      and "WORKFLOW_DONE" in outG(),
+      json.dumps({"out": outG()[:120], "x": (wfcommon.jload(rG1 / "nodes" / "x.json") or {}).get("status"),
                   "x_titles": spawn_titles(envG["FAKE_ARGV_LOG"], "x")}))
 
-for p_ in procs:
-    try:
-        p_.terminate(); p_.wait(timeout=5)
-    except Exception:
-        try:
-            p_.kill()
-        except Exception:
-            pass
-for entry in list(stubs):
-    kill_live_runner(entry)
-shutil.rmtree(HOME, ignore_errors=True)
+# ========== (g3) THE SECOND TRIGGER: an APPLIED AMEND to a FAILED node (item 2) ==========
+# The checked-in real-runner case above reaches the re-fire through a TRANSPORT re-drive
+# only. This adds the ruling's other trigger on the same single real-runner leg: node `a`
+# first launches through a prompt-token wrapper that dies rc=1 with prose only (the
+# `unknown` verdict — no auto re-drive), while node `hold` keeps both the run and the
+# runner alive. The amended graph (a pure append PLUS a goal patch on `a`) is APPLIED with
+# act_amend through the door — the operator's path, not a hand-replaced graph.json with a
+# hand-written restart marker, which is what the held head did and why it proved the
+# runner's consume path but not the door's apply path. The consumed reload (graph.reloaded
+# naming THIS reply's revision) is asserted BEFORE the re-fire is read; the re-drive then
+# re-fires `a` at #a0 on a fresh skey (that node's cumulative spawn 2, record `attempt: 1`)
+# and the lane must read LIVE, not PENDING, with no extra runner launch. The door_wait
+# retry trigger stays out of this PR by the earlier closing ruling (item 4).
+rG3 = RUNS / "t-sy34260-amend-refire"
+shutil.rmtree(rG3, ignore_errors=True)
+(RUNS / f"fake-{rG3.name}.log").unlink(missing_ok=True)
+(RUNS / f"argv-{rG3.name}.log").unlink(missing_ok=True)
+(rG3 / "nodes").mkdir(parents=True)
+(rG3 / "gates").mkdir()
+BIN3 = HOME / "g3-bin"
+# The wrapper matches node `a`'s FIRST spawn by its prompt-file token (`a.a0.prompt.md`;
+# fan-out launches children concurrently, so a launch counter would kill whichever child
+# wins the race). The re-fire after the amend gets `a.a1.prompt.md` and `hold` never
+# carries the token: only the first launch dies.
+BIN3.write_text("#!/bin/sh\ncase \"$*\" in\n"
+                "  *a.a0.prompt.md*) echo 'G3 first launch: no machine-readable answer'; exit 1;;\nesac\n"
+                "exec '" + str(FAKE) + "' \"$@\"\n")
+BIN3.chmod(0o755)
+G3A = {"id": "a", "type": "agent", "timeout": 60, "after": [], "goal": "GOAL-A3 sy34260"}
+G3 = {"name": rG3.name, "nodes": [G3A, {"id": "hold", "type": "agent", "timeout": 60,
+                                        "after": [], "goal": "GOAL-HOLD sy34260"}]}
+(rG3 / "graph.json").write_text(json.dumps(G3))
+(rG3 / "run.json").write_text(json.dumps({"hermes_bin": str(BIN3), "concurrency": 3,
+                                          "node_timeout": 60}))
+envG3 = dict(os.environ, HERMES_HOME=str(HOME / "home"), WF_RUNS_ROOT=str(RUNS),
+             **CHILD_ENV,
+             FAKE_MODE="seat_timing", FAKE_SEAT_HOLD="15",
+             FAKE_API_CALLS="3",      # the fake registers its --continue row (the metrics
+                                      # join below reads the child's OWN row, not a seed)
+             FAKE_ATTEMPT_DIR=str(HOME / "att-g3"),
+             FAKE_LOG=str(RUNS / f"fake-{rG3.name}.log"),
+             FAKE_ARGV_LOG=str(RUNS / f"argv-{rG3.name}.log"))
+with open(HOME / f"runner-{rG3.name}.out", "w", encoding="utf-8") as _fh3:
+    pG3 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", rG3.name],
+                           env=envG3, stdout=_fh3, stderr=subprocess.STDOUT,
+                           text=True, start_new_session=True)
+reap(pG3)                                   # owned before the first wait
 
-print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)")
-sys.exit(1 if FAILS else 0)
+def outG3():
+    try:
+        return (HOME / f"runner-{rG3.name}.out").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+led3 = lambda: [json.loads(l) for l in (rG3 / "spawn-ledger.jsonl").read_text().splitlines()
+                if l.strip()] if (rG3 / "spawn-ledger.jsonl").exists() else []
+_got3 = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "failed",
+                 timeout=60)
+recA3_1 = (wfcommon.jload(rG3 / "nodes" / "a.json") or {}) if _got3 else {}
+time.sleep(3.0)   # grace for any in-runner auto re-drive of the failed node
+a_children_1 = [r for r in led3() if r.get("role") == "child" and r.get("node") == "a"]
+check("(g3) setup: the prompt-token wrapper death settled `failed` under the `unknown` class with NO "
+      "auto re-drive (exactly one child row for `a` before any amend) — the re-drive below is the "
+      "amend's, not the runner's",
+      recA3_1 and recA3_1.get("error_class") == "unknown" and len(a_children_1) == 1,
+      json.dumps({k: recA3_1.get(k) for k in ("status", "error_class")}) + " rows=" + str(len(a_children_1)))
+G3B = {"name": rG3.name,
+       "nodes": [dict(G3A, goal="GOAL-A3-AMENDED sy34260"), G3["nodes"][1],
+                 {"id": "x", "type": "agent", "timeout": 60, "after": [], "goal": "GOAL-X3 sy34260"}]}
+am3 = door.act_amend({"run_id": rG3.name, "graph": G3B})
+check("(g3) the amended graph is APPLIED through the production action: act_amend through the door",
+      "error" not in am3, json.dumps(am3)[:300])
+_rev3 = am3.get("graph_revision")
+evG3 = lambda: [json.loads(l) for l in (rG3 / "events.jsonl").read_text().splitlines() if l.strip()] \
+    if (rG3 / "events.jsonl").exists() else []
+# The runner echoes the consumed marker's own content into graph.reloaded as `amend`:
+# matching THIS reply's revision proves the reload the runner consumed is the reload this
+# action applied — asserted BEFORE the re-fire is read. A hand-written marker names "1".
+reloaded3 = wait_for(lambda: any(e.get("event") == "graph.reloaded" and e.get("amend") == _rev3
+                                 for e in evG3()), timeout=40)
+check("(g3) the runner CONSUMED that applied amendment before the re-fire is read: graph.reloaded "
+      "names this reply's revision " + str(_rev3), reloaded3, str(evG3()[-3:]))
+titles3 = lambda: spawn_titles(envG3["FAKE_ARGV_LOG"], "a")
+_got3r = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "running",
+                  timeout=30)
+snap3 = (wfcommon.jload(rG3 / "nodes" / "a.json") or {}) if _got3r else {}
+check("(g3) the applied amend re-fired the failed node: record RUNNING (not pending), cumulative "
+      "spawn 2 for that node (`attempt: 1`) on a FRESH skey",
+      snap3.get("status") == "running" and snap3.get("attempt") == 1
+      and isinstance(snap3.get("skey"), str) and snap3.get("skey") != recA3_1.get("skey"),
+      json.dumps({k: snap3.get(k) for k in ("status", "attempt", "skey", "error_class")}))
+stG3 = wfcommon.run_state(rG3)
+nA3 = stG3["nodes"]["a"]
+check("(g3) the re-fired child reads LIVE, at the launched title, through the read model: status "
+      "running, active_spawn names #a0 on the fresh key, VERIFIED in-namespace (a verified spawn "
+      "carries no `verified` key at all — presence means unverified), and the amendment caused no "
+      "extra RUNNER launch (`_respawn_runner`, which the fixture stubs to a recorder, never fired "
+      "for this run)",
+      stG3.get("runner_live") is True and nA3.get("status") == "running"
+      and (nA3.get("active_spawn") or {}).get("skey") == (snap3.get("skey") or "?") + "#a0"
+      and (nA3.get("active_spawn") or {}).get("verified", True) is True
+      and "ppid" in (nA3.get("active_spawn") or {})
+      and "unverified_because" not in (nA3.get("active_spawn") or {})
+      and rG3.name not in respawns, json.dumps(nA3))
+if os.environ.get("WF_SY34260_G3_STOP"):
+    # est-sy342.79 item 1 (the reviewer's forced replay): at the live-read boundary, STOP the
+    # fixture runner only — its fake children keep running in their own sessions and the
+    # runner can no longer handle TERM — and raise. The atexit teardown must kill the
+    # token-anchored fake children, report the terminate bound it legitimately exhausted on
+    # a frozen process, and print the (i) rows itself; nothing of the fixture may answer to
+    # /proc at the exit, and the original RuntimeError must still reach the terminal.
+    os.kill(pG3.pid, signal.SIGSTOP)
+    raise RuntimeError(f"WF_SY34260_G3_STOP cleanup demo: frozen runner pid {pG3.pid}")
+check("(g3) the amended run ends inside the driver's bounded wait",
+      wait_runner(pG3, "(g3) runner wait", 180), "rc=" + str(pG3.returncode))
+recA3_2 = wfcommon.jload(rG3 / "nodes" / "a.json") or {}
+a_children_2 = [r for r in led3() if r.get("role") == "child" and r.get("node") == "a"]
+check("(g3) the lane rode the amend through: node `a` committed done (spawn 1, zero-based) with "
+      "exactly TWO launches — the prompt-token death, then the one re-drive at #a0 — and the run "
+      "closed clean",
+      recA3_2.get("status") == "done" and recA3_2.get("spawn") == 1 and len(a_children_2) == 2
+      and titles3() == [(snap3.get("skey") or "?") + "#a0"]
+      and "WORKFLOW_DONE" in outG3(),
+      json.dumps({k: recA3_2.get(k) for k in ("status", "spawn", "error_class")})
+      + " " + str(titles3()) + " rows=" + str(len(a_children_2)))
+_t3 = (snap3.get("skey") or "?") + "#a0"          # the RE-FIRE's launched title: the fresh key,
+                                                 # not the dead key's REFIRE (#a0 is zero-based
+                                                 # for this node's first spawn after the amend)
+_m3 = wfcommon.child_metrics(rG3.name, str(HOME / "home"), skey=(snap3.get("skey") or "?"))
+_mr3 = (((_m3 or {}).get(snap3.get("skey") or "?") or {}).get("sessions") or {}).get(_t3)
+check("(g3) the re-fired child's own metrics row joined at the LAUNCHED title in the run's live "
+      "database (not a seed, not a rebuild): the '#a0' title of the fresh key carries a row",
+      bool(_mr3) and (_mr3.get("last_activity") or 0) > 0, json.dumps(_m3)[:300])
+
+# ---- est-sy342.79 item 1: the historical-PID negative control, ENTIRELY in memory ----
+# A replay of the driver's own ladder over FABRICATED handles: no real child is started,
+# no signal is mocked, and the "reaped runner" entry carries a REAL live foreign pid — this
+# test process's parent — standing in for a pid that was ours and has been recycled by an
+# unrelated process. The claims: the historical pid is never walked and never signalled
+# (neither directly nor through a group), the live leader still takes the owned
+# terminate->kill ladder, and the file has no group path to aim at all.
+class _FakePopen:
+    def __init__(self, pid, rc=None):
+        self.pid, self.returncode = pid, rc
+        self.calls = []
+    def poll(self):
+        return self.returncode
+    def wait(self, timeout=None):
+        return self.returncode
+    def terminate(self):
+        self.calls.append("terminate")
+    def kill(self):
+        self.calls.append("kill")
+
+_REAPED, _LIVE = _FakePopen(os.getppid(), 0), _FakePopen(os.getpid())
+_sigs, _grps = [], []
+_real_kill, _real_getpgid, _real_killpg = os.kill, os.getpgid, os.killpg
+os.kill = lambda t, s: _sigs.append((t, s))            # recorded, never delivered
+os.getpgid = lambda t: _grps.append(t) or 0
+os.killpg = lambda g, s: _grps.append(g)
+try:
+    _reap_popen(_REAPED, "control reaped entry")
+    _reap_popen(_LIVE, "control live entry")
+    _ctl_pids = _token_pids()
+finally:
+    os.kill, os.getpgid, os.killpg = _real_kill, _real_getpgid, _real_killpg
+check("(i) negative control on the held teardown's exact ordering: a REAPED runner entry (its pid "
+      "simulated as reused by a live foreign process — this test's parent) is never walked, never "
+      "signalled, and never reached through a group; the live leader still takes the owned "
+      "terminate; no os.getpgid/os.killpg call happens anywhere in the driver (the held head walked "
+      "the historical pid and SIGKILLed whatever now owned its group)",
+      _REAPED.calls == [] and _LIVE.calls == ["terminate"] and _grps == []
+      and _sigs == [] and _REAPED.pid not in _ctl_pids and not _ours(_REAPED.pid)
+      and _EXPIRED == [],
+      "calls=%r/%r sigs=%r grps=%r expired=%r"
+      % (_REAPED.calls, _LIVE.calls, _sigs, _grps, _EXPIRED))
+_NORMAL = True
+_teardown()         # prints the (i) rows and the summary, then exits with the run's status
