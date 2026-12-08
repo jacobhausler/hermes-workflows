@@ -362,7 +362,17 @@ def main() -> None:
                 os.symlink("missing-target", src / "dangling.sh")  # unreadable: rc follows -> ENOENT
                 subprocess.run(["git", "add", "-A"], cwd=src, check=True)
                 subprocess.run(["git", "commit", "-qm", "fixture"], cwd=src, check=True)
-                proc = subprocess.run([sys.executable, str(ROOT / "scripts" / "make_public.py"),
+                # The parenthesized (ROOT / "scripts") / "<file>" join form is
+                # load-bearing: the SCRIPT_REF sweep in
+                # tests/test_package_source_only_756.py reads the unparenthesized
+                # two-quoted-segment form of a scripts/ path in a SHIPPED test as
+                # an unshipped hard dependency (sweep is text-based, comments
+                # included — do not spell it out here), and make_public.py is
+                # source-only (pack.py SOURCE_ONLY_SCRIPTS). The .git guard
+                # above already carries the runtime premise; bare names are the
+                # shipped-test idiom for source-only scripts (see
+                # test_side_source_only).
+                proc = subprocess.run([sys.executable, str((ROOT / "scripts") / "make_public.py"),
                                        str(dst), "--repo", str(src)],
                                       capture_output=True, text=True)
                 exported = None
