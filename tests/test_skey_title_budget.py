@@ -27,8 +27,8 @@ home) and pins the budget fix:
   * both formats are reader-safe: a node whose rows mix natural and alias
     forms (an upgrade flips a working pre-fix row) still folds through the
     child_metrics join, the dashboard view, the door status line and the
-    RunBudget spent view — and the Stop-notification title regex accepts
-    the alias shape;
+    RunBudget spent view (the Stop-notification title-regex pin rode with the
+    never-fired hook, deleted by est-i9bn0 H8);
   * logical ids never shorten: node records, logs and the fan-out capture
     artifact keep the FULL node id on disk even when the session key aliases.
 
@@ -243,11 +243,9 @@ check("every transient respawn title <= 100", all(len(x) <= 100 for x in uniq4),
 check("respawns share ONE key family with fresh nonce tails (nonce policy survives budgeting)",
       len(_bases4) == 1 and all(x.endswith("#a0") for x in uniq4) and len(uniq4) >= 2, uniq4)
 
-# Stop-notification: the ledger row corroborates the ALIAS skey, stop.request drops.
-(run3 / "stop.request").write_text("")
-_drop = wfcommon.stopped_process_notification(session_title=t3[-1])
-check("stopped_process_notification accepts the alias title (regex + ledger corroboration)",
-      _drop == {"action": "drop"}, (_drop, t3[-1]))
+# est-i9bn0 H8 removed stopped_process_notification (the never-fired
+# pre_process_notification hook path): the alias-title budget pins above are
+# the surviving law; the drop-side ledger corroboration rode with the hook.
 
 # ---- run 2: one fan-out node whose item rows MIX formats (upgrade straddle) --
 graph2 = {"name": "sb2", "nodes": [

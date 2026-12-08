@@ -109,7 +109,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 
-MODULE_NAMES = {"__init__.py", "wfcommon.py", "wfstart.py", "orphan_watch.py"}
+MODULE_NAMES = {"__init__.py", "wfcommon.py", "wfstart.py", "orphan_watch.py",
+                "notice_spool.py"}  # est-i9bn0 H: __init__.py binds it at import
 
 ok = True
 def check(label, cond, detail=""):

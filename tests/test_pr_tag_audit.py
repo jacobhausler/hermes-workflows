@@ -55,6 +55,7 @@ def make_tree(tmp: Path, readme_mut=None) -> Path:
     shutil.copy2(SCRIPT, tree / "scripts" / "pr_tag_audit.py")
     for f in ("__init__.py", "wfcommon.py", "orphan_watch.py",
               "wfstart.py",  # bd_2026-11-13-9i1: path-loaded like its siblings — the executed door needs it present
+              "notice_spool.py",  # est-i9bn0 H: bound by __init__.py at import — same law
               "cron_bridge.py", "runner_watchdog.py",
               "README.md", "SKILL.md", "AGENTS.md",
               "CONTRIBUTING.md", "INSTALL.md", "CHANGELOG.md"):

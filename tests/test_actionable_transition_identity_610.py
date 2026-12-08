@@ -24,7 +24,7 @@ class CommittedTransitions(unittest.TestCase):
         self.store_graph()
         (self.directory / "run.json").write_text(json.dumps({"owner": {"session_id": "owner"}}))
         self.calls = []
-        def deliver(rec, sid, text, tid, owner=None):
+        def deliver(rec, sid, text, tid, owner=None, run=None):
             self.assertEqual(sid, "owner")
             self.assertEqual(wf.node_rec(self.directory, self.node, self.byid)[0], "failed")
             self.calls.append((text, tid))

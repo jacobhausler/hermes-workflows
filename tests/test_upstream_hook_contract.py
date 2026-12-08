@@ -127,11 +127,12 @@ def main():
     print(f"PASS: extracted {len(valid)} core VALID_HOOKS names from {plugins_path}")
 
     failures = [h for h in hooks if h not in valid]
-    # `pre_process_notification` is declared optional-on-core everywhere it is
-    # named (plugin.yaml row, grammar, ops prose): a core that does not expose
-    # the producer-admission hook ignores the registration, so its absence from
-    # VALID_HOOKS is the documented old-core shape, not drift.
-    optional = {"pre_process_notification"}
+    # est-i9bn0 H8: `pre_process_notification` (the only hook that ever needed
+    # the optional-on-core exemption) is deleted — core 64e6a5a7 never fired it
+    # and no in-flight core PR implements it. Every shipped hook is now hard-
+    # core-valid on the requires_hermes floor; a future producer-admission hook
+    # re-adds its name to `optional` when it exists.
+    optional = set()
     for h in sorted(set(hooks) & optional - valid):
         print(f"{h} · optional-on-core (producer admission hook; ignored where absent)")
     failures = [h for h in failures if h not in optional]

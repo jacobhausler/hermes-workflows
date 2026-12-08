@@ -104,13 +104,18 @@ class CardBackend(unittest.TestCase):
         ctx = Context()
         wf.register(ctx)
         self.assertEqual(set(ctx.hooks), {
-                                          "pre_process_notification",
+                                          "transform_tool_result",
+                                          "pre_llm_call", "post_llm_call",
+                                          "post_compaction",
                                           "on_session_end",
                                           "on_session_finalize", "agent_loop_stopped",
                                           "on_session_delete"})
         self.assertNotIn("transform_llm_output", ctx.hooks)
-        self.assertIs(ctx.hooks["pre_process_notification"],
-                      wf._stopped_process_notification)
+        # est-i9bn0 H8: the never-fired producer-admission hook is gone — core
+        # (64e6a5a7) has no call site and no in-flight core PR adds one.
+        self.assertNotIn("pre_process_notification", ctx.hooks)
+        self.assertIs(ctx.hooks["transform_tool_result"],
+                      wf._notice_tool_result)
 
 
 if __name__ == "__main__":

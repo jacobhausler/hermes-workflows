@@ -2185,7 +2185,30 @@ def _native_wake():
         _WAKE_NATIVE_TRIED = True
         return _WAKE_NATIVE
 
-def _wake_deliver(rec, sid, text, tid, owner=None):
+
+_NOTICE_SPOOL = None
+_NOTICE_SPOOL_TRIED = False
+_NOTICE_SPOOL_INIT_LOCK = threading.Lock()
+
+def _notice_spool():
+    """est-i9bn0 H: the mid-turn notice spool (notice_spool.py), spec-loaded
+    lazily and bound to THIS process's wfcommon. None = absent or unloadable:
+    every notice takes today's wake path (the honest-degradation shape, same
+    law as _native_wake)."""
+    global _NOTICE_SPOOL, _NOTICE_SPOOL_TRIED
+    with _NOTICE_SPOOL_INIT_LOCK:
+        if _NOTICE_SPOOL_TRIED:
+            return _NOTICE_SPOOL
+        _NOTICE_SPOOL = _load_sibling("_hermes_workflows_notice_spool", "notice_spool.py")
+        if _NOTICE_SPOOL is not None:
+            try:
+                _NOTICE_SPOOL.bind(wfcommon)
+            except Exception:
+                _NOTICE_SPOOL = None
+        _NOTICE_SPOOL_TRIED = True
+        return _NOTICE_SPOOL
+
+def _wake_deliver(rec, sid, text, tid, owner=None, run=None):
     """Return native admission acceptance or the legacy HTTP delivery outcome.
 
     A missing native owner may use legacy compatibility. Refused, unready or
@@ -2195,6 +2218,28 @@ def _wake_deliver(rec, sid, text, tid, owner=None):
     cannot load or session.resume reports the session unknown. A not_found
     from a later admission step is not a fallback: a turn may already exist.
     """
+    # est-i9bn0 H3 — THE one seam: a live busy marker for the owner session
+    # (stamped by the plugin's pre_llm_call, gateway pid + boot epoch) holds
+    # this instance in the durable mid-turn notice spool instead of the wake
+    # queue, so the plugin can batch it into a tool-result digest (H1/H2) or
+    # fold it into one turn-end wake (H4). Fail-open everywhere: module
+    # absent, owner idle, marker stale, any fault — today's path, byte-
+    # identical. A spooled row is try-later False (the tri-state law holds:
+    # not delivered yet); delivery writes the settled row under the SAME tid
+    # so the ledger dedupe keeps its authority (H5).
+    try:
+        if run is not None and isinstance(owner, dict) and owner.get("session_id"):
+            sp = _notice_spool()
+            if sp is not None:
+                _sp = sp.offer(owner.get("session_id"), rec, text, tid, run,
+                               platform=owner.get("platform"))
+                if _sp in ("spooled", "already"):
+                    rec["spool"] = _sp
+                    rec["error"] = "owner busy: held in the mid-turn notice spool (est-i9bn0)"
+                    rec["error_class"] = "spooled"
+                    return False
+    except Exception:
+        pass
     platform = owner.get("platform") if isinstance(owner, dict) else None
     if platform in ("local", None):
         nw = _native_wake()
@@ -3557,7 +3602,11 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     close renders `failed_delta=[] failed_set=[]` and names neither the pruned nodes
     nor the deciding owners — the incident's silent wake, just relocated. An empty
     or absent value omits the field (honest absence).
-    Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
+    Returns the attempt's verdict ("delivered" | "undelivered" | "skipped" |
+    "coalesced" | "spooled") for the park watchdog's strike feed (an undelivered
+    wake is one dispatcher strike; est-i9bn0: a spooled notice is neither — the
+    mid-turn spool holds it and the settle row lands under the same tid). The
+    never-raises law is unchanged."""
 
     try:
         if not run.is_dir():
@@ -3719,7 +3768,7 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             rec.update(gate_lf)          # E13: the row itself carries the gate subject
         if event not in _WAKE_TEMPLATES:
             rec["catchall"] = True      # probe row is typed: template vs catch-all distinguishable
-        rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner)   # tri-state row mirrors the outcome
+        rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner, run=run)   # tri-state row mirrors the outcome
         if tid_out is not None:
             tid_out["tid"] = tid     # the DELIVERY-RESULT boundary (est-sy342.46
                                      # r2): only an attempt whose _wake_deliver call
@@ -3737,6 +3786,17 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
                                                          # ever carried is a deferral
                                                          # this ladder armed
         _wake_append(run, rec)
+        if rec.get("spool"):
+            # est-i9bn0 H3/H5: the instance is durably held in the mid-turn
+            # notice spool — the spool IS the armed re-drive, so E11 names the
+            # miss a DEFERRAL (retry_handle = the instance tid; _notice_settle
+            # / _notice_reconcile_ledger close it from the delivered row the
+            # spool lands under this SAME tid). Verdict "spooled" rides the
+            # "coalesced" precedent: not a dispatcher strike, not a ladder
+            # re-drive, and the terminal exit exempts the carried id because
+            # the promise now lives in the spool, not in this runner.
+            _notice_miss(run, event, rec, deferred=True)
+            return "spooled"
         # est-mnd (E10/E11): a SETTLED outcome (delivered or nowhere-ever —
         # the same classes the ledger dedupe treats as closed) moves the
         # funnel baselines; a try-later False leaves them stale so the retry
