@@ -4804,6 +4804,16 @@ def act_status(args, _derived=None):
                  (out["nodes"][nid].get("node_facts")
                   or _common.node_facts(r, nid) or {}).get("error_class", "unknown")}
                 for nid, v in st["nodes"].items() if v["status"] == "failed"]
+        if not rows and st.get("dead_end"):
+            # est-sy342.56: a dead_end close fails with NOTHING failed — the
+            # row names the pruned node and, under decided_by, the node whose
+            # committed output decided the prune (never an order_only
+            # predecessor), and error_class reads dead_end, not the unknown
+            # fall-through. The run still reads failed per est-f1w4u.
+            rows = [{"action": "amend", "node": d.get("pruned"),
+                     "error_class": "dead_end",
+                     "decided_by": d.get("decided_by") or []}
+                    for d in st["dead_end"]]
         # failed with no failed node visible (e.g. a recorded crashed runner): amend the run.
         out["next"] = rows or [{"action": "amend", "node": None, "error_class": "unknown"}]
     elif s in ("done", "partial", "stopped"):

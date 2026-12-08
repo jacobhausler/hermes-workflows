@@ -5,8 +5,11 @@ Two failure classes the runner must never swallow into a silent idle:
 
   1. DEAD END — a settled fork (done/partial with >=2 direct consumers) whose
      EVERY direct consumer is terminal-skipped on an UNTAKEN edge (when-false,
-     prune cascade, gate skip) forces run-failed naming the fork
+     prune cascade, gate skip) forces run-failed
      (run.blocked error_class=dead_end + WORKFLOW_FAILED), NEVER finalize done.
+     est-sy342.56 reshaped the report: the close names the pruned nodes and,
+     for each, the node whose committed output decided the prune (the
+     when-operand owner), never a fork id that merely ordered the prunes.
      Discriminator: a consumer whose record says {skipped:"on_fail"} means the
      edge WAS taken (flow reached it, the death was caught, the author
      tolerated it) — that arm never counts toward a dead end. A single
@@ -110,10 +113,11 @@ r = fresh("de-fork", [
 ])
 out = run_runner(r)
 check("dead end: run FAILS, never a silent idle", out.startswith("WORKFLOW_FAILED de-fork"), out[:120])
-check("dead end: the failure names the fork", "prod" in out, out[:160])
+check("dead end: the failure names the prunes' deciding output (est-sy342.56 shape)",
+      "prod" in out, out[:160])
 evs = events(r)
 blocked = [e for e in evs if e.get("event") == "run.blocked" and e.get("error_class") == "dead_end"]
-check("dead end: run.blocked error_class=dead_end names the fork",
+check("dead end: run.blocked error_class=dead_end names pruned arms and their owner",
       bool(blocked) and "prod" in json.dumps(blocked[0]), json.dumps(blocked[:1])[:300])
 check("dead end: the run NEVER finalizes done", not (r / "summary.md").exists()
       and not any(e.get("event") == "run.done" for e in evs))
