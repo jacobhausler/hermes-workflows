@@ -26,6 +26,7 @@ import fcntl
 import hashlib
 import math
 import importlib.util
+import unicodedata
 import urllib.error
 import urllib.request
 import uuid
@@ -14071,6 +14072,30 @@ def gate_owner_routing(run):
     return {"owner": owner, "dispatched_by": dispatched, "env": env, "conflicts": conflicts}
 
 
+_PROBE_TAIL_CHARS = 160          # what ONE probe line may cost the operator
+
+
+def _probe_line_for_operator(text):
+    """The one line of probe output the timeout diagnostic shows, cleaned and
+    bounded (est-sy342.63). EVERY character in a Unicode general category that
+    starts with C (Cc control, Cf format, Cs surrogate, Co private-use, Cn
+    unassigned) or is Zl/Zp (line/paragraph separator) becomes one space, then
+    whitespace runs collapse to one space: a hand-listed range was the first cut
+    and it leaked U+0080 (C1 control) and U+202E (bidi override), which are as
+    invisible in a terminal as C0 and just as able to make the reader's column
+    count lie. The fold runs BEFORE the clip, so the bound counts characters the
+    operator actually sees. Lines are selected by LF alone: an in-line U+2028 or
+    U+0085 must reach the fold rather than silently move the boundary the reader
+    never learns about. Returns '' for a tail with nothing displayable in it."""
+    def fold(line):
+        return "".join(" " if (cat := unicodedata.category(ch))[0] == "C"
+                       or cat in ("Zl", "Zp") else ch for ch in line)
+    for line in reversed(str(text or "").split("\n")):
+        if shown := " ".join(fold(line).split()):
+            return shown[:_PROBE_TAIL_CHARS]
+    return ""
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the operator hold (kind="hold" — sprint101 #14):
@@ -14160,11 +14185,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
-    # clean — for a hold the clock rides INSIDE the held marker.
+    # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
+    # starts clean too (est-sy342.62): the mirror's `state` stamp is the
+    # liveness decision (see the re-park anchor below), and inheriting a dead
+    # park's elapsed box would settle a redrive's fresh park before its first
+    # dispatch — the same no-probe failure through the watchdog door.
     watch = {}
     if pw_cfg is not None:
         _prev = hm if hold else (jload(pk_path, {}) or {})
-        if record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict):
+        if (record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict)
+                and _prev.get("state") != "timeout"):
             watch = {k: v for k, v in _prev["watch"].items() if k in ("blocked_since", "strikes")}
         if not isinstance(watch.get("blocked_since"), (int, float)):
             watch["blocked_since"] = hm.get("since", t0) if hold else t0
@@ -14180,10 +14210,20 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         # schedule all carry over — re-parking never buys a fresh window (a gate
         # that keeps re-parking could otherwise starve its own deadline) and
         # never re-logs the park event.
+        # est-sy342.62: the anchor law is for a park that is still LIVE. The
+        # timeout arm stamps the mirror `state: "timeout"` as it commits the node
+        # failed, so a mirror carrying that stamp records an ENDED park — nothing
+        # left to anchor. Re-entry over it (the redrive verb's respawned runner,
+        # which unlinks the node record and nothing else) takes the fresh-park
+        # branch below: new window, attempt back to 0, one `gate.parked` row.
+        # Pre-fix it inherited the expired wall and re-committed
+        # `gate.wait_timeout` in the same second with zero probes — four dead
+        # research rooms on 2026-12-06, unredrivable until the gate was edited.
         _pm = jload(pk_path, {}) or {}
         _repark = bool(record_efp_valid(_pm, byid, gate, "_def")
                        and _pm.get("kind") == kind
-                       and isinstance(_pm.get("started"), (int, float)))
+                       and isinstance(_pm.get("started"), (int, float))
+                       and _pm.get("state") != "timeout")
         if _repark:
             t0 = min(t0, float(_pm["started"]))
             wait_until = t0 + float(w.get("wait_s", 0))
@@ -14192,6 +14232,15 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _own_warned = bool(_pm.get("owner_warned"))
             if isinstance(_pm.get("deadline"), (int, float)):
                 deadline = float(_pm["deadline"])
+            # est-sy342.63: the probe's evidence face rides the mirror too (the
+            # entry `mirror()` below writes all of `last`), so a re-entry SEEDS it
+            # rather than starting blank: the timeout arm reads `last`, and a pass
+            # that dispatches nothing before the ORIGINAL deadline must still name
+            # the newest probe that ran in this park, whichever pass ran it. A
+            # fresh park — first entry, or a redrive over a mirror stamped
+            # `timeout` — stays blank: nothing carries across a redrive.
+            last = {k: _pm[k] for k in ("last_exit", "check_budget_s",
+                                        "stdout_tail", "stderr_tail") if k in _pm}
         else:
             log(run, "gate.parked", node=gate["id"], kind=kind, wait_s=w.get("wait_s"),
                 every_s=every if kind == "check" else None, timeout_s=deadline - t0)
@@ -14262,7 +14311,29 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         if deadline is not None and now >= deadline:
             out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt,
                    "owner_routing": _routing_face, **last}
-            save_node(run, gate, byid, {"status": "failed", "error": f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})", "output": out})
+            _err = f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})"
+            # est-sy342.63: the wall alone never said WHY the park died. The event
+            # row stays a small counter row (the read model tails events.jsonl at
+            # 64 KiB — `wfcommon._EVENTS_TAIL_WINDOW` — so a fat tail there evicts
+            # lifecycle history), and the node `output` already carries the raw
+            # tail; the OPERATOR face is the error text that status ships as
+            # `failed_nodes[].error`. So a check gate that dispatched a probe
+            # ends its failure text with that probe's exit code and ONE bounded
+            # line of its stderr — `_probe_line_for_operator`: the last non-empty
+            # line, every invisible character folded to a space BEFORE the cut at
+            # 160, so the bound counts what the operator reads. A gate that ran no
+            # probe, and a timer gate, keep today's text — there is no exit code to
+            # name. The string goes down save_node's redact-then-clip choke
+            # (`_clip_record`), so a credential inside probe output is scrubbed on
+            # the way to the record, the wake and the status reply: no second
+            # redaction here.
+            _lp = last.get("last_exit")
+            if kind == "check" and isinstance(_lp, int):
+                if (_tail := _probe_line_for_operator(last.get("stderr_tail"))):
+                    _err += f"; last probe exit {_lp}: {_tail}"
+                else:
+                    _err += f"; last probe exit {_lp}"
+            save_node(run, gate, byid, {"status": "failed", "error": _err, "output": out})
             log(run, "gate.wait_timeout", node=gate["id"], attempt=attempt, **{k: v for k, v in last.items() if k != "stderr_tail"})
             mirror(state="timeout")
             return "failed"
