@@ -2338,13 +2338,15 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        is the wake row's typed error_class closed set
 #                        (missing_endpoint | http_status | redirect |
 #                        timeout | transport | native_* | notify_prep).
-#                        notice.deferred promises a re-drive; notice.drop
-#                        means nothing will retry. For the coalescer term the
-#                        promise binds to the marker's EXACT key, not its
-#                        event class: one slot per event, so a re-check armed
-#                        by a sibling wave under another key re-drives that
-#                        instance and promises nothing to this one
-#                        (est-sy342.45).
+#                        notice.deferred promises an ARMED re-drive;
+#                        notice.drop reports that no retry was armed AT WRITE
+#                        TIME: the ledger leaves the instance re-drivable and
+#                        a later delivery outranks the report. For the
+#                        coalescer term the promise binds to the marker's
+#                        EXACT key, not its event class: one slot per event,
+#                        so a re-check armed by a sibling wave under another
+#                        key re-drives that instance and promises nothing to
+#                        this one (est-sy342.45).
 #   NoticeRouteStamp   — notice_route.json {"reachable", "error_class",
 #                        "at"} — written at runner admission (E11: the
 #                        accepted run states its drop risk, not a silent
