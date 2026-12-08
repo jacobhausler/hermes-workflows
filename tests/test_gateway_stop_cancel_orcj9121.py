@@ -13,15 +13,25 @@ under ONE total bounded budget. The reply reports what actually settled, went
 stale, revived, or remained unresolved; it makes no claim about future arrivals.
 
 Custody is captured at the stop/kill seam (before the marker can let a runner
-finalize the record) and rides durable launch proof, not PID liveness: a
-launched-attempt record whose CLI exited and was reaped still names the exact
-session to stop (the bead's orphan-turn shape), and the canonical session is
-RESOLVED AND PINNED at that snapshot — a same-title replacement opened inside
-the handoff window is a different session and is left alone (custody changed:
-refused, never dialled). Refusal is absolute: absent or ambiguous rows, a
+finalize the record) and rides PROCESS-PROVEN liveness: the canonical session
+is RESOLVED AND PINNED at that snapshot from the ONE open state.db row under
+the title the live child actually carries — a same-title replacement opened
+inside the handoff window is a different session and is left alone (custody
+changed: refused, never dialled). A CLI that exited and was reaped leaves
+LAUNCH EVIDENCE only (stamped pid + argv title): the launch proves a process
+existed, not which session owns the turn, and main carries no durable
+attempt-to-canonical-session-ID link, so those lanes keep the OS handoff,
+report the gateway turn UNRESOLVED and dial zero RPCs (HOLD 7524578894).
+Refusal is absolute: absent or ambiguous rows, a
 pre-Popen launch marker (proves no process), a recycled or rebuilt title, or
 an unloadable wake module dial NOTHING (a detached native rollback guardian's
-session and an unrelated sibling turn are never touched). The OS-side kill
+session and an unrelated sibling turn are never touched). Cancel accounting
+reads BOTH receipt fields (the installed gateway's cancelled receipt is the
+pair status "terminal" + outcome "cancelled"; "cancelled" is not a status);
+settled requires affirmative readback (running explicitly false, pending
+explicitly present), never drops refused/unverified cancel evidence, and
+post-action reads never cancel an admission this attempt never observed.
+The OS-side kill
 (runner killpg + orphan sweep), the marker/event ordering and the run_child
 watch loop are unchanged; this pass only adds the gateway half.
 
@@ -162,6 +172,22 @@ def adm(aid, status, gen=None):
     if gen is not None:
         d["execution_generation"] = gen
     return d
+
+def cancel_receipt(aid, status, outcome=None, sid="sess-b", gen=None, seq=4, epoch=17):
+    """The EXACT prompt.cancel wire shape the installed gateway returns, read
+    (never written) from /opt/hermes: dataclasses.asdict of
+    gateway/session_contract.py::AdmissionReceipt (lines 52-59) as serialized
+    by gateway/session_authority.py::_receipt (522-527), typed
+    AdmissionStatus in tui_gateway/contracts/canonical.py (33-43): status in
+    {queued, started, unknown, terminal}, outcome a free string. The SQLite
+    cancellation transaction (gateway/session_authority.py::AdmissionAuthority.
+    _commit_cancel, 1091-1103, persistence/authority/admissions.py::cancel)
+    commits a real cancel as the pair status="terminal" AND outcome="cancelled"
+    — the status string "cancelled" never exists on this wire. A cancelled
+    receipt must therefore be accounted from BOTH fields."""
+    return {"admission_id": aid, "ref": {"profile_id": "default", "session_id": sid},
+            "sequence": seq, "status": status, "outcome": outcome,
+            "authority_epoch": epoch, "execution_generation": gen}
 
 class FakeGateway:
     """Scripted rpc: pops scripted dicts (raise Exceptions propagate, callables
@@ -488,24 +514,30 @@ check("M a run without verified live children returns today's reply byte-identic
               "observed inside the handoff window: verify at the next status read; if the run "
               "stalls, re-drive by resubmitting the stop once the run reads interrupted"}, out13)
 
-# ====== N: the bead's orphan shape — CLI exited/reaped, launched record lives ======
-# Blocker 1 (HOLD comment 7522212882): custody of the exact launched attempt must
-# survive PID liveness. The record proves the launch (pid stamped at Popen, the
-# launched title sitting in its own argv); the turn is the gateway's to stop.
-title_n = None
-rid11, r11 = None, None
-def _rec_dead_b(i, g):
-    global title_n
-    title_n = f"wf:{i}:b#a0"
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", title_n])
-    p.kill(); p.wait()                     # exited AND reaped: no live-PID evidence left
-    return rec(i, g, "b", title_n, pid=p.pid)
-rid11, r11 = make_run("gsn", {"b": _rec_dead_b})
-wipe_sessions(); seed_session(title_n, "sess-n")
-fake = FakeGateway([snap("sess-n", True, 3, [adm("Q2", "queued")]),
-                    {"status": "interrupted"},
-                    {"admission_id": "Q2", "status": "cancelled"},
-                    snap("sess-n", False, 3)],
+# ====== N: the reaped CLI is LAUNCH EVIDENCE, not session custody ==============
+# Blocker 1 (HOLD comment 7524578894): the stamped pid + argv title prove the
+# launch reached Popen; they do NOT identify the canonical session. main
+# carries no durable attempt-to-canonical-session-ID link (write_spawn_record
+# stores no gateway session id), so once the CLI exited and was reaped the
+# verbs keep the OS handoff, report the gateway turn UNRESOLVED and dial ZERO
+# RPCs — even with an open row sitting under the launched title BEFORE the
+# call: a same-title replacement would otherwise be interrupted in the
+# original's place. The record here is written by the UNCHANGED runner's own
+# write_spawn_record, not a hand-built dict.
+import wf as _runner  # the runner module (root is on sys.path)
+
+rid11, r11 = make_run("gsn", {})
+_g11 = json.loads((r11 / "graph.json").read_text())
+_byid11 = {n["id"]: n for n in _g11["nodes"]}
+title_n = f"wf:{rid11}:b#a0"
+_pn = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", title_n])
+_pn.kill(); _pn.wait()                     # exited AND reaped: no live-PID evidence left
+_runner.write_spawn_record(r11, _byid11["b"], _byid11, None, 0,
+                           ["fake", "--continue", title_n],
+                           r11 / "logs" / "b.0.log", _pn.pid, f"wf:{rid11}:b")
+wipe_sessions(); seed_session(title_n, "sess-repl-n")   # replacement open BEFORE the verb
+fake = FakeGateway([snap("sess-repl-n", True, 3, [adm("Q2", "queued")]),
+                    {"status": "interrupted"}, snap("sess-repl-n", False, 3)],
                    probe=lambda: {"stop_request": (r11 / "stop.request").exists()})
 with_alive((True,))
 try:
@@ -514,15 +546,13 @@ try:
 finally:
     restore_alive()
 note = json.dumps(out14)
-check("N stop dials the exact launched attempt after the CLI exited and was reaped",
-      sids(fake) == ["sess-n"] * 4 and methods(fake) == ["session.resume", "session.interrupt",
-                                                         "prompt.cancel", "session.resume"],
-      (methods(fake), sids(fake)))
-check("N the dead-PID stop reports the settle truthfully",
-      "settled" in note and "temporary shield" in note, note)
-
-fake = FakeGateway([snap("sess-n", True, 4, []), {"status": "interrupted"},
-                    snap("sess-n", False, 4)],
+check("N stop dials NOTHING for a reaped CLI, even with a same-title open row",
+      fake.calls == [] and "sess-repl-n" not in sids(fake), fake.calls)
+check("N the reaped-CLI stop keeps the OS handoff and reports the turn unresolved",
+      out14.get("ok") is True and "stop durable" in note and "unresolved" in note
+      and "settled" not in note, note)
+fake = FakeGateway([snap("sess-repl-n", True, 4, []), {"status": "interrupted"},
+                    snap("sess-repl-n", False, 4)],
                    probe=lambda: {"kill_marker": (r11 / "kill" / "b.json").exists()})
 with_alive((True,))
 try:
@@ -531,12 +561,12 @@ try:
 finally:
     restore_alive()
 note = json.dumps(out15)
-check("N lane kill dials the exact launched attempt after the CLI exited and was reaped",
-      sids(fake) == ["sess-n"] * 3 and fake.calls and fake.calls[0][2]["kill_marker"] is True,
-      (methods(fake), fake.calls[:1]))
-check("N the dead-PID lane kill reports the settle truthfully",
-      "lane kill recorded" in note and "settled" in note, note)
-# The pre-Popen launch marker still proves NO process: N must not have loosened G.
+check("N lane kill dials NOTHING for a reaped CLI", fake.calls == [], fake.calls)
+check("N the reaped-CLI lane kill keeps its wording and reports unresolved",
+      "lane kill recorded" in note and "unresolved" in note and "settled" not in note
+      and (r11 / "kill" / "b.json").exists(), note)
+# The pre-Popen launch marker still proves NO process: nothing was ever
+# launched, so there is no turn to call unresolved and no claim to add.
 rid_g2, _r_g2 = make_run("gsg2", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b", status="running")})
 wipe_sessions(); seed_session(f"wf:{rid_g2}:b#a0", "sess-g2")
 fake = FakeGateway([])
@@ -546,8 +576,9 @@ try:
         out16 = door.act_stop({"run_id": rid_g2})
 finally:
     restore_alive()
-check("N a dead-CLI custody law keeps the pre-Popen refusal: no pid stamp, no dial",
-      fake.calls == [] and "canonical gateway cancel" not in json.dumps(out16), (fake.calls, out16))
+check("N a dead-CLI custody law keeps the pre-Popen refusal: no pid stamp, no dial, no claim",
+      fake.calls == [] and "canonical gateway cancel" not in json.dumps(out16)
+      and "unresolved" not in json.dumps(out16), (fake.calls, out16))
 
 # ====== O: the session is PINNED at the custody snapshot, not at dial time =========
 # Blocker 2 (HOLD comment 7522212882): after the marker the original row closed and

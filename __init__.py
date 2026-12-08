@@ -7,7 +7,7 @@ state (one runner process per run, detached out of the caller's tree at spawn #8
 """
 import asyncio
 import contextlib
-import importlib.util, json, math, os, re, select, shlex, shutil, stat, subprocess, sys, time
+import importlib.util, json, math, os, re, select, shutil, stat, subprocess, sys, time
 import fcntl, hashlib, uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -5326,11 +5326,16 @@ def _steer_session_row(title):
 #: conversation is a canonical session the GATEWAY owns and keeps running
 #: after the CLI died (field shape 2026-12-08). `stop` and `kill` therefore
 #: also dial the canonical control path (wake_native.cancel_attempts): the
-#: exact session_id read from gateway authority (the state.db row under the
-#: title the spawn ACTUALLY launched — never guessed, never re-derived from
-#: the recycled attempt counter) and the exact execution_generation read from
-#: the gateway's own session.resume snapshot. The OS-side cleanup the runner
-#: performs (killpg + orphan sweep) and the marker/event ordering are
+#: exact session_id read from gateway authority (the open state.db row under
+#: the title the LIVE child ACTUALLY carries — never guessed, never
+#: re-derived from the recycled attempt counter) and the exact
+#: execution_generation read from the gateway's own session.resume snapshot.
+#: A CLI that exited and was reaped leaves LAUNCH EVIDENCE only (stamped pid
+#: + argv title): the launch proves a process existed, not which session owns
+#: the turn, and no durable attempt-to-canonical-session-ID link exists on
+#: main, so those lanes keep the OS handoff, report the gateway turn
+#: unresolved, and dial zero RPCs (HOLD 7524578894). The OS-side cleanup the
+#: runner performs (killpg + orphan sweep) and the marker/event ordering are
 #: untouched: this pass only adds the gateway half, rides ONE total budget,
 #: and reports — never claims — what actually settled, went stale, revived,
 #: or remained unresolved. Unrelated sessions (an operator seat turn, a
@@ -5344,18 +5349,16 @@ def _stop_custody(r, node=None):
     the marker is written (a live runner can consume the marker and finalize
     every record inside the handoff window — the custody must be this verb's
     own past-tense snapshot, not a re-read of bytes a runner replaced).
-    Returns [{"node","title","pid"}] over BOTH halves of the launched-attempt
-    evidence (est-orcj9.121): the live-child half is spawn_record_live's
-    process-proven verification (pid alive, carrying the launched title in
-    argv), and the dead-CLI half (blocker 1, HOLD 7522212882) is a
-    status=running record with a stamped pid whose process is gone — the
-    bead's orphan-turn shape, where the CLI exited but the canonical gateway
-    turn lives on. Custody there rides the DURABLE launch proof, never PID
-    liveness: the pid stamp proves the launch reached Popen (a pre-Popen
-    launch marker proves NO process and stays refused by both halves), and
-    the title is read from the record's own argv — never re-derived from the
-    recycled attempt counter and never the skey/attempt rebuild, which can
-    name a title the process never carried once no live pid can vouch for it.
+    Returns [{"node","title","pid"}] over the live-child half —
+    spawn_record_live's process-proven verification (pid alive, carrying the
+    launched title in argv) — plus [{"node","pid","dead_cli": True}] for
+    every status=running record whose stamped pid the live half did NOT
+    claim (blocker 1, re-ruled by HOLD 7524578894): a reaped (or pid-
+    recycled) CLI leaves LAUNCH EVIDENCE only — the stamp proves a process
+    existed, not which canonical session owns the turn — and main carries no
+    durable attempt-to-canonical-session-ID link, so those lanes are
+    reported UNRESOLVED and never dialled (a pre-Popen marker, pid
+    un-stamped, proves no process at all and adds no claim either).
     `node=None` covers the whole run INCLUDING lanes an amendment dropped
     from the graph while its child stayed live (O-9's lesson, read at the
     records seam): every nodes/*.json stem is resolved through the record
@@ -5371,6 +5374,7 @@ def _stop_custody(r, node=None):
         except OSError:
             pass
     out, seen = [], set()
+    live_pids, dead, dead_seen = set(), [], set()
     for nid in dict.fromkeys(nids):
         try:
             live = _common.spawn_record_live(r, nid)
@@ -5383,6 +5387,7 @@ def _stop_custody(r, node=None):
             if (title, pid) in seen:
                 continue
             seen.add((title, pid))
+            live_pids.add(pid)
             out.append({"node": nid, "title": title, "pid": pid})
         try:
             paths = [Path(r) / "nodes" / f"{nid}.json",
@@ -5394,24 +5399,18 @@ def _stop_custody(r, node=None):
             if not isinstance(rec, dict) or rec.get("status") != "running":
                 continue
             pid = rec.get("pid")
-            if not (isinstance(pid, int) and pid > 0):
-                continue          # a pre-Popen launch marker proves no process
-            cmd = rec.get("spawn_cmd")
-            if isinstance(cmd, str):
-                try:
-                    cmd = shlex.split(cmd)
-                except ValueError:
-                    cmd = []
-            title = None
-            if isinstance(cmd, (list, tuple)):
-                toks = [t for t in cmd if isinstance(t, str)]
-                for i, t in enumerate(toks):
-                    if t == "--continue" and i + 1 < len(toks) and toks[i + 1]:
-                        title = toks[i + 1]   # the argv is the durable launch record
-            if not title or (title, pid) in seen:
+            # est-orcj9.121 blocker 1 (HOLD 7524578894): the stamped pid is
+            # LAUNCH evidence. A pid the live half process-proved is already
+            # carried; a stamped pid WITHOUT that proof is an exited/reaped
+            # (or pid-recycled) CLI — no title lookup, no pin, no dial, just
+            # the honest UNRESOLVED report. A pre-Popen marker (pid
+            # un-stamped) proves no process ever existed and says nothing.
+            if not (isinstance(pid, int) and pid > 0) or pid in live_pids:
                 continue
-            seen.add((title, pid))
-            out.append({"node": nid, "title": title, "pid": pid})
+            if pid in dead_seen:
+                continue
+            dead_seen.add(pid)
+            dead.append({"node": nid, "pid": pid, "dead_cli": True})
     # est-orcj9.121 blocker 2 (HOLD 7522212882): resolve and PIN the canonical
     # session NOW, at the custody snapshot — a title looked up after the marker
     # can name a replacement session opened under the same title inside the
@@ -5426,7 +5425,7 @@ def _stop_custody(r, node=None):
             e["refuse"] = why
         else:
             e["session_id"] = ident[0]
-    return out
+    return out + dead
 
 def _gateway_cancel_suffix(custody):
     """Dial the canonical cancel for captured custody and compose the truthful
@@ -5442,8 +5441,11 @@ def _gateway_cancel_suffix(custody):
     is a bounded reason on its report)."""
     if not custody:
         return ""
-    entries, refused = [], []
+    entries, refused, dead = [], [], []
     for e in custody:
+        if e.get("dead_cli"):
+            dead.append(e)
+            continue
         if e.get("refuse"):
             refused.append(e["refuse"])
             continue
@@ -5496,6 +5498,10 @@ def _gateway_cancel_suffix(custody):
     elif sess:
         parts.append(f"canonical gateway cancel: gateway not discoverable — {len(sess)} "
                      "canonical turn(s) NOT cancelled (honest unknown, not stopped)")
+    if dead:
+        parts.append(f"{len(dead)} gateway turn(s) unresolved (CLI exited and reaped: "
+                     "launch evidence, not session custody — no durable session link, "
+                     "nothing dialled)")
     if refused:
         uniq = sorted(set(refused))
         shown = "; ".join(u[:90] for u in uniq[:3]) + ("; ..." if len(uniq) > 3 else "")
