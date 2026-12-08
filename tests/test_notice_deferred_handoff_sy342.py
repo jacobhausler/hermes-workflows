@@ -28,7 +28,11 @@ the status tally, stdout, and the POSTs the owner's core received):
     last attempt dies. est-sy342.48: a delivery under an id resolves EVERY row
     under that id, reported drops included — a boundary-drain drop rides a
     delivered:false wake row, which the dedupe law leaves re-drivable across a
-    restart, and the fact of delivery outranks the earlier report.
+    restart, and the fact of delivery outranks the earlier report. A
+    delivered:true row ALREADY ON DISK (written by a pre-upgrade runner, or
+    by a runner killed between the append and the settle) reconciles the
+    marker at the ledger read that feeds the dedupe — zero re-POSTs, no stale
+    suffix — while a delivered:null (nowhere-ever) row flips nothing (§11).
   * The dead ladder SETTLES the ATTEMPTED id (wake.jsonl last row
     delivered:null, error_class:retry_exhausted, same id as the attempts)
     and the generation an amend minted mid-send still gets its own wake.
@@ -1276,6 +1280,70 @@ t10 = wfcommon.wake_tally(r10)
 check("the tally counts the instance once, delivered — agreeing with the marker",
       t10.get("delivered") == 1 and t10.get("missed") == 0
       and t10.get("unsettled") == 0, str(t10))
+
+# ---------------- 11. est-sy342.48 pass 2: a delivery ON DISK reconciles --------
+# The persisted-state face of the same law. The settled-id dedupe returns
+# "delivered" BEFORE any settle leg, so a delivered:true row already on disk
+# — recorded by a pre-upgrade runner, or by a runner killed between
+# _wake_append and _notice_settle — resolved nothing: the replay cost zero
+# POSTs (the dedupe law, right) while the marker kept the instance `dropped`
+# and every later verdict line rode a stale notice_drop=<class> beside a
+# tally counting it delivered. The law: the ledger read that feeds the dedupe
+# settles marker rows against the EXPLICIT delivered:true rows it already
+# carries (no second scan of the ledger; the same flip _notice_settle
+# performs, driven by the ledger fact instead of the POST). A delivered:null
+# (nowhere-ever) row flips nothing — its drop is the dead-ladder loss the
+# verdict line must keep riding.
+wf._native_wake = lambda: FakeNative()          # case 10's own-plan fake ends with its case
+def _seed_persisted(name, delivered_value):
+    """One boundary-drain miss (retry_queued=False -> reported drop on a
+    delivered:false wake row), then the ledger rewritten to carry the settle
+    outcome directly: exactly the state a pre-upgrade runner, or a runner
+    killed between _wake_append and _notice_settle, leaves on disk."""
+    r = mk_run(name)
+    QUEUE[:] = ["retry"]
+    with redirect_stdout(io.StringIO()):
+        wf.notify(r, "gate.held", key="g1:abc", node="g1", retry_queued=False)
+    rows = wake_rows(r)
+    for w in rows:
+        w["delivered"] = delivered_value
+    (r / "wake.jsonl").write_text("".join(
+        json.dumps(w, ensure_ascii=False) + "\n" for w in rows))
+    return r
+r11 = _seed_persisted("delivered-on-disk", True)
+tid11 = wake_rows(r11)[0].get("id")
+check("the seeded state is the hole: marker `dropped` under an EXPLICIT "
+      "delivered:true row (case-10's shape with the settle leg absent)",
+      marker(r11)[-1].get("outcome") == "dropped"
+      and wake_rows(r11)[-1].get("delivered") is True
+      and tid11 in wf._wake_ledger_read(r11)[1], str(marker(r11)))
+n_post11 = len(POSTED)
+with redirect_stdout(io.StringIO()):
+    v11 = wf.notify(r11, "gate.held", key="g1:abc", node="g1",
+                    retry_queued=False)
+check("the replay of a delivered instance stays zero-POST and zero-row "
+      "(the dedupe law unchanged)",
+      v11 == "delivered" and len(POSTED) == n_post11
+      and len(wake_rows(r11)) == 1, f"{v11} {POSTED[n_post11:]}")
+check("the ledger fact outranks the persisted report: every marker row "
+      "reads delivered",
+      marker(r11) and all(m.get("outcome") == "delivered" for m in marker(r11)),
+      str(marker(r11)))
+check("no stale suffix: a delivered-on-disk instance leaves no drop on any "
+      "later verdict line",
+      wf._notice_drop_suffix(r11) == "", repr(wf._notice_drop_suffix(r11)))
+r11b = _seed_persisted("nowhere-ever-on-disk", None)
+n_post11b = len(POSTED)          # the seed's own miss POST is counted in
+with redirect_stdout(io.StringIO()):
+    v11b = wf.notify(r11b, "gate.held", key="g1:abc", node="g1",
+                     retry_queued=False)
+check("a delivered:null (nowhere-ever) row flips nothing: the replay is "
+      "still settled and zero-POST, the drop stays reported, the verdict "
+      "line still rides its class",
+      v11b == "delivered" and len(POSTED) == n_post11b
+      and marker(r11b)[-1].get("outcome") == "dropped"
+      and wf._notice_drop_suffix(r11b) == " notice_drop=native_retry",
+      f"{v11b} {str(marker(r11b))}")
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))

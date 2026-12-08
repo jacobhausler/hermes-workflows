@@ -106,9 +106,15 @@ exactly the loss reporting v2.3.1 gave. A reported drop is a report AT WRITE
 TIME, not a seal (est-sy342.48): a boundary drain marks its miss `dropped` on a
 `delivered:false` wake row, which the dedupe law leaves re-drivable, so a
 cross-restart re-drive can land on that same id — and when it does, every row
-under the id resolves to `delivered`. `events.jsonl` keeps the append-time
-`notice.drop`, so no verdict line carries a stale `notice_drop=` for an
-instance the tally counts delivered. EVERY terminal exit — not only the ladder
+under the id resolves to `delivered`. A delivery already ON DISK outranks the
+report the same way: the ledger read that feeds the settled-id dedupe settles
+marker rows against the EXPLICIT `delivered:true` rows it already carries (a
+pre-upgrade runner, or a runner killed between the append and the settle, left
+the settle leg unrung), so a replay of a delivered instance costs zero POSTs
+and no verdict line carries a stale `notice_drop=` for an instance the tally
+counts delivered. A `delivered:null` (nowhere-ever) row flips nothing: its
+drop is the dead-ladder loss. `events.jsonl` keeps the append-time
+`notice.drop` as history. EVERY terminal exit — not only the ladder
 that ran out — settles the ids it carried: each gains a wake-ledger settle row
 (`delivered:null`, `error_class:"retry_exhausted"`, the id the last send carried —
 handed across

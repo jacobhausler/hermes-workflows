@@ -2805,6 +2805,45 @@ def _notice_settle(run, tid):
     except Exception:
         pass
 
+def _notice_reconcile_ledger(run, rows):
+    """est-sy342.48 pass 2: a delivery already ON DISK outranks every
+    reported drop, even when the settle leg never ran. The settled-id dedupe
+    returns "delivered" BEFORE any _notice_settle call, so a delivered:true
+    row written by a pre-upgrade runner — or by a runner killed between
+    _wake_append and the settle — left the instance's marker rows unresolved
+    forever: the replay cost zero POSTs and zero rows (right), yet the
+    verdict line kept riding a stale notice_drop=<class> beside a tally
+    counting the instance delivered. The ledger read that feeds the dedupe
+    therefore reconciles the marker against the EXPLICIT delivered:true rows
+    it already carries — the same flip _notice_settle performs on the
+    fresh-delivery path, driven by the ledger fact instead of the POST, no
+    second scan added. A delivered:null (nowhere-ever) id flips nothing: its
+    drop is the dead-ladder loss the verdict line must keep riding, and the
+    tri-state law (test_wake_delivery_truth_orcj27) stays pinned. Fail-open
+    like every marker write; write only when a row actually moves."""
+    try:
+        delivered = {r.get("id") for r in rows
+                     if isinstance(r, dict) and r.get("delivered") is True
+                     and r.get("id")}
+        if not delivered:
+            return
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        dirty = False
+        for m in mrows:
+            if (isinstance(m, dict)
+                    and m.get("outcome", "dropped") != "delivered"
+                    and m.get("tid") in delivered):
+                m["outcome"] = "delivered"
+                dirty = True
+        if dirty:
+            p.write_text(json.dumps({"rows": mrows[-200:]},
+                                    ensure_ascii=False),
+                         encoding="utf-8")
+    except Exception:
+        pass
+
 def _notice_abandon(run, tids):
     """est-sy342.46 r3 (R6/R8): the settle seam's twin of _notice_settle. A
     deferral's life ends with the runner: docs/notice-ledger.md — it becomes
@@ -3119,6 +3158,11 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         tid = _wake_tid(run.name, event, disc)
         trio = _wake_subject_fields(run, key, node=node, graph=graph)
         _rows, settled = _wake_ledger_read(run)
+        # est-sy342.48 pass 2: a delivery already on disk outranks every
+        # persisted report — reconcile the marker from the ledger rows this
+        # dedupe read already parsed, before the dedupe return can bypass
+        # the settle leg.
+        _notice_reconcile_ledger(run, _rows)
         if tid in settled:
             return "delivered"           # settled (delivered or nowhere-ever): zero rows, zero POSTs
         # est-mnd (E10): the notice funnel — a zero-delta re-notice over state
