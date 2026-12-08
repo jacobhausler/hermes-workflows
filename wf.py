@@ -12310,7 +12310,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             fo = node["fanout"]
             items = fo.get("items")
             if items is None:
-                items = resolve_ref(outputs, fo.get("items_from", "")) or []
+                items = resolve_ref(outputs, fo.get("items_from", ""), byid=byid) or []
             if not isinstance(items, list) or not items:
                 save_node(run, node, byid, {"status": "failed", "error": "fanout resolved to no items",
                                             "error_class": "fanout_empty",
@@ -13121,6 +13121,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             cancelled = [r for r in results if r.get("error_class") == "cancelled"]
             failed = [r for r in results if r["status"] not in ("done", "partial")
                       and r.get("error_class") != "cancelled"]
+            # est-sy342.42 double-ship: `merged` (the old stored `items` key) is
+            # a pure projection of `results` — the done/partial outputs in
+            # dispatch order — so it is no longer committed beside
+            # `all_results`; readers of `<fan>.items` / `fanout.items_from` get
+            # it derived by wfcommon.fan_items_view inside resolve_ref, the ONE
+            # reference law. Each item output ships exactly once.
             merged = [r.get("output") for r in results if r["status"] in ("done", "partial")]
             quorum_req = min(quorum, len(items) - len(cancelled))
             if cancelled and len(cancelled) == len(results):
@@ -13129,7 +13135,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # so an amend/resume re-drives it, and the run reads `stopped`.
                 save_node(run, node, byid, {"status": "failed", "error": "all items cancelled by stop",
                                             "error_class": "cancelled",
-                                            "output": {"items": [], "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.cancelled", node=nid, cancelled=len(cancelled), attempts=0)
             elif any(r.get("error_class") == "forbidden_model" for r in results):
                 # A known policy violation overrides either quorum outcome. Keep
@@ -13142,7 +13148,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 save_node(run, node, byid, {"status": "failed", "error_class": "forbidden_model",
                                             "error": "forbidden served model in fan-out",
                                             "failed_detail": fails,
-                                            "output": {"items": merged, "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.failed", node=nid, error="forbidden served model in fan-out",
                     error_class="forbidden_model", failed_detail=fails, attempts=1)
             elif any(r.get("error_class") == "budget_exhausted" for r in results):
@@ -13171,7 +13177,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                              "error_class": "budget_exhausted",
                              "error": f"budget_exhausted: {len(dies)}/{len(items)} items "
                                       f"refused at the RunBudget cap; harvested {len(merged)}",
-                             "output": {"items": merged, "all_results": results}}
+                             "output": {"all_results": results}}
                     _prec = _lane_gate(run, node, _prec)          # 64c6772b: a declared lane must be clean at commit
                     _prec = _effect_gate(run, node, _prec)        # #56: receipts proven at commit
                     _prec = _bead_close_gate(node, _prec)    # est-13z1: a claimed close in ANY item output is read back from the store at commit
@@ -13206,7 +13212,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                 "error": f"budget_exhausted: all {len(dies)} items refused "
                                                          f"pre-dispatch at the RunBudget cap (zero harvest)",
                                                 "failed_detail": fails,
-                                                "output": {"items": [], "all_results": results}})
+                                                "output": {"all_results": results}})
                     log(run, "node.failed", node=nid, error="budget_exhausted in fan-out",
                         error_class="budget_exhausted", failed_detail=fails, attempts=1)
             elif len(merged) < quorum_req:
@@ -13221,12 +13227,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                             "error": f"{len(failed)}/{len(items)} items failed: "
                                                      + "; ".join(f"[{f['index']}] {f['error']}" for f in fails)[:900],
                                             "failed_detail": fails,
-                                            "output": {"items": merged, "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items)), failed_detail=fails,
                      error_class="quorum", attempts=1)
             else:
                 merged_rec = _lane_gate(run, node, {"status": "done",
-                                                    "output": {"items": merged,
+                                                    "output": {
                                                                "failed_items": len(failed),
                                                                "cancelled_items": len(cancelled) or None,
                                                                "all_results": results}})
@@ -13250,7 +13256,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                            for p in problems)[:900],
                                       "error_class": "item_record",
                                       "record_problems": problems,
-                                      "output": {"items": merged, "all_results": results}}
+                                      "output": {"all_results": results}}
                 merged_rec = _effect_gate(run, node, merged_rec)  # #56: receipts proven at commit
                 merged_rec = _bead_close_gate(node, merged_rec)  # est-13z1: a claimed close in ANY item output is read back from the store at commit
                 save_node(run, node, byid, merged_rec)
@@ -13319,12 +13325,15 @@ _MISSING = object()
 # historical call sites below bind through this module-level alias.
 resolve_ref = wfcommon.resolve_ref
 
-def _unmet_requires(node, outputs, provenance=None):
+def _unmet_requires(node, outputs, provenance=None, byid=None):
     """Inspect committed ancestor outputs only; null and absent are both unmet.
     e68544a37be37657: without the `after_partial` opt-in (provenance False/None),
     a ref resolving from an ancestor whose record carries harvest provenance is
     unmet too — a half-dead child's harvested field is not a precondition, and a
-    key must not pass unexamined simply because the dead child named it."""
+    key must not pass unexamined simply because the dead child named it.
+    est-sy342.42 hold 2: `byid` is the graph map the fan arm keys on, so a
+    `requires` ref into a fan's derived `items` view answers exactly like an
+    input ref — and never on a solo payload that merely looks like an aggregate."""
     missing = []
     for ancestor, paths in (node.get("requires") or {}).items():
         harvested = provenance.get(ancestor) if provenance else None
@@ -13332,7 +13341,7 @@ def _unmet_requires(node, outputs, provenance=None):
             missing.append(f"{ancestor}.harvested")
         for path in paths:
             ref = ancestor + "." + path
-            value = resolve_ref(outputs, ref, _MISSING)
+            value = resolve_ref(outputs, ref, _MISSING, byid=byid)
             if value is _MISSING or value is None:
                 missing.append(ref)
     return missing
@@ -13644,7 +13653,7 @@ def build_inputs(run, node, outputs):
         # can never take different surfaces at different sites.
         m = wfcommon.parse_meta_ref(ref, set(gbyid))
         val = (wfcommon.meta_ref_value(run, gbyid, ref, _MISSING) if m
-               else resolve_ref(outputs, ref, missing=_MISSING))
+               else resolve_ref(outputs, ref, missing=_MISSING, byid=gbyid))
         if val is _MISSING:
             sent = _skip_sentinel(run, ref, INPUTS_CAP, head=(m[0] if m else None))
             if sent is not None:
@@ -14261,7 +14270,7 @@ def _run_on_exit(run, graph, meta, status):
                 raise RuntimeError("on_exit attempt interrupted before a committed spawn/output")
         else:
             inputs, error = build_inputs(run, node, outputs)
-            missing = _unmet_requires(node, outputs, provenance)
+            missing = _unmet_requires(node, outputs, provenance, byid=byid)
             ok, proof_missing = publisher_gate_check(run, node, byid)
             if error or missing or not ok:
                 rec = {"status": "failed", "error_class": "inputs" if error else "precondition",
@@ -15104,7 +15113,8 @@ def main(run_id):
             out, typo = {}, None
             for label, ref in sorted((n.get("keys") or {}).items()):
                 head = str(ref).split(".")[0]
-                v = resolve_ref(outputs, str(ref), _MISSING)
+                # est-sy342.42 hold 2: the fan arm rides the graph's declaration.
+                v = resolve_ref(outputs, str(ref), _MISSING, byid=rs.byid)
                 if v is _MISSING:
                     if states.get(head) in ("done", "partial"):
                         typo = f"{label}<-{ref}: no such path in committed output"
@@ -15195,7 +15205,8 @@ def main(run_id):
                      # is already running; the skip is pump-scope only).
                      and not (pump_mode and n["id"] in _parked_gates)), None)
         if gate:
-            missing = _unmet_requires(gate, outputs, prov) if gate.get("requires") else []
+            missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
+                       if gate.get("requires") else [])
             if missing:
                 _fail_precondition(run, gate, rs.byid, missing)
                 continue
@@ -15207,7 +15218,8 @@ def main(run_id):
             # first — a false `when` skips a wait-gate too (the two branches
             # used to decide this one job twice).
             try:
-                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid))
+                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid),
+                                 byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
@@ -15367,7 +15379,8 @@ def main(run_id):
                 if _publisher_refusal(run, n, rs.byid):
                     states[n["id"]] = "failed"   # this pass's own view sees the verdict
                     continue
-                missing = _unmet_requires(n, outputs, prov) if n.get("requires") else []
+                missing = (_unmet_requires(n, outputs, prov, byid=rs.byid)
+                           if n.get("requires") else [])
                 if missing:
                     _fail_precondition(run, n, rs.byid, missing)
                     continue
@@ -15389,7 +15402,9 @@ def main(run_id):
                 if n.get("when") is not None:
                     _passed = True
                     try:
-                        _passed = when_true(n, outputs, records=wfcommon.meta_reader_for(run, rs.byid))
+                        _passed = when_true(n, outputs,
+                                            records=wfcommon.meta_reader_for(run, rs.byid),
+                                            byid=rs.byid)
                     except Exception as _we:
                         log(run, "agent.when_error", node=n["id"],
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))

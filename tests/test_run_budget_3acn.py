@@ -178,7 +178,7 @@ check("C1 capped fan-out WITH harvest commits partial (typed), never quorum",
       recC.get("status") == "partial" and recC.get("error_class") == "budget_exhausted",
       f"status={recC.get('status')} class={recC.get('error_class')}")
 check("C1 the harvest survives: one item output committed, all three results kept",
-      len((recC.get("output") or {}).get("items") or []) == 1
+      len(wfcommon.fan_items_view(recC.get("output") or {})) == 1   # est-sy342.42 derived view
       and len((recC.get("output") or {}).get("all_results") or []) == 3,
       {k: len(v) if isinstance(v, list) else v for k, v in (recC.get("output") or {}).items()})
 check("C2 only ONE item ever billed (the rest refused before the seat)",

@@ -5676,25 +5676,25 @@ def _tok_when(s):
     return toks
 
 
-def _when_or(toks, pos, outputs, records=None):
-    val, pos = _when_and(toks, pos, outputs, records)
+def _when_or(toks, pos, outputs, records=None, byid=None):
+    val, pos = _when_and(toks, pos, outputs, records, byid)
     while pos < len(toks) and toks[pos] == "or":
-        rhs, pos = _when_and(toks, pos + 1, outputs, records)
+        rhs, pos = _when_and(toks, pos + 1, outputs, records, byid)
         val = val or rhs
     return val, pos
 
-def _when_and(toks, pos, outputs, records=None):
-    val, pos = _when_not(toks, pos, outputs, records)
+def _when_and(toks, pos, outputs, records=None, byid=None):
+    val, pos = _when_not(toks, pos, outputs, records, byid)
     while pos < len(toks) and toks[pos] == "and":
-        rhs, pos = _when_not(toks, pos + 1, outputs, records)
+        rhs, pos = _when_not(toks, pos + 1, outputs, records, byid)
         val = val and rhs
     return val, pos
 
-def _when_not(toks, pos, outputs, records=None):
+def _when_not(toks, pos, outputs, records=None, byid=None):
     if pos < len(toks) and toks[pos] == "not":
-        val, pos = _when_not(toks, pos + 1, outputs, records)
+        val, pos = _when_not(toks, pos + 1, outputs, records, byid)
         return (not val), pos
-    return _when_cmp(toks, pos, outputs, records)
+    return _when_cmp(toks, pos, outputs, records, byid)
 
 class _SV:
     """Syntax-mode value: total-order sentinel so a PARSE-ONLY pass never raises
@@ -5708,12 +5708,12 @@ class _SV:
     def __bool__(self): return True
 _SYNTAX = _SV()
 
-def _when_atom(toks, pos, outputs, records=None):
+def _when_atom(toks, pos, outputs, records=None, byid=None):
     if pos >= len(toks):
         raise ValueError("unexpected end of expression")
     t = toks[pos]
     if t == "(":
-        val, pos = _when_or(toks, pos + 1, outputs, records)
+        val, pos = _when_or(toks, pos + 1, outputs, records, byid)
         if pos >= len(toks) or toks[pos] != ")":
             raise ValueError("missing )")
         return val, pos + 1
@@ -5731,14 +5731,14 @@ def _when_atom(toks, pos, outputs, records=None):
         if outputs is _SYNTAX:
             return _SV(), pos + 1
         path = t.split(".")
-        cur = outputs
-        for p in path[1:]:
-            if isinstance(cur, list):
-                try: cur = cur[int(p)]
-                except (ValueError, IndexError): return None, pos + 1
-            elif isinstance(cur, dict): cur = cur.get(p)
-            else: return None, pos + 1
-        return cur, pos + 1
+        if len(path) == 1:
+            return outputs, pos + 1
+        # est-sy342.42 hold 1 (review 7500425847): the `when` reader rides THE
+        # SAME walk as every other reference surface — resolve_ref and its
+        # derived fan `items` view — instead of a hand-rolled raw-key twin.
+        # The twin is what let the aggregate shrink silently SKIP a branch
+        # whose predicate origin/main answered True.
+        return resolve_ref(outputs, ".".join(path[1:]), None, byid=byid), pos + 1
     if t == META_REF_HEAD or t.startswith(META_REF_HEAD + "."):
         # #459 G6 record atom: `meta.<node>.<key>` reads the committed RECORD.
         # Syntax mode never touches data. Without a records= reader (a caller
@@ -5753,11 +5753,11 @@ def _when_atom(toks, pos, outputs, records=None):
         return records(segs[1], segs[2:]), pos + 1
     raise ValueError(f"unexpected token {t!r}")
 
-def _when_cmp(toks, pos, outputs, records=None):
-    lhs, pos = _when_atom(toks, pos, outputs, records)
+def _when_cmp(toks, pos, outputs, records=None, byid=None):
+    lhs, pos = _when_atom(toks, pos, outputs, records, byid)
     if pos < len(toks) and toks[pos] in ("==", "!=", ">", ">=", "<", "<="):
         op = toks[pos]; pos += 1
-        rhs, pos = _when_atom(toks, pos, outputs, records)
+        rhs, pos = _when_atom(toks, pos, outputs, records, byid)
         # TypeError (comparing mismatched types) PROPAGATES — when_true turns it
         # into a HOLD. A gate must never be skipped by a failing assumption.
         # Lazy dispatch: evaluating all operators eagerly would raise on the
@@ -5796,7 +5796,7 @@ def when_expr_ok(expr):
         return f"when: unexpected token {toks[pos]!r} ({GRAMMAR})"
     return None
 
-def when_true(gate, outputs, records=None):
+def when_true(gate, outputs, records=None, byid=None):
     """Conditional-gate predicate over a BOUNDED grammar (out paths, meta record
     atoms, literals, comparisons, and/or/not, parens) — never Python eval. A
     broken 'when' FAILS SAFE to hold (a typo must never silently skip an
@@ -5804,11 +5804,14 @@ def when_true(gate, outputs, records=None):
     into the hold path. `records` is the #459 G6 reader callable
     (node_id, key_path) -> value|None — meta_reader_for binds it to a run dir;
     an absent reader resolves every meta atom to None (the missing-field law),
-    so legacy callers and forged harnesses stay byte-behavioural."""
+    so legacy callers and forged harnesses stay byte-behavioural. `byid` (the
+    graph's id->node map) is est-sy342.42 hold 1: the out-path rides resolve_ref,
+    so a fan's derived `items` view answers a `when` exactly as it answers an
+    input ref — and only for a node the graph declares as a fan-out (hold 2)."""
     w = gate.get("when")
     if not w:
         return True
-    val, pos = _when_or(_tok_when(w), 0, outputs, records)
+    val, pos = _when_or(_tok_when(w), 0, outputs, records, byid)
     if pos != len(_tok_when(w)):
         raise ValueError("when: trailing tokens")
     return bool(val)
@@ -5850,17 +5853,43 @@ def parse_meta_ref(ref, node_ids):
     return parts[1], ".".join(parts[2:])
 
 
-def _ref_walk(cur, parts, missing):
+def node_declares_fanout(byid, nid):
+    """est-sy342.42 hold 2 (review 7500425847): the ONE fan-provenance question
+    the derived `items` view asks — does the GRAPH declare this node as a
+    fan-out? Never the shape of a payload: a solo agent whose whole answer
+    happens to be an object carrying an `all_results` member is not a fan
+    aggregate, and inventing an `items` view for it fabricates an input that
+    launches a dependent on data no fan ever committed (and the same shape-rule
+    gap silently SKIPS a `when` branch, whose reader sees raw keys and finds no
+    `items` at all on a deduplicated record). A legacy record needs no
+    provenance: its stored `items` key answers before any derivation."""
+    n = (byid or {}).get(nid)
+    return isinstance(n, dict) and bool(n.get("fanout"))
+
+
+def _ref_walk(cur, parts, missing, fan_head=False):
     """One dotted walk over lists/dicts — the single path law shared by
     resolve_ref and the record reader: indexable list steps, key'd dict steps,
-    anything else is the passed absence."""
-    for p in parts:
+    anything else is the passed absence. One materialized key (est-sy342.42):
+    the FIRST segment landing on a FAN head's output dict may answer `items`
+    from the derived harvest view — keyed to `fan_head` (the graph's fan-out
+    declaration, the caller's hands) and never to a payload that merely carries
+    `all_results`. A stored key always wins, so legacy records read their own
+    bytes; the derivation stays a first-segment rule because a nested payload's
+    `items` is user bytes and no reader may reinterpret them."""
+    for i, p in enumerate(parts):
         if isinstance(cur, list):
             try: cur = cur[int(p)]
             except (ValueError, IndexError): return missing
         elif isinstance(cur, dict):
-            if p not in cur: return missing
-            cur = cur[p]
+            if p in cur:
+                cur = cur[p]
+            elif i == 0 and p == "items" and fan_head:
+                derived = fan_items_view(cur)
+                if derived is None:
+                    return missing
+                cur = derived
+            else: return missing
         else: return missing
     return cur
 
@@ -7276,7 +7305,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 # uses (the shared-law precedent of this module) — a gate with a
                 # meta atom shows what the pass-head will decide, never a
                 # records-less drift twin.
-                cond = when_true(gate, outputs, records=meta_reader_for(r, byid))
+                cond = when_true(gate, outputs, records=meta_reader_for(r, byid),
+                                 byid=byid)
                 held = {"id": gate["id"],
                         "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context")}
@@ -7977,7 +8007,29 @@ def _exact_title_lookup(r, nid, index, title):
     return (_id if isinstance(_id, str) and _id else None), bool(_exp)
 
 
-def resolve_ref(outputs, ref, missing=None):
+def fan_items_view(output):
+    """est-sy342.42 (fan double-ship): the ONE derivation of a fan-out
+    aggregate's `items` harvest view. The single stored copy of each item's
+    answer is its certified `all_results` row; `items` was a verbatim second
+    copy of exactly the done/partial outputs, in dispatch order. A legacy
+    record that still stores `items` answers from its stored bytes
+    (byte-identical reads, no re-write of history); a deduplicated record
+    derives the same list from its rows. Non-aggregate dicts return None —
+    this is a fan-out view, not a general default.
+    """
+    if not isinstance(output, dict):
+        return None
+    stored = output.get("items")
+    if isinstance(stored, list):
+        return stored
+    rows = output.get("all_results")
+    if isinstance(rows, list):
+        return [row.get("output") for row in rows
+                if isinstance(row, dict) and row.get("status") in ("done", "partial")]
+    return None
+
+
+def resolve_ref(outputs, ref, missing=None, byid=None):
     """'plan.items.0.name' -> outputs['plan'] walked by dotted path.
     `missing` is returned when the path does not exist; a path that exists with a
     legitimately null value returns None — callers that must tell the two apart pass
@@ -7992,11 +8044,26 @@ def resolve_ref(outputs, ref, missing=None):
     the roster join was replaced by the dispatch-time input capture — see
     fanout_inputs_path.)  #459 G6: the walk body IS _ref_walk now — the same
     path law the meta record reader rides, so the two ref surfaces cannot
-    drift on how a dotted path indexes."""
+    drift on how a dotted path indexes.
+
+    est-sy342.42 (fan double-ship): one key is materialized, never read from
+    disk — a walk that asks a fan aggregate for `items` gets the derived
+    harvest view (fan_items_view). Every consumer of `<fan>.items` and
+    `fanout.items_from: "<fan>.items"` rides this same arm; a stored key
+    (legacy records) still wins, so committed history is byte-identical.
+    `byid` (the graph's id->node map) is what the arm is keyed to
+    (hold 2, review 7500425847): fan-ness comes from the node DEFINITION, never
+    from the shape of a payload that happens to carry `all_results` — a solo
+    agent may answer exactly that object, and an invented `items` view there
+    would launch a dependent on an input no fan ever committed. Callers that
+    resolve against a bare map with no graph (harnesses, the door's include
+    rewrites) simply do not get the derivation: an absent view is the honest
+    answer there, and the runner always passes the map it has."""
     parts = str(ref).split(".")
     if parts[0] not in outputs:
         return missing
-    return _ref_walk(outputs[parts[0]], parts[1:], missing)
+    return _ref_walk(outputs[parts[0]], parts[1:], missing,
+                     fan_head=node_declares_fanout(byid, parts[0]))
 
 
 FANOUT_INPUTS_VERSION = 1
