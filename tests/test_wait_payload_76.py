@@ -75,6 +75,14 @@ elif 'F76-S5' in prompt:
     answer = {sm5!r}
 elif 'F76-OPTR' in prompt:
     answer = {optr_output!r}
+elif 'F76-ADJ' in prompt:
+    _t = prompt.split('F76-ADJ', 1)[1].split(':', 1)[1]
+    _dig = ''
+    for _c in _t:
+        if not _c.isdigit():
+            break
+        _dig += _c
+    answer = {{'result': 'ok', 'blob': 'y' * int(_dig)}}
 elif 'F76-BIG' in prompt and 'F76-SLOW' not in prompt and 'WAIT-PAYLOAD-HOLD' not in prompt:
     answer = {big_output!r}
 else:
@@ -522,6 +530,72 @@ check("(d) a result node LARGER than its sibling stays inline when pointing the 
       and res_d3.get("result", {}).get("output") == res20
       and res_d3["output_budget"]["pointed"] == 1,
       f"pointed={_pointed_only(res_d3)} ser={len(res_d3_bytes)}")
+
+# (d4) the receipt-inclusive EXACT-FIT boundary at the shipped default (knob
+#      unset, 80,000): when pointing the sibling alone makes the ACTUAL
+#      serialized default answer — receipt included — exactly the limit, the
+#      answer stops at that one pointer and the declared result stays inline in
+#      the node entry and in the result echo (the (d) case above is the
+#      below-limit control). The held `_receipt_cost` charged the receipt's
+#      separator twice: appending a member to the nonempty `out` object joins it
+#      with ", " — two chars — and the singleton's two braces are exactly those
+#      two chars under the same default-separator json.dumps, so the singleton's
+#      serialized length already IS the incremental cost; the extra +1 reddened
+#      precisely this equality (hold 7513382302, item 4(d)). The pointed-1
+#      answer = reply overhead + TWO inline copies of the result (the node
+#      entry plus the result echo) + the sibling's pointer + the receipt —
+#      invariant in the sibling's inline size (pointing removes exactly those
+#      bytes), so the inline RESULT's size is what must land the sum on the
+#      limit. The result's slope through the answer is 2 (both copies), so an
+#      even miss is corrected by moving the blob size half the difference and
+#      an odd miss by a one-char pointer shift: the door's pointer prints
+#      output_bytes as a decimal width, so the loop flips the sibling across
+#      the 100,000 committed-byte digit boundary (whose pointer is exactly one
+#      char wider) to absorb the odd remainder — floor division always leaves
+#      +1 for an odd difference, and each probe re-derives every number from
+#      its own bytes, so the equality is the door's own arithmetic, not an
+#      assumed fixture size (clocks shift by bytes between attempts; this is
+#      why the loop re-runs the graph rather than editing an assumption, and a
+#      correction that diverges from the seed asserts rather than being
+#      chased). The 30 KB sibling is pointed as the only shrinkable non-result
+#      candidate; the result stays inline because it is pointed LAST, and an
+#      implementation that pointed the two-copy result first would leave the
+#      sibling inline and redden the pointed-set assertion.
+def _d4_run(n_s, n_r):
+    g = {"name": "f76-d4", "result": "res", "nodes": [
+        {"id": "sib", "type": "agent", "goal": f"F76-ADJS:{n_s}"},
+        {"id": "res", "type": "agent", "goal": f"F76-ADJR:{n_r}", "after": ["sib"]},
+    ]}
+    r_ = door.act_run({"graph": g, "name": "f76-d4"})["run_id"]
+    _, u_ = unpointed(r_)
+    d_, db_ = settle(r_)
+    return r_, d_, db_, u_
+
+_d4_n_s = 30_000                            # committed bytes: 30,028 (5-digit pointer width)
+_d4_n_r = (80_000 - 1_600 - 100 - 76) // 2 - 28   # ~39.1 KB seed; corrected from measured bytes
+_d4_delta = None
+for _d4_try in range(6):
+    rid_d4, res_d4, res_d4_bytes, u_d4 = _d4_run(_d4_n_s, _d4_n_r)
+    _d4_ptr = door_ser(res_d4["nodes"]["sib"]["output"])          # the door's own pointer bytes
+    _d4_rc = door_ser({"output_budget": {"limit": 80_000,          # the receipt's join cost, post-fix accounting
+                                         "payload_bytes": len(u_d4), "pointed": 1}})
+    _d4_delta = 80_000 - (len(u_d4) - len(door_bytes(_blob(_d4_n_s))) + _d4_ptr + _d4_rc)
+    if _d4_delta == 0:
+        break
+    if _d4_delta % 2:
+        # odd miss: flip the sibling across the pointer's digit boundary.
+        _d4_n_s = 99_972 if _d4_n_s == 30_000 else 30_000         # committed bytes: 100,000 (6-digit pointer width)
+    _d4_n_r += _d4_delta // 2
+    assert 38_000 < _d4_n_r < 42_000, f"d4 correction diverged: delta={_d4_delta} next={_d4_n_r}"
+check("(d4) exact fit at the shipped default, receipt included, stops at one pointer with the declared result inline in the node entry and the echo",
+      _d4_delta == 0 and len(res_d4_bytes) == 80_000 and len(u_d4) > 80_000
+      and res_d4.get("output_budget") == {"limit": 80_000, "payload_bytes": len(u_d4), "pointed": 1}
+      and _pointed_only(res_d4) == ["sib"]
+      and res_d4["nodes"]["res"].get("output") == _blob(_d4_n_r)
+      and res_d4.get("result", {}).get("output") == _blob(_d4_n_r)
+      and res_d4.get("result", {}).get("node") == "res",
+      f"delta={_d4_delta} default={len(res_d4_bytes)} unpointed={len(u_d4)} "
+      f"pointed={_pointed_only(res_d4)} ob={res_d4.get('output_budget')}")
 
 # (e) ordering: three distinct-size outputs where pointing the largest alone
 #     fits — and the largest is NOT the first node in graph order, so an

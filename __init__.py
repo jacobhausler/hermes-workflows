@@ -4868,9 +4868,15 @@ def act_status(args, _derived=None):
         _payload_bytes = len(_dj(out))
         if _payload_bytes > _budget:
             def _receipt_cost(pointed_so_far):
+                # The singleton's serialized length IS the incremental cost of
+                # appending this member to the nonempty `out` object: under this
+                # same default-separator json.dumps the member joins with a
+                # two-char `, ` separator, and the singleton's two braces are
+                # exactly those two chars, so no extra comma char may be charged here; a +1
+                # over-points the exact-equality boundary (est-0k6be 4(d)).
                 return len(_dj({"output_budget": {"limit": _budget,
                                                   "payload_bytes": _payload_bytes,
-                                                  "pointed": pointed_so_far}})) + 1   # +1: the pair's comma in `out`
+                                                  "pointed": pointed_so_far}}))
             _rid = st["graph"].get("result")
             _echo = isinstance(_rid, str) and "result" in out
             _cand = {}
