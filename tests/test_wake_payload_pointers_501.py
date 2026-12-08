@@ -22,7 +22,13 @@ identity law allows the transition):
   * a STALE failed record (efp mismatch — not a fact) => omitted, wake still
     recorded: the identity law is untouched;
   * no graph at all (keyed crash shape) => omitted, wake still recorded;
-  * gate.held / run.partial text stays byte-identical to the pre-#501 render;
+  * gate.held body stays template-verbatim (the E13 payload rides before it);
+    run.partial was byte-identical to the pre-#501 render until the
+    agent-bytes lane (C) gave the terminal closes a runner-computed inert
+    `digest` pointer — and run_dir to run.partial (its body points at the
+    budget ledger under the run dir); the body after the separator stays
+    template-verbatim for run.partial exactly as E13 sanctioned for
+    gate.held (sanctioned delta, named in the commit);
   * the template body after the separator stays verbatim for every event;
   * the bearer redactor (F4) runs over the new fields like every persisted
     field — a credential shape inside a path never reaches the ledger raw.
@@ -124,6 +130,24 @@ def field(text, name):
     return val
 
 
+def pointer_keys(text):
+    """The ordered key names of the protocol segment, parsed EXACTLY: each
+    value is one JSON token, walked with raw_decode, so a value can never
+    masquerade as a key. The agent-bytes lane (C) review: the run.partial pin
+    must keep failing on an UNEXPECTED extra pointer — an exact key list, not
+    a presence check."""
+    proto = text.split(" \u2014 ", 1)[0]
+    dec = json.JSONDecoder()
+    keys = []
+    i = proto.index("] ") + 2                    # after "[runner-authored/v1] "
+    while i < len(proto):
+        eq = proto.index("=", i)
+        keys.append(proto[i:eq])
+        _val, end = dec.raw_decode(proto[eq + 1:])
+        i = eq + 1 + end + 1                     # value + the one separating space
+    return keys
+
+
 try:
     hermetic_env()
 
@@ -202,10 +226,14 @@ try:
     check("run.done body verbatim",
           t.split(" \u2014 ", 1)[1] == wf._WAKE_TEMPLATES["run.done"], t[:200])
 
-    # ---- 7. run.partial stays byte-identical to the pre-#501 render;
-    #         gate.held gained the est-mnd E13 payload: the body after the
-    #         separator stays template-verbatim and the pointer segment
-    #         names the gate + a diff-first verdict ----
+    # ---- 7. run.partial: the agent-bytes lane (C) sanctioned delta — the
+    #         terminal close gained the inert runner-computed `digest` pointer
+    #         and run_dir (its body points at the budget ledger under the run
+    #         dir); the body after the separator stays template-verbatim, the
+    #         same accommodation E13 made for gate.held below. gate.held
+    #         itself is unchanged: the body after the separator stays
+    #         template-verbatim and the pointer segment names the gate + a
+    #         diff-first verdict ----
     legacy = (lambda run_id, event: "[runner-authored/v1] run_id="
               + json.dumps(str(run_id)) + " event=" + json.dumps(event)
               + " \u2014 " + wf._WAKE_TEMPLATES[event])
@@ -216,8 +244,17 @@ try:
         t = wake(r, ev, key="held-def-x", graph=g)[0]["text"]
         _pre, _sep, _post = t.partition(" \u2014 ")
         if ev == "run.partial":
-            check(f"{ev} byte-identical (no pointer fields)",
-                  t == legacy(r.name, ev), t[:200])
+            check("run.partial body stays template-verbatim (lane C pointers ride before it)",
+                  _post == wf._WAKE_TEMPLATES[ev], t[:200])
+            check("run.partial carries run_dir + the digest pointer",
+                  field(t, "run_dir") == str(r)
+                  and (field(t, "digest") or {}).get("counts", {}).get("failed") == 1,
+                  t[:240])
+            # the review's restored protection: EXACTLY these keys — an
+            # unexpected extra pointer on run.partial fails the pin
+            check("run.partial carries exactly the allowed pointer keys (no extras)",
+                  pointer_keys(t) == ["run_id", "event", "digest", "run_dir"],
+                  str(pointer_keys(t)))
         else:
             check("gate.held body stays template-verbatim (E13 pointers ride before it)",
                   _post == wf._WAKE_TEMPLATES[ev], t[:200])

@@ -819,14 +819,39 @@ def find_run(rid):
     [resolved, legacy] -> iter_run_dirs' name-ASC -> first dir yielding a view);
     two dirs with the same NAME cannot coexist within one root (directory-entry
     uniqueness), so the pick key cannot tie and no traversal luck reaches it."""
+    return find_run_state(rid)[0]
+
+
+def find_run_state(rid):
+    """find_run plus the run_state the pick law already derived for the winner:
+    (dir, state-or-None), the state None exactly when no dir yields a view.
+    A read verb that answers with a state takes it from the SAME derivation
+    instead of deriving the run a second time — bd_2026-11-25-cj2's one-revision
+    law wants ONE revision per response, and a re-derivation microseconds after
+    the view check can only drift from it (or pay for it twice).
+
+    Single-root shape (legacy == root): directory-entry uniqueness makes
+    (root / rid) the enumeration's ONLY same-name candidate, so the direct
+    probe answers the same total order — same winner in every intact, torn,
+    dot-name and absent-id case — without scanning the runs root (the estate
+    root carries thousands of dirs; the scan was linear per read verb).
+
+    Two-root shape: the documented enumeration runs UNCHANGED (the resolved-first
+    twin law above and the realpath dedupe, est-2ek.1.762 / est-7ps8, live
+    there); only the winner's derived state rides back."""
     root = runs_root()
     legacy = launch_runs_root()
-    for cand in iter_run_dirs([root, legacy] if legacy != root else [root]):
-        if cand.name == rid and run_state(cand):
-            return cand
-    if legacy != root and (legacy / rid).is_dir() and not (root / rid).exists():
-        return legacy / rid
-    return root / rid
+    if legacy == root:
+        direct = root / rid
+        return direct, (run_state(direct) if direct.is_dir() else None)
+    for cand in iter_run_dirs([root, legacy]):
+        if cand.name == rid:
+            st = run_state(cand)
+            if st:
+                return cand, st
+    if (legacy / rid).is_dir() and not (root / rid).exists():
+        return legacy / rid, None
+    return root / rid, None
 
 
 def iter_run_dirs(roots, reverse=False):
@@ -3220,7 +3245,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.4.1"
+CODE_VERSION = "2.5.0"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -5160,12 +5185,17 @@ def record_efp_valid(rec, byid, node, field="efp", memo=None):
                                       (type(rec["fp_rule_version"]) is int and rec["fp_rule_version"] in FP_RULES)) and fingerprint_valid(
         rec.get(field), lambda rule: efp(byid, node, rule=rule, memo=memo), rec.get("fp_rule_version"))
 
-def runner_exit_read(r, pid_path=None):
+def runner_exit_read(r, pid_path=None, graph=None):
     """Graph-bound runner verdict, or a crash when a previous pid lacks identity.
-    No pid file means a fresh, not-yet-spawned run, not a crash."""
+    No pid file means a fresh, not-yet-spawned run, not a crash. `graph` is the
+    caller's already-read committed revision when the caller holds one (the read
+    model hands in the SAME graph.json parse its state publishes —
+    bd_2026-11-25-cj2: one response, one revision, so the verdict validates
+    against the revision the response ships); graph=None keeps the standalone
+    read byte-identical (exactly one internal graph load)."""
     rec = jload(Path(r) / "runner_exit.json")
     if isinstance(rec, dict) and rec.get("reason"):
-        current_graph = jload(Path(r) / "graph.json")
+        current_graph = jload(Path(r) / "graph.json") if graph is None else graph
         if ("fp_rule_version" in rec and rec["fp_rule_version"] not in FP_RULES) or not fingerprint_valid(rec.get("graph_fingerprint"),
                                  lambda rule: graph_fingerprint(current_graph, rule=rule),
                                  rec.get("fp_rule_version")):
@@ -5676,25 +5706,25 @@ def _tok_when(s):
     return toks
 
 
-def _when_or(toks, pos, outputs, records=None):
-    val, pos = _when_and(toks, pos, outputs, records)
+def _when_or(toks, pos, outputs, records=None, byid=None):
+    val, pos = _when_and(toks, pos, outputs, records, byid)
     while pos < len(toks) and toks[pos] == "or":
-        rhs, pos = _when_and(toks, pos + 1, outputs, records)
+        rhs, pos = _when_and(toks, pos + 1, outputs, records, byid)
         val = val or rhs
     return val, pos
 
-def _when_and(toks, pos, outputs, records=None):
-    val, pos = _when_not(toks, pos, outputs, records)
+def _when_and(toks, pos, outputs, records=None, byid=None):
+    val, pos = _when_not(toks, pos, outputs, records, byid)
     while pos < len(toks) and toks[pos] == "and":
-        rhs, pos = _when_not(toks, pos + 1, outputs, records)
+        rhs, pos = _when_not(toks, pos + 1, outputs, records, byid)
         val = val and rhs
     return val, pos
 
-def _when_not(toks, pos, outputs, records=None):
+def _when_not(toks, pos, outputs, records=None, byid=None):
     if pos < len(toks) and toks[pos] == "not":
-        val, pos = _when_not(toks, pos + 1, outputs, records)
+        val, pos = _when_not(toks, pos + 1, outputs, records, byid)
         return (not val), pos
-    return _when_cmp(toks, pos, outputs, records)
+    return _when_cmp(toks, pos, outputs, records, byid)
 
 class _SV:
     """Syntax-mode value: total-order sentinel so a PARSE-ONLY pass never raises
@@ -5708,12 +5738,12 @@ class _SV:
     def __bool__(self): return True
 _SYNTAX = _SV()
 
-def _when_atom(toks, pos, outputs, records=None):
+def _when_atom(toks, pos, outputs, records=None, byid=None):
     if pos >= len(toks):
         raise ValueError("unexpected end of expression")
     t = toks[pos]
     if t == "(":
-        val, pos = _when_or(toks, pos + 1, outputs, records)
+        val, pos = _when_or(toks, pos + 1, outputs, records, byid)
         if pos >= len(toks) or toks[pos] != ")":
             raise ValueError("missing )")
         return val, pos + 1
@@ -5731,14 +5761,14 @@ def _when_atom(toks, pos, outputs, records=None):
         if outputs is _SYNTAX:
             return _SV(), pos + 1
         path = t.split(".")
-        cur = outputs
-        for p in path[1:]:
-            if isinstance(cur, list):
-                try: cur = cur[int(p)]
-                except (ValueError, IndexError): return None, pos + 1
-            elif isinstance(cur, dict): cur = cur.get(p)
-            else: return None, pos + 1
-        return cur, pos + 1
+        if len(path) == 1:
+            return outputs, pos + 1
+        # est-sy342.42 hold 1 (review 7500425847): the `when` reader rides THE
+        # SAME walk as every other reference surface — resolve_ref and its
+        # derived fan `items` view — instead of a hand-rolled raw-key twin.
+        # The twin is what let the aggregate shrink silently SKIP a branch
+        # whose predicate origin/main answered True.
+        return resolve_ref(outputs, ".".join(path[1:]), None, byid=byid), pos + 1
     if t == META_REF_HEAD or t.startswith(META_REF_HEAD + "."):
         # #459 G6 record atom: `meta.<node>.<key>` reads the committed RECORD.
         # Syntax mode never touches data. Without a records= reader (a caller
@@ -5753,11 +5783,11 @@ def _when_atom(toks, pos, outputs, records=None):
         return records(segs[1], segs[2:]), pos + 1
     raise ValueError(f"unexpected token {t!r}")
 
-def _when_cmp(toks, pos, outputs, records=None):
-    lhs, pos = _when_atom(toks, pos, outputs, records)
+def _when_cmp(toks, pos, outputs, records=None, byid=None):
+    lhs, pos = _when_atom(toks, pos, outputs, records, byid)
     if pos < len(toks) and toks[pos] in ("==", "!=", ">", ">=", "<", "<="):
         op = toks[pos]; pos += 1
-        rhs, pos = _when_atom(toks, pos, outputs, records)
+        rhs, pos = _when_atom(toks, pos, outputs, records, byid)
         # TypeError (comparing mismatched types) PROPAGATES — when_true turns it
         # into a HOLD. A gate must never be skipped by a failing assumption.
         # Lazy dispatch: evaluating all operators eagerly would raise on the
@@ -5796,7 +5826,7 @@ def when_expr_ok(expr):
         return f"when: unexpected token {toks[pos]!r} ({GRAMMAR})"
     return None
 
-def when_true(gate, outputs, records=None):
+def when_true(gate, outputs, records=None, byid=None):
     """Conditional-gate predicate over a BOUNDED grammar (out paths, meta record
     atoms, literals, comparisons, and/or/not, parens) — never Python eval. A
     broken 'when' FAILS SAFE to hold (a typo must never silently skip an
@@ -5804,11 +5834,14 @@ def when_true(gate, outputs, records=None):
     into the hold path. `records` is the #459 G6 reader callable
     (node_id, key_path) -> value|None — meta_reader_for binds it to a run dir;
     an absent reader resolves every meta atom to None (the missing-field law),
-    so legacy callers and forged harnesses stay byte-behavioural."""
+    so legacy callers and forged harnesses stay byte-behavioural. `byid` (the
+    graph's id->node map) is est-sy342.42 hold 1: the out-path rides resolve_ref,
+    so a fan's derived `items` view answers a `when` exactly as it answers an
+    input ref — and only for a node the graph declares as a fan-out (hold 2)."""
     w = gate.get("when")
     if not w:
         return True
-    val, pos = _when_or(_tok_when(w), 0, outputs, records)
+    val, pos = _when_or(_tok_when(w), 0, outputs, records, byid)
     if pos != len(_tok_when(w)):
         raise ValueError("when: trailing tokens")
     return bool(val)
@@ -5850,17 +5883,43 @@ def parse_meta_ref(ref, node_ids):
     return parts[1], ".".join(parts[2:])
 
 
-def _ref_walk(cur, parts, missing):
+def node_declares_fanout(byid, nid):
+    """est-sy342.42 hold 2 (review 7500425847): the ONE fan-provenance question
+    the derived `items` view asks — does the GRAPH declare this node as a
+    fan-out? Never the shape of a payload: a solo agent whose whole answer
+    happens to be an object carrying an `all_results` member is not a fan
+    aggregate, and inventing an `items` view for it fabricates an input that
+    launches a dependent on data no fan ever committed (and the same shape-rule
+    gap silently SKIPS a `when` branch, whose reader sees raw keys and finds no
+    `items` at all on a deduplicated record). A legacy record needs no
+    provenance: its stored `items` key answers before any derivation."""
+    n = (byid or {}).get(nid)
+    return isinstance(n, dict) and bool(n.get("fanout"))
+
+
+def _ref_walk(cur, parts, missing, fan_head=False):
     """One dotted walk over lists/dicts — the single path law shared by
     resolve_ref and the record reader: indexable list steps, key'd dict steps,
-    anything else is the passed absence."""
-    for p in parts:
+    anything else is the passed absence. One materialized key (est-sy342.42):
+    the FIRST segment landing on a FAN head's output dict may answer `items`
+    from the derived harvest view — keyed to `fan_head` (the graph's fan-out
+    declaration, the caller's hands) and never to a payload that merely carries
+    `all_results`. A stored key always wins, so legacy records read their own
+    bytes; the derivation stays a first-segment rule because a nested payload's
+    `items` is user bytes and no reader may reinterpret them."""
+    for i, p in enumerate(parts):
         if isinstance(cur, list):
             try: cur = cur[int(p)]
             except (ValueError, IndexError): return missing
         elif isinstance(cur, dict):
-            if p not in cur: return missing
-            cur = cur[p]
+            if p in cur:
+                cur = cur[p]
+            elif i == 0 and p == "items" and fan_head:
+                derived = fan_items_view(cur)
+                if derived is None:
+                    return missing
+                cur = derived
+            else: return missing
         else: return missing
     return cur
 
@@ -7173,8 +7232,15 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     live = runner_alive(r, lock_state=_lock_state)
     # The writer commits node records before publishing its exit receipt.
     # Read in reverse order so a new done verdict cannot promote an older
-    # snapshot that missed the last node's output.
-    exit_state = runner_exit_read(r)
+    # snapshot that missed the last node's output. The exit verdict validates
+    # against the SAME graph parse this state publishes (bd_2026-11-25-cj2:
+    # one response, one revision — no second graph.json read here).
+    exit_state = runner_exit_read(r, graph=stored_graph)
+    # The whole file is read ONCE per derivation (the base read twice per
+    # status via the double derivation); a bounded tail was tried and is NOT
+    # taken: a verdict that depends on what writers will never write (a line
+    # over the window, invalid UTF-8 before it) is not worth the saving —
+    # the full strict read answers every byte shape identically to base.
     try:
         events_text = (r / "events.jsonl").read_text(encoding="utf-8")
     except (OSError, UnicodeError):
@@ -7276,7 +7342,8 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                 # uses (the shared-law precedent of this module) — a gate with a
                 # meta atom shows what the pass-head will decide, never a
                 # records-less drift twin.
-                cond = when_true(gate, outputs, records=meta_reader_for(r, byid))
+                cond = when_true(gate, outputs, records=meta_reader_for(r, byid),
+                                 byid=byid)
                 held = {"id": gate["id"],
                         "question": gate_question(gate, graph["nodes"]),
                         "options": gate.get("options"), "context": gate.get("context")}
@@ -7557,13 +7624,18 @@ def precondition_facts(rec):
         return None
     return "failed (precondition: " + ", ".join(str(m) for m in missing) + ")"
 
-def node_child_home(r, nid, index=None):
+def node_child_home(r, nid, index=None, rec=None):
     """The state.db HOME a node's children ran under (1.1 RATIFY F2/B7): the record's
     `profile_home` when the node was profile-routed (deriving `<profiles_root>/<profile>`
     when only `profile` survived), else None = the caller's hermes_home() — byte-identical
-    for no-team runs. Absent/unreadable record → None (never guess a teammate DB)."""
+    for no-team runs. Absent/unreadable record → None (never guess a teammate DB).
+    `rec` is the caller's already-read record for this node file when the caller holds
+    one (the door's status response reads every record once and hands it down —
+    bd_2026-11-25-cj2: one response, one revision); rec=None keeps the standalone
+    read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
-    rec = jload(Path(r) / "nodes" / f"{name}.json")
+    if rec is None:
+        rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
         return None
     ph = rec.get("profile_home")
@@ -7574,7 +7646,7 @@ def node_child_home(r, nid, index=None):
         return profile_home(prof)
     return None
 
-def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
+def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None, records=None):
     """fb 904f5101496be8c1: the run-wide fold the STATUS/WAIT views use — per node
     record through its OWN child DB home (node_child_home), NOT a single query against
     the caller's state.db. A profile-routed node's sessions rows live in the TARGET
@@ -7593,7 +7665,16 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
     era's chat (the mixed p-chip-opening-q failure) nor half-demote the era the
     response ships; the next read converges, fail-closed. `graph=None` (door
     status, direct callers) keeps the standalone read byte-identical: exactly one
-    internal graph load."""
+    internal graph load.
+
+    bd_2026-11-25-cj2 (graph-work), records leg: `records` is the caller's ONE
+    read per node file for this response — a {record stem: parsed record-or-None}
+    map (the door's status loop and the claims pass ride the same map, so no
+    record is read twice and the fold cannot drift from the loop's view
+    mid-call). A stem the map holds rides verbatim (a None value = the record
+    could not be read, the jload's own failure answer); a stem outside the map
+    falls back to the standalone read. records=None keeps the three standalone
+    passes byte-identical."""
     r = Path(r)
     nodes = r / "nodes"
     out = {}
@@ -7606,7 +7687,8 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
     for name in names:
         stem = name[:-5]
         nid, _, index = stem.partition(".")
-        home = node_child_home(r, nid, index or None)
+        home = node_child_home(r, nid, index or None,
+                               rec=records.get(stem) if records is not None else None)
         if home is None:
             continue                      # solo path: folded once, below, from default home
         mkey = str(home)
@@ -7658,9 +7740,17 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
                         _atm[_sid] = _att
                 _ids.sort(key=lambda _s: _at.get(_s) or (0, 0.0, 0))
     # Any node record without a profile home (and the whole-run case where NONE exist)
-    # folds from the caller's home — but at most once.
-    unowned = [p.name[:-5] for p in (nodes.glob("*.json") if nodes.is_dir() else [])
-               if (lambda s: node_child_home(r, s.partition(".")[0], s.partition(".")[2] or None))(p.name[:-5]) is None]
+    # folds from the caller's home — but at most once. With a caller-held record
+    # map the same pass rides the ONE glob the fold already took (no second
+    # directory walk, no re-read); without it the standalone shape stands.
+    if records is not None:
+        unowned = [name[:-5] for name in names
+                   if node_child_home(r, name[:-5].partition(".")[0],
+                                     name[:-5].partition(".")[2] or None,
+                                     rec=records.get(name[:-5])) is None]
+    else:
+        unowned = [p.name[:-5] for p in (nodes.glob("*.json") if nodes.is_dir() else [])
+                   if (lambda s: node_child_home(r, s.partition(".")[0], s.partition(".")[2] or None))(p.name[:-5]) is None]
     if unowned or not seen_skeys:
         for k, v in child_metrics(Path(r).name).items():
             out.setdefault(k, v)
@@ -7720,7 +7810,8 @@ def run_child_metrics(r, graph=None, fp_memo=None, legacy_memo=None):
 
     claims = {}
     for name in names:
-        rec = jload(nodes / name)
+        stem = name[:-5]
+        rec = records[stem] if records is not None and stem in records else jload(nodes / name)
         if not isinstance(rec, dict):
             continue
         att = rec.get("attempt")
@@ -7977,7 +8068,29 @@ def _exact_title_lookup(r, nid, index, title):
     return (_id if isinstance(_id, str) and _id else None), bool(_exp)
 
 
-def resolve_ref(outputs, ref, missing=None):
+def fan_items_view(output):
+    """est-sy342.42 (fan double-ship): the ONE derivation of a fan-out
+    aggregate's `items` harvest view. The single stored copy of each item's
+    answer is its certified `all_results` row; `items` was a verbatim second
+    copy of exactly the done/partial outputs, in dispatch order. A legacy
+    record that still stores `items` answers from its stored bytes
+    (byte-identical reads, no re-write of history); a deduplicated record
+    derives the same list from its rows. Non-aggregate dicts return None —
+    this is a fan-out view, not a general default.
+    """
+    if not isinstance(output, dict):
+        return None
+    stored = output.get("items")
+    if isinstance(stored, list):
+        return stored
+    rows = output.get("all_results")
+    if isinstance(rows, list):
+        return [row.get("output") for row in rows
+                if isinstance(row, dict) and row.get("status") in ("done", "partial")]
+    return None
+
+
+def resolve_ref(outputs, ref, missing=None, byid=None):
     """'plan.items.0.name' -> outputs['plan'] walked by dotted path.
     `missing` is returned when the path does not exist; a path that exists with a
     legitimately null value returns None — callers that must tell the two apart pass
@@ -7992,11 +8105,26 @@ def resolve_ref(outputs, ref, missing=None):
     the roster join was replaced by the dispatch-time input capture — see
     fanout_inputs_path.)  #459 G6: the walk body IS _ref_walk now — the same
     path law the meta record reader rides, so the two ref surfaces cannot
-    drift on how a dotted path indexes."""
+    drift on how a dotted path indexes.
+
+    est-sy342.42 (fan double-ship): one key is materialized, never read from
+    disk — a walk that asks a fan aggregate for `items` gets the derived
+    harvest view (fan_items_view). Every consumer of `<fan>.items` and
+    `fanout.items_from: "<fan>.items"` rides this same arm; a stored key
+    (legacy records) still wins, so committed history is byte-identical.
+    `byid` (the graph's id->node map) is what the arm is keyed to
+    (hold 2, review 7500425847): fan-ness comes from the node DEFINITION, never
+    from the shape of a payload that happens to carry `all_results` — a solo
+    agent may answer exactly that object, and an invented `items` view there
+    would launch a dependent on an input no fan ever committed. Callers that
+    resolve against a bare map with no graph (harnesses, the door's include
+    rewrites) simply do not get the derivation: an absent view is the honest
+    answer there, and the runner always passes the map it has."""
     parts = str(ref).split(".")
     if parts[0] not in outputs:
         return missing
-    return _ref_walk(outputs[parts[0]], parts[1:], missing)
+    return _ref_walk(outputs[parts[0]], parts[1:], missing,
+                     fan_head=node_declares_fanout(byid, parts[0]))
 
 
 FANOUT_INPUTS_VERSION = 1
@@ -8294,7 +8422,8 @@ def _aggregate_item_fact(r, nid, index, graph=None, byid=None, fp_memo=None, leg
     return parent + ".json", row
 
 
-def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None):
+def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legacy_memo=None,
+               inbox_msgs=None):
     """Record facts for one node (fan-out item via `index`), plus its steer truth.
     A current done aggregate supersedes leftover running item spawn facts.
     None when the node has no record at all (never fabricate a record).
@@ -8313,7 +8442,10 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     the ONE byid table and the ONE fingerprint memo pair its read already
     holds (`byid`, `fp_memo`, `legacy_memo`) — the facts join is a pure reuse
     of the same revision's walk (efp's documented sharing law), not another
-    per-node map or an unmemoized ancestor re-walk."""
+    per-node map or an unmemoized ancestor re-walk. `inbox_msgs` is the same
+    reuse for the steer fact: the caller's ONE read AND parse of inbox.jsonl
+    per response (`_INBOX_ABSENT` = that probe found no inbox); None keeps
+    the standalone per-call read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
     rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
@@ -8350,7 +8482,7 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["output"] = "unknown"
     if superseded:
         facts["superseded_by_aggregate"] = source
-    facts["steer"] = _steer_state(Path(r), name)
+    facts["steer"] = _steer_state(Path(r), name, inbox_msgs=inbox_msgs)
     if rec.get("profile"):
         facts["profile"] = rec["profile"]
         facts["profile_home"] = rec.get("profile_home") or "unknown"
@@ -8373,7 +8505,16 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["stale_because"] = sb
     return facts
 
-def _steer_state(r, name):
+# The absent-inbox answer, already answered: the caller's ONE probe found
+# inbox.jsonl unreadable, so every node's steer state is None — the
+# standalone read's own law (an unreadable inbox answers None, bake files
+# included) — without a per-node re-probe of the same absent file. Identity-
+# compared, the _UNSET pattern; distinct from None ("not provided, read it
+# yourself"), which would re-probe per node and cost N+1 failed opens for an
+# absent inbox instead of the ONE probe.
+_INBOX_ABSENT = object()
+
+def _steer_state(r, name, inbox_msgs=None):
     """B1 + #17 evidence read model for one node/item record, keyed by the
     COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
     names the per-spawn bake files): queued = lines addressed to the node in
@@ -8382,17 +8523,30 @@ def _steer_state(r, name):
     fan-out lane's own bake files visible); consumed = how far the spawn's
     cursor advanced (inbox pulls; also echoed as `delivered` for existing
     readers). All derived from files only — no model self-report is
-    trusted."""
-    try:
-        raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    except OSError:
+    trusted. `inbox_msgs` is the caller's ONE read AND ONE parse of
+    inbox.jsonl for the response (the door's status loop hands the same
+    parsed lines to every node — the file is read once and each line is
+    parsed once, not per node); `_INBOX_ABSENT` is that law already answered
+    by the caller's probe (None, no re-read); None keeps the standalone
+    per-call read byte-identical — including the absent-inbox law (an
+    unreadable inbox answers None, bake files included)."""
+    if inbox_msgs is _INBOX_ABSENT:
         return None
-    addressed = 0
-    for l in raw:
+    if inbox_msgs is None:
         try:
-            m = json.loads(l)
-        except Exception:
-            continue
+            raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+        except OSError:
+            return None
+        msgs = []
+        for l in raw:
+            try:
+                msgs.append(json.loads(l))
+            except Exception:
+                continue
+    else:
+        msgs = inbox_msgs
+    addressed = 0
+    for m in msgs:
         if m.get("node") == name and m.get("text") is not None and m.get("cmd") != "kill":
             addressed += 1
     baked = delivered = 0
@@ -9216,9 +9370,12 @@ def _sessions_ro_conn(db):
     return c, cols, exp_sel
 
 
-def child_metrics(run_id, home=None):
+def child_metrics(run_id, home=None, skey=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
-    model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
+    model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}.
+    `skey` narrows the scan to ONE child (settle-metrics lane): the fold then holds only
+    rows that can land under that skey, so `.get(skey)` is identical to the run-wide
+    fold's entry while the query SEEKs idx_sessions_title_unique, not the whole table."""
     import sqlite3
     home = Path(home) if home else hermes_home()
     db = home / "state.db"
@@ -9235,6 +9392,26 @@ def child_metrics(run_id, home=None):
     # downstream). The honest-absence contract stands — a DB that never yields
     # still folds to {} — but only after a BOUNDED wait, never on first lock.
     rows = None
+    # settle-metrics lane: a settle reads ONE child's usage by its skey. A case-SENSITIVE
+    # title range [skey, skey#b) returns exactly the rows that fold under skey — the fold
+    # splits the title on "#a", and "#a" < "#b" puts EVERY attempt suffix inside the range
+    # and every other key outside it — and lets SQLite SEEK idx_sessions_title_unique
+    # instead of scanning the whole shared sessions table (linear in EVERY run's rows).
+    # Provably identical to the LIKE fold's .get(skey): a case-variant or wildcard title
+    # folds under a DIFFERENT key that .get(skey) never reads, so narrowing the scan
+    # cannot change the entry. The run-wide fold (skey None) keeps the case-insensitive
+    # LIKE — its consumers (_budget_refusal, run_child_metrics) iterate EVERY key, so the
+    # run-prefix scan must stay whole (a binary range there would drop case-variant keys).
+    if skey:
+        # Range seeks idx_sessions_title_unique down to THIS skey's rows; the
+        # run-prefix LIKE is a guard so the narrow path can never fold a row that
+        # the run-wide fold would have excluded -- child_metrics(run, home,
+        # skey=S).get(S) then equals the run-wide fold's .get(S) even for an S
+        # from another run (base returns {} there; the guard returns {} too).
+        _where = "where title >= ? and title < ? and title like ?"
+        _params = (skey, skey + "#b", f"wf:{run_id}:%")
+    else:
+        _where, _params = "where title like ?", (f"wf:{run_id}:%",)
     for _attempt in range(3):
         try:
             c, cols, exp_sel = _sessions_ro_conn(db)
@@ -9261,9 +9438,9 @@ def child_metrics(run_id, home=None):
                     f"select {id_sel}title, model, {bp_sel}input_tokens, output_tokens, cache_read_tokens, reasoning_tokens, "
                     "api_call_count, tool_call_count, estimated_cost_usd, last_activity_at, "
                     "last_activity_description, ended_at, started_at, "
-                    f"{exp_sel}rowid from sessions where title like ? "
+                    f"{exp_sel}rowid from sessions {_where} "
                     "order by started_at, rowid",
-                    (f"wf:{run_id}:%",)).fetchall()
+                    _params).fetchall()
             finally:
                 c.close()
             break

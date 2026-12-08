@@ -709,7 +709,10 @@ def _stamp_served(meta, result, node=None):
                                 f"or declare the substrate in the owner settings.")
             return result
     skey = result.get("skey")
-    metric = child_metrics(meta["_run"].name, _route_home(result)).get(skey, {}) if skey else {}
+    # settle-metrics lane: settle reads ONE child's usage — pass the skey so the
+    # fold narrows to that child's title range (idx_sessions_title_unique seek)
+    # instead of scanning the whole shared sessions table. .get(skey) is identical.
+    metric = child_metrics(meta["_run"].name, _route_home(result), skey=skey).get(skey, {}) if skey else {}
     result["served_model"] = metric.get("model")
     result["served_billing_provider"] = metric.get("billing_provider")
     result["metrics"] = _metrics_block(node, _ui2g, result, metric)   # ui2-round4
@@ -920,6 +923,18 @@ def _clip_record(rec):
 # failed_node_logs (the efp-valid committed records' log_path set) when
 # resolvable. The bodies above stay verbatim; the table stays the ONLY author
 # of owner prose. Absent pointer = unresolvable, never a fabricated value.
+# agent-bytes lane (C): the three TERMINAL wakes (run.done/run.partial/
+# run.failed) additionally carry one runner-COMPUTED `digest` pointer in that
+# same inert position — the compact terminal facts (counts by node
+# disposition over the current graph via the ONE validity rule node_rec, the
+# failed/partial node ids with their error_class, bounded whatever the graph
+# size) an agent needs to act WITHOUT a follow-up status call (the run.done
+# wake forced one — a whole extra turn on the most common journey) — and
+# run_dir now rides run.partial too (its body points at the budget ledger,
+# which lives under the run dir). Same laws throughout: the table stays the
+# ONLY prose author; absent pointer = unresolvable, never fabricated;
+# identity (disc/tid), dedupe and ledger-row semantics are untouched — the
+# digest is computed AFTER the discriminant and feeds nothing it reads.
 # OWNER RULING 2026-11-15 (clause inversion): the closing sentence of every body is
 # bidirectional — "grants no new scope and revokes no existing authority". The old
 # prohibition clause ("does not authorize repair, resume or a new launch") read to a
@@ -1821,7 +1836,7 @@ def _wake_rev(run):
     except Exception:
         return 0
 
-def _wake_subject_fields(run, key, node=None, graph=None):
+def _wake_subject_fields(run, key, node=None, graph=None, rev=None):
     """Fields for the persisted trio row (v2 law: _WAKE_SCHEMA).
     Sources, in authority order: a caller-named JSON payload (the commit
     observer's node.action_required key carries node/efp/skey/attempts/rev);
@@ -1831,7 +1846,8 @@ def _wake_subject_fields(run, key, node=None, graph=None):
     payload's own rev when it carries one. Absent facts stay null — a field
     that exists with a null value answers "no lane", while an absent field
     would be the same hole the regex-era readers fell into. Never raises."""
-    fields = {"skey": None, "attempts": None, "rev": _wake_rev(run)}
+    fields = {"skey": None, "attempts": None,
+              "rev": _wake_rev(run) if rev is None else rev}
     try:
         payload = None
         if isinstance(key, str) and key.startswith("{"):
@@ -1915,7 +1931,109 @@ def _wake_failed_node_logs(run, graph):
     except Exception:
         return None
 
-def _wake_identity(run, event, key, graph=None):
+# agent-bytes lane (C): the digest's bounds — a few hundred bytes whatever the
+# graph size (the wake text is delivered as the agent's next user turn).
+_TERMINAL_DIGEST_MAX_FAILED = 5
+_TERMINAL_DIGEST_MAX_BYTES = 640
+
+# The once-per-WAKE memo (review finding (a)): the terminal retry ladder
+# re-drives ONE notify decision several times, and the digest must be computed
+# once per wake INSTANCE, not once per attempt (the reviewer measured it
+# recomputed per attempt: 9.8 ms at 400 nodes each time). The key IS the
+# instance identity (run, event, tid): a ladder retry re-drives the same tid,
+# while an amend landing mid-send mints a NEW one (rev/graph-fingerprint feed
+# the discriminant), so the memo can never freeze a digest against a
+# re-decided instance. Single entry: bounded by construction; a different
+# wake evicts the previous one.
+_TERMINAL_DIGEST_MEMO = [None, None]   # [key, digest]
+
+
+def _terminal_digest(run, graph=None):
+    """The compact terminal facts for a run.done/run.partial/run.failed wake.
+
+    The wake text alone forced a follow-up `status` on the most common
+    journey (the agent-cost recon: an 18.8 KB status for a 40-node run —
+    88% of journey J1's bytes — existed ONLY because run.done carried no
+    digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
+    (#501/est-mnd position, see the authority-law block above): counts by
+    node disposition plus the failed/partial node ids with their error_class
+    — the harvest death cause a repair/amend decision needs (counts carry
+    the exact dispositions; `failed` names the nodes that are not done and
+    why).
+
+    PARITY LAW (review M1/M2): the digest must never disagree with what
+    `status` reports for the same final state — an agent acting on the wake
+    without a status call is the whole point. The counts therefore ride the
+    read model's OWN derivation, by calling its shared helpers in its own
+    order, never a copy of the logic: the graph is read from disk (the one
+    source run_state reads — a caller-passed graph can be a boot-time
+    snapshot a mid-send amend already superseded), `wfcommon.workflow_nodes`
+    applies the verdict filter (#129: an `on_exit` agent is diagnostics,
+    never verdict math — M1), `node_rec` is the ONE validity rule (a stale
+    or absent record reads pending, never as a fact), and
+    `wfcommon.prune_states` applies the derived view (pruned-but-UNCOMMITTED
+    nodes read skipped exactly as the read model derives them — M2). `byid`
+    is built from the STORED nodes, as run_state builds it.
+
+    Bounded whatever the graph size: at most _TERMINAL_DIGEST_MAX_FAILED
+    listed entries, and entries are dropped (the count `failed_more` keeps
+    the total exact) until the serialised digest fits
+    _TERMINAL_DIGEST_MAX_BYTES. Honest absence: a graph that cannot be
+    resolved yields None — the field is omitted, never fabricated (the #501
+    omission law). The wake tally is deliberately NOT here: at the text seam
+    it is not computed (est-orcj9.27 rides it AFTER the terminal wake so the
+    verdict line reports its own delivery), and a pre-wake copy would exclude
+    this very wake. Never raises into the run loop."""
+    try:
+        stored = jload(run / "graph.json", {}) or {}
+        nodes = [n for n in (stored.get("nodes") or [])
+                 if isinstance(n, dict) and n.get("id")]
+        if not nodes:
+            return None
+        byid = {n["id"]: n for n in nodes}
+        verdict = wfcommon.workflow_nodes({**stored, "nodes": nodes})
+        states, recs = {}, {}
+        memo = {}
+        for n in verdict:
+            st, rec = node_rec(run, n, byid, memo=memo)
+            states[n["id"]] = st
+            recs[n["id"]] = rec
+        prune_states(verdict, states)   # the read model's derived view, shared
+        counts, failed = {}, []
+        for nid, st in states.items():
+            counts[st] = counts.get(st, 0) + 1
+            if st in ("failed", "partial"):
+                ent = {"node": nid}
+                ec = (recs.get(nid) or {}).get("error_class")
+                if isinstance(ec, str) and ec:
+                    ent["error_class"] = ec
+                failed.append(ent)
+        digest = {"counts": counts}
+        if failed:
+            digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
+        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
+               and digest.get("failed")):
+            digest["failed"].pop()
+        if failed and len(digest.get("failed") or []) < len(failed):
+            digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
+        return digest
+    except Exception:
+        return None
+
+
+def _terminal_digest_for_wake(run, event, tid):
+    """The digest for ONE wake instance — memoised on the instance identity
+    (run, event, tid) so the terminal retry ladder pays for it once per wake,
+    not once per attempt. See _TERMINAL_DIGEST_MEMO."""
+    key = (str(run), event, tid)
+    if _TERMINAL_DIGEST_MEMO[0] == key:
+        return _TERMINAL_DIGEST_MEMO[1]
+    dg = _terminal_digest(run)
+    _TERMINAL_DIGEST_MEMO[:] = [key, dg]
+    return dg
+
+
+def _wake_identity(run, event, key, graph=None, rev=None):
     """THE transition-instance discriminant (B3 law): a string that is IDENTICAL
     across retries/respawns of one lifecycle decision and DIFFERENT for every
     genuinely new decision, computed from ledger-persisted facts BEFORE the POST
@@ -1931,7 +2049,10 @@ def _wake_identity(run, event, key, graph=None):
         # The commit observer captured the revision under graph.lock. Delivery
         # may invoke an owner amend, so never re-bind this transition to its head.
         return f"{event}|x:{key}" if key is not None else None
-    rev = _wake_rev(run)
+    # rev may be handed in by a caller that already parsed the ledger for this
+    # decision (notify shares ONE events.jsonl read across both consumers);
+    # None reads it directly, exactly as before.
+    rev = _wake_rev(run) if rev is None else rev
     if key is not None:
         return f"{event}|x:{key}|r{rev}"
     gfp = None
@@ -3148,7 +3269,16 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         sid = owner.get("session_id")
         if not sid:
             return "skipped"
-        disc = _wake_identity(run, event, key, graph)
+        # ONE events.jsonl read per notify, shared by both consumers of the
+        # durable amendment generation (wfperf/notify, lane: notify): identity's
+        # rN suffix and the trio's rev field are the SAME fact, and it is a
+        # whole-file count (an amended line can sit anywhere in the ledger), so
+        # no tail can prove it — parse once, hand the value to both.
+        # node.action_required's identity is key-only (rev never consulted
+        # there): it passes None and the trio reads exactly as before, so the
+        # key-less skip path keeps its zero events reads.
+        rev = None if event == "node.action_required" else _wake_rev(run)
+        disc = _wake_identity(run, event, key, graph, rev=rev)
         if disc is None:
             return "skipped"                   # unresolvable identity: silent, never a duplicate
         if event not in _WAKE_EVENTS:
@@ -3158,7 +3288,8 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             # WORKFLOW_WAKE_RECORD_FAILED). Silence here was the gravity hole.
             print(f"WORKFLOW_WAKE_UNMAPPED_EVENT {run.name} {_wake_safe(event)}")
         tid = _wake_tid(run.name, event, disc)
-        trio = _wake_subject_fields(run, key, node=node, graph=graph)
+        trio = _wake_subject_fields(run, key, node=node, graph=graph,
+                                    rev=rev)
         _rows, settled = _wake_ledger_read(run)
         # est-sy342.48 pass 2: a delivery already on disk outranks every
         # persisted report — reconcile the marker from the ledger rows this
@@ -3197,7 +3328,21 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             ptr_pairs.append(("cascade_members", len(_cm)))
             if _cm:
                 ptr_pairs.append(("cascade_member_ids", _cm))
-        run_dir = str(run) if event in ("run.failed", "run.done") else None
+        # agent-bytes lane (C): the terminal digest — computed AFTER the
+        # discriminant (identity/dedupe read nothing it carries), rendered
+        # through the SAME inert JSON-quoted pointer position; an unresolvable
+        # digest is absent, never fabricated. ONCE PER WAKE INSTANCE: the
+        # memo key is the instance identity (run, event, tid), so the retry
+        # ladder re-drives zero recomputes and a mid-send amend (new tid)
+        # never inherits a frozen digest.
+        if event in ("run.done", "run.partial", "run.failed"):
+            _dg = _terminal_digest_for_wake(run, event, tid)
+            if _dg:
+                ptr_pairs.append(("digest", _dg))
+        # run_dir rides the partial close too: its body points at the budget
+        # ledger, which lives under the run dir (the #501 omission law is
+        # unchanged — str(run) is always resolvable here, the dir exists).
+        run_dir = str(run) if event in ("run.failed", "run.done", "run.partial") else None
         failed_logs = (_wake_failed_node_logs(run, graph)
                        if event == "run.failed" else None)
         text = _wake_owner_text(run.name, event, run_dir=run_dir,
@@ -10308,6 +10453,14 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # seat_wait twin: typed, the spawn never happened, re-drive re-gates.
     _door_r = _door_gate_wait(run, node, index, spawn_no, wall, _cancelled)
     if _door_r is not None:
+        # est-orcj9.161: a lane killed while parked at the door is a KILL, not a
+        # cancel. The door's park refusals carry `cancelled`, and the resume law
+        # re-drives `cancelled` (wfcommon node_rec), so the run-lifetime marker
+        # would re-spend a zero-ms attempt every pass. Relabelled AT THIS RETURN
+        # SITE only — the door's bytes and its park timing are untouched.
+        if _door_r.get("error_class") == "cancelled" and _lane_killed(run, node["id"]):
+            _door_r = {**_door_r, "error": "killed by lane kill before spawn",
+                       "error_class": "killed"}
         return {**_door_r, "spawn": spawn_no, "attempts": 1, **route}
     try:
         _seat_cap, _seat_src = _seat_pool_seed()
@@ -10349,6 +10502,14 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "spawn": spawn_no, "attempts": 1, **route}
     if seat is None:
         if _cancelled():
+            if _lane_killed(run, node["id"]):
+                # est-orcj9.161: kill first. The marker is run-lifetime, so a
+                # `cancelled` commit here is re-driven by the resume law while the
+                # seat stays full — the incident's zero-ms re-admission storm — and
+                # the prose blames a quorum the graph never declared. Same shape as
+                # the spawn guard below; a real quorum/stop keeps its bytes.
+                return {"status": "failed", "error": "killed by lane kill before spawn",
+                        "error_class": "killed", "ms": 0, **route}
             return {"status": "failed", "error": "cancelled while waiting for an agent seat"
                     + ("" if meta["_stop"].is_set() else " (quorum already met)"),
                     "error_class": "cancelled", "ms": 0, **route}
@@ -10500,6 +10661,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # so cancellation is never outrun by a spawn.
                 if _cancelled():
                     logf.close()
+                    if _lane_killed(run, node["id"]):   # est-orcj9.161: same law as the seat-wait site
+                        return {"status": "failed", "error": "killed by lane kill before spawn",
+                                "error_class": "killed", "ms": 0, **route}
                     return {"status": "failed", "error": "cancelled at launch instant"
                             + ("" if meta["_stop"].is_set() else " (quorum already met)"),
                             "error_class": "cancelled", "ms": 0, **route}
@@ -12307,7 +12471,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             fo = node["fanout"]
             items = fo.get("items")
             if items is None:
-                items = resolve_ref(outputs, fo.get("items_from", "")) or []
+                items = resolve_ref(outputs, fo.get("items_from", ""), byid=byid) or []
             if not isinstance(items, list) or not items:
                 save_node(run, node, byid, {"status": "failed", "error": "fanout resolved to no items",
                                             "error_class": "fanout_empty",
@@ -12546,6 +12710,45 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     if isinstance(r.get("ms"), (int, float)):
                         census["dur"].append(r["ms"] / 1000.0)
                 _straggler_eval()
+            def _straggler_wait_s():
+                # Crossing wait (wfperf/notify lane: notify): the verdict is a
+                # pure function of time and cohort — the earliest instant an
+                # open item can cross the floor is min(max(t0, lt) + floor_s)
+                # over the LAUNCHED open items (straggler_verdict's own math:
+                # oldest = max(now - max(t0, lt)), fires on oldest > floor_s).
+                # Until the wave's ONE wake fires, wait for THAT instant
+                # instead of the fixed poll, so the wake lands at the crossing
+                # instead of up to poll_s late. Capped at poll_s: a clock
+                # problem can never strand the thread longer than the fixed
+                # poll it replaces. Once fired, the poll cadence resumes
+                # EXACTLY (the re-arm audit rows are ledger rows the lane does
+                # not move), and poll_s whenever no verdict is possible yet
+                # (no completions / <2 open / none launched) or the crossing
+                # computed from a since-changed census has slipped past —
+                # base cadence, no spin. Ticks own the event-driven re-evals.
+                import statistics   # same local-import idiom as the verdict
+                with strag_lock:
+                    if census["fired"] is not None:
+                        return poll_s
+                    open_idx = [j for j, x in enumerate(results) if x is None]
+                    finish = census["finish"]
+                    durs = census["dur"]
+                    if len(finish) < 1 or len(open_idx) < 2:
+                        return poll_s
+                    launched = [launch_ts[i] for i in open_idx
+                                if launch_ts.get(i) is not None]
+                    if not launched:
+                        return poll_s
+                    t0 = statistics.median(finish)
+                    floor_s = max(grace_s,
+                                  statistics.median(durs) if durs else 0)
+                    cross_at = min(max(t0, lt) + floor_s for lt in launched)
+                remain = cross_at - time.time()
+                if remain <= 0.0:
+                    return poll_s
+                return min(remain + 0.05, poll_s)   # +eps: the boundary is
+                # STRICT (oldest == floor stays silent, pinned by the nxr
+                # boundary test), and Event.wait granularity is ~ms.
             def _straggler_watchdog():
                 # The fat-tail cohort has NO further completions to ride — after the
                 # last fast item lands, only a clock-edge re-evaluation ages the open
@@ -12554,7 +12757,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # NOT a daemon and never outlives `ex.map`. A poll here is the
                 # ENGINE clocking its own cohort; the WAKE still tells the owner to
                 # never poll — the difference is who watches (the harness, once).
-                while not strag_stop.wait(poll_s):
+                while not strag_stop.wait(_straggler_wait_s()):
                     try:
                         _straggler_eval()
                     except Exception as e:
@@ -13118,6 +13321,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             cancelled = [r for r in results if r.get("error_class") == "cancelled"]
             failed = [r for r in results if r["status"] not in ("done", "partial")
                       and r.get("error_class") != "cancelled"]
+            # est-sy342.42 double-ship: `merged` (the old stored `items` key) is
+            # a pure projection of `results` — the done/partial outputs in
+            # dispatch order — so it is no longer committed beside
+            # `all_results`; readers of `<fan>.items` / `fanout.items_from` get
+            # it derived by wfcommon.fan_items_view inside resolve_ref, the ONE
+            # reference law. Each item output ships exactly once.
             merged = [r.get("output") for r in results if r["status"] in ("done", "partial")]
             quorum_req = min(quorum, len(items) - len(cancelled))
             if cancelled and len(cancelled) == len(results):
@@ -13126,7 +13335,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # so an amend/resume re-drives it, and the run reads `stopped`.
                 save_node(run, node, byid, {"status": "failed", "error": "all items cancelled by stop",
                                             "error_class": "cancelled",
-                                            "output": {"items": [], "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.cancelled", node=nid, cancelled=len(cancelled), attempts=0)
             elif any(r.get("error_class") == "forbidden_model" for r in results):
                 # A known policy violation overrides either quorum outcome. Keep
@@ -13139,7 +13348,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 save_node(run, node, byid, {"status": "failed", "error_class": "forbidden_model",
                                             "error": "forbidden served model in fan-out",
                                             "failed_detail": fails,
-                                            "output": {"items": merged, "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.failed", node=nid, error="forbidden served model in fan-out",
                     error_class="forbidden_model", failed_detail=fails, attempts=1)
             elif any(r.get("error_class") == "budget_exhausted" for r in results):
@@ -13168,7 +13377,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                              "error_class": "budget_exhausted",
                              "error": f"budget_exhausted: {len(dies)}/{len(items)} items "
                                       f"refused at the RunBudget cap; harvested {len(merged)}",
-                             "output": {"items": merged, "all_results": results}}
+                             "output": {"all_results": results}}
                     _prec = _lane_gate(run, node, _prec)          # 64c6772b: a declared lane must be clean at commit
                     _prec = _effect_gate(run, node, _prec)        # #56: receipts proven at commit
                     _prec = _bead_close_gate(node, _prec)    # est-13z1: a claimed close in ANY item output is read back from the store at commit
@@ -13203,7 +13412,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                 "error": f"budget_exhausted: all {len(dies)} items refused "
                                                          f"pre-dispatch at the RunBudget cap (zero harvest)",
                                                 "failed_detail": fails,
-                                                "output": {"items": [], "all_results": results}})
+                                                "output": {"all_results": results}})
                     log(run, "node.failed", node=nid, error="budget_exhausted in fan-out",
                         error_class="budget_exhausted", failed_detail=fails, attempts=1)
             elif len(merged) < quorum_req:
@@ -13218,12 +13427,12 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                             "error": f"{len(failed)}/{len(items)} items failed: "
                                                      + "; ".join(f"[{f['index']}] {f['error']}" for f in fails)[:900],
                                             "failed_detail": fails,
-                                            "output": {"items": merged, "all_results": results}})
+                                            "output": {"all_results": results}})
                 log(run, "node.failed", node=nid, error=_quorum_death_label(bool(explicit_quorum), quorum, len(items)), failed_detail=fails,
                      error_class="quorum", attempts=1)
             else:
                 merged_rec = _lane_gate(run, node, {"status": "done",
-                                                    "output": {"items": merged,
+                                                    "output": {
                                                                "failed_items": len(failed),
                                                                "cancelled_items": len(cancelled) or None,
                                                                "all_results": results}})
@@ -13247,7 +13456,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                                            for p in problems)[:900],
                                       "error_class": "item_record",
                                       "record_problems": problems,
-                                      "output": {"items": merged, "all_results": results}}
+                                      "output": {"all_results": results}}
                 merged_rec = _effect_gate(run, node, merged_rec)  # #56: receipts proven at commit
                 merged_rec = _bead_close_gate(node, merged_rec)  # est-13z1: a claimed close in ANY item output is read back from the store at commit
                 save_node(run, node, byid, merged_rec)
@@ -13316,12 +13525,15 @@ _MISSING = object()
 # historical call sites below bind through this module-level alias.
 resolve_ref = wfcommon.resolve_ref
 
-def _unmet_requires(node, outputs, provenance=None):
+def _unmet_requires(node, outputs, provenance=None, byid=None):
     """Inspect committed ancestor outputs only; null and absent are both unmet.
     e68544a37be37657: without the `after_partial` opt-in (provenance False/None),
     a ref resolving from an ancestor whose record carries harvest provenance is
     unmet too — a half-dead child's harvested field is not a precondition, and a
-    key must not pass unexamined simply because the dead child named it."""
+    key must not pass unexamined simply because the dead child named it.
+    est-sy342.42 hold 2: `byid` is the graph map the fan arm keys on, so a
+    `requires` ref into a fan's derived `items` view answers exactly like an
+    input ref — and never on a solo payload that merely looks like an aggregate."""
     missing = []
     for ancestor, paths in (node.get("requires") or {}).items():
         harvested = provenance.get(ancestor) if provenance else None
@@ -13329,7 +13541,7 @@ def _unmet_requires(node, outputs, provenance=None):
             missing.append(f"{ancestor}.harvested")
         for path in paths:
             ref = ancestor + "." + path
-            value = resolve_ref(outputs, ref, _MISSING)
+            value = resolve_ref(outputs, ref, _MISSING, byid=byid)
             if value is _MISSING or value is None:
                 missing.append(ref)
     return missing
@@ -13641,7 +13853,7 @@ def build_inputs(run, node, outputs):
         # can never take different surfaces at different sites.
         m = wfcommon.parse_meta_ref(ref, set(gbyid))
         val = (wfcommon.meta_ref_value(run, gbyid, ref, _MISSING) if m
-               else resolve_ref(outputs, ref, missing=_MISSING))
+               else resolve_ref(outputs, ref, missing=_MISSING, byid=gbyid))
         if val is _MISSING:
             sent = _skip_sentinel(run, ref, INPUTS_CAP, head=(m[0] if m else None))
             if sent is not None:
@@ -14258,7 +14470,7 @@ def _run_on_exit(run, graph, meta, status):
                 raise RuntimeError("on_exit attempt interrupted before a committed spawn/output")
         else:
             inputs, error = build_inputs(run, node, outputs)
-            missing = _unmet_requires(node, outputs, provenance)
+            missing = _unmet_requires(node, outputs, provenance, byid=byid)
             ok, proof_missing = publisher_gate_check(run, node, byid)
             if error or missing or not ok:
                 rec = {"status": "failed", "error_class": "inputs" if error else "precondition",
@@ -15101,7 +15313,8 @@ def main(run_id):
             out, typo = {}, None
             for label, ref in sorted((n.get("keys") or {}).items()):
                 head = str(ref).split(".")[0]
-                v = resolve_ref(outputs, str(ref), _MISSING)
+                # est-sy342.42 hold 2: the fan arm rides the graph's declaration.
+                v = resolve_ref(outputs, str(ref), _MISSING, byid=rs.byid)
                 if v is _MISSING:
                     if states.get(head) in ("done", "partial"):
                         typo = f"{label}<-{ref}: no such path in committed output"
@@ -15192,7 +15405,8 @@ def main(run_id):
                      # is already running; the skip is pump-scope only).
                      and not (pump_mode and n["id"] in _parked_gates)), None)
         if gate:
-            missing = _unmet_requires(gate, outputs, prov) if gate.get("requires") else []
+            missing = (_unmet_requires(gate, outputs, prov, byid=rs.byid)
+                       if gate.get("requires") else [])
             if missing:
                 _fail_precondition(run, gate, rs.byid, missing)
                 continue
@@ -15204,7 +15418,8 @@ def main(run_id):
             # first — a false `when` skips a wait-gate too (the two branches
             # used to decide this one job twice).
             try:
-                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid))
+                cond = when_true(gate, outputs, records=wfcommon.meta_reader_for(run, rs.byid),
+                                 byid=rs.byid)
             except Exception as e:  # broken 'when' FAILS SAFE: hold for the operator
                 cond = True
                 log(run, "gate.when_error", node=gate["id"], error=str(e))
@@ -15364,7 +15579,8 @@ def main(run_id):
                 if _publisher_refusal(run, n, rs.byid):
                     states[n["id"]] = "failed"   # this pass's own view sees the verdict
                     continue
-                missing = _unmet_requires(n, outputs, prov) if n.get("requires") else []
+                missing = (_unmet_requires(n, outputs, prov, byid=rs.byid)
+                           if n.get("requires") else [])
                 if missing:
                     _fail_precondition(run, n, rs.byid, missing)
                     continue
@@ -15386,7 +15602,9 @@ def main(run_id):
                 if n.get("when") is not None:
                     _passed = True
                     try:
-                        _passed = when_true(n, outputs, records=wfcommon.meta_reader_for(run, rs.byid))
+                        _passed = when_true(n, outputs,
+                                            records=wfcommon.meta_reader_for(run, rs.byid),
+                                            byid=rs.byid)
                     except Exception as _we:
                         log(run, "agent.when_error", node=n["id"],
                             error=f"{type(_we).__name__}: {_we}", when=n.get("when"))

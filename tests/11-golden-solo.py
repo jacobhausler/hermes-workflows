@@ -128,6 +128,15 @@ def normalize(value, paths):
         if isinstance(value.get('graph_revision'), str):
             _rev = re.sub(r'(^\d+:)[0-9a-f]{16}$', r'\1<REV>', value['graph_revision'])
             value = dict(value, graph_revision=_rev)
+        if "all_results" in value and "items" in value:
+            # est-sy342.42 sanctioned delta: the fan aggregate no longer ships the
+            # `items` second copy — the stored copy is the certified all_results
+            # row; `items` is derived at read time by resolve_ref (only fan
+            # aggregates carry the all_results+items pair, so the drop is scoped
+            # to them). The frozen v1.0.15 baseline predates the dedup; the
+            # derivation and both read paths are proven by
+            # tests/test_fan_items_derived_42.py, not by the golden.
+            value = {k: v for k, v in value.items() if k != "items"}
         # P02 adds read-only telemetry; persisted files remain in the golden.
         # Behavior/unknown/accounting contracts live in test_execution_clocks_p02.
         if 'runner_live' in value and isinstance(value.get('nodes'), dict):

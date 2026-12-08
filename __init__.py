@@ -1668,6 +1668,41 @@ def _routes_echo(routes):
         rows.append(row)
     return rows
 
+# agent-bytes lane (B): the display string _resolve_models writes for a node
+# with no pin (`display = "(seat default)"` there). Kept as its own constant
+# at the wire boundary ONLY — if that string ever changes, this collapse
+# simply stops firing and the full per-node table rides (degrades to the
+# old shape, never to a wrong one).
+_SEAT_DEFAULT_MODEL_ROW = "(seat default)"
+
+
+def _models_echo(table):
+    """agent-bytes lane (B): collapse N identical seat-default rows to one.
+
+    The run answers echo the resolved {node: model} table; on a graph where
+    no node pins a model (the common case — unset rides the seat default)
+    every row is the SAME "(seat default)" string, ~26 B/node of repetition
+    (measured on 25edf80c: 1,040 B of a 2,116 B run answer at 40 nodes,
+    10,400 B at 400 — the agent-cost recon). When EVERY row is the
+    seat-default row, one summarising row says the whole table:
+    {"*": "(seat default)"} — every node rides the seat default, which is
+    all the table ever said. `*` can never collide with a real node id (node
+    ids validate alnum-start [A-Za-z0-9_.-], wfcommon's validator), and the
+    node MEMBERSHIP stays recoverable from the same answer's grouped `routes`
+    echo, which names every node on its route row (the _routes_echo
+    precedent, est-sy342.20). Any node that differs keeps the FULL per-node
+    table verbatim — the differing row is the one an agent checks. The
+    resolved table itself (enforcement, billing, the committed graph) is
+    untouched: this is a wire-only collapse at the two RUN answer sites.
+    The amend/diff surfaces are deliberately NOT folded here: est-sy342.51
+    (#840) already scales the default preview with the amendment (touched
+    nodes only) and `detail:"full"` is the no-compaction verb that echoes
+    every node's row on purpose."""
+    if table and all(v == _SEAT_DEFAULT_MODEL_ROW for v in table.values()):
+        return {"*": _SEAT_DEFAULT_MODEL_ROW}
+    return table
+
+
 def _liveness_hint_suffix(notes):
     """Dead-route copy appended to the run/amend hint (agent-visible, warn-and-surface):
     states the verdict AND the resolution-not-liveness caveat verbatim-flavored."""
@@ -1936,15 +1971,22 @@ def _legacy_twin_roots(resolved, subdir=None):
         legacy /= subdir
     return [resolved] if legacy == resolved else [resolved, legacy]
 
-def run_dir(run_id):
-    """Strict: no silent normalization — ids double as directory names.
-    Profile-scoped door on a multiplex host: pre-fix runs sit under the launch root —
-    find_run keeps those ids resumable (resolved root wins when both exist)."""
+def _valid_run_id(run_id):
+    """run_dir's strict id law as its own step: ids double as directory names —
+    no silent normalization. The read resolver (_resolve_read_run) validates
+    the same bytes here, so a read can never answer an id the write door
+    refuses."""
     rid = (run_id or "").strip()
     if not rid or rid != "".join(c for c in rid if c.isalnum() or c in "-_.") \
             or rid.startswith(".") or set(rid) == {"."}:
         raise ValueError(f"invalid run_id {run_id!r}")
-    return _common.find_run(rid)
+    return rid
+
+def run_dir(run_id):
+    """Strict: no silent normalization — ids double as directory names.
+    Profile-scoped door on a multiplex host: pre-fix runs sit under the launch root —
+    find_run keeps those ids resumable (resolved root wins when both exist)."""
+    return _common.find_run(_valid_run_id(run_id))
 
 _SIBLING_RID_BAD = re.compile(r"^\.\.?$|[\\/]")   # traversal is off-limits on the scan too
 
@@ -3892,7 +3934,8 @@ def act_run(args):
     # run; return their verdict WITHOUT touching the lane registry, creating a run
     # dir, or spawning a runner.
     if args.get("dry_run"):
-        out = {"ok": True, "dry_run": True, "models": models, "routes": _routes_echo(routes),
+        out = {"ok": True, "dry_run": True, "models": _models_echo(models),
+               "routes": _routes_echo(routes),
                "hint": "nothing written — re-run without dry_run to launch"
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
@@ -4175,7 +4218,8 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # own writes are already proved and synced at this point; only an external
     # removal lands here).
     _raise_if_run_dir_vanished(r)
-    out = {"run_id": rid, "models": models, "routes": _routes_echo(routes), "hint":
+    out = {"run_id": rid, "models": _models_echo(models),
+           "routes": _routes_echo(routes), "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'
@@ -4312,8 +4356,18 @@ def _fold_compact_clocks(out):
 def _resolve_read_run(rid):
     """#58: ONE run-dir resolution for the READ verbs (status/wait): strict resolved
     path first (find_run), sibling-root scan as fallback. Returns (dir, run_state,
-    resolved_via_or_None). run_state is None when no root holds the run."""
-    r = run_dir(rid)
+    resolved_via_or_None). run_state is None when no root holds the run.
+    The winner's state rides back from find_run_state: the pick law's view check
+    already derived it, and deriving the run a second time would pay the
+    derivation twice and can only drift from the revision the response ships
+    (bd_2026-11-25-cj2: one response, one revision)."""
+    r, st = _common.find_run_state(_valid_run_id(rid))
+    if st:
+        return r, st, None
+    # No view from the pick law: the shapes where the state is still derivable
+    # are the ones the enumeration could not see (a root that failed to scan)
+    # or a twin that yields no view at all — the re-read is one failed jload
+    # there, and the honest view when the enumeration itself was the failure.
     st = run_state(r)
     if st:
         return r, st, None
@@ -4333,7 +4387,7 @@ def _require_run(args):
         return None, {"error": "unknown run_id"}
     return r, None
 
-def act_status(args):
+def act_status(args, _derived=None):
     if args.get("lane_key") is not None:
         key = args["lane_key"]
         bad = _lane_key_error(key)
@@ -4347,7 +4401,16 @@ def act_status(args):
         if not entry:
             return {"lane_key": key, "run_id": None, "unfinished": False}
         return _lane_state(key, entry)
-    r, st, resolved_via = _resolve_read_run(args.get("run_id"))
+    if _derived is not None:
+        # act_wait's terminal read: the tick's ONE derivation IS this response's
+        # state — re-resolving here would pay a second find_run + run_state and
+        # could publish a runner_live that disagrees with the loop's own read
+        # (the A2/91b9a3de one-read law at the wait loop). The run is in the
+        # caller's resolved root by the time the loop answers.
+        r, st = _derived
+        resolved_via = None
+    else:
+        r, st, resolved_via = _resolve_read_run(args.get("run_id"))
     if not st:
         return {"error": f"no run at {r}"}
     full = str(args.get("detail") or "").lower() == "full"
@@ -4472,8 +4535,35 @@ def act_status(args):
             out["runner_exit"] = st["runner_exit"]  # <run>/runner_exit.json or the dead-pid crash note
     if st["held_gate"]:
         out["gate"] = st["held_gate"]
+    # ONE read AND ONE parse of inbox.jsonl for this response: the record map
+    # rides the child-metrics fold too (run_child_metrics records=), so no
+    # record is read twice and the fold cannot drift from this loop's view
+    # mid-call (bd_2026-11-25-cj2: one response, one revision). The inbox used
+    # to be re-read AND re-parsed per node; the parsed lines below are the
+    # same bytes the per-node read parsed, once.
+    recmap = {}
+    try:
+        _node_names = sorted(p.name for p in (r / "nodes").glob("*.json"))
+    except OSError:
+        _node_names = []
+    for _nm in _node_names:
+        recmap[_nm[:-5]] = jload(r / "nodes" / _nm)
+    try:
+        _inbox_text = (r / "inbox.jsonl").read_text(encoding="utf-8")
+    except OSError:
+        # the ONE probe answers the absent-inbox law for every node — the
+        # sentinel keeps the per-node steer reads from re-probing the same
+        # absent file (N+1 failed opens became 1).
+        _inbox_msgs = _common._INBOX_ABSENT
+    else:
+        _inbox_msgs = []
+        for _l in [l for l in _inbox_text.splitlines() if l.strip()]:
+            try:
+                _inbox_msgs.append(json.loads(_l))
+            except Exception:
+                continue
     for nid, v in st["nodes"].items():
-        rec = jload(r / "nodes" / f"{nid}.json")
+        rec = recmap.get(nid)
         # est-2ek.1.95: the stop_reason's class rides ONLY off the via node's own
         # record saying cap_exhausted (the one node-truth read already in hand);
         # unknown stays unknown — never invented from prose.
@@ -4495,7 +4585,7 @@ def act_status(args):
             out["nodes"][nid]["parked"] = v["parked"]
         if v.get("seat_wait"):   # est-2ek.1.833: global seat back-pressure, derive-only
             out["nodes"][nid]["seat_wait"] = v["seat_wait"]
-        sm = _steer_state(r, nid)
+        sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
         if sm:
             out["nodes"][nid]["steer"] = sm
         # mid-run repeat waits were re-shipping every committed output each tick
@@ -4527,7 +4617,7 @@ def act_status(args):
         # machine-readable class of a final exhaustion verdict (est-mqp1f);
         # non-refusal deaths read it `unknown` like every absent core row.
         if rec and v["status"] in ("failed", "partial"):
-            nf = _common.node_facts(r, nid)
+            nf = _common.node_facts(r, nid, inbox_msgs=_inbox_msgs)
             if nf:
                 out["nodes"][nid]["node_facts"] = {
                     k: nf[k] for k in ("error_class", "refusal", "attempts", "attempts_log",
@@ -4543,7 +4633,7 @@ def act_status(args):
     # Cumulative spend is independent of heartbeat. Only a live spawn's (verified, or ledger-marked foreign-ns) exact
     # session title can supply current activity; historical unended rows are not live.
     try:
-        cm = _common.run_child_metrics(r)
+        cm = _common.run_child_metrics(r, graph=st["graph"], records=recmap)
     except Exception:
         cm = {}
     if cm or any(v.get("active_spawn") for v in st["nodes"].values()):
@@ -4611,7 +4701,7 @@ def act_status(args):
             and "lane_wreckage" in ((st.get("runner_exit") or {}).get("reason") or "")):
         try:
             _lw = _common.lane_wreckage_scan(
-                r, (jload(r / "graph.json", {}) or {}).get("nodes") or [],
+                r, st["graph"].get("nodes") or [],
                 skip_committed=True)
         except Exception:
             _lw = []
@@ -4623,7 +4713,9 @@ def act_status(args):
     # est-2ek.1.158: a graph that declares `result: <node id>` names the node whose
     # output IS the run verdict; terminal status/wait report it (derive-only: the
     # node entry built above). Graphs without the key never gain the field.
-    _rid = (jload(r / "graph.json", {}) or {}).get("result")
+    # The graph rides the state this response publishes — one revision, no
+    # second graph.json read (bd_2026-11-25-cj2).
+    _rid = st["graph"].get("result")
     if isinstance(_rid, str) and _rid in out["nodes"] and _common.run_is_terminal(st["status"]):
         # est-3acn: `partial` (RunBudget terminal) reports the declared result
         # too — the capped run's outputs are committed facts, and the owner
@@ -4731,6 +4823,41 @@ def _wait_foreign(args, st, resolved_via):
         out["resolved_via_note"] = note
     return out
 
+# wait-poll gate constants (perf lane wait-poll, measured on 2.4.1): a poll
+# tick is ONE stat of the run's exit receipt (~µs, no child process, no parse);
+# the full-read backstop keeps the base loop's own 2 s cadence, so a quiet long
+# wait derives exactly as often as the base loop did.
+_WAIT_POLL_FIRST_S = 0.1   # first tick gap after a full read; doubles per tick
+_WAIT_POLL_CAP_S = 0.4     # tick cap — deliberately NOT the base 2 s: the tick
+                           # is what notices the receipt between backstop reads,
+                           # so a 2 s cap would hand the fixed-2 s completion
+                           # latency straight back for any run that finishes
+                           # after the first few seconds. 0.4 s keeps the
+                           # worst-case receipt→return notice under half a
+                           # second at ANY point in the wait.
+_WAIT_FULL_S = 2.0         # full-read backstop: the base loop's sleep(2)
+
+
+def _wait_receipt_sig(r):
+    """The wait gate's cheap change signal: (mtime_ns, size) of the run's exit
+    receipt, None when absent. Stat-only — the receipt is the runner's ONE
+    terminal write per process (first verdict wins, wf.py write_runner_exit's
+    _EXIT_WRITTEN guard; a resumed runner unlinks it for a fresh verdict), so a
+    trigger on it is bounded to ~one extra derivation per verdict event — and
+    that derivation is the one that returns. The receipt is deliberately the
+    ONLY file watched: events.jsonl moves on every node commit, and a trigger
+    on it would make the derivation rate track run chattiness; progress-driven
+    states (held, all-settled) ride the backstop grid exactly as before. A MISS
+    is safe by construction: the backstop in act_wait still fires, so the
+    worst-case detection latency for anything this stat cannot see (a silently
+    dead runner releases its flock without writing a byte) stays exactly the
+    base loop's 2 s."""
+    try:
+        st = (r / "runner_exit.json").stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
 def act_wait(args):
     """Explicit resume/watch verb. Read-only status/list never spawn; wait may
     resume pending or interrupted work, then block while a verified runner lives."""
@@ -4791,8 +4918,45 @@ def act_wait(args):
         last_spawn, spawn_tries = time.time(), spawn_tries + 1
         _respawn_runner(r)
         return True
+    # The wait-poll gate (perf lane wait-poll): the base loop re-derived the
+    # ENTIRE read model every 2 s inside the gateway (~17 ms + one lock-probe
+    # child per tick, up to the 330 s self-yield) and noticed a finished run
+    # only at the next tick (measured: median 1.96 s / worst 2.19 s after
+    # runner_exit.json landed). A tick now costs ONE stat — the exit receipt's
+    # (mtime_ns, size), see _wait_receipt_sig — and a full derivation happens
+    # when (a) the receipt moved, so a finished run is noticed within the next
+    # sub-second tick at ANY point in the wait, or (b) _WAIT_FULL_S passed
+    # since the last full read: the BACKSTOP, which is the base loop's own 2 s
+    # cadence, so anything a stat cannot see (a silently dead runner releases
+    # its flock without writing a byte) is still caught within the base 2 s and
+    # a quiet long wait derives exactly as often as the base loop did. Every
+    # DECISION below stays byte-identical and still stands on ONE full
+    # run_state read (the A2 one-read law): the gate can only make that read
+    # happen sooner, never skip one the backstop owes, and never feeds a
+    # decision itself — the published answer always comes from THE one read.
+    sig = _wait_receipt_sig(r)
+    full_due = time.monotonic() + _WAIT_FULL_S
+    poll = _WAIT_POLL_FIRST_S
+    derive = True   # first tick: the post-revive truth, exactly as the base loop
+    def _pacing():
+        """The base loop's time.sleep(2) lived here: back off the TICK gaps
+        (0.1 → 0.2 → 0.4 s, capped) but never sleep past the full-read
+        backstop deadline, so the 2 s derivation grid is hit to the millisecond
+        and the tick gaps stay short enough to notice the receipt in time."""
+        nonlocal poll
+        time.sleep(min(poll, max(0.0, full_due - time.monotonic())))
+        poll = min(poll * 2, _WAIT_POLL_CAP_S)
     while True:
+        cur = _wait_receipt_sig(r)
+        if not (derive or cur != sig or time.monotonic() >= full_due):
+            _pacing()
+            continue
         st = run_state(r)
+        sig = cur   # the stat state the read began from: anything written during
+        # or after it re-trips the gate on the next tick (an extra read, never
+        # a skipped one — the safe direction)
+        full_due = time.monotonic() + _WAIT_FULL_S
+        derive = False
         alive = st.get("runner_live", False)   # THE ONE read (91b9a3de companion) —
         # a re-probe microseconds later can flip across a dying runner's flock and
         # leave status/alive disagreeing (the R6 regression shape).
@@ -4800,18 +4964,19 @@ def act_wait(args):
         # commit statuses this door's read model predates; its own verdict is the truth.
         rx = (st.get("runner_exit") or {}).get("reason")
         if rx == "done" and not alive:
-            return _echo(act_status(args))
+            return _echo(act_status(args, _derived=(r, st)))
         if st["status"] not in ("running", "pending") or not alive:
             if st["status"] == "interrupted" and top_alive \
                     and _respawn_throttled():
                 time.sleep(0.25)
+                derive = True   # the base loop re-read immediately here; keep that
                 continue
-            return _echo(act_status(args))
+            return _echo(act_status(args, _derived=(r, st)))
         if time.time() - t0 > cap:
-            return _echo({**act_status(args), "note": f"still running after {cap}s (wait again)"})
+            return _echo({**act_status(args, _derived=(r, st)), "note": f"still running after {cap}s (wait again)"})
         if time.time() - t0 > seg:
-            return _echo({**act_status(args), "note": f"still running after {int(time.time()-t0)}s — call wait again (self-yield at {int(seg)}s keeps us under the harness tool deadline)"})
-        time.sleep(2)
+            return _echo({**act_status(args, _derived=(r, st)), "note": f"still running after {int(time.time()-t0)}s — call wait again (self-yield at {int(seg)}s keeps us under the harness tool deadline)"})
+        _pacing()
 
 # ---------- graph revision CAS (issue #19) ----------
 # The revision is DERIVED, never stored: "seq:sha16" over the run's own bytes
