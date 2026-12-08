@@ -10,8 +10,10 @@ find_run_state (same pick law, same winner — pinned by test_findrun_twin_t1kk
 and test_tiebreak_law_1n7gx S8, re-checked here in find_run_state's own
 shape), passes the published graph + the ONE record map down
 (run_child_metrics graph=/records=, bd_2026-11-25-cj2's one-revision law),
-reads inbox.jsonl once, and tails events.jsonl for the last-event scan of a
-settled run (the whole-file read stays where the history scans run: live).
+reads AND parses inbox.jsonl once (an absent inbox is probed once per call
+by sentinel), and reads events.jsonl whole exactly once per call — the base
+read it twice through the double derivation; a bounded tail was tried and
+dropped: it answered verdicts from byte shapes no writer emits.
 
 RED at base on every count check below (the counts ARE the saving, observable
 as behaviour — no timing): base answers this fixture with graph.json x7,
@@ -112,7 +114,7 @@ check("C3 every node record is read twice per status (run_state + the ONE map), 
       n_nodes == 6, n_nodes)
 check("C4 inbox.jsonl is read once per status call, not once per node",
       n_inbox == 1, n_inbox)
-check("C5 events.jsonl is read once per settled status (bounded tail), not whole-file twice",
+check("C5 events.jsonl is read whole once per status call, not twice through the double derivation",
       n_events == 1, n_events)
 check("C6 the runs root is never enumerated to find one run (single-root shape)",
       n_root_scan == 0, n_root_scan)
@@ -162,6 +164,27 @@ s = door.act_status({"run_id": R.name})
 check("C9 wait's terminal status rides the tick's derivation, byte-identical to a direct read",
       json.dumps(w, sort_keys=True, default=str) == json.dumps(s, sort_keys=True, default=str),
       json.dumps(w)[:200])
+
+# ------------- C10: an absent inbox is probed ONCE per call (the sentinel)
+R2 = HOME / "workflows" / "20990106-000000-noinbox"
+(R2 / "nodes").mkdir(parents=True)
+graph2 = {"name": "noinbox", "nodes": [{"id": "m0", "type": "agent", "goal": "g"},
+                                       {"id": "m1", "type": "agent", "goal": "g"}]}
+(R2 / "graph.json").write_text(json.dumps(graph2))
+(R2 / "run.json").write_text(json.dumps({"run_id": R2.name, "name": "noinbox",
+                                         "started": "2099-01-01T00:00:00+00:00"}))
+byid2 = {n["id"]: n for n in graph2["nodes"]}
+for nid in ("m0", "m1"):
+    (R2 / "nodes" / f"{nid}.json").write_text(json.dumps(
+        {"status": "done", "output": {"answer": "ok"}, "ms": 5,
+         "efp": wfcommon.efp(byid2, byid2[nid]),
+         "fp_rule_version": wfcommon.FP_RULE_VERSION}))
+# no inbox.jsonl, no events.jsonl, no runner_exit
+opens.clear(); scandirs.clear(); spawns.clear()
+out2 = door.act_status({"run_id": R2.name})
+n_inbox2 = sum(1 for o in opens if o.endswith("inbox.jsonl"))
+check("C10 an absent inbox is probed once per call, not once per node plus the door's probe",
+      out2.get("status") == "done" and n_inbox2 == 1, (out2.get("status"), n_inbox2))
 
 print(f"TOTAL {checks} FAIL {len(fails)}")
 if fails:

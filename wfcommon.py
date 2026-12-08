@@ -133,43 +133,6 @@ def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
             out.append(ev)
     return out
 
-
-def _events_tail_lines(run_dir, want=20):
-    """The last `want` lines of <run>/events.jsonl as TEXT lines — the bounded
-    stand-in for the whole-file read in the read model's last-event scan
-    (run_state), which only the live-run history scans (_node_extends,
-    open_seat_waits) still need whole. Reads at most ONE _EVENTS_TAIL_WINDOW
-    window from the end (tail_events' window); when the window does not start
-    on a line boundary the partial first line is dropped (one extra byte tells
-    which), then the bytes are STRICT-decoded: for every file the plugin's own
-    writers emit — one JSON object per line, valid UTF-8 — the scan sees the
-    same last `want` lines the whole-file read's splitlines()[-want:] would,
-    and a window that fails strict UTF-8 decode yields no lines, the
-    whole-file read's UnicodeError law (no verdict from a corrupt tail).
-    Documented residual bound, unreachable from writer output: invalid UTF-8
-    confined BEFORE the window, or a single line larger than the window, can
-    hide lines the whole-file scan would see; the scan's verdict fields
-    (run.stopped / run.partial) ride the file's LAST lines, which the window
-    covers, so a settled run's verdict cannot differ."""
-    p = Path(run_dir) / "events.jsonl"
-    try:
-        size = p.stat().st_size
-        with open(p, "rb") as f:
-            if size > _EVENTS_TAIL_WINDOW:
-                start = max(0, size - _EVENTS_TAIL_WINDOW)
-                f.seek(start)
-                data = f.read(_EVENTS_TAIL_WINDOW)
-                if start > 0:
-                    f.seek(start - 1)
-                    if f.read(1) != b"\n":
-                        nl = data.find(b"\n")
-                        data = data[nl + 1:] if nl >= 0 else b""
-            else:
-                data = f.read()
-        return data.decode("utf-8").splitlines()[-want:]
-    except (OSError, UnicodeError):
-        return []
-
 # est-3acn: `budget` (the RunBudget token cap) is budget policy, not committed
 # work: raising a cap must NEVER un-freeze committed nodes (that would re-drive
 # finished work to buy headroom the author already paid for). Nodes without the
@@ -7244,17 +7207,15 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     # against the SAME graph parse this state publishes (bd_2026-11-25-cj2:
     # one response, one revision — no second graph.json read here).
     exit_state = runner_exit_read(r, graph=stored_graph)
-    # The WHOLE event log is only needed where the history scans run —
-    # _node_extends and open_seat_waits are both live-only — so a settled
-    # run's last-event scan reads a bounded tail instead of the full file
-    # (_events_tail_lines: same last lines for every writer-emitted log).
-    if live:
-        try:
-            events_text = (r / "events.jsonl").read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            events_text = ""
-    else:
-        events_text = None
+    # The whole file is read ONCE per derivation (the base read twice per
+    # status via the double derivation); a bounded tail was tried and is NOT
+    # taken: a verdict that depends on what writers will never write (a line
+    # over the window, invalid UTF-8 before it) is not worth the saving —
+    # the full strict read answers every byte shape identically to base.
+    try:
+        events_text = (r / "events.jsonl").read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        events_text = ""
     outputs, states, nodes, recs = {}, {}, {}, {}
     for n in graph["nodes"]:
         st, rec = node_rec(r, n, byid, fp_memo, legacy_memo)
@@ -7304,9 +7265,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     deps_ok, _deps_res, _spliced = release_law(graph["nodes"], states,
                                                released_partials(graph["nodes"], states, recs))
     last = None
-    tail_lines = (events_text.splitlines()[-20:] if events_text is not None
-                  else _events_tail_lines(r))
-    for line in tail_lines:
+    for line in events_text.splitlines()[-20:]:
         try:
             event = json.loads(line)
         except Exception:
@@ -8418,7 +8377,8 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
     of the same revision's walk (efp's documented sharing law), not another
     per-node map or an unmemoized ancestor re-walk. `inbox_msgs` is the same
     reuse for the steer fact: the caller's ONE read AND parse of inbox.jsonl
-    per response; None keeps the standalone per-call read byte-identical."""
+    per response (`_INBOX_ABSENT` = that probe found no inbox); None keeps
+    the standalone per-call read byte-identical."""
     name = str(nid) + (f".{index}" if index is not None else "")
     rec = jload(Path(r) / "nodes" / f"{name}.json")
     if not isinstance(rec, dict):
@@ -8478,6 +8438,15 @@ def node_facts(r, nid, index=None, *, graph=None, byid=None, fp_memo=None, legac
         facts["stale_because"] = sb
     return facts
 
+# The absent-inbox answer, already answered: the caller's ONE probe found
+# inbox.jsonl unreadable, so every node's steer state is None — the
+# standalone read's own law (an unreadable inbox answers None, bake files
+# included) — without a per-node re-probe of the same absent file. Identity-
+# compared, the _UNSET pattern; distinct from None ("not provided, read it
+# yourself"), which would re-probe per node and cost N+1 failed opens for an
+# absent inbox instead of the ONE probe.
+_INBOX_ABSENT = object()
+
 def _steer_state(r, name, inbox_msgs=None):
     """B1 + #17 evidence read model for one node/item record, keyed by the
     COMPOSED item name (`node` or `node.<index>` — exactly what `_node_file`
@@ -8490,9 +8459,12 @@ def _steer_state(r, name, inbox_msgs=None):
     trusted. `inbox_msgs` is the caller's ONE read AND ONE parse of
     inbox.jsonl for the response (the door's status loop hands the same
     parsed lines to every node — the file is read once and each line is
-    parsed once, not per node); None keeps the standalone per-call read
-    byte-identical — including the absent-inbox law (an unreadable inbox
-    answers None, bake files included)."""
+    parsed once, not per node); `_INBOX_ABSENT` is that law already answered
+    by the caller's probe (None, no re-read); None keeps the standalone
+    per-call read byte-identical — including the absent-inbox law (an
+    unreadable inbox answers None, bake files included)."""
+    if inbox_msgs is _INBOX_ABSENT:
+        return None
     if inbox_msgs is None:
         try:
             raw = [l for l in (r / "inbox.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]

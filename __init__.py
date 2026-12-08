@@ -4514,7 +4514,10 @@ def act_status(args, _derived=None):
     try:
         _inbox_text = (r / "inbox.jsonl").read_text(encoding="utf-8")
     except OSError:
-        _inbox_msgs = None
+        # the ONE probe answers the absent-inbox law for every node — the
+        # sentinel keeps the per-node steer reads from re-probing the same
+        # absent file (N+1 failed opens became 1).
+        _inbox_msgs = _common._INBOX_ABSENT
     else:
         _inbox_msgs = []
         for _l in [l for l in _inbox_text.splitlines() if l.strip()]:
