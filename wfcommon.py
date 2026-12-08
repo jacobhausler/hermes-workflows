@@ -3994,10 +3994,11 @@ def _run_ref_scan(graph, safe_nodes):
 #   * deterministic namespacing: id -> `<alias>__<inner-id>` (double underscore,
 #     never a dot — ids double as nodes/<id>.json basenames and `out.<id>` syntax),
 #     length-checked against ID_OK's 64-char cap: on overflow REFUSE, never truncate.
-#   * five id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
+#   * six id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
 #     heads, requires keys, fanout.items_from head AND its after entry (the
-#     items_from head must remain a direct after parent, :914-920), and `when`
-#     out.<id>. paths. `when` heads are NOT existence-checked by the validator
+#     items_from head must remain a direct after parent, :914-920), fanout.ledger
+#     source heads (#85, rewritten by _ledger_ref_rewrite in both passes), and
+#     `when` out.<id>. paths. `when` heads are NOT existence-checked by the validator
 #     (:1298-1309 parses structure only), so this pass validates them against the
 #     namespace-local id set itself — a missed rewrite is a silent gate-fire failure.
 #   * seed contract: include `seeds` render {run.KEY} INSIDE the included subtree
@@ -4192,7 +4193,8 @@ def _ledger_ref_rewrite(row, map_head):
     source HEAD through `map_head` (string rows and {source, artifact?} rows; any
     other shape passes through untouched — row shape is the guard's named defect).
     Used by BOTH include passes so shelf refs and parent refs namespace in
-    lockstep with after/inputs/items_from (the five-surface law, grammar.md)."""
+    lockstep with after/inputs/items_from (the six-surface law, grammar.md
+    §Composite graphs)."""
     def _r(ref):
         head, sep, rest = ref.partition(".")
         return map_head(head) + (sep + rest if sep else "")
@@ -4285,7 +4287,7 @@ def _include_when_heads(expr):
 
 def _include_namespace_child(child, alias, library_name):
     """Step 3+4 of the design pass: namespace every id of the (already recursively
-    expanded) child graph and rewrite the FIVE ref surfaces inside it in lockstep.
+    expanded) child graph and rewrite the SIX ref surfaces inside it in lockstep.
     Returns (nodes, nsset). Raises ValueError (named) on dot/overflow, dangling
     items_from lockstep, or a dangling `when` head."""
     cids = [n["id"] for n in child["nodes"]]
@@ -4703,7 +4705,7 @@ def expand_includes(graph, library_reader):
 
     Expand a graph's top-level `include` annotation into a plain, include-STRIPPED
     wf/1 graph: every included library graph is recursively expanded inner-first,
-    namespaced (`alias__<inner-id>`), rewritten across the five id-ref surfaces,
+    namespaced (`alias__<inner-id>`), rewritten across the six id-ref surfaces,
     seed-rendered on {run.KEY} INSIDE its subtree only, then spliced; the parent's
     refs to the include must use exported names or literal alias__id (bare inner
     ids are refused). Every guard is a ValueError with a named single-string
