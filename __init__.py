@@ -889,7 +889,7 @@ WORKFLOW_PARAMS = {
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
-        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only; terminal payloads always include outputs. amend/diff: 'full' returns today's payload — the unified graph_diff and per-node models/routes rows for EVERY node; the default preview stays small (est-sy342.51): lists + changed_fields (names+sizes) + route rows for changed/added nodes only."},
+        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only. A terminal answer ships outputs inline UNLESS doing so would exceed the status budget (WORKFLOW_STATUS_BUDGET, default 80,000); then the largest outputs are pointed (result node last) and detail=\"full\" ships the bytes. amend/diff: 'full' returns today's payload — the unified graph_diff and per-node models/routes rows for EVERY node; the default preview stays small (est-sy342.51): lists + changed_fields (names+sizes) + route rows for changed/added nodes only."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx; est-sy342.34: create_failed outcomes arm the storm signal too, counted in create_recent). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
         "plugin_dir": {"type": "string", "description": "doctor_version only: the plugin directory to read plugin.yaml/install.json from (default: this install's own dir). No other action reads it."},
         "apply": {"type": "boolean", "description": "gc (optional, default false): true cuts; the default is a DRY RUN that reports the plan and touches nothing (est-orcj9.305: dry cycle, then applied cycle)."},
@@ -4246,6 +4246,31 @@ def _output_pointer(rec):
         [f"items:{len(out)}"] if isinstance(out, list) else [type(out).__name__])
     return {"output_ptr": "nodes (detail=\"full\")", "output_keys": keys, "output_bytes": size}
 
+# est-0k6be (R5): the ONE knob on the terminal status/wait payload budget. A
+# terminal answer ships every committed node output inline; on a large harvest
+# that answer blew past the harness tool-result ceiling (hermes-agent core
+# tools/results.py DEFAULT_RESULT_SIZE_CHARS replaces any result over 100,000
+# chars with a 1,500-char preview, so the caller lost the WHOLE answer, the
+# small verdict outputs it branches on included). WORKFLOW_STATUS_BUDGET is read
+# fresh on each call; a missing or non-positive-integer value means the shipped
+# default, parsed the same fail-closed way WORKFLOW_AMEND_RELOAD_WAIT_S parses
+# its bound (garbage -> default, never an error, never a silent 0). Default
+# 80,000 = the 100,000-char harness ceiling less 20% headroom for whatever the
+# door wraps around the returned dict.
+STATUS_BUDGET_DEFAULT = 80_000
+
+
+def _status_budget():
+    raw = str(os.environ.get("WORKFLOW_STATUS_BUDGET") or "").strip()
+    if not raw:
+        return STATUS_BUDGET_DEFAULT
+    try:
+        v = int(raw)
+    except ValueError:
+        return STATUS_BUDGET_DEFAULT
+    return v if v > 0 else STATUS_BUDGET_DEFAULT
+
+
 _CLOCKS_TEMPLATE = "clocks_template"   # est-sy342.20: the ONE place a shared clock field is stated
 
 
@@ -4592,8 +4617,10 @@ def act_status(args, _derived=None):
         # (feedback #76: 91% of a real wait payload; est-sy342.41: 98.7% of a
         # HELD run's status payload). The rule is the read model's ONE terminal
         # truth (wfcommon.RUN_TERMINAL), not a second list of status names:
-        # terminal payload always full; every non-terminal status (running,
-        # pending, held, interrupted) is compact unless detail=full.
+        # a terminal payload ships outputs inline HERE, and the tail budget pass
+        # (est-0k6be) points the largest only if the whole answer would overflow
+        # the status budget; every non-terminal status (running, pending, held,
+        # interrupted) is compact unless detail=full.
         show_out = full or _common.run_is_terminal(st["status"])
         if rec and v["status"] in ("done", "partial"):   # #4: partial output ships like done (harvest carries the death cause)
             out["nodes"][nid]["output"] = rec.get("output") if show_out else _output_pointer(rec)
@@ -4797,6 +4824,90 @@ def act_status(args, _derived=None):
                            *(out.get("next") or [])]
     except Exception:
         pass
+    # est-0k6be (R1-R4): a terminal status/wait answer ships every committed node
+    # output inline, and on a run with a large harvest that answer blew past the
+    # harness tool-result ceiling (hermes-agent core tools/results.py replaces any
+    # result over 100,000 chars with a 1,500-char preview, so the caller lost the
+    # WHOLE answer, the small verdict outputs it branches on included). So bound
+    # the WHOLE terminal answer, not each output: at/below the budget ship it
+    # untouched — byte-for-byte what this function returned before the budget
+    # existed — and only above it point the largest node outputs, with the SAME
+    # pointer the non-terminal slice already uses (_output_pointer, unchanged
+    # shape), until the answer fits. Nothing is ever silently truncated: an
+    # output ships whole or pointed whole. The measure is the DEFAULT answer as
+    # it stands HERE — every field added, the clocks fold already applied at its
+    # est-sy342.20 place — serialized the way `handle` returns it; that is the
+    # unpointed answer's own size, NOT the detail="full" size (the full answer
+    # never folds, so it can be larger). The receipt's own bytes are reserved in
+    # the fit arithmetic, so whenever pointing can bring the answer under the
+    # budget, the answer the caller receives — receipt included — is under it.
+    # R2 order (collapse-to-one, law est-1n7gx), stated with its because-clause:
+    # largest output first, ties by node id ascending, and the graph's declared
+    # `result` node LAST — the small outputs are the verdicts the caller branches
+    # on and the declared result is the run's answer, so the values worth keeping
+    # inline are pointed last. Candidates come from the committed records: in a
+    # default terminal answer every node output IS the committed output, never a
+    # pointer, so no pointer-looking check belongs here (agent data may
+    # legitimately carry an `output_ptr` key), and an output is pointed only
+    # when its pointer is SMALLER than the output:
+    # pointing an output that is no bigger than its own pointer cannot help, so
+    # an answer may go out over the budget only when every output that pointing
+    # would shrink has been pointed (R4, amended). The running total moves by
+    # exact arithmetic off sizes already in hand — each output's and pointer's
+    # serialized bytes, twice for the result node, because its `result` echo
+    # carries the same value as the node entry and is re-pointed with it (R3) —
+    # never a re-serialize once per node. The receipt rides only when at least
+    # one output was actually pointed; an over-budget answer with nothing to
+    # point is returned exactly as it ships today. detail="full" and every
+    # non-terminal answer skip this whole pass and stay byte-identical to
+    # origin/main.
+    if _common.run_is_terminal(st["status"]) and not full:
+        def _dj(v):
+            return json.dumps(v, ensure_ascii=False, default=str)   # the door's own serialization
+        _budget = _status_budget()
+        _payload_bytes = len(_dj(out))
+        if _payload_bytes > _budget:
+            def _receipt_cost(pointed_so_far):
+                # The singleton's serialized length IS the incremental cost of
+                # appending this member to the nonempty `out` object: under this
+                # same default-separator json.dumps the member joins with a
+                # two-char `, ` separator, and the singleton's two braces are
+                # exactly those two chars, so no extra comma char may be charged here; a +1
+                # over-points the exact-equality boundary (est-0k6be 4(d)).
+                return len(_dj({"output_budget": {"limit": _budget,
+                                                  "payload_bytes": _payload_bytes,
+                                                  "pointed": pointed_so_far}}))
+            _rid = st["graph"].get("result")
+            _echo = isinstance(_rid, str) and "result" in out
+            _cand = {}
+            for _nid, _v in out["nodes"].items():
+                _rec = recmap.get(_nid)
+                _out = _v.get("output")
+                if (_rec is not None and _v.get("status") in ("done", "partial", "failed")
+                        and "output" in _v):
+                    _ptr = _output_pointer(_rec)
+                    _inl, _psz = len(_dj(_out)), len(_dj(_ptr))
+                    if _psz < _inl:                     # pointing must actually shrink
+                        _cand[_nid] = (_inl, _ptr, _psz)
+            _order = sorted((_n for _n in _cand if _n != _rid),
+                            key=lambda _n: (-_cand[_n][0], _n))
+            _order += [_rid] if _rid in _cand else []
+            _cur, _pointed = _payload_bytes, 0
+            for _nid in _order:
+                if _cur + _receipt_cost(_pointed) <= _budget:
+                    break
+                _inl, _ptr, _psz = _cand[_nid]
+                out["nodes"][_nid]["output"] = _ptr
+                _copies = 2 if (_nid == _rid and _echo) else 1
+                if _copies == 2:
+                    # R3: the echo's `output` IS the node entry's `output` —
+                    # here the pointer dict, in both places, never output:null.
+                    out["result"]["output"] = _ptr
+                _cur += _copies * (_psz - _inl)         # exact delta; no per-node re-serialize
+                _pointed += 1
+            if _pointed:
+                out["output_budget"] = {"limit": _budget, "payload_bytes": _payload_bytes,
+                                        "pointed": _pointed}
     return out
 
 def _wait_foreign(args, st, resolved_via):
