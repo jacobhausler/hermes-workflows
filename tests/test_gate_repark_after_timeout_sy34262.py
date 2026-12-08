@@ -1,0 +1,378 @@
+"""est-sy342.62 + est-sy342.63: a timed-out machine gate re-parks FRESH, and the
+timeout failure names the probe's own complaint.
+
+Field case (four research rooms, 2026-12-06): a check gate's probe died on a
+wrong provider name, the park hit its wall, the operator fixed the spec and
+redrove — and every redrive logged `gate.wait_timeout` AGAIN in the same second
+with no `gate.parked` and zero probe runs. The cause is the re-park anchor law
+(bd_2026-11-13-oaro) reading the parked mirror unconditionally: that law is
+written for a park that is still LIVE (a pump pass, a restarted runner), while
+the timeout arm's own `state: "timeout"` stamp marks a park that ENDED. Re-entry
+over an ended park inherited the expired wall, so the relaunched runner
+re-committed the same failure without dispatching anything — and the fresh empty
+probe face overwrote the only copy of the stderr tail on the node record, which
+is the second half of this pair: the operator could read "timed out" and nothing
+else.
+
+Laws pinned here:
+  1 [342.62, RED before] real runner, check gate with a short wall whose probe
+     fails until a flag file exists: the run ends failed on the timeout; create
+     the flag; redrive. A THIRD `gate.parked` row appears (the redrive bought a
+     fresh window), the probe runs again after the redrive, and the gate releases
+     with the run done — with exactly the two REAL walls journalled.
+  B [342.62 control, green before AND after] re-entry over a LIVE mirror keeps the
+     original `started`, the original `deadline`, the attempt count and the
+     watchdog clock, and logs no second `gate.parked`: the anchor law to the byte.
+  G [342.62, RED before] the same ended-mirror decision covers the persisted
+     park-watchdog clock: a redrive over a dead park whose elapsed box already
+     passed the timebox must PROBE, not settle the fresh park failed before its
+     first dispatch.
+  2 [342.63, RED before] a check gate whose probe exits 1 with a known stderr
+     line: after the timeout the `status` answer shows that line in the failed
+     node's error, as `...; last probe exit 1: <line>`.
+  3 [342.63, RED before] a redrive whose fresh park times out again with a
+     DIFFERENT stderr line shows the newer line — never the stale one, never an
+     empty face.
+  4 [342.63, RED before] a multi-line, over-long stderr yields ONE line of at
+     most 160 characters with no control characters, and a credential inside
+     probe output is redacted by the ONE choke the error text already rides.
+  F [342.63] a gate that ran no probe, and a timer (`wait_s`) gate, keep today's
+     text byte-for-byte.
+  C [342.63] the `gate.wait_timeout` EVENT keeps the tail stripped: the read model
+     tails events.jsonl at 64 KiB (`wfcommon._EVENTS_TAIL_WINDOW`), so the fat tail
+     belongs on the node record and the event stays a small counter row.
+
+Issue #651 law: the fixture home lives OUTSIDE the checkout.
+"""
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parent
+home = Path(tempfile.mkdtemp(prefix="wf-home-sy34262-")).resolve()
+os.environ["HERMES_HOME"] = str(home)
+os.environ["WF_RUNS_ROOT"] = str(home / "workflows")
+os.environ["WF_ARGV_STABLE_ROOTS"] = str(home)
+os.environ["WF_PARK_WATCHDOG"] = "1"          # leg G needs the watchdog; the law is env-override, not off
+os.environ.pop("HERMES_SESSION_ID", None)
+(home / "config.yaml").write_text("model:\n  default: seat-default\n")
+sys.path.insert(0, str(BUILD))
+sys.path.insert(0, str(HERE))
+import wfcommon  # noqa: E402
+sys.modules.pop("hermes_cli.config", None)
+spec = importlib.util.spec_from_file_location("door_sy34262", BUILD / "__init__.py")
+door = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(door)
+import wf_test_isolation  # noqa: E402   # #71 writer pin: WF_RUNS_ROOT + this import
+wf_test_isolation.install(door)
+specw = importlib.util.spec_from_file_location("wf_sy34262", BUILD / "wf.py")
+wf = importlib.util.module_from_spec(specw)
+specw.loader.exec_module(wf)
+
+fails, passed = [], [0]
+
+
+def check(cond, msg):
+    """Non-raising: one run prints the whole red/green table; the exit code at the
+    end is the verdict, so a leg's neighbour never hides its own result."""
+    print(("PASS " if cond else "FAIL ") + msg)
+    if cond:
+        passed[0] += 1
+    else:
+        fails.append(msg)
+
+
+def call(**a):
+    return json.loads(door.handle(a))
+
+
+fake = str(HERE / "fake")
+runs = home / "workflows"
+runs.mkdir()
+COUNTER = home / "probe.count"
+FLAG = home / "ready.flag"
+MSG = home / "probe.msg"
+MSG.write_text("seeded-research phase failed: NotFoundError provider=qwen38-next\n")
+(home / "probe.sh").write_text(
+    "#!/bin/sh\n"
+    "# est-sy342.62/.63 fixture probe: counts its own dispatches, succeeds once the\n"
+    "# flag exists, and otherwise prints whatever the message file holds on stderr.\n"
+    f"echo x >> '{COUNTER}'\n"
+    f"if [ -f '{FLAG}' ]; then exit 0; fi\n"
+    f"cat '{MSG}' >&2\n"
+    "exit 1\n")
+(home / "probe.sh").chmod(0o755)
+PROBE = [str(home / "probe.sh")]
+ENV = {**os.environ, "HERMES_HOME": str(home), "WF_RUNS_ROOT": str(runs),
+       "WF_ARGV_STABLE_ROOTS": str(home), "HERMES_WF_HERMES_BIN": "offline",
+       "FAKE_LOG": str(home / "fake.log"), "FAKE_PROMPT_LOG": str(home / "prompts.log")}
+_seq = [0]
+
+
+def mkrun(name, wait):
+    _seq[0] += 1
+    run = runs / f"20990101-1300{_seq[0]:02d}-{name}"
+    (run / "nodes").mkdir(parents=True)
+    (run / "gates").mkdir()
+    (run / "graph.json").write_text(json.dumps(
+        {"name": name, "nodes": [{"id": "w", "type": "gate", "wait": wait}]}))
+    (run / "run.json").write_text(json.dumps(
+        {"name": name, "hermes_bin": fake, "concurrency": 4, "node_timeout": 60,
+         "started": "2099-01-01T00:00:00+00:00"}))
+    return run
+
+
+def gate_node(wait):
+    return {"id": "w", "type": "gate", "wait": wait}
+
+
+def boot(run, timeout=90):
+    return subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", run.name],
+                          capture_output=True, text=True, timeout=timeout, env=ENV).stdout
+
+
+def drive(run, wait, eats=None):
+    """One in-process park pass over `wait`; `eats` is the marker-eater's return
+    queue (the first non-None, or the queue running out, ends the pass)."""
+    gate = gate_node(wait)
+    q = list(eats) if eats is not None else None
+
+    def eat():
+        if q is None:
+            return None
+        return q.pop(0) if q else "stopped"
+    return wf.park_gate(run, gate, {gate["id"]: gate}, eat)
+
+
+def events(run):
+    try:
+        return [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
+    except FileNotFoundError:
+        return []
+
+
+def evts(run, event, node=None):
+    out = [e for e in events(run) if e["event"] == event]
+    return [e for e in out if node is None or e.get("node") == node]
+
+
+def ts(run, event, node):
+    return [datetime.fromisoformat(r["ts"]).timestamp() for r in evts(run, event, node)]
+
+
+def mirror(run):
+    return json.loads((run / "gates" / "w.parked.json").read_text())
+
+
+def rec(run):
+    return json.loads((run / "nodes" / "w.json").read_text())
+
+
+def probes():
+    return len(COUNTER.read_text().splitlines()) if COUNTER.exists() else 0
+
+
+def wait_terminal(rid, deadline_s=60.0):
+    end = time.time() + deadline_s
+    st = {}
+    while time.time() < end:
+        st = call(action="status", run_id=rid, detail="full")
+        if st.get("status") in ("done", "failed"):
+            return st
+        time.sleep(0.2)
+    return st
+
+
+def failing(msg=None):
+    """Reset the fixture probe to its failing phase (leg 1's release leg leaves the
+    flag behind, and every other leg needs the probe to keep saying no)."""
+    FLAG.unlink(missing_ok=True)
+    if msg is not None:
+        MSG.write_text(msg)
+
+
+def jload(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G").split(","))
+WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
+
+# ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------
+if {"1", "2", "3"} & LEGS:
+    failing("seeded-research phase failed: NotFoundError provider=qwen38-next\n")
+    run = mkrun("gaterepark", WALL)
+    boot(run)
+    check(wfcommon.run_state(run)["status"] == "failed",
+          "the first park ends the run FAILED on the wall")
+    check(len(ts(run, "gate.parked", "w")) == 1, "the first park journalled ONE gate.parked row")
+    check(len(evts(run, "gate.wait_timeout", "w")) == 1 and probes() >= 1,
+          f"the wall was reached after real probes ({probes()} dispatches)")
+    err = rec(run).get("error", "")
+    if "2" in LEGS:
+        fn = (call(action="status", run_id=run.name, detail="full").get("failed_nodes")
+              or [{}])[0]
+        check(fn.get("id") == "w" and fn.get("error") == err,
+              f"status's failed_nodes row carries the node's own error verbatim: {err}")
+        check(err.endswith("; last probe exit 1: seeded-research phase failed: "
+                           "NotFoundError provider=qwen38-next"),
+              f"the timeout error ENDS with the last probe's exit and stderr line: {err}")
+    # a redrive over a still-failing probe re-parks, re-probes, and its own
+    # complaint replaces the dead park's
+    MSG.write_text("phase-2 complaint: NotFoundError model-lane-down\n")
+    call(action="redrive", run_id=run.name)
+    st = wait_terminal(run.name)
+    check(st.get("status") == "failed",
+          "the redriven run reaches a terminal verdict again (the probe still fails)")
+    err2 = rec(run).get("error", "")
+    if "3" in LEGS:
+        check(len(ts(run, "gate.parked", "w")) == 2,
+              "the redrive bought a FRESH park: a second gate.parked row")
+        tail2 = err2.split("last probe exit 1: ", 1)[-1]
+        check(err2.endswith("; last probe exit 1: phase-2 complaint: NotFoundError "
+                            "model-lane-down"),
+              f"the re-timeout names its OWN newer probe line: {err2}")
+        check("qwen38" not in tail2,
+              "the dead park's line is gone from the tail (a fresh probe, not a carry-over)")
+    n_before = probes()
+    FLAG.write_text("spec fixed\n")              # the operator's fix, then a redrive
+    call(action="redrive", run_id=run.name)
+    st = wait_terminal(run.name)
+    check(st.get("status") == "done",
+          f"the redrive after the fix reaches DONE: {json.dumps(st.get('status'))}")
+    check(len(ts(run, "gate.parked", "w")) == 3,
+          "every park journalled itself (three parks, three gate.parked rows)")
+    check(probes() > n_before,
+          f"the probe RAN after the redrive ({n_before} -> {probes()} dispatches)")
+    rel = [r for r in evts(run, "gate.released", "w") if r.get("by") == "check"]
+    check(len(rel) == 1, f"the gate released by check (the runner's own release row): {rel}")
+    check(len(ts(run, "gate.wait_timeout", "w")) == 2,
+          "exactly the two real walls timed out (no same-second zero-probe re-timeout)")
+    ans = jload(run / "gates" / "w.json")
+    check((ans.get("owner_routing") or {}).get("via") == "callback",
+          "the released answer still names HOW the routing was earned")
+
+# ---- B [342.62 control]: re-entry over a LIVE park is untouched ----
+if "B" in LEGS:
+    failing()
+    LIVE = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 600}
+    run = mkrun("livepark", LIVE)
+    check(drive(run, LIVE, [None]) == "stopped",
+          "the first park polled once, then the marker ended the pass")
+    m1 = mirror(run)
+    check(m1.get("attempt") == 1 and "state" not in m1,
+          f"the live mirror records a probe attempt and NO ended state: {json.dumps(m1)[:140]}")
+    n_before = probes()
+    check(drive(run, LIVE, []) == "stopped",
+          "re-entry over the live mirror returns the marker verdict")
+    m2 = mirror(run)
+    check(len(ts(run, "gate.parked", "w")) == 1, "a live re-park logs NO second gate.parked")
+    check(m2.get("started") == m1.get("started") and m2.get("deadline") == m1.get("deadline"),
+          f"the live re-park keeps the ORIGINAL window: started {m1.get('started')} "
+          f"deadline {m1.get('deadline')}")
+    check(m2.get("attempt") == m1.get("attempt") == 1,
+          f"the live re-park keeps the attempt count (no reset, no phantom probe): "
+          f"{m2.get('attempt')}")
+    check((m2.get("watch") or {}).get("blocked_since")
+          == (m1.get("watch") or {}).get("blocked_since"),
+          "the live re-park keeps the watchdog clock it already ran")
+    check(probes() == n_before,
+          "the live re-park dispatched nothing before the marker ended the pass")
+
+# ---- G [342.62]: an ended mirror's stale watchdog clock is not inherited ----
+if "G" in LEGS:
+    failing()
+    run = mkrun("clockpark", WALL)
+    LIVE = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 600}
+    check(drive(run, LIVE, [None]) == "stopped", "the first park polled once")
+    m1 = mirror(run)
+    m1.update(state="timeout", attempt=4)                   # the timeout arm's stamp
+    m1["watch"]["blocked_since"] = time.time() - 7 * 3600   # an box the watchdog outlived
+    (run / "gates" / "w.parked.json").write_text(json.dumps(m1))
+    n_before = probes()
+    verdict = drive(run, LIVE, [None])
+    check(verdict == "stopped",
+          f"re-entry over the ENDED mirror keeps parking (no instant watchdog settle): "
+          f"{verdict}")
+    check(probes() > n_before,
+          f"the fresh park DISPATCHED again ({n_before} -> {probes()} dispatches)")
+    check(not evts(run, "gate.watchdog_settled", "w"),
+          "the dead park's elapsed box never settled the fresh park")
+    check(len(ts(run, "gate.parked", "w")) == 2, "the fresh park journalled its own gate.parked")
+    m2 = mirror(run)
+    check(m2.get("attempt", 99) < 4
+          and (m2.get("watch") or {}).get("blocked_since", 0)
+          > m1["watch"]["blocked_since"] + 3600,
+          f"the attempt count AND the watchdog clock restarted: {json.dumps(m2)[:200]}")
+
+# ---- 4 [342.63]: a long multi-line stderr collapses to one clean bounded line ----
+if "4" in LEGS:
+    failing("first line\nsecond line\twith tab\n" + "y" * 200 + "\x01tail-marker\n")
+    run = mkrun("longerr", WALL)
+    boot(run)
+    err = rec(run).get("error", "")
+    check("; last probe exit 1: " in err, f"the tail rides the error text: {err[:120]}")
+    tail = err.split("; last probe exit 1: ", 1)[1] if "; last probe exit 1: " in err else ""
+    check("\n" not in tail and len(tail) <= 160,
+          f"ONE line, at most 160 characters (got {len(tail)})")
+    check(not re.search(r"[\x00-\x1f\x7f\u200b\ufeff]", tail),
+          f"no control characters survive: {tail!r}")
+    check(tail == ("y" * 200 + "tail-marker")[:160],
+          f"the LAST non-empty line, cleaned and clipped to the bound: {tail[:40]}...")
+    # and the ONE redaction choke the error text already rides covers the tail too
+    MSG.write_text("provider rejected the request: Authorization: Bearer ***")
+    run = mkrun("redact", WALL)
+    boot(run)
+    err = rec(run).get("error", "")
+    check("SUPERSECRETV" not in err and "[redacted]" in err,
+          f"the tail rode save_node's ONE redaction choke (no second pass): {err}")
+
+# ---- F [342.63]: the no-probe and timer shapes keep today's text ----
+if "F" in LEGS:
+    for name, wait, kind in (("timerface", {"wait_s": 30, "timeout_s": 0}, "timer"),
+                             ("noprobes", {"until_argv": PROBE, "every_s": 30,
+                                           "timeout_s": 0}, "check")):
+        run = mkrun(name, wait)
+        check(drive(run, wait, [None]) == "failed",
+              f"{name}: the wall commits the node failed on the first pass")
+        err = rec(run).get("error", "")
+        check(re.fullmatch(rf"wait: timed out after \d+s \({kind}, attempt 0\)", err or "")
+              is not None,
+              f"{name} keeps today's error text byte-for-byte (no probe face invented): {err}")
+
+# ---- C [342.63]: the event row stays a small counter row ----
+if "C" in LEGS:
+    failing("event-face probe complaint: NotFoundError provider=qwen38-next\n")
+    run = mkrun("eventface", WALL)
+    boot(run)
+    rows = evts(run, "gate.wait_timeout", "w")
+    check(bool(rows), "a gate.wait_timeout row exists to audit")
+    row = rows[-1] if rows else {}
+    check("stderr_tail" not in row and row.get("last_exit") == 1,
+          f"the event keeps the tail STRIPPED and the counters whole: {json.dumps(row)[:200]}")
+    check("check_budget_s" in row,
+          "the event still carries the budget the probe got (est-orcj9.233 attribution)")
+    out = jload(run / "nodes" / "w.json").get("output") or {}
+    check(str(out.get("stderr_tail", "")).startswith("event-face probe complaint"),
+          f"the RAW tail stays on the node output face (the event is the small row): "
+          f"{json.dumps(out.get('stderr_tail'))[:80]}")
+
+shutil.rmtree(home, ignore_errors=True)
+if fails:
+    print(f"FAILURES ({len(fails)})")
+    for f in fails:
+        print("  -", f)
+    sys.exit(1)
+print(f"ALL PASS ({passed[0]})")

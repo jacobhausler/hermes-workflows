@@ -14160,11 +14160,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         tmp.write_text(json.dumps(rec, ensure_ascii=False)); os.replace(tmp, p)
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
-    # clean — for a hold the clock rides INSIDE the held marker.
+    # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
+    # starts clean too (est-sy342.62): the mirror's `state` stamp is the
+    # liveness decision (see the re-park anchor below), and inheriting a dead
+    # park's elapsed box would settle a redrive's fresh park before its first
+    # dispatch — the same no-probe failure through the watchdog door.
     watch = {}
     if pw_cfg is not None:
         _prev = hm if hold else (jload(pk_path, {}) or {})
-        if record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict):
+        if (record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict)
+                and _prev.get("state") != "timeout"):
             watch = {k: v for k, v in _prev["watch"].items() if k in ("blocked_since", "strikes")}
         if not isinstance(watch.get("blocked_since"), (int, float)):
             watch["blocked_since"] = hm.get("since", t0) if hold else t0
@@ -14180,10 +14185,20 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         # schedule all carry over — re-parking never buys a fresh window (a gate
         # that keeps re-parking could otherwise starve its own deadline) and
         # never re-logs the park event.
+        # est-sy342.62: the anchor law is for a park that is still LIVE. The
+        # timeout arm stamps the mirror `state: "timeout"` as it commits the node
+        # failed, so a mirror carrying that stamp records an ENDED park — nothing
+        # left to anchor. Re-entry over it (the redrive verb's respawned runner,
+        # which unlinks the node record and nothing else) takes the fresh-park
+        # branch below: new window, attempt back to 0, one `gate.parked` row.
+        # Pre-fix it inherited the expired wall and re-committed
+        # `gate.wait_timeout` in the same second with zero probes — four dead
+        # research rooms on 2026-12-06, unredrivable until the gate was edited.
         _pm = jload(pk_path, {}) or {}
         _repark = bool(record_efp_valid(_pm, byid, gate, "_def")
                        and _pm.get("kind") == kind
-                       and isinstance(_pm.get("started"), (int, float)))
+                       and isinstance(_pm.get("started"), (int, float))
+                       and _pm.get("state") != "timeout")
         if _repark:
             t0 = min(t0, float(_pm["started"]))
             wait_until = t0 + float(w.get("wait_s", 0))
