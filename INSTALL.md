@@ -1,9 +1,12 @@
-# Manual installation and rollback — Hermes Workflows X.Y.Z
+# Manual installation and rollback — Hermes Workflows 2.4.1
 
-**Release draft.** `X.Y.Z` is the single substitution freeze performs: replace
-every `X.Y.Z` with the published tag's version (no leading `v`) and require it
-to equal `install.json.version` inside the release ZIP. No other text changes
-at freeze. This document was rehearsed on a disposable prefix (a throwaway
+Version literals are hand-maintained at release preparation: the literals
+below name the release this guide documents, and a release ZIP ships these
+bytes verbatim. The machine-readable truth is `install.json.version` inside
+the release ZIP — the published v2.4.1 ZIP predates this wording and still
+carried `X.Y.Z` placeholders in its bundled copy of this file, so verify the
+version from `install.json`, not from a heading. This document was rehearsed
+on a disposable prefix (a throwaway
 `HERMES_HOME` and staging directory) — it certifies the procedure, not any
 production machine. Per-target verification after installation is rollout
 work and belongs on host receipts.
@@ -42,10 +45,10 @@ copy state or workflow runs into the package, and do not copy one machine's
 Place the ZIP and `.zip.sha256` sidecar together:
 
     cd "$HOME"
-    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-X.Y.Z.zip.sha256; else shasum -a 256 -c hermes-workflows-X.Y.Z.zip.sha256; fi
+    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-2.4.1.zip.sha256; else shasum -a 256 -c hermes-workflows-2.4.1.zip.sha256; fi
     PACKAGE_STAGE="$(mktemp -d "$HOME/hermes-workflows.XXXXXX")"
-    unzip -q "$HOME/hermes-workflows-X.Y.Z.zip" -d "$PACKAGE_STAGE"
-    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-X.Y.Z"
+    unzip -q "$HOME/hermes-workflows-2.4.1.zip" -d "$PACKAGE_STAGE"
+    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.4.1"
     (cd "$PACKAGE_DIR" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
 
 Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
@@ -78,9 +81,11 @@ code — one copy, no separate write step (the documented step is `test ! -e` +
 back in one pass. A plugin directory installed before `source_repo` existed
 keeps working: the field reads `null`, never an invented origin.
 `source_commit` is DERIVED, not asserted (w2N-05): the pack refuses to write a
-ZIP unless the declared pack surface is clean against HEAD
-(`git status --porcelain` over the include paths and patterns returns empty),
-so the packed bytes are the stamped commit's tree. A lane that deliberately
+ZIP when git reports the declared pack surface dirty against HEAD
+(`git status --porcelain` over the include paths and patterns returns
+non-empty), and passes when git proves the surface clean or cannot answer at
+all — a non-git extracted tree; where the surface is clean, the packed bytes
+are the stamped commit's tree. A lane that deliberately
 packs a dirtied surface sets `HERMES_WF_PACK_ALLOW_DIRTY=1` and the stamp is
 then asserted; byte-identity across repeated builds evidences determinism,
 never provenance.
@@ -130,7 +135,7 @@ Before the `mv`, call `workflow {"action":"list"}` and stop every live run with
 end, restart, and disable. If this host keeps the optional skill link, refresh
 it after the swap (it points at the directory, so `ln -sfn` re-points nothing;
 verify with `readlink`). Restart the process hosting `hermes serve`, then run
-Verification below — the version must read `X.Y.Z`, and the `BACKUP` path
+Verification below — the version must read `2.4.1`, and the `BACKUP` path
 belongs on the host receipt.
 
 A tracked install may alternatively run `hermes plugins update
@@ -143,8 +148,8 @@ is not a backup.
 
 Verify/unpack the same archive locally as above. Use that machine's
 `HERMES_HOME`, not the backend machine's. The app-level plugin is one file —
-`desktop/plugin.js` is the app half's ONLY runtime asset; the repo's
-`desktop/src/` mirrors are development-time, never installed.
+`desktop/plugin.js` is the app half's ONLY runtime asset — the repo carries no
+other desktop source to install.
 
     HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
     mkdir -p "$HERMES_HOME/desktop-plugins/hermes-workflows"
@@ -181,8 +186,21 @@ agent drives it.
    `newest_packaged` must equal the release version and `source_commit` the
    release commit; `drift` reports a mismatch between the declared
    `plugin.yaml` version and the `install.json` provenance actually on disk
-   — it is a version/provenance comparison over the declared fields, not a
-   byte-integrity check of the plugin's code.
+   — that half is a version/provenance comparison over the declared fields.
+   The same read answers the deployment question the version strings alone
+   could not: `door_version` is the version constant THIS process holds in
+   memory, `reload_note` fires when the file version THIS reply reports
+   (`live_version`, from the manifest under `plugin_dir`, read at call time)
+   and the loaded version are both known and split (restart/reload the
+   serving process), and `door_matches_disk` reports `live_version ==
+   door_version` — true or false only when both versions are known, `null`
+   when the selected manifest carries no version (an unknown is never
+   answered by borrowing the serving install's version; est-sy342.43). The
+   limit, stated honestly: equal version strings do not PROVE equal code.
+   main between releases keeps one version across many commits and a dev
+   tree carries no `install.json`, so a same-version dev-tree edit is
+   invisible to this verb — it puts two version readings side by side (disk
+   and memory); it is not a byte-integrity check of the running code.
 3. **Tool + skill registration.** The `workflow` tool answers in a fresh
    session on this profile; the skill is served by the plugin registration
    (no separate install step).
@@ -233,13 +251,23 @@ promise about parsing receipts written by a newer one.
 6. Restart the process hosting `hermes serve`.
 7. Re-run the Verification section: admission line fresh, `doctor_version`
    `live_version` reading the PRIOR release, one live smoke green.
-   `doctor_version` compares the restored `plugin.yaml` declared version
-   against the `install.json` provenance on disk and reads no other bytes:
-   a manual hotpatch carried inside the backup is invisible to it — `drift`
-   reports version/provenance mismatch only. If the backup may carry local
-   edits, reconcile it against your host receipt notes and the release
-   `SHA256SUMS`; that check is rollback work on the host, not something
-   this release detects for you.
+   `doctor_version`'s file truth compares the restored `plugin.yaml`
+   declared version against the `install.json` provenance on disk: a manual
+   hotpatch carried inside the backup is invisible to `drift`, which reports
+   version/provenance mismatch only. Verify the LOADED version too, when the
+   restored door reports one: `door_version` and `door_matches_disk` exist
+   only on doors from the process-channel release onward, and a rollback can
+   restore a door that predates them. If the restored door carries the
+   process channel, after this restart its loaded `door_version` should
+   equal the restored manifest's version and `door_matches_disk` should read
+   true; if it predates the process channel, the reply carries the file-truth
+   fields only — a missing `door_matches_disk` there is the restored door's
+   own version, not a failed check, and the live smoke is your load proof.
+   Either way equal version strings do not PROVE equal code: a hotpatch that
+   kept the version string stays invisible to this verb. If the backup may
+   carry local edits, reconcile it against your host receipt notes and the
+   release `SHA256SUMS`; that check is rollback work on the host, not
+   something this release detects for you.
 
 If there is no backup (rolling back a fresh install), disable and remove the
 paths listed in Removal instead.
@@ -251,10 +279,12 @@ path. Run in a disposable extracted checkout; the suite harness sandboxes
 `HERMES_HOME` itself, and the hermetic tests drive the bundled fake Hermes
 launcher (`tests/fake`, executable) instead of a real Hermes install.
 
-The one canonical suite entry is the same command CI runs: it executes every
-Python and Node test serially, bounds each test with its own timeout,
-sandboxes `HERMES_HOME`, and writes a pass/fail ledger plus per-test logs into
-the output directory:
+The one canonical suite entry is the command CI runs sharded — locally
+`python3 scripts/suite.py . ci-out` executes every Python and Node test
+serially; CI slices the same sorted case list into `--shard i/8` lanes and
+fuses their ledgers back with `--merge` — bounds each test with its own
+timeout, sandboxes `HERMES_HOME`, and writes a pass/fail ledger plus per-test
+logs into the output directory:
 
     cd "$PACKAGE_DIR"
     test -x tests/fake

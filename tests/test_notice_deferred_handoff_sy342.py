@@ -29,12 +29,16 @@ the status tally, stdout, and the POSTs the owner's core received):
   * The dead ladder SETTLES the ATTEMPTED id (wake.jsonl last row
     delivered:null, error_class:retry_exhausted, same id as the attempts)
     and the generation an amend minted mid-send still gets its own wake.
+    The id is CARRIED out of the send into the settle seam: scanning
+    wake.jsonl for it settles the wrong instance when a dead append left
+    the attempted row never recorded (est-sy342.46).
   * Any other undelivered miss reports the loss exactly as main did:
     notice.drop, marker outcome "dropped", no retry handle, and the
     finalize line carries notice_drop=<real class>.
 
 Run: cd tests && python3 test_notice_deferred_handoff_sy342.py
 """
+import builtins
 import io
 import json
 import os
@@ -42,7 +46,7 @@ import re
 import shutil
 import sys
 import tempfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -233,6 +237,603 @@ check("the amended generation is NOT deduped by the settle: it POSTs and deliver
 t3 = wfcommon.wake_tally(r3)
 check("the two generations stay distinct instances in the tally",
       t3.get("delivered") == 1 and t3.get("missed") == 1, str(t3))
+
+# ---------------- 3b. a dead append: the carry settles the ATTEMPTED id --------
+# est-sy342.46 (r807d carried follow-up): the settle seam RE-DERIVED the id by
+# scanning wake.jsonl for the last try-later row. When the terminal attempt's
+# own append dies (WORKFLOW_WAKE_RECORD_FAILED — the attempted instance's row
+# was never recorded), the scan stamps an OLDER open row: the wrong instance
+# is settled, its retry path closes, and the instance the send actually
+# attempted stays nowhere in the probe. The law: the id the send carried rides
+# into the settle.
+r3b = mk_run("defer-append-fault")
+QUEUE[:] = ["retry"]
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v3b0 = wf.notify(r3b, "run.failed", key="gen-one")
+old = wake_rows(r3b)[-1].get("id")
+check("fixture: an unrelated open try-later row exists on the same event",
+      v3b0 == "undelivered" and wake_rows(r3b)[-1].get("delivered") is False,
+      f"{v3b0} {wake_rows(r3b)}")
+_real_open, _fault = open, [False]
+def _fail_append(path, mode="r", *a, **kw):
+    if _fault[0] and path == r3b / "wake.jsonl" and mode == "a":
+        _fault[0] = False
+        raise OSError(28, "simulated failed wake append")
+    return _real_open(path, mode, *a, **kw)
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = ""    # last-boundary shape: one attempt
+QUEUE[:] = ["retry"]                          # the terminal send DOES post
+_fault[0] = True
+builtins.open = _fail_append
+buf = io.StringIO()
+errb = io.StringIO()
+try:
+    with redirect_stdout(buf), redirect_stderr(errb):
+        v3b = wf._notify_terminal(r3b, "run.failed", key="gen-two", nodes=NODES)
+finally:
+    builtins.open = _real_open
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+attempted = POSTED[-1]["tid"]
+w3b = wake_rows(r3b)
+check("the dead append is loud on stderr and never fatal",
+      v3b == "undelivered" and "WORKFLOW_WAKE_RECORD_FAILED" in errb.getvalue(),
+      f"{v3b} {errb.getvalue()[:160]}")
+check("the settle stamps the id the send ATTEMPTED, not the scan's stale pick",
+      w3b[-1].get("delivered") is None
+      and w3b[-1].get("error_class") == "retry_exhausted"
+      and w3b[-1].get("id") == attempted != old, str(w3b[-1:]))
+check("the unrelated open row keeps its retry path (the settle never consumed it)",
+      not any(x.get("id") == old and x.get("delivered") is not False
+              for x in w3b[1:]), str(w3b))
+_p0 = len(POSTED)
+QUEUE[:] = ["deliver"]
+with redirect_stdout(io.StringIO()):
+    v3b1 = wf.notify(r3b, "run.failed", key="gen-one")
+check("the older generation still re-drives and lands",
+      v3b1 == "delivered" and len(POSTED) == _p0 + 1
+      and POSTED[-1] == {"tid": old, "outcome": "deliver"}, str(POSTED[-1:]))
+QUEUE[:] = ["retry"]
+with redirect_stdout(io.StringIO()):
+    v3b2 = wf.notify(r3b, "run.failed", key="gen-two")
+check("the settled attempt dedupes: nowhere-ever, zero POSTs",
+      v3b2 == "delivered" and QUEUE == ["retry"], str(v3b2))
+
+# ---------------- 3c. a prep raise: an unsent instance keeps its first wake ----
+# est-sy342.46 r1 (zap adversary): the carry publishes at the DELIVERY boundary,
+# not at identity resolution. A raise between tid resolution and the
+# _wake_deliver hand-off — an invalid-UTF-8 wake_protocol stamp: the proto
+# read_text catches only OSError — returns undelivered with ZERO POSTs, and the
+# exhausted ladder must settle nothing: settling the never-sent id would let
+# the dedupe law swallow this instance's first real wake (the probe reports
+# delivered with zero sends — the PR's own law inverted). The removed scan got
+# this shape right by construction: a prep row carries no id, so the scan could
+# never see an unsent instance.
+r3c = mk_run("defer-prep-fault")
+(r3c / "wake_protocol").write_bytes(b"\xff\xfe-not-a-valid-utf8-stamp")
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = ""    # last-boundary shape: one attempt
+_p0 = len(POSTED)
+QUEUE[:] = ["deliver"]                       # an eligible instance WOULD post
+buf = io.StringIO()
+with redirect_stdout(buf):
+    v3c = wf._notify_terminal(r3c, "run.failed", key="gen-unsent", nodes=NODES)
+w3c = wake_rows(r3c)
+check("a prep raise is reported undelivered, id-less, zero POSTs, no settle row",
+      v3c == "undelivered" and len(POSTED) == _p0 and QUEUE == ["deliver"]
+      and len(w3c) == 1 and w3c[0].get("error_class") == "notify_prep"
+      and "id" not in w3c[0]
+      and not any(x.get("delivered") is None for x in w3c), str(w3c))
+(r3c / "wake_protocol").write_text("runner-authored/v1")     # repaired stamp
+with redirect_stdout(io.StringIO()):
+    v3c1 = wf.notify(r3c, "run.failed", key="gen-unsent")
+check("the never-delivered generation keeps first-wake eligibility: one real POST",
+      v3c1 == "delivered" and len(POSTED) == _p0 + 1
+      and POSTED[-1]["outcome"] == "deliver"
+      and wake_rows(r3c)[-1].get("id") == POSTED[-1]["tid"]
+      and wake_rows(r3c)[-1].get("delivered") is True,
+      f"{v3c1} {POSTED[-1:]} {wake_rows(r3c)[-1:]}")
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+
+# ---------------- 3d. an in-adapter raise: entering the send is not a result ---
+# est-sy342.46 r2 (zap adversary, upheld by reconcile): _wake_deliver can raise
+# in its OWN preparation (endpoint config expansion, the native seam) — zero
+# POSTs, id-less notify_prep — so the carry must publish only when the attempt
+# RETURNS a disposition. An id carried from a raise inside the adapter settles
+# a never-POSTed instance, and the dedupe law swallows its first real wake: the
+# scan era's law, one layer deeper. This section is the in-adapter half that
+# 3c's wake_protocol fault (which raises BEFORE the call) cannot reach.
+r3d = mk_run("defer-adapter-fault")
+class _BoomNative:
+    SCHEMA = "fake-native/v1"
+    def deliver(self, sid, text, tid, home):
+        raise RecursionError("simulated self-referential platform config")
+_real_native = wf._native_wake
+wf._native_wake = lambda: _BoomNative()
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = ""    # last-boundary shape: one attempt
+_p1 = len(POSTED)
+QUEUE[:] = ["deliver"]
+with redirect_stdout(io.StringIO()):
+    v3d = wf._notify_terminal(r3d, "run.failed", key="gen-inadapter", nodes=NODES)
+w3d = wake_rows(r3d)
+wf._native_wake = _real_native
+check("an in-adapter raise is undelivered, id-less, zero POSTs, no settle row",
+      v3d == "undelivered" and len(POSTED) == _p1 and QUEUE == ["deliver"]
+      and len(w3d) == 1 and w3d[0].get("error_class") == "notify_prep"
+      and "id" not in w3d[0]
+      and not any(x.get("delivered") is None for x in w3d), str(w3d))
+with redirect_stdout(io.StringIO()):
+    v3d1 = wf.notify(r3d, "run.failed", key="gen-inadapter")
+check("the in-adapter-raised generation keeps first-wake eligibility: one real POST",
+      v3d1 == "delivered" and len(POSTED) == _p1 + 1
+      and POSTED[-1]["outcome"] == "deliver"
+      and wake_rows(r3d)[-1].get("id") == POSTED[-1]["tid"]
+      and wake_rows(r3d)[-1].get("delivered") is True,
+      f"{v3d1} {POSTED[-1:]} {wake_rows(r3d)[-1:]}")
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+
+# ---------------- 3e. mixed rungs: the settle closes the deferral it strands ---
+# est-sy342.46 r3 (R6/R8, zap adversary): a first rung that POSTs try-later but
+# loses its wake append leaves the deferral marker standing; a final rung that
+# raises before delivery is id-less, so no later miss can ever name the tid and
+# flip it (the flip loop lives in _notice_miss). The exhausted settle IS the
+# last boundary — docs/notice-ledger.md: a deferral becomes `dropped` when the
+# last attempt dies, never later than the runner. Without closing it here, the
+# marker promises a re-drive forever that the dedupe law already forbids: a
+# post-repair re-drive reports the settled tid nowhere-ever with zero POSTs and
+# the deferred row never resolves.
+r3e = mk_run("defer-mixed-rung")
+def _poison(text):
+    raise RecursionError("simulated final-rung in-adapter raise")
+_real_open_e = builtins.open
+_fault_e = [False]
+def _fail_append_e(path, mode="r", *a, **kw):
+    if _fault_e[0] and path == r3e / "wake.jsonl" and mode == "a":
+        _fault_e[0] = False
+        raise OSError(28, "simulated failed wake append")
+    return _real_open_e(path, mode, *a, **kw)
+_p3e0 = len(POSTED)
+QUEUE[:] = ["retry", _poison, _poison]           # rung 1 posts try-later; every
+                                                 # later rung dies before delivery
+_fault_e[0] = True
+builtins.open = _fail_append_e
+buf = io.StringIO()
+try:
+    with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+        v3e = wf._notify_terminal(r3e, "run.failed", key="gen-mixed", nodes=NODES)
+finally:
+    builtins.open = _real_open_e
+tid3e = POSTED[_p3e0]["tid"]                      # rung 1's attempted instance
+mk3e = [r for r in marker(r3e) if r.get("tid") == tid3e]
+check("mixed-rung shape: undelivered, one POST, settle rides the carried id",
+      v3e == "undelivered" and len(POSTED) == _p3e0 + 1
+      and wake_rows(r3e)[-1].get("error_class") == "retry_exhausted"
+      and wake_rows(r3e)[-1].get("id") == tid3e, f"{v3e} {wake_rows(r3e)}")
+check("the settle closes the stranded deferral as dropped (ledger contract)",
+      len(mk3e) == 1 and mk3e[0]["outcome"] == "dropped", str(marker(r3e)))
+_e3e = [e for e in miss_events(r3e) if e.get("event") == "notice.drop"]
+check("the abandonment names the loss where losses are read: one notice.drop"
+      " event from the flipped row's own fields, one WORKFLOW_NOTICE_DROP line",
+      len(_e3e) == 1 and _e3e[0].get("notice_event") == "run.failed"
+      and _e3e[0].get("error_class") == "native_retry"
+      and buf.getvalue().count("WORKFLOW_NOTICE_DROP") == 1,
+      f"{miss_events(r3e)} {buf.getvalue()[:200]}")
+_p3e = len(POSTED)
+QUEUE[:] = ["deliver", _poison]     # poison stands guard: a real POST means the
+                                    # dedupe law failed, not just a marker issue
+with redirect_stdout(io.StringIO()):
+    v3e1 = wf.notify(r3e, "run.failed", key="gen-mixed")
+check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs,"
+      " and the marker holds no open deferral",
+      v3e1 == "delivered" and len(POSTED) == _p3e0 + 1
+      and not any(r.get("outcome") == "deferred" for r in marker(r3e)),
+      f"{v3e1} {POSTED[-3:]} {marker(r3e)}")
+
+# ---------------- 3f. a dying REPORT may not relabel an accepted delivery ------
+# est-sy342.46 r4 (R6/R8, zap adversary): _wake_append's never-raises law IS
+# the contract, but the WORKFLOW_WAKE_RECORD_FAILED report inside its
+# `except OSError` can itself raise (EPIPE on stderr during runner shutdown).
+# The raise escaped into notify's broad handler — an accepted wake read as a
+# prep failure, the carry re-armed the ladder (a second POST of a delivered
+# notice), and exhaustion tombstoned retry_exhausted under the DELIVERED id:
+# the false-miss-at-the-settle-boundary class this PR exists to kill.
+r3f = mk_run("defer-report-fault")
+_real_open_f = builtins.open
+_fault_f = [False]
+def _fail_append_f(path, mode="r", *a, **kw):
+    if _fault_f[0] and path == r3f / "wake.jsonl" and mode == "a":
+        _fault_f[0] = False
+        raise OSError(28, "simulated failed wake append")
+    return _real_open_f(path, mode, *a, **kw)
+class _PipeDead:
+    def write(self, *a, **kw):
+        raise BrokenPipeError(32, "simulated EPIPE on the report")
+    def flush(self, *a, **kw):
+        raise BrokenPipeError(32, "simulated EPIPE on the report flush")
+_p3f = len(POSTED)
+QUEUE[:] = ["deliver", "deliver"]                # a re-drive would POST a SECOND
+_fault_f[0] = True                               # time; the fix leaves it unused
+builtins.open = _fail_append_f
+_real_err_f = sys.stderr
+sys.stderr = _PipeDead()
+try:
+    with redirect_stdout(io.StringIO()):
+        v3f = wf._notify_terminal(r3f, "run.failed", key="gen-report", nodes=NODES)
+finally:
+    sys.stderr = _real_err_f
+    builtins.open = _real_open_f
+check("accepted delivery + dead append + dead report: verdict stays delivered,"
+      " exactly one POST, no prep row, no tombstone, no deferral",
+      v3f == "delivered" and len(POSTED) == _p3f + 1 and len(QUEUE) == 1
+      and wake_rows(r3f) == []
+      and marker(r3f) == [],
+      f"{v3f} {POSTED[_p3f:]} {wake_rows(r3f)} {marker(r3f)}")
+
+# ---- 3g (r5 R6/R7): the never-raises law must survive the CLOSED-stream
+# class, and abandonment naming must be isolated per row and channel.
+# (a) two deferrals under the one attempted id + a stdout fault on the FIRST
+# WORKFLOW_NOTICE_DROP line: the second row's events.jsonl name must survive
+# the first row's stdout death (b3e0225 aborts the loop — one event, zero
+# lines; the fix reports 2 events, the fault counted, both rows dropped).
+# (b) the §3f twin where the report stream is CLOSED, not broken: a closed
+# text stream raises ValueError (no OSError relation), so the r4 guard alone
+# still escapes into notify's broad handler — accepted wake re-labeled, the
+# adapter re-entered, delivered id tombstoned. Red-first at b3e0225. ----
+class _OneDropFault(io.StringIO):
+    def __init__(self):
+        super().__init__()
+        self.faults = 0
+    def write(self, s):
+        if s.startswith("WORKFLOW_NOTICE_DROP") and not self.faults:
+            self.faults += 1
+            raise BlockingIOError(11, "simulated one-shot stdout fault on a drop line")
+        return super().write(s)
+
+class _ClosedErr(io.TextIOBase):
+    def write(self, *a):
+        raise ValueError("simulated closed stream")
+    def flush(self):
+        raise ValueError("simulated closed stream")
+
+r3g = mk_run("defer-name-fault")
+_p3g = len(POSTED)
+_buf3g = _OneDropFault()
+_real_deliver_3g = wf._wake_deliver
+_att3g = []
+def _transport_3g(rec, sid, text, tid, owner=None):
+    _att3g.append(tid)
+    if len(_att3g) == 3:
+        raise OSError(32, "simulated: final rung never returned a disposition")
+    rec["error_class"] = ["native_retry", "transport_error"][len(_att3g) - 1]
+    return False
+wf._wake_deliver = _transport_3g
+try:
+    with redirect_stdout(_buf3g):
+        v3g = wf._notify_terminal(r3g, "run.failed", key="gen-name",
+                                  graph={"nodes": []})
+finally:
+    wf._wake_deliver = _real_deliver_3g
+ev3g = miss_events(r3g)
+_mk3g = marker(r3g)
+check("3g abandonment survives a stdout fault per row and channel: BOTH rows' "
+      "notice.drop events land despite the first drop-line fault; both marker "
+      "rows dropped; the fault itself counted (silent-safe miss)",
+      len(_mk3g) == 2 and all(r.get("outcome") == "dropped" for r in _mk3g)
+      and len([e for e in ev3g if e["event"] == "notice.drop"]) == 2
+      and _buf3g.faults == 1
+      and len(set(_att3g)) == 1
+      and all(r.get("tid") == _att3g[0] for r in _mk3g),
+      f"{v3g} {ev3g} {_mk3g} faults={_buf3g.faults}")
+check("3g exactly ONE drop line reaches stdout — the faulted first write is "
+      "gone, the healthy second row's line lands (pre-fix: zero lines)",
+      sum(1 for l in _buf3g.getvalue().splitlines()
+          if l.startswith("WORKFLOW_NOTICE_DROP")) == 1, _buf3g.getvalue()[:200])
+r3g2 = mk_run("defer-closed-stderr")
+_p3g2 = len(POSTED)
+QUEUE[:] = ["deliver", "deliver"]
+_real_open_g = builtins.open
+class _FailAppendG:
+    def __init__(self):
+        self.armed = True
+    def __call__(self, path, mode="r", *a, **kw):
+        if self.armed and str(path).endswith("wake.jsonl") and mode == "a":
+            self.armed = False
+            raise OSError(28, "simulated ENOSPC at the disposition append")
+        return _real_open_g(path, mode, *a, **kw)
+_gf = _FailAppendG()
+builtins.open = _gf
+_real_err_g = sys.stderr
+sys.stderr = _ClosedErr()
+try:
+    with redirect_stdout(io.StringIO()):
+        v3g2 = wf._notify_terminal(r3g2, "run.failed", key="gen-closed", nodes=NODES)
+finally:
+    sys.stderr = _real_err_g
+    builtins.open = _real_open_g
+check("3g closed stderr (ValueError class, not OSError): accepted wake stays "
+      "delivered, exactly one POST, zero ledger rows (no tombstone of the "
+      "delivered id), no deferral",
+      v3g2 == "delivered" and len(POSTED) == _p3g2 + 1 and len(QUEUE) == 1
+      and wake_rows(r3g2) == [] and marker(r3g2) == [],
+      f"{v3g2} {POSTED[_p3g2:]} {wake_rows(r3g2)} {marker(r3g2)}")
+
+# ---- 3i (r6 R6): the APPEND itself is one layer deeper of the same law.
+# Under a non-UTF-8 default locale the ledger's f.write raises UnicodeEncode-
+# Error (a ValueError, no OSError relation): the OSError-only append guard let
+# it escape into notify's prep handler, re-labeling an ACCEPTED wake — and
+# THIS head's carry turns the relabel into a FALSE TOMBSTONE of the delivered
+# id (a delta the base never had: base mislabels too, but settles nothing).
+# A non-serializable field is the deterministic stand-in for the locale fault:
+# the same error class through the same seam, without interpreter env games.
+# Red-first at 51bf7cc9 (guard = except OSError); green with the widened
+# guard: delivered, ONE POST, zero ledger rows, no deferral, the miss loud on
+# stderr. ----
+r3i = mk_run("defer-encode-fault")
+_p3i = len(POSTED)
+_real_open_i = builtins.open
+class _FailAppendI:
+    def __init__(self):
+        self.armed = True
+    def __call__(self, path, mode="r", *a, **kw):
+        if self.armed and str(path).endswith("wake.jsonl") and mode == "a":
+            self.armed = False
+            raise UnicodeEncodeError("ascii", "\u2014", 0, 1,
+                                     "simulated C-locale ledger fault")
+        return _real_open_i(path, mode, *a, **kw)
+builtins.open = _FailAppendI()
+_real_err_i = sys.stderr
+_errbuf_i = io.StringIO()
+sys.stderr = _errbuf_i
+QUEUE[:] = ["deliver", "deliver"]
+try:
+    with redirect_stdout(io.StringIO()):
+        v3i = wf._notify_terminal(r3i, "run.failed", key="gen-locale", nodes=NODES)
+finally:
+    sys.stderr = _real_err_i
+    builtins.open = _real_open_i
+check("3i UnicodeEncodeError at the append (ValueError class): accepted wake "
+      "stays delivered, exactly one POST, zero ledger rows (NO false "
+      "tombstone of the delivered id), no deferral, and the record failure "
+      "is loud on stderr",
+      v3i == "delivered" and len(POSTED) == _p3i + 1 and len(QUEUE) == 1
+      and wake_rows(r3i) == [] and marker(r3i) == []
+      and "WORKFLOW_WAKE_RECORD_FAILED" in _errbuf_i.getvalue(),
+      f"{v3i} {POSTED[_p3i:]} {wake_rows(r3i)} {marker(r3i)} {_errbuf_i.getvalue()[:120]}")
+
+# ---------------- 3h (r6): a tid-CHANGING amend mid-ladder strands NOTHING -----
+# est-sy342.46 r6 (the deep reconcile at 0c9ac1d): the r3 abandonment named only
+# the tid carried in tid_out, so a deferral armed under tid A, followed by an
+# amend that recomputes the id to B before the final rung, closed B and left A's
+# rows `deferred` forever: the later miss's flip loop keys on B, no boundary of
+# the runner can ever name A again, and the marker promises a re-drive the
+# dedupe law already forbids — the exact stranding class this PR exists to kill,
+# one seam narrower than r3. The law, whole: the terminal settle is the LAST
+# boundary for every deferral ITS LADDER carried — whatever tid each rides, it
+# flips to `dropped` with the settle, named from its row's own fields (docs/
+# notice-ledger.md: a deferral may not outlive the runner). The abandonment
+# names exactly the ids that rode `tid_out` at a delivery-RESULT boundary —
+# NOT marker-wide, NOT event-wide: a deferral another arm holds (an open
+# cascade record, an armed trailing re-check) rides a tid this ladder never
+# carried, and the last-boundary drain owns that re-drive — the §8/§8b/§8c
+# fixtures. r6 measured the marker-wide read stealing that leg: §8's refused
+# and §8b's delivered faces red.
+r3h = mk_run("defer-tid-change")
+def _amend_r3h(_text=None):
+    (r3h / "graph.json").write_text(json.dumps(
+        {"name": "defer-tid-change", "nodes": NODES + [{"id": "extra", "type": "echo",
+                                                        "output": "y"}]}))
+    (r3h / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+_p3h = len(POSTED)
+QUEUE[:] = ["retry",                        # neighbour: gate.question defers under
+                                            # an armed trailing re-check
+            "retry",                        # rung 1 defers under A
+            _amend_r3h,                     # rung 2 POSTs A; the amend lands INSIDE
+            "retry"]                        # rung 3 rides B, retry_queued=False
+with redirect_stdout(io.StringIO()):        # the neighbour's admitted send: one
+    wf.notify(r3h, "gate.question", key="q",  # POST, deferred — the DRAIN's property,
+              node="g1", retry_queued=True)  # never the settle's
+NEIGH = POSTED[_p3h]["tid"]
+buf3h = io.StringIO()
+with redirect_stdout(buf3h):
+    v3h = wf._notify_terminal(r3h, "run.failed", nodes=NODES)
+w3h = wake_rows(r3h)
+_old3h, _new3h = POSTED[_p3h + 1]["tid"], POSTED[_p3h + 3]["tid"]
+check("3h fixture: the mid-ladder amend changed the computed tid (sends A,A,B)",
+      v3h == "undelivered" and _old3h != _new3h
+      and [p["tid"] for p in POSTED[_p3h + 1:_p3h + 4]] == [_old3h, _old3h, _new3h],
+      str(POSTED[_p3h:]))
+check("3h the settle still rides the ATTEMPTED id (r6 widens the abandon, "
+      "never the ledger stamp)",
+      w3h[-1].get("delivered") is None
+      and w3h[-1].get("error_class") == "retry_exhausted"
+      and w3h[-1].get("id") == _new3h, str(w3h[-1:]))
+check("3h the settle ends with ZERO open deferrals for its ladder: the OLD tid's "
+      "rows strand no promise — while a deferral another arm holds stands "
+      "(the last-boundary drain owns that re-drive)",
+      [r.get("outcome") for r in marker(r3h)] ==
+      ["deferred", "dropped", "dropped", "dropped"]
+      and marker(r3h)[0].get("tid") == NEIGH
+      and marker(r3h)[0].get("event") == "gate.question"
+      and not any(r.get("outcome") == "deferred" and r.get("event") == "run.failed"
+                  for r in marker(r3h)),
+      str(marker(r3h)))
+_drops3h = [e for e in miss_events(r3h) if e["event"] == "notice.drop"]
+check("3h every closed deferral is named where losses are read: the final "
+      "rung's drop plus one notice.drop event and one stdout line per flipped "
+      "row, from each row's own fields",
+      len(_drops3h) == 3 and all(e.get("notice_event") == "run.failed"
+                                 and e.get("error_class") == "native_retry"
+                                 for e in _drops3h)
+      and buf3h.getvalue().count("WORKFLOW_NOTICE_DROP") == 3,
+      f"{miss_events(r3h)} {buf3h.getvalue()[:250]}")
+
+# ---- 3j (r7 B1/B2): the closing leg must exist on EVERY terminal exit, and
+# the ledger view must not lag the marker. r6's abandonment fired only on the
+# EXHAUSTED exit, and its settle row named only the LAST carried id: replay
+# the A→(amend)→B shape with B=delivered and B=unavailable — A's deferrals
+# stranded `deferred` with unsettled=1 on both, and even on B=retry the
+# marker said `dropped` while A's LEDGER row stayed try-later (wake_tally
+# unsettled=1, no runner left). Fix: per-id settle rows on the exhausted leg
+# and a resolve leg on the other two exits. Reads BOTH views: marker rows AND
+# wfcommon.wake_tally. Red-first at e133fb72. ----
+def _amend_j(run):
+    def _hook(_text=None):
+        (run / "graph.json").write_text(json.dumps(
+            {"name": run.name, "nodes": NODES + [{"id": "extra", "type": "echo",
+                                                  "output": "y"}]}))
+        (run / "events.jsonl").open("a").write(
+            json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+    return _hook
+
+for _exit, _tok, _want in (("delivered", "deliver",
+                            {"delivered": 1, "missed": 1, "unsettled": 0,
+                             "suppressed": 0}),
+                           ("nowhere", "unavailable",
+                            {"delivered": 0, "missed": 2, "unsettled": 0,
+                             "suppressed": 0}),
+                           ("exhausted", "retry",
+                            {"delivered": 0, "missed": 2, "unsettled": 0,
+                             "suppressed": 0})):
+    rj = mk_run("defer-exit-" + _exit)
+    QUEUE[:] = ["retry", _amend_j(rj), _tok]
+    with redirect_stdout(io.StringIO()):
+        vj = wf._notify_terminal(rj, "run.failed", nodes=NODES)
+    _idA = POSTED[-3]["tid"]
+    _idB = POSTED[-1]["tid"]
+    _rowsj = [r for r in wake_rows(rj) if r.get("id") == _idA]
+    check(f"3j {_exit} exit closes the SUPERSEDED id on BOTH views: A's "
+          "marker rows left no deferral, A carries a settle row in the "
+          f"ledger, tally {_want}",
+          _idA != _idB
+          and not any(r.get("outcome") == "deferred"
+                      and r.get("event") == "run.failed" for r in marker(rj))
+          and _rowsj and _rowsj[-1].get("delivered") is None
+          and _rowsj[-1].get("error_class") == "retry_exhausted"
+          and wfcommon.wake_tally(rj) == _want,
+          f"{vj} {marker(rj)} {_rowsj[-1:]} {wfcommon.wake_tally(rj)}")
+
+# ---- 3k (r9 B1): a NON-MONOTONE id sequence settles by IDENTITY, not position.
+# The closing leg picked its exempt instance with `_ids[:-1]`, which assumes the id
+# the exit settled rides LAST in carry order. An amend whose events.jsonl read fails
+# open (the documented `_wake_rev` degradation: an unreadable ledger reads rev 0)
+# recomputes the id BACKWARD, so the delivered generation rides FIRST in dedupe
+# order: the slice tombstoned A over its own accepted delivery — the read model then
+# reports a wake that DID land as a miss — and left the genuinely superseded B
+# `deferred` with no boundary left to name it. The law: exclude `carried["tid"]`,
+# never a slice. Red-first at e1210a71 (A's last row delivered:null, tally
+# delivered=0/missed=1/unsettled=1).
+r3k = mk_run("defer-backslide")
+_ORIG3K = (r3k / "graph.json").read_text()
+
+
+def _amend_k(_text=None):                         # a readable amend: fp AND rev move
+    (r3k / "graph.json").write_text(json.dumps(
+        {"name": r3k.name, "nodes": NODES + [{"id": "extra", "type": "echo",
+                                              "output": "y"}]}))
+    (r3k / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+
+
+def _revert_blind_k(_text=None):                  # an amend the runner CANNOT read:
+    (r3k / "graph.json").write_text(_ORIG3K)      # the definition reverts (A→B→A)
+    with (r3k / "events.jsonl").open("ab") as _f:  # and the rev read fails open
+        _f.write(b"\xff-blind-amend\n")           # to rev 0 (F3, documented)
+
+
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0,0"   # four rungs
+QUEUE[:] = ["retry", _amend_k, _revert_blind_k, "deliver"]
+buf3k = io.StringIO()
+try:
+    with redirect_stdout(buf3k):
+        v3k = wf._notify_terminal(r3k, "run.failed", nodes=NODES)
+finally:                                          # repair the ledger for readers
+    (r3k / "events.jsonl").write_bytes(b"".join(
+        ln + b"\n" for ln in (r3k / "events.jsonl").read_bytes().splitlines()
+        if b"\xff" not in ln))
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"
+_A3K, _B3K = POSTED[-4]["tid"], POSTED[-2]["tid"]
+check("3k fixture: the blind amend recomputed the id BACKWARD (sends A,A,B,A "
+      "and the exit delivers the FIRST id)",
+      v3k == "delivered" and _A3K != _B3K
+      and [p["tid"] for p in POSTED[-4:]] == [_A3K, _A3K, _B3K, _A3K],
+      str(POSTED[-4:]))
+_a3k = [r for r in wake_rows(r3k) if r.get("id") == _A3K]
+_b3k = [r for r in wake_rows(r3k) if r.get("id") == _B3K]
+check("3k the exit settles its OWN id: A's last row stays delivered:true, B "
+      "gains the settle row, and the tally settles B without losing A",
+      _a3k[-1].get("delivered") is True
+      and _b3k[-1].get("delivered") is None
+      and _b3k[-1].get("error_class") == "retry_exhausted"
+      and wfcommon.wake_tally(r3k) == {"delivered": 1, "missed": 1,
+                                       "unsettled": 0, "suppressed": 0},
+      f"{_a3k[-1:]} {_b3k[-1:]} {wfcommon.wake_tally(r3k)}")
+_drops3k = [e for e in miss_events(r3k) if e["event"] == "notice.drop"]
+check("3k the marker agrees per id and names one loss: A resolves delivered, "
+      "the superseded B lands dropped with ONE notice.drop and one stdout line "
+      "(the accepted delivery gains no drop)",
+      [(r.get("outcome"), r.get("tid")) for r in marker(r3k)]
+      == [("delivered", _A3K), ("delivered", _A3K), ("dropped", _B3K)]
+      and len(_drops3k) == 1 and _drops3k[0].get("notice_event") == "run.failed"
+      and buf3k.getvalue().count("WORKFLOW_NOTICE_DROP") == 1,
+      f"{marker(r3k)} {_drops3k} {buf3k.getvalue()[:200]}")
+
+# ---- 3l (r9 B2): a SKIPPED exit attempted nothing, so it exempts nothing.
+# Suppression returns before the delivery-RESULT boundary, so the carry holds only
+# the earlier rung's id and the exit settled none of it — the slice exempted the one
+# id still open and A stranded `deferred` with unsettled=1 at terminal return: §3j's
+# class on the one exit §3j did not loop over. Red-first at e1210a71 (the deferred
+# run.done row survives; A's ledger row stays try-later).
+r3l = mk_run("defer-silent-exit")
+
+
+def _silent_amend_l(_text=None):                  # the amend SELECTS a committed
+    _n = NODES + [{"id": "v", "type": "echo", "output": "x"}]       # [SILENT] verdict
+    (r3l / "graph.json").write_text(json.dumps(                     # and moves fp+rev
+        {"name": r3l.name, "result": "v", "nodes": _n}))
+    _byid = {n["id"]: n for n in _n}
+    (r3l / "nodes" / "v.json").write_text(json.dumps(
+        {"status": "done", "output": "nothing to report [SILENT]",
+         "efp": wfcommon.efp(_byid, _byid["v"]),
+         "fp_rule_version": wfcommon.FP_RULE_VERSION}))
+    (r3l / "events.jsonl").open("a").write(
+        json.dumps({"ts": "amend", "event": "graph.amended"}) + "\n")
+
+
+_p3l = len(POSTED)
+QUEUE[:] = ["retry"]                              # neighbour: the DRAIN's deferral
+with redirect_stdout(io.StringIO()):
+    wf.notify(r3l, "gate.question", key="q", node="g1", retry_queued=True)
+NEIGH3L = POSTED[_p3l]["tid"]
+QUEUE[:] = ["retry", _silent_amend_l, "retry"]    # rung 2 POSTs A; the verdict lands
+                                                  # INSIDE it; rung 3 suppresses
+buf3l = io.StringIO()
+with redirect_stdout(buf3l):
+    v3l = wf._notify_terminal(r3l, "run.done", nodes=NODES)
+_A3L = POSTED[_p3l + 1]["tid"]
+_a3l = [r for r in wake_rows(r3l) if r.get("id") == _A3L]
+check("3l fixture: the amended successor is suppressed with NO second adapter "
+      "call (the ladder exits 'skipped' carrying one rung-1 id)",
+      v3l == "skipped" and QUEUE == ["retry"] and _A3L == POSTED[_p3l + 2]["tid"]
+      and any(r.get("suppressed") == "silent_marker" for r in wake_rows(r3l)),
+      f"{v3l} {QUEUE} {wake_rows(r3l)}")
+check("3l the skipped exit closes the id ITS LADDER carried on BOTH views: A "
+      "gains the settle row, no run.done marker row stays deferred, and the one "
+      "unsettled instance is the neighbour the last-boundary drain owns",
+      _a3l[-1].get("delivered") is None
+      and _a3l[-1].get("error_class") == "retry_exhausted"
+      and not any(r.get("outcome") == "deferred"
+                  and r.get("event") == "run.done" for r in marker(r3l))
+      and marker(r3l)[0].get("outcome") == "deferred"
+      and marker(r3l)[0].get("tid") == NEIGH3L
+      and wfcommon.wake_tally(r3l) == {"delivered": 0, "missed": 1,
+                                       "unsettled": 1, "suppressed": 1},
+      f"{v3l} {_a3l[-1:]} {marker(r3l)} {wfcommon.wake_tally(r3l)}")
+check("3l the closed deferral is named where losses are read: one notice.drop "
+      "event and one stdout line PER flipped row (both rungs armed a deferral "
+      "under A, so both are named)",
+      len([e for e in miss_events(r3l) if e["event"] == "notice.drop"
+           and e.get("notice_event") == "run.done"]) == 2
+      and buf3l.getvalue().count("WORKFLOW_NOTICE_DROP") == 2,
+      f"{miss_events(r3l)} {buf3l.getvalue()[:200]}")
 
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")

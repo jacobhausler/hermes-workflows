@@ -265,13 +265,14 @@ def _input_graph(args, *, run_id=False, library=False):
         # library_not_found nudge — the walk never raises, a typo never reads
         # as a silently broken entry.
         try:
-            raw = jload(_lib_read(args["from"]))   # F1 #14: legacy roots stay replayable
+            _probed = []
+            raw = jload(_lib_read(args["from"], _probed))   # F1 #14: legacy roots stay replayable
         except ValueError as e:
             return None, {"error": str(e)}
         entry = _common.library_entry(raw)
         graph = entry.get("graph")
         if graph is None:
-            return None, _from_unknown_error(args["from"])
+            return None, _from_unknown_error(args["from"], _probed)
         # l8i (instance-label-first law): an envelope's meta.description is
         # instance datum — inject it when the graph root has no non-empty one.
         _gd = graph.get("description")
@@ -570,8 +571,15 @@ def _reap_silent_death(r):
         for n in graph.get("nodes", []):
             paths = [(r / "nodes" / f"{n['id']}.json", None)]
             if n.get("fanout"):
-                paths.extend((p, p.name[len(n["id"]):-len(".json")].lstrip("."))
-                             for p in sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+                # est-sy342.40 (the ledger name law): the item half comes from
+                # wfcommon.fan_item_record_paths, which confirms the FULL id and
+                # a decimal index. The glob-and-strip shape claimed any
+                # `<id>.<digit>...json`, so the aggregate record of an
+                # independent node `fan.7report` was filed as item `7report` of
+                # the fan `fan` — one death wrote two claims, the second with an
+                # index no roster holds.
+                paths.extend((p, _idx) for _idx, p in
+                             _common.fan_item_record_paths(r, n["id"]))
             for p, idx in paths:
                 if _common.node_rec(r, n, byid)[0] != "pending":
                     continue   # committed truth (done/partial/failed) is never a false claim
@@ -835,7 +843,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install; gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -877,11 +885,11 @@ WORKFLOW_PARAMS = {
         "node": {"type": "string", "description": "steer/kill: target node id (steer: a pending node picks it up at spawn; a LIVE child pulls it at its next seam via its own inbox call — the prompt is never rewritten. kill: see action=kill)."},
         "text": {"type": "string", "description": "steer: the steering message."},
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
-        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, will_rerun, unchanged, invalidate_committed, graph_diff} ONLY — nothing is written, the runner is not touched. Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
+        "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
         "patch": {"type": "object", "description": "amend/diff: per-node field patch instead of resubmitting the whole graph: {\"nodes\": {\"<existing id>\": {\"<field>\": value}}, \"name\": str?} — shallow merge per node, null deletes a field; unknown ids, id changes, new nodes, and other top-level keys are refused by name. Exclusive with graph/graph_path. The patched graph goes through the FULL amend door (validation, CAS, frozen replay, preview); amends.jsonl still records the resolved full graph."},
         "accept_invalidate": {"type": ["boolean", "array"], "items": {"type": "string"}, "description": "amend: acknowledge the COLLATERAL receipts the write would newly invalidate — committed done/partial records whose own def the amendment does NOT edit but which get re-driven anyway (ancestor drift, re-pointing). Receipts on nodes the amendment's own def edits cover are AUTO-ACKED (the edit is the expressed intent; rows come classified `ack:\"def-edit\"`), and defaults-only amends gate on NOTHING (the blast radius compares author bytes, not post-bake churn — see references/operations.md §Amend for the efp consequence of churned defaults). Uncowered collateral refuses before graph.json/amends.jsonl/restart.request (error_type amend_invalidate_needs_ack) naming every receipt, unless this names them: true acks the whole set; a list of node ids must name every un-acked id. Records already stale under the current graph head (aftermath of an earlier acked amend) never re-gate. dry_run/diff previews the classified set as invalidate_committed; append-only amends need none."},
         "timeout": {"type": "number", "description": "wait: max seconds to block while a runner is live (default 600, capped 1800). Self-yields ~330s segments under the harness tool deadline with status+note — call wait again until terminal."},
-        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only; terminal payloads always include outputs."},
+        "detail": {"type": "string", "enum": ["full"], "description": "status/wait: 'full' attaches every committed node output and full spawn argv; the default is compact for every non-terminal run (running, pending, held, interrupted) — those waits carry output pointers (keys+bytes) only; terminal payloads always include outputs. amend/diff: 'full' returns today's payload — the unified graph_diff and per-node models/routes rows for EVERY node; the default preview stays small (est-sy342.51): lists + changed_fields (names+sizes) + route rows for changed/added nodes only."},
         "seats": {"type": "boolean", "description": "status: true attaches door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path} — the W0 admission door's ONE canonical answer to 'is the door open?', read from the shared create-rate ledger tail (est-ilnvx; est-sy342.34: create_failed outcomes arm the storm signal too, counted in create_recent). Unreadable ledger reads signal:unknown; the door never fabricates a number."},
         "plugin_dir": {"type": "string", "description": "doctor_version only: the plugin directory to read plugin.yaml/install.json from (default: this install's own dir). No other action reads it."},
         "apply": {"type": "boolean", "description": "gc (optional, default false): true cuts; the default is a DRY RUN that reports the plan and touches nothing (est-orcj9.305: dry cycle, then applied cycle)."},
@@ -1562,6 +1570,104 @@ def _route_liveness_ping(routes):
                          f"{', '.join(ids)} before dispatch")
     return notes
 
+def _echo_key(value):
+    """Canonical JSON of one route-entry value — the identity test for grouping, for
+    "identical across this row's nodes", and the total order over a field's variants.
+    est-sy342.20."""
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+def _routes_echo(routes):
+    """est-sy342.20: the GROUPED echo of resolved routes for run/validate replies.
+    The per-node routes dict stays the working truth through the gates (ping, quota,
+    enforcement mutate it in place); only the ECHO groups.
+
+    One row per DISTINCT RESOLVED ROUTE — (provider, model, liveness): what the run
+    actually obeys, and the unit ONE ping is billed under. Resolution rewrites an
+    alias/tier into its target pair and drops a redundant `provider/` prefix, so N
+    authored spellings can name one route; keying on the AUTHORED entry would echo
+    one row per spelling and re-inflate exactly the table this row asks to shrink.
+
+    A row states ONCE what is identical across every one of its nodes (`requested`,
+    `provider_override`, a dead route's `retry_after_s` — that wait belongs to THAT
+    route and never rides another row). A field whose nodes disagree, or that only
+    some nodes carry, rides `<field>_variants`: `[{"value": v, "nodes": [ids]}]`, one
+    element per distinct value — a value several nodes authored is stated once with
+    their ids, and a node named by no element simply lacks the field. The repetition
+    that dies is the repetition that was never information; no per-node fact is
+    dropped.
+
+    `note` is the ONE field deduplicated ACROSS rows: the first statement of a text
+    carries it, every later row or variant that would repeat it carries `note_ref` =
+    the anchoring node id of that statement (node ids are unique across the reply, so
+    the anchor names the statement, and a text is never referenced before it is
+    stated). Two un-pinnable route classes — a fully implicit node and a node naming
+    the configured default model — share one explanation; printing the 190-char note
+    twice is the same spam as printing it per node.
+
+    Order is TOTAL (collapse-to-one law): rows by (resolved, liveness) canonical
+    JSON, `nodes` and variant `nodes` in sorted node-id order, a field's variants in
+    canonical-JSON order of the value. Lossless: the per-node entry is the row's inline
+    fields, its `<field>_variants` spread over the named nodes, and any `note_ref`
+    resolved through the statement it names. 17 nodes on one seat-default route echo
+    1 row, not 17 near-identical 190-byte objects. The per-node shape stays untouched
+    on `amend` (its reply is a separate surface)."""
+    order = []              # group keys; rows are emitted in canonical order below
+    ids_by_key = {}         # key -> every node id resolving to it, sorted
+    resolved_by_key = {}    # key -> the ONE resolved route the key names
+    liveness_by_key = {}    # key -> (liveness value, was the key present)
+    fields_by_key = {}      # key -> {field: [(canonical json of value, value, node id)]}
+    for nid in sorted(routes or {}):
+        ent = routes[nid] or {}
+        key = (_echo_key(ent.get("resolved")), str(ent.get("liveness")),
+               "liveness" in ent)
+        if key not in ids_by_key:
+            order.append(key)
+            ids_by_key[key] = []
+            fields_by_key[key] = {}
+            resolved_by_key[key] = ent.get("resolved")
+            liveness_by_key[key] = (ent.get("liveness"), "liveness" in ent)
+        ids_by_key[key].append(nid)
+        for field, val in ent.items():   # EVERY node contributes, first included
+            if field in ("resolved", "liveness"):
+                continue
+            fields_by_key[key].setdefault(field, []).append((_echo_key(val), val, nid))
+    rows, stated_notes = [], {}          # note identity -> anchoring node id
+    for key in sorted(order):
+        ids = ids_by_key[key]
+        row = {}
+        if resolved_by_key[key] is not None:
+            row["resolved"] = resolved_by_key[key]
+        liveness, live = liveness_by_key[key]
+        if live:
+            row["liveness"] = liveness
+        for field in sorted(fields_by_key[key]):
+            vals = fields_by_key[key][field]
+            by_value = {}                # value json -> [value, [node ids]]
+            for vj, val, nid in vals:
+                by_value.setdefault(vj, [val, []])[1].append(nid)
+            if len(by_value) == 1 and len(vals) == len(ids):
+                vj, value = next((vj, g[0]) for vj, g in by_value.items())
+                if field == "note":
+                    if vj in stated_notes:
+                        row["note_ref"] = stated_notes[vj]
+                        continue
+                    stated_notes[vj] = ids[0]
+                row[field] = value
+                continue
+            els = []
+            for vj, value in sorted(by_value.items()):
+                if field == "note":
+                    if vj in stated_notes:
+                        els.append({"note_ref": stated_notes[vj], "nodes": value[1]})
+                        continue
+                    stated_notes[vj] = value[1][0]
+                els.append({"value": value[0], "nodes": value[1]})
+            row[field + "_variants"] = els
+        row["nodes"] = list(ids)
+        rows.append(row)
+    return rows
+
 def _liveness_hint_suffix(notes):
     """Dead-route copy appended to the run/amend hint (agent-visible, warn-and-surface):
     states the verdict AND the resolution-not-liveness caveat verbatim-flavored."""
@@ -2016,21 +2122,32 @@ def _packaged_general_root():
     Resolution order: runs_root library > legacy launch-root library > packaged."""
     return Path(__file__).resolve().parent / "library" / _GENERAL_PREFIX
 
-def _lib_read(name):
+def _lib_read(name, probed=None):
     """READ resolver mirroring find_run: resolved first, legacy only for an EXISTING
     graph absent from the resolved root, and — for `general/<name>` (#51) — the
     packaged starter set LAST. Returns the path whether or not it exists
-    (callers keep their own None/not-exists handling on the primary shape)."""
+    (callers keep their own None/not-exists handling on the primary shape).
+    est-orcj9.65 round 3: when `probed` is a list, every candidate path this
+    resolver STATS is appended in probe order — the library_not_found reply
+    reports the roots the lookup actually consulted, so a private shadow that
+    short-circuits the chain cannot be reported as "searched packaged"."""
     p = _lib_path(name)
+    if probed is not None:
+        probed.append(p)
     if not p.exists():
         n = str(name or "").strip().lower()
         if n.startswith(_GENERAL_PREFIX) and LIB_OK.match(n[len(_GENERAL_PREFIX):]):
             packaged = _packaged_general_root() / f"{n[len(_GENERAL_PREFIX):]}.json"
-            if packaged != p and packaged.exists():
-                return packaged
+            if packaged != p:
+                if probed is not None:
+                    probed.append(packaged)
+                if packaged.exists():
+                    return packaged
         elif LIB_OK.match(n):
             for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
                 legacy = twin / f"{n}.json"
+                if probed is not None:
+                    probed.append(legacy)
                 if legacy.exists():
                     return legacy
     return p
@@ -2789,6 +2906,8 @@ def act_validate(args):
     """Dry-run the door's validation pipeline WITHOUT liveness ping or any write:
     the same defaults fill, defect collection, and model/route policy run/amend do,
     in the same order, returning {ok, errors:[{node,field,msg,example}], resolved_routes}.
+    est-sy342.20: resolved_routes is the GROUPED echo — one row per distinct
+    (resolved, liveness) listing its `nodes`, the seat-default note once.
     #85: given run_id, the #85 artifact-admission guard additionally measures the
     declared artifact bytes against that run dir (the same law amend applies)."""
     graph, bad = _input_graph(args)
@@ -2828,7 +2947,7 @@ def act_validate(args):
         return {"ok": False, "error": err,
                 "errors": [{"node": None, "field": "model", "msg": err,
                             "example": None}]}
-    out = {"ok": True, "errors": [], "resolved_routes": routes,
+    out = {"ok": True, "errors": [], "resolved_routes": _routes_echo(routes),
            "hint": "validated only — nothing pinged or written; run it: workflow run graph=..."}
     # est-vj8m (#256 ask 2), UNION with s12 (#421): shape-p95 budget advisory
     # rides the SAME warnings channel, appended AFTER defaults fill so
@@ -3442,15 +3561,68 @@ def act_inbox(args):
             "hint": "list only — promotion to the library is the quartermaster's "
                     "operator-gated loop; consume off-box, door never auto-joins"}
 
-def _from_unknown_error(name):
-    """Name the missing recipe and optional alternatives without curation duties.
-    Closest names come from the same library walk used by explicit discovery."""
-    rows, _skipped, _quarantined = _library_rows()
+def _from_unknown_error(name, probed=()):
+    """Name the missing recipe and the roots this call actually consulted — facts,
+    never a command; closest names ride the same library walk discovery uses.
+
+    est-orcj9.65: both root sections read off work THIS call performed, so "the
+    library is empty" cannot mislead when the recipe sits on disk under another
+    root (the 2026-12-02 starvation symptom; verdict comments 7469283885 and
+    7482184323). `searched roots:` rides the resolver's probe record (`probed` —
+    the _lib_read path list; empty for a discovery-only miss, where act_library
+    runs no lookup at all; the private pair needs no probe, because the closest-name
+    walk stats both roots on every call) and carries packaged only when the lookup
+    probed inside it. `not searched:` names the fallback that never applied; a
+    private file the walk read and could not list is named with the walk's own
+    reason.
+
+    OPERATOR RULING, round 4 (verdict comment 7484085531; the lane owner owns the
+    shape): no recovery advice. The `re-ask with from=` / `run with from=` commands
+    stacked on the single tracked ask, and the packaged probe that predicted whether
+    another spelling would resolve, are deleted — every hold after the first
+    attacked that advice, and the reviewer followed the discovery reply's command
+    into the same malformed shadow that had just stopped the lookup. Lookup
+    precedence is untouched, and the reply path stats packaged not at all."""
+    rows, _skipped, quarantined = _library_rows()
     names = [r["name"] for r in rows]
     closest = _did_you_mean(name, names)
     err = (f"no library graph named {name!r}"
            + (f"; closest: {', '.join(closest)}" if closest else
               ("; the library is empty" if not names else "")))
+    n = str(name or "").strip().lower()
+    bare = n[len(_GENERAL_PREFIX):] if n.startswith(_GENERAL_PREFIX) else n
+    qualified = n.startswith(_GENERAL_PREFIX) and bool(LIB_OK.match(bare))
+    roots = _library_roots()
+    packaged = _packaged_general_root()
+    probed_paths = [Path(str(p)) for p in probed]
+    packaged_root = Path(str(packaged))
+    probed_packaged = any(p.parent == packaged_root for p in probed_paths)
+    searched = [f"{roots[0]} (resolved runs_root library)"]
+    if len(roots) > 1:
+        searched.append(f"{roots[1]} (legacy launch-root library)")
+    if probed_packaged:
+        searched.append(f"{packaged} (packaged general root)")
+    err += "; searched roots: " + ", ".join(searched)
+    if not probed_packaged:
+        err += f"; not searched: {packaged} (packaged general root)"
+        if not qualified:
+            err += ("; the packaged general root is read-only and answers only a"
+                    " 'general/<name>' ask")
+        elif not probed_paths:
+            err += ("; the library listing walks the private shelf only — the packaged"
+                    " root is consulted by an exact lookup")
+    # The stop point, as fact: the walk's quarantine record names the private file it
+    # read and could not list, and its `name` is the suffix-free relative path, so
+    # `_lib_entry_path` can resolve only that file (the walk's own first-seen law).
+    # When no record resolves (a directory or an unreadable root standing in its
+    # place), the fail-open os.path.exists probe names the probed path instead.
+    # Never a prediction about another spelling; never an instruction.
+    stuck = next((q for q in quarantined if str(q["name"]).lower() == n), None)
+    shelf_file = _lib_entry_path(stuck["name"]) if stuck else None
+    if stuck and shelf_file:
+        err += f"; the private {shelf_file} is on the shelf but {stuck['reason']}"
+    elif probed_paths and os.path.exists(str(probed_paths[0])):
+        err += f"; the private {probed_paths[0]} shadowed this lookup"
     out = {"error": err, "error_class": "library_not_found", "closest": closest,
            "hint": "workflow library lists recipes; run with graph or graph_path launches a one-off without saving"}
     return out
@@ -3714,13 +3886,13 @@ def act_run(args):
     # route_verified so the runner holds served_model to it at commit.
     _r = _route_enforcement(graph, routes, models=models)
     if _r:
-        return {"error": _r, "routes": routes}
+        return {"error": _r, "routes": _routes_echo(routes)}
     # run dry_run — the amend dry_run shape on the launch path: every gate above
     # (validate, bind, profile, policy, model resolve, quota, route enforcement) has
     # run; return their verdict WITHOUT touching the lane registry, creating a run
     # dir, or spawning a runner.
     if args.get("dry_run"):
-        out = {"ok": True, "dry_run": True, "models": models, "routes": routes,
+        out = {"ok": True, "dry_run": True, "models": models, "routes": _routes_echo(routes),
                "hint": "nothing written — re-run without dry_run to launch"
                        + _liveness_hint_suffix(_liveness_notes)}
         if _include_notes:
@@ -4003,7 +4175,7 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     # own writes are already proved and synced at this point; only an external
     # removal lands here).
     _raise_if_run_dir_vanished(r)
-    out = {"run_id": rid, "models": models, "routes": routes, "hint":
+    out = {"run_id": rid, "models": models, "routes": _routes_echo(routes), "hint":
             'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
             'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'
@@ -4859,6 +5031,105 @@ def _graph_unified_diff(old, new, max_lines=400):
             "changed_lines": sum(1 for ln in d if ln[:1] in "+-" and ln[:3] not in ("+++", "---"))}
 
 
+# est-sy342.50: the bounded reload watch on the applied-amend reply. The pump
+# consumes restart.request at its scheduler pass head (wf.py consume_markers):
+# at most one poll slice (_POLL_S 0.25 s) plus pass-head work after the marker
+# lands — the six measured consumes all landed ≤1 s after their graph.amended.
+# One tick plus margin is the bound the door waits for the runner's OWN
+# graph.reloaded line before it is allowed to answer "not observed"; the
+# honest copy stays exactly for the case where the bound really passes.
+# WORKFLOW_AMEND_RELOAD_WAIT_S retimes the bound (tests pause the fake runner
+# past it; 0 answers immediately, the pre-fix shape).
+AMEND_RELOAD_WAIT_S = 1.5
+AMEND_RELOAD_POLL_S = 0.05
+
+
+def _amend_reload_wait_s():
+    raw = str(os.environ.get("WORKFLOW_AMEND_RELOAD_WAIT_S") or "").strip()
+    if not raw:
+        return AMEND_RELOAD_WAIT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        return AMEND_RELOAD_WAIT_S
+    # est-sy342.50 (review): the bound is a DEADLINE — 'inf' parsed clean and
+    # made it unreachable, so the watch could wait forever for an event that
+    # may never come. A non-finite value is parser-rejected to the shipped
+    # default, the same fail direction as garbage (nan already fails >=).
+    return v if (v >= 0.0 and math.isfinite(v)) else AMEND_RELOAD_WAIT_S
+
+
+def _await_graph_reloaded(r, token, sha, wait_s=None, poll_s=AMEND_RELOAD_POLL_S):
+    """est-sy342.50 (review round 3, operator ruling 12-07): watch for the
+    reload THIS amend caused, bound by IDENTITY. `token` is the string THIS
+    amend wrote into restart.request — the new graph revision
+    "<amends_seq>:<sha16>", unique per applied amend because the amend
+    sequence moves even when the bytes come back (A->B->A->B re-presents
+    identical bytes); `sha` is the sha16 half. The runner echoes the marker's
+    own content into graph.reloaded as `amend` and stamps the sha256[:16] of
+    the bytes its load actually read as `sha`: only a row naming BOTH proves
+    the reload consumed THIS request and read THESE bytes. Content identifies
+    bytes, not an amend, so the delayed event of an older amend is rejected
+    by the identity — and because a row naming this request cannot predate
+    it, no byte offset or EOF sample is needed: the journal is scanned from
+    byte zero, and one that did not exist when the amend began (its first
+    rows are this apply's own) never disables the watch. Undecodable rows are
+    SKIPPED, never repaired and credited: strict per-row decode — a U+FFFD
+    inside a row is corrupt data, not observation material (a repaired `ts`
+    once rode the reply). Returns the event dict when it appears inside the
+    bound, else None: the watch can only ever ADD an observation, never
+    invent one; an unreadable journal is retried to the bound and answers
+    the honest not-observed, same fail direction as the ping matrix."""
+    if wait_s is None:
+        wait_s = _amend_reload_wait_s()
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            # Binary read, per-row STRICT decode: UnicodeDecodeError is a
+            # ValueError subclass, so the one handler skips both junk bytes
+            # and corrupt text. Review round 2 caught UnicodeDecodeError
+            # escaping the stream read and killing the applied-amend reply
+            # AFTER graph.json and restart.request were committed (the row
+            # must SKIP, not throw); round 3 caught a replacement-decoded
+            # row being CREDITED with a U+FFFD timestamp (the row must skip,
+            # not be repaired). Observation is advisory: a corrupt journal
+            # costs the observation, never the durable reply.
+            with open(Path(r) / "events.jsonl", "rb") as f:
+                for raw in f:
+                    try:
+                        ev = json.loads(raw.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    if (isinstance(ev, dict) and ev.get("event") == "graph.reloaded"
+                            and token is not None and ev.get("amend") == token
+                            and sha is not None and ev.get("sha") == sha):
+                        return ev
+        except OSError:
+            pass   # unreadable journal this pass: retry until the bound
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(poll_s)
+
+
+def _amend_touched(preview):
+    """est-sy342.51: the node set whose rows the compact amend preview carries.
+    Added or changed only — the rows an amendment actually moves; unchanged
+    siblings' routes were already reported when they launched (the ~60 KB
+    three-node-append field). Total order: sorted ids."""
+    return sorted(set(preview.get("added") or []) | set(preview.get("changed") or []))
+
+
+def _amend_echo_tables(models, routes, preview, full):
+    """est-sy342.51: the per-node tables an amend/diff reply echoes. detail=full
+    returns today's payload (every node); the default echoes the touched nodes
+    only, so the reply scales with the amendment, not the graph."""
+    if full:
+        return models, routes
+    keep = set(_amend_touched(preview))
+    return ({k: v for k, v in (models or {}).items() if k in keep},
+            {k: v for k, v in (routes or {}).items() if k in keep})
+
+
 def apply_node_patch(old_graph, patch_obj):
     """est-2del: per-node patch for amend — change a couple of fields without
     resubmitting the whole (multi-KB) graph. Pure + fail-closed:
@@ -4928,7 +5199,8 @@ def apply_node_patch(old_graph, patch_obj):
 def act_diff(args):
     """est-2del action=diff: the confirm surface for an amend — same door, same
     gates, dry_run FORCED true. Accepts patch or graph; returns the preview
-    (added/removed/changed/will_rerun) plus graph_diff; touches nothing."""
+    (added/removed/changed/changed_fields/will_rerun; the unified graph_diff
+    rides detail='full', est-sy342.51); touches nothing."""
     return act_amend(dict(args or {}, dry_run=True))
 
 
@@ -5109,11 +5381,20 @@ def act_amend(args):
                           "children under unchanged defs; the hot reload never re-launches them and "
                           "their commits land normally")
         _rz_note = " — " + "; ".join(_parts) + "."
+    _full = str(args.get("detail") or "").lower() == "full"
     if args.get("dry_run"):
-        return {"ok": True, "dry_run": True, "models": _models, "routes": _routes, **preview,
-                "graph_diff": _graph_unified_diff(old, new),
-                "hint": "nothing written — re-run without dry_run to apply"
-                        + _rz_note + _liveness_hint_suffix(_liveness_notes)}
+        # est-sy342.51: the default preview is compact — lists, changed_fields
+        # (names+sizes), routes for touched nodes only; the unified graph_diff
+        # (which quotes every baked defaults.context verbatim) rides
+        # detail=full, which returns today's payload exactly.
+        _echo_models, _echo_routes = _amend_echo_tables(_models, _routes, preview, _full)
+        out = {"ok": True, "dry_run": True, "models": _echo_models, "routes": _echo_routes,
+               **preview,
+               "hint": "nothing written — re-run without dry_run to apply"
+                       + _rz_note + _liveness_hint_suffix(_liveness_notes)}
+        if _full:
+            out["graph_diff"] = _graph_unified_diff(old, new)
+        return out
     # est-orcj9.141 (reworked per the #786 review): the author-error guard, scoped
     # to COLLATERAL. A def edit the amendment itself makes IS the expressed
     # intent — the documented amended-roster flow ("change a done node's def, it
@@ -5162,6 +5443,14 @@ def act_amend(args):
         if _stale:
             return _stale
         _base_rev = _graph_revision(r)
+        # est-sy342.50 (review round 3): no file-order boundary is sampled
+        # any more. The credit below is the amend's OWN identity — the new
+        # graph revision, carried in the restart.request this apply writes
+        # and echoed by the runner — and an event naming that identity
+        # cannot predate the amend that minted it. A journal that does not
+        # exist yet (a detached run's first amend: the door creates it with
+        # its own graph.amended row) therefore costs nothing: the watch
+        # reads from byte zero and only rows naming THIS request can credit.
         (r / "amends.jsonl").open("a").write(
             json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                         "old": jload(r / "graph.json"), "new": new,
@@ -5173,6 +5462,11 @@ def act_amend(args):
         tmp.write_text(json.dumps(new, ensure_ascii=False, indent=2))
         os.replace(tmp, r / "graph.json")
         _new_rev = _graph_revision(r)
+        # est-sy342.50 (review round 3): the FULL new revision is the identity
+        # the reload watch credits — the sha16 half names the bytes THIS amend
+        # wrote, the seq half makes the identity per-amend (A->B->A->B returns
+        # identical bytes under a newer sequence).
+        _new_sha = _new_rev.split(":", 1)[1] if _new_rev else None
         _common.append_event(r, "graph.amended")
     # est-2ek.1.641: an applied amend re-proves routes through this submit's
     # ping — bake the proved-alive receipts for the NEW defs (frozen replay-skip
@@ -5220,7 +5514,14 @@ def act_amend(args):
         mtmp = r / f"run.json.{os.getpid()}.tmp"
         mtmp.write_text(json.dumps(meta, ensure_ascii=False))
         os.replace(mtmp, r / "run.json")
-    (r / "restart.request").write_text("1")
+    # est-sy342.50 (review round 3): the marker CARRIES THE AMEND'S IDENTITY —
+    # the new graph revision — so the runner can echo WHICH request it consumed
+    # (content identifies bytes, not an amend). Atomic replace: the runner
+    # reads the content, and a truncate-then-write could hand it an empty
+    # identity and forfeit a real observation.
+    _rq = r / f"restart.request.{os.getpid()}.tmp"
+    _rq.write_text(_new_rev or "1")
+    os.replace(_rq, r / "restart.request")
     mode = _resume_after_action(r, consumed=lambda: not (r / "restart.request").exists())
     # est-sy342.21 ask 1: THE LANE VERDICT rides this response, not just events.jsonl.
     # A respawn started by this handoff dies at the boot clean-lane assert when a
@@ -5236,6 +5537,20 @@ def act_amend(args):
     # restart marker is observed gone; a live handoff names its re-drive
     # instead of promising automatic success.
     _observed = mode == "respawned" or (mode == "consumed" and not (r / "restart.request").exists())
+    # est-sy342.50: a hot reload keeps the runner ALIVE, so the death-watch
+    # above can never see it — watch the journal instead. Only when this reply
+    # would otherwise answer "not observed" (live mode with work scheduled):
+    # an inert amend owes no wait, a respawn owes none. The consumed handoff
+    # (review round: reload happened, then the runner exited inside the grace)
+    # gets a single no-wait scan instead — the event is durable BEFORE the
+    # death this door already observed, so the recorded timestamp rides the
+    # reply rather than being discarded with the runner.
+    _reload_ev = None
+    if (preview.get("will_rerun")
+            and (mode == "live" or (mode == "consumed" and _observed))):
+        _reload_ev = _await_graph_reloaded(
+            r, _new_rev, _new_sha,
+            wait_s=(0.0 if mode == "consumed" else None))
     if _observed and _lane_wreckage:
         applies = ("amend durable; the re-drive is BLOCKED by the clean-lane assert: "
                    + ", ".join(f"{o['node']}@{o['lane']} ({len(o['dirty'])} tracked change(s))"
@@ -5245,10 +5560,23 @@ def act_amend(args):
                 + " (or save a patch at the named bank_patch), then wait re-drives — "
                   "the graph swap itself is committed and stands")
     elif _observed:
-        applies = ("runner respawned; efp replay-skip re-runs changed nodes and everything downstream"
-                   if mode == "respawned" else
-                   "runner consumed the amend at its boundary; efp replay-skip re-runs changed nodes and everything downstream")
+        if mode == "consumed" and _reload_ev is not None:
+            applies = ("runner consumed the amend at its boundary; graph.reloaded at "
+                       + str(_reload_ev.get("ts") or "unknown")
+                       + "; efp replay-skip re-runs changed nodes and everything downstream")
+        else:
+            applies = ("runner respawned; efp replay-skip re-runs changed nodes and everything downstream"
+                       if mode == "respawned" else
+                       "runner consumed the amend at its boundary; efp replay-skip re-runs changed nodes and everything downstream")
         hint = "continuation is automatic and the owner session wakes at the next transition; wait only blocks to a boundary or revives an interrupted runner"
+    elif _reload_ev is not None:
+        # est-sy342.50: the reply the field deserved six times out of six —
+        # the consumption observed AT the door, quotable against events.jsonl
+        # by its own timestamp, and matched to THIS head's graph bytes.
+        applies = ("amend durable; live-runner consume OBSERVED: graph.reloaded at "
+                   + str(_reload_ev.get("ts") or "unknown")
+                   + "; efp replay-skip re-runs changed nodes and everything downstream")
+        hint = "the reload is on this run's events.jsonl; continuation is automatic and the owner session wakes at the next transition"
     elif preview.get("will_rerun"):
         applies = ("amend durable; live-runner consume NOT observed inside the handoff window"
                    if mode == "live" else
@@ -5260,7 +5588,8 @@ def act_amend(args):
     else:
         applies = "amend durable; nothing scheduled to re-run, no re-drive needed"
         hint = "nothing to follow: the replay-skip law re-runs no node for this graph and no runner is bound to it"
-    return {"ok": True, "models": _models, "routes": _routes, "applies": applies,
+    _echo_models, _echo_routes = _amend_echo_tables(_models, _routes, preview, _full)
+    return {"ok": True, "models": _echo_models, "routes": _echo_routes, "applies": applies,
             "graph_revision": _new_rev,   # #19: the new head — the token a next CAS writes against
             "hint": hint + _rz_note + _liveness_hint_suffix(_liveness_notes),
             # est-sy342.21 ask 1: the structured verdict rides whenever non-empty —
@@ -5465,16 +5794,30 @@ def act_redrive(args):
             if s_val == "failed" or (s_val == "pending" and dstat == "failed"):
                 re_drive.append(nid)              # committed failure, and a cancelled leg that
                 deletes.append(r / "nodes" / f"{nid}.json")   # re-drives by the #7 law anyway
-                for p in sorted((r / "nodes").glob(f"{nid}.[0-9]*.json")):
-                    irec = jload(p) or {}
-                    if not _common.record_efp_valid(irec, byid, n, memo=memo):
-                        continue                  # already stale: the runner treats it as pending
-                    if irec.get("status") in ("done", "partial", "skipped"):
-                        preserved.append({"node": nid, "item": p.stem[len(nid) + 1:],
-                                          "status": irec["status"], "at": _receipt_at(irec),
-                                          "efp": irec.get("efp")})
-                    elif irec.get("status") == "failed":
-                        deletes.append(p)         # only the failed leg re-runs; done legs stay
+                # est-sy342.40: the enumeration is the SAME computation the
+                # wave performs at dispatch (wfcommon.fan_item_replay_scan) —
+                # one definition of "what stands", answered here and honored
+                # there. Preservation is static-roster-scoped: a dynamic leg
+                # re-launches as one fresh captured pair (#692-F), so the
+                # door must not advertise a receipt the scheduler will
+                # re-commit. A committed `failed` fact (a cancel straggler's
+                # failed+cancelled record included — est-6226) re-drives,
+                # never preserves. Under `new-fingerprint-rerun` every
+                # preserved fact is stale-by-mode (stale == pending): the leg
+                # is archived AND unlinked, so the scheduler never learns the
+                # mode — disk state is the whole signal and the door's reply
+                # matches the spawn trace.
+                _pres_legs, _failed_legs, _started_legs = _common.fan_item_replay_scan(
+                    r, byid, n, memo=memo)
+                if mode == "new-fingerprint-rerun":
+                    deletes.extend(r / "nodes" / f"{nid}.{_stem}.json"
+                                   for _stem in _pres_legs)
+                else:
+                    for _stem, _irec in _pres_legs.items():
+                        preserved.append({"node": nid, "item": _stem,
+                                          "status": _irec["status"], "at": _receipt_at(_irec),
+                                          "efp": _irec.get("efp")})
+                deletes.extend(_failed_legs)      # only the failed leg re-runs; done legs stay
             elif s_val in ("done", "partial", "skipped"):
                 preserved.append({"node": nid, "status": s_val, "at": _receipt_at(rec or disk),
                                   "efp": (rec or {}).get("efp")})
@@ -5605,9 +5948,49 @@ def act_doctor_version(args):
     source_repo — the ORIGIN pack.py stamped ({version, source_commit,
     packaged_at, source_repo} is the whole sidecar, installed with the single
     package copy — one copy, no separate write step). A sidecar predating the
-    field still loads: source_repo:null,
-    honest absence, never an invented origin."""
+    field still loads: source_repo:null, honest absence, never an invented origin.
+
+    est-sy342.43: the same read now ALSO answers process truth, because FILE
+    truth alone lied once — a seat install swapped the files and the verb
+    reported the NEW version while the serving process still ran the OLD code.
+    Two channels, one payload, both version strings:
+      FILE truth (read from disk at CALL time, under plugin_dir, default this
+        install's dir): live_version, newest_packaged, source_commit,
+        source_repo, drift;
+      PROCESS truth (what THIS running door holds IN MEMORY):
+        door_version — wfcommon.CODE_VERSION, the version constant this process
+          carries (release tests pin it equal to plugin.yaml at each release);
+        reload_note — the #509 RELOAD BOUNDARY sentence when the file version
+          this reply reports and door_version are BOTH known and differ; ''
+          when they agree and '' when the reported file version is unknown —
+          never answered by borrowing the serving install's version. Derived
+          from the SAME manifest read that produced live_version, never a
+          second read of another install; the door's own unknown-key banner
+          keeps the serving-install meaning (it passes no file_version). When
+          plugin_dir names a directory that is NOT this install's, the note
+          names that directory and the restart advice is CONDITIONAL on that
+          directory serving the plugin; an unorderable version reads
+          "divergent" — the note degrades, it never raises and erases the
+          reply's provenance.
+        door_matches_disk — live_version == door_version: true or false ONLY
+          when both versions are known, null when the selected manifest
+          carries no version.
+    THE LIMIT, stated honestly: equal version strings do not PROVE equal code.
+    main between releases keeps one version across many commits and a dev tree
+    carries no install.json, so a same-version dev-tree edit is invisible to
+    this verb — it puts two version readings side by side (disk and memory);
+    it is not a byte-identity check of the running code."""
     d = Path(args["plugin_dir"]).expanduser() if args.get("plugin_dir") else HERE
+    # est-sy342.43: refuse the path AS GIVEN (main's own first act is this
+    # stat), then resolve once, strictly, and derive every path below from
+    # that one target. The as-given stat is what catches a broken walk on
+    # 3.11/3.12, where resolve(strict=True) collapses `<file>/..` unchecked.
+    if not (d / "plugin.yaml").is_file():
+        return {"error": f"no plugin.yaml under {d}"}
+    try:
+        d = d.resolve(strict=True)
+    except OSError:
+        return {"error": f"no plugin.yaml under {d}"}
     yaml_p, inst_p = d / "plugin.yaml", d / "install.json"
     if not yaml_p.is_file():
         return {"error": f"no plugin.yaml under {d}"}
@@ -5627,9 +6010,38 @@ def act_doctor_version(args):
             # est-opuob: a legacy three-key sidecar has no source_repo — .get
             # reads it null; the door never fabricates an origin.
             repo = rec.get("source_repo")
+    door_v = _common.CODE_VERSION
+    # Round 4 (review of 936a7401): the note may not advise a restart of the
+    # serving process when this call inspected some OTHER directory's
+    # manifest. Boundary-ness is real wherever the two reported strings
+    # split; the RESTART advice belongs only to the install that actually
+    # serves this process. Round 5: `d` is already the one resolved target
+    # bound before the reads, so this comparison and the manifest bytes above
+    # are about the same directory by construction.
+    _serving = d == HERE
+    # Round 3 (operator ruling): process truth is the version constant this
+    # module already holds in memory; file truth is the selected manifest's
+    # version, read from disk above at call time. Two strings, no import-
+    # machinery games — equal strings do not prove equal code (docstring).
+    matches = (live == door_v) if (live is not None and door_v) else None
     return {"live_version": live, "newest_packaged": packaged,
             "source_commit": commit, "source_repo": repo,
-            "drift": bool(packaged is not None and live is not None and packaged != live)}
+            "drift": bool(packaged is not None and live is not None and packaged != live),
+            "door_version": door_v,
+            # The note derives from `live` — the SAME file-version read this
+            # reply reports. An explicit None says the reported version is
+            # UNKNOWN, and the sentinel-signature door_reload_note keeps it
+            # silent (round-2 review finding 1: None was conflated with
+            # "omitted" and borrowed the serving install's version into
+            # another manifest's answer). Round 4: serving-ness and the
+            # inspected path ride the call so the restart advice is scoped to
+            # what this read could actually fix (RED-at-held legs P12a/P11a).
+            "reload_note": _common.door_reload_note(
+                live, file_is_serving_install=_serving, file_dir=str(d)),
+            # null when either side is unknown — no answer, never a
+            # fabricated match (round-2 review finding 3: the null fallback
+            # is pinned by the unversioned-manifest leg of the focused test).
+            "door_matches_disk": matches}
 
 
 _GC_RUNID_RE = re.compile(r"^\d{8}-\d{6}-")

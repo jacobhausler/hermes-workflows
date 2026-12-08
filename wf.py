@@ -1788,10 +1788,16 @@ def _wake_append(run, rec):
         with open(run / "wake.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         return True
-    except OSError as e:              # probe un-writable: loud on stderr, never fatal
-        print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
-              file=sys.stderr, flush=True)
-        return False
+    except Exception as e:            # est-sy342.46 r6 (R6): the APPEND itself
+        try:                          # may die ANY way — OSError (ENOSPC,
+            print(f"WORKFLOW_WAKE_RECORD_FAILED {run.name} {rec.get('event','?')} ({_wake_safe(e)})",
+                  file=sys.stderr, flush=True)
+        except Exception:             # EPIPE, CLOSED-stream ValueError) or a
+            pass                      # UnicodeEncodeError from a non-UTF-8
+        return False                  # locale (ValueError class, not OSError).
+                                      # Any append fault, like any report
+                                      # fault, must never change the delivery
+                                      # disposition the caller already earned.
 
 def _wake_rev(run):
     """Durable amendment generation: how many graph.amended events the run's own
@@ -2785,6 +2791,61 @@ def _notice_settle(run, tid):
     except Exception:
         pass
 
+def _notice_abandon(run, tids):
+    """est-sy342.46 r3 (R6/R8): the settle seam's twin of _notice_settle. A
+    deferral's life ends with the runner: docs/notice-ledger.md — it becomes
+    `dropped` when the last attempt dies, never later than the runner itself.
+    When the terminal ladder EXHAUSTS, the settle row is that last boundary;
+    no subsequent miss can name a deferral's tid and flip it after the runner
+    is gone (the flip loop lives in _notice_miss) — the marker would promise a
+    re-drive forever that the dedupe law already forbids. Close those rows as
+    dropped alongside the settle append, naming each loss on events.jsonl and
+    stdout exactly like _notice_miss does (est-sy342.46 r4: a flip the
+    loss-readers cannot see is a silent loss). r6 (est-tuabe): the r3 filter
+    named only the tid carried in tid_out["tid"], and an amend between an
+    early rung and the final one recomputes the id mid-ladder — the OLD tid's
+    rows strand with no boundary left to name them, the same class r3 killed
+    one seam wider. So the abandonment names EVERY id the ladder carried at a
+    delivery-result boundary (`tid_out["tids"]`): exactly the instances whose
+    rung-armed promises died with this ladder. NOT marker-wide and NOT
+    event-wide — a deferral another arm holds (an open cascade record, an
+    armed trailing re-check — the last-boundary drain's, §8/§8c) rides a tid
+    this ladder never carried, and flipping it here would steal the drain's
+    final re-drive (r6 measured it: a marker-wide read reds §8's refused and
+    §8b's delivered faces). Fail-open like every marker write."""
+    try:
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        flipped = []
+        for r in rows:
+            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                    and r.get("tid") in tids):
+                r["outcome"] = "dropped"
+                flipped.append(r)
+        if flipped:
+            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+            # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
+            # silent loss — name each closed deferral exactly like _notice_miss
+            # would, from the row's own fields, after the durable write. The
+            # ordinary path flipped its rows inside _notice_miss already, so
+            # this fires only for the abandonment and never duplicates.
+            # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
+            # forfeits its own line only; every flipped row's events.jsonl
+            # name is attempted regardless of an earlier stdout fault.
+            for r in flipped:
+                cls = r.get("class") or "unknown"
+                try:
+                    log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+                except Exception:
+                    pass
+                try:
+                    emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
 def _notice_drop_suffix(run):
     """The finalize line's tail (E11 acceptance: a later failed delivery
     appends notice_drop=<class> next to run.done) — the LAST recorded miss
@@ -2953,7 +3014,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         return [], {}
 
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
-           retry_queued=None):
+           retry_queued=None, tid_out=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
     (tests, CLI, tool hosts without a session env) writes NOTHING — the door's
     silent degradation, unchanged. The transition instance (B3 law) is a
@@ -2996,6 +3057,20 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     miss with a re-drive armed says
     notice.deferred with the retry handle; any other miss says notice.drop,
     the loss main reported.
+    `tid_out` (optional dict) receives the instance id AT THE DELIVERY-RESULT
+    BOUNDARY under `tid_out["tid"]` — the moment `_wake_deliver` RETURNS a
+    disposition (any tri-state), before the ledger append that records it — and
+    every such id of the call sequence accumulates under `tid_out["tids"]`
+    (est-sy342.46 r6: a mid-ladder amend can recompute the id, and the
+    abandonment must be able to name the earlier ones). An
+    attempt that raises in preparation (a corrupt stamp) or inside the adapter
+    (endpoint expansion, the native seam) POSTS nothing, learns no disposition,
+    and never rides the carry. The terminal ladder carries it
+    into the settle seam (est-sy342.46): the id a send attempted is what the
+    settle stamps, and the probe may not re-derive it from wake.jsonl, because
+    a dead append erases exactly the row a re-derive would need. The dict
+    persists across rungs: each rung that returns a disposition refreshes it, so the
+    id settled is the last one with a delivery result.
     Returns the attempt's verdict ("delivered" | "undelivered" | "skipped") for the park watchdog's strike feed (an undelivered wake is one dispatcher strike). The never-raises law is unchanged."""
 
     try:
@@ -3109,6 +3184,22 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         if event not in _WAKE_TEMPLATES:
             rec["catchall"] = True      # probe row is typed: template vs catch-all distinguishable
         rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner)   # tri-state row mirrors the outcome
+        if tid_out is not None:
+            tid_out["tid"] = tid     # the DELIVERY-RESULT boundary (est-sy342.46
+                                     # r2): only an attempt whose _wake_deliver call
+                                     # RETURNED a disposition rides the carry. A
+                                     # raise in notify's own prep or inside the
+                                     # adapter (endpoint expansion, the native seam)
+                                     # POSTs nothing and settles nothing; the publish
+                                     # sits BEFORE the append so a dead append still
+                                     # lets the POSTed id reach the settle (§3b).
+            tid_out.setdefault("tids", []).append(tid)   # est-sy342.46 r6 (est-tuabe):
+                                                         # the full list of ids the
+                                                         # ladder ATTEMPTED — an amend
+                                                         # can recompute the tid
+                                                         # mid-ladder, and every id
+                                                         # ever carried is a deferral
+                                                         # this ladder armed
         _wake_append(run, rec)
         # est-mnd (E10/E11): a SETTLED outcome (delivered or nowhere-ever —
         # the same classes the ledger dedupe treats as closed) moves the
@@ -3596,16 +3687,41 @@ def _rework_steering(run, nid, nodes):
                        json.dumps(face.get("feedback"), ensure_ascii=False, default=str)))
     return None
 
+def _rework_record_unlink(run, cid):
+    """Unlink one node's WHOLE committed ledger: the aggregate record AND its
+    fan-out item records (nodes/<id>.<i>.json — the stem shape
+    wfcommon.fan_item_replay_scan reads). est-sy342.40 (exact-head hold 1):
+    the wave now consults that scan for replay-preservation, so an
+    invalidation that dropped only `<id>.json` left the round-0 done legs
+    standing as preserved truth and the round's re-fan seeded instead of
+    running (test_rework_bounded_790 legE red at cf0a5b1b). The node's fact
+    lives in two file shapes; one hand must drop both. Invalidation lands
+    only at the round's transition points, so legs the round itself has
+    already committed recover by the ordinary scan on a mid-round resume.
+
+    The item half is the LEDGER NAME LAW, not a wildcard (exact-head hold 2 on
+    #835): `wfcommon.fan_item_record_paths` claims the records whose names carry
+    this node's FULL id and a decimal index. `glob(f"{cid}.[0-9]*.json")` looked
+    equivalent and was not — a valid graph may hold an independent node named
+    `fan.7report`, whose own aggregate record matches that pattern for the fan
+    `fan`, so a round that invalidated the fan deleted an unrelated node's
+    receipt and re-spawned it (test_rework_bounded_790 legE2, red at 340b3ad0)."""
+    _nd = Path(run) / "nodes"
+    for _p in [_nd / f"{cid}.json",
+               *(_p for _i, _p in wfcommon.fan_item_record_paths(run, cid))]:
+        try:
+            os.unlink(_p)
+        except OSError:
+            pass
+
+
 def _rework_invalidate(run, states, cids):
     """Unlink the committed records of `cids` and read the pass-state PENDING,
     so the SAME pass's ordinary ready pick re-drives them (the settle mechanism,
     reused for the round chain — a transition pass that launched nothing would
     fall through to `graph stuck`)."""
     for cid in cids:
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
+        _rework_record_unlink(run, cid)
         states[cid] = "pending"
 
 
@@ -3666,10 +3782,8 @@ def _rework_settle(run, n, byid, face, settled, inter=()):
         if cid in (nid, face["to"]) or cid in inter \
                 or isinstance((byid.get(cid) or {}).get("rework"), dict):
             continue
-        try:
-            os.unlink(Path(run) / "nodes" / f"{cid}.json")
-        except OSError:
-            pass
+        _rework_record_unlink(run, cid)   # est-sy342.40: WHOLE ledger, both
+                                          # file shapes (see the helper)
     rec = jload(run / "nodes" / f"{nid}.json", {}) or {}
     rec["rework"] = {"rounds": face["round"], "to": face["to"], "settled": settled}
     if settled == "exhausted":
@@ -4566,7 +4680,7 @@ def commit_item_record(run, node, byid, index, result):
     os.replace(tmp, np)   # atomic: the committed fact, or the prior record
     return rec
 
-def item_records_certified(run, node, byid, results):
+def item_records_certified(run, node, byid, results, replayed=()):
     """Validate an aggregate candidate against the CANONICAL per-item records on
     disk, re-read now (never trusted from memory). Returns (ok, problems): every
     item must have an efp-valid committed fact, and for every done/partial row
@@ -4580,13 +4694,23 @@ def item_records_certified(run, node, byid, results):
     record is stamped with a receipt_vs_parent line
     {claim_status, output_matches, problem, at}: the receipt (the item's own
     committed record) adjudicated against the parent's aggregate claim, durable
-    per item, re-stamped (never re-invented) on every certification pass."""
+    per item, re-stamped (never re-invented) on every certification pass.
+
+    est-sy342.40: `replayed` names the indices whose rows were seeded from
+    prior-generation receipts. A CLEAN adjudication of one is recorded by the
+    aggregate's own done (the receipt keeps its E17 line from its commit
+    boot — re-stamping would rewrite the bytes preservation is about), so no
+    stamp is written; a PROBLEM line still stamps and still refuses done,
+    because at that moment the byte-preservation premise is itself what
+    diverged."""
     problems = []
     def _stamp(i, rec, claim, problem, matches):
         """Persist the reconciliation line onto the item's own record (atomic
         tmp+replace, the commit idiom). Observer law: a stamp failure costs
         the ledger line, never the verdict — the problems entry already made
         the refuse decision from the pre-stamp bytes."""
+        if problem is None and i in replayed:
+            return                      # est-sy342.40: ratified, not re-stamped
         try:
             rec = dict(rec)
             rec["receipt_vs_parent"] = {
@@ -12528,9 +12652,86 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                                         setattr(p, "_wf_quorum_cancel", True)
                                     except Exception:
                                         pass
+            # ---------- est-sy342.40: ledger classification AT dispatch ----------
+            # The redrive door answers a same-fingerprint-resume with the
+            # per-item receipts it did NOT archive; the wave must honour that
+            # reply where it is spent — here. One scan (the door's own
+            # computation, wfcommon.fan_item_replay_scan) classifies every leg
+            # BEFORE any live work can contribute:
+            #   committed done/partial/skipped under a CURRENT efp -> SEEDED
+            #       row: no spawn, no item.started, no commit, no finish feed
+            #       — the record file stays byte-identical;
+            #   committed failed -> re-driven (the door archived+unlinked it;
+            #       a plain resume merges a fresh verdict over it);
+            #   `running` marker -> STARTED in the dead generation: re-driven
+            #       normally (adopt if the child lives, respawn otherwise),
+            #       and exempt from a cutoff this boot owes nothing to —
+            #       cancelling it DESTROYS the one ledger row whose loss
+            #       entails it, overwriting the evidence the recovery reads.
+            # Why scan-time and not "the source of the crossing row" (the
+            # exact-head hold on #820 at 5e77dbaf): seeding interleaves with
+            # live work under the pool, so the LAST COUNTED receipt
+            # establishes only the ORDER votes landed — never the PROOF that
+            # the standing receipts ALONE reached quorum. A mixed cutoff lets
+            # genuinely new work through on vote order. The unsafe inference
+            # dies with its premise: the cutoff's source is decided once,
+            # before the first spawn, and is order-independent by
+            # construction.
+            replayed_idx = set()
+            started_marker = set()
+            _never = threading.Event()          # wave-local: never set
+            if not dynamic_fanout:
+                _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
+                    run, byid, node)
+                for _stem, _irec in _pres.items():
+                    if not (0 <= int(_stem) < len(items)):
+                        continue            # roster shrank under a drifted def
+                    _i = int(_stem)
+                    results[_i] = {"status": _irec.get("status"), "item": items[_i],
+                                   "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
+                                   "attempts": _irec.get("attempts") or 0,
+                                   "attempts_log": _irec.get("attempts_log") or [],
+                                   "skey": _irec.get("skey"),
+                                   "log_path": _irec.get("log_path"),
+                                   "replayed": True}
+                    replayed_idx.add(_i)
+                    if _irec.get("status") == "done":
+                        done_count[0] += 1
+                started_marker = {int(s) for s in _started_legs}
+            # A cutoff whose quorum is satisfied by the standing receipts
+            # ALONE fires the same cancel branch the first live completion
+            # would fire: the replayed legs do NOT skip the transition, they
+            # reach it before it (the cycle-2 law, order-free). Started legs
+            # recover; every other unstarted leg lands as a cancelled record
+            # exactly as at any other cutoff.
+            replay_only = (race and done_count[0] >= quorum
+                           and any(x is None for x in results))
+            if replay_only:
+                _full = (explicit_quorum is not None
+                         or drain_window["s"] is not None)
+                if _full and drain_window["s"] > 0:
+                    _arm_drain_once()
+                elif _full:
+                    _cancel_stragglers()
+                else:
+                    _cancel_stragglers(kill_inflight=False)
             def one(i, item):
                 # an item's own `goal` wins over the fan-out template (papercut 2026-09-22:
                 # items[].goal was silently ignored, children got the placeholder template)
+                if i in replayed_idx:
+                    # est-sy342.40: the committed fact IS the row — no spawn,
+                    # no start/finish event, no commit, no cell feed (a seeded
+                    # member is not this boot's work; a celled wave's ledger
+                    # must not double-count a leg banked in a prior boot).
+                    return
+                # est-sy342.40: ELIGIBILITY to continue past a cancellation is
+                # its own fact, separate from WHY fresh work is cancelled (the
+                # hold's direction): a leg whose `running` marker stands while
+                # the cutoff owes nothing to this boot rides a never-set
+                # sentinel — stop and lane-kill still land on it; only the
+                # cutoff's origin is held off, and its origin is already
+                # settled (no re-litigating per spawn, no PID test, no wait).
+                _cancel_ev = _never if (replay_only and i in started_marker) else fo_cancel
                 own = (item.get("goal") if isinstance(item, dict) and isinstance(item.get("goal"), str) and item["goal"].strip()
                        else None)
                 tmpl = own if own is not None \
@@ -12583,7 +12784,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # sprint101 #12: per-item prompt = node goal + item goal, so the
                     # shared mission travels with every item (no 'unused' placeholder).
                     goal = node["goal"] + "\n\n" + goal
-                if meta["_stop"].is_set() or fo_cancel.is_set() or _lane_killed(run, nid):
+                if meta["_stop"].is_set() or _cancel_ev.is_set() or _lane_killed(run, nid):
                     r = {"status": "failed", "item": item, "error": "stopped before launch",
                          "error_class": "killed" if _lane_killed(run, nid) else "cancelled",
                          "attempts": 0, "attempts_log": [], "ms": 0}
@@ -12619,14 +12820,14 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 def _book_launch():
                     launch_ts[i] = time.time()
                 def _spawn(resume_preamble="", **kw):
-                    spent = _honor_retry_window(meta, nid, i, cancel=fo_cancel,
+                    spent = _honor_retry_window(meta, nid, i, cancel=_cancel_ev,
                                                 node=node)   # est-9ceqc: resume honors the persisted window; est-9qhpf: the bound gates EVERY first spawn
                 # rebase-union @wake-147: #582 metered **kw + est-9qhpf spent-gate both preserved
                     if _lane_killed(run, nid):
                         return {"status": "failed", "error": "killed by lane kill before launch",
                                 "error_class": "killed", "ms": 0,
                                 **(_lane_kill_endtree(meta, nid) or {})}
-                    if meta["_stop"].is_set() or fo_cancel.is_set():
+                    if meta["_stop"].is_set() or _cancel_ev.is_set():
                         return {"status": "failed", "error": "cancelled at quorum",
                                 "error_class": "cancelled", "ms": 0}
                     # 790c6ad ADOPT-NOT-RESPAWN: on a resumed runner the item's
@@ -12643,7 +12844,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                             return {**memo, **_profile_evidence(node)}   # this pid's answer was already harvested
                         adopted = _adopt_child(meta, node, i, child,
                                                fo.get("schema") or node.get("schema"),
-                                               fo_cancel=fo_cancel)
+                                               fo_cancel=_cancel_ev)
                         return {**adopted, **_profile_evidence(node)}
                     if spent is not None:
                         # est-9qhpf (B1): persisted lifetime attempts already
@@ -12679,7 +12880,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return run_child(meta, node, byid, goal, node.get("context", ""),
                                      fo.get("schema") or node.get("schema"), steering=steering,
                                      skey=sk, inputs=inputs_txt, index=i, resume_preamble=resume_preamble,
-                                     seat_cancel=fo_cancel, seat_hold=held,
+                                     seat_cancel=_cancel_ev, seat_hold=held,
                                      seat_admit_lock=lock,
                                      cue_sink=census["injected"], **kw)
                 def spawn(resume_preamble="", **kw):
@@ -12694,7 +12895,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     return r
                 try:
                     r = _drive_retry_ladders(meta, spawn, "item", {"node": nid, "index": i},
-                                             node, cancel=fo_cancel)
+                                             node, cancel=_cancel_ev)
                 except Exception as e:
                     r = {"status": "failed", "error": f"worker crashed: {type(e).__name__}: {e}",
                          "error_class": "crashed", "ms": 0}
@@ -12952,7 +13153,8 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     # THIS gate, a `done` with claimed-complete results over a
                     # still-running or committed-failed individual record is
                     # structurally impossible.
-                    ok, problems = item_records_certified(run, node, byid, results)
+                    ok, problems = item_records_certified(run, node, byid, results,
+                                                          replayed=replayed_idx)
                     if not ok:
                         merged_rec = {"status": "failed",
                                       "error": "fan-out aggregate refused: per-item records do not "
@@ -14013,9 +14215,23 @@ class Run:
     """Mutable graph snapshot; hot-reloadable at wave boundaries."""
     def __init__(self, run):
         self.run = run
+        self.sha = None
         self.reload()
     def reload(self):
-        self.graph = jload(self.run / "graph.json")
+        # est-sy342.50 (review): name the BYTES loaded. The applied-amend door
+        # credits a graph.reloaded event only when it names the sha256[:16] of
+        # THIS amend's head — an in-flight reload that parsed pre-amend bytes
+        # and logs late must not be credited, so the identity is taken from the
+        # exact bytes this load read, never recomputed from the file after the
+        # fact. Unreadable/corrupt: sha=None and the ORIGINAL jload failure
+        # surface stands (honest no-identity, same fail direction).
+        try:
+            data = (self.run / "graph.json").read_bytes()
+            self.graph = json.loads(data.decode("utf-8"))
+            self.sha = hashlib.sha256(data).hexdigest()[:16]
+        except (OSError, ValueError):
+            self.graph = jload(self.run / "graph.json")
+            self.sha = None
         self.nodes = wfcommon.workflow_nodes(self.graph)
         self.byid = {n["id"]: n for n in self.graph["nodes"]}
 
@@ -14358,10 +14574,23 @@ def main(run_id):
                   # #85: a hot-reloaded graph re-passes the artifact-admission
                   # guard against the live run dir before it is accepted.
                   and not admission_ledger_errors(g2, run_dir=run))
+            # est-sy342.50 (review round 3): the marker's content IS the
+            # identity of the amend that wrote it (the new graph revision).
+            # Read it BEFORE the unlink and echo it into graph.reloaded, so
+            # the door can tell WHICH request this reload consumed — content
+            # identifies bytes, not an amend. An older door wrote "1"; the
+            # echo is honest either way and matches nothing the new door
+            # would credit.
+            try: _amend_id = (run / "restart.request").read_text(encoding="utf-8")
+            except OSError: _amend_id = None
             try: (run / "restart.request").unlink()  # consume AFTER parsing, always
             except OSError: pass
             if ok:
-                rs.reload(); exit_graph[0] = rs.graph; log(run, "graph.reloaded")
+                # est-sy342.50 (review): the event also names the sha256[:16]
+                # of the graph.json bytes rs.reload() actually read — the PAIR
+                # (request identity, loaded bytes) the door credits.
+                rs.reload(); exit_graph[0] = rs.graph
+                log(run, "graph.reloaded", sha=rs.sha, amend=_amend_id)
                 # bd_2026-11-13-oaro (session_wake_matrix law): one gate.held
                 # per PARK GENERATION, no per-tick noise. Hold-announcement
                 # memory is generation-scoped — after a reload the gate may
@@ -15440,45 +15669,110 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     if graph is None and nodes is not None:
         graph = {"nodes": nodes}
     delays = _wake_terminal_retry_delays()
-    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays))
+    carried = {}
+    out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays),
+                 tid_out=carried)
     if out == "undelivered":
         for i, delay in enumerate(delays):
             time.sleep(delay)
             out = notify(run, event, key=key, graph=graph,
-                         retry_queued=i + 1 < len(delays))
+                         retry_queued=i + 1 < len(delays), tid_out=carried)
             if out != "undelivered":
                 break
     if out == "undelivered":
-        _notify_terminal_exhausted(run, event)
+        _notify_terminal_exhausted(run, event, carried.get("tid"),
+                                   carried.get("tids"))
+    else:
+        # est-sy342.46 r7 (B1): the settle is the last boundary for EVERY
+        # deferral this ladder carried, on EVERY terminal exit — not only the
+        # exhausted one. A delivered/nowhere-ever exit settles its OWN id
+        # (disposition row + _notice_settle / _notice_miss); any EARLIER id an
+        # amend recomputed away ends here too, or its promise outlives the
+        # runner with nothing armed. Ids the ladder never carried (cascade
+        # records, trailing re-checks) stay the last-boundary drain's — §8/§8b.
+        _ids = [t for t in dict.fromkeys((carried.get("tids") or [])
+                                        + [carried.get("tid")]) if t]
+        # est-sy342.46 r9 (B1): the exempt instance is picked by IDENTITY, not by
+        # position. A slice assumed the id the exit settled rides LAST in carry
+        # order; an amend whose events.jsonl read fails open (the documented
+        # _wake_rev degradation: an unreadable ledger reads rev 0) recomputes the
+        # id BACKWARD, so the delivered generation rides FIRST in dedupe order —
+        # the slice then tombstoned an ACCEPTED delivery (the read model reported
+        # a wake that landed as a miss) and left the genuinely superseded id
+        # deferred with no boundary left to name it. The id the exit settles is
+        # the one its own delivery result published: carried["tid"] — and only
+        # when the exit IS such a result. r9 (B2): a "skipped" exit (the [SILENT]
+        # marker, a wake tier, the notice funnel) returns BEFORE that boundary,
+        # so it attempted nothing, settled nothing, and exempts nothing: every
+        # id the ladder carried closes, or a rung-armed deferral outlives the
+        # runner with no boundary left — §3j's class on the one exit §3j did not
+        # loop over.
+        _exit_tid = carried.get("tid") if out != "skipped" else None
+        _prior = [t for t in _ids if t != _exit_tid]
+        for t in _prior:                    # ledger view: close the open row
+            try:                            # under the dedupe law, per id
+                _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                                   "id": t, "delivered": None,
+                                   "error": "terminal ladder closed the instance "
+                                            f"(exit={out})",
+                                   "error_class": "retry_exhausted"})
+            except Exception:
+                pass
+        if _prior:
+            _notice_abandon(run, set(_prior))
     return out
 
 
-def _notify_terminal_exhausted(run, event):
+def _notify_terminal_exhausted(run, event, tid, tids=None):
     """est-sy342.22: the exit ladder ran out — SETTLE the instance that was
-    ATTEMPTED. The id comes back from the ladder's LAST try-later wake row,
-    never recomputed from the current graph: an amend landing during the
-    final send mints a generation that was never attempted, and stamping IT
-    closes the wrong row and dedupes the new generation's first wake (r807
-    must_fix 2 — main sends it). The settle row (delivered:None, error_class
-    retry_exhausted) closes the open row under the ledger's dedupe law, so an
-    owner reading wake.jsonl alone sees the final observed outcome on a run
-    with no boundary left. The LOSS itself was already named on marker/events/
-    stdout by the final attempt, whose retry_queued=False said nothing more
-    will re-drive. Fail-open: no attempted id, no settle row — the miss stays
-    visible as a try-later row exactly as before this seam."""
-    try:
-        rows, _ = _wake_ledger_read(run)
-        tid = next((r.get("id") for r in reversed(rows)
-                    if r.get("event") == event and r.get("delivered") is False
-                    and r.get("id")), None)
-        if tid is None:
-            return
-        _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
-                           "id": tid, "delivered": None,
-                           "error": "terminal retry ladder exhausted",
-                           "error_class": "retry_exhausted"})
-    except Exception:
-        pass
+    ATTEMPTED. The id is the one the LAST send carried, handed through the
+    ladder's `tid_out` seam; est-sy342.46 removed the ledger scan that used to
+    re-derive it. A scan settles the WRONG instance when a dead append left
+    the attempted row never recorded (WORKFLOW_WAKE_RECORD_FAILED): the stamp
+    rides an older open row, closes its retry path, and the instance the send
+    actually attempted stays nowhere in the probe (r807d carried follow-up,
+    reproduced by the append-fault adversarial). Never recomputed from the
+    current graph either: an amend landing during the final send mints a
+    generation that was never attempted, and stamping IT closes the wrong row
+    and dedupes the new generation's first wake (r807 must_fix 2 — main sends
+    it). The settle row (delivered:None, error_class retry_exhausted) closes
+    the open row under the ledger's dedupe law, so an owner reading wake.jsonl
+    alone sees the final observed outcome on a run with no boundary left. The
+    LOSS itself was already named on marker/events/stdout by the final
+    attempt, whose retry_queued=False said nothing more will re-drive.
+    Fail-open: no attempted id, no settle row — the miss stays visible as a
+    try-later row exactly as before this seam. The settle is also the LAST
+    boundary for the marker side: every deferral this ladder carried — the
+    earlier tids a mid-ladder amend recomputed included — resolves to
+    `dropped` here (est-sy342.46 r3/r6; _notice_abandon). r7: the settle rows
+    cover EVERY carried id (the ledger view must not lag the marker), and the
+    delivered/nowhere-ever exits gained the same closing leg in
+    _notify_terminal — no terminal exit may leave a ladder-owned deferral
+    open."""
+    if tid is None:
+        return
+    # est-sy342.46 r7 (B2): EVERY id this ladder carried gets the settle row,
+    # not just the last — a marker that says `dropped` while the ledger row
+    # stays try-later splits the two persisted views, and wake_tally then
+    # reports unsettled=1 with no runner left to settle it. Rows land in carry
+    # order; the last id (the one the final send attempted) rides last.
+    for t in [x for x in dict.fromkeys(list(tids or []) + [tid]) if x]:
+        try:
+            _wake_append(run, {"ts": now(), "event": event, "run_id": run.name,
+                               "id": t, "delivered": None,
+                               "error": "terminal retry ladder exhausted",
+                               "error_class": "retry_exhausted"})
+        except Exception:
+            pass
+    _notice_abandon(run, set(tids or []) | {tid})  # est-sy342.46 r3/r6: the
+                               # settle IS the last boundary for every deferral
+                               # this ladder carried — each resolves to dropped
+                               # here or never will. A tid-changing amend
+                               # mid-ladder leaves the earlier ids unnameable
+                               # by any later flip; deferrals of other arms
+                               # (cascade records, trailing re-checks) ride
+                               # tids this ladder never carried and the
+                               # last-boundary drain owns them.
 
 
 # ---------- CLI: validate (issue #474) ----------
@@ -15544,10 +15838,48 @@ def _cli_validate(argv):
     elif res.get("ok"):
         print(f"VALID ok {graph_path.name} — {res.get('hint') or 'validated only'}")
         _routes = res.get("resolved_routes") or {}
-        for _nid, _pair in (sorted(_routes.items()) if isinstance(_routes, dict) else []):
-            _r = (_pair or {}).get("resolved") or {}
+        # est-sy342.20: the echo groups by RESOLVED route (one row per distinct
+        # route listing its node ids); the pre-grouping dict shape still prints.
+        _rows = (_routes if isinstance(_routes, list)
+                 else [dict(ent, nodes=[nid]) for nid, ent in sorted(_routes.items())])
+        _seen_notes = set()
+        for _row in _rows:
+            _r = (_row or {}).get("resolved") or {}
             if _r.get("model"):
-                print(f"  {_nid} -> {_r.get('provider') or '?'}/{_r['model']}")
+                print("  " + ", ".join(sorted(_row.get("nodes") or []))
+                      + f" -> {_r.get('provider') or '?'}/{_r['model']}")
+                # Differing authored spellings stay visible: the grouped line says
+                # what the run OBEYS, these lines say what the author WROTE. A
+                # spelling identical to the resolved route adds nothing.
+                _auth = ([(_row["requested"], _row.get("nodes") or [])]
+                         if _row.get("requested") is not None else [])
+                _auth += [(_e.get("value"), _e.get("nodes") or [])
+                          for _e in _row.get("requested_variants") or []]
+                for _req, _ids in _auth:
+                    if not isinstance(_req, dict):
+                        continue        # honest shape guard; the door only writes dicts
+                    if (_req.get("provider") == _r.get("provider")
+                            and _req.get("model") == _r.get("model")):
+                        continue
+                    # Print the author's OWN bytes under their OWN labels. The model byte
+                    # may already carry the provider prefix ("openai/m-1" beside provider
+                    # "openai"), and the resolver STRIPS that prefix — so joining the two
+                    # fields here re-adds what resolution removed and reports a token
+                    # (openai/openai/m-1) that resolves to a THIRD, unroutable pair. An
+                    # omitted provider stays unprinted rather than wearing a guessed one.
+                    _line = "      " + ", ".join(sorted(_ids)) + " authored"
+                    if _req.get("provider"):
+                        _line += f" provider={_req['provider']}"
+                    print(_line + f" model={_req.get('model')}")
+                _txts = [_row["note"]] if _row.get("note") else [
+                    _e["value"] for _e in _row.get("note_variants") or [] if "value" in _e]
+                for _txt in _txts:
+                    if _txt not in _seen_notes:
+                        _seen_notes.add(_txt)
+                        print(f"      note: {_txt}")
+                if _row.get("note_ref") or any("note_ref" in _e
+                                               for _e in _row.get("note_variants") or []):
+                    print("      note: as above")
     else:
         print(f"VALID fail {graph_path.name}: {res.get('error') or 'graph invalid'}")
         for e in res.get("errors") or []:

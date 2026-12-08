@@ -51,7 +51,9 @@ Named data shapes you will read:
    ```
 
    (`--profile <name> --skey <skey>` works without a run dir; the skey is
-   `nodes/<node>[.<i>].json` -> `skey`. Exit 3 = the lane journaled no writes.)
+   `nodes/<node>[.<i>].json` -> `skey`. Exit 3 = the lane journaled no
+   write_file/patch calls, or the replay wrote no files (all
+   unmatched/skipped — see the report).)
 
 4. Harvest what a timed-out attempt already banked — timeout corpses land in the
    run dir's corpus, not the lane; read `manifest.json` before re-running anything

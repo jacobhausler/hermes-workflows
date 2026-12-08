@@ -32,10 +32,17 @@ Where it lives and where you see it:
 - Finalized fan-out item records (`nodes/<id>.<i>.json`) carry `disposition`
   too — the same table, never a locally re-invented vocabulary (merged #691;
   see [03-incidents.md](03-incidents.md)).
-- The set is pinned: a status value the engine writes that is absent from the
-  table is a build failure, asserted in `tests/test_disposition_table_25t.py`
-  (`{SUCCEEDED, PARTIAL, FAILED, CANCELLED, SKIPPED, UNKNOWN}` and
-  `DISPOSITION_BY_STATUS` domain/range checks).
+- The set is pinned: `tests/test_disposition_table_25t.py` asserts
+  `DISPOSITION_BY_STATUS`'s domain equals the table above and its range is
+  a SUBSET of `{SUCCEEDED, PARTIAL, FAILED, CANCELLED, SKIPPED, UNKNOWN}`
+  — the map itself carries no `CANCELLED` value: `CANCELLED` arrives
+  through `disposition_of`'s `failed`+`cancelled` override, which the test
+  pins separately. The pin is on the documented domain, not an enumeration
+  of engine
+  writes. Fan item records additionally retire with status `adopted`
+  (a harvested live-orphan, `wf.py` `_ITEM_ADOPTED_RETIRE` /
+  `commit_item_record`): outside the named rows, it projects `UNKNOWN`
+  through the catch-all.
 
 The committed pinnable records (done/failed/skipped/partial) need no stamped
 disposition field — they are pinnable from the journal — but you never have to

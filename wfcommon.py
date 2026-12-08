@@ -233,13 +233,20 @@ def _after_closure(node, byid_of):
         stack.extend(byid_of[a].get("after") or [])
     return seen
 
+def _fp_visible(node):
+    """The def bytes the fingerprint law sees (rule 2): budget, concurrency and
+    route-policy keys are policy, not work. def_hash strips exactly these —
+    amend_preview's effective changed_fields name exactly these as invisible —
+    ONE statement of the set (collapse-to-one)."""
+    return {k: v for k, v in node.items()
+            if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+
 def def_hash(node, rule=FP_RULE_VERSION):
     # Apply the policy-key law above, including budgets baked at amend.
     if rule not in FP_RULES:
         raise ValueError(f"unknown fingerprint rule: {rule!r}")
     if rule == FP_RULE_VERSION:
-        node = {k: v for k, v in node.items()
-                if k not in _BUDGET_KEYS and k not in _CONCURRENCY_KEYS and k not in _POLICY_KEYS}
+        node = _fp_visible(node)
     elif "resume_hint" in node:
         # #130 did not exist in legacy records; exclude only this new prompt key.
         # Historical budget, concurrency and route-policy semantics stay intact.
@@ -2233,6 +2240,24 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
         if not isinstance(i, str):
             return errs  # non-string ids cannot key the ancestry maps safely
     idset = set(ids)
+    # est-sy342.40 (PR #835 close): ID-SHADOWING rule. A fan's item N is recorded at
+    # `nodes/<fan id>.<N>.json`, and node ids legally carry dots and digits, so a node
+    # literally named `X.N` has an aggregate record whose name is also item N of node
+    # X — two facts, one path, and the filename carries no word about which one it
+    # is. Arbitrating that per-READ against the graph traded one silent relaunch or
+    # receipt deletion for a reader consulting a node set no record references (the
+    # exact-head holds on this PR), so the collision dies at the door instead: the
+    # layout cannot be authored, and the item-ledger enumeration stays the shape
+    # scan (`fan_item_record_id`) it was. Zero of the 139 shelf/example graphs and
+    # 280 run graphs scanned on this estate carry such a pair.
+    for _sid in ids:
+        if isinstance(_sid, str):
+            _m = re.fullmatch(r"(.+)\.([0-9]+)", _sid)
+            if _m and _m.group(1) in idset:
+                E(_sid, "id", f"node id {_sid!r} collides with node {_m.group(1)!r}: "
+                              f"fan item {_m.group(2)} of {_m.group(1)!r} is named "
+                              f"{_sid!r} — the two would share one record path "
+                              f"nodes/{_sid}.json")
     parents = {n["id"]: [a for a in n.get("after", []) if a in idset] for n in nodes}
     byid_of = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}   # jam-h23: on_fail target lookup
     for n in nodes:
@@ -3201,21 +3226,53 @@ def _padded_eq_len(a, b):
     n = max(len(a), len(b))
     return a + (0,) * (n - len(a)), b + (0,) * (n - len(b))
 
-def door_reload_note():
+_FILE_VERSION_OMITTED = object()
+
+def door_reload_note(file_version=_FILE_VERSION_OMITTED, file_is_serving_install=True,
+                     file_dir=None):
     """#509(b): the reload-boundary signature. plugin.yaml (file truth) vs
-    CODE_VERSION (process truth) — equal or unreadable = no note. Divergent =
+    CODE_VERSION (process truth) — equal or unknown = no note. Divergent =
     the exact shape that turns 'the docs promise this key' into a bare
-    allowed-list: name it so a cold reader reloads instead of archaeologizing."""
-    file_v = plugin_version()
+    allowed-list: name it so a cold reader reloads instead of archaeologizing.
+    est-sy342.43: a caller that already chose which manifest to report
+    (doctor_version's plugin_dir) passes file_version so the note describes
+    THAT file — one reply never mixes two manifests. Omission and unknown are
+    DIFFERENT states: the sentinel default (no argument) reads this install's
+    manifest and keeps the #509 serving-install meaning (the unknown-key
+    banner, whose unconditional sentence is unchanged byte-for-byte); an
+    explicit None means the reported version is UNKNOWN and the note stays
+    silent — it must not borrow the serving install's version into another
+    manifest's answer. A caller that inspected a manifest OUTSIDE this install
+    passes file_is_serving_install=False plus file_dir: the split is still a
+    real boundary (the note names both versions AND the inspected directory),
+    but the restart advice is conditional on THAT directory serving the plugin
+    — no reload can fix a mismatch against a directory that does not serve the
+    plugin. Ordering is best-effort and lives HERE, in the diagnostic:
+    version_tuple keeps main's behavior for every input (None for an
+    unparseable version, RAISES on a digit-run past the integer-string
+    conversion cap, as it always did), and both cases fold the same way — the
+    two versions differ and cannot be compared, so the note says "divergent"
+    and claims no direction. A diagnostic degrades; it never raises and erases
+    the reply it annotates."""
+    file_v = plugin_version() if file_version is _FILE_VERSION_OMITTED else file_version
     if not file_v or not CODE_VERSION or file_v == CODE_VERSION:
         return ""
-    fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    try:
+        fa, fb = _padded_eq_len(version_tuple(file_v), version_tuple(CODE_VERSION))
+    except ValueError:
+        fa, fb = None, None
     rel = ("newer" if (fa and fb and fa > fb) else
            "older" if (fa and fb and fa < fb) else "divergent")
+    if file_is_serving_install:
+        advice = "restart/reload the process that serves the plugin"
+    else:
+        where = (file_dir + " ") if file_dir else "that directory "
+        advice = (f"{where}is not the directory this door was loaded from — the "
+                  "restart applies only if that directory is the install that "
+                  "serves the plugin")
     return (f"RELOAD BOUNDARY: the plugin file on disk is {file_v} but this "
-            f"process runs {CODE_VERSION} (file is {rel}) — restart/reload the "
-            "process that serves the plugin; keys from the file's version are "
-            "not live in this door")
+            f"process runs {CODE_VERSION} (file is {rel}) — {advice}; keys from "
+            "the file's version are not live in this door")
 
 def unknown_graph_key_msg(key, allowed):
     """The full refusal text for ONE unknown top-level graph key (#509). The
@@ -5132,6 +5189,116 @@ def is_external_kill(reason):
             and reason.startswith("terminated: SIGTERM")
             and "(external:" in reason)
 
+# ---------- fan item-leg ledger classification (est-sy342.40) ----------
+# est-1n7gx: every ledger walk names its scan order before the first read —
+# the one total order here is `sorted()` over the record filenames; the door's
+# preserved enumeration and the scheduler's seeding both ride it, so receipt
+# bytes and the resume spawn trace are stable across boots and machines.
+# est-sy342.40: this is that ONE computation — the same call the redrive door
+# answers with and the wave consults at dispatch, so the door's reply and the
+# scheduler's behavior cannot drift out of each other. The reply:
+#   preserved {stem: rec} — committed done/partial/skipped facts under a
+#       CURRENT efp. Only static rosters: an `items_from` list rides an
+#       upstream record's OUTPUT, which can move under a byte-identical efp
+#       (bd_2026-11-13-cj2 leg D — efp hashes the node def, not the produced
+#       items), so a dynamic leg re-launches as one fresh captured pair
+#       (#692-F) and claiming preservation there overstates the evidence.
+#   failed [paths]       — committed `failed` facts (a cancel straggler's
+#       failed+cancelled record is the same kind of fact: replaying it would
+#       erase a decision this ledger already made). Any roster: a failed
+#       record's bytes stand as the verdict whether or not the leg is
+#       re-drivable; the caller archives and unlinks before the re-drive.
+#   started [stems]      — `running` markers under a CURRENT efp (static
+#       rosters): the leg STARTED and its commit never finished. A marker is
+#       the only evidence a wave may be interrupted at, and the only kind
+#       that ENTAILS loss when destroyed — which is why the recovery
+#       exemption keys on it and never on an absence.
+# THE LEDGER NAME LAW (exact-head holds 1 and 2 on #835). A fan's item record
+# is named `<full node id>.<decimal index>.json`, and a node id may legally
+# carry dots and digits (the validator's charset is [A-Za-z0-9_.-] with an
+# alnum start). Two filename-shaped guesses read that name wrong, and both were
+# holds:
+#   `stem.split(".", 1)[1]` called item 0 of the fan `wave.batch` "batch.0",
+#       so dispatch could not use the key, the door advertised an identity no
+#       file has, and the wave relaunched legs it had promised to preserve;
+#   the glob `<id>.[0-9]*.json` called the aggregate record of the independent
+#       node `fan.7report` an item leg of the fan `fan`, so invalidating the
+#       fan silently deleted a node outside the cone and re-spawned it.
+# Every reader of a fan's ledger therefore asks ONE question of a filename —
+# `fan_item_record_id` — and nothing re-derives identity from a shape again.
+def fan_item_record_id(node_id, name):
+    """The ONE fan-item identity law: the decimal item index when filename
+    `name` is node `node_id`'s OWN item record, else None. The id matches as a
+    full literal prefix (so `wave.batch.0.json` is item `0` of `wave.batch`,
+    not `batch.0`) and the remainder must be decimal only (so
+    `fan.7report.json` is the aggregate of the node `fan.7report` and never a
+    leg of `fan`). Node ids carry no glob metacharacters ([A-Za-z0-9_.-] per
+    the validator), which is what lets callers use a cheap literal-prefix glob
+    as a prefilter and confirm here."""
+    m = re.fullmatch(re.escape(str(node_id)) + r"\.([0-9]+)\.json\Z", str(name))
+    return m.group(1) if m else None
+
+def fan_item_record_paths(r, node_id):
+    """[(index, path)] for every item record this fan node owns, in the named
+    scan order (sorted filenames, est-1n7gx). The glob is a prefilter, never
+    the law: a dotted id makes `<id>.[0-9]*` reach an unrelated node's
+    aggregate, so every hit is confirmed by `fan_item_record_id` before it is
+    claimed. A missing or unreadable nodes dir means the ledger is absent, not
+    corrupt, and yields no records."""
+    out = []
+    try:
+        cands = sorted((Path(r) / "nodes").glob(f"{node_id}.*.json"))
+    except OSError:
+        return out
+    for p in cands:
+        _idx = fan_item_record_id(node_id, p.name)
+        if _idx is not None:
+            out.append((_idx, p))
+    return out
+
+def fan_item_replay_scan(r, byid, node, memo=None):
+    n = byid[node["id"]]
+    preserved, failed, started = {}, [], []
+    # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
+    # ledger row for ANY fan, but a replay claim exists only where a record
+    # maps 1:1 onto an index of the graph itself — see the docstring. A
+    # dynamic roster therefore contributes only its failed legs; its done and
+    # `running` rows are not claims at all (exact-head hold 2: claiming them
+    # advertised item bytes the wholesale re-launch overwrites).
+    static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    for _idx, p in fan_item_record_paths(r, n["id"]):
+        try:
+            irec = json.loads(p.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        if irec.get("status") == "failed":
+            failed.append(p)            # Path: the caller archives and unlinks
+            continue
+        if not static_roster:
+            continue                    # est-sy342.40 (exact-head hold 2): a
+                                        # dynamic leg is NEVER replayed, so it
+                                        # can be neither a preserved fact nor
+                                        # an exempt marker. The efp check
+                                        # below could not have proven such a
+                                        # row anyway (an items_from roster
+                                        # rides an upstream record's OUTPUT,
+                                        # which can move under a byte-
+                                        # identical efp) — gating only the
+                                        # CHECK let unverified done rows out
+                                        # as `preserved` while dispatch re-
+                                        # launched and re-committed exactly
+                                        # those bytes: the door advertised
+                                        # item bytes it overwrote (main's
+                                        # false claim). Only the delete-set
+                                        # above is shape-free.
+        if not record_efp_valid(irec, byid, n, memo=memo):
+            continue
+        if irec.get("status") in ("done", "partial", "skipped"):
+            preserved[_idx] = irec      # _idx: the identity the walk confirmed,
+        elif irec.get("status") == "running":   # never a filename re-parse
+            started.append(_idx)
+    return preserved, failed, started
+
 # ---------- node state (the ONE validity rule: stored efp == current efp) ----------
 
 def _legacy_chain_unchanged(r, n, byid, memo=None):
@@ -6449,10 +6616,14 @@ def spawn_record_live(r, nid):
     _spawn_rec_identity code the adoption law uses. A pre-Popen marker (pid not
     yet stamped) counts as live: the kill is then refused at the child's own
     launch seam, and the kill marker keeps it refused — a killed lane stays
-    killed."""
+    killed. The item half rides the ledger name law (fan_item_record_paths,
+    est-sy342.40): the old `<nid>.[0-9]*.json` glob also matched an independent
+    node's own aggregate (`fan.7report` under the fan `fan`), and a foreign
+    lane's handle is not this lane's to return.
+    """
     out = []
     nd = Path(r) / "nodes"
-    for path in [nd / f"{nid}.json"] + sorted(nd.glob(f"{nid}.[0-9]*.json")):
+    for path in [nd / f"{nid}.json", *[p for _i, p in fan_item_record_paths(r, nid)]]:
         rec = jload(path)
         if not isinstance(rec, dict) or rec.get("status") != "running":
             continue
@@ -6519,10 +6690,12 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
 def _active_spawns(r, n, byid):
     """All verified uncommitted child identities, never historical DB liveness.
     A live runner's own ledger-proven child in a foreign pid namespace is listed
-    too, marked verified=False (est-2ek.1.818)."""
+    too, marked verified=False (est-2ek.1.818). The item half is the ledger name
+    law (fan_item_record_paths, est-sy342.40) — the same confirmation the index
+    extraction below already applied, now deciding the enumeration too."""
     records = [r / "nodes" / f"{n['id']}.json"]
     if n.get("fanout"):
-        records.extend(sorted((r / "nodes").glob(f"{n['id']}.[0-9]*.json")))
+        records.extend(p for _i, p in fan_item_record_paths(r, n["id"]))
     active = []
     for path in records:
         rec = jload(path)
@@ -8425,7 +8598,7 @@ def _author_view(n, defaults):
 
 
 def amend_preview(r, new_nodes, new_defaults=None):
-    """{added, removed, changed, will_rerun, unchanged, will_reset_running,
+    """{added, removed, changed, changed_fields, will_rerun, unchanged, will_reset_running,
     will_keep_running, runner_live?, invalidate_committed} for a proposed graph
     against the run dir's committed
     graph and node records. `new_nodes` are the BAKED replacement defs and
@@ -8578,7 +8751,63 @@ def amend_preview(r, new_nodes, new_defaults=None):
         and not ("efp" in receipt[n["id"]] and n["id"] in _old_byid
                  and not record_efp_valid(receipt[n["id"]], _old_byid,
                                           _old_byid[n["id"]], memo={}))]
+    # est-sy342.51: WHAT moved, without quoting it. Every changed node names its
+    # changed FIELDs with value sizes (chars of the JSON serialization; null =
+    # the field is absent on that side) instead of the reply shipping the diff
+    # text — the field that made a 3-node append print ~60 KB was baked
+    # defaults.context, repeated per added node. The rows are EFFECTIVE-first
+    # (_fp_visible — exactly what def_hash moves on, the re-run cause, the bytes
+    # the runner loads): where the fingerprint moves a field, the row names the
+    # EFFECTIVE sizes. The AUTHOR projection (_author_view, the same law as the
+    # ack blast above) only ADDS fields the fingerprint cannot see — review
+    # round 2 killed the other precedence, which named the field from the
+    # author side and skipped the effective row: a local tail edit alongside a
+    # simultaneous defaults re-bake reported the tail (10->17 chars) while the
+    # runner-visible bytes moved 69->100, understating the change the row
+    # existed to explain. A defaults.context-only edit still gets its row (the
+    # author compare names nothing, the effective compare explains it), and any
+    # row stays sizes-only — never the text. A node whose def is byte-identical
+    # between heads (pure committed-mismatch) still reads `fields: []`. Total
+    # order: rows follow `changed` (sorted), fields sorted by name.
+    changed_fields = []
+    _absent = object()
+    def _size_row(_k, _a, _b):
+        return {"field": _k,
+                "old_chars": (len(json.dumps(_a, ensure_ascii=False))
+                              if _a is not _absent else None),
+                "new_chars": (len(json.dumps(_b, ensure_ascii=False))
+                              if _b is not _absent else None)}
+    def _canon(_v):
+        # est-sy342.51 (review round 3): the compact compare uses the SAME
+        # canonical JSON the fingerprint hashes (def_hash dumps sort_keys,
+        # ensure_ascii). Native Python equality collapses 1 and True (and the
+        # int/float families), so a structurally nested `value: 1 -> true`
+        # moved the head and entered graph_diff while changed_fields said []
+        # — a rerun explained by no field. Compare canonically; report sizes
+        # only (len of the JSON dump is key-order independent).
+        return json.dumps(_v, sort_keys=True, ensure_ascii=False)
+    def _diff(_src, _dst, _skip=None):
+        out = []
+        for _k in sorted(set(_src) | set(_dst)):
+            if _skip is not None and _k in _skip:
+                continue
+            _a, _b = _src.get(_k, _absent), _dst.get(_k, _absent)
+            if _a is not _absent and _b is not _absent and _canon(_a) == _canon(_b):
+                continue
+            out.append(_size_row(_k, _a, _b))
+        return out
+    for _nid in changed:
+        _ov = (_author_view(_old_byid[_nid], old_defaults) if _nid in _old_byid
+               else {})
+        _nv = _author_view(byid[_nid], new_defaults)
+        _oe = (_fp_visible(_old_byid[_nid]) if _nid in _old_byid else {})
+        _ne = _fp_visible(byid[_nid])
+        _flds = _diff(_oe, _ne)
+        _flds += _diff(_ov, _nv, _skip={f["field"] for f in _flds})
+        _flds.sort(key=lambda f: f["field"])
+        changed_fields.append({"node": _nid, "fields": _flds})
     return {"added": added, "removed": removed, "changed": changed,
+            "changed_fields": changed_fields,
             "will_rerun": will_rerun, "unchanged": unchanged,
             "will_reset_running": will_reset_running,
             "will_keep_running": will_keep_running,

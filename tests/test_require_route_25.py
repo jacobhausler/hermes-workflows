@@ -79,6 +79,13 @@ def pinned_graph(**extra):
     n.update(extra)
     return {"name": "p25", "nodes": [n]}
 
+def rrow(routes, nid):
+    """est-sy342.20: the run echo groups by resolved route — one row per distinct
+    route listing its `nodes`."""
+    if isinstance(routes, dict):
+        return routes.get(nid) or {}
+    return next((r for r in routes or [] if nid in (r.get("nodes") or [])), {})
+
 # ---- 1. DEAD pin, default (no require_route key at all) -> REFUSE -------------------
 set_ping({"raise_": HTTP429("Error code: 429 - rate limited")})
 out = door.act_run({"graph": pinned_graph()})
@@ -99,21 +106,21 @@ set_ping({"raise_": HTTP429("Error code: 429 - rate limited")})
 n_before = len(_spawned)
 out = door.act_run({"graph": pinned_graph(require_route=False)})
 check("require_route:false + dead: launches, annotated dead, hint rides",
-      out.get("run_id") and out["routes"]["a"]["liveness"] == "dead"
+      out.get("run_id") and rrow(out.get("routes"), "a")["liveness"] == "dead"
       and len(_spawned) == n_before + 1, out)
 n_before = len(_spawned)
 set_ping({"record": {"provider": "fallback_chain[0](other)", "model": "qwen-fallback"}})
 out = door.act_run({"graph": pinned_graph(require_route=False)})
 check("require_route:false + surprise: launches, unknown+not-counted",
-      out.get("run_id") and out["routes"]["a"]["liveness"] == "unknown"
-      and "not counted as alive" in out["routes"]["a"].get("note", ""), out)
+      out.get("run_id") and rrow(out.get("routes"), "a")["liveness"] == "unknown"
+      and "not counted as alive" in rrow(out.get("routes"), "a").get("note", ""), out)
 
 # ---- 4. INFRA absence never false-blocks: core not importable -> unknown -> LAUNCH -
 set_ping(None)
 n_before = len(_spawned)
 out = door.act_run({"graph": pinned_graph()})
 check("core not importable: unknown -> launches anyway (no false block)",
-      out.get("run_id") and out["routes"]["a"]["liveness"] == "unknown"
+      out.get("run_id") and rrow(out.get("routes"), "a")["liveness"] == "unknown"
       and len(_spawned) == n_before + 1, out)
 
 # ---- 5. unpinned node: nothing to hold, ever ---------------------------------------

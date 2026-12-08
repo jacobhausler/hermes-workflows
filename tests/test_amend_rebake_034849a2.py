@@ -64,7 +64,10 @@ def commit_run(rid, extra=False, pending=()):
     return g
 
 def amend(rid, graph):
-    return door.act_amend({"run_id": rid, "graph": graph, "dry_run": True})
+    # est-sy342.51: this file pins the REBAKE semantics, not the preview cut —
+    # detail=full keeps the per-node routes table it always asserted on.
+    return door.act_amend({"run_id": rid, "graph": graph, "dry_run": True,
+                           "detail": "full"})
 
 def route(out, nid):
     v = ((out.get("routes") or {}).get(nid) or {}).get("resolved") or {}
