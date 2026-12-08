@@ -2183,12 +2183,16 @@ def _lib_read(name, probed=None):
             # est-orcj9.592: the SAME launch-root rule the bare spelling below
             # applies (F1 #14) — the listing walks every private root, so a
             # qualified ask that skipped the twin was listed with a `run
-            # from=general/<name>` command the lookup then refused.
+            # from=general/<name>` command the lookup then refused. The twin
+            # stat is os.path like the packaged stat below (closing the HOLD on
+            # 2eef5b5): on Python <=3.13 pathlib re-raises EACCES, so a denied
+            # launch-root `library/general/` must fail closed to the packaged
+            # set — precedence for a readable twin is unchanged.
             for twin in _library_roots()[1:]:
                 legacy = twin / _GENERAL_PREFIX / f"{sub}.json"
                 if probed is not None:
                     probed.append(legacy)
-                if legacy.exists():
+                if os.path.exists(str(legacy)):
                     return legacy
             packaged = _packaged_general_root() / f"{sub}.json"
             if packaged != p:

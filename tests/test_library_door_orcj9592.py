@@ -27,7 +27,9 @@ Contracts pinned here (each RED on the pre-fix main, GREEN at this PR's head):
       enter, and a `library/general/` dir that is listable but not searchable, both
       still answer `library_not_found` — never the handle()-caught
       `{"error": "PermissionError: ...", "trace": ...}` blob that carries no
-      error_class and teaches the reader nothing.
+      error_class and teaches the reader nothing. The qualified twin probe added by
+      (1) fails closed under the SAME law: a denied launch-root `library/general/`
+      sinks to the packaged set instead of escaping the door (closing HOLD).
 
 Standalone script (no pytest): python3 tests/test_library_door_orcj9592.py
 """
@@ -64,6 +66,18 @@ def _legacy_is_file(self):
         if e.errno in _IGNORED_LEGACY:
             return False
         raise
+
+
+def _legacy_exists(self, follow_symlinks=True):
+    """The <=3.13 error policy for Path.exists(): only the enumerated harmless
+    errnos answer False; EACCES re-raises (3.14 suppresses every OSError)."""
+    try:
+        os.stat(str(self), follow_symlinks=follow_symlinks)
+    except OSError as e:
+        if e.errno in _IGNORED_LEGACY:
+            return False
+        raise
+    return True
 
 
 def _untyped(r):
@@ -165,6 +179,42 @@ class DoorLibrary592(unittest.TestCase):
             self.assertEqual(self.packaged / "foo.json", door._lib_read("general/foo"))
             launched = json.loads(door.handle({"action": "run", "from": "general/foo"}))
         self.assertIn("run_id", launched, launched)
+
+    def test_denied_twin_general_dir_still_bakes_the_packaged_graph(self):
+        """Closing HOLD on 2eef5b5: the qualified twin probe added for item 1
+        used `legacy.exists()`, which on <=3.13 RE-RAISES EACCES — so a
+        launch-root `library/general/` the process may not enter sank a
+        packaged hit that main baked fine. The twin stat must fail CLOSED like
+        the packaged stat: denied twin directory + readable packaged recipe ->
+        the run door bakes the PACKAGED graph (a readable twin still wins; see
+        test_twin_general_entry_loses_to_the_resolved_shelf)."""
+        legacy = self._seat()
+        denied = legacy / "library" / "general"
+        denied.mkdir()
+        (denied / "other.json").write_text(json.dumps(G))
+        denied.chmod(0o400)                      # listable, NOT searchable
+        self.addCleanup(denied.chmod, 0o755)
+        try:
+            os.stat(str(denied / "review-notes.json"))
+        except PermissionError:
+            pass
+        else:
+            raise unittest.SkipTest(f"{denied}: stat works through mode 400 — "
+                                    "this user bypasses the search bit")
+        (self.packaged / "review-notes.json").write_text(json.dumps(
+            {"name": "door9592", "nodes": [{"id": "pkg", "type": "echo", "output": 1}]}))
+        with patch.object(door._common, "launch_runs_root", return_value=legacy), \
+             patch.object(Path, "exists", _legacy_exists):    # the <=3.13 error policy
+            self.assertEqual(self.packaged / "review-notes.json",
+                             door._lib_read("general/review-notes"))
+            launched = json.loads(door.handle({"action": "run", "from": "general/review-notes"}))
+        # RED at the held head: PermissionError escapes _lib_read and handle()
+        # answers an untyped trace blob instead of launching.
+        self.assertFalse(_untyped(launched), json.dumps(launched))
+        self.assertNotIn("error", launched, launched)
+        self.assertIn("run_id", launched, launched)
+        baked = json.loads((door.run_dir(launched["run_id"]) / "graph.json").read_text())
+        self.assertEqual(["pkg"], [n["id"] for n in baked["nodes"]])   # packaged bytes ran
 
     def _deniable(self, p):
         """Mode 000 a file, and skip (never silently pass) if this user bypasses
