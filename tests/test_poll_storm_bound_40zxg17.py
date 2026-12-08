@@ -94,6 +94,15 @@ This test pins, deterministically:
      children file, zombie child, row vanished mid-pass, vanished leader,
      EIO stat row) whose answers equal the snapshot walk's over the same
      world — #61b B2 fail-closed survives the source switch.
+  H  The capability-off fallback keeps origin/main's read shape (review #882
+     HOLD): on a kernel without CONFIG_PROC_CHILDREN every watch rides the
+     whole-table snapshot, which enumerates the /proc root EXACTLY twice per
+     watch (its own #61b B2 state probe plus its listing). The root guard
+     ahead of the capability probe made that three — 20 fallback watches:
+     40 root listdirs on main, 60 at the held head, every verdict identical.
+     Pin: the root enumeration count, zero targeted-file reads on this path,
+     unchanged fallback verdicts, and the fail-closed None when the root
+     itself is unreadable.
 """
 import json, os, shutil, sqlite3, subprocess, sys, tempfile, threading, time
 from datetime import datetime, timezone
@@ -943,6 +952,42 @@ try:
         return x
     _g3(_cw_row_eio, None,
         "G3f EIO stat row: UNREADABLE stays None (fail-closed #61b B2), never 'no children'")
+
+    # ---------- H: capability-off fallback keeps main's 2-listing shape ----------
+    # (review #882 HOLD) A kernel without CONFIG_PROC_CHILDREN settles the
+    # one-shot probe False and EVERY watch rides the whole-table snapshot:
+    # origin/main's shape, which enumerates the /proc root exactly TWICE per
+    # watch (the snapshot's own #61b B2 state probe, then its listing). The
+    # root guard ahead of the capability probe made that THREE — over 20
+    # watches on one live tree: 40 root listdirs at main, 60 at the held
+    # head, every verdict identical. This pins the read COUNT (a 50% storm
+    # on the fallback hot path is arithmetic, not timing), the absence of
+    # targeted-file reads on this path, and the fallback verdicts.
+    hw = FakeProc(50)
+    hw_leaders = [95000 + 3 * i for i in range(20)]
+    for l in hw_leaders:
+        hw.add(l, "S", 1, l)
+    with hw.patched(), patch.object(wf, "_PROC_TARGETED_OK", False):
+        hw_answers = [wf._proc_children_of(l) for l in hw_leaders]
+    check("H1 capability-off: 20 watches enumerate the /proc root EXACTLY 40 times "
+          "and touch no task/children files — origin/main's fallback shape (RED at "
+          "the held head: a third root listdir per watch — 60)",
+          hw.n["root"] == 40 and hw.n["task"] == 0 and hw.n["child"] == 0,
+          f"root={hw.n['root']} task={hw.n['task']} child={hw.n['child']}")
+    check("H2 capability-off: fallback verdicts unchanged — every watch answers [] "
+          "for a childless leader (the guard move must not shift semantics)",
+          all(a == [] for a in hw_answers), f"answers={hw_answers[:3]}…")
+    def _root_eio(p):
+        if str(p) == "/proc":
+            raise OSError(5, "EIO test fault: /proc root unreadable")
+        return _REAL_LISTDIR(p)
+    with patch.object(wf.os, "listdir", _root_eio), \
+         patch.object(wf, "_PROC_TARGETED_OK", False):
+        h3 = wf._proc_children_of(95000)
+    check("H3 capability-off with an unreadable root: the answer stays None "
+          "(#61b B2 fail-closed) — carried by the snapshot's own probe, not by "
+          "a guard in front of the capability probe",
+          h3 is None, f"got={h3!r}")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

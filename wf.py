@@ -8529,13 +8529,20 @@ def _proc_children_of(pid):
     children'). On Linux with CONFIG_PROC_CHILDREN the answer comes from the
     spawn's own subtree files (_proc_children_of_targeted, est-40zxg.17);
     every other platform, kernel config, or unanswerable read lands on the
-    whole-table snapshot walk below — identical verdicts, one less storm."""
-    state = _proc_state()
-    if state == "none":
-        return []                  # no procfs: the snapshot's honest empty
-    if state == "unknown":
-        return None                # unreadable table: fail closed, unchanged
+    whole-table snapshot walk below — identical verdicts, one less storm.
+    The #61b B2 root guard lives INSIDE the capability branch: a host
+    without CONFIG_PROC_CHILDREN must see exactly the pre-fix snapshot —
+    two root listdirs per watch, the snapshot's own probe plus its listing
+    — and a guard ahead of the probe there would add a third (review #882
+    HOLD). With the probe settled False this path adds ZERO /proc reads per
+    watch; the snapshot decides none/unknown/walk exactly as before, so the
+    fallback keeps main's shape AND its verdicts."""
     if _proc_targeted_supported():
+        state = _proc_state()
+        if state == "none":
+            return []              # no procfs: the snapshot's honest empty
+        if state == "unknown":
+            return None            # unreadable table: fail closed, unchanged
         kids = _proc_children_of_targeted(pid)
         if kids is not None:
             return kids
