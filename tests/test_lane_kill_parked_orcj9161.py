@@ -9,23 +9,36 @@ marker met the resume law's cancelled re-drive (`wfcommon.node_rec`) and every
 pump pass re-spent a zero-millisecond attempt (481 re-admissions in 6 s) on a
 graph holding no quorum at all.
 
-Two legs, both red on the pre-fix bytes:
-  L1 seat-park (the incident): four blockers hold every seat (pool cap 4) and the
-     target — which joins by amendment, so its arrival at an already-full pool is
-     deterministic — parks at seat admission; a field-patch amend then
-     `action=kill` land while it is parked. Asserted from the run dir: zero
-     target `node.started` after the kill marker (at most the one re-drive the
-     amend itself forces), a BOUNDED total of target events (a fixed ceiling,
-     never a timing), the committed record is terminal `error_class=killed`, and
-     no record anywhere carries the false `(quorum already met)` prose.
+Corrected acceptance (operator ruling 2026-12-07): a kill of a parked lane
+launches ZERO children; with no amendment between park and kill there are ZERO
+target `node.started` rows after the kill; with an amendment of the parked lane
+there is AT MOST ONE such row per definition revision, it launches nothing, and
+the record under the CURRENT definition is `killed` — the first `killed` was
+written under the pre-amend definition and does not settle the amended one, so
+the scheduler starts the lane once under the new key and the run-lifetime kill
+marker refuses it before any spawn (the start row is logged outside `run_child`;
+stale-record law). Three legs, all red on the pre-fix bytes:
+  L1 seat-park, amend-then-kill (the incident): four blockers hold every seat (pool
+     cap 4) and the target — which joins by amendment, so its arrival at an
+     already-full pool is deterministic — parks at seat admission; a field-patch
+     amend then `action=kill` land while it is parked. Asserted from the run dir:
+     at most one post-kill target `node.started` row — the bounded replay the
+     invalidate law forces — and that replay LAUNCHED NOTHING (no fake-child
+     line, no spawn record, no session key for the target); the final committed
+     record is terminal `killed` under the CURRENT definition; a BOUNDED total of
+     target events (a fixed ceiling, never a timing); and no record anywhere
+     carries the false `(quorum already met)` prose.
+  L3 seat-park, kill with NO amend (the exact zero): the same parked lane is
+     killed without any field patch. Exactly zero target `node.started` rows
+     after the kill marker, nothing launched, terminal `killed` record.
   L2 door-park (the cheaper twin of item (a)): the real `_door_gate_wait` parks
      the spawn on its documented input (a hand-seeded red ledger), the kill
      marker makes the door's own `abort` speak, and `run_child` relabels that
-     `cancelled` refusal as `killed` at its return site. Nothing is patched out
-     of the function under test.
+     `cancelled` refusal as `killed` at its return site, keeping the door's real
+     park time. Nothing is patched out of the function under test.
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
-well under 30 s wall.
+well under 40 s wall.
 """
 import importlib.util
 import json
@@ -85,6 +98,7 @@ def wait_for(run_dir, pred, timeout):
 # one). BLOCK_HOLD comfortably covers park -> amend -> kill -> commit.
 BLOCK_HOLD = "12"
 CEIL_TARGET_EVENTS = 12
+SETTLE_S = 2.0                  # bounded window after a kill: the pre-fix storm re-admits hundreds per second
 QUORUM_PROSE = "(quorum already met)"
 
 shutil.rmtree(HOME, ignore_errors=True)
@@ -147,9 +161,24 @@ check("L1 the committed record is error_class=killed (not cancelled)",
 check("L1 the record names the lane kill and carries no quorum prose",
       "lane kill" in (rec.get("error") or "") and QUORUM_PROSE not in (rec.get("error") or ""),
       str(rec.get("error"))[:200])
-check("L1 zero target node.started rows after the kill marker (the one re-drive the amend "
-      "forces is allowed, a storm is not)", len(post_started) <= 1,
+check("L1 at most one post-kill target node.started row — the single bounded replay the "
+      "amendment's invalidate law forces, proven below to launch no child",
+      len(post_started) <= 1,
       f"{len(post_started)} after the kill, {len(tgt_started)} total")
+fake1 = (HOME / "l1-fake.log").read_text(encoding="utf-8").splitlines()
+led1 = [json.loads(l) for l in (r1 / "spawn-ledger.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+byid1 = {n["id"]: n for n in json.loads((r1 / "graph.json").read_text(encoding="utf-8"))["nodes"]}
+check("L1 the replay launched no child: the fake-child log holds only the four blocker "
+      "lines, none for the target",
+      len(fake1) == 4 and all(ln.startswith("blocker ") for ln in fake1),
+      json.dumps(fake1)[:200])
+check("L1 no spawn record and no session key exist for the target",
+      not [x for x in led1 if x.get("node") == "fix"] and "skey" not in rec and "spawn_cmd" not in rec,
+      json.dumps([x for x in led1 if x.get("node") == "fix"])[:200] + " rec.skey=" + str(rec.get("skey")))
+check("L1 the final committed record is killed under the CURRENT (amended) definition",
+      rec.get("error_class") == "killed" and rec.get("efp") == door._common.efp(byid1, byid1["fix"]),
+      json.dumps({"error_class": rec.get("error_class"), "efp": rec.get("efp"),
+                  "current_efp": door._common.efp(byid1, byid1["fix"])}))
 check("L1 the target's event count stays bounded (no zero-ms re-admission storm)",
       len(tgt_events) <= CEIL_TARGET_EVENTS,
       f"{len(tgt_events)} target events (ceiling {CEIL_TARGET_EVENTS}); {len(tgt_started)} node.started")
@@ -212,8 +241,64 @@ check("L2 no door_wait or quorum death was invented on the way",
 check("L2 the parked broker stamped nothing new (the seeded ledger is untouched)",
       len(led.read_text().splitlines()) == 3, str(len(led.read_text().splitlines())))
 
+# ---------------- L3 — kill while parked with NO amend: the exact zero ----------
+# The corrected acceptance's zero clause: nothing between park and kill changes
+# the lane's definition, so no replay is owed and not one further node.started
+# row may appear after the kill marker. BLOCK_HOLD=4 only shortens the leg; the
+# parked lane must hold its refusal from park to commit, and 4 s covers it.
+rid3 = "orcj9161-noamend"
+r3 = RUNS / rid3
+(r3 / "nodes").mkdir(parents=True)
+(r3 / "gates").mkdir()
+(r3 / "graph.json").write_text(json.dumps({"name": rid3, "nodes": list(BLOCKERS)}))
+(r3 / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 8, "node_timeout": 60}))
+env3 = dict(env1, WF_SEATS_DIR=str(HOME / "seats-l3"), FAKE_LOG=str(HOME / "l3-fake.log"),
+            FAKE_SEAT_HOLD="4")
+proc3 = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", rid3], env=env3,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+seated3 = wait_for(r3, lambda e: (e.get("event") == "node.started"
+                                  and sum(1 for x in rows(r3) if x.get("event") == "node.started") >= 4), 30)
+check("L3 the four blockers are in flight and hold every seat (cap 4)", seated3 >= 0,
+      json.dumps([e.get("event") for e in rows(r3)][:20]))
+am3 = door.act_amend({"run_id": rid3, "graph": {"name": rid3, "nodes": list(BLOCKERS) + [TARGET]}})
+check("L3 the target lane joins by amendment while the pool is full", "error" not in am3,
+      json.dumps(am3)[:300])
+parked3 = wait_for(r3, lambda e: e.get("event") == "seat.wait" and e.get("node") == "fix", 30)
+check("L3 the target lane parked at seat admission (a seat.wait row exists)", parked3 >= 0,
+      json.dumps([e.get("event") for e in rows(r3)][:40]))
+time.sleep(0.5)                     # let the pass head consume the add-amend's restart.request
+kr3 = door.act_kill({"run_id": rid3, "node": "fix"})
+check("L3 act_kill accepts the parked lane (no field-patch amend before it)",
+      kr3.get("ok") is True, json.dumps(kr3)[:300])
+after_kill3 = len(rows(r3))         # rows(after_kill3:) is 'everything after the kill'
+failed3 = wait_for(r3, lambda e: e.get("event") == "node.failed" and e.get("node") == "fix", 15)
+check("L3 the killed parked lane commits within 15 s", failed3 >= 0, "no node.failed row for the target")
+time.sleep(SETTLE_S)
+evs3 = rows(r3)
+post3 = [e for e in evs3[after_kill3:] if e.get("event") == "node.started" and e.get("node") == "fix"]
+rec3 = json.loads((r3 / "nodes" / "fix.json").read_text()) if (r3 / "nodes" / "fix.json").exists() else {}
+byid3 = {n["id"]: n for n in json.loads((r3 / "graph.json").read_text(encoding="utf-8"))["nodes"]}
+fake3 = (HOME / "l3-fake.log").read_text(encoding="utf-8").splitlines() if (HOME / "l3-fake.log").exists() else []
+led3p = r3 / "spawn-ledger.jsonl"
+led3 = [json.loads(l) for l in led3p.read_text(encoding="utf-8").splitlines() if l.strip()] if led3p.exists() else []
+check("L3 zero target node.started rows after the kill (no amendment, so no replay is owed)",
+      len(post3) == 0,
+      f"{len(post3)} post-kill starts, {len([e for e in evs3 if e.get('event') == 'node.started' and e.get('node') == 'fix'])} total")
+check("L3 the committed record is error_class=killed under the current definition",
+      rec3.get("error_class") == "killed" and rec3.get("efp") == door._common.efp(byid3, byid3["fix"]),
+      json.dumps({k: rec3.get(k) for k in ("status", "error_class", "efp")}))
+check("L3 the kill launched no child (fake log holds only the blockers; no spawn record for the target)",
+      all(ln.startswith("blocker ") for ln in fake3)
+      and not [x for x in led3 if x.get("node") == "fix" and x.get("role") != "runner"],
+      json.dumps([x for x in led3 if x.get("node") == "fix"])[:200])
+try:
+    proc3.wait(timeout=15)
+except subprocess.TimeoutExpired:
+    proc3.kill()
+    check("L3 the run reached its terminal verdict within 15 s", False, "timeout")
+
 # release the blockers: the runner is reaped and its children die with the run.
-for p in (proc, proc2):
+for p in (proc, proc2, proc3):
     if p.poll() is None:
         p.kill()
 print(f"\n{'ALL PASS' if fails == 0 else str(fails) + ' FAILED'}")
