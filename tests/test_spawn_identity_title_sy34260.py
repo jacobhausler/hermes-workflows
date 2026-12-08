@@ -206,6 +206,35 @@ check("(g2) a FRESH runner ADOPTS the re-fired live child instead of re-launchin
       (wfcommon.active_child(rG, NODE, BYID) or {}).get("skey") == REFIRE, "")
 
 # ---------------- (h) the foreign-namespace DISPLAY path carries the launched title ----------------
+HOLDERS = []           # est-sy342.79 item 1: the fixture-owned flock holders, for the teardown proof
+
+def lock_holder(run_dir):
+    """est-sy342.79 item 1: the cross-namespace twin needs a live pid holding the
+    run's flock — but NOT behind a `flock <lock> sleep 120` wrapper: this seat's
+    flock(1) FORKS, so the sleep is a CHILD of the wrapper and terminating the
+    wrapper leaves the sleeper alive, holding the (soon deleted) lock — the
+    bead's claim, reproduced on fresh origin/main before this rewrite. The
+    fixture instead holds with a direct fcntl.flock in ONE child it owns:
+    terminate is sufficient, and the (i) row after teardown proves the holder
+    was childless at kill and that no fixture child survives."""
+    ready = run_dir / "lockholder.ready"
+    src = ("import fcntl, os, pathlib, sys, time\n"
+           "fd = os.open(sys.argv[1], os.O_RDONLY)\n"
+           "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+           "pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))\n"
+           "time.sleep(float(sys.argv[3]))\n")
+    p = subprocess.Popen([sys.executable, "-c", src,
+                          str(run_dir / "runner.lock"), str(ready), "60"],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    HOLDERS.append(p)
+    reap(p)
+    deadline = time.time() + 10.0
+    while not ready.exists():
+        if time.time() > deadline or p.poll() is not None:
+            raise RuntimeError("lock holder never took the flock (rc=%r)" % p.poll())
+        time.sleep(0.02)
+    return p
+
 def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
     r = RUNS / rid
     (r / "nodes").mkdir(parents=True)
@@ -221,8 +250,9 @@ def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
                                                       [row("runner", 1), row("child", pid, SKEY)]))
     (r / "runner.lock").write_text("")
     if holder:   # the runner's flock, held from "another container"
-        reap(subprocess.Popen(["flock", str(r / "runner.lock"), "sleep", "120"]))
-        time.sleep(0.4)
+        lock_holder(r)          # est-sy342.79 item 1: one OWNED child, ready-gated (was:
+                                # `flock ... sleep 120` + a blind sleep — a forker whose
+                                # sleeper survived the wrapper and the 0.4 s was flake fuel)
     return r
 
 pidH = dead_pid()
@@ -452,6 +482,23 @@ check("(g1b) the appended node ran on the reloaded graph and the run closed clea
       json.dumps({"out": boxG.get("out", "")[:120], "x": (wfcommon.jload(rG1 / "nodes" / "x.json") or {}).get("status"),
                   "x_titles": spawn_titles(envG["FAKE_ARGV_LOG"], "x")}))
 
+# ---- est-sy342.79 item 1 teardown proof: snapshot holder descendants BEFORE the kill ----
+# Under the old `flock ... sleep` form the holder process had ONE child (the forked
+# sleeper) at kill time and that child survived the teardown and the rmtree, still
+# holding the deleted lock. The direct-fcntl holder must be childless at kill, and
+# nothing of the fixture may answer to /proc after teardown.
+_held_kids = {}
+for _h in HOLDERS:
+    _kids = []
+    try:
+        for _t in Path(f"/proc/{_h.pid}/task").iterdir():
+            try:
+                _kids += [int(x) for x in (_t / "children").read_text().split()]
+            except OSError:
+                pass
+    except OSError:
+        pass          # holder already exited: nothing can survive it
+    _held_kids[_h.pid] = _kids
 for p_ in procs:
     try:
         p_.terminate(); p_.wait(timeout=5)
@@ -463,6 +510,16 @@ for p_ in procs:
 for entry in list(stubs):
     kill_live_runner(entry)
 shutil.rmtree(HOME, ignore_errors=True)
+_kids_alive = sorted({k for _ks in _held_kids.values() for k in _ks
+                      if Path(f"/proc/{k}").exists()})
+_holders_alive = sorted(_h.pid for _h in HOLDERS
+                        if Path(f"/proc/{_h.pid}").exists())
+check("(i) no fixture child remains after teardown: every lock holder was CHILDLESS at kill "
+      "and no holder pid survives the terminate (the `flock ... sleep 120` wrapper forked — "
+      "terminating it left the sleeper alive holding the deleted lock)",
+      not _kids_alive and not _holders_alive,
+      json.dumps({"holder_children_at_kill": _held_kids, "kids_alive": _kids_alive,
+                  "holders_alive": _holders_alive}))
 
 print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)")
 sys.exit(1 if FAILS else 0)
