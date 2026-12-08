@@ -1,0 +1,339 @@
+#!/usr/bin/env python3
+"""est-sy342.36 — the scheduler pass never waits on notice transport: one
+bounded drain worker, no queue, no thread per send, no new ledger.
+
+The measured defect (run 20261206-122549-lap-5, live 2.3.1): `notify` ran the
+native ladder synchronously ON THE SCHEDULER THREAD — one admission against a
+busy gateway cost 50-94 s and nothing else in the run moved (no reload, no
+spawn). The #870 attempt (worker + replay queue) was held on review
+(7513634892): the early coalesced return lost the park-watchdog hold strike,
+a re-offered key starved an older pending key, and a queued committed failure
+could die before its first POST with no replay.
+
+The law pinned here, by what a consumer observes (the cascade store, the wake
+ledger, the POSTs the owner's core received, and wall time):
+  * A pass-head failure commit persists the durable pending fact — the open
+    cascade record `notified:False` — and returns in well under one tick
+    while the transport is blocked; the send rides the ONE bounded drain
+    worker (RED on main, where the caller returns only after the transport
+    releases, and the record opens notified:True BEFORE any POST exists).
+  * The handed-off delivery is the synchronous shape field-for-field: same
+    instance id, same text, same tri-state row, later wall time only.
+  * Fairness is per-record: each scan attempts every open record once in
+    sorted(rid) order, and a re-offered failure cannot move anything — B is
+    delivered despite repeated A re-offers, and A gets no attempt inflation.
+  * Recovery: a pending fact whose drain died (or whose slot stayed wedged
+    past the boundary join) re-presents itself — the next pass head delivers
+    it and the forced last-boundary drain delivers it. No new knob, no new
+    ledger, no unbounded path.
+  * The park_gate hold-entry wake stays synchronous and its undelivered
+    verdict still books the watchdog strike into the held record UNDER A
+    BLOCKED transport (the reviewer's behavioral gap on #870).
+
+Run: cd tests && python3 test_notice_drain_sy34236.py
+"""
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+from contextlib import redirect_stdout
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parent
+for _k in ("WF_WAKE_SINK_PORT", "API_SERVER_KEY", "API_SERVER_HOST",
+           "API_SERVER_PORT"):
+    os.environ.pop(_k, None)  # hermetic: no inherited endpoint may steer the wake
+HOME = Path(tempfile.mkdtemp(prefix="wf-drain36-home-"))
+os.environ["HERMES_HOME"] = str(HOME)          # no config.yaml: no legacy route
+RUNS = HOME / "workflows"
+RUNS.mkdir(parents=True)
+os.environ["WF_RUNS_ROOT"] = str(RUNS)         # the #71 pin (no door writes here)
+sys.path.insert(0, str(BUILD))
+import wf  # noqa: E402
+import wfcommon  # noqa: E402
+
+ok = True
+def check(label, cond, detail=""):
+    global ok
+    print(("PASS " if cond else "FAIL ") + label
+          + ("" if cond or not detail else f"  {detail}"))
+    ok = ok and bool(cond)
+
+os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"    # one in-call attempt: every
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"  # further try is the drain, not the ladder.
+DN = open(os.devnull, "w")
+
+POSTED = []            # ordered: {"tid": ...} for every wire send the core saw
+
+
+class Fake:
+    """Scriptable native transport. `block` = (Event, seconds) the FIRST send
+    waits on before settling; later sends settle immediately. outcome="retry"
+    reproduces the busy-session verdict."""
+    SCHEMA = "fake-native/v1"
+
+    def __init__(self, block=None, outcome="deliver"):
+        self.block = block
+        self.outcome = outcome
+        self._blocked_once = False
+
+    def deliver(self, sid, text, tid, home):
+        POSTED.append({"tid": tid, "text": text})
+        if self.block is not None and not self._blocked_once:
+            self._blocked_once = True
+            self.block[0].wait(self.block[1])
+        if self.outcome == "retry":
+            return {"outcome": "retry", "reason": "session_busy"}
+        return {"outcome": "delivered", "admission_id": "adm-fake-1",
+                "status": "queued"}
+
+
+def seed(name, nodes, parent=None):
+    """A runner-authored run dir under its own parent: two parents, one leaf
+    name, yields byte-identical notice instances for the cross-run shape
+    comparison (the B3 identity is run NAME + event + key)."""
+    r = (parent or RUNS) / name
+    (r / "nodes").mkdir(parents=True)
+    (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": nodes}))
+    (r / "run.json").write_text(json.dumps(
+        {"owner": {"session_id": "drain-sy342-36", "platform": "local"}}))
+    (r / "wake_protocol").write_text("runner-authored/v1")
+    return r
+
+
+def wake_rows(r):
+    p = r / "wake.jsonl"
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] \
+        if p.exists() else []
+
+
+def cascade(r):
+    p = r / "notices" / "cascade.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def marker(r):
+    p = r / "notice_drop.json"
+    return json.loads(p.read_text())["rows"] if p.exists() else []
+
+
+def nodes_of(r):
+    return json.loads((r / "graph.json").read_text())["nodes"]
+
+
+def commit_failed(r, node_id, ecls="agent_failed"):
+    # Commit the canonical record DIRECTLY (not via save_node — save_node is a
+    # notify seam itself: the lane-worker commit). This file drives the
+    # scheduler pass-head observer, whose durable fact is the cascade record.
+    byid = {n["id"]: n for n in nodes_of(r)}
+    node = byid[node_id]
+    (r / "nodes" / f"{node_id}.json").write_text(json.dumps(
+        {"status": "failed", "error": "boom", "error_class": ecls,
+         "efp": wf.efp(byid, node), "fp_rule_version": wf.FP_RULE_VERSION}))
+
+
+VOLATILE = {"ts", "admission_id"}
+
+
+def shape(row):
+    return {k: v for k, v in sorted(row.items()) if k not in VOLATILE}
+
+
+AG = [{"id": "x", "type": "agent", "goal": "g"}]
+
+# ---------------------------------------------------------------- T1: the pass
+# never waits on transport; the record is durable FIRST; the delivered row is
+# the synchronous shape field-for-field.
+try:
+    wf._native_wake = lambda: Fake()
+    ref = seed("twin", AG, parent=HOME / "sync")        # synchronous reference twin
+    commit_failed(ref, "x")
+    v_sync = wf._notify_node_failure(ref, "x")          # default: synchronous
+    refd = [w for w in wake_rows(ref) if w.get("event") == "node.action_required"]
+    check("the synchronous seam (lane worker default) still delivers inline",
+          v_sync == "delivered" and len(refd) == 1
+          and refd[0].get("delivered") is True, str(wake_rows(ref)))
+
+    ev = threading.Event()                             # NEVER set until later
+    wf._native_wake = lambda: Fake(block=(ev, 30))
+    run = seed("twin", AG, parent=HOME / "handoff")     # same leaf: same instance
+    commit_failed(run, "x")
+    t0 = time.monotonic()
+    with redirect_stdout(DN):
+        v_h = wf._notify_node_failure(run, "x", handoff=True)
+    elapsed = time.monotonic() - t0
+    rec = cascade(run).get("x")
+    check("the handed-off call site returns in well under one tick while the "
+          "transport is blocked (RED on main: it returns only after release)",
+          elapsed < 1.0 and v_h is None, f"{elapsed:.3f}s {v_h}")
+    check("the durable pending fact is the open cascade record — notified:False "
+          "BEFORE any POST exists (RED on main: the record opens True)",
+          isinstance(rec, dict) and rec.get("notified") is False,
+          str(cascade(run)))
+    check("the blocked send has appended no wake row yet",
+          wake_rows(run) == [], str(wake_rows(run)))
+
+    ev.set()                                           # the blocked send unblocks
+    wf._notice_drain_join(run, timeout=10)
+    handed = [w for w in wake_rows(run) if w.get("event") == "node.action_required"]
+    check("the drain delivered the notice — delivered:true, one row",
+          len(handed) == 1 and handed[0].get("delivered") is True, str(handed))
+    check("the notice outcome rows are UNCHANGED IN CONTENT: the handed-off "
+          "delivery equals the synchronous shape field-for-field (same "
+          "instance id, same text; only ts moved)",
+          len(handed) == len(refd) == 1 and shape(handed[0]) == shape(refd[0]),
+          f"handed={handed[:1]} ref={refd[:1]}")
+    check("a settled verdict closes the record (notified flips True)",
+          cascade(run)["x"].get("notified") is True, str(cascade(run)))
+except Exception as exc:
+    check("T1 blocked-transport witness runs", False, repr(exc))
+
+# ------------------------------------------------- T3: fairness — every open
+# record once per scan, in sorted(rid) order; a re-offer moves nothing.
+try:
+    PA = [{"id": "a1", "type": "agent", "goal": "ga"},
+          {"id": "b2", "type": "agent", "goal": "gb"}]
+    r = seed("fair", PA)
+    evf = threading.Event()
+    wf._native_wake = lambda: Fake(block=(evf, 30))     # A's send sticks
+    commit_failed(r, "a1", ecls="boom_a")
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r, "a1", handoff=True)
+    commit_failed(r, "b2", ecls="boom_b")
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r, "b2", handoff=True)
+    for _ in range(2):                                 # A re-offered TWICE while stuck
+        with redirect_stdout(DN):
+            wf._notify_node_failure(r, "a1", handoff=True)
+    evf.set()                                          # A's send unblocks
+    wf._notice_drain_join(r, timeout=10)
+    rows = [w for w in wake_rows(r) if w.get("event") == "node.action_required"
+            and w.get("delivered") is True]
+    ids = {w.get("id") for w in rows}
+    per_id_posts = {tid: sum(1 for p in POSTED if p["tid"] == tid) for tid in ids}
+    check("B is delivered despite repeated A re-offers (no re-insertion is "
+          "possible: the scan attempts every open record once, in rid order)",
+          len(rows) == 2 and len(ids) == 2 and all(
+              cascade(r).get(n, {}).get("notified") is True for n in ("a1", "b2")),
+          f"{rows} {cascade(r)}")
+    check("A got no attempt inflation from its two re-offers (the latch "
+          "coalesced the triggers; <= one extra scan total)",
+          per_id_posts and all(c == 1 for c in per_id_posts.values()),
+          str(per_id_posts))
+except Exception as exc:
+    check("T3 fairness witness runs", False, repr(exc))
+
+# ------------------------------------------- Recovery: the fact is durable,
+# the worker is a lossy accelerator — the next pass head lands what a dead
+# or failing drain left open.
+try:
+    r = seed("died", AG)
+    wf._native_wake = lambda: Fake(outcome="retry")    # every send comes back busy
+    commit_failed(r, "x")
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r, "x", handoff=True)
+    wf._notice_drain_join(r, timeout=10)
+    check("an undelivered drain leaves the record OPEN (never flipped)",
+          cascade(r)["x"].get("notified") is False, str(cascade(r)))
+    check("the miss DEFERS (the open record is the armed re-drive), never drops",
+          marker(r) and all(row.get("outcome") == "deferred" for row in marker(r)),
+          str(marker(r)))
+    wf._native_wake = lambda: Fake()                   # the next pass head, healthy
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r, "x", handoff=True)
+    wf._notice_drain_join(r, timeout=10)
+    landed = [w for w in wake_rows(r) if w.get("delivered") is True]
+    check("the next pass head re-presents the durable fact and it lands",
+          len(landed) == 1 and cascade(r)["x"]["notified"] is True,
+          str(wake_rows(r)))
+    check("the delivery resolves the marker (deferred -> delivered)",
+          all(row.get("outcome") == "delivered" for row in marker(r)),
+          str(marker(r)))
+except Exception as exc:
+    check("drain-death recovery runs", False, repr(exc))
+
+# -------------------------------------- Budget expiry: a wedged slot may not
+# hold the close boundary — the join is bounded and the forced inline drain
+# lands the notice (same tid; Idempotency-Key law collapses the pair).
+try:
+    r = seed("wedged", AG)
+    evw = threading.Event()
+    wf._native_wake = lambda: Fake(block=(evw, 25))    # the worker stays stuck
+    commit_failed(r, "x")
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r, "x", handoff=True)
+    old_to = wf._NOTICE_DRAIN_JOIN_TIMEOUT_S
+    wf._NOTICE_DRAIN_JOIN_TIMEOUT_S = 0.2
+    wf._native_wake = lambda: Fake()                   # inline sends land
+    out = io.StringIO()
+    t0 = time.monotonic()
+    with redirect_stdout(out):
+        wf._notice_last_boundary_drain(r, {"nodes": nodes_of(r)},
+                                       close_detail="", close_verdict=None)
+    boundary = time.monotonic() - t0
+    evw.set()
+    wf._NOTICE_DRAIN_JOIN_TIMEOUT_S = old_to
+    lines = out.getvalue().splitlines()
+    check("the boundary join is bounded: the close line prints while the "
+          "worker is still stuck", boundary < 5.0, f"{boundary:.3f}s")
+    check("the forced inline drain delivers the open record and the close "
+          "line rides the settled truth (WORKFLOW_FAILED after the drain)",
+          any(l.startswith("WORKFLOW_FAILED wedged") or
+              l.startswith("WORKFLOW_FAILED ") for l in lines)
+          and any(w.get("delivered") is True for w in wake_rows(r))
+          and cascade(r)["x"].get("notified") is True,
+          f"{lines} {wake_rows(r)}")
+    wf._notice_drain_join(r, timeout=10)
+except Exception as exc:
+    check("budget-expiry witness runs", False, repr(exc))
+
+# ------------------------------------ The hold-entry strike is untouched:
+# synchronous under a blocked transport, it still books into the held record
+# (behavioral close of the #870 reviewer's source-only-test gap).
+try:
+    r = seed("strike", [{"id": "g1", "type": "gate", "question": "q?",
+                         "options": ["y"]}])
+    evs = threading.Event()
+    threading.Timer(0.3, evs.set).start()
+    wf._native_wake = lambda: Fake(block=(evs, 5), outcome="retry")
+    gate = nodes_of(r)[0]
+    t0 = time.monotonic()
+    with redirect_stdout(io.StringIO()):
+        res = wf.park_gate(r, gate, {"g1": gate}, lambda: None, kind="hold")
+    entry = time.monotonic() - t0
+    held = json.loads((r / "gates" / "g1.held.json").read_text())
+    watch = held.get("watch") or {}
+    check("the park_gate hold-entry wake stays synchronous (the entry rode the "
+          "blocked transport by design — the quiescent path)",
+          entry >= 0.25 and res == "held", f"{entry:.3f}s {res}")
+    check("the blocked-transport hold entry still books the watchdog strike "
+          "into the gate's held record",
+          int(watch.get("strikes", 0)) >= 1, str(held))
+except Exception as exc:
+    check("hold-entry strike witness runs", False, repr(exc))
+
+# -------------------------------------- The scheduler announce rides the same
+# one bounded drain (its verdict is the one main throws away).
+try:
+    r = seed("announce", [{"id": "g1", "type": "gate", "question": "q?",
+                           "options": ["y"]}])
+    wf._native_wake = lambda: Fake()
+    g = nodes_of(r)[0]
+    key = f"g1:{wf.efp({'g1': g}, g)}"
+    wf._notice_drain_request(r, graph={"nodes": nodes_of(r)},
+                             announce=(key, "g1"))
+    wf._notice_drain_join(r, timeout=10)
+    rows = [w for w in wake_rows(r) if w.get("event") == "gate.held"]
+    check("a handed-off gate.held announce lands with the full payload",
+          len(rows) == 1 and rows[0].get("delivered") is True
+          and rows[0].get("gate") == "g1", str(rows))
+except Exception as exc:
+    check("announce-handoff witness runs", False, repr(exc))
+
+print("ALL PASS" if ok else "SOME FAILED")
+sys.exit(0 if ok else 1)
