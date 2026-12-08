@@ -353,7 +353,7 @@ def main() -> None:
                     subprocess.run(cfg, cwd=src, check=True)
                 (src / "README.md").write_bytes(b"# fixture\n")
                 (src / "scripts").mkdir()
-                (src / "scripts" / "scrub-list.txt").write_text("haus-marcus-opus-sol\n")
+                (src / "scripts" / "scrub-list.txt").write_text("zzfixture-probe-9x7\n")
                 (src / "scripts" / ".scrub-guards").write_text("scripts/scrub-list.txt\n")
                 for rel, payload in files.items():
                     target = src / rel
