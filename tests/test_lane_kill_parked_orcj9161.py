@@ -52,22 +52,45 @@ when the defect is present, and must reap what it spawns on every exit path.
   * REAP: every runner Popen is tracked and the whole body runs under a
     try/finally. Custody does NOT depend on the runner's spawn ledger: every
     process the witness causes (the runner and every fake child it execs)
-    carries an exec-time env token the witness itself mints, and the finally
-    finds them all by scanning /proc/*/environ — including a child the runner
-    launched but never recorded, which a ledger lookup misses exactly when the
-    runner dies between Popen and its ledger write. Each runner's group is
-    SIGKILLed and its pipes drained first (runners are started
-    start_new_session), then every token-tagged pid is killed and confirmed
-    dead inside a bounded window. Success, assertion failure and timeout all
-    exit through the same finally — the witness leaves no token-tagged process
-    behind on any path.
-    Probe (WF_ORCJ9161_PAUSE=1): the witness freezes the runner the instant a
-    fake child has verifiably launched, empties the spawn ledger, and exits
-    through the finally on a forced AssertionError (WF_ORCJ9161_EXIT=assert)
-    or TimeoutExpired (=timeout) — the reviewer's launch-before-record
-    interleave made deterministic (frozen runner + empty ledger is the same
-    observable state, reached without racing a signal against a file write);
-    PAUSE with no EXIT resumes the runner and the legs run to completion.
+    carries an exec-time env token the witness MINTS for itself and never
+    adopts from its own environment (est-sy342.80 item 1: under adoption, a
+    wrapping shell or harness that merely exported the variable was
+    needle-matched and SIGKILLed by the witness's own finally; the A1 leg at
+    the bottom of this file proves an inherited-token wrapper survives, and the
+    witness discloses the value it used on exactly one stdout line). The only
+    custody path is the process table: the finally walks /proc/*/environ for
+    that token — including a child the runner launched but never recorded,
+    which a ledger lookup misses exactly when the runner dies between Popen and
+    its ledger write. Each runner's group is SIGKILLed and its pipes drained
+    first (runners are started start_new_session), then every token-tagged pid
+    is killed and confirmed dead inside a bounded window. Success, assertion
+    failure and timeout all exit through the same finally — the witness leaves
+    no token-tagged process behind on any path.
+    est-sy342.80 item 3(a): the sweep reads /proc, so the platform precondition
+    is DECLARED before anything spawns — where the root is absent the witness
+    prints SKIP with the reason and exits 0 (no run dir, no child, no census);
+    WF_ORCJ9161_REPROC names the root, which is how the guard is exercised on a
+    Linux seat. Item 3(b): a pid whose environment is token-less AT FIRST LOOK
+    is not skipped forever — the fixture's own interpreter handoff (tests/fake
+    is a /bin/sh shim that re-execs into the stamped interpreter) makes that
+    window real, so those pids are RE-LOOKED within CENSUS_WINDOW_S. The A3 leg
+    forces exactly that window and requires the child dead by the bound.
+    Probe (WF_ORCJ9161_PAUSE=1; est-sy342.80 item 2 rework): the self-probe
+    ENFORCES the launch-before-record interleave instead of narrating it. The
+    probe run's spawn-ledger.jsonl is a DIRECTORY, so a child row can never
+    land and the runner's own spawn.ledger.error(child) proves the record was
+    owed and lost — nothing is truncated after the fact. The order is GATED,
+    not observed: the runner is launched through a launcher of the probe's own
+    (a test-side hook over `ledger_row`, no production edit) that refuses to
+    ATTEMPT the child-row append until the child's latch file exists, under a
+    bounded wait, and records what it saw before attempting — so delaying the
+    latch inverts the record and reddens the leg. The witness then freezes the
+    runner and calls a REAL bounded wait that must time out and must CONSUME
+    its bound; WF_ORCJ9161_EXIT=assert exits through the finally on an
+    AssertionError and =timeout propagates that real TimeoutExpired verbatim
+    (never a hand-constructed one); PAUSE with no EXIT resumes the runner and
+    the legs run to completion. In every mode the finally must reap the stopped
+    runner and the launched, unrecorded, token-tagged child with no ledger.
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
@@ -125,6 +148,16 @@ def wait_for(run_dir, pred, timeout):
         time.sleep(0.05)
     return -1
 
+def wait_for_path(path, timeout):
+    """Bounded wait for a file to appear — the self-probe's latch and order-record
+    seams (a bounded wait, never a blind sleep)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if path.exists():
+            return True
+        time.sleep(0.02)
+    return path.exists()
+
 # ---------------- subprocess custody (est-sy342.78) --------------------------
 # Custody must not depend on a ledger write the runner may never reach: every
 # process this witness causes (the runner and the fake children it execs)
@@ -133,13 +166,28 @@ def wait_for(run_dir, pred, timeout):
 # terminates and reaps by scanning the process table for that token. PROCS is
 # appended the instant a runner exists, so an exception anywhere after a spawn
 # still finds its pipes to drain.
-_env_snap = dict(os.environ)
 WITNESS_SIGN_ENV = ("WF" + "_ORCJ9161_" + "SIGN")
-WITNESS_SIGN = _env_snap.get("WF" + "_ORCJ9161_" + "SIGN") or uuid.uuid4().hex
+# est-sy342.80 item 1: ALWAYS mint — the witness never adopts a token from its own
+# environment. Under the old adoption, anything started with the variable set (a
+# wrapping shell, a re-run probe, a harness exporting the namespace) was
+# needle-matched and SIGKILLed by this witness's own finally. The one disclosure
+# channel is the stdout line below: smaller than a file contract, and the A1 leg
+# already captures the nested run's stdout.
+WITNESS_SIGN = uuid.uuid4().hex
+print(WITNESS_SIGN, flush=True)
+# Custody-only path (item 1's A1 leg): token disclosure above, one dummy tagged
+# child through the SAME census, then the same finally — no door import, no legs,
+# no run dirs, so the nested run costs seconds instead of a whole witness.
+CUSTODY_ONLY = bool(os.environ.get("WF_ORCJ9161_CUSTODY_ONLY"))
 PROCS = []          # every runner Popen this witness started
 # Interleave probe (opt-in; inert in the normal suite run): see the docstring.
 PAUSE_AFTER_LAUNCH = bool(os.environ.get("WF_ORCJ9161_PAUSE"))
 PROBE_EXIT = os.environ.get("WF_ORCJ9161_EXIT")
+# est-sy342.80 item 3(a): ONE handle for the process table, so the pre-spawn
+# precondition guard and the census read the SAME root. Default /proc; the env
+# name exists only to point the guard at a missing path on a Linux seat.
+_PROC_ROOT = os.environ.get("WF_ORCJ9161_REPROC") or "/proc"
+CENSUS_WINDOW_S = 2.0    # item 3(b): re-look bound for a child mid interpreter-handoff
 
 def start_runner(rid, env):
     proc = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", rid], env=env,
@@ -164,19 +212,72 @@ def _token_pids():
     own groups at spawn, so the group kill alone cannot reach them)."""
     needle = (WITNESS_SIGN_ENV + "=" + WITNESS_SIGN).encode()
     found = []
-    for d in os.listdir("/proc"):
+    for d in os.listdir(_PROC_ROOT):
         if not d.isdigit():
             continue
         pid = int(d)
         if pid == os.getpid():
             continue
         try:
-            raw = (Path("/proc") / d / "environ").read_bytes()
+            raw = (Path(_PROC_ROOT) / d / "environ").read_bytes()
         except OSError:
             continue                      # already gone, or not ours to read
         if needle in raw.split(b"\0"):
             found.append(pid)
     return found
+
+def _identity_sweep(recheck=True, reapers=()):
+    """Token census + kill + confirm, shared by the finally and the A3 leg (the
+    leg calls it directly to measure the window it is proving).
+
+    est-sy342.80 item 3(b): a pid whose environment is unreadable or token-less
+    AT FIRST LOOK is not skipped forever. tests/fake re-execs (shim -> stamped
+    interpreter), so a mid-startup child can gain the token a moment after the
+    census passed it by; those pids get a SECOND LOOK inside CENSUS_WINDOW_S.
+    Only pids that already existed at first look are eligible — a pid minted
+    after the census is not this witness's child. `reapers` are OUR OWN Popens:
+    a killed child lingers as a zombie and answers signal 0 forever, so they are
+    polled (which reaps) while the window runs. Returns (victims, warns)."""
+    victims = set(_token_pids())
+    for pid in victims:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    if recheck:
+        eligible = {int(d) for d in os.listdir(_PROC_ROOT) if d.isdigit()} - victims
+        eligible.discard(os.getpid())
+        deadline = time.time() + CENSUS_WINDOW_S
+        while time.time() < deadline and eligible:
+            time.sleep(0.1)
+            fresh = set(_token_pids()) & eligible
+            for pid in fresh:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            victims |= fresh
+            eligible -= fresh
+    warns = []
+    end = time.time() + 5.0
+    pending = list(victims)
+    while pending and time.time() < end:
+        for r in reapers:
+            try:
+                r.poll()
+            except OSError:
+                pass                      # reaping our own child is what ends its wait
+        for pid in list(pending):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                pending.remove(pid)
+            except PermissionError:
+                pending.remove(pid)       # dead-but-unstatable is not our zombie
+        time.sleep(0.05)
+    if pending:
+        warns = list(map(str, pending))   # a bounded window that expired: never silent
+    return victims, warns
 
 def _reap_all():
     for p in PROCS:
@@ -194,25 +295,12 @@ def _reap_all():
     # is any runner the group kill above did not reach. Kill every tagged pid
     # and confirm death inside a bounded window (no waitpid — they are not OUR
     # children once the runner died; the reaper is the OS).
-    victims = _token_pids()
-    for pid in victims:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    end = time.time() + 5.0
-    pending = list(victims)
-    while pending and time.time() < end:
-        for pid in list(pending):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                pending.remove(pid)
-            except PermissionError:
-                pending.remove(pid)       # dead-but-unstatable is not our zombie
-        time.sleep(0.05)
-    if pending:
-        print("REAP-WARN: token-tagged pids still live after 5 s: " + ",".join(map(str, pending)), flush=True)
+    _victims, warns = _identity_sweep()
+    if warns:
+        # est-sy342.80 item 3: the census's own exhaustion is a FAIL line, not a
+        # bare print — it counts against the witness and cannot read as noise.
+        check("custody census left token-tagged pids alive after the bounded window "
+              "(REAP-WARN; never a silent survivor)", False, ",".join(warns))
 
 # ---------------- fail-fast verdict watcher (est-sy342.78) -------------------
 def wait_killed_or_storm(run_dir, start_idx, node_id, timeout, storm):
@@ -248,6 +336,159 @@ QUORUM_PROSE = "(quorum already met)"
 FAIL_FAST_S = 15.0              # est-sy342.78: the pre-fix storm outruns this bound in ~1 s; a stall pays at most this
 SETTLE_WAIT_S = 30             # post-commit settle bound (green settles within the blockers' 12 s holds; was 90)
 
+if not os.path.isdir(_PROC_ROOT):
+    # est-sy342.80 item 3(a): the platform precondition is DECLARED before
+    # anything spawns. The sweep has no portable custody path, so off Linux the
+    # honest result is a stated SKIP — not a FileNotFoundError from inside the
+    # finally's census after the spawns already happened, and not a silent
+    # half-run that reaped nothing because it tracked nothing.
+    print("SKIP est-orcj9161: custody sweep reads " + _PROC_ROOT +
+          " — /proc present is a stated platform precondition (Linux only); no spawn was made",
+          flush=True)
+    sys.exit(0)
+if CUSTODY_ONLY:
+    # Item 1's nested custody witness: the disclosure line above, one tagged
+    # dummy child pushed through the SAME census, and the SAME finally. The
+    # caller (the A1 leg) runs this inside a wrapper that preset the token
+    # variable — under adoption the census would SIGKILL that wrapper.
+    _dummy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(6)"],
+                              env={**os.environ, WITNESS_SIGN_ENV: WITNESS_SIGN},
+                              start_new_session=True)
+    PROCS.append(_dummy)
+    try:
+        time.sleep(3)
+    finally:
+        _reap_all()
+    print("CUSTODY-ONLY census complete", flush=True)
+    sys.exit(0)
+
+# ------------- custody self-probe (est-sy342.80 item 2; opt-in via PAUSE) -------------
+# The launch-before-record state is STRUCTURAL: spawn-ledger.jsonl is a
+# directory, so the child append can only fail and the runner itself reports
+# spawn.ledger.error — no post-facto truncation. The ORDER is ENFORCED, not
+# observed: the runner is launched through a launcher of the probe's own (this
+# test-side hook over `ledger_row` is the only seam; no production edit) that
+# will not ATTEMPT the child-row append until the child's latch exists, under a
+# bounded wait, and records what it saw BEFORE attempting. The child is a
+# /bin/sh wrapper that touches the latch as its first action. Delaying that
+# touch inverts the record and reddens the order check below. The frozen runner
+# then times out a REAL bounded wait; the reported exception is that object.
+def _custody_selfprobe():
+    ridp = "orcj9161-probe"
+    rp = RUNS / ridp
+    (rp / "nodes").mkdir(parents=True)
+    (rp / "gates").mkdir()
+    (rp / "spawn-ledger.jsonl").mkdir()          # the append can only fail: never a row
+    (rp / "graph.json").write_text(json.dumps({"name": ridp, "nodes": [
+        {"id": "solo", "type": "agent", "goal": "probe child launched before any ledger record"}]}))
+    (rp / "run.json").write_text(json.dumps({"hermes_bin": str(HOME / "probe-bin"),
+                                             "concurrency": 1, "node_timeout": 10}))
+    latch = HOME / "probe-latch"
+    order = HOME / "probe-order.jsonl"
+    for _f in (latch, order):
+        if _f.exists():
+            _f.unlink()
+    wrapper = HOME / "probe-bin"
+    wrapper.write_text("#!/bin/sh\necho $$ > " + repr(str(latch)) + "\n"
+                       "exec " + sys.executable + " -c 'import time; time.sleep(120)'\n")
+    wrapper.chmod(0o755)
+    launcher = HOME / "probe-runner.py"          # paths baked in: no probe env knobs
+    launcher.write_text(
+        "import importlib.util, json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, " + repr(str(ROOT.resolve())) + ")\n"
+        "_latch = Path(" + repr(str(latch)) + ")\n"
+        "_order = Path(" + repr(str(order)) + ")\n"
+        "spec = importlib.util.spec_from_file_location('wf_gate_probe', "
+        + repr(str(ROOT.resolve() / "wf.py")) + ")\n"
+        "wf = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['wf_gate_probe'] = wf\n"
+        "spec.loader.exec_module(wf)\n"
+        "_real = wf.ledger_row\n"
+        "def _gated(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None):\n"
+        "    if role == 'child':                 # a runner-role row has no child yet\n"
+        "        _end = time.time() + 0.5        # the bounded gate: expired = attempt anyway\n"
+        "        seen = _latch.exists()\n"
+        "        while not seen and time.time() < _end:\n"
+        "            time.sleep(0.01)\n"
+        "            seen = _latch.exists()\n"
+        "        _lm = None\n"
+        "        if seen:\n"
+        "            try:\n"
+        "                _lm = _latch.stat().st_mtime\n"
+        "            except OSError:\n"
+        "                seen = False\n"
+        "        try:  # recorded BEFORE the attempt: the leg asserts the order from this row\n"
+        "            with _order.open('a') as f:\n"
+        "                f.write(json.dumps({'ev': 'append_attempted', 'ts': time.time(),\n"
+        "                                    'latch_seen': bool(seen), 'latch_mtime': _lm}) + '\\n')\n"
+        "        except OSError:\n"
+        "            pass\n"
+        "    return _real(meta_or_run, role, pid, node=node, index=index, skey=skey,\n"
+        "                 started_ns=started_ns)\n"
+        "wf.ledger_row = _gated\n"
+        "wf.main(sys.argv[2])\n")
+    envp = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
+                WF_SEATS_DIR=str(HOME / "seats-probe"),
+                **{WITNESS_SIGN_ENV: WITNESS_SIGN})
+    procp = subprocess.Popen([sys.executable, str(launcher), "run", ridp], env=envp,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
+    PROCS.append(procp)                         # owned before the first wait
+
+    def _ledger_child_error():                  # role-filtered: a boot-time runner-role
+        return [e for e in rows(rp) if e.get("event") == "spawn.ledger.error"      # error is
+                and e.get("role") == "child"]                                     # not this one
+    check("PROBE the child tripped its latch after launch, inside the bound",
+          wait_for_path(latch, 10.0), "latch never written")
+    # The hook writes its row BEFORE attempting the append, so that row — not the
+    # event log — bounds when SIGSTOP may land: freezing mid-gate would strand the
+    # record this leg exists to read.
+    _orow = None
+    _end = time.time() + 3.0
+    while time.time() < _end and _orow is None:
+        try:
+            _orows = [json.loads(l) for l in order.read_text(encoding="utf-8").splitlines() if l.strip()]
+        except (OSError, ValueError):
+            _orows = []
+        if _orows:
+            _orow = _orows[0]
+        else:
+            time.sleep(0.02)
+    check("PROBE the launch-before-record interleave is structural, not truncated: the ledger is a "
+          "directory and the runner's OWN child-role spawn.ledger.error reports the lost record",
+          (rp / "spawn-ledger.jsonl").is_dir() and bool(_ledger_child_error()),
+          json.dumps([(e.get("event"), e.get("role")) for e in rows(rp)][:10]))
+    os.kill(procp.pid, signal.SIGSTOP)          # freeze the runner post-Popen
+    _wait_t0 = time.time()
+    try:
+        procp.wait(timeout=1.0)
+        check("PROBE the stopped runner really timed out the bounded wait", False,
+              "a frozen runner exited (%s)" % procp.returncode)
+        raise AssertionError("probe: frozen runner exited instead of timing out")
+    except subprocess.TimeoutExpired as exc:
+        check("PROBE the timeout is a real bounded wait on the frozen runner (never a "
+              "hand-constructed TimeoutExpired)",
+              isinstance(exc.cmd, list) and ridp in exc.cmd, repr(exc.cmd))
+        check("PROBE the caught timeout CONSUMED its bound (a hand-raised TimeoutExpired "
+              "returns at once and fails here)", time.time() - _wait_t0 >= 0.9,
+              "elapsed %.3f s of the 1.0 s wait" % (time.time() - _wait_t0))
+        check("PROBE the order under test is real, not manufactured: the seam gated the child-row "
+              "append on the child's latch and the recorded attempt post-dates the recorded latch "
+              "touch (delaying the child's latch touch inverts this record and must fail here)",
+              _orow is not None and _orow.get("latch_seen") is True
+              and isinstance(_orow.get("latch_mtime"), (int, float))
+              and _orow.get("ts", 0) >= _orow["latch_mtime"],
+              json.dumps(_orow))
+        if PROBE_EXIT == "assert":
+            raise AssertionError("probe: assertion exit with a launched, ledger-unrecorded child")
+        if PROBE_EXIT == "timeout":
+            raise                              # the REAL exception rides out to the finally
+        try:
+            os.kill(procp.pid, signal.SIGCONT)   # resume mode: the legs complete
+        except OSError:
+            pass
+
 shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
 RUNS.mkdir()
@@ -255,6 +496,8 @@ door = load_door()
 import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
 
 try:
+    if PAUSE_AFTER_LAUNCH:
+        _custody_selfprobe()
     rid = "orcj9161-seatpark"
     r1 = RUNS / rid
     (r1 / "nodes").mkdir(parents=True)
@@ -268,30 +511,6 @@ try:
                 FAKE_MODE="seat_timing", FAKE_SEAT_HOLD=BLOCK_HOLD, WORKFLOW_MAX_SEATS="4",
                 **{WITNESS_SIGN_ENV: WITNESS_SIGN})
     proc = start_runner(rid, env1)
-    if PAUSE_AFTER_LAUNCH:
-        # The reviewer's interleave, made deterministic: freeze the runner the
-        # moment a real fake child has launched (the child's own FAKE_LOG line
-        # proves the Popen landed), empty the spawn ledger so custody cannot
-        # see any record, and exit through the finally on the forced error.
-        # PAUSE with no EXIT resumes the runner and the legs run to completion.
-        _deadline = time.time() + 10.0
-        def _child_up():
-            try:
-                return bool((HOME / "l1-fake.log").read_text(encoding="utf-8").strip())
-            except OSError:
-                return False
-        while time.time() < _deadline and not _child_up():
-            time.sleep(0.02)
-        assert _child_up(), "probe: the fake child never launched; interleave unobservable"
-        os.kill(proc.pid, signal.SIGSTOP)
-        _led0 = (r1 / "spawn-ledger.jsonl").read_text(encoding="utf-8") if (r1 / "spawn-ledger.jsonl").exists() else ""
-        (r1 / "spawn-ledger.jsonl").write_text("")
-        print("PROBE runner %d frozen; ledger-at-freeze: %s" % (proc.pid, "rows" if _led0.strip() else "empty"), flush=True)
-        if PROBE_EXIT == "assert":
-            raise AssertionError("probe: assertion exit with a launched, ledger-unrecorded child")
-        if PROBE_EXIT == "timeout":
-            raise subprocess.TimeoutExpired(cmd="witness-probe", timeout=1)
-        os.kill(proc.pid, signal.SIGCONT)
 
     seated = wait_for(r1, lambda e: (e.get("event") == "node.started"
                                      and sum(1 for x in rows(r1) if x.get("event") == "node.started") >= 4), 30)
@@ -499,6 +718,88 @@ try:
     check("L3 the run reached its terminal verdict within 15 s"
           + ("" if _settled3 else " (judged fail-fast: the target never ended `killed`, so the storm is not waited out)"),
           _settled3, f"rec.error_class={rec3.get('error_class')}")
+
+    # ------------- est-sy342.80 item 1: an inherited token is never adopted -------------
+    # The SAME witness file, run again through its custody-only path inside a
+    # wrapper that presets the token variable to a fixed value. Under adoption the
+    # witness swept with that inherited needle and SIGKILLed its own host — a shell
+    # whose only crime was to exist with the variable set. The wrapper carries its
+    # witness's exit code through and prints ALIVE only once the witness has fully
+    # ended, so a killed host reads as rc 137 with no ALIVE and no census line. The
+    # witness must also disclose the value it actually used (stdout line 0 — 32 hex,
+    # neither the fixed token nor the parent's) and its census must still catch the
+    # dummy tagged with that value, which is what "no REAP-WARN below" proves.
+    _fixed = "ORCJ9161-FIXED-INHERITED-TOKEN"
+    _a1w = HOME / "a1-wrapper.sh"          # inside the fixture HOME: no repo strays
+    _a1w.write_text("#!/bin/sh\n" + sys.executable + " " + repr(str(Path(__file__).resolve())) + "\n"
+                    "_rc=$?\necho ALIVE\nexit $_rc\n")
+    _a1w.chmod(0o755)
+    wrapper = subprocess.Popen([str(_a1w)],
+                               env=dict(os.environ, **{WITNESS_SIGN_ENV: _fixed,
+                                                       "WF_ORCJ9161_CUSTODY_ONLY": "1"}),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               start_new_session=True)
+    PROCS.append(wrapper)                  # the module finally finishes it on any leg failure
+    try:
+        wrapper.wait(timeout=40)           # bounded: the custody-only path sleeps 3 s
+    except subprocess.TimeoutExpired:
+        wrapper.kill()
+    _wout = wrapper.stdout.read() if wrapper.stdout else ""
+    _wlines = [ln.strip() for ln in _wout.splitlines() if ln.strip()]
+    check("A1 the witness MINTS its token and discloses it on one stdout line instead of adopting "
+          "the inherited one: the wrapper that preset the variable completes ALIVE with its witness "
+          "intact (under adoption the witness SIGKILLs its own host — rc 137/-9, no ALIVE) and the "
+          "census still caught the dummy tagged with the minted value",
+          wrapper.returncode == 0 and len(_wlines) >= 3
+          and len(_wlines[0]) == 32 and _wlines[0] not in (_fixed, WITNESS_SIGN)
+          and _wlines[1] == "CUSTODY-ONLY census complete" and _wlines[2] == "ALIVE"
+          and "REAP-WARN" not in _wout,
+          "rc=%s out=%r" % (wrapper.returncode, _wout[:300]))
+
+    # -------- est-sy342.80 item 3(b): the census re-looks at a mid-handoff child --------
+    # A child that only gains the token at re-exec — exactly the tests/fake
+    # shim-to-stamped-interpreter handoff — must not outrun the sweep. The leg
+    # launches one WITHOUT the token, runs the census while it is pre-handoff, and
+    # requires it dead by the re-look bound. Under a single-census sweep it is
+    # missed ALIVE, which is the defect this item names.
+    _handoff_s = 0.5
+    _a3_src = ("import os,sys,time\n"
+               "time.sleep(float(sys.argv[1]))\n"
+               "os.environ[" + repr(WITNESS_SIGN_ENV) + "] = " + repr(WITNESS_SIGN) + "\n"
+               "os.execv(sys.executable, [sys.executable, '-c', "
+               "'import sys,time; time.sleep(float(sys.argv[1]))', "
+               "str(float(sys.argv[2]) * 40)])\n")
+    _env_no_token = {k: v for k, v in os.environ.items() if k != WITNESS_SIGN_ENV}
+    a3 = subprocess.Popen([sys.executable, "-c", _a3_src, str(_handoff_s), str(_handoff_s)],
+                          env=_env_no_token, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, start_new_session=True)
+    _a3_survivors = []
+    try:
+        assert (Path(_PROC_ROOT) / str(a3.pid)).exists(), "A3 leg child never appeared in the process table"
+        _v3, _w3 = _identity_sweep(reapers=(a3,))       # sweep DURING the handoff window
+        _gone = False
+        _end = time.time() + CENSUS_WINDOW_S + 1.0
+        while time.time() < _end:
+            if a3.poll() is not None:    # poll reaps: a zombie answers signal 0 forever
+                _gone = True
+                break
+            time.sleep(0.05)
+        check("A3 the census re-looks at a token-less-at-first-sight child within the bound: the "
+              "handoff child is caught and KILLED (rc -9) before it outruns the sweep (a single "
+              "census leaves it ALIVE)",
+              _gone and a3.returncode == -9 and not _w3,
+              "handoff child alive past the re-look bound or died un-killed "
+              "(rc=%s); warns=%s" % (a3.returncode, _w3))
+    finally:
+        if a3.poll() is None:            # the leg reaps its own child on every path, so a
+            a3.kill()                    # red leg still leaves nothing behind
+            try:
+                a3.wait(timeout=5)       # the fallback kill carries a bound...
+            except subprocess.TimeoutExpired:
+                _a3_survivors.append(a3.pid)
+        check("A3 the handoff finally waited out its fallback kill under a bound (a child that "
+              "outlives the bound gets a FAIL line, never a silent survivor)",
+              not _a3_survivors, str(_a3_survivors))
 finally:
     # release every subprocess this witness started, on success, on assertion
     # failure and on the timeout paths alike (est-sy342.78).
