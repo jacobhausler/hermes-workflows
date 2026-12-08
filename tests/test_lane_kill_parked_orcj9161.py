@@ -69,6 +69,13 @@ when the defect is present, and must reap what it spawns on every exit path.
     observable state, reached without racing a signal against a file write);
     PAUSE with no EXIT resumes the runner and the legs run to completion.
 
+est-sy342.80 item 3(a) (PR #863 review follow-up, test-only): the sweep reads
+/proc, so the platform precondition is DECLARED before anything spawns — where
+/proc is absent the witness prints SKIP with the reason and exits 0: no run
+dir, no child, no census. WF_ORCJ9161_PROC re-points the sweep (the guard's
+test input; point it at a missing path to exercise the skip without a non-Linux
+host — unguarded, the same environment dies in the finally's census instead).
+
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
 """
@@ -140,6 +147,10 @@ PROCS = []          # every runner Popen this witness started
 # Interleave probe (opt-in; inert in the normal suite run): see the docstring.
 PAUSE_AFTER_LAUNCH = bool(os.environ.get("WF_ORCJ9161_PAUSE"))
 PROBE_EXIT = os.environ.get("WF_ORCJ9161_EXIT")
+# est-sy342.80 item 3(a): ONE handle for the process table, so the precondition
+# guard below and the census read the SAME root. Default /proc; the env override
+# exists only to exercise the guard's skip path on a Linux seat.
+_PROC_ROOT = os.environ.get("WF_ORCJ9161_PROC") or "/proc"
 
 def start_runner(rid, env):
     proc = subprocess.Popen([sys.executable, str(ROOT / "wf.py"), "run", rid], env=env,
@@ -164,14 +175,14 @@ def _token_pids():
     own groups at spawn, so the group kill alone cannot reach them)."""
     needle = (WITNESS_SIGN_ENV + "=" + WITNESS_SIGN).encode()
     found = []
-    for d in os.listdir("/proc"):
+    for d in os.listdir(_PROC_ROOT):
         if not d.isdigit():
             continue
         pid = int(d)
         if pid == os.getpid():
             continue
         try:
-            raw = (Path("/proc") / d / "environ").read_bytes()
+            raw = (Path(_PROC_ROOT) / d / "environ").read_bytes()
         except OSError:
             continue                      # already gone, or not ours to read
         if needle in raw.split(b"\0"):
@@ -249,6 +260,14 @@ FAIL_FAST_S = 15.0              # est-sy342.78: the pre-fix storm outruns this b
 SETTLE_WAIT_S = 30             # post-commit settle bound (green settles within the blockers' 12 s holds; was 90)
 
 shutil.rmtree(HOME, ignore_errors=True)
+if not os.path.isdir(_PROC_ROOT):
+    # est-sy342.80 item 3(a): the declared precondition BEFORE anything spawns —
+    # the sweep has no portable custody path, so the honest result off Linux is
+    # a stated SKIP, not a crash in the finally or a silent half-run.
+    print("SKIP est-orcj9161: custody sweep reads " + _PROC_ROOT +
+          " — /proc present is a stated platform precondition (Linux only); no spawn was made",
+          flush=True)
+    sys.exit(0)
 HOME.mkdir(parents=True)
 RUNS.mkdir()
 door = load_door()
