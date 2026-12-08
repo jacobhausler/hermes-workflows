@@ -150,8 +150,11 @@ def moved_graph():
         {"id": "x", "type": "agent", "goal": "g", "model": "seat-model",
          "tier": "manager", "timeout": 1500, "max_turns": 65, "after": ["a"]}]}
 
+NO_STOP = "the apply stops no running child"
 HONEST = ("runs to its own end or its wall WITHOUT a wall extension")
 LIE = "re-drives each at its next pass"
+# (review 12-07) the no-stop clause is ASSERTED, not just labeled: a wrong copy
+# ("the apply stops the running child") must fail rows 1 and 2.
 
 # ---- row 1: the dry_run/diff surface — RED AT BASE (base ships the lie) ----
 r1, g1 = seed("sy34249-d1")
@@ -167,7 +170,8 @@ check("row 1 fixture: a def-moved live lane is named a reset under a live runner
       and out1.get("runner_live") is True,
       json.dumps({k: out1.get(k) for k in ("will_reset_running", "will_keep_running", "runner_live")}))
 check("row 1 diff hint tells the truth: no stop, own end or wall, NO extension, re-run from zero",
-      "WILL be reset: b" in h1 and HONEST in h1 and "re-runs from zero under the new definition" in h1,
+      "WILL be reset: b" in h1 and NO_STOP in h1 and HONEST in h1
+      and "re-runs from zero under the new definition" in h1,
       h1)
 check("row 1 RED AT BASE: the false next-pass promise is gone from the live branch",
       LIE not in h1, h1)
@@ -176,7 +180,7 @@ check("row 1 RED AT BASE: the false next-pass promise is gone from the live bran
 out2 = door.act_amend({"run_id": "sy34249-d1", "graph": moved_graph()})
 h2 = out2.get("hint", "")
 check("row 2 applied hint carries the same honest clause (one composition, both surfaces)",
-      out2.get("ok") is True and "WILL be reset: b" in h2 and HONEST in h2
+      out2.get("ok") is True and "WILL be reset: b" in h2 and NO_STOP in h2 and HONEST in h2
       and LIE not in h2, h2)
 check("row 2: the applied reply still carries the est-sy342.50 fields (graph_revision; no respawn on a live runner)",
       "graph_revision" in out2 and RESPAWN_CALLS == [], json.dumps(sorted(out2)))
