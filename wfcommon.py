@@ -6592,10 +6592,45 @@ def release_law(nodes, states, released=()):
         return [a for a in (n.get("order_only") or ()) if a in dead and order_ok(a)]
     return deps_ok, deps_res, spliced
 
+def _launched_title(rec):
+    """The session title a spawn was ACTUALLY launched with: the value following
+    `--continue` in the record's own `spawn_cmd` (est-sy342.60), the ONE title the
+    live-child half of the verification law searches for.
+
+    The record's `attempt` is the cumulative per-(node,index) spawn counter and
+    NEVER resets; the launched title carries `run_child`'s attempt PARAMETER,
+    which restarts at 0 for every freshly minted skey (a transient/amend re-drive
+    mints a fresh session key and continues the prior work in a NEW session).
+    Re-deriving the title from `attempt` therefore names a title the live process
+    never carried: the skey-in-cmdline PID-reuse guard misses, a genuinely live
+    child reads dead, `status` shows the node pending, the amend preview lists it
+    under `will_reset_running`, and the adoption seam re-launches it instead of
+    adopting (a second writer on the same work). The stored argv is the one
+    source that cannot drift — it is what the runner handed Popen. A record with
+    no usable `spawn_cmd` (older run directories) falls back to the rebuild:
+    `skey` itself when it already carries the `#a` suffix, else
+    `<skey>#a<attempt>` — exactly the pre-829 line, and only reached there.
+    Callers have already proven `skey` a non-empty string."""
+    cmd = rec.get("spawn_cmd")
+    if isinstance(cmd, str):
+        try:
+            cmd = shlex.split(cmd)
+        except ValueError:
+            cmd = []
+    if isinstance(cmd, (list, tuple)):
+        toks = [t for t in cmd if isinstance(t, str)]
+        for i, t in enumerate(toks):
+            if t == "--continue" and i + 1 < len(toks) and toks[i + 1]:
+                return toks[i + 1]
+    skey, attempt = rec.get("skey"), rec.get("attempt")
+    return skey if "#a" in skey or not isinstance(attempt, int) else f"{skey}#a{attempt}"
+
+
 def _verify_spawn_rec(n, byid, rec):
     """ONE verification law for a spawn record (790c6ad): status=running + efp
-    match + pid alive (non-zombie) + the recorded skey title present in the
-    process's argv. Returns the verified identity
+    match + pid alive (non-zombie) + the LAUNCHED title (est-sy342.60: read from
+    the record's own argv, not re-derived from the cumulative `attempt`) present
+    in the process's argv. Returns the verified identity
     {pid, skey, started, attempt, log_path} or None. The skey-in-cmdline check
     is the PID-reuse guard and is NEVER relaxed: unknown identity is not proof
     of an active child. Shared by _active_spawns (display path) and
@@ -6613,8 +6648,10 @@ def _verify_spawn_rec(n, byid, rec):
 def _spawn_rec_identity(rec):
     """The live-child half of the ONE spawn-record verification law (see
     _verify_spawn_rec — this is that same code, split, not a second copy):
-    status=running + a live non-zombie pid + the recorded skey title present in
-    the process's argv (the PID-reuse guard, NEVER relaxed here either).
+    status=running + a live non-zombie pid + the LAUNCHED title (est-sy342.60:
+    `_launched_title` reads it out of the record's own argv, never re-derives it
+    from the cumulative `attempt`) present in the process's argv (the PID-reuse
+    guard, NEVER relaxed here either).
     Returns the identity dict or None. The dict also carries `ppid` (the live
     process's PARENT pid, est-sy342.38) whenever the platform can read it —
     the amend preview uses it to attribute a running child to the run's CURRENT
@@ -6625,7 +6662,7 @@ def _spawn_rec_identity(rec):
     pid, skey = rec.get("pid"), rec.get("skey")
     if not isinstance(pid, int) or pid <= 0 or not isinstance(skey, str) or not skey:
         return None
-    title = skey if "#a" in skey or not isinstance(rec.get("attempt"), int) else f"{skey}#a{rec['attempt']}"
+    title = _launched_title(rec)
     ppid = None
     try:
         os.kill(pid, 0)
@@ -6733,7 +6770,7 @@ def _foreign_ns_spawn(r, n, byid, rec, ledger=None):
                 spawned = False
     if not spawned:
         return None
-    title = skey if "#a" in skey or not isinstance(rec.get("attempt"), int) else f"{skey}#a{rec['attempt']}"
+    title = _launched_title(rec)
     return {**{k: rec[k] for k in ("pid", "started", "attempt", "log_path") if k in rec},
             "skey": title, "verified": False,
             "unverified_because": "pid not visible in this pid namespace; runner lock held and "

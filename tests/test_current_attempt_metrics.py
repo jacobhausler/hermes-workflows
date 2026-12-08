@@ -203,11 +203,15 @@ class CurrentAttemptMetrics(unittest.TestCase):
         self.assertEqual(dashboard['nodes']['a']['metrics']['last_activity'], now - 20)
 
     def test_wrong_attempt_cannot_pass_process_identity(self):
+        # est-sy342.60: the record's cumulative `attempt` no longer feeds identity —
+        # the title is READ from the record's own launched argv. So the mismatch this
+        # row pins is the launch claim itself: the record says it continued #a0 while
+        # the live process carries #a1 (PID reuse), and it still buys no liveness.
         self.rows([self.row(1, 7, time.time() - 20, 'actual activity', None)])
         self.spawn()
         path = self.run_dir / 'nodes' / 'a.json'
         rec = json.loads(path.read_text())
-        rec['attempt'] = 0  # child argv still has #a1
+        rec['spawn_cmd'][-1] = f'{self.key}#a0'  # child argv still has #a1
         path.write_text(json.dumps(rec))
         tool, dashboard = self.views()
         self.assertNotIn('live', tool['nodes']['a']['metrics'])

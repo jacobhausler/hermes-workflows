@@ -1,0 +1,468 @@
+#!/usr/bin/env python3
+"""est-sy342.60 — the spawn-record verification law searches for the title the
+child was LAUNCHED WITH, never a title re-derived from the record's `attempt`.
+
+THE DEFECT (dogfood, run 20261206-225715-hw-burndown-003 node fix_f). The runner
+launches a child with `--continue <skey>#a<N>`, where N is `run_child`'s attempt
+PARAMETER — and a re-drive that mints a FRESH session key (the transient ladder,
+the #5 bounded re-drive, an amend re-fire) restarts that parameter at 0. The
+spawn record's `attempt` field is the CUMULATIVE per-(node,item) spawn counter
+and never resets. `_spawn_rec_identity` — the live-child half of the ONE
+spawn-record verification law — rebuilt the title out of `attempt`, so a re-fired
+lane was searched for as `<skey>#a2` in the argv of a process launched
+`<skey>#a0`: the skey-in-cmdline PID-reuse guard found nothing, the identity came
+back None, and a genuinely live child read dead. `status` then showed the node
+`pending`, and the amend preview listed the live child under
+`will_reset_running`. `_foreign_ns_spawn` carried the same rebuild, so the
+cross-namespace display path named a title that never existed.
+
+LAW PINNED HERE:
+  (a) THE TITLE IS READ, NOT DERIVED. The value following `--continue` in the
+      record's own `spawn_cmd` (list form, or a string form split the way a shell
+      would) is the one title the live-child half searches for — the record
+      stores the exact argv the runner handed Popen, so no counter arithmetic can
+      drift it away from the truth. RED at origin/main for a re-fired record.
+  (b) THE FALLBACK SURVIVES for a record with no usable `spawn_cmd` (older run
+      directories): today's rebuild — `skey` itself when it already carries the
+      `#a` suffix, else `<skey>#a<attempt>`. Green both sides.
+  (c) THE GUARD KEEPS ITS TEETH. A record naming a title the live process does
+      NOT carry is still no identity: the argv-membership check and the zombie
+      check are untouched, and unknown identity is never proof of an active
+      child. Green both sides.
+  (d) `_active_spawns` keeps the stored key (`ledger_skey`) beside the verified
+      title, never in place of it.
+  (e) THROUGH THE DOOR: a re-fired live lane is KEPT by a pure-append amend
+      (`will_keep_running`, not `will_reset_running`), reads `running` in
+      `status` with the launched title in `active_spawn.skey`, and a `steer` to
+      it is answered as a steer to a RUNNING child. The preview reply shape and
+      the status payload are unchanged except that the node now reads live.
+
+ITEM 3 — would the LIVE runner re-launch such a lane on hot reload? IT WOULD
+NOT, and rows (g1a)/(g1b) say so against a real runner subprocess (fake CLI)
+that organically produced the incident's record: a transport death with tool
+progress, then the one bounded re-drive under a freshly minted skey at `#a0`
+while the record counts spawn 2.
+  * (g1a) RED at origin/main: the live child reads dead to a reader of that run
+    directory (`status` pending, no `active_spawn`) — the incident, reproduced
+    from real bytes rather than hand-written.
+  * (g1b) GREEN both sides, and that is the answer: the anti-relaunch rule is the
+    scheduler's per-process `_live_ids` ledger (a refcount on the lane's own
+    DRIVER THREAD, taken at `_launch`, dropped in the driver's `finally`; the
+    ready filter's `not _live_ids.get(nid)` and the pass-head pin never read the
+    spawn record). So a pure-append hot reload consumed mid-flight does NOT
+    re-launch the re-fired lane — it rides the reload and commits its answer on
+    one spawn per re-drive.
+  * The exposure is therefore NOT a double spawn by the live runner. It is (i) the
+    read model (rows a/e/g1a) and (ii) the RECOVERY path's ADOPT-NOT-RESPAWN seam:
+    `wf.py`'s fan-out spawn calls `wfcommon.active_child` BEFORE Popen, and that
+    seam reads the same title, so at origin/main a FRESH runner re-LAUNCHES a
+    re-fired live child instead of adopting it — a second writer on the same work.
+    Row (g2) pins that return value (RED at origin/main); stating it needs no
+    change to `wf.py`, so `wf.py` stays at origin/main's bytes.
+
+Serial, stdlib only. HERMES_HOME and WF_RUNS_ROOT are pinned under tests/
+(HERMES_HOME alone is not a sandbox — est-2ek.1.762), so the estate shelf is
+never the scratch. The door's route probe is stubbed: no network.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parent
+sys.path.insert(0, str(BUILD))
+sys.path.insert(0, str(HERE))
+
+_tmp = tempfile.TemporaryDirectory(prefix=".tmp-sy34260-", dir=str(HERE))
+HOME = Path(_tmp.name)
+os.environ["HERMES_HOME"] = str(HOME / "home")
+os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
+RUNS = Path(os.environ["WF_RUNS_ROOT"])
+(RUNS).mkdir(parents=True, exist_ok=True)
+(HOME / "home").mkdir(parents=True, exist_ok=True)
+
+import wf_test_isolation as _iso  # noqa: E402
+import wfcommon  # noqa: E402
+from wfcommon import efp, FP_RULE_VERSION  # noqa: E402
+
+FAILS = []
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+procs = []
+def reap(*ps):
+    procs.extend(ps)
+
+def live_stub(*tokens):
+    """A live, non-zombie process whose argv carries each token as its own word."""
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", *tokens])
+    reap(p)
+    for _ in range(200):
+        try:
+            cmd = Path(f"/proc/{p.pid}/cmdline").read_bytes().decode(errors="replace").replace("\0", " ")
+            if all(t in cmd.split() for t in tokens):
+                return p
+        except OSError:
+            pass
+        time.sleep(0.02)
+    raise RuntimeError("stub argv never became visible")
+
+def dead_pid():
+    p = subprocess.Popen(["true"]); p.wait()
+    assert not Path(f"/proc/{p.pid}").exists()
+    return p.pid    # reaped: absent from /proc, exactly like a pid in another namespace
+
+SKEY = "wf:t-sy34260:carry:1a2b3c4d.9e26b6"    # a FRESH session key: no #a in it
+REFIRE = SKEY + "#a0"                          # the title the re-drive was actually launched with
+NODE = {"id": "carry", "type": "agent", "goal": "work", "after": []}
+BYID = {"carry": NODE}
+FP = {"efp": efp(BYID, NODE), "fp_rule_version": FP_RULE_VERSION}
+
+def rec(**kw):
+    return {"status": "running", "started": "2026-12-07T00:00:00+00:00",
+            "log_path": "logs/carry.a2.log", **FP, **kw}
+
+def argv(title):
+    return ["hermes", "chat", "--query-file", "logs/carry.a2.prompt.md", "--oneshot",
+            "-Q", "--source", "workflow", "--continue", title, "--create-if-missing"]
+
+# ---------------- (a) THE RED ROW: record attempt 2, launched #a0, live child carries #a0 ----------------
+p = live_stub(REFIRE)
+ident = wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+check("(a) a re-fired record verifies against the title it was LAUNCHED with",
+      isinstance(ident, dict) and ident.get("skey") == REFIRE and ident.get("pid") == p.pid,
+      json.dumps(ident))
+check("(a) the adoption law (_verify_spawn_rec) reads that same identity",
+      (wfcommon._verify_spawn_rec(NODE, BYID,
+                                  rec(pid=p.pid, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+       or {}).get("skey") == REFIRE, "")
+# ---------------- (b) green both sides: the first spawn needs no argv to agree ----------------
+p = live_stub(REFIRE)
+check("(b) first spawn (attempt 0): the counters coincide and the identity verifies",
+      (wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=0, spawn_cmd=argv(REFIRE)))
+       or {}).get("skey") == REFIRE, "")
+
+# ---------------- (c) green both sides: no usable spawn_cmd -> the fallback rebuild ----------------
+p = live_stub(SKEY + "#a2")
+check("(c) an older run dir (no spawn_cmd at all) still verifies through the rebuild",
+      (wfcommon._spawn_rec_identity({"status": "running", "pid": p.pid, "skey": SKEY,
+                                     "attempt": 2, "started": "2026-12-07T00:00:00+00:00"})
+       or {}).get("skey") == SKEY + "#a2", "")
+SKEY_T = "wf:t-sy34260:legacy:00112233.aabbcc#a1"    # the pre-2.4 shape: the stored key IS the title
+p = live_stub(SKEY_T)
+_legacy = wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY_T, attempt=7, spawn_cmd=["hermes", "chat"]))
+check("(c) a record whose skey already carries #a verifies on the stored key "
+      "(and a spawn_cmd with no --continue invents no title)",
+      (_legacy or {}).get("skey") == SKEY_T, json.dumps(_legacy))
+p = live_stub(SKEY + "#a2")
+check("(c) an unparseable string spawn_cmd falls back instead of raising",
+      (wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2,
+                                        spawn_cmd="--broken \"quote")) or {}).get("skey")
+      == SKEY + "#a2", "")
+
+# ---------------- (d) the guard keeps its teeth ----------------
+p = live_stub(SKEY + "#a9")
+check("(d) spawn_cmd names #a0, the live process carries #a9: NO identity (the PID-reuse guard is intact)",
+      wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE))) is None)
+p = live_stub("unrelated")
+check("(d) a live process that carries no title token at all: NO identity",
+      wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE))) is None)
+p = live_stub(REFIRE)
+check("(d) a live process carrying #a0 does NOT rescue a record that says #a2 "
+      "(identity comes from the record; the argv only refutes it)",
+      wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2,
+                                       spawn_cmd=argv(SKEY + "#a2"))) is None)
+
+# ---------------- (f) the string argv form is the same law ----------------
+p = live_stub(REFIRE)
+check("(f) a string-form spawn_cmd yields the launched title too (shell split, not str.split)",
+      (wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2,
+                                        spawn_cmd=" ".join(argv(REFIRE))))
+       or {}).get("skey") == REFIRE, "")
+p = live_stub("/logs/carry.a2.prompt.md", SKEY + "#a2")
+check("(f) a quoted prompt path inside a string argv is one token, never mistaken for the title",
+      (wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2,
+                                        spawn_cmd="hermes chat --query-file '/logs/carry.a2.prompt.md'"))
+       or {}).get("skey") == SKEY + "#a2", "")
+
+# ---------------- (g2) the ADOPT seam: a fresh runner re-launched what it should adopt ----------------
+rG = RUNS / "t-sy34260-adopt"
+(rG / "nodes").mkdir(parents=True)
+(rG / "graph.json").write_text(json.dumps({"name": rG.name, "nodes": [NODE]}))
+(rG / "run.json").write_text(json.dumps({"name": rG.name, "hermes_bin": "true"}))
+p = live_stub(REFIRE)
+(rG / "nodes" / "carry.json").write_text(json.dumps(rec(pid=p.pid, skey=SKEY, attempt=2,
+                                                        spawn_cmd=argv(REFIRE))))
+check("(g2) a FRESH runner ADOPTS the re-fired live child instead of re-launching it "
+      "(wf.py's fan-out ADOPT-NOT-RESPAWN seam reads exactly this return)",
+      (wfcommon.active_child(rG, NODE, BYID) or {}).get("skey") == REFIRE, "")
+
+# ---------------- (h) the foreign-namespace DISPLAY path carries the launched title ----------------
+def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
+    r = RUNS / rid
+    (r / "nodes").mkdir(parents=True)
+    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": [NODE]}))
+    (r / "run.json").write_text(json.dumps({"name": rid, "hermes_bin": "true"}))
+    (r / "nodes" / "carry.json").write_text(json.dumps(recrow))
+    if ledger:
+        def row(role, rpid=0, skey=None):
+            return {"ts": "2026-12-07T00:00:00+00:00", "pid": rpid, "role": role,
+                    "node": None if role == "runner" else "carry", "index": None,
+                    "skey": skey, "purpose": "workflow-runner" if role == "runner" else "workflow-child"}
+        (r / "spawn-ledger.jsonl").write_text("".join(json.dumps(x) + "\n" for x in
+                                                      [row("runner", 1), row("child", pid, SKEY)]))
+    (r / "runner.lock").write_text("")
+    if holder:   # the runner's flock, held from "another container"
+        reap(subprocess.Popen(["flock", str(r / "runner.lock"), "sleep", "120"]))
+        time.sleep(0.4)
+    return r
+
+pidH = dead_pid()
+rH = foreign_dir("t-sy34260-fns", pidH, rec(pid=pidH, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
+disp = wfcommon.jload(rH / "nodes" / "carry.json")
+check("(h) the cross-namespace display row carries the LAUNCHED title and stays verified:false",
+      (wfcommon._foreign_ns_spawn(rH, NODE, BYID, disp) or {}).get("skey") == REFIRE, "")
+stH = wfcommon.run_state(rH)
+nH = stH["nodes"]["carry"]
+check("(h) run_state publishes that title through active_spawn, with the stored key beside it",
+      nH.get("status") == "running"
+      and (nH.get("active_spawn") or {}).get("skey") == REFIRE
+      and (nH.get("active_spawn") or {}).get("ledger_skey") == SKEY
+      and (nH.get("active_spawn") or {}).get("verified") is False, json.dumps(nH))
+check("(h) the attempt metrics join the same title the child was launched with",
+      wfcommon.current_attempt({}, nH["active_spawns"])["live"] == 1, json.dumps(nH["active_spawns"]))
+pidI = dead_pid()
+rI = foreign_dir("t-sy34260-fns-none", pidI, rec(pid=pidI, skey=SKEY, attempt=2,
+                                                 spawn_cmd=argv(SKEY + "#a7")), ledger=False)
+check("(h) the display path still refuses to fabricate: no ledger, no relaxation",
+      wfcommon.run_state(rI)["nodes"]["carry"]["status"] == "pending", "")
+
+# ================= (e) through the door: preview, status, steer =================
+# The sy34238 stub-runner shape: guard argv `wf.py run <id>`, self-stamped wf.pid,
+# WF_RUNS_ROOT-pinned env, and a seat child the law can NAME — parented to the
+# runner itself, so every KEEP proof is present except the title.
+_STUB_SRC = '''\
+import os, signal, subprocess, sys, time
+from pathlib import Path
+run_dir = Path(sys.argv[0]).resolve().parent / sys.argv[2]
+(run_dir / "wf.pid").write_text(str(os.getpid()))
+tok = os.environ["WF_TEST_SKEY"]
+_child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", tok])
+(run_dir / "test_child_pid").write_text(str(_child.pid))
+def _done(*_):
+    try: _child.kill()
+    except Exception: pass
+    os._exit(0)
+signal.signal(signal.SIGTERM, _done)
+signal.signal(signal.SIGINT, _done)
+while _child.poll() is None:
+    time.sleep(0.2)
+os._exit(1)
+'''
+stubs = []
+def spawn_live_runner(r, token):
+    shim = r.parent / "wf.py"
+    shim.write_text(_STUB_SRC)
+    proc = subprocess.Popen([sys.executable, str(shim), "run", r.name],
+                            env=dict(os.environ, WF_TEST_SKEY=token))
+    for _ in range(200):
+        cp = r / "test_child_pid"
+        if cp.exists():
+            stubs.append((proc, r, int(cp.read_text())))
+            return int(cp.read_text())
+        time.sleep(0.05)
+    raise RuntimeError("stub runner never stamped")
+
+def kill_live_runner(entry):
+    proc, _r, pid = entry
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill(); proc.wait(timeout=5)
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+
+def agent(nid, after=()):
+    return {"id": nid, "type": "agent", "after": list(after), "timeout": 30,
+            "goal": "say hi", "model": "seat-model", "provider": "p1"}
+
+nodesE = [agent("a"), agent("b"), agent("c", after=["b"])]
+rE = RUNS / "t-sy34260-door"
+(rE / "nodes").mkdir(parents=True)
+(rE / "graph.json").write_text(json.dumps({"name": rE.name, "nodes": nodesE}))
+(rE / "run.json").write_text(json.dumps({"name": rE.name, "hermes_bin": "true"}))
+(rE / "runner.lock").write_text("")
+byidE = {n["id"]: n for n in nodesE}
+(rE / "nodes" / "a.json").write_text(json.dumps({"status": "done", "output": {"ok": True}, **FP}))
+childE = spawn_live_runner(rE, REFIRE)
+(rE / "nodes" / "b.json").write_text(json.dumps(rec(
+    pid=childE, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE),
+    efp=efp(byidE, byidE["b"]))))
+
+pv = wfcommon.amend_preview(rE, [dict(n) for n in nodesE] + [agent("x", after=["a"])])
+check("(e) a pure append does NOT reset a re-fired live lane: it is named KEPT, not reset",
+      pv["will_keep_running"] == ["b"] and pv["will_reset_running"] == []
+      and pv.get("runner_live") is True, json.dumps(pv))
+
+door = __import__("__init__")
+_iso.install(door)
+door._CTX = type("Ctx", (), {"get_config": lambda self, k, d=None:
+    {"worker": "seat-model", "manager": "seat-model", "frontier": "seat-model"}
+    if k == "models" else d})()
+door._ping_route_once = lambda p, m: {"liveness": "unknown"}     # no network in the tests
+respawns = []
+door._respawn_runner = lambda r: respawns.append(Path(r).name)
+
+node_b = (door.act_status({"run_id": rE.name}).get("nodes") or {}).get("b") or {}
+check("(e) status shows the node RUNNING, not pending, and names the launched title",
+      node_b.get("status") == "running"
+      and (node_b.get("active_spawn") or {}).get("skey") == REFIRE
+      and (node_b.get("active_spawn") or {}).get("ledger_skey") == SKEY, json.dumps(node_b))
+check("(e) no ghost title anywhere in the row: the rebuilt '#a2' never surfaces",
+      SKEY + "#a2" not in json.dumps(node_b), json.dumps(node_b))
+
+outT = door.act_steer({"run_id": rE.name, "node": "b", "text": "steer the re-fired lane"})
+check("(e) a steer to the node is answered as a steer to a RUNNING child",
+      outT.get("ok") is True and "running child will pull it" in (outT.get("delivery") or ""),
+      json.dumps(outT))
+check("(e) the line rode the ordinary inbox seam",
+      (rE / "inbox.jsonl").exists()
+      and json.loads((rE / "inbox.jsonl").read_text().splitlines()[-1]).get("node") == "b", "")
+
+for entry in list(stubs):
+    kill_live_runner(entry)
+    stubs.remove(entry)
+
+# ================= (g1) a REAL re-fire: the incident's bytes, then a hot reload =================
+FAKE = BUILD / "tests" / "fake"
+def log_lines(path):
+    try:
+        return [l for l in Path(path).read_text().splitlines() if l.strip()]
+    except OSError:
+        return []
+
+def wait_for(pred, timeout=60.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(0.05)
+    return False
+
+def spawn_titles(argv_log, node):
+    """The session title of every launch of `node`, in launch order, read from the
+    child's OWN argv (--continue's operand) — the witness of what was launched."""
+    out = []
+    for line in log_lines(argv_log):
+        toks = line.split()
+        if f"logs/{node}.a" not in line or "--continue" not in toks:
+            continue
+        out.append(toks[toks.index("--continue") + 1])
+    return out
+
+rG1 = RUNS / "t-sy34260-relaunch"
+shutil.rmtree(rG1, ignore_errors=True)
+(RUNS / f"fake-{rG1.name}.log").unlink(missing_ok=True)
+(RUNS / f"argv-{rG1.name}.log").unlink(missing_ok=True)
+(rG1 / "nodes").mkdir(parents=True)
+(rG1 / "gates").mkdir()
+G1 = {"name": rG1.name, "nodes": [{"id": "a", "type": "agent", "timeout": 60, "after": [],
+                                    "goal": "RESUME QSLEEP 5 GOAL-A sy34260"}]}
+(rG1 / "graph.json").write_text(json.dumps(G1))
+(rG1 / "run.json").write_text(json.dumps({"hermes_bin": str(FAKE), "concurrency": 2,
+                                          "node_timeout": 60}))
+envG = dict(os.environ, HERMES_HOME=str(HOME / "home"), WF_RUNS_ROOT=str(RUNS),
+            FAKE_MODE="retry_progress", FAKE_ATTEMPT_DIR=str(HOME / "att-g1"),
+            FAKE_LOG=str(RUNS / f"fake-{rG1.name}.log"),
+            FAKE_ARGV_LOG=str(RUNS / f"argv-{rG1.name}.log"))
+boxG = {}
+tG = threading.Thread(daemon=True,
+                      target=lambda: boxG.update(out=subprocess.run(
+                          [sys.executable, str(BUILD / "wf.py"), "run", rG1.name],
+                          env=envG, capture_output=True, text=True, timeout=180).stdout.strip()))
+tG.start()
+
+NODE_A = G1["nodes"][0]
+recA0 = wait_for(lambda: (wfcommon.jload(rG1 / "nodes" / "a.json") or {}).get("skey")) and \
+      (wfcommon.jload(rG1 / "nodes" / "a.json") or {})
+titles = lambda: spawn_titles(envG["FAKE_ARGV_LOG"], "a")
+refired = wait_for(lambda: len(titles()) == 2, timeout=90)
+snap = (wfcommon.jload(rG1 / "nodes" / "a.json") or {})
+check("(g1) setup: the transport death with tool progress produced the incident's record — "
+      "the SECOND cumulative spawn (record attempt 1) while its argv carries a FRESH skey at #a0",
+      refired and snap.get("attempt") == 1 and isinstance(snap.get("skey"), str)
+      and snap.get("skey") != (recA0.get("skey") if isinstance(recA0, dict) else None)
+      and titles()[1] == snap["skey"] + "#a0"
+      and (snap.get("spawn_cmd") or [])[snap["spawn_cmd"].index("--continue") + 1]
+          == snap["skey"] + "#a0",
+      json.dumps({"titles": titles(), "attempt": snap.get("attempt"),
+                  "skey": snap.get("skey"), "first_skey": recA0.get("skey")
+                  if isinstance(recA0, dict) else None}))
+stG = wfcommon.run_state(rG1)
+nA = stG["nodes"]["a"]
+check("(g1a) a reader of that live run directory sees the re-fired lane RUNNING, "
+      "with the title the child actually carries",
+      stG.get("runner_live") is True and nA.get("status") == "running"
+      and (nA.get("active_spawn") or {}).get("skey") == snap["skey"] + "#a0"
+      and (nA.get("active_spawn") or {}).get("ledger_skey") == snap["skey"], json.dumps(nA))
+
+# Pure-append amend, consumed by the LIVE runner at the next scheduler pass head.
+G2 = {"name": rG1.name, "nodes": G1["nodes"] + [{"id": "x", "type": "agent", "timeout": 60,
+                                                 "after": [], "goal": "GOAL-X sy34260"}]}
+tmpG = rG1 / "graph.json.tmp"
+tmpG.write_text(json.dumps(G2))
+os.replace(tmpG, rG1 / "graph.json")
+(rG1 / "restart.request").write_text("1")
+evG = lambda: [json.loads(l) for l in (rG1 / "events.jsonl").read_text().splitlines() if l.strip()] \
+    if (rG1 / "events.jsonl").exists() else []
+reloaded = wait_for(lambda: any(e.get("event") == "graph.reloaded" for e in evG()), timeout=40)
+check("(g1b) the live runner consumed the hot reload (graph.reloaded)", reloaded, str(evG()[-3:]))
+rec_mid = wfcommon.jload(rG1 / "nodes" / "a.json") or {}
+check("(g1b) the reload was consumed WHILE the re-fired child was live (record still uncommitted)",
+      rec_mid.get("status") == "running", json.dumps({k: rec_mid.get(k) for k in
+                                                      ("status", "attempt", "error_class")}))
+check("(g1b) and the live runner did NOT re-launch the lane: still exactly two launches "
+      "(the transport death, then the one re-drive) — the `_live_ids` ledger, not the title "
+      "law, is the scheduler's anti-relaunch rule",
+      len(titles()) == 2, str(titles()))
+tG.join(170)
+recA1 = wfcommon.jload(rG1 / "nodes" / "a.json") or {}
+check("(g1b) the lane rode the reload through and committed its answer on the ONE adopted "
+      "spawn (winner record banks cumulative spawn 2; no third launch, no second writer)",
+      recA1.get("status") == "done" and recA1.get("spawn") == 1 and len(titles()) == 2,
+      json.dumps({k: recA1.get(k) for k in ("status", "spawn", "error_class")}) + " " + str(titles()))
+check("(g1b) the appended node ran on the reloaded graph and the run closed clean",
+      any(e.get("event") == "node.finished" and e.get("node") == "x" for e in evG())
+      and (wfcommon.jload(rG1 / "nodes" / "x.json") or {}).get("status") == "done"
+      and len(spawn_titles(envG["FAKE_ARGV_LOG"], "x")) == 1
+      and "WORKFLOW_DONE" in boxG.get("out", ""),
+      json.dumps({"out": boxG.get("out", "")[:120], "x": (wfcommon.jload(rG1 / "nodes" / "x.json") or {}).get("status"),
+                  "x_titles": spawn_titles(envG["FAKE_ARGV_LOG"], "x")}))
+
+for p_ in procs:
+    try:
+        p_.terminate(); p_.wait(timeout=5)
+    except Exception:
+        try:
+            p_.kill()
+        except Exception:
+            pass
+for entry in list(stubs):
+    kill_live_runner(entry)
+shutil.rmtree(HOME, ignore_errors=True)
+
+print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)")
+sys.exit(1 if FAILS else 0)
