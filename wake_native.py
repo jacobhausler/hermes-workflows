@@ -331,9 +331,10 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
     terminal with any other outcome = already terminal, started = claim race
     ruled by the started-row readback, refusal or a missing status =
     unresolved; the handler returns the current admission receipt for the
-    already-terminal and claim-race cases too). Settled requires idle
-    readback AND a drained post-action queue; every re-read is terminal
-    authority. A later generation may be
+    already-terminal and claim-race cases too). Settled requires affirmative
+    idle readback — ``running`` explicitly false AND ``pending`` explicitly
+    present — plus a drained post-action queue and no lost cancel evidence;
+    every re-read is terminal authority. A later generation may be
     interrupted a second time ONLY when independently attributable to this
     same attempt: the admission running under it was observed by this pass.
     Anything else about a later generation is reported ``revival_unattributed``
@@ -342,7 +343,8 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
     ``stale`` (the gateway named our generation stale: the turn had already
     moved — we touched nothing past the fence), ``unresolved`` (with the
     bounded reason: identity_mismatch, no_generation, no_endpoint,
-    revival_unattributed, queue_not_drained, budget_exhausted, a named
+    revival_unattributed, queue_not_drained, settlement_unproven,
+    cancel_failed, cancel_unverified, budget_exhausted, a named
     refusal, or transport_error). The return is the whole truth the door may
     report:
     ``{"schema", "endpoint": bool, "sessions": [reports...]}``."""
@@ -472,19 +474,28 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                         raise NativeAdmissionError("budget_exhausted")
                     await asyncio.sleep(min(CANCEL_POLL_S, left))
                     continue
-                # IDLE IS NOT QUEUE DRAIN: settled rides the post-action
-                # pending state too. Anything still pending (queued, started,
-                # or an unknown status — a non-proof is not a proof): cancel
-                # the still-queued ones this pass has not attempted, re-read,
-                # and if the queue still refuses to drain, say so — never
-                # report settled over a live queue.
+                # IDLE IS NOT QUEUE DRAIN, AND AN ABSENT FIELD IS NOT PROOF
+                # (HOLD 7524578894 blocker 3): settled requires AFFIRMATIVE
+                # authority evidence — running explicitly false AND pending
+                # explicitly present. The post-action read only ASSESSES: an
+                # admission first seen after the interrupt is read to assess
+                # settlement but never cancelled (no attempt attribution), and
+                # a refused or unverified cancel survives into the reply as
+                # unresolved instead of vanishing behind an idle-looking
+                # queue — never report settled over a live queue or over
+                # missing evidence.
+                if snap.get("running") is not False or not isinstance(snap.get("pending"), list):
+                    rep.update(outcome="unresolved", reason="settlement_unproven")
+                    return
                 stuck = sorted(a for a, st in rows.items()
                                if st != "terminal" and st != "cancelled")
-                if stuck and any(rows[a] == "queued" and a not in acted for a in stuck):
-                    await _cancel_queued(rows)
-                    continue
                 if stuck:
                     rep.update(outcome="unresolved", reason="queue_not_drained")
+                    return
+                gap = "+".join(k for k in ("cancel_failed", "cancel_unverified")
+                               if rep.get(k))
+                if gap:
+                    rep.update(outcome="unresolved", reason=gap)
                     return
                 rep.update(outcome=("revived_settled"
                                     if len(rep["interrupted_generations"]) > 1

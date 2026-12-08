@@ -658,6 +658,75 @@ check("P2 a refused cancel that leaves the observed admission queued never repor
       "settled" not in note and "queue_not_drained" in note and "lane kill recorded" in note,
       (methods(fake), note))
 
+# ============ Q: settled requires AFFIRMATIVE authority evidence ==================
+# HOLD 7524578894 blocker 3: an ABSENT running/pending field read as idle/empty
+# and was reported settled. Settled requires running explicitly false AND
+# pending explicitly present; an absent field is unresolved.
+rid15, r15 = make_run("gsq", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                    pid=stub_child(f"wf:{i}:b#a0"))})
+for _tag, _final in (
+        ("absent-running", {"session_id": "sess-b", "stored_session_id": "sess-b",
+                            "execution_generation": 5, "queue_held": True, "pending": []}),
+        ("absent-pending", {"session_id": "sess-b", "stored_session_id": "sess-b",
+                            "running": False, "execution_generation": 5,
+                            "queue_held": True})):
+    wipe_sessions(); seed_session(f"wf:{rid15}:b#a0", "sess-b")
+    fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}, _final])
+    with_alive((True,))
+    try:
+        with dialing(fake):
+            outq1 = door.act_stop({"run_id": rid15})
+    finally:
+        restore_alive()
+    note = json.dumps(outq1)
+    check(f"Q a settle readback with {_tag} is unresolved, never settled",
+          "settled" not in note and "settlement_unproven" in note, note)
+
+# ====== R: refused/unverified cancel evidence survives into the reply ==============
+# HOLD 7524578894 blocker 3: a cancel_failed (refusal) or cancel_unverified
+# (missing status) receipt was dropped once pending read empty — the reply
+# said settled over missing evidence.
+for _tag, _rcpt, _code in (
+        ("refused", GatewayRPCError("permission_denied"), "cancel_failed"),
+        ("missing-status", {"admission_id": "Q6"}, "cancel_unverified")):
+    wipe_sessions(); seed_session(f"wf:{rid15}:b#a0", "sess-b")
+    fake = FakeGateway([snap("sess-b", True, 5, [adm("Q6", "queued")]),
+                        {"status": "interrupted"}, _rcpt,
+                        snap("sess-b", False, 5, [])])
+    with_alive((True,))
+    try:
+        with dialing(fake):
+            outr1 = door.act_stop({"run_id": rid15})
+    finally:
+        restore_alive()
+    note = json.dumps(outr1)
+    check(f"R a {_tag} cancel over an affirmative idle/empty readback reports unresolved",
+          "settled" not in note and _code in note, note)
+
+# ===== S: an admission first seen AFTER the interrupt is read, never cancelled =====
+# HOLD 7524578894 blocker 3: the post-action path sent prompt.cancel for an
+# independent prompt first seen after the interrupt. Such an admission is read
+# to assess settlement but carries no attempt attribution, so it is never
+# cancelled; while it sits queued the queue has not drained and the pass says
+# so instead of buying the idle read with someone else's cancel.
+wipe_sessions(); seed_session(f"wf:{rid15}:b#a0", "sess-b")
+fake = FakeGateway([snap("sess-b", True, 5, [adm("A5", "started")]),
+                    {"status": "interrupted"},
+                    snap("sess-b", False, 5, [adm("A5", "terminal"), adm("Q99", "queued")]),
+                    cancel_receipt("Q99", "terminal", "cancelled")],
+                   tail=snap("sess-b", False, 5, [adm("A5", "terminal")]))
+with_alive((True,))
+try:
+    with dialing(fake):
+        outs1 = door.act_stop({"run_id": rid15})
+finally:
+    restore_alive()
+note = json.dumps(outs1)
+check("S the post-action read sends no prompt.cancel for an unattributed admission",
+      methods(fake) == ["session.resume", "session.interrupt", "session.resume"], methods(fake))
+check("S an independently queued admission blocks settle (queue_not_drained)",
+      "settled" not in note and "queue_not_drained" in note, note)
+
 for _p in CHILDREN:
     try:
         _p.kill()
