@@ -546,8 +546,13 @@ probe_ts = sorted(e["ts"] for e in evs_f if e.get("event") == "door.probe")
 # are the dying burst; N=3,4,5 are the three retried creates). door.probe
 # event times are the gate's intent, not the spawn — the law is about starts.
 claim_f = HOME / "att-f" / "claims" / "shared"
+# ITEM 2 (fixture): an absent claim file means that retried create never
+# started — that is a named RED, not a crash. The first hold died here with an
+# uncaught FileNotFoundError while COLLECTING timestamps, which reads as an
+# engine fault instead of the door refusing a child.
+missing_f = [n for n in (3, 4, 5) if not (claim_f / str(n)).is_file()]
 starts_f = sorted((claim_f / str(n)).stat().st_mtime for n in (3, 4, 5)) \
-    if claim_f.is_dir() else []
+    if not missing_f else []
 led_f = [json.loads(l) for l in
          (seats_f / wfc.DOOR_FILE_NAME).read_text().splitlines()]
 own_f = [x for x in led_f if x.get("runner") == "dp59-fan"]
@@ -571,10 +576,11 @@ check("(F2) ACCEPT(3): the three probe passes exist and the three retried "
       "creates' ACTUAL child starts (claim-file birthtimes, not door.probe "
       "event times) are pairwise >= 1.0 s apart — the retried creates of one "
       "run start in different seconds",
-      len(probe_ts) == 3 and len(starts_f) == 3
+      len(probe_ts) == 3 and not missing_f and len(starts_f) == 3
       and min(b - a for a, b in zip(starts_f, starts_f[1:])) >= 1.0
       and len({int(s) for s in starts_f}) == 3,
-      f"starts={starts_f} probes={probe_ts}")
+      f"never_started={missing_f} (no O_EXCL claim => that retried create "
+      f"never started); starts={starts_f} probes={probe_ts}")
 check("(F3) the ledger tells the whole story: this run stamped exactly 3 "
       "create_failed (the burst) + 3 accepted (the probed second creates) — "
       "the seeded third-party row excluded",
