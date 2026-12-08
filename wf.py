@@ -2481,9 +2481,18 @@ GATE_HOLD_TEXT_CLAMP = 2000         # a hold notice is terse; full text lives in
 def _notice_path(run, name):
     return run / NOTICE_DIRNAME / name
 
+_NOTICE_LEDGER_LOCK = threading.Lock()         # est-sy342.64 A1: ONE module
+#   lock around every read-modify-write of notice_drop.json and the files
+#   under notices/ (seen ids, failed set, cascade): from the handoff on, the
+#   notice worker and the scheduler thread are two writers of those files.
+
 def _notice_write(p, doc):
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
+    # est-sy342.64 A1: the notice worker writes concurrently with the
+    # scheduler thread (two writers, one pid), so the tmp name is per THREAD
+    # as well as per process — no two writers can clobber one tmp file
+    # before its replace.
+    tmp = p.with_name(p.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False))
     os.replace(tmp, p)              # a notice fact is a committed fact
 
@@ -2629,13 +2638,15 @@ def _notice_funnel_after_deliver(run, event, funnel):
     suppresses what never landed."""
     try:
         if event == "run.failed" and "__base" in funnel:
-            _notice_write(_notice_path(run, "failed_set.json"),
-                          {"state": funnel["__base"], "at": now()})
+            with _NOTICE_LEDGER_LOCK:        # est-sy342.64 A1 (R6): one lock
+                _notice_write(_notice_path(run, "failed_set.json"),   # per
+                              {"state": funnel["__base"], "at": now()})   # fold
         elif event == "node.action_required" and funnel.get("__state_identity"):
-            p = _notice_path(run, "state_seen.json")
-            ids = (jload(p, {}) or {}).get("ids") or []
             ident = funnel["__state_identity"]
-            _notice_write(p, {"ids": [ident] + [i for i in ids if i != ident][:NOTICE_SEEN_CAP]})
+            with _NOTICE_LEDGER_LOCK:
+                p = _notice_path(run, "state_seen.json")
+                ids = (jload(p, {}) or {}).get("ids") or []
+                _notice_write(p, {"ids": [ident] + [i for i in ids if i != ident][:NOTICE_SEEN_CAP]})
     except Exception:
         pass
 
@@ -2694,47 +2705,52 @@ def _notice_cascade(run, node_id, rec, byid, key):
     limit). Only a broken store (False, no record) degrades to the plain
     pre-funnel per-commit notice: the coalescer never eats a transition."""
     try:
-        p = _notice_path(run, "cascade.json")
-        doc = jload(p, {}) or {}
-        if not isinstance(doc, dict):
-            doc = {}
-        now_s = time.time()
-        e = doc.get(node_id)
-        if isinstance(e, dict) and e.get("key") == key:
-            return False if not e.get("notified") else True   # redrive: silent once notified
-        ecls = rec.get("error_class") if isinstance(rec.get("error_class"), str) else None
-        causal = _notice_causal_root(run, node_id, byid)
-        target = None
-        if causal is not None and causal != node_id:
-            target = causal                       # causal fold wins over the class window
-        else:
-            for rid, e in doc.items():
-                if (isinstance(e, dict) and rid != node_id
-                        and e.get("error_class") == ecls
-                        and now_s - float(e.get("first_at", 0.0)) < CASCADE_COALESCE_S):
-                    target = rid
-                    break
-        if target is not None:
-            e = doc.get(target)
-            if isinstance(e, dict) and node_id in (e.get("members") or []):
-                return True                       # member redrive: silent, no duplicate row
-            if not isinstance(e, dict):
-                # the root's own commit predates the funnel (or the record is
-                # junk): its direct notice already went out — open a fold
-                # record marked notified so nothing ever double-notifies.
-                e = {"root": target, "error_class": ecls, "first_at": now_s,
-                     "members": [], "notified": True, "key": key}
-            members = e.get("members") if isinstance(e.get("members"), list) else []
-            e["members"] = members + [node_id]
-            doc[target] = e
+        # est-sy342.64 A1: the whole read-modify-write under the one
+        # module ledger lock — the worker's drain bookkeeping is a
+        # second writer of this file; a snapshot write must not
+        # clobber a fold that landed mid-send.
+        with _NOTICE_LEDGER_LOCK:
+            p = _notice_path(run, "cascade.json")
+            doc = jload(p, {}) or {}
+            if not isinstance(doc, dict):
+                doc = {}
+            now_s = time.time()
+            e = doc.get(node_id)
+            if isinstance(e, dict) and e.get("key") == key:
+                return False if not e.get("notified") else True   # redrive: silent once notified
+            ecls = rec.get("error_class") if isinstance(rec.get("error_class"), str) else None
+            causal = _notice_causal_root(run, node_id, byid)
+            target = None
+            if causal is not None and causal != node_id:
+                target = causal                       # causal fold wins over the class window
+            else:
+                for rid, e in doc.items():
+                    if (isinstance(e, dict) and rid != node_id
+                            and e.get("error_class") == ecls
+                            and now_s - float(e.get("first_at", 0.0)) < CASCADE_COALESCE_S):
+                        target = rid
+                        break
+            if target is not None:
+                e = doc.get(target)
+                if isinstance(e, dict) and node_id in (e.get("members") or []):
+                    return True                       # member redrive: silent, no duplicate row
+                if not isinstance(e, dict):
+                    # the root's own commit predates the funnel (or the record is
+                    # junk): its direct notice already went out — open a fold
+                    # record marked notified so nothing ever double-notifies.
+                    e = {"root": target, "error_class": ecls, "first_at": now_s,
+                         "members": [], "notified": True, "key": key}
+                members = e.get("members") if isinstance(e.get("members"), list) else []
+                e["members"] = members + [node_id]
+                doc[target] = e
+                _notice_write(p, doc)
+                _notice_audit_row(run, "node.action_required", f"cascade_of={target}",
+                                  key=key, node=node_id, graph={"nodes": list(byid.values())})
+                return True
+            doc[node_id] = {"root": node_id, "error_class": ecls, "first_at": now_s,
+                            "members": [], "notified": True, "key": key}
             _notice_write(p, doc)
-            _notice_audit_row(run, "node.action_required", f"cascade_of={target}",
-                              key=key, node=node_id, graph={"nodes": list(byid.values())})
-            return True
-        doc[node_id] = {"root": node_id, "error_class": ecls, "first_at": now_s,
-                        "members": [], "notified": True, "key": key}
-        _notice_write(p, doc)
-        return False                              # this commit leads: caller notices now
+            return False                              # this commit leads: caller notices now
     except Exception:
         return False
 
@@ -2757,11 +2773,16 @@ def _notice_cascade_reopen(run, node_id):
     under the same instance id until the tri-state row settles."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = jload(p, {}) or {}
-        e = doc.get(node_id) if isinstance(doc, dict) else None
-        if isinstance(e, dict):
-            e["notified"] = False
-            _notice_write(p, doc)
+        # est-sy342.64 A1: the reopen is a read-modify-write of the
+        # cascade file too — it holds the module ledger lock like every
+        # other writer of these files (the worker reopens while the
+        # scheduler folds).
+        with _NOTICE_LEDGER_LOCK:
+            doc = jload(p, {}) or {}
+            e = doc.get(node_id) if isinstance(doc, dict) else None
+            if isinstance(e, dict):
+                e["notified"] = False
+                _notice_write(p, doc)
     except Exception:
         pass
 
@@ -2851,21 +2872,26 @@ def _notice_miss(run, event, rec, deferred):
     (est-sy342.48)."""
     try:
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
-        row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
-               "outcome": "deferred" if deferred else "dropped"}
-        if deferred:
-            row["retry_handle"] = rec.get("id")
-        rows.append(row)
-        if not deferred:
-            for r in rows[:-1]:
-                if (isinstance(r, dict) and r.get("outcome") == "deferred"
-                        and r.get("tid") == rec.get("id")):
-                    r["outcome"] = "dropped"
-        p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
-                       encoding="utf-8")
+        # est-sy342.64 A1 (R6): the read, the fold and the write are ONE unit
+        # under the module ledger lock — the notice worker and the scheduler
+        # thread are two writers of this file from here on — and the write
+        # goes through _notice_write (tmp + replace: no torn read, no tmp
+        # left behind, never a raw write of the final path).
+        with _NOTICE_LEDGER_LOCK:
+            doc = jload(p, {}) or {}
+            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
+            row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
+                   "outcome": "deferred" if deferred else "dropped"}
+            if deferred:
+                row["retry_handle"] = rec.get("id")
+            rows.append(row)
+            if not deferred:
+                for r in rows[:-1]:
+                    if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                            and r.get("tid") == rec.get("id")):
+                        r["outcome"] = "dropped"
+            _notice_write(p, {"rows": rows[-200:]})
     except Exception:
         return                      # nothing durable: the channels name nothing
     # est-qcoa9 (the _notice_abandon r5 law, mirrored): the marker is durable
@@ -2913,18 +2939,20 @@ def _notice_settle(run, tid):
     every marker write."""
     try:
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        dirty = False
-        for r in rows:
-            if (isinstance(r, dict)
-                    and r.get("outcome", "dropped") in ("deferred", "dropped")
-                    and r.get("tid") == tid):
-                r["outcome"] = "delivered"
-                dirty = True
-        if dirty:
-            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
-                       encoding="utf-8")
+        # est-sy342.64 A1: the flip is a read-modify-write — under the module
+        # ledger lock, written through _notice_write (tmp + replace).
+        with _NOTICE_LEDGER_LOCK:
+            doc = jload(p, {}) or {}
+            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            dirty = False
+            for r in rows:
+                if (isinstance(r, dict)
+                        and r.get("outcome", "dropped") in ("deferred", "dropped")
+                        and r.get("tid") == tid):
+                    r["outcome"] = "delivered"
+                    dirty = True
+            if dirty:
+                _notice_write(p, {"rows": rows[-200:]})
     except Exception:
         pass
 
@@ -2951,19 +2979,20 @@ def _notice_reconcile_ledger(run, rows):
         if not delivered:
             return
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        dirty = False
-        for m in mrows:
-            if (isinstance(m, dict)
-                    and m.get("outcome", "dropped") != "delivered"
-                    and m.get("tid") in delivered):
-                m["outcome"] = "delivered"
-                dirty = True
-        if dirty:
-            p.write_text(json.dumps({"rows": mrows[-200:]},
-                                    ensure_ascii=False),
-                         encoding="utf-8")
+        # est-sy342.64 A1: under the module ledger lock (second writer rule),
+        # written through _notice_write (tmp + replace).
+        with _NOTICE_LEDGER_LOCK:
+            doc = jload(p, {}) or {}
+            mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            dirty = False
+            for m in mrows:
+                if (isinstance(m, dict)
+                        and m.get("outcome", "dropped") != "delivered"
+                        and m.get("tid") in delivered):
+                    m["outcome"] = "delivered"
+                    dirty = True
+            if dirty:
+                _notice_write(p, {"rows": mrows[-200:]})
     except Exception:
         pass
 
@@ -2991,34 +3020,37 @@ def _notice_abandon(run, tids):
     §8b's delivered faces). Fail-open like every marker write."""
     try:
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        flipped = []
-        for r in rows:
-            if (isinstance(r, dict) and r.get("outcome") == "deferred"
-                    and r.get("tid") in tids):
-                r["outcome"] = "dropped"
-                flipped.append(r)
-        if flipped:
-            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
-            # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
-            # silent loss — name each closed deferral exactly like _notice_miss
-            # would, from the row's own fields, after the durable write. The
-            # ordinary path flipped its rows inside _notice_miss already, so
-            # this fires only for the abandonment and never duplicates.
-            # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
-            # forfeits its own line only; every flipped row's events.jsonl
-            # name is attempted regardless of an earlier stdout fault.
-            for r in flipped:
-                cls = r.get("class") or "unknown"
-                try:
-                    log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
-                except Exception:
-                    pass
-                try:
-                    emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
-                except Exception:
-                    pass
+        # est-sy342.64 A1: the flip is a read-modify-write — under
+        # the module ledger lock, written through _notice_write.
+        with _NOTICE_LEDGER_LOCK:
+            doc = jload(p, {}) or {}
+            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            flipped = []
+            for r in rows:
+                if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                        and r.get("tid") in tids):
+                    r["outcome"] = "dropped"
+                    flipped.append(r)
+            if flipped:
+                p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
+                # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
+                # silent loss — name each closed deferral exactly like _notice_miss
+                # would, from the row's own fields, after the durable write. The
+                # ordinary path flipped its rows inside _notice_miss already, so
+                # this fires only for the abandonment and never duplicates.
+                # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
+                # forfeits its own line only; every flipped row's events.jsonl
+                # name is attempted regardless of an earlier stdout fault.
+                for r in flipped:
+                    cls = r.get("class") or "unknown"
+                    try:
+                        log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+                    except Exception:
+                        pass
+                    try:
+                        emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+                    except Exception:
+                        pass
     except Exception:
         pass
 
@@ -3093,9 +3125,10 @@ def _notice_route_check(run):
         if not isinstance(owner, dict) or not owner.get("session_id"):
             return                       # no owner lane: no route claim either way
         reachable, cls = _notice_route_probe(owner)
-        (run / "notice_route.json").write_text(json.dumps(
-            {"reachable": reachable, "error_class": cls, "at": now()}),
-            encoding="utf-8")
+        # est-sy342.64 A1: the route stamp is a notice file too — tmp +
+        # replace through _notice_write, never a raw write of the final path.
+        _notice_write(run / "notice_route.json",
+                      {"reachable": reachable, "error_class": cls, "at": now()})
         log(run, "notice.route", reachable=reachable, error_class=cls)
         if not reachable:
             emit(f"WORKFLOW_NOTICE_ROUTE {run.name} drop_risk={cls} "
@@ -16007,6 +16040,7 @@ def main(run_id):
             _sched_ex.shutdown(wait=True, cancel_futures=True)
         except Exception:
             pass
+
     if reason is not None:
         write_runner_exit(run, reason, graph=exit_graph[0])
         status = _terminal_status(reason)
