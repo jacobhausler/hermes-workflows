@@ -6893,6 +6893,16 @@ def _seats_dir():
 DOOR_ENV = "WORKFLOW_DOOR"
 _DOOR_AMBER_PAUSE_S = 15.0      # amber: ONE bounded pause, spawn-anyway after
 _DOOR_PARK_MAX_S = 120.0        # red: park = min(remaining wall * 0.5, this)
+# est-sy342.59: a red park re-read cannot go green on its own (the park is
+# shorter than the storm window and a parked broker records nothing new), so
+# an aged-out-only red passes the spawn through as a PROBE instead of dying
+# terminal. Probe passes of ONE runner process are spaced so a run's retried
+# creates never share a start second (>= 1.0 s by construction; the wall-law
+# below bounds the spacing wait like every other park in this function).
+_DOOR_PROBE_SPACING_S = 1.5     # min gap between consecutive probe passes
+_DOOR_PROBE_PASS_S = None       # monotonic instant of this process's last
+                                # probe pass (slot reserved under the lock)
+_DOOR_PROBE_LOCK = threading.Lock()
 _DOOR_FAST_DEATH_MS = 60_000    # a rc!=0 death at/inside this is convoy-shaped
 _DOOR_UNOWNED_TCLASSES = frozenset({"crashed"})  # deaths NO child turn owns —
 #  the ONLY convoy candidates (empty capture / external signal / on_exit
@@ -7009,7 +7019,16 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     est-sy342.34: the run's create-failure hold rides the same seam — a fresh
     create death in this run pauses every NEW spawn of this run for the backoff
     window (never a refusal; the wait is capped below the node wall so pacing
-    cannot manufacture a timeout)."""
+    cannot manufacture a timeout).
+    est-sy342.59: a red park's re-read decides by whether a NEW storm outcome
+    landed during the park (the (newest storm stamp, rows carrying it) pair
+    from door_view, read before the park and again at the re-read — the
+    ledger compared with itself, never a whole-second stamp against a
+    fractional clock). A
+    still-live storm keeps the typed refusal; a red that is only the old
+    outcomes aging passes the spawn as a spaced PROBE (door.probe) — the park
+    could never go green on its own, and terminal-on-ageing-red dead-lettered
+    every retried create whatever the retry budget."""
     if not _door_enabled():
         return None
     _w0 = time.time()
@@ -7061,13 +7080,45 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                              f"seats:true to read the door)",
                     "error_class": "door_wait", "ms": 0, "door": dict(ev)}
         log(run, "door.park", park_s=round(park, 3), **ev)
+        # est-sy342.59 R1: "did a NEW storm outcome land during the park" is
+        # decided by comparing the LEDGER with itself — the (newest storm
+        # stamp, rows carrying it) pair of the pre-park read against the
+        # same pair at the re-read. The native door_stamp writer int()s its
+        # ts, so a whole-second stamp is never cut against a fractional
+        # clock instant: a landing inside the park's FIRST fractional second
+        # sits at or below any such cut and would pass as an aged red.
+        # Aging only ever LOWERS the pair (equal-ts rows leave the window
+        # together); any rise is a fresh landing. Both red reads carry the
+        # pair non-None (red is armed by >= 3 storm rows), so the tuple
+        # compares cleanly; the guard keeps an honest-absence re-read
+        # (unknown mid-park) fail-open to the probe like every other
+        # un-derivable door datum.
+        _pre_pair = (view.get("storm_newest_ts"), view.get("storm_newest_count"))
         if not _door_abort_sleep(park, abort):
             return {"status": "failed",
                     "error": "cancelled while parked at the admission door",
                     "error_class": "cancelled",
                     "ms": int((time.time() - w0) * 1000)}
         view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
-        if view.get("signal") == "red":
+        if view.get("signal") != "red":
+            return None                               # the park bought a cooler door
+        # est-sy342.59: the park is shorter than DOOR_STORM_WINDOW_S and the
+        # outcomes that armed the red are the parked spawn's own, seconds old
+        # — while the parked spawns are the only ones trying, the re-read is
+        # red BY CONSTRUCTION (the amber branch's own reasoning, applied to
+        # the red arm: a parked broker records nothing new, so red-to-green
+        # would need a spawn the red is preventing). The honest question the
+        # re-read must ask is whether a NEW storm outcome landed during the
+        # park; the ledger's own pair answers it, ledger against ledger. One
+        # landed (the pair rose): the gateway is still failing and the typed
+        # refusal stands, verbatim.
+        # None landed: the red is only the old outcomes aging, and a refusal
+        # would launder a self-inflicted arm into a terminal death for every
+        # retried create (field 2026-12-07: two runs, door_wait on ladders
+        # that still had budget). Pass as a PROBE, spaced below.
+        _post_pair = (view.get("storm_newest_ts"), view.get("storm_newest_count"))
+        if (_post_pair[0] is not None
+                and (_pre_pair[0] is None or _post_pair > _pre_pair)):
             return {"status": "failed",
                     "error": f"door_wait: admission door still red after the "
                              f"{round(park, 1)}s park (convoy_recent="
@@ -7077,7 +7128,58 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                              f"the door)",
                     "error_class": "door_wait",
                     "ms": int((time.time() - w0) * 1000), "door": dict(ev)}
-        return None                                   # the park bought a cooler door
+        global _DOOR_PROBE_PASS_S
+        # R2 (est-sy342.59): the spacing wait is part of the admission wait —
+        # the ratelimit-park law bounds the WHOLE wait (park + this probe's
+        # spacing) with the same 15 % respawn reserve, cut against the
+        # wall ACTUALLY elapsed since this gate call's red branch began (a
+        # wake that overran its scheduled park already spent the reserve
+        # that the schedule assumed); and a probe that will not pass does NOT
+        # commit the spacing slot — the next probe owes the gap to the last
+        # REAL pass, never a wait behind a pass that never happened. Hold 2
+        # (est-sy342.59): the spacing decision is NOT atomic if the lock is
+        # released mid-decision — read the last pass, compute this probe's
+        # slot and the wait it owes, do the wall arithmetic and book the slot
+        # all ride ONE lock hold, so two gates of this process can never book
+        # the same second (only plain arithmetic is inside: no I/O, no
+        # logging, no sleep; the refusal is built after the release from
+        # these values). Hold 3 (est-sy342.59): BOTH clock reads ride inside
+        # that one hold — the elapsed-wall sample is taken next to the
+        # monotonic read, so a gate descheduled between a pre-lock sample and
+        # the acquisition can never pass and book on a stale elapsed.
+        # A cancel after the booking is a run ending anyway, not a slot to
+        # hand back.
+        with _DOOR_PROBE_LOCK:
+            _nowm = time.monotonic()
+            _el = time.time() - w0
+            rem2 = max(0.25, rem - _el)
+            _slot = (_nowm if _DOOR_PROBE_PASS_S is None else
+                     max(_nowm, _DOOR_PROBE_PASS_S + _DOOR_PROBE_SPACING_S))
+            _need = _slot - _nowm
+            _fits = _el + _need + max(0.15 * rem, 0.25) <= rem
+            if _fits:
+                _DOOR_PROBE_PASS_S = _slot          # the pass is decided
+        if not _fits:
+            return {"status": "failed",
+                    "error": f"door_wait: admission door red past the "
+                             f"{round(park, 1)}s park (no new storm outcome "
+                             f"during the park) and {int(rem2)}s of node wall "
+                             f"cannot afford the {round(_need, 1)}s probe "
+                             f"spacing; the spawn never happened "
+                             f"(WORKFLOW_DOOR=off to bypass, status seats:true to read "
+                             f"the door)",
+                    "error_class": "door_wait",
+                    "ms": int((time.time() - w0) * 1000), "door": dict(ev)}
+        if _need > 0:
+            log(run, "door.park", park_s=round(_need, 3),
+                **{**ev, "signal": "probe_spacing"})
+            if not _door_abort_sleep(_need, abort):
+                return {"status": "failed",
+                        "error": "cancelled while spacing at the admission door",
+                        "error_class": "cancelled",
+                        "ms": int((time.time() - w0) * 1000)}
+        log(run, "door.probe", park_s=round(_need, 3), **ev)
+        return None                                   # the probe takes the verdict
     # amber: ONE bounded pause, spawn anyway after it — thin or recovering
     # data must never park-until-clear (a parked broker records nothing new,
     # so red-to-green would need a spawn the red is preventing).

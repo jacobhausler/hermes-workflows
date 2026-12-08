@@ -10,7 +10,7 @@ A run may be running, held, interrupted, done, partial, failed or stopped. Runni
 
 `steer` delivers text without interrupting a child. On a node with a verified live child — a spawn record proving a live process under the one-record law (a pid, alive, carrying the launched title in its argv; the runner's pre-Popen launch marker proves no process and takes the queue path) whose launched title resolves to exactly one open session row in the seat's state.db — the door pushes the line through the gateway's `session.steer` RPC (bounded, outside the graph lock). The push counts as delivered only on the gateway's own answer: `status: queued` with the generation the push fenced against echoed back — the live session's running turn took the text and it joins that turn at its next tool-result boundary (the same `queued` also covers text latched for a turn that has not built its agent yet; `redirected` is a `session.redirect` answer and is never accepted here; a timeout may have landed and says so). The run logs `steer.delivered` with that `ack`, and the line is NOT also written to the inbox (one mechanism per line: it can then never bake into a later spawn as well). Everything else queues as ever: the text appends to the run's `inbox.jsonl` under `graph.lock`, logs `steer.queued`, and carries `push_reason` (and `push_timed_out` when the push may have landed anyway — a repeated steer line is harmless, a lost one is not) when a push was tried and did not deliver. A child can pull its spawn-time steering through `inbox`; its high-watermark excludes later lines until a future spawn. A failed branch does not block steering to an eligible sibling while the runner is verified live. Failed nodes still require `amend`, and a terminal run without a live runner refuses steering; every refusal, including a stale revision check, precedes any delivery. Revision checks and child inbox authorization are unchanged.
 
-**Seat-pool occupancy (`status` + `seats:true`).** The opt-in attaches the W0 admission door's canonical answer — `door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path}`, plus `lines_in_window` on the readable-ledger path (`wfcommon.door_view`) — derived from the shared create-rate ledger tail; an unreadable ledger reports `signal:unknown` with `ewma_per_min`, `convoy_recent` and `create_recent` present as JSON `null`, and only `lines_in_window` is absent (never a fabricated number); absent the opt-in the payload is byte-identical. Pool truth is also readable from disk where you need it: the ledger files admission itself writes — `<seats>/*.json` tickets, `<seats>/.cap` (+ `.cap.src` provenance, w2N-14), `<seats>/queue/*.json` FIFO markers — and seat starvation still arrives typed as `seat_wait` with the `queue_timeout` clock (death table). A future supervision surface re-derives from those bytes; the read that retires pgrep is an open item, not a promise.
+**Seat-pool occupancy (`status` + `seats:true`).** The opt-in attaches the W0 admission door's canonical answer — `door:{signal, ewma_per_min, convoy_recent, create_recent, storm_newest_ts, storm_newest_count, ledger_path}`, plus `lines_in_window` on the readable-ledger path (`wfcommon.door_view`) — derived from the shared create-rate ledger tail; an unreadable ledger reports `signal:unknown` with `ewma_per_min`, `convoy_recent`, `create_recent`, `storm_newest_ts` and `storm_newest_count` present as JSON `null`, and only `lines_in_window` is absent (never a fabricated number); absent the opt-in the payload is byte-identical. Pool truth is also readable from disk where you need it: the ledger files admission itself writes — `<seats>/*.json` tickets, `<seats>/.cap` (+ `.cap.src` provenance, w2N-14), `<seats>/queue/*.json` FIFO markers — and seat starvation still arrives typed as `seat_wait` with the `queue_timeout` clock (death table). A future supervision surface re-derives from those bytes; the read that retires pgrep is an open item, not a promise.
 
 `amend` accepts a whole replacement graph or `patch:{"nodes":{"<existing id>":{"<field>":value}}}`. The patch merges fields per node; null deletes a field, and `name` is the only optional top-level field. Unknown ids, id changes, new nodes, and other patch keys are refused. Patch and graph sources are exclusive. Both forms pass validation, revision checks, and route admission; an amend applied to a run whose launch baked the knob family answers `knobs_frozen` naming the values that stay in effect (grammar.md §Per-run concurrency). `amends.jsonl` records the resolved whole graph.
 
@@ -232,11 +232,23 @@ unreadable ledger reads `unknown` — fail-open, blind spawn like today.
 
 At the ONE gate point (before the seat, before Popen — a park never holds a
 global seat): `red` parks wall-clamped (`min(remaining wall x 0.5, 120 s)`,
-one `door.park` event, the ratelimit-park law) and re-reads; still red, or a
-wall that cannot afford the park, dies typed `door_wait` — the spawn never
-happened, outside both retry ladders, and a re-drive re-gates. `amber` is ONE
+one `door.park` event, the ratelimit-park law) and re-reads. A still-red
+re-read decides by NEW outcomes (est-sy342.59): a storm outcome that landed
+DURING the park means the gateway is still failing and the spawn dies typed
+`door_wait` — the spawn never happened, outside both retry ladders, and a
+re-drive re-gates; a red armed only by outcomes AGING is what a park always
+sees (a parked broker records nothing new, and the parked spawn's own death
+armed the red seconds before), so that red passes the spawn as a PROBE
+instead — one `door.probe` event, and probe passes of one runner process are
+spaced >= 1.5 s apart (`door.park` with `signal=probe_spacing`, the wait
+wall-bounded by the same 15 % respawn reserve as every other park; spacing
+that can no longer fit the remaining wall dies the same typed refusal now,
+never an open-ended pause) so a run's retried creates never share a start
+second. A wall that cannot afford the park at all dies the immediate typed
+refusal, as ever. `amber` is ONE
 bounded 15 s pause then spawn-anyway. A parked broker records nothing new, so
-red ages out at the storm window by itself: no self-starvation by construction.
+red ages out at the storm window by itself: no
+self-starvation by construction.
 This is the ONLY admission wait: there is no run-local pace seam above it —
 except the est-sy342.34 refill hold: every create death also sets the RUN's
 hold deadline (the `_hold_delay` rung of the run's own backoff schedule at the death's
@@ -258,9 +270,14 @@ skipped (the file can only shrink or stay), reads `unknown`, and two skipped
 stamps in a row re-attempt the trim ONCE; success clears. There is no state
 where the broker grows the file while unable to bound it. The read surface is
 `status` with `seats:true`:
-`door:{signal, ewma_per_min, convoy_recent, create_recent, ledger_path}` — one
+`door:{signal, ewma_per_min, convoy_recent, create_recent,
+storm_newest_ts, storm_newest_count, ledger_path}` — one
 canonical answer to "is the door open?" (`create_recent` added by est-sy342.34,
-additive), retiring the per-minute errors.log greps.
+`storm_newest_ts` + `storm_newest_count` — the newest in-window storm-arm
+outcome's ts and how many rows carry it, the PAIR the red re-read compares
+with itself (pre-park against post) to tell an aging red from a live storm,
+so whole-second stamps are never cut against a fractional clock — added by
+est-sy342.59, all additive), retiring the per-minute errors.log greps.
 The watchdog consumes the same signal: a red tick DEFERS every respawn to the
 next tick (`watchdog.respawn_deferred`) instead of re-doing the fleet-night
 shape wholesale — the structural fix for the synchronized-respawn class.
