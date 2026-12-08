@@ -706,7 +706,7 @@ try:
                 "time.sleep(float(sys.argv[1]))\n"
                 "os.environ[" + repr(WITNESS_SIGN_ENV) + "] = " + repr(WITNESS_SIGN) + "\n"
                 "os.execv(sys.executable, [sys.executable, '-c', "
-                "'import time; time.sleep(float(sys.argv[1]))', "
+                "'import sys,time; time.sleep(float(sys.argv[1]))', "
                 "str(float(sys.argv[2]) * 20)])\n")
     _env_no_token = {k: v for k, v in os.environ.items() if k != WITNESS_SIGN_ENV}
     a32 = subprocess.Popen([sys.executable, "-c", _a32_src, str(_handoff_s), str(_handoff_s)],
@@ -723,9 +723,11 @@ try:
                 break
             time.sleep(0.05)
         check("A3 the census re-looks at a token-less-at-first-sight child within the bound: "
-              "the handoff child is caught before it outruns the sweep (a single census leaves it ALIVE)",
-              _gone and not _warns32,
-              "handoff child alive past the re-look bound; warns=%s" % (_warns32,))
+              "the handoff child is caught and KILLED (rc -9) before it outruns the sweep "
+              "(a single census leaves it ALIVE)",
+              _gone and a32.returncode == -9 and not _warns32,
+              "handoff child alive past the re-look bound or died un-killed "
+              "(rc=%s); warns=%s" % (a32.returncode, _warns32,))
     finally:
         if a32.poll() is None:                        # the leg reaps its own child on any path
             a32.kill()                                # (never signal a possibly-recycled pid)
