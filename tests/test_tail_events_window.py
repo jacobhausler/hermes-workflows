@@ -39,6 +39,14 @@ Pinned here (provenance tags ride the check labels):
          window, a row appended (through the ONE writer) before a later
          call's size sample is visible to that call — sub-window growth
          stays live across ticks.
+  c4     (#844 hold) SHRINK inside the sample-to-read window: a 131,093-byte
+         journal truncated to one 21-byte COMPLETE row after the sample and
+         before the read yields [] and does not raise (stale offset past EOF).
+  c5     (#844 hold) SUB-WINDOW APPEND in the same window: a 21-byte journal
+         that gains one COMPLETE row after the sample and before the read
+         returns both ids in the SAME call (c3 only proves the NEXT call).
+Each write is injected at the reader's open(), which tail_events reaches only
+after `p.stat()` — strictly after the sample, strictly before the read.
 
 Standalone (NOT pytest): python3 tests/test_tail_events_window.py
 """
@@ -141,12 +149,26 @@ def _fat_journal(run):
     return p
 
 
-def _patched(fn):
-    """Run fn behind the racing open(); returns fn()'s value."""
+def _injected_open(write):
+    """A read-side open() with `write` injected: tail_events stats the journal
+    before it opens it, so a write done here lands strictly after the size
+    sample and strictly before the read. Fires once, on the first binary open."""
+    def interpose(p, mode="r", **kw):
+        nonlocal write
+        if "b" in mode and write is not None:
+            w, write = write, None
+            w(Path(p))
+        f = _ORIG_OPEN(p, mode, **kw)
+        return _CountedFile(f) if "b" in mode else f
+    return interpose
+
+
+def _patched(fn, interpose=_racing_open):
+    """Run fn() behind an interposed open(); returns fn()'s value."""
     global READS, APPENDS
     READS, APPENDS = [], []
     had = getattr(WFC, "open", None)
-    WFC.open = _racing_open
+    WFC.open = interpose
     try:
         return fn()
     finally:
@@ -373,11 +395,74 @@ def case_c3_next_call_sees_appends(tmp):
           "the snapshot is per call, so the hook stays live across ticks")
 
 
+# ---------- c4/c5: writes injected inside the sample-to-read window (#844 hold) ----------
+
+_SHORT_ROW = b'{"id": 1, "s": "xx"}\n'        # 21 bytes: short, COMPLETE
+
+
+def _truncate_to_one_row(path):
+    os.truncate(path, len(_SHORT_ROW))
+
+
+def _append_next_row(path):
+    with _ORIG_OPEN(path, "ab") as w:
+        w.write(b'{"id": 2, "s": "xx"}\n')    # 21 bytes: short, COMPLETE
+
+
+def case_c4_shrink_between_sample_and_read(tmp):
+    """The hold's shrink: sampled at 131,093 bytes (two windows + a short row),
+    truncated to that short row before the read opens, so the seek to
+    size - window = 65,557 is past EOF and the tail resolves to nothing."""
+    run = Path(tmp) / "run-c4"
+    run.mkdir()
+    p = run / "events.jsonl"
+    with _ORIG_OPEN(p, "wb") as f:
+        f.write(_SHORT_ROW)
+        f.write(json.dumps({"id": 2, "pad": "x" * (131_093 - 21 - 21)}).encode() + b"\n")
+    check(p.stat().st_size == 131_093,
+          f"c4 fixture is 131,093 bytes = two windows + a short row ({p.stat().st_size})")
+
+    raised = None
+    try:
+        got = _patched(lambda: WFC.tail_events(run, 400),
+                       interpose=_injected_open(_truncate_to_one_row))
+    except Exception as exc:                       # the mutant this case exists to catch
+        got, raised = "RAISED", exc
+    check(raised is None,
+          f"c4 shrink between sample and read does not raise (raised {raised!r})")
+    check(got == [],
+          "c4 the same call returns [] — the stale offset is past the truncated EOF "
+          f"(short read of {READS})")
+
+
+def case_c5_sub_window_append_between_sample_and_read(tmp):
+    """The same window's other half: a sub-window sample seeks to 0, so a
+    complete row landing after the sample is inside THIS call — the docstring's
+    sub-window caveat, forced rather than described."""
+    run = Path(tmp) / "run-c5"
+    run.mkdir()
+    p = run / "events.jsonl"
+    p.write_bytes(_SHORT_ROW)
+    check(len(_SHORT_ROW) == 21 and p.stat().st_size == 21,
+          f"c5 fixture is one 21-byte row, under one window ({p.stat().st_size})")
+    control = WFC.tail_events(run, 400)
+    check([e.get("id") for e in control] == [1],
+          "c5 control call (no injected write) sees only the pre-append row")
+
+    got = _patched(lambda: WFC.tail_events(run, 400),
+                   interpose=_injected_open(_append_next_row))
+    check([e.get("id") for e in got] == [1, 2],
+          "c5 the row that raced in after the sample is in the SAME call — "
+          f"sub-window reads are not capped at the sampled size (got {[e.get('id') for e in got]})")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="tail-win-") as tmp:
         for fn in (case_x112, case_x222, case_x222_edge, case_x066, case_x231,
                    case_c1_hook_snapshot, case_c2_uncapped_window_schedule,
-                   case_c3_next_call_sees_appends):
+                   case_c3_next_call_sees_appends,
+                   case_c4_shrink_between_sample_and_read,
+                   case_c5_sub_window_append_between_sample_and_read):
             try:
                 fn(tmp)
             except Exception as exc:
