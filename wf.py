@@ -7021,7 +7021,10 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     window (never a refusal; the wait is capped below the node wall so pacing
     cannot manufacture a timeout).
     est-sy342.59: a red park's re-read decides by whether a NEW storm outcome
-    landed during the park (door_view.storm_newest_ts vs the park start). A
+    landed during the park (the (newest storm stamp, rows carrying it) pair
+    from door_view, read before the park and again at the re-read — the
+    ledger compared with itself, never a whole-second stamp against a
+    fractional clock). A
     still-live storm keeps the typed refusal; a red that is only the old
     outcomes aging passes the spawn as a spaced PROBE (door.probe) — the park
     could never go green on its own, and terminal-on-ageing-red dead-lettered
@@ -7077,9 +7080,20 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                              f"seats:true to read the door)",
                     "error_class": "door_wait", "ms": 0, "door": dict(ev)}
         log(run, "door.park", park_s=round(park, 3), **ev)
-        _p0 = time.time()                             # est-sy342.59: the
-        # ledger's own clock — a storm row stamped after this instant landed
-        # DURING the park.
+        # est-sy342.59 R1: "did a NEW storm outcome land during the park" is
+        # decided by comparing the LEDGER with itself — the (newest storm
+        # stamp, rows carrying it) pair of the pre-park read against the
+        # same pair at the re-read. The native door_stamp writer int()s its
+        # ts, so a whole-second stamp is never cut against a fractional
+        # clock instant: a landing inside the park's FIRST fractional second
+        # sits at or below any such cut and would pass as an aged red.
+        # Aging only ever LOWERS the pair (equal-ts rows leave the window
+        # together); any rise is a fresh landing. Both red reads carry the
+        # pair non-None (red is armed by >= 3 storm rows), so the tuple
+        # compares cleanly; the guard keeps an honest-absence re-read
+        # (unknown mid-park) fail-open to the probe like every other
+        # un-derivable door datum.
+        _pre_pair = (view.get("storm_newest_ts"), view.get("storm_newest_count"))
         if not _door_abort_sleep(park, abort):
             return {"status": "failed",
                     "error": "cancelled while parked at the admission door",
@@ -7095,15 +7109,16 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
         # the red arm: a parked broker records nothing new, so red-to-green
         # would need a spawn the red is preventing). The honest question the
         # re-read must ask is whether a NEW storm outcome landed during the
-        # park; the view's newest storm stamp answers it. One landed: the
-        # gateway is still failing and the typed refusal stands, verbatim.
+        # park; the ledger's own pair answers it, ledger against ledger. One
+        # landed (the pair rose): the gateway is still failing and the typed
+        # refusal stands, verbatim.
         # None landed: the red is only the old outcomes aging, and a refusal
         # would launder a self-inflicted arm into a terminal death for every
         # retried create (field 2026-12-07: two runs, door_wait on ladders
         # that still had budget). Pass as a PROBE, spaced below.
-        _newest = view.get("storm_newest_ts")
-        if (isinstance(_newest, (int, float)) and not isinstance(_newest, bool)
-                and _newest > _p0):
+        _post_pair = (view.get("storm_newest_ts"), view.get("storm_newest_count"))
+        if (_post_pair[0] is not None
+                and (_pre_pair[0] is None or _post_pair > _pre_pair)):
             return {"status": "failed",
                     "error": f"door_wait: admission door still red after the "
                              f"{round(park, 1)}s park (convoy_recent="

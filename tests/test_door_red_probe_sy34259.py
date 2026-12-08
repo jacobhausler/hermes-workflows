@@ -16,9 +16,14 @@ red branch now acts on it.
 The law this file pins (operator ruling R1/R2):
 
   (A) after a red park, a re-read that is still red decides by whether a NEW
-      storm outcome landed DURING the park — by the ledger's own newest
-      storm-outcome time (`door_view` gains exactly one field,
-      `storm_newest_ts`);
+      storm outcome landed DURING the park — by comparing the LEDGER with
+      ITSELF: the (newest storm stamp, rows carrying it) pair read before the
+      park against the same pair at the re-read (`door_view` gains that pair,
+      `storm_newest_ts` + `storm_newest_count`). A whole-second ledger stamp
+      is never compared against a fractional wall clock — `door_stamp` int()s
+      its ts, so a stamp-vs-clock cut misses a landing inside the park's
+      first fractional second. Aging only ever LOWERS the pair; a rise is
+      always a landing;
   (B) no new outcome: the red is only the old outcomes aging, so the spawn
       passes as a PROBE (one `door.probe` event beside the `door.park`
       fields, same keys) instead of a typed refusal — and consecutive probe
@@ -109,28 +114,36 @@ HOME.mkdir(parents=True)
 RUNS.mkdir()
 RUN_DIR.mkdir()
 
-# ============ (0) the ONE new door_view field (pure, fake clock) ============
+# ============ (0) the new door_view pair (pure, fake clock) =================
 NOW = 1_000_000.0
 est = wfc.door_estimate([line(NOW - 50, "convoy"), line(NOW - 30, "create_failed"),
-                         line(NOW - 10, "create_failed"), line(NOW - 20, "accepted")],
+                         line(NOW - 10, "create_failed"), line(NOW - 10, "create_failed"),
+                         line(NOW - 20, "accepted")],
                         NOW)
 check("(0a) door_estimate exposes storm_newest_ts = the NEWEST in-window storm "
-      "(convoy|create_failed) outcome's ts — accepted rows do not move it",
-      "storm_newest_ts" in est and est.get("storm_newest_ts") == NOW - 10
+      "(convoy|create_failed) outcome's ts, and storm_newest_count = how many "
+      "rows carry it — accepted rows move neither",
+      "storm_newest_ts" in est and "storm_newest_count" in est
+      and est.get("storm_newest_ts") == NOW - 10
+      and est.get("storm_newest_count") == 2
       and est["signal"] == "red", str(est))
 est = wfc.door_estimate([line(NOW, "accepted"), line(NOW - 5, "other")], NOW)
-check("(0b) no storm rows => storm_newest_ts is honest absence (None), not a "
-      "fabricated zero", "storm_newest_ts" in est
-      and est.get("storm_newest_ts") is None, str(est))
+check("(0b) no storm rows => storm_newest_ts/count are honest absence (None), "
+      "not a fabricated zero", "storm_newest_ts" in est
+      and est.get("storm_newest_ts") is None
+      and "storm_newest_count" in est and est.get("storm_newest_count") is None,
+      str(est))
 led0 = HOME / "fixture0"
 led0.mkdir()
 (led0 / "door.jsonl").write_text(line(NOW - 30, "create_failed") + "\n")
 v = wfc.door_view(led0 / "door.jsonl", now=NOW)
-check("(0c) door_view carries the field through", "storm_newest_ts" in v
-      and v.get("storm_newest_ts") == NOW - 30, str(v))
+check("(0c) door_view carries both fields through", "storm_newest_ts" in v
+      and v.get("storm_newest_ts") == NOW - 30
+      and v.get("storm_newest_count") == 1, str(v))
 v = wfc.door_view(HOME / "nope" / "door.jsonl", now=NOW)
-check("(0d) the unknown path carries it as null (never absent, never invented)",
+check("(0d) the unknown path carries both as null (never absent, never invented)",
       "storm_newest_ts" in v and v.get("storm_newest_ts") is None
+      and "storm_newest_count" in v and v.get("storm_newest_count") is None
       and v["signal"] == "unknown", str(v))
 
 # ============ in-process gate legs on injected short parks =================
@@ -271,6 +284,114 @@ try:
           and any(e.get("event") == "door.park" and e.get("signal") == "amber"
                   for e in evs),
           f"dt={dt6:.2f} r={r6}")
+
+    # ---- (R1) the native-writer legs (operator R1): REAL door_stamp bytes,
+    # PRODUCTION park durations on a VIRTUAL clock. The held head compared
+    # the ledger's whole-second stamp with the fractional park start, so a
+    # storm row landing in the park's FIRST fractional second (its int stamp
+    # <= the park-start instant) passed as aged red. The decision compares
+    # the ledger with itself: the (newest storm stamp, rows carrying it)
+    # pair before the park against the same pair at the re-read. These legs
+    # are RED at the held head (R1c is the probe control that must stay
+    # green).
+    VT_EPOCH = 1_765_000_000.0
+
+    class _VT:
+        """Virtual time module: time()/monotonic() share one line, sleep()
+        moves it; every other attribute rides the real module."""
+        def __init__(self, real, t):
+            self._r = real
+            self.t = float(t)
+        def time(self):
+            return self.t
+        def monotonic(self):
+            return self.t
+        def sleep(self, s):
+            self.t += float(s)
+        def __getattr__(self, k):
+            return getattr(self._r, k)
+
+    # the test module's own `time` binding is the REAL module (bound before
+    # any patch), so door_stamp/wf look virtual while this file keeps wall
+    # clocks for its own bookkeeping.
+    _sm_time, _wf_time = sys.modules["time"], wfmod.time
+
+    def _r1_gate(seeds, land_at, idx):
+        """seeds: [(virtual_ts, runner)]; land_at: virtual ts of ONE mid-park
+        native create_failed landing, or None. Returns (refusal, events,
+        landed_flag). The park runs at the PRODUCTION duration (120 s of
+        virtual time)."""
+        RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
+        LED.unlink(missing_ok=True)
+        for ts_spec, runner_name in seeds:
+            wfc.door_stamp(LED, runner_name, "create_failed",
+                           now=VT_EPOCH + ts_spec)
+        vt = _VT(time, VT_EPOCH + 100.6)        # park starts at :100.6
+        landed = []
+        def _abort():
+            # the sleep loop polls abort at every virtual slice: land the
+            # row inside the park, deterministically, after park start.
+            if land_at is not None and not landed and vt.t >= VT_EPOCH + land_at:
+                wfc.door_stamp(LED, "midpark", "create_failed",
+                               now=VT_EPOCH + land_at)
+                landed.append(1)
+            return False
+        sys.modules["time"] = vt
+        wfmod.time = vt
+        try:
+            r = wfmod._door_gate_wait(RUN_DIR, NODE, idx, 1, 300, _abort)
+        finally:
+            sys.modules["time"] = _sm_time
+            wfmod.time = _wf_time
+        return r, evs_of(RUN_DIR), landed
+
+    wfmod._DOOR_PARK_MAX_S = 120.0              # PRODUCTION park duration
+    wfmod._DOOR_PROBE_PASS_S = None
+    r_a, evs_a, landed_a = _r1_gate([(97.4, "hand"), (98.4, "hand"),
+                                     (100.2, "hand")], 100.8, 6)
+    parks_a = [e for e in evs_a if e.get("event") == "door.park"
+               and e.get("signal") == "red"]
+    check("(R1a) a fresh storm row written by the NATIVE writer in the SAME "
+          "whole second the park starts, AFTER the park started (stamp "
+          "int(100.8)=100 <= park start 100.6: invisible to a stamp-vs-clock "
+          "cut), ends the typed door_wait refusal — the pair rose (rows "
+          "carrying the newest stamp 1->2). Landed=%s park_s=%s"
+          % (bool(landed_a), parks_a and parks_a[0].get("park_s")),
+          bool(landed_a) and len(parks_a) == 1 and parks_a[0]["park_s"] == 120.0
+          and r_a is not None and r_a.get("error_class") == "door_wait"
+          and "still red after" in r_a.get("error", "")
+          and not [e for e in evs_a if e.get("event") == "door.probe"],
+          f"r={r_a} parks={parks_a} landed={landed_a}")
+
+    wfmod._DOOR_PROBE_PASS_S = None
+    r_b, evs_b, landed_b = _r1_gate([(40.4, "hand"), (97.4, "hand"),
+                                     (99.4, "hand")], 100.8, 6)
+    check("(R1b) the equal-count rollover — one old outcome AGES OUT of the "
+          "window during the park (stamp 40 is 180.6 s old at the re-read) "
+          "while one NATIVE landing arrives in the park's first fractional "
+          "second — ends the refusal: the storm count says 3 before and 3 "
+          "after, only the pair moved (newest 99->100). Landed=%s"
+          % bool(landed_b),
+          bool(landed_b) and r_b is not None
+          and r_b.get("error_class") == "door_wait"
+          and "still red after" in r_b.get("error", "")
+          and not [e for e in evs_b if e.get("event") == "door.probe"],
+          f"r={r_b} landed={landed_b}")
+
+    wfmod._DOOR_PROBE_PASS_S = None
+    r_c, evs_c, landed_c = _r1_gate([(97.4, "hand"), (98.4, "hand"),
+                                     (99.4, "hand")], None, 6)
+    parks_c = [e for e in evs_c if e.get("event") == "door.park"
+               and e.get("signal") == "red"]
+    probes_c = [e for e in evs_c if e.get("event") == "door.probe"]
+    check("(R1c) NO new storm row during a PRODUCTION 120 s park (virtual "
+          "clock, native writer): the pair is unchanged, the aged-only red "
+          "emits door.probe and passes (control — no landing: landed=%s)",
+          not landed_c and r_c is None and len(parks_c) == 1
+          and parks_c[0]["park_s"] == 120.0 and len(probes_c) == 1,
+          f"r={r_c} parks={parks_c} probes={probes_c}")
+    wfmod._DOOR_PARK_MAX_S = 0.5
+    wfmod._DOOR_PROBE_PASS_S = None             # virtual slot must not leak
 finally:
     (wfmod._DOOR_PARK_MAX_S, wfmod._DOOR_PROBE_SPACING_S,
      wfmod._DOOR_PROBE_PASS_S) = _saved
