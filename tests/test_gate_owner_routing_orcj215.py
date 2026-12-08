@@ -129,16 +129,12 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     #    HERMES_HOME rides ambient untouched; KEEPER_INTERNAL is never set;
     #    the committed answer carries the provenance record.
     run = mkrun(T, "20990101-000001-bound", META_BOUND)
-    res, envs = park(run, [0], {})
-    P = pins(envs[0]) if envs else {}
+    res, _ = park(run, [0], {})
     check("bound run: releases on the clean probe", res == "released", res)
-    check("bound run: probe env carries the run-owner pin",
-          envs and envs[0].get("HERMES_WF_OWNER") == "sess-a", P)
-    check("bound run: probe env carries the dispatched_by pin",
-          envs and envs[0].get("HERMES_WF_DISPATCHED_BY") == "duty", P)
-    check("bound run: HERMES_HOME rides ambient (never overridden), no KEEPER_INTERNAL",
-          envs and envs[0].get("HERMES_HOME") == str(T / "home")
-          and "KEEPER_INTERNAL" not in envs[0], P)
+    # (est-sy342.18) the env-capture pin-baking/HERMES_HOME/KEEPER_INTERNAL
+    # checks were dropped: the real-child scenario below witnesses them from
+    # inside the probe process; this stub keeps the answer-face and
+    # no-conflict laws.
     check("bound run: committed answer carries owner_routing provenance",
           answer(run).get("owner_routing", {}).get("owner") == "sess-a"
           and answer(run)["owner_routing"].get("dispatched_by") == "duty",
@@ -225,9 +221,11 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     wc = events(run, "gate.wait_owner_conflict")
     check("conflicted park: warn stayed at exactly one across the re-park",
           len(wc) == 1, events(run, "gate.wait_owner_conflict"))
-    check("conflicted park: parked face echoed owner_routing",
-          mirror(run).get("owner_routing", {}).get("owner") == "sess-a"
-          and bool(mirror(run)["owner_routing"].get("conflicts")), mirror(run))
+    # (est-sy342.18) the owner_routing echo itself now rides the real-child
+    # scenario; only this conflicted fixture can prove the mirror's CONFLICTS
+    # disclosure, so that is what this check keeps.
+    check("conflicted park: parked mirror discloses the conflicts",
+          bool(mirror(run).get("owner_routing", {}).get("conflicts")), mirror(run))
 
     # 7. (consumer law: unknown registration never replayed — the verdict-owns-the-
     #    record law) A conflicted check gate that times out commits its death
