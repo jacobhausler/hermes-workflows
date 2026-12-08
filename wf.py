@@ -2396,15 +2396,123 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
     """Drain due trailing re-checks and re-notify each (refire path).
     `retry_queued` is forwarded to each re-notify (est-sy342.22: the
     last-boundary drain passes False — see _notice_last_boundary_drain for
-    the settlement law)."""
+    the settlement law). est-sy342.36: unless forced, each re-notify's tail
+    hands off to the notice worker — the still-pending marker IS the re-drive
+    record: a closure lost to process death re-lands at the next boundary."""
     for event, key in _wake_drain_rechecks(run, now=now, force=force):
         if event is None:
             continue
+        def _tail(event=event, key=key):
+            try:
+                notify(run, event, key=key, graph=graph, refire=True,
+                       retry_queued=retry_queued)
+            except Exception:
+                pass   # the marker stays pending: the next boundary tries again
+        if force:
+            _tail()
+        else:
+            _notice_handoff(run, (event, key), _tail)
+
+# ---------------- NOTICE HANDOFF: one worker thread per runner --------------
+# est-sy342.36 (R1..R7). The scheduler pass must never WAIT on notice
+# transport: the field evidence measured 50-94 s per pass-head notice with
+# the owner mid-turn and the gateway busy, and the run did nothing else
+# meanwhile (an admitted amend unreloaded, a ready node unstarted, 3 min 7 s).
+# The whole lock-free tail a call site runs today — its notify() plus the
+# verdict handling that follows, the same code in the same order — hands off
+# to ONE worker thread per runner through a FIFO capped at
+# NOTICE_HANDOFF_MAX (16) entries keyed by (event, key): a key pending or in
+# flight is not submitted again (the pass head re-offers the same notice
+# every pass until its record says sent, and one in-flight key makes one
+# deliver call). A full map runs the next tail INLINE at the call site, as
+# today — the handoff drops nothing. The transport BUDGET is unchanged (R1):
+# shortening it would lose notices exactly when the gateway is slow. Only an
+# admitted runner arms the handoff (main, below the run lock), so every
+# direct in-process caller — tests, the door's surfaces — keeps the
+# synchronous call at today's bytes; terminal wakes, forced drains (anything
+# called with force) and park_gate's hold-entry notice (its verdict feeds the
+# park watchdog's strike clock) stay synchronous on the calling thread.
+# finalize joins the worker at the head of _notice_last_boundary_drain, so
+# the forced drains and the terminal wake that follows keep today's order and
+# the terminal wake stays the LAST notice; each in-flight send is bounded by
+# the retry ladder's own wall — no new timeout. A pending closure lost to a
+# signal or crash lands exactly like an undelivered send: the cascade record
+# still says notified=false and the trailing re-check marker is still
+# pending, and the next boot's pass-head drain (or the terminal path)
+# re-offers it from those same existing records. A handed-off offer reports
+# the verdict the coalescer already returns for "not sent now, will be
+# re-driven" ("coalesced", R7 — no new verdict string).
+NOTICE_HANDOFF_MAX = 16                        # constant cap, no knob
+_NOTICE_HANDOFF_LOCK = threading.Lock()
+_NOTICE_HANDOFF_COND = threading.Condition(_NOTICE_HANDOFF_LOCK)
+_NOTICE_HANDOFF = {"queue": [], "keys": set(), "inflight": 0,
+                   "armed": False, "worker": None}
+
+def _notice_handoff_arm():
+    """The admitted runner's boot arms the handoff (main, below the lock)."""
+    _NOTICE_HANDOFF["armed"] = True
+
+
+def _notice_handoff_disarm():
+    """Runner exit: direct in-process callers are synchronous again."""
+    _NOTICE_HANDOFF["armed"] = False
+
+
+def _notice_handoff_worker():
+    while True:
+        with _NOTICE_HANDOFF_LOCK:
+            while not _NOTICE_HANDOFF["queue"]:
+                _NOTICE_HANDOFF_COND.wait()
+            key_pair, tail = _NOTICE_HANDOFF["queue"].pop(0)
+            _NOTICE_HANDOFF["inflight"] += 1
         try:
-            notify(run, event, key=key, graph=graph, refire=True,
-                   retry_queued=retry_queued)
+            tail()
         except Exception:
-            pass   # the marker stays pending: the next boundary tries again
+            pass                    # fail-open: the durable records re-drive
+        finally:
+            with _NOTICE_HANDOFF_LOCK:
+                _NOTICE_HANDOFF["keys"].discard(key_pair)
+                _NOTICE_HANDOFF["inflight"] -= 1
+                if (not _NOTICE_HANDOFF["queue"]
+                        and not _NOTICE_HANDOFF["inflight"]):
+                    _NOTICE_HANDOFF_COND.notify_all()
+
+
+def _notice_handoff(run, key_pair, tail):
+    """Hand one lock-free notice tail to the worker thread. True = enqueued,
+    or this offer duplicates a key already pending/in flight (R3: one send
+    per in-flight key): the caller reports 'coalesced' — the re-drive
+    verdict, reused (R7). False = run the tail INLINE at the call site, as
+    today: handoff not armed (direct callers, the door), no owner stamp
+    (the send would write nothing anyway), or the pending map is full."""
+    if _NOTICE_HANDOFF["armed"]:
+        owner = (jload(run / "run.json", {}) or {}).get("owner")
+        if isinstance(owner, dict) and owner.get("session_id"):
+            with _NOTICE_HANDOFF_LOCK:
+                if key_pair in _NOTICE_HANDOFF["keys"]:
+                    return True                       # R3 dedupe: one send
+                if (_NOTICE_HANDOFF["inflight"]
+                        + len(_NOTICE_HANDOFF["queue"]) < NOTICE_HANDOFF_MAX):
+                    _NOTICE_HANDOFF["keys"].add(key_pair)
+                    _NOTICE_HANDOFF["queue"].append((key_pair, tail))
+                    if _NOTICE_HANDOFF["worker"] is None:
+                        _NOTICE_HANDOFF["worker"] = threading.Thread(
+                            target=_notice_handoff_worker, daemon=True,
+                            name="wf-notice-worker")
+                        _NOTICE_HANDOFF["worker"].start()
+                    _NOTICE_HANDOFF_COND.notify()
+                    return True
+    tail()
+    return False
+
+
+def _notice_handoff_join():
+    """finalize's wait (R5): every handed-off tail has landed before the
+    forced drains and the terminal wake. No new timeout: an in-flight send
+    is bounded by the retry ladder's own wall."""
+    with _NOTICE_HANDOFF_LOCK:
+        while _NOTICE_HANDOFF["queue"] or _NOTICE_HANDOFF["inflight"]:
+            _NOTICE_HANDOFF_COND.wait()
 
 # ---------- NOTICE FUNNEL: state-identity dedupe, cascade coalescing, ----------
 # ---------- failed-set delta, loud delivery misses (E10/E11/E13 mnd) ----------
@@ -2646,10 +2754,10 @@ def _notice_funnel_after_deliver(run, event, funnel):
             with _NOTICE_LEDGER_LOCK:
                 p = _notice_path(run, "state_seen.json")
                 ids = (jload(p, {}) or {}).get("ids") or []
-                # est-sy342.64 A2: the doc caps the LEDGER at
-                # NOTICE_SEEN_CAP; the old expression sliced the TAIL to the
-                # cap and prepended the new id outside the slice, so the
-                # steady state was 201. Cap the whole list — newest first.
+                # est-sy342.64 A2: the doc caps the LEDGER at NOTICE_SEEN_CAP;
+                # the old expression sliced the TAIL to the cap and prepended
+                # the new id outside the slice, so the steady state was 201.
+                # Cap the whole list — newest first.
                 _notice_write(p, {"ids": ([ident] + [i for i in ids
                                                      if i != ident])[:NOTICE_SEEN_CAP]})
     except Exception:
@@ -2791,35 +2899,50 @@ def _notice_cascade_reopen(run, node_id):
     except Exception:
         pass
 
-def _cascade_drain(run, graph=None, retry_queued=None):
+def _cascade_drain(run, graph=None, retry_queued=None, force=False):
     """Retry net for cascade records whose leading notice never settled (a
     record opened notified=False by a crashed first pass, or an undelivered
     attempt held open by the tri-state law). Drains at the scheduler pass head and
     the terminal flush — the same points the trailing re-checks use.
     `retry_queued` is forwarded to each re-notify (est-sy342.22: the
     last-boundary drain passes False — see _notice_last_boundary_drain for
-    the settlement law)."""
+    the settlement law). est-sy342.36: unless force=True (finalize's
+    boundary: R4 stays synchronous), each record's send and the bookkeeping
+    that follows its verdict is ONE lock-free tail handed to the notice
+    worker (R2), keyed by the record's notice key — the pass head re-offering
+    an open record every pass is ONE send while it is in flight (R3). The
+    flip re-reads the CURRENT record under the module ledger lock
+    (est-sy342.64 R6): a fold that joined members while the send was in
+    flight survives the flip."""
     try:
         p = _notice_path(run, "cascade.json")
         doc = jload(p, None)
         if not isinstance(doc, dict) or not doc:
             return
-        dirty = False
         for rid, e in sorted(doc.items()):
             if not isinstance(e, dict) or e.get("notified"):
                 continue
             members = [m for m in (e.get("members") or []) if isinstance(m, str)]
-            verdict = notify(run, "node.action_required", key=e.get("key"),
-                             node=rid, graph=graph,
-                             cascade={"root": rid, "members": members},
-                             retry_queued=retry_queued)
-            if verdict != "undelivered":
-                e["notified"] = True
-                dirty = True
-        if dirty:
-            _notice_write(p, doc)
+
+            def _tail(rid=rid, mkey=e.get("key"), members=members):
+                verdict = notify(run, "node.action_required", key=mkey, node=rid,
+                                 graph=graph,
+                                 cascade={"root": rid, "members": members},
+                                 retry_queued=retry_queued)
+                if verdict == "undelivered":
+                    return                        # tri-state law: record stays open
+                with _NOTICE_LEDGER_LOCK:
+                    cur = jload(p, {}) or {}
+                    ent = cur.get(rid) if isinstance(cur, dict) else None
+                    if isinstance(ent, dict):
+                        ent["notified"] = True
+                        _notice_write(p, cur)
+            if force:
+                _tail()
+            else:
+                _notice_handoff(run, ("node.action_required", e.get("key")), _tail)
     except Exception:
-        pass
+        return                          # fail-open; a missed drain re-lands on the next boundary
 
 def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=None):
     """est-sy342.22 (r807 must_fix a): finalize's two last-boundary drains as
@@ -2844,7 +2967,13 @@ def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=Non
     end failed — the drain still settles the deferrals, but no failure line
     follows, so `WORKFLOW_STOPPED` stays the LAST lifecycle line on stdout
     at every close that can consume a stop."""
-    _cascade_drain(run, graph=graph, retry_queued=False)
+    # est-sy342.36 (R5): wait for everything the pass handed off FIRST —
+    # each in-flight send is bounded by the retry ladder's own wall, no new
+    # timeout — so the forced drains and the terminal wake that follows keep
+    # today's order and the terminal wake stays the LAST notice. Forced from
+    # here down (R4): synchronous at today's bytes.
+    _notice_handoff_join()
+    _cascade_drain(run, graph=graph, retry_queued=False, force=True)
     _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
     if close_detail is not None and close_verdict != "stopped":
         emit(f"WORKFLOW_FAILED {run.name}{close_detail}" + _wake_verdict_suffix(run))
@@ -3749,12 +3878,22 @@ def _notify_node_failure(run, node_id):
         # No door lock during delivery: a synchronous owner may steer or amend.
         if not _mnd_leads:
             return None
-        _mnd_cs = _notice_cascade_state(run, node_id) if _mnd_leads else None
-        _mnd_v = notify(run, "node.action_required", key=key, node=node_id,
-                        graph=graph, cascade=_mnd_cs)
-        if _mnd_leads and _mnd_v == "undelivered":
-            _notice_cascade_reopen(run, node_id)   # keep the tri-state retry line open
-        return _mnd_v
+        # est-sy342.36 (R2): the whole lock-free tail — the notify() and the
+        # cascade reopen on an undelivered verdict, the same code in the same
+        # order — hands off to the notice worker while the scheduler pass
+        # keeps going. R6 evaluates the cascade state under the ledger lock
+        # inside the send; an inline run (no owner stamp, or the handoff
+        # unarmed, or the map full) behaves exactly as today.
+        def _tail():
+            _cs = _notice_cascade_state(run, node_id) if _mnd_leads else None
+            _v = notify(run, "node.action_required", key=key, node=node_id,
+                        graph=graph, cascade=_cs)
+            if _mnd_leads and _v == "undelivered":
+                _notice_cascade_reopen(run, node_id)   # keep the tri-state retry line open
+            return _v
+        if _notice_handoff(run, ("node.action_required", key), _tail):
+            return "coalesced"   # est-sy342.36 R7: the re-drive verdict, reused
+        return _tail()
     except Exception:
         return None  # observation must never replace a committed verdict
 
@@ -15636,7 +15775,13 @@ def main(run_id):
                                     if k in ("blocked_since", "strikes")}
                 _htmp.write_text(json.dumps(_hp))
                 os.replace(_htmp, _hpath)
-                notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}", node=gate["id"])
+                # est-sy342.36: the hold announce hands its notify() to the
+                # notice worker (R2) — the pass does not wait on a busy owner;
+                # the hold-entry notice inside park_gate stays synchronous
+                # (R4), and the .held.json read face above is already durable.
+                _notice_handoff(run, ("gate.held", f"{gate['id']}:{_akey[1]}"),
+                                lambda _g=gate["id"], _k=f"{gate['id']}:{_akey[1]}":
+                                notify(run, "gate.held", key=_k, node=_g))
             if pump_mode:
                 # est-sy342.31: a hold announced inside a pump pass DEFERS —
                 # the outer-path rule below, reached one pass earlier. The old
@@ -15965,6 +16110,10 @@ def main(run_id):
     # or the exception one-liner on a crash. excepthook covers death paths the
     # try/except cannot (interpreter-level); the finally is the last-resort net.
     try:
+        # est-sy342.36: the admitted runner (this process holds the run lock)
+        # arms the notice handoff; the finally joins the worker and disarms
+        # it before the runner exits.
+        _notice_handoff_arm()
         while True:
             reason = loop()
             if not (isinstance(reason, str) and
@@ -16045,7 +16194,14 @@ def main(run_id):
             _sched_ex.shutdown(wait=True, cancel_futures=True)
         except Exception:
             pass
-
+        # est-sy342.36 (R5): the runner's last act under the lock — let every
+        # handed-off notice land (each bounded by the retry ladder's own
+        # wall, no new timeout; on the crash path this flushes BEFORE the
+        # __main__ net's terminal ladder, so the terminal wake stays the last
+        # notice there too), then disarm so no closure is ever queued past the
+        # run lock and direct in-process callers stay synchronous as before.
+        _notice_handoff_join()
+        _notice_handoff_disarm()
     if reason is not None:
         write_runner_exit(run, reason, graph=exit_graph[0])
         status = _terminal_status(reason)
