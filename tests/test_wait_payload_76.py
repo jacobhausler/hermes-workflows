@@ -13,6 +13,12 @@ tool-result ceiling less headroom); over it the largest node outputs are pointed
 (result node last) with a top-level `output_budget` receipt, and detail="full"
 ships the bytes. A terminal answer at or under the budget is byte-for-byte what
 origin/main's act_status returned — on the wire, not only in key set.
+est-etxzb (this PR): every inter-process handoff wait in this file is a
+bounded-deadline poll on the STATE it waits for, and the (d4) exact-fit leg
+canonicalizes the run's committed load-history before measuring bytes. The
+file's CI wall rose 5.6 -> 19.4 s on est-3p1ax's loaded lanes and leg (d4)
+reddened once (delta=39) — the fixed iteration budgets were betting on a
+quiet runner. Fix the bet, never the threshold: no assertion was relaxed.
 """
 import importlib.util, json, os, shutil, signal, subprocess, sys, time
 from pathlib import Path
@@ -111,6 +117,23 @@ def check(label, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + label + (f"  [{detail}]" if detail and not cond else ""))
     fails += 0 if cond else 1
 
+
+def wait_status(pred, rid_, *, deadline_s, poll_s=0.25):
+    """est-etxzb: the ONE handoff-wait shape for this file. Re-reads status and
+    returns the first read satisfying pred; at the wall-clock deadline it
+    returns the last read so the caller's own check reddens with the payload.
+    A fixed iteration budget (N polls x sleep) is a bet on the next actor's
+    latency and reddens on a loaded runner; a bounded deadline waits on the
+    STATE. The bound is generous because it only prices FAILURE latency — the
+    success path returns on the first read that sees the state — so a quiet
+    lap pays what it paid before."""
+    end = time.monotonic() + deadline_s
+    while True:
+        st = door.act_status({"run_id": rid_})
+        if pred(st) or time.monotonic() >= end:
+            return st
+        time.sleep(poll_s)
+
 graph = {"name": "f76-payload", "nodes": [
     {"id": "a", "type": "agent", "goal": "WAIT-PAYLOAD-PRODUCER"},
     {"id": "b", "type": "agent", "goal": "WAIT-PAYLOAD-HOLD", "after": ["a"]},
@@ -136,12 +159,19 @@ def let_child_finish_after_snapshot(r, node, *args, **kwargs):
     snap = read_node(r, node, *args, **kwargs)
     if r == run and node["id"] == "b" and snap[0] == "pending" and not release.exists():
         release.touch()
-        deadline = time.monotonic() + 20
+        # est-etxzb (b)-shape: this wait is already a bounded deadline on the
+        # state (the runner's done receipt); what the lap widened is the bound.
+        # 20 s bet that the runner's finalize lap fits a quiet machine —
+        # est-3p1ax's weighted lanes put eight fat integration cases on one CI
+        # runner (this file's own wall tripled against that sharing), and the
+        # same sharing stretches this lap. Widening prices only the failure
+        # latency; the success path returns on the first read that sees it.
+        deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             if (door._common.runner_exit_read(run) or {}).get("reason") == "done":
                 return snap
             time.sleep(.02)
-        raise AssertionError("the real runner did not publish its done receipt")
+        raise AssertionError("the real runner did not publish its done receipt within 60 s")
     return snap
 
 
@@ -151,11 +181,9 @@ def overlapping_read(r, *args, **kwargs):
 
 
 try:
-    for _ in range(80):
-        st = door.act_status({"run_id": rid})
-        if held.is_file() and live_window(st):
-            break
-        time.sleep(.25)
+    # est-etxzb (a): bounded-deadline wait on the setup state — the old 80 x
+    # sleep(.25) budget was an iteration-bet on a quiet runner.
+    st = wait_status(lambda s: held.is_file() and live_window(s), rid, deadline_s=60)
     check("setup: a done + b held in the live runner", held.is_file() and live_window(st), json.dumps(st)[:200])
     an = st["nodes"]["a"]["output"]
     check("mid-run default carries NO committed output bytes",
@@ -195,11 +223,7 @@ finally:
 
 # terminal payload of a SMALL run: outputs inline without asking for detail
 # (under the est-0k6be budget, so the pre-0k6be contract holds unchanged).
-stt = {}
-for _ in range(120):
-    stt = door.act_status({"run_id": rid})
-    if stt.get("status") == "done": break
-    time.sleep(0.5)
+stt = wait_status(lambda s: s.get("status") == "done", rid, deadline_s=60, poll_s=0.5)
 check("terminal run status is done", stt and stt.get("status") == "done", json.dumps(stt)[:160])
 check("terminal payload carries outputs without asking for detail",
       stt["nodes"]["a"].get("output") == scout_output
@@ -234,14 +258,11 @@ gate_graph = {"name": "f76-held", "nodes": [
      "options": ["ship", "hold"], "context": "the big lane is done"},
 ]}
 rid2 = door.act_run({"graph": gate_graph, "name": "f76-held"})["run_id"]
-st2 = {}
 try:
-    for _ in range(160):
-        st2 = door.act_status({"run_id": rid2})
-        if (st2.get("status") == "held" and st2.get("nodes", {}).get("a", {}).get("status") == "done"
-                and (st2.get("gate") or {}).get("id") == "g1"):
-            break
-        time.sleep(.25)
+    st2 = wait_status(
+        lambda s: (s.get("status") == "held" and s.get("nodes", {}).get("a", {}).get("status") == "done"
+                   and (s.get("gate") or {}).get("id") == "g1"),
+        rid2, deadline_s=60)
     check("setup: run held at the human gate after a committed the big output",
           st2.get("status") == "held" and st2["nodes"]["a"]["status"] == "done"
           and st2["gate"]["id"] == "g1", json.dumps(st2)[:200])
@@ -274,12 +295,7 @@ try:
           f"{len(json.dumps(full2))}B (committed output={len(big_json)}B)")
 finally:
     door.act_release({"run_id": rid2, "gate_id": "g1", "answer": "ship"})
-stt2 = {}
-for _ in range(120):
-    stt2 = door.act_status({"run_id": rid2})
-    if stt2.get("status") == "done":
-        break
-    time.sleep(0.5)
+stt2 = wait_status(lambda s: s.get("status") == "done", rid2, deadline_s=60, poll_s=0.5)
 # est-0k6be: this run's one committed output is >=100 KB, so the terminal answer
 # busts the 80 KB budget — the big output is now pointed by DEFAULT (was: inline).
 check("terminal (released) payload points the over-budget output and carries a receipt",
@@ -298,13 +314,10 @@ int_graph = {"name": "f76-int", "nodes": [
 ]}
 rid3 = door.act_run({"graph": int_graph, "name": "f76-int"})["run_id"]
 run3 = door.run_dir(rid3)
-st3 = {}
-for _ in range(160):
-    st3 = door.act_status({"run_id": rid3})
-    if (st3.get("status") == "running" and st3["nodes"]["a2"]["status"] == "done"
-            and st3["nodes"]["b2"]["status"] == "running"):
-        break
-    time.sleep(.25)
+st3 = wait_status(
+    lambda s: (s.get("status") == "running" and s.get("nodes", {}).get("a2", {}).get("status") == "done"
+               and s.get("nodes", {}).get("b2", {}).get("status") == "running"),
+    rid3, deadline_s=60)
 check("setup: a2 done, b2 running in the live runner",
       st3.get("status") == "running" and st3["nodes"]["a2"]["status"] == "done"
       and st3["nodes"]["b2"]["status"] == "running", json.dumps(st3)[:200])
@@ -313,12 +326,7 @@ try:
 except (ProcessLookupError, ValueError, FileNotFoundError):
     pass
 release2.touch()   # let the orphan child retire quickly
-st3 = {}
-for _ in range(80):
-    st3 = door.act_status({"run_id": rid3})
-    if st3.get("status") == "interrupted":
-        break
-    time.sleep(.25)
+st3 = wait_status(lambda s: s.get("status") == "interrupted", rid3, deadline_s=60)
 check("setup: dead runner + unfinished work reads interrupted",
       st3.get("status") == "interrupted" and st3.get("terminal") is False, json.dumps(st3)[:200])
 ptr3 = st3["nodes"]["a2"].get("output")
@@ -348,30 +356,28 @@ def door_ser(x):
     return len(door_bytes(x))
 
 
-def wait_done(rid_, tries=120):
-    s = {}
-    for _ in range(tries):
-        s = door.act_status({"run_id": rid_})
-        if s.get("status") == "done":
-            return s
-        time.sleep(0.5)
-    return s
+def wait_done(rid_, deadline_s=60):
+    return wait_status(lambda s: s.get("status") == "done", rid_, deadline_s=deadline_s)
 
 
-def settle(rid_, args=None, tries=80):
+def settle(rid_, args=None, deadline_s=60):
     """Poll status until the run is done, the runner is dead, and two
     consecutive reads agree — a quieted terminal answer is byte-stable, so the
-    wire-byte legs below have a deterministic baseline."""
+    wire-byte legs below have a deterministic baseline. est-etxzb: the bound is
+    a wall-clock deadline, not an iteration count — a loaded runner pays longer
+    wall, not a smaller budget."""
+    end = time.monotonic() + deadline_s
     prev = None
     s = {}
-    for _ in range(tries):
+    while True:
         s = door.act_status(dict({"run_id": rid_}, **(args or {})))
         cur = door_bytes(s)
         if s.get("status") == "done" and not s.get("runner_live") and cur == prev:
             return s, cur
         prev = cur
+        if time.monotonic() >= end:
+            raise AssertionError(f"run {rid_} did not settle: {cur[:200]}")
         time.sleep(0.25)
-    raise AssertionError(f"run {rid_} did not settle: {door_bytes(s)[:200]}")
 
 
 def unpointed(rid_):
@@ -561,12 +567,48 @@ check("(d) a result node LARGER than its sibling stays inline when pointing the 
 #      candidate; the result stays inline because it is pointed LAST, and an
 #      implementation that pointed the two-copy result first would leave the
 #      sibling inline and redden the pointed-set assertion.
+#      est-etxzb: the correction loop assumes the answer's NON-blob bytes are
+#      the same on the next attempt as on the last one. Measured on a 12-way
+#      oversubscribed rig, the committed load-history digits break that
+#      assumption between attempts of the identical graph: the clocks ledger
+#      stamps are ISO-seconds, so a child that straddles a second boundary
+#      turns `observed_s: 0` into `1.0`, the est-sy342.20 fold flips from the
+#      shared clocks_template to per-node clocks, and the node entry's `ms`
+#      crosses width — +37 bytes measured between two consecutive attempts,
+#      and exactly that shape reddened CI at 85efde5b (delta=39). The loop's
+#      algebra is per-attempt exact (the red's own numbers: prediction ==
+#      measurement), so it is the CROSS-attempt stability that is canonical-
+#      ized, not worked around: once a d4 run is terminal, its spawn-ledger is
+#      emptied and its committed attempt ms pinned BEFORE any byte is
+#      measured. Load history is not what this leg is about — the budget fold
+#      is — and the teeth stay: the pointer and receipt costs are still
+#      measured from the live answer bytes, so the +1 double-charge the
+#      equality was born to catch still reddens it.
+def _d4_quiet(r_):
+    """est-etxzb: strip the run's committed load-history after it is terminal
+    and dead, so every later read of it is byte-stable regardless of how
+    loaded the runner was while the children ran."""
+    run_ = door.run_dir(r_)
+    (run_ / "spawn-ledger.jsonl").write_text("")
+    for p in (run_ / "nodes").glob("*.json"):
+        try:
+            rec = json.loads(p.read_text())
+        except (ValueError, OSError):
+            continue
+        if isinstance(rec, dict) and isinstance(rec.get("ms"), int):
+            rec["ms"] = 1000
+            p.write_text(json.dumps(rec))
+
+
 def _d4_run(n_s, n_r):
     g = {"name": "f76-d4", "result": "res", "nodes": [
         {"id": "sib", "type": "agent", "goal": f"F76-ADJS:{n_s}"},
         {"id": "res", "type": "agent", "goal": f"F76-ADJR:{n_r}", "after": ["sib"]},
     ]}
     r_ = door.act_run({"graph": g, "name": "f76-d4"})["run_id"]
+    wait_status(lambda s: s.get("status") == "done" and not s.get("runner_live"),
+                r_, deadline_s=60)
+    _d4_quiet(r_)
     _, u_ = unpointed(r_)
     d_, db_ = settle(r_)
     return r_, d_, db_, u_
