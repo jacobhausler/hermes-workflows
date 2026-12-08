@@ -11,7 +11,8 @@ answer includes outputs inline UNLESS the whole answer would exceed the status
 budget (WORKFLOW_STATUS_BUDGET, default 80,000 — the harness's 100,000-char
 tool-result ceiling less headroom); over it the largest node outputs are pointed
 (result node last) with a top-level `output_budget` receipt, and detail="full"
-ships the bytes. A small terminal run is byte-identical to the old contract.
+ships the bytes. A terminal answer at or under the budget is byte-for-byte what
+origin/main's act_status returned — on the wire, not only in key set.
 """
 import importlib.util, json, os, shutil, signal, subprocess, sys, time
 from pathlib import Path
@@ -43,6 +44,7 @@ assert len(big_json) >= 100_000, f"fixture too small: {len(big_json)} bytes"
 small_verdict = {"verdict": "ship"}                       # 19 B inline — never worth a pointer
 def _blob(n): return {"result": "ok", "blob": "y" * n}    # ~n+28 B serialized
 big60, med30, sm5 = _blob(60_000), _blob(30_000), _blob(5_000)
+med15, res20 = _blob(15_000), _blob(20_000)
 optr_output = {"output_ptr": "artifact.md", "blob": "y" * 90_000}   # ~90.3 KB serialized (leaf under the 100 KB clip): a legit committed output that merely CONTAINS an output_ptr key
 held = HOME / "b.started"
 release = HOME / "b.release"
@@ -65,6 +67,10 @@ elif 'F76-B60' in prompt:
     answer = {big60!r}
 elif 'F76-M30' in prompt:
     answer = {med30!r}
+elif 'F76-M15' in prompt:
+    answer = {med15!r}
+elif 'F76-R20' in prompt:
+    answer = {res20!r}
 elif 'F76-S5' in prompt:
     answer = {sm5!r}
 elif 'F76-OPTR' in prompt:
@@ -494,19 +500,46 @@ check("(d) result node itself pointed: the echo's output IS the node entry's out
       and res_d2.get("result", {}).get("node") == "big",
       json.dumps(res_d2.get("result"))[:220])
 
+# (d3) the result node's own output is individually LARGER than its sibling's;
+#      pointing the sibling ALONE fits, so the result — pointed LAST by rule —
+#      stays inline. (The `result` echo carries a second inline copy of the
+#      result output, so the sibling alone must absorb the budget on its own
+#      size; an implementation that sorts the result into the size order points
+#      it first — two copies gone, sibling left inline — and reddens here.)
+g_d3 = {"name": "f76-d3", "result": "res", "nodes": [
+    {"id": "sib", "type": "agent", "goal": "F76-M15"},
+    {"id": "res", "type": "agent", "goal": "F76-R20", "after": ["sib"]},
+]}
+rid_d3 = door.act_run({"graph": g_d3, "name": "f76-d3"})["run_id"]
+settle(rid_d3)
+os.environ["WORKFLOW_STATUS_BUDGET"] = "44000"
+res_d3, res_d3_bytes = settle(rid_d3)
+del os.environ["WORKFLOW_STATUS_BUDGET"]
+check("(d) a result node LARGER than its sibling stays inline when pointing the sibling alone fits",
+      door_ser(res20) > door_ser(med15)
+      and _pointed_only(res_d3) == ["sib"] and len(res_d3_bytes) <= 44_000
+      and res_d3["nodes"]["res"].get("output") == res20
+      and res_d3.get("result", {}).get("output") == res20
+      and res_d3["output_budget"]["pointed"] == 1,
+      f"pointed={_pointed_only(res_d3)} ser={len(res_d3_bytes)}")
+
 # (e) ordering: three distinct-size outputs where pointing the largest alone
-#     fits — exactly that one is pointed.
+#     fits — and the largest is NOT the first node in graph order, so an
+#     implementation that walks the nodes list (or sorts by name where that
+#     differs from size) reddens here.
 g_e = {"name": "f76-e", "nodes": [
-    {"id": "n60", "type": "agent", "goal": "F76-B60"},
-    {"id": "n30", "type": "agent", "goal": "F76-M30", "after": ["n60"]},
-    {"id": "n05", "type": "agent", "goal": "F76-S5", "after": ["n30"]},
+    {"id": "n30", "type": "agent", "goal": "F76-M30"},
+    {"id": "n60", "type": "agent", "goal": "F76-B60", "after": ["n30"]},
+    {"id": "n05", "type": "agent", "goal": "F76-S5", "after": ["n60"]},
     {"id": "ver", "type": "agent", "goal": "F76-VERD", "after": ["n05"]},
 ]}
 rid_e = door.act_run({"graph": g_e, "name": "f76-e"})["run_id"]
 res_e, res_e_bytes = settle(rid_e)
 full_e = door.act_status({"run_id": rid_e, "detail": "full"})
-check("(e) setup: unpointed answer over budget, default answer fits",
-      len(unpointed(rid_e)[1]) > 80_000 and len(res_e_bytes) <= 80_000,
+check("(e) setup: unpointed answer over budget, default answer fits, and the largest output is NOT first in graph order",
+      len(unpointed(rid_e)[1]) > 80_000 and len(res_e_bytes) <= 80_000
+      and g_e["nodes"][0]["id"] == "n30"
+      and door_ser(big60) > door_ser(med30) > door_ser(sm5) > door_ser(small_verdict),
       f"default={len(res_e_bytes)}")
 check("(e) exactly the largest output is pointed; the smaller two stay inline",
       _pointed_only(res_e) == ["n60"]
@@ -515,8 +548,10 @@ check("(e) exactly the largest output is pointed; the smaller two stay inline",
       and res_e["nodes"]["ver"].get("output") == small_verdict,
       f"pointed={_pointed_only(res_e)} receipt={res_e.get('output_budget')}")
 
-# (f) the knob: a smaller budget points more; an invalid value behaves as the
-#     shipped default (fail-closed), on the SAME terminal run.
+# (f) the knob: a tiny budget points every shrinkable output and leaves the
+#     rest inline with the receipt present (overflow is permitted only after
+#     every shrink has been pointed); an invalid value behaves as the shipped
+#     default (fail-closed), on the SAME terminal run.
 def_e_default = res_e["output_budget"]["pointed"]
 os.environ["WORKFLOW_STATUS_BUDGET"] = "1000"
 res_e_small, _ = settle(rid_e)
@@ -526,10 +561,13 @@ os.environ["WORKFLOW_STATUS_BUDGET"] = "-5"
 res_e_neg, _ = settle(rid_e)
 del os.environ["WORKFLOW_STATUS_BUDGET"]
 res_e_unset, _ = settle(rid_e)
-check("(f) a small budget value points strictly more outputs",
-      res_e_small["output_budget"]["pointed"] > def_e_default
-      and res_e_small["output_budget"]["limit"] == 1000,
-      f"small={res_e_small['output_budget']} default_pointed={def_e_default}")
+check("(f) tiny budget: EVERY output larger than its own pointer is pointed, the smaller verdict stays inline, the receipt is present",
+      sorted(_pointed_only(res_e_small)) == ["n05", "n30", "n60"]
+      and res_e_small["nodes"]["ver"].get("output") == small_verdict
+      and res_e_small["output_budget"] == {"limit": 1000,
+                                           "payload_bytes": res_e["output_budget"]["payload_bytes"],
+                                           "pointed": 3},
+      f"small={res_e_small.get('output_budget')} pointed={_pointed_only(res_e_small)}")
 check("(f) an invalid budget value behaves as the shipped default",
       res_e_bad["output_budget"] == res_e_unset["output_budget"] == res_e_neg["output_budget"]
       and res_e_bad["output_budget"]["limit"] == 80_000
