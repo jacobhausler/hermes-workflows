@@ -4,6 +4,8 @@
 Copies every tracked file (via `git -C <repo> ls-files`) EXCEPT:
   - docs/PUBLISH-SCRUB.md            (the audit itself quotes private strings)
   - .git/  __pycache__  tests/home*  *.log
+  - .forgejo/                        (the estate forge's own CI lane: runner
+                                      label, registry host, image pins; est-mwm7b)
 (.github/, .gitignore, examples/ and scripts/.scrub-guards ship: CI runs this
 same audit in the public repo and needs the allow-list.)
 Then audits the staged copy with the scrub pattern; any hit not allow-listed
@@ -72,6 +74,7 @@ def load_scrub_list(repo: Path) -> re.Pattern:
 # cover every component position the old EXCLUDE_DIRS component check caught for
 # ".git" and "__pycache__", so the pattern set is exactly its semantics.
 EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
+                    ".forgejo", ".forgejo/*",
                     "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
                     "tests/home*", "*.log",
                     ".git", ".git/*", "*/.git", "*/.git/*"]
