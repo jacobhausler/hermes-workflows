@@ -13,7 +13,7 @@ tool-result ceiling less headroom); over it the largest node outputs are pointed
 (result node last) with a top-level `output_budget` receipt, and detail="full"
 ships the bytes. A small terminal run is byte-identical to the old contract.
 """
-import importlib.util, json, os, shutil, signal, sys, time
+import importlib.util, json, os, shutil, signal, subprocess, sys, time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -318,12 +318,17 @@ check("interrupted detail=full attaches the bytes (the pre-wait inspection path)
 # ============================================================================
 # est-0k6be — the terminal output budget. A terminal run whose answer busts the
 # budget points its largest outputs (result node last) with an `output_budget`
-# receipt; detail="full" ships the bytes; a small terminal run is byte-identical
-# to the pre-0k6be contract. Every leg goes through the door (act_status /
-# act_wait), never a direct run_state read.
+# receipt; detail="full" ships the bytes; an answer at or under the budget is
+# byte-for-byte what origin/main's act_status returns for the same run, on the
+# wire. Every leg goes through the door (act_status / act_wait), never a direct
+# run_state read.
 # ============================================================================
+def door_bytes(x):
+    return json.dumps(x, ensure_ascii=False, default=str)   # the door's own serialization (handle())
+
+
 def door_ser(x):
-    return len(json.dumps(x, ensure_ascii=False, default=str))   # the door's own serialization (handle())
+    return len(door_bytes(x))
 
 
 def wait_done(rid_, tries=120):
@@ -336,24 +341,89 @@ def wait_done(rid_, tries=120):
     return s
 
 
+def settle(rid_, args=None, tries=80):
+    """Poll status until the run is done, the runner is dead, and two
+    consecutive reads agree — a quieted terminal answer is byte-stable, so the
+    wire-byte legs below have a deterministic baseline."""
+    prev = None
+    s = {}
+    for _ in range(tries):
+        s = door.act_status(dict({"run_id": rid_}, **(args or {})))
+        cur = door_bytes(s)
+        if s.get("status") == "done" and not s.get("runner_live") and cur == prev:
+            return s, cur
+        prev = cur
+        time.sleep(0.25)
+    raise AssertionError(f"run {rid_} did not settle: {door_bytes(s)[:200]}")
+
+
+def unpointed(rid_):
+    """The DEFAULT answer with the knob set far above the answer's own size:
+    every output inline, no receipt — exactly the bytes the budget pass
+    measures as `payload_bytes`."""
+    os.environ["WORKFLOW_STATUS_BUDGET"] = "10000000"
+    try:
+        s, b = settle(rid_)
+    finally:
+        del os.environ["WORKFLOW_STATUS_BUDGET"]
+    assert "output_budget" not in s, "a far-above knob must not point anything"
+    return s, b
+
+
+def _pointed_only(s):
+    return [nid for nid, v in s.get("nodes", {}).items()
+            if isinstance(v.get("output"), dict) and "output_ptr" in v["output"]]
+
+
+_BASE_DOOR = []
+
+
+def base_door():
+    """The origin/main door, exec'd from `git show origin/main:<file>` (its four
+    boot siblings included) in its own dir under the sandbox home, for a
+    wire-byte compare against the SAME run dir. Returns None when the checkout
+    cannot resolve origin/main (a shallow CI lane): the pinned wire-position
+    check still pins the fold position there."""
+    if not _BASE_DOOR:
+        d2 = None
+        bdir = HOME / "main-door"
+        bdir.mkdir(exist_ok=True)
+        for f in ("__init__.py", "wfcommon.py", "wfstart.py", "orphan_watch.py"):
+            rr = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{f}"],
+                                capture_output=True, text=True)
+            if rr.returncode != 0:
+                d2 = None
+                break
+            (bdir / f).write_text(rr.stdout)
+        else:
+            specb = importlib.util.spec_from_file_location("doorMain76", bdir / "__init__.py")
+            d2 = importlib.util.module_from_spec(specb)
+            specb.loader.exec_module(d2)
+            _iso71.install(d2)
+        _BASE_DOOR.append(d2)
+    return _BASE_DOOR[0]
+
+
 os.environ.pop("WORKFLOW_STATUS_BUDGET", None)   # exercise the shipped default
 
 # (a) over-budget terminal run: the big node is pointed, a small verdict stays
-#     inline, the whole answer fits, and the receipt's payload_bytes equals the
-#     size of the same run's detail="full" answer measured the same way.
+#     inline, the whole answer (receipt included) fits, and payload_bytes is
+#     the size of the same DEFAULT answer unpointed — NOT the detail="full"
+#     size (the full answer never folds, so it may be bigger).
 g_a = {"name": "f76-a", "nodes": [
     {"id": "big", "type": "agent", "goal": "F76-BIG"},
     {"id": "ver", "type": "agent", "goal": "F76-VERD", "after": ["big"]},
 ]}
 rid_a = door.act_run({"graph": g_a, "name": "f76-a"})["run_id"]
-full_a = door.act_status({"run_id": rid_a, "detail": "full"}) if wait_done(rid_a) else {}
+wait_done(rid_a)
+big_a, big_a_bytes = unpointed(rid_a)
 full_a = door.act_status({"run_id": rid_a, "detail": "full"})
-def_a = door.act_status({"run_id": rid_a})
-check("(a) setup: run done, the full answer alone busts the 80 KB budget",
-      def_a.get("status") == "done" and door_ser(full_a) > 80_000,
-      f"status={def_a.get('status')} full={door_ser(full_a)}")
-check("(a) default answer is at or under the budget",
-      door_ser(def_a) <= 80_000, f"default={door_ser(def_a)}")
+def_a, def_a_bytes = settle(rid_a)
+check("(a) setup: run done, the unpointed default answer alone busts the 80 KB budget",
+      def_a.get("status") == "done" and len(big_a_bytes) > 80_000,
+      f"status={def_a.get('status')} unpointed={len(big_a_bytes)}")
+check("(a) default answer is at or under the budget, receipt included",
+      len(def_a_bytes) <= 80_000, f"default={len(def_a_bytes)}")
 check("(a) the big node carries the pointer fields",
       isinstance(def_a["nodes"]["big"].get("output"), dict)
       and def_a["nodes"]["big"]["output"].get("output_ptr", "").startswith("nodes")
@@ -368,9 +438,9 @@ check("(a) output_budget is present with exactly the three receipt fields",
       and def_a["output_budget"]["limit"] == 80_000
       and def_a["output_budget"]["pointed"] == 1,
       json.dumps(def_a.get("output_budget")))
-check("(a) payload_bytes == the detail=\"full\" answer size measured the same way",
-      def_a.get("output_budget", {}).get("payload_bytes") == door_ser(full_a),
-      f"receipt={def_a.get('output_budget',{}).get('payload_bytes')} full={door_ser(full_a)}")
+check("(a) payload_bytes == the serialized size of the same default answer with the knob set far above it (unpointed)",
+      def_a.get("output_budget", {}).get("payload_bytes") == len(big_a_bytes),
+      f"receipt={def_a.get('output_budget', {}).get('payload_bytes')} unpointed={len(big_a_bytes)}")
 
 # (b) detail="full" on the same run carries every output and no receipt.
 check("(b) detail=full carries the big output inline",
@@ -382,15 +452,13 @@ check("(b) detail=full carries the small output inline",
 check("(b) detail=full ships NO output_budget receipt",
       "output_budget" not in full_a, json.dumps(sorted(full_a))[:200])
 
-# (c) wait on the same terminal run answers exactly as status does.
+# (c) wait on the same terminal run answers as status does — compared WHOLE,
+#     apart from the fields only wait can add.
 wa = door.act_wait({"run_id": rid_a, "timeout": 0})
-check("(c) wait on a terminal run points the big output like status does",
-      wa.get("status") == "done"
-      and isinstance(wa["nodes"]["big"].get("output"), dict)
-      and wa["nodes"]["big"]["output"].get("output_ptr", "").startswith("nodes")
-      and wa.get("output_budget", {}).get("pointed") == 1
-      and wa["nodes"]["ver"].get("output") == small_verdict,
-      json.dumps({k: wa.get(k) for k in ("status", "output_budget")})[:200])
+wa_cmp = {k: v for k, v in wa.items() if k not in ("timeout_note", "note")}
+check("(c) wait on a terminal run == status on that run, whole answer, on the wire",
+      wa_cmp.get("status") == "done" and door_bytes(wa_cmp) == def_a_bytes,
+      f"wait={len(door_bytes(wa_cmp))} status={len(def_a_bytes)}")
 
 # (d) a declared result node: with a large sibling it stays inline and the echo
 #     is unchanged; when the result node itself must be pointed the echo carries
@@ -400,7 +468,7 @@ g_d1 = {"name": "f76-d1", "result": "ver", "nodes": [
     {"id": "ver", "type": "agent", "goal": "F76-VERD", "after": ["big"]},
 ]}
 rid_d1 = door.act_run({"graph": g_d1, "name": "f76-d1"})["run_id"]
-res_d1 = wait_done(rid_d1)
+res_d1, _ = settle(rid_d1)
 full_d1 = door.act_status({"run_id": rid_d1, "detail": "full"})
 check("(d) result node with a large sibling: sibling pointed, result stays inline, echo unchanged",
       isinstance(res_d1["nodes"]["big"].get("output"), dict)
@@ -414,12 +482,12 @@ g_d2 = {"name": "f76-d2", "result": "big", "nodes": [
     {"id": "ver", "type": "agent", "goal": "F76-VERD", "after": ["big"]},
 ]}
 rid_d2 = door.act_run({"graph": g_d2, "name": "f76-d2"})["run_id"]
-res_d2 = wait_done(rid_d2)
-check("(d) result node itself pointed: the echo carries the same pointer fields, never output:null",
+res_d2, _ = settle(rid_d2)
+check("(d) result node itself pointed: the echo's output IS the node entry's output — the pointer dict, never output:null",
       res_d2["nodes"]["big"].get("output", {}).get("output_ptr", "").startswith("nodes")
       and isinstance(res_d2.get("result", {}).get("output"), dict)
-      and res_d2["result"]["output"].get("output_ptr", "").startswith("nodes")
       and res_d2["result"]["output"] == res_d2["nodes"]["big"]["output"]
+      and res_d2["result"]["output"].get("output_ptr", "").startswith("nodes")
       and res_d2.get("result", {}).get("node") == "big",
       json.dumps(res_d2.get("result"))[:220])
 
@@ -432,15 +500,11 @@ g_e = {"name": "f76-e", "nodes": [
     {"id": "ver", "type": "agent", "goal": "F76-VERD", "after": ["n05"]},
 ]}
 rid_e = door.act_run({"graph": g_e, "name": "f76-e"})["run_id"]
-res_e = wait_done(rid_e)
-def_ser_e = door_ser(res_e)
+res_e, res_e_bytes = settle(rid_e)
 full_e = door.act_status({"run_id": rid_e, "detail": "full"})
-check("(e) setup: full answer over budget, default answer fits",
-      door_ser(full_e) > 80_000 and def_ser_e <= 80_000,
-      f"full={door_ser(full_e)} default={def_ser_e}")
-def _pointed_only(s):
-    return [nid for nid, v in s.get("nodes", {}).items()
-            if isinstance(v.get("output"), dict) and "output_ptr" in v["output"]]
+check("(e) setup: unpointed answer over budget, default answer fits",
+      len(unpointed(rid_e)[1]) > 80_000 and len(res_e_bytes) <= 80_000,
+      f"default={len(res_e_bytes)}")
 check("(e) exactly the largest output is pointed; the smaller two stay inline",
       _pointed_only(res_e) == ["n60"]
       and res_e["nodes"]["n30"].get("output") == med30
@@ -452,13 +516,13 @@ check("(e) exactly the largest output is pointed; the smaller two stay inline",
 #     shipped default (fail-closed), on the SAME terminal run.
 def_e_default = res_e["output_budget"]["pointed"]
 os.environ["WORKFLOW_STATUS_BUDGET"] = "1000"
-res_e_small = door.act_status({"run_id": rid_e})
+res_e_small, _ = settle(rid_e)
 os.environ["WORKFLOW_STATUS_BUDGET"] = "not-a-number"
-res_e_bad = door.act_status({"run_id": rid_e})
+res_e_bad, _ = settle(rid_e)
 os.environ["WORKFLOW_STATUS_BUDGET"] = "-5"
-res_e_neg = door.act_status({"run_id": rid_e})
+res_e_neg, _ = settle(rid_e)
 del os.environ["WORKFLOW_STATUS_BUDGET"]
-res_e_unset = door.act_status({"run_id": rid_e})
+res_e_unset, _ = settle(rid_e)
 check("(f) a small budget value points strictly more outputs",
       res_e_small["output_budget"]["pointed"] > def_e_default
       and res_e_small["output_budget"]["limit"] == 1000,
@@ -469,22 +533,74 @@ check("(f) an invalid budget value behaves as the shipped default",
       and res_e_bad["output_budget"]["pointed"] == def_e_default,
       f"bad={res_e_bad.get('output_budget')} unset={res_e_unset.get('output_budget')}")
 
-# (g) a small terminal run: the answer is byte-identical in KEY SET to today's
-#     and carries no output_budget (the existing "outputs without asking for
-#     detail" check above is the behaviour half).
+# (f2) the receipt's own bytes are RESERVED in the fit arithmetic: an answer
+#      that would bust the budget once the receipt rides ships with one more
+#      output pointed. res_e points exactly n60 at the default budget, so the
+#      pointed-1 answer without its receipt is s_p1 bytes; a budget between
+#      s_p1 and s_p1+receipt must point the next candidate instead of shipping
+#      the receipt over the line.
+_rc_cost = door_ser({"output_budget": res_e["output_budget"]}) + 1   # the pair plus its comma
+_s_p1 = len(res_e_bytes) - _rc_cost
+os.environ["WORKFLOW_STATUS_BUDGET"] = str(_s_p1 + _rc_cost // 2)
+res_fit, res_fit_bytes = settle(rid_e)
+del os.environ["WORKFLOW_STATUS_BUDGET"]
+check("(f2) a budget between a pointed answer and that answer plus its receipt points one more output so the returned answer fits",
+      res_fit["output_budget"]["pointed"] == 2 and len(res_fit_bytes) <= _s_p1 + _rc_cost // 2,
+      f"pointed={res_fit.get('output_budget')} ser={len(res_fit_bytes)} bound={_s_p1 + _rc_cost // 2}")
+
+# (g) a small terminal answer is byte-for-byte what origin/main's act_status
+#     returns for the same run — the wire position of the clocks fold included
+#     — and carries no output_budget.
 g_g = {"name": "f76-g", "nodes": [
     {"id": "a", "type": "agent", "goal": "WAIT-PAYLOAD-PRODUCER"},
     {"id": "ver", "type": "agent", "goal": "F76-VERD", "after": ["a"]},
 ]}
 rid_g = door.act_run({"graph": g_g, "name": "f76-g"})["run_id"]
-res_g = wait_done(rid_g)
+res_g, res_g_bytes = settle(rid_g)
 check("(g) small terminal run has no output_budget and outputs stay inline",
       "output_budget" not in res_g
       and res_g["nodes"]["a"].get("output") == scout_output
       and res_g["nodes"]["ver"].get("output") == small_verdict,
       json.dumps({"ob": res_g.get("output_budget"), "keys": sorted(res_g)})[:220])
-check("(g) key set matches the terminal answer shape (top-level keys a small run always had)",
-      {"status", "nodes", "terminal", "next"} <= set(res_g) and "output_budget" not in res_g,
-      json.dumps(sorted(res_g))[:220])
+_kl = list(res_g)
+check("(g) the clocks fold rides at origin/main's wire position (after graph_revision, before accounting/wake/next)",
+      "clocks_template" in _kl and _kl.index("clocks_template") > _kl.index("graph_revision")
+      and all(_kl.index("clocks_template") < _kl.index(k)
+              for k in ("accounting", "wake", "next") if k in _kl),
+      json.dumps(_kl)[:220])
+_dm = base_door()
+if _dm is None:
+    print("NOTE (g) wire-byte compare vs origin/main skipped: origin/main unresolvable in this checkout")
+else:
+    _main_ans = door_bytes(_dm.act_status({"run_id": rid_g}))
+    check("(g) small terminal answer is byte-for-byte origin/main's act_status answer for the same run",
+          _main_ans == res_g_bytes,
+          f"len(main)={len(_main_ans)} len(head)={len(res_g_bytes)}")
+
+# (h) boundary: an answer at or under the budget is returned untouched and
+#     knob-invariant; at EXACTLY the budget it carries no receipt.
+_g_base = unpointed(rid_g)[1]
+os.environ["WORKFLOW_STATUS_BUDGET"] = str(len(_g_base))
+edge_g, edge_g_bytes = settle(rid_g)
+del os.environ["WORKFLOW_STATUS_BUDGET"]
+check("(h) an under-budget answer is knob-invariant on the wire, and at exactly the budget it ships untouched with no receipt",
+      edge_g_bytes == _g_base == res_g_bytes and "output_budget" not in edge_g,
+      f"edge={len(edge_g_bytes)} base={len(_g_base)} receipt={edge_g.get('output_budget')}")
+
+# (i) an over-budget answer with NOTHING pointable (every pointer bigger than
+#     its inline output) is returned exactly as origin/main returns it: no
+#     receipt, no re-shaping.
+g_np = {"name": "f76-np", "nodes": [
+    {"id": "pa", "type": "agent", "goal": "F76-VERD"},
+    {"id": "pb", "type": "agent", "goal": "F76-VERD", "after": ["pa"]},
+]}
+rid_np = door.act_run({"graph": g_np, "name": "f76-np"})["run_id"]
+np_base, np_base_bytes = unpointed(rid_np)
+os.environ["WORKFLOW_STATUS_BUDGET"] = str(len(np_base_bytes) - 5)
+np_small, np_small_bytes = settle(rid_np)
+del os.environ["WORKFLOW_STATUS_BUDGET"]
+check("(i) over budget with nothing to point: no receipt, answer exactly as it ships today",
+      "output_budget" not in np_small and np_small_bytes == np_base_bytes,
+      json.dumps(np_small.get("output_budget"))[:120])
 
 print("ALL PASS" if not fails else "FAILURES PRESENT"); sys.exit(0 if not fails else 1)
