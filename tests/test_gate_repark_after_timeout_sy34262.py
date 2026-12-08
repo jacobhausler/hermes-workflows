@@ -42,6 +42,12 @@ Laws pinned here:
      past character 160; the words on both sides of each must survive, and the
      shown line must equal the folded text cut at 160 (the fold precedes the
      clip, so the clip counts what the operator sees).
+  E [342.63, RED before] re-entry over a LIVE park seeds the last probe's
+     evidence from the mirror: the park's own timeout diagnostic names the
+     newest probe that ran in it, whichever pass ran it, with the window, the
+     attempt and the single `gate.parked` row untouched.
+  R [342.63 control] nothing is carried across a REDRIVE: a fresh window over a
+     mirror stamped `timeout` reports no exit code and no stale line.
   F [342.63] a gate that ran no probe, and a timer (`wait_s`) gate, keep today's
      text byte-for-byte.
   C [342.63] the `gate.wait_timeout` EVENT keeps the tail stripped: the read model
@@ -218,7 +224,7 @@ def jload(path):
         return {}
 
 
-LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C").split(","))
+LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C,E,R").split(","))
 WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
 
 # ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------
@@ -364,6 +370,71 @@ if "4" in LEGS:
     err = rec(run).get("error", "")
     check("SUPERSECRETV" not in err and "[redacted]" in err,
           f"the tail rode save_node's ONE redaction choke (no second pass): {err}")
+
+# ---- E [342.63]: a live re-park keeps the last probe's evidence for its own wall ----
+if "E" in LEGS:
+    failing("live-reentry evidence: seeded-research phase failed provider=research-fast\n")
+    E_WAIT = {"until_argv": PROBE, "every_s": 60, "timeout_s": 1}
+    run = mkrun("liveevid", E_WAIT)
+    check(drive(run, E_WAIT, [None]) == "stopped",
+          "the first pass dispatched one probe, then the marker ended the pass")
+    m1 = mirror(run)
+    check(m1.get("last_exit") == 1 and "state" not in m1,
+          f"the LIVE mirror already holds the probe's evidence face: {json.dumps(m1)[:170]}")
+    n_before = probes()
+    check(drive(run, E_WAIT, [None]) == "failed",
+          "re-entry over the live mirror reached the ORIGINAL deadline and failed")
+    check(probes() == n_before,
+          f"no further probe ran before that deadline ({n_before} -> {probes()})")
+    err = rec(run).get("error", "")
+    check(err.endswith("; last probe exit 1: live-reentry evidence: seeded-research "
+                       "phase failed provider=research-fast"),
+          f"the wall names the probe that ran in THIS park, from the other pass: {err}")
+    m2 = mirror(run)
+    check(m2.get("state") == "timeout" and m2.get("attempt") == m1.get("attempt") == 1
+          and m2.get("started") == m1.get("started")
+          and m2.get("deadline") == m1.get("deadline"),
+          f"the seed touched neither the window nor the attempt: {json.dumps(m2)[:170]}")
+    check(m2.get("last_exit") == 1,
+          "the ENDED mirror still carries the evidence it seeded")
+    check(len(ts(run, "gate.parked", "w")) == 1,
+          "the live re-park logged no second gate.parked")
+
+# ---- R [342.63 control]: a REDRIVE carries nothing across the ended mirror ----
+if "R" in LEGS:
+    failing("dead-park complaint: seeded-research phase failed provider=research-fast\n")
+    L_WAIT = {"until_argv": PROBE, "every_s": 30, "timeout_s": 5}      # window that can probe
+    R_WAIT = {"until_argv": PROBE, "every_s": 30, "timeout_s": 0}      # window that cannot
+    src = mkrun("evidsrc", L_WAIT)
+    check(drive(src, L_WAIT, [None]) == "stopped",
+          "the source park ran a real probe whose evidence lands in its mirror")
+    face = {k: v for k, v in mirror(src).items()
+            if k in ("last_exit", "check_budget_s", "stdout_tail", "stderr_tail")}
+    check(face.get("last_exit") == 1 and "dead-park complaint" in face.get("stderr_tail", ""),
+          f"the source evidence face is real probe bytes: {json.dumps(face)[:170]}")
+    run = mkrun("nocarry", R_WAIT)
+    check(drive(run, R_WAIT, [None]) == "failed",
+          "the wall (timeout_s 0) fires before any probe dispatch")
+    m1 = mirror(run)
+    check(m1.get("state") == "timeout" and "last_exit" not in m1,
+          f"the ended mirror is stamped and carries no evidence yet: {json.dumps(m1)[:170]}")
+    m1.update(face, attempt=1)                    # the same park, timed out AFTER a probe
+    (run / "gates" / "w.parked.json").write_text(json.dumps(m1))
+    check(wf.record_efp_valid(m1, {"w": gate_node(R_WAIT)}, gate_node(R_WAIT), "_def"),
+          "the stale evidence rides a mirror that is efp-VALID for the redriven gate: the "
+          "timeout stamp, not a stale fingerprint, is what routes this pass to a fresh park")
+    n_before = probes()
+    check(drive(run, R_WAIT, [None]) == "failed",
+          "the redrive re-parks and its own wall fires before any probe")
+    err = rec(run).get("error", "")
+    check(re.fullmatch(r"wait: timed out after 0s \(check, attempt 0\)", err or "") is not None,
+          f"the fresh park names NO exit code and NO stale line: {err}")
+    check(probes() == n_before,
+          f"no probe ran in that fresh window either ({n_before} -> {probes()})")
+    check(len(ts(run, "gate.parked", "w")) == 2,
+          "the redrive bought its own gate.parked row (the fresh-park branch)")
+    check("last_exit" not in mirror(run),
+          "the fresh park's mirror holds no carried-over evidence")
 
 # ---- F [342.63]: the no-probe and timer shapes keep today's text ----
 if "F" in LEGS:

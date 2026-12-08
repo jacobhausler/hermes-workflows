@@ -14232,6 +14232,15 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _own_warned = bool(_pm.get("owner_warned"))
             if isinstance(_pm.get("deadline"), (int, float)):
                 deadline = float(_pm["deadline"])
+            # est-sy342.63: the probe's evidence face rides the mirror too (the
+            # entry `mirror()` below writes all of `last`), so a re-entry SEEDS it
+            # rather than starting blank: the timeout arm reads `last`, and a pass
+            # that dispatches nothing before the ORIGINAL deadline must still name
+            # the newest probe that ran in this park, whichever pass ran it. A
+            # fresh park — first entry, or a redrive over a mirror stamped
+            # `timeout` — stays blank: nothing carries across a redrive.
+            last = {k: _pm[k] for k in ("last_exit", "check_budget_s",
+                                        "stdout_tail", "stderr_tail") if k in _pm}
         else:
             log(run, "gate.parked", node=gate["id"], kind=kind, wait_s=w.get("wait_s"),
                 every_s=every if kind == "check" else None, timeout_s=deadline - t0)
