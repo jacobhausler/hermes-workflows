@@ -64,9 +64,11 @@ Serial, stdlib only. HERMES_HOME and WF_RUNS_ROOT are pinned under tests/
 (HERMES_HOME alone is not a sandbox — est-2ek.1.762), so the estate shelf is
 never the scratch. The door's route probe is stubbed: no network.
 """
+import atexit
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -99,6 +101,75 @@ def check(name, cond, detail=""):
         FAILS.append(name)
 
 procs = []
+stubs = []                       # stub runners (kill_live_runner-owned), defined at the top so
+HOLDERS = []                     # the cleanup registry is complete before the first spawn
+RUNNER_PG = []                   # session leaders (stamped runners): the GROUP is the unit
+
+# est-sy342.80 item 3: ONE owned teardown for every process this fixture starts
+# (live stubs, lock holders, stub runners, and the (g1)/(g3) real runners and
+# their fake-child trees), registered with atexit so ANY exit path — including
+# a raise after a registration or a readiness failure — lands here. Fallback
+# kills carry a bounded wait; a child that outlives the bound is a reported
+# FAIL line, never a silent survivor.
+_TEARDOWN_DONE = False
+_KIDS_AT_KILL = {}
+_TEAR = {"kids_alive": [], "holders_alive": [], "survivors": []}
+def _teardown():
+    global _TEARDOWN_DONE
+    if _TEARDOWN_DONE:
+        return
+    _TEARDOWN_DONE = True
+    for _h in HOLDERS:                 # snapshot holder descendants BEFORE the kill
+        _kids = []
+        try:
+            for _t in Path(f"/proc/{_h.pid}/task").iterdir():
+                try:
+                    _kids += [int(x) for x in (_t / "children").read_text().split()]
+                except OSError:
+                    pass
+        except OSError:
+            pass          # holder already exited: nothing can survive it
+        _KIDS_AT_KILL[_h.pid] = _kids
+    for _r in RUNNER_PG:               # polite first: the stub runner's handler kills its child;
+        try:                           # real runners own fake-child trees the token reaper
+            if _r.poll() is None:      # cannot reach until a ledger row exists
+                os.killpg(os.getpgid(_r.pid), signal.SIGTERM)
+        except OSError:
+            pass
+    for p_ in procs:
+        try:
+            p_.terminate()
+            p_.wait(timeout=5)
+        except Exception:
+            try:
+                p_.kill()
+            except Exception:
+                pass
+            try:
+                p_.wait(timeout=5)
+            except Exception:
+                if _r_alive(p_.pid) and p_.pid not in _TEAR["survivors"]:
+                    _TEAR["survivors"].append(p_.pid)
+    for _r in RUNNER_PG:               # the group may still hold fake children the runner lost
+        try:
+            os.killpg(os.getpgid(_r.pid), signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            _r.wait(timeout=5)
+        except Exception:
+            if _r_alive(_r.pid) and _r.pid not in _TEAR["survivors"]:
+                _TEAR["survivors"].append(_r.pid)
+    for entry in list(stubs):
+        kill_live_runner(entry)
+    shutil.rmtree(HOME, ignore_errors=True)
+    _TEAR["kids_alive"] = sorted({k for _ks in _KIDS_AT_KILL.values() for k in _ks
+                                  if Path(f"/proc/{k}").exists()})
+    _TEAR["holders_alive"] = sorted(_h.pid for _h in HOLDERS
+                                    if Path(f"/proc/{_h.pid}").exists())
+atexit.register(_teardown)
+def _r_alive(pid):
+    return Path(f"/proc/{int(pid)}").exists()
 def reap(*ps):
     procs.extend(ps)
 
@@ -137,6 +208,12 @@ def argv(title):
 
 # ---------------- (a) THE RED ROW: record attempt 2, launched #a0, live child carries #a0 ----------------
 p = live_stub(REFIRE)
+if os.environ.get("WF_SY34260_RAISE"):
+    # est-sy342.80 item 3 cleanup demo: raise after the FIRST registered child. The
+    # held head's teardown sat at the module tail, so this raise leaked the child
+    # (pid in the message) through the exit; the atexit-registered cleanup must
+    # instead leave NOTHING of the fixture answering to /proc.
+    raise RuntimeError(f"WF_SY34260_RAISE cleanup demo: leaked-check on stub pid {p.pid}")
 ident = wfcommon._spawn_rec_identity(rec(pid=p.pid, skey=SKEY, attempt=2, spawn_cmd=argv(REFIRE)))
 check("(a) a re-fired record verifies against the title it was LAUNCHED with",
       isinstance(ident, dict) and ident.get("skey") == REFIRE and ident.get("pid") == p.pid,
@@ -207,7 +284,8 @@ check("(g2) a FRESH runner ADOPTS the re-fired live child instead of re-launchin
       (wfcommon.active_child(rG, NODE, BYID) or {}).get("skey") == REFIRE, "")
 
 # ---------------- (h) the foreign-namespace DISPLAY path carries the launched title ----------------
-HOLDERS = []           # est-sy342.79 item 1: the fixture-owned flock holders, for the teardown proof
+# est-sy342.79 item 1 / est-sy342.80 item 3: HOLDERS is the fixture-owned flock-holder
+# registry, defined at the top before the first spawn so cleanup can never miss one.
 
 def lock_holder(run_dir):
     """est-sy342.79 item 1: the cross-namespace twin needs a live pid holding the
@@ -329,12 +407,18 @@ while _child.poll() is None:
     time.sleep(0.2)
 os._exit(1)
 '''
-stubs = []
+# stubs list: defined at the top (est-sy342.80 item 3) so registrations before
+# this point are already owned by the atexit teardown.
 def spawn_live_runner(r, token):
     shim = r.parent / "wf.py"
     shim.write_text(_STUB_SRC)
     proc = subprocess.Popen([sys.executable, str(shim), "run", r.name],
-                            env=dict(os.environ, WF_TEST_SKEY=token))
+                            env=dict(os.environ, WF_TEST_SKEY=token),
+                            start_new_session=True)
+    # est-sy342.80 item 3: OWNED before the readiness wait — a stub runner that
+    # never stamps ready still has a live handler loop and a real child; the
+    # process GROUP is the cleanup unit, so no ledger row is needed to reach it.
+    reap(proc); RUNNER_PG.append(proc)
     for _ in range(200):
         cp = r / "test_child_pid"
         if cp.exists():
@@ -356,6 +440,10 @@ def kill_live_runner(entry):
         except ProcessLookupError:
             break
         time.sleep(0.05)
+    else:
+        # est-sy342.80 item 3: outlived the bounded wait — REPORTED, never silent
+        if _r_alive(pid) and pid not in _TEAR["survivors"]:
+            _TEAR["survivors"].append(pid)
 
 def agent(nid, after=()):
     return {"id": nid, "type": "agent", "after": list(after), "timeout": 30,
@@ -451,10 +539,24 @@ envG = dict(os.environ, HERMES_HOME=str(HOME / "home"), WF_RUNS_ROOT=str(RUNS),
             FAKE_LOG=str(RUNS / f"fake-{rG1.name}.log"),
             FAKE_ARGV_LOG=str(RUNS / f"argv-{rG1.name}.log"))
 boxG = {}
-tG = threading.Thread(daemon=True,
-                      target=lambda: boxG.update(out=subprocess.run(
-                          [sys.executable, str(BUILD / "wf.py"), "run", rG1.name],
-                          env=envG, capture_output=True, text=True, timeout=180).stdout.strip()))
+# est-sy342.80 item 3: the (g1) runner is a REGISTERED session leader (own process
+# group = its fake-child tree), driven to EOF by the thread — a raise anywhere in
+# this leg now unwinds to an owned group kill instead of stranding a live runner.
+# The thread kills on the 180 s wall exactly as the inline subprocess.run did.
+pG = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", rG1.name],
+                      env=envG, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                      text=True, start_new_session=True)
+reap(pG); RUNNER_PG.append(pG)
+
+
+def _drive_runner(proc, box):
+    try:
+        box.update(out=proc.communicate(timeout=180)[0].strip())
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+tG = threading.Thread(daemon=True, target=_drive_runner, args=(pG, boxG))
 tG.start()
 
 NODE_A = G1["nodes"][0]
@@ -556,10 +658,12 @@ envG3 = dict(os.environ, HERMES_HOME=str(HOME / "home"), WF_RUNS_ROOT=str(RUNS),
              FAKE_LOG=str(RUNS / f"fake-{rG3.name}.log"),
              FAKE_ARGV_LOG=str(RUNS / f"argv-{rG3.name}.log"))
 boxG3 = {}
-tG3 = threading.Thread(daemon=True,
-                       target=lambda: boxG3.update(out=subprocess.run(
-                           [sys.executable, str(BUILD / "wf.py"), "run", rG3.name],
-                           env=envG3, capture_output=True, text=True, timeout=180).stdout.strip()))
+# est-sy342.80 item 3: same owned session-leader registration as (g1).
+pG3 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", rG3.name],
+                       env=envG3, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       text=True, start_new_session=True)
+reap(pG3); RUNNER_PG.append(pG3)
+tG3 = threading.Thread(daemon=True, target=_drive_runner, args=(pG3, boxG3))
 tG3.start()
 _got3 = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "failed",
                  timeout=60)
@@ -624,44 +728,25 @@ check("(g3) the lane rode the amend through: node `a` committed done (spawn 1, z
       json.dumps({k: recA3_2.get(k) for k in ("status", "spawn", "error_class")})
       + " " + str(titles3()) + " rows=" + str(len(a_children_2)))
 
-# ---- est-sy342.79 item 1 teardown proof: snapshot holder descendants BEFORE the kill ----
-# Under the old `flock ... sleep` form the holder process had ONE child (the forked
-# sleeper) at kill time and that child survived the teardown and the rmtree, still
-# holding the deleted lock. The direct-fcntl holder must be childless at kill, and
-# nothing of the fixture may answer to /proc after teardown.
-_held_kids = {}
-for _h in HOLDERS:
-    _kids = []
-    try:
-        for _t in Path(f"/proc/{_h.pid}/task").iterdir():
-            try:
-                _kids += [int(x) for x in (_t / "children").read_text().split()]
-            except OSError:
-                pass
-    except OSError:
-        pass          # holder already exited: nothing can survive it
-    _held_kids[_h.pid] = _kids
-for p_ in procs:
-    try:
-        p_.terminate(); p_.wait(timeout=5)
-    except Exception:
-        try:
-            p_.kill()
-        except Exception:
-            pass
-for entry in list(stubs):
-    kill_live_runner(entry)
-shutil.rmtree(HOME, ignore_errors=True)
-_kids_alive = sorted({k for _ks in _held_kids.values() for k in _ks
-                      if Path(f"/proc/{k}").exists()})
-_holders_alive = sorted(_h.pid for _h in HOLDERS
-                        if Path(f"/proc/{_h.pid}").exists())
+# ---- est-sy342.80 item 3: the ONE owned cleanup pass, then report ----
+# The held head ran this proof at the module tail, so a raise after a child was
+# registered (e.g. a readiness failure) unwound past it and left a real child
+# running — the red proof: a forced raise right after the first live_stub leaked
+# its `sleep 120` child through the exit. Cleanup now lives in _teardown(),
+# registered with atexit before the first spawn, and every fallback kill is
+# waited out under a bound; a child that outlives the bound is a reported FAIL,
+# never a silent survivor. The holder-descendant snapshot keeps est-sy342.79
+# item 1's finding 2 shape: descendants are read BEFORE the kill, in the same
+# pass (the `flock ... sleep 120` wrapper forks — terminating the wrapper left
+# the sleeper alive holding the deleted lock), and nothing of the fixture may
+# answer to /proc after teardown.
+_teardown()
 check("(i) no fixture child remains after teardown: every lock holder was CHILDLESS at kill "
       "and no holder pid survives the terminate (the `flock ... sleep 120` wrapper forked — "
-      "terminating it left the sleeper alive holding the deleted lock)",
-      not _kids_alive and not _holders_alive,
-      json.dumps({"holder_children_at_kill": _held_kids, "kids_alive": _kids_alive,
-                  "holders_alive": _holders_alive}))
+      "terminating it left the sleeper alive holding the deleted lock), and every registered "
+      "process died within the bounded wait after its fallback kill",
+      not _TEAR["kids_alive"] and not _TEAR["holders_alive"] and not _TEAR["survivors"],
+      json.dumps(_TEAR))
 
 print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)")
 sys.exit(1 if FAILS else 0)

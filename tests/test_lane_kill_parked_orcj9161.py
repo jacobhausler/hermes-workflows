@@ -106,7 +106,13 @@ reviewer's probe saw exactly this during fake startup) — is RE-LOOKED within
 CENSUS_WINDOW_S instead of being skipped, so a process in startup is not
 missed. The A3 leg forces the window with a child that sleeps before its
 environment carries the token; the leg FAILS under a single-census sweep
-(WF_ORCJ9161_HANDOFF_S widens it for the red demo).
+(WF_ORCJ9161_HANDOFF_S widens it for the red demo). WF_ORCJ9161_RAISE forces a
+raise immediately after the FIRST registered runner: the module-tail finally is
+the owned scope for every registered process, so the traceback must leave
+nothing of the fixture answering to /proc (est-sy342.80 item 3; the same demo
+knob in the title witness is WF_SY34260_RAISE). The A3 finally's fallback kill
+carries a bounded wait, and a child that outlives the bound is a FAIL line,
+never a silent survivor.
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
@@ -351,7 +357,6 @@ QUORUM_PROSE = "(quorum already met)"
 FAIL_FAST_S = 15.0              # est-sy342.78: the pre-fix storm outruns this bound in ~1 s; a stall pays at most this
 SETTLE_WAIT_S = 30             # post-commit settle bound (green settles within the blockers' 12 s holds; was 90)
 
-shutil.rmtree(HOME, ignore_errors=True)
 if not os.path.isdir(_PROC_ROOT):
     # est-sy342.80 item 3(a): the declared precondition BEFORE anything spawns —
     # the sweep has no portable custody path, so the honest result off Linux is
@@ -364,6 +369,9 @@ if _FAST_CUSTODY:
     # Custody-only witness: disclosure line already printed; push one dummy
     # token-tagged child through the same census and exit through the same
     # finally. Used by the A1 leg to run the real teardown inside a wrapper.
+    # est-sy342.80 non-blocking note: the fast path runs BEFORE the fixture-home
+    # cleanup, so the nested custody-only child no longer discards the parent
+    # run's L1-L3 event logs.
     _dummy = subprocess.Popen([sys.executable, "-c",
                                "import time; time.sleep(float(__import__('os').environ.get('WF_ORCJ9161_FAST_S', '5')) * 2)"],
                               env={**os.environ, WITNESS_SIGN_ENV: WITNESS_SIGN},
@@ -375,6 +383,7 @@ if _FAST_CUSTODY:
         _reap_all()
     print("FAST-CUSTODY census complete", flush=True)
     sys.exit(0)
+shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
 RUNS.mkdir()
 door = load_door()
@@ -544,6 +553,12 @@ try:
                 FAKE_MODE="seat_timing", FAKE_SEAT_HOLD=BLOCK_HOLD, WORKFLOW_MAX_SEATS="4",
                 **{WITNESS_SIGN_ENV: WITNESS_SIGN})
     proc = start_runner(rid, env1)
+    if os.environ.get("WF_ORCJ9161_RAISE"):
+        # est-sy342.80 item 3 cleanup demo: raise after the FIRST registered
+        # runner. The finally at the module tail owns every registered process
+        # (group kill + identity census), so NOTHING of this fixture may answer
+        # to /proc once the traceback reaches the operator.
+        raise RuntimeError(f"WF_ORCJ9161_RAISE cleanup demo: leaked-check on runner pid {proc.pid}")
 
     seated = wait_for(r1, lambda e: (e.get("event") == "node.started"
                                      and sum(1 for x in rows(r1) if x.get("event") == "node.started") >= 4), 30)
@@ -804,6 +819,7 @@ try:
                 "'import sys,time; time.sleep(float(sys.argv[1]))', "
                 "str(float(sys.argv[2]) * 20)])\n")
     _env_no_token = {k: v for k, v in os.environ.items() if k != WITNESS_SIGN_ENV}
+    _A32_SURVIVORS = []           # est-sy342.80 item 3: bounded-wait survivors, reported below
     a32 = subprocess.Popen([sys.executable, "-c", _a32_src, str(_handoff_s), str(_handoff_s)],
                            env=_env_no_token, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, start_new_session=True)
@@ -826,6 +842,15 @@ try:
     finally:
         if a32.poll() is None:                        # the leg reaps its own child on any path
             a32.kill()                                # (never signal a possibly-recycled pid)
+            # est-sy342.80 item 3: the fallback kill carries a bounded wait; a
+            # child that outlives the bound is a reported FAIL, never silent.
+            try:
+                a32.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                _A32_SURVIVORS.append(a32.pid)
+    check("A3 the handoff finally waited out its fallback kill under a bound (a child that "
+          "outlives the bound gets a FAIL line, never a silent survivor)",
+          not _A32_SURVIVORS, str(_A32_SURVIVORS))
 finally:
     # release every subprocess this witness started, on success, on assertion
     # failure and on the timeout paths alike (est-sy342.78).
