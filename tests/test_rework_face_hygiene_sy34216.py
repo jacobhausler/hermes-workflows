@@ -25,6 +25,13 @@ Legs (each RED on the pre-successor main, GREEN at this PR's head):
      STATUS (the typed-abort proof) — and the #804/#808 sentences of the
      rework paragraph survive the graft byte-identical on one physical line.
 
+  D  RESUME SAVES DROP THE RETIRED TRIO (PR #878 hold 1): a run hard-cut
+     right after a MAIN-shaped round-2 face save, resumed at this head, must
+     not re-serialize `carrier`/`fp_rule_version`/`opened_at` into the face —
+     asserted on the actual committed JSON after EACH production save.
+     `tests/test_rework_bounded_790.py` legs C and G own the cut-and-resume
+     mechanics this leg rides.
+
 Standalone script (no pytest): python3 tests/test_rework_face_hygiene_sy34216.py
 """
 import ast
@@ -156,6 +163,119 @@ check("B4 every snapshot carries exactly the typed-abort proof `status`",
       all(set(f["snapshot"]) == {"status"} for f in captures if "snapshot" in f),
       next((f["snapshot"].keys() for f in captures
             if "snapshot" in f and set(f["snapshot"]) != {"status"}), None))
+
+
+# ---------------------------------------------------------------- leg D
+# PR #878 review hold 1 (resume writes): a face that main's next-round site
+# saved carries the retired top-level trio, and a resumed runner that UPDATES
+# that legacy face must not re-serialize them. This leg drives the same loop
+# with two HOLDs before approval, hard-cuts right after the round-2 face
+# save (the on-disk face is rewritten to main's byte shape: the trio plus
+# snapshot.output/snapshot.round), and resumes at this head. It asserts on
+# the ACTUAL committed face JSON after EACH production save of the resumed
+# runner — not on final success and not on the face merely disappearing —
+# that none of the five retired keys rides the bytes. Old faces stay
+# readable; this is a drop at the next save, no migration, no reader rewrite.
+class Cut(RuntimeError):
+    pass
+
+
+def _cleanup_runner():
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+
+
+def _committed_face(run, nid):
+    return json.loads(wf._rework_face_path(run, nid).read_text())
+
+
+def _retired_in(face):
+    bad = sorted(TRIMMED_TOP & set(face))
+    snap = face.get("snapshot")
+    if isinstance(snap, dict):
+        bad += sorted(TRIMMED_SNAP & set(snap))
+    return bad
+
+
+wf._rework_face_save = _real_save          # leg B's spy is done
+_droot, _druns = fresh_run("hygiene_resume1", [
+    {"id": "fix", "type": "agent", "goal": "FIXIT-work"},
+    {"id": "review", "type": "agent", "after": ["fix"],
+     "goal": "REVIEW r1 VERDICT-SEQ r1 HOLD=2 MUSTFIX=mf",
+     "rework": {"to": "fix", "max_iters": 2}},
+])
+_denv = pin_env(dict(os.environ, HERMES_HOME=str(_droot)), _druns, home=_droot)
+_denv["FAKE_LOG"] = str(_droot / "fake.log")
+_denv["FAKE_PROMPT_LOG"] = str(_droot / "prompts.log")
+_denv["FAKE_ATTEMPT_DIR"] = str(_droot / "attempts")
+_run_d = _druns / "hygiene_resume1"
+_pre_cuts = []
+
+
+def _spy_cut_save(run, nid, face):
+    _real_save(run, nid, face)
+    snap = _committed_face(run, nid)
+    _pre_cuts.append(snap)
+    if snap.get("phase") == "fixing" and snap.get("round", 0) >= 2 \
+            and "snapshot" in snap:
+        # the next-round save: re-shape the committed bytes into what main's
+        # next-round site wrote, then die — the resumed runner continues
+        # from exactly these bytes.
+        snap["carrier"] = nid
+        snap["fp_rule_version"] = wf.FP_RULE_VERSION
+        snap["opened_at"] = "2026-12-08T00:00:00+00:00"
+        snap["snapshot"] = dict(snap["snapshot"],
+                                output={"verdict": "hold", "must_fix": ["mf#r2"]},
+                                round=snap["round"] - 1)
+        wf._rework_face_path(run, nid).write_text(
+            json.dumps(snap, ensure_ascii=False, default=str))
+        raise Cut("hard-cut after the main-shaped round-2 face save")
+
+
+wf._rework_face_save = _spy_cut_save
+_cleanup_runner()
+with patch.dict(os.environ, _denv, clear=True):
+    try:
+        wf.main("hygiene_resume1")
+    except Cut:
+        pass
+_cleanup_runner()
+(_run_d / "runner_exit.json").unlink(missing_ok=True)   # no receipt on an abrupt exit
+_face_at_cut = _committed_face(_run_d, "review")
+check("D0 the face on disk at the cut is main-shaped (trio + snapshot.output/round)",
+      TRIMMED_TOP <= set(_face_at_cut)
+      and TRIMMED_SNAP <= set(_face_at_cut.get("snapshot") or {}),
+      (sorted(_face_at_cut), sorted(_face_at_cut.get("snapshot") or {})))
+check("D0b the run cut with a round open reads interrupted (the resume premise)",
+      WFC.run_state(_run_d)["status"] == "interrupted",
+      WFC.run_state(_run_d)["status"])
+
+_resume_captures = []
+
+
+def _spy_resume_save(run, nid, face):
+    _real_save(run, nid, face)
+    _resume_captures.append(_committed_face(run, nid))
+
+
+wf._rework_face_save = _spy_resume_save
+with patch.dict(os.environ, _denv, clear=True):
+    wf.main("hygiene_resume1")
+_cleanup_runner()
+wf._rework_face_save = _real_save
+
+check("D1 the resume drove past the legacy face: the flip save and the settle save both committed, the run settled done, the face dropped",
+      len(_resume_captures) == 2
+      and WFC.run_state(_run_d)["status"] == "done"
+      and not (WFC.rework_face_dir(_run_d) / "review.json").exists(),
+      (len(_resume_captures), WFC.run_state(_run_d)["status"]))
+check("D2 no resumed save re-serialized a retired key (actual committed JSON after EACH save)",
+      all(not _retired_in(f) for f in _resume_captures)
+      and all(set(f["snapshot"]) == {"status"} for f in _resume_captures),
+      next(((i, _retired_in(f)) for i, f in enumerate(_resume_captures)
+            if _retired_in(f) or set(f.get("snapshot") or {}) != {"status"}), None))
 
 
 # ---------------------------------------------------------------- leg C

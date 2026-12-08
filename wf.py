@@ -3860,6 +3860,14 @@ def _rework_face_load(run, nid):
     return f if isinstance(f, dict) else None
 
 def _rework_face_save(run, nid, face):
+    # PR #878 review hold 1 (resume writes): updating a legacy (main-written)
+    # face re-serialized the retired top-level trio from the loaded dict.
+    # Drop them at the save — snapshot.output/snapshot.round already go at
+    # every snapshot site, which replaces the snapshot whole. Old faces stay
+    # accepted on read; the retired fields die at the next save. No migration,
+    # no reader rewrite.
+    for _retired in ("carrier", "fp_rule_version", "opened_at"):
+        face.pop(_retired, None)
     p = _rework_face_path(run, nid)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
