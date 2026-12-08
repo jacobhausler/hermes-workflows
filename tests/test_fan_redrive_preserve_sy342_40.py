@@ -136,6 +136,16 @@ os.environ["WF_RUNS_ROOT"] = str(RUNS)     # #71 law: env pin, not home alone
 os.environ["FAKE_LOG"] = str(HOME / "fake.log")
 os.environ["WORKFLOW_DOOR"] = "off"        # this file pins redrive replay, not admission
 sys.path.insert(0, str(BUILD))
+import wfcommon
+# est-sy342.42 (fan double-ship): the aggregate ships ONE copy of each item's
+# output — the certified `all_results` rows — so an item count reads the LOGICAL
+# items view (`wfcommon.fan_items_view`), the same derivation every reader uses.
+# A raw `output.items` here would read 0 on a post-#821 record and 3 on a
+# pre-#821 one, i.e. it would be pinning the storage layout, not the behaviour
+# this file guards. Every file-hash and actual-spawn assertion below stays raw.
+def _items(rec_):
+    return wfcommon.fan_items_view((rec_.get("output") or {})) or []
+
 
 ok = True
 def check(label, cond, detail=""):
@@ -488,10 +498,10 @@ check("C1 (cycle-3 hold) the resume RECOVERS the interrupted leg: item 2 commits
       "answer and the aggregate lands THREE outputs (d5ae4391 cancelled it and shipped two)",
       "WORKFLOW_DONE" in out6 and rec(r6, "f.2")["status"] in ("done", "partial")
       and rec(r6, "f.2").get("output") is not None and agg6["status"] == "done"
-      and len((agg6.get("output") or {}).get("items") or []) == 3,
+      and len(_items(agg6)) == 3,
       json.dumps({"item2": rec(r6, "f.2").get("status"),
                   "out2": rec(r6, "f.2").get("output"), "agg": agg6.get("status"),
-                  "n_items": len(((agg6.get("output") or {}).get("items") or []))}))
+                  "n_items": len(_items(agg6))}))
 check("C2 the recovery cost NOTHING to the preserved legs: item.started fired only for the "
       "interrupted leg and the two committed records stayed byte-frozen",
       started_indices_since(r6, mark) == {2}
@@ -650,10 +660,10 @@ check("S-C2 the recovery lands the third output: item 2 done with its answer, th
       "done with THREE items, and the two replayed records stayed byte-frozen",
       "WORKFLOW_DONE" in out7c and rec(r7c, "f.2")["status"] in ("done", "partial")
       and rec(r7c, "f.2").get("output") is not None and rec(r7c, "f")["status"] == "done"
-      and len((rec(r7c, "f").get("output") or {}).get("items") or []) == 3
+      and len(_items(rec(r7c, "f"))) == 3
       and all(rec_sha(r7c, f"f.{i}") == sha7c[i] for i in (0, 1)),
       json.dumps({"item2": rec(r7c, "f.2").get("status"), "agg": rec(r7c, "f").get("status"),
-                  "n_items": len((rec(r7c, "f").get("output") or {}).get("items") or [])}))
+                  "n_items": len(_items(rec(r7c, "f"))) }))
 
 # ============ run 8: MIXED cutoff — both vote orderings, order-free source ============
 # (exact-head hold on #820; the reviewer's forcing mixed-cutoff.py with the
@@ -762,10 +772,10 @@ for _tag, _done, _leg, _pfx, _label in (
           f"with the standing records byte-frozen through certification",
           "WORKFLOW_DONE" in out8 and st.get("status") == "done"
           and rec(r8, "f")["status"] == "done"
-          and len((rec(r8, "f").get("output") or {}).get("items") or []) == 3
+          and len(_items(rec(r8, "f"))) == 3
           and all(rec_sha(r8, f"f.{i}") == sha8_before[i] for i in _done[:2]),
           json.dumps({"status": st.get("status"),
-                      "n_items": len((rec(r8, "f").get("output") or {}).get("items") or [])}))
+                      "n_items": len(_items(rec(r8, "f"))) }))
     check(f"M5[{_label}] no extra marker spawn and no marker output across the whole run: "
           f"child calls for item 3 stay at 1 (the boot-1 answer main never harvests)",
           child_calls(_pfx + "3") == 1, str(child_calls(_pfx + "3")))
@@ -850,9 +860,9 @@ check("D5 (red at cf0a5b1b: all three claimed bytes drifted) whatever the reply 
                       rec_sha(r9, f"f.{i}") == sha9[i]) for i in done9}))
 check("D6 the wave converges done over six outputs (a dynamic redrive pays for itself)",
       st9.get("status") == "done" and rec(r9, "f")["status"] == "done"
-      and len((rec(r9, "f").get("output") or {}).get("items") or []) == 6,
+      and len(_items(rec(r9, "f"))) == 6,
       json.dumps({"status": st9.get("status"), "agg": rec(r9, "f")["status"],
-                  "n_items": len((rec(r9, "f").get("output") or {}).get("items") or [])}))
+                  "n_items": len(_items(rec(r9, "f"))) }))
 # D7-D9 (the exact-head review of #835 named both holes): D1-D6 assert the
 # ITEM-level claim and the event, so a redrive that dropped the standing
 # producer receipt, or left a re-driven generation unarchived, or logged starts
