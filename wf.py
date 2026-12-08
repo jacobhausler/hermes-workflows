@@ -20,7 +20,7 @@ Staleness law (wfcommon.efp): each stored result is verified under its stamped r
 against the current graph (own def + all ancestors' defs). An amend upstream makes
 downstream result stale — downstream nodes re-run or re-hold; unchanged chains replay.
 """
-import json, os, random, re, shutil, signal, socket, subprocess, sys, threading, time
+import json, os, random, re, select, shutil, signal, socket, subprocess, sys, threading, time
 import errno
 import fcntl
 import hashlib
@@ -10306,6 +10306,104 @@ def _apply_park_cap(meta, node, index, wall, t0, reasons):
     return wall
 
 
+def _child_exit_watch(proc):
+    """A bounded kernel wait on THIS child's exit, for run_child's watch loop.
+
+    The loop's fixed time.sleep(0.1) noticed every child's exit up to 100 ms
+    late (median ~50 ms; the bench lane measured a 90-190 ms child-exit ->
+    committed median per spawn) — a wall-time tax on every node and every
+    fan-out item. The handle returned here lets the loop block in the KERNEL
+    on the child's exit instead, bounded by the SAME 0.1 s, so every periodic
+    duty the loop services (tree watch, heartbeat, ceiling sample, budget
+    cue, silence law, deadline) keeps its cadence exactly.
+
+    The wait NEVER reaps and NEVER consumes the exit status: a pidfd
+    (Linux) becomes readable when the process exits and a kqueue
+    EVFILT_PROC/NOTE_EXIT registration (macOS/BSD) reports the exit — both
+    only OBSERVE it, so Popen stays the ONE reap owner (the adopted-zombie
+    law: waitpid'ing a Popen child out from under its polling thread makes
+    subprocess report returncode 0, a FALSE GREEN verdict) and a concurrent
+    poll() from another thread (the fan-out cancel scan) still works. A kill
+    by the stop watcher, the lane sweep, the quorum cancel or an external
+    SIGKILL wakes the wait exactly like an ordinary exit: the process is
+    gone, the exit is reported.
+
+    Returns None when the platform exposes neither channel, when
+    registration fails (e.g. the child already died), or for a stand-in that
+    is not a real Popen handle — the loop then sleeps exactly as before.
+    """
+    # _waitpid_lock is Popen's OWN reap tracking: its presence is what makes
+    # the hint safe (Popen reaps; the wait only observes). Test seams that
+    # swap in fake process objects keep the fixed cadence.
+    if not hasattr(proc, "_waitpid_lock"):
+        return None
+    try:
+        if hasattr(os, "pidfd_open"):            # Linux: readable at exit
+            return os.pidfd_open(proc.pid, 0)
+    except (OSError, TypeError, ValueError):
+        return None
+    if hasattr(select, "kqueue"):                # macOS/BSD: NOTE_EXIT
+        kq = None
+        try:
+            kq = select.kqueue()
+            kq.control([select.kevent(proc.pid, filter=select.KQ_FILTER_PROC,
+                                      flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE,
+                                      fflags=select.KQ_NOTE_EXIT)], 0, 0)
+            return kq
+        except (OSError, TypeError, ValueError):
+            if kq is not None:
+                try:
+                    kq.close()
+                except Exception:
+                    pass
+            return None
+    return None
+
+
+def _child_exit_wait(w, proc, timeout):
+    """Block up to `timeout` s for this child's exit to become visible.
+
+    True when poll() now shows an exit code, False on timeout. The hint (a
+    readable pidfd / a NOTE_EXIT event) never reaps: poll() below is the
+    loop's OWN Popen path, so the exit status is never lost or doubled. A
+    hint that fires while the child is not yet reapable (a pidfd thread-group
+    edge) settles inside the SAME budget — the fd stays readable, so
+    re-selecting without a settle would spin. w None = no kernel channel:
+    the fixed sleep, byte-identical to the old cadence.
+    """
+    if w is None:
+        time.sleep(timeout)
+        return proc.poll() is not None
+    end = time.monotonic() + timeout
+    while True:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            return proc.poll() is not None
+        if isinstance(w, int):                    # pidfd
+            ready = bool(select.select([w], [], [], remaining)[0])
+        else:                                     # kqueue
+            ready = bool(w.control(None, 1, remaining))
+        if not ready:
+            return proc.poll() is not None        # timeout: one cheap final look
+        if proc.poll() is not None:
+            return True
+        time.sleep(min(0.005, remaining))         # hint, not yet reapable
+
+
+def _child_exit_close(w):
+    """Close the watch handle (None-safe, idempotent)."""
+    if isinstance(w, int):
+        try:
+            os.close(w)
+        except OSError:
+            pass
+    elif w is not None:
+        try:
+            w.close()
+        except Exception:
+            pass
+
+
 def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering=None, attempt=0, skey=None,
               inputs="", index=None, resume_preamble="",
               seat_cancel=None, seat_hold=None, seat_admit_lock=None, wall_s=None,
@@ -10713,6 +10811,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     proc = None
     reg_key = None
     hb_path = None
+    _exit_watch = None       # child-exit (wfperf): kernel watch handle; None = fixed cadence
     timed_out = early_death = False
     rc = None
     tclass, treason = None, ""
@@ -11042,6 +11141,11 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # #18 child liveness (replaces the blind blocking communicate): poll the
         # spawn log — a child that has written NOTHING by silence_deadline never
         # got past its first API call (frontporch-rem died after 732 s blind).
+        # child-exit (wfperf): the wait at the foot of the loop blocks in the
+        # kernel on the child's EXIT, bounded by the SAME 0.1 s — prompt
+        # detection, every duty above keeps its cadence, Popen stays the ONE
+        # reap owner (see _child_exit_watch).
+        _exit_watch = _child_exit_watch(proc)
         while True:
             rc = proc.poll()
             if rc is not None:
@@ -11116,7 +11220,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 timed_out = not early_death
                 _reap_child()        # x116 merge: the ONE kill+reap owner
                 break
-            time.sleep(0.1)
+            _child_exit_wait(_exit_watch, proc, 0.1)
         if proc is not None:
             normal_exit = rc is not None and rc >= 0 and not early_death
             _turn_rec = _read_turn_report(report_path)   # x113: the ONE read per judgment
@@ -11135,6 +11239,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         raise
     finally:
         _deregister()             # est-g255 r2 R3: the key captured at insert
+        _child_exit_close(_exit_watch)   # child-exit (wfperf): the kernel watch
+                                        # handle dies with the loop, every exit
         # est-g2xx (B): the child is reaped — the seat is free. est-g255 P255-1:
         # a fan-out item DEFERS a clean spawn's seat to its caller (freed only
         # after the quorum cancel is visible); an exception always frees it.
