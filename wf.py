@@ -2741,7 +2741,14 @@ def _notice_cascade(run, node_id, rec, byid, key):
     est-sy342.36: the leading record OPENS notified=False — the caller's send
     (synchronous on a lane commit, or handed to the bounded drain at the
     scheduler) is what closes it, so the pending fact is durable BEFORE any
-    POST exists. The whole read-fold-write runs as one transaction under
+    POST exists. While that record is OPEN a redrive under a MOVED key (an
+    ordinary amend advanced the generation the key carries) is silent and
+    leaves the key untouched: the obligation stays exact-key owned by the
+    instance that already missed its POST, is retried across the revision and
+    the final failed-close drain, and the revision delta re-arms through the
+    fold once the old instance settles (hold 7526554680: re-keying an open
+    record stranded the refused notice's deferral forever). The whole
+    read-fold-write runs as one transaction under
     _NOTICE_CASCADE_LOCK (taken inside graph.lock — order graph.lock ->
     cascade ledger, never the reverse) and the fold's audit row + stdout line
     are emitted after the release: a stuck stdout may not hold another writer
@@ -2757,6 +2764,18 @@ def _notice_cascade(run, node_id, rec, byid, key):
             e = doc.get(node_id)
             if isinstance(e, dict) and e.get("key") == key:
                 return False if not e.get("notified") else True   # redrive: silent once notified
+            if isinstance(e, dict) and not e.get("notified"):
+                # est-sy342.36 (hold 7526554680): an OPEN obligation keeps its
+                # EXACT key. A graph revision moves a re-drive's key, but the
+                # pending fact is the instance that already missed its POST —
+                # re-keying here strands its notice_drop deferral (no boundary
+                # can name that tid again) and the failed-close drain then
+                # settles a revision id that was never retried. The revision
+                # delta still gets its notice: once the old instance settles
+                # the record is closed and a later observation takes the fold
+                # path below and re-opens it under the new key — main's
+                # redrive-then-rearm order, minus the re-key.
+                return True
             ecls = rec.get("error_class") if isinstance(rec.get("error_class"), str) else None
             causal = _notice_causal_root(run, node_id, byid)
             target = None
