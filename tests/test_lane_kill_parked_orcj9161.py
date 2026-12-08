@@ -311,9 +311,11 @@ try:
     check("L1 field-patch amend is accepted while the lane is parked", "error" not in am,
           json.dumps(am)[:300])
     time.sleep(1.0)                     # let the pass head consume restart.request
+    after_kill = len(rows(r1))          # anchored BEFORE the request: a row the kill
+                                        # commits while act_kill is in flight must not
+                                        # land in a gap the observation discards
     kr = door.act_kill({"run_id": rid, "node": "fix"})
     check("L1 act_kill accepts the parked lane", kr.get("ok") is True, json.dumps(kr)[:300])
-    after_kill = len(rows(r1))          # rows(after_kill:) is 'everything after the kill'
 
     def storm1(tail):                   # the pre-fix re-drive: a second bounded replay is already a storm
         return sum(1 for e in tail if e.get("event") == "node.started" and e.get("node") == "fix") > 1
@@ -397,10 +399,13 @@ try:
     parked2 = wait_for(r2, lambda e: e.get("event") == "door.park" and e.get("node") == "solo", 30)
     check("L2 the real door parked the spawn (door.park on the red ledger, unpatched)",
           parked2 >= 0, json.dumps([e.get("event") for e in rows(r2)][:40]))
-    before2 = len(rows(r2))
+    after_kill2 = len(rows(r2))         # anchored BEFORE the request (item 2): the old
+                                        # max(before2, len(...)) re-sample after the call
+                                        # discarded a `killed` row the runner committed
+                                        # while act_kill was in flight, and the watcher
+                                        # then stalled past its fail-fast bound (2 FAIL)
     kr2 = door.act_kill({"run_id": rid2, "node": "solo"})
     check("L2 act_kill accepts the door-parked lane", kr2.get("ok") is True, json.dumps(kr2)[:300])
-    after_kill2 = max(before2, len(rows(r2)))
 
     def storm2(tail):                   # same ceiling the leg asserts later: rows past it = the re-drive
         return sum(1 for e in tail if e.get("node") == "solo") > CEIL_TARGET_EVENTS
@@ -460,10 +465,10 @@ try:
     check("L3 the target lane parked at seat admission (a seat.wait row exists)", parked3 >= 0,
           json.dumps([e.get("event") for e in rows(r3)][:40]))
     time.sleep(0.5)                     # let the pass head consume the add-amend's restart.request
+    after_kill3 = len(rows(r3))         # anchored BEFORE the request (item 2), like L1/L2
     kr3 = door.act_kill({"run_id": rid3, "node": "fix"})
     check("L3 act_kill accepts the parked lane (no field-patch amend before it)",
           kr3.get("ok") is True, json.dumps(kr3)[:300])
-    after_kill3 = len(rows(r3))         # rows(after_kill3:) is 'everything after the kill'
     failed3 = wait_for(r3, lambda e: e.get("event") == "node.failed" and e.get("node") == "fix", 15)
     check("L3 the killed parked lane commits within 15 s", failed3 >= 0, "no node.failed row for the target")
     time.sleep(SETTLE_S)
