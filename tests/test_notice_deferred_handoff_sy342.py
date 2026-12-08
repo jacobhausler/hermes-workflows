@@ -133,12 +133,20 @@ POSTED = []           # what the OWNER's core observed: {"tid": ..., "outcome": 
 class FakeNative:
     SCHEMA = "fake-native/v1"
     def deliver(self, sid, text, tid, home):
+        # est-sy342.73(2): the entry is COUNTED BEFORE the scripted result is
+        # dequeued, so a POST made with an empty script still lands in POSTED
+        # (outcome "unscripted") instead of vanishing behind the tripwire.
+        # The outcome is then updated in place — every prior assertion about
+        # POSTED entries and their order is unchanged (no script hook POSTs,
+        # so entry-time append and return-time append are the same sequence).
+        entry = {"tid": tid, "outcome": "unscripted"}
+        POSTED.append(entry)
         if not QUEUE:
             raise AssertionError("POST without a scripted outcome")
         act = QUEUE.pop(0)
         if callable(act):
             act = act(text) or "retry"             # the amend door lands INSIDE the send
-        POSTED.append({"tid": tid, "outcome": act})
+        entry["outcome"] = act
         if act == "deliver":
             return {"outcome": "delivered", "admission_id": "adm-fake-1",
                     "status": "queued"}
@@ -410,8 +418,19 @@ finally:
     builtins.open = _real_open_e
 tid3e = POSTED[_p3e0]["tid"]                      # rung 1's attempted instance
 mk3e = [r for r in marker(r3e) if r.get("tid") == tid3e]
-check("mixed-rung shape: undelivered, one POST, settle rides the carried id",
-      v3e == "undelivered" and len(POSTED) == _p3e0 + 1
+# est-sy342.73(2) migration: the entry-counting fake records the two raised
+# rungs too (each ENTERED the transport; the script was consumed) — under the
+# old dequeue-first fake those POSTs vanished unrecorded. The ledger law is
+# unchanged (est-sy342.46 r2: entering the send is no disposition — zero
+# disposition rows below); only the fake's instrumentation now sees them.
+check("mixed-rung shape: undelivered, one dispositioned POST plus two raised "
+      "entries the fake still counts (outcome 'unscripted'), settle rides "
+      "the carried id",
+      v3e == "undelivered" and len(POSTED) == _p3e0 + 3
+      and [POSTED[_p3e0]["outcome"]] + [p.get("outcome")
+                                        for p in POSTED[_p3e0 + 1:]]
+      == ["retry", "unscripted", "unscripted"]
+      and {p["tid"] for p in POSTED[_p3e0:_p3e0 + 3]} == {tid3e}
       and wake_rows(r3e)[-1].get("error_class") == "retry_exhausted"
       and wake_rows(r3e)[-1].get("id") == tid3e, f"{v3e} {wake_rows(r3e)}")
 check("the settle closes the stranded deferral as dropped (ledger contract)",
@@ -428,9 +447,11 @@ QUEUE[:] = ["deliver", _poison]     # poison stands guard: a real POST means the
                                     # dedupe law failed, not just a marker issue
 with redirect_stdout(io.StringIO()):
     v3e1 = wf.notify(r3e, "run.failed", key="gen-mixed")
-check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs,"
-      " and the marker holds no open deferral",
-      v3e1 == "delivered" and len(POSTED) == _p3e0 + 1
+check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs"
+      " (est-sy342.73(2): not even an entry — the fake was never entered; the"
+      " guard script is untouched), and the marker holds no open deferral",
+      v3e1 == "delivered" and len(POSTED) == _p3e
+      and QUEUE == ["deliver", _poison]
       and not any(r.get("outcome") == "deferred" for r in marker(r3e)),
       f"{v3e1} {POSTED[-3:]} {marker(r3e)}")
 
@@ -817,8 +838,9 @@ with redirect_stdout(buf3l):
     v3l = wf._notify_terminal(r3l, "run.done", nodes=NODES)
 _A3L = POSTED[_p3l + 1]["tid"]
 _a3l = [r for r in wake_rows(r3l) if r.get("id") == _A3L]
-check("3l fixture: the amended successor is suppressed with NO second adapter "
-      "call (the ladder exits 'skipped' carrying one rung-1 id)",
+check("3l fixture: the amended successor is suppressed with no transport "
+      "call on the suppressed rung (the ladder exits 'skipped' carrying one "
+      "rung-1 id)",
       v3l == "skipped" and QUEUE == ["retry"] and _A3L == POSTED[_p3l + 2]["tid"]
       and any(r.get("suppressed") == "silent_marker" for r in wake_rows(r3l)),
       f"{v3l} {QUEUE} {wake_rows(r3l)}")
@@ -841,6 +863,68 @@ check("3l the closed deferral is named where losses are read: one notice.drop "
            and e.get("notice_event") == "run.done"]) == 2
       and buf3l.getvalue().count("WORKFLOW_NOTICE_DROP") == 2,
       f"{miss_events(r3l)} {buf3l.getvalue()[:200]}")
+
+# ---- 3m (est-sy342.71, #824 verdict follow-up): a SIBLING WRITER settles the
+# previously carried id BETWEEN RUNGS. The fast path the r9 review named:
+# notify can return delivered from the settled-ledger dedupe WITHOUT publishing
+# a new carry id. Interleave: rung 1 POSTs try-later under id A and arms the
+# deferral marker; the exit ladder then sleeps between rungs, and the sibling
+# lands its settle fact (a delivered:true ledger row — a sibling whose settle
+# leg was killed after the disposition append, the est-sy342.48 pass-2 shape)
+# DURING that sleep, i.e. between the two ledger reads `notify` performs. Rung
+# 2's dedupe read must then see A settled and return "delivered" BEFORE the
+# text/POST leg: zero new POSTs (the scripted re-drive stays unconsumed), zero
+# new ledger rows, the delivered close leg tombstones nothing, and the marker
+# flip rides that same read's reconcile — so the ledger and the marker agree
+# with no second writer ever touching notice_drop.json.
+r3m = mk_run("defer-sibling-settle")
+_p3m = len(POSTED)
+_sib3m = []                          # rung 1's carried id, read at the seam
+_real_sleep_3m = wf.time.sleep
+
+
+def _sibling_between_rungs(_delay):
+    if not _sib3m:                   # fires in the ONE sleep between rungs
+        _sib3m.append(POSTED[-1]["tid"])
+        wf._wake_append(r3m, {"ts": "sibling", "event": "run.failed",
+                              "run_id": r3m.name, "id": _sib3m[0],
+                              "delivered": True})   # ledger fact ONLY: no
+                                                    # _notice_settle call —
+                                                    # the flip must come from
+                                                    # the dedupe read itself
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"        # bounded, wall-free
+QUEUE[:] = ["retry", "deliver", "deliver"]           # rung 1 try-later; the
+                                                     # rest guards the fast path
+buf3m = io.StringIO()
+try:
+    wf.time.sleep = _sibling_between_rungs    # type: ignore[assignment]
+    with redirect_stdout(buf3m):
+        v3m = wf._notify_terminal(r3m, "run.failed", nodes=NODES)
+finally:
+    wf.time.sleep = _real_sleep_3m
+_A3M = _sib3m[0]
+check("3m the ladder exits delivered off the sibling's settle: exactly one "
+      "POST (the rung-1 attempt), the scripted re-drive never consumed — the "
+      "fast path publishes no new carry id and enters the transport not once",
+      v3m == "delivered" and len(POSTED) == _p3m + 1
+      and QUEUE == ["deliver", "deliver"] and POSTED[_p3m]["tid"] == _A3M,
+      f"{v3m} {POSTED[_p3m:]} {QUEUE}")
+check("3m the ledger holds exactly rung 1's try-later row plus the sibling's "
+      "settle row: the fast-path rung wrote no disposition row and the "
+      "delivered close leg appended no tombstone",
+      [(r.get("id"), r.get("delivered")) for r in wake_rows(r3m)]
+      == [(_A3M, False), (_A3M, True)], str(wake_rows(r3m)))
+check("3m the marker agrees with the ledger: the rung-1 deferral resolved "
+      "delivered from the dedupe read's reconcile, no loss was named, the "
+      "tally counts one delivered instance, and no stale drop suffix rides on",
+      [(r.get("outcome"), r.get("tid")) for r in marker(r3m)]
+      == [("delivered", _A3M)]
+      and [e["event"] for e in miss_events(r3m)] == ["notice.deferred"]
+      and "WORKFLOW_NOTICE_DROP" not in buf3m.getvalue()
+      and wfcommon.wake_tally(r3m) == {"delivered": 1, "missed": 0,
+                                       "unsettled": 0, "suppressed": 0}
+      and wf._notice_drop_suffix(r3m) == "",
+      f"{marker(r3m)} {miss_events(r3m)} {wfcommon.wake_tally(r3m)}")
 
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
@@ -1344,6 +1428,30 @@ check("a delivered:null (nowhere-ever) row flips nothing: the replay is "
       and marker(r11b)[-1].get("outcome") == "dropped"
       and wf._notice_drop_suffix(r11b) == " notice_drop=native_retry",
       f"{v11b} {str(marker(r11b))}")
+
+# ---------------- 12. est-sy342.73(2): the fake counts a POST at ENTRY -------
+# The #823 verdict's follow-up: the empty-script tripwire used to raise BEFORE
+# the fake recorded anything, so a fixture bug that over-POSTed showed up as a
+# MISSING count rather than an unexpected entry. The fake now appends at entry
+# and only then dequeues the scripted result: a POST made with an empty script
+# is still counted (outcome "unscripted", naming the id it rode), and notify's
+# fail-open still reports the call undelivered with its typed prep row — the
+# tripwire no longer erases the POST it is tripping over.
+r12 = mk_run("defer-empty-script")
+_n12 = len(POSTED)
+QUEUE[:] = []                              # every scripted outcome consumed
+with redirect_stdout(io.StringIO()):
+    v12 = wf.notify(r12, "gate.held", key="g1:abc", node="g1",
+                    retry_queued=False)
+w12 = wake_rows(r12)
+check("12 a POST made with an empty script is still counted at the fake's "
+      "entry: exactly one new POSTED row (outcome 'unscripted', carrying an "
+      "id), and the call fail-opens to an undelivered notify_prep row",
+      v12 == "undelivered" and len(POSTED) == _n12 + 1
+      and POSTED[-1].get("outcome") == "unscripted" and POSTED[-1].get("tid")
+      and w12[-1].get("error_class") == "notify_prep"
+      and "notify-prep: AssertionError" in w12[-1].get("error", ""),
+      f"{v12} {POSTED[-1:]} {w12[-1:]}")
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))
