@@ -5213,8 +5213,13 @@ def _steer_session_row(title):
 def _steer_push(r, node_id, text):
     """est-sy342.6: the steer-push DELIVERY — one helper doing the lookup, the
     fence and the RPC; the single seam a test replaces. A push is attempted
-    only on a child verified live under the existing spawn-record law
-    (spawn_record_live) whose launched title resolves to exactly one open
+    only on a child whose spawn record proves a live PROCESS under the existing
+    spawn-record law (spawn_record_live's process-proven result: a pid, alive,
+    carrying the launched title in its argv). The runner's pre-Popen launch
+    marker (pid absent) is NOT a live child for a steer — the kill law counts
+    it live because the kill is refused at the child's own launch seam, but it
+    proves no process to steer, so it takes the queue path (R2 round 2, hold
+    comment 7507164470). The title must resolve to exactly one open
     session row (R2); execution_generation is that row's runtime_generation,
     never guessed. The RPC runs OUTSIDE the graph lock with a bounded timeout
     through the wake_native transport (the door's other blocking calls are
@@ -5228,7 +5233,8 @@ def _steer_push(r, node_id, text):
     is not."""
     try:
         titles = sorted({i.get("skey") for i in _common.spawn_record_live(r, node_id)
-                         if isinstance(i.get("skey"), str) and i.get("skey")})
+                         if isinstance(i.get("pid"), int) and i["pid"] > 0
+                         and isinstance(i.get("skey"), str) and i.get("skey")})
         if not titles:
             return {"delivered": False, "reason": "no live spawn identity"}
         if len(titles) > 1:

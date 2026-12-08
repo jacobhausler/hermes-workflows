@@ -37,6 +37,8 @@ argv carries the launched title verifies under the ONE spawn-record law; a
 seeded state.db under the sandboxed HERMES_HOME serves the session lookup.
 Run: cd tests && python3 test_steer_push_sy3426.py
 """
+import asyncio
+import contextlib
 import fcntl
 import importlib.util
 import json
@@ -100,8 +102,9 @@ def stub_child(title):
     CHILDREN.append(p)
     return p.pid
 
-def seed_session(title, sid, gen, extra=()):
-    """Seed the seat's state.db with the columns the lookup reads."""
+def seed_session(title, sid, gen, ended=None, extra=()):
+    """Seed the seat's state.db with the columns the lookup reads. `ended`
+    carries an ISO timestamp to close the row (ended_at set: NOT open)."""
     db = HOME68 / "state.db"
     c = sqlite3.connect(str(db))
     try:
@@ -109,7 +112,7 @@ def seed_session(title, sid, gen, extra=()):
                   "started_at text default '2099-12-08T00:00:00', ended_at text, "
                   "runtime_generation integer)")
         c.execute("insert into sessions (id, title, ended_at, runtime_generation) "
-                  "values (?,?,?,?)", (sid, title, None, gen))
+                  "values (?,?,?,?)", (sid, title, ended, gen))
         for row in extra:
             c.execute("insert into sessions (id, title, ended_at, runtime_generation) "
                       "values (?,?,?,?)", row)
@@ -147,6 +150,79 @@ def live_child_run(name):
         "fp_rule_version": wfcommon.FP_RULE_VERSION}))
     st = door._common.run_state(r)
     return rid, r, title, st
+
+def marker_child_run(name):
+    """A run whose node c carries the runner's PRE-POPOP launch marker: a
+    status=running record with no pid and the raw spawn key (not the attempt
+    title), on a node an amend already removed from the graph — the exact
+    shape spawn_record_live intentionally counts live for the KILL law
+    (bd_2026-11-13-oaro O-9: the kill is refused at the child's launch seam).
+    It proves no PROCESS. Returns (run_id, run, the raw key the marker
+    exposes); the steer targets node c."""
+    rid, r = make_run(name, node_recs={"a": {"status": "done", "output": {"ok": True}}})
+    (r / "events.jsonl").write_text(json.dumps({"event": "run.started"}) + "\n")
+    (r / "nodes" / "c.json").write_text(json.dumps({
+        "status": "running", "pid": None, "skey": f"wf:{rid}:c", "attempt": 1,
+        "log_path": "logs/c.a1.log"}))
+    graph = json.loads((r / "graph.json").read_text())
+    graph["nodes"] = [n for n in graph["nodes"] if n["id"] != "c"]
+    (r / "graph.json").write_text(json.dumps(graph))
+    return rid, r, f"wf:{rid}:c"
+
+
+class FakeGateway:
+    """The fake gateway client placed BELOW the real wake_native.steer_push:
+    records every RPC the transport actually fires (method, kwargs, and the
+    graph-lock state at call time) and answers from a script. `sleep_s` makes
+    the RPC outlive the caller's bound so the real timeout path runs."""
+    def __init__(self, reply=None, sleep_s=0.0, lock_probe=None):
+        self.reply = reply
+        self.sleep_s = sleep_s
+        self.lock_probe = lock_probe or (lambda: None)
+        self.calls = []
+    async def rpc(self, method, **kwargs):
+        self.calls.append({"method": method,
+                           "lock_free": self.lock_probe(),
+                           **{k: v for k, v in kwargs.items()
+                              if not k.startswith("_")},
+                           "_timeout": kwargs.get("_timeout")})
+        if self.sleep_s:
+            await asyncio.sleep(self.sleep_s)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def under_gateway(name, rows, reply, marker=False, sleep_s=0.0, timeout=None):
+    """Steer the live node of a run through the REAL door seam and the REAL
+    wake_native transport, with a fake gateway client below it. `rows` seeds
+    state.db as (sid, gen, ended) tuples under the run's launched title;
+    marker=True swaps the proven child for the amended-away pre-Popen launch
+    marker (steer targets that node). Returns (act_steer reply, gateway
+    recorder, run dir)."""
+    wipe_sessions()
+    if marker:
+        _rid, r, title = marker_child_run(name)
+    else:
+        _rid, r, title, _st = live_child_run(name)
+    for sid, gen, ended in rows:
+        seed_session(title, sid, gen, ended=ended)
+    gw = FakeGateway(reply=reply, sleep_s=sleep_s,
+                     lock_probe=lambda: lock_free(r))
+    wn = door._wake_native()
+
+    @contextlib.asynccontextmanager
+    async def _connect(endpoint):
+        yield gw
+    p_to = (patch.object(door, "STEER_PUSH_TIMEOUT_S", timeout)
+            if timeout is not None else contextlib.nullcontext())
+    p1, p2 = RUNNING_PAIR()
+    with p1, p2, patch.object(wn, "discover", lambda home: "gateway://fake"), \
+            patch.object(wn, "_connect", _connect), p_to:
+        out = door.act_steer({"run_id": r.name, "node": "c" if marker else "b",
+                              "text": "under the wire"})
+    return out, gw, r
+
 
 def steer_events(r):
     p = r / "events.jsonl"
@@ -208,6 +284,26 @@ check("a: a delivered line is NOT written to the inbox (R3)", inbox_lines(r) == 
 check("a: reply ok with the delivered-into-the-live-session wording",
       ans.get("ok") is True and "delivered" in ans.get("delivery", "")
       and "next tool result" in ans.get("delivery", ""), json.dumps(ans))
+
+# ===== (a2) R2 round 2: the pre-Popen launch marker is NOT a live child =====
+# The runner writes a status=running record with no pid BEFORE Popen, and
+# spawn_record_live intentionally exposes it for the kill law. It proves no
+# process, so a steer must not ride it: with a matching open session row
+# seeded under the marker's raw key, the push must not fire (hold comment
+# 7507164470 finding 1) — the line takes the queue path.
+out, gw, rM = under_gateway("sy3426-marker", [("sess-sy3426-mk", 77, None)],
+                            {"status": "queued", "execution_generation": 77},
+                            marker=True)
+check("marker: a pid-less launch marker makes ZERO RPC calls even with a matching open row",
+      gw.calls == [], json.dumps(gw.calls))
+check("marker: the line queues — exactly one inbox row",
+      len(inbox_lines(rM)) == 1, json.dumps(inbox_lines(rM)))
+check("marker: steer.queued names the missing live spawn identity",
+      any(e["event"] == "steer.queued" and e.get("push_reason") == "no live spawn identity"
+          for e in steer_events(rM)), json.dumps(steer_events(rM)))
+check("marker: the reply keeps the queue wording",
+      out.get("ok") is True and out.get("delivery", "").startswith("queued"),
+      json.dumps(out))
 
 # ============ seam internals: the real door half vs the transport ============
 class Transport:
