@@ -9688,22 +9688,28 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         rec["ratelimit_banner"] = marker
     return rec
 
-def _stale_spawn_refusal(run, node, byid):
-    """est-byft8: the launch-instant staleness check for a QUEUED spawn.
+def _spawn_def_moved(run, node, byid):
+    """est-byft8/est-sy342.49: the ONE def-moved comparison behind the runner's
+    two staleness doors. The def a spawn was launched under (the runner's
+    in-memory snapshot) vs the node's CURRENT definition on graph.json, compared
+    by EFFECTIVE FINGERPRINT (wfcommon.efp: own def minus budgets + ancestor
+    efps) — exactly what replay-skip uses to decide a committed record is
+    stale, so "would a reload re-drive this node?" and "is this spawn under a
+    moved def?" can never disagree, and budgets are not work (a timeout/
+    max_turns-only amend does NOT move an efp and never fires either door).
 
-    A spawn may sit on a contended global agent seat for minutes; an amend
-    (or delete) landing during that queue window moves the node's effective
-    fingerprint after the prompt was composed. The queued definition must
-    NEVER launch. The comparison is the runner's OWN staleness law — the
-    effective fingerprint (wfcommon.efp: own def minus budgets + ancestor
-    efps), exactly what replay-skip uses to decide a committed record is
-    stale — so "would a reload re-drive this node?" and "is this queued
-    spawn stale?" can never disagree.
+    Returns the why-string when the def moved (or the node vanished from the
+    graph), None to proceed — an unchanged def OR any unreadable/uncomputable
+    input: the check catches DETECTED staleness and never invents a death
+    (fail OPEN). graph.json is only ever replaced atomically (os.replace), so
+    the read is always whole.
 
-    Returns None to proceed (unchanged def, or any unreadable/uncomputable
-    input — the guard catches DETECTED staleness and never invents a death),
-    or a record dict for the typed refusal. graph.json is only ever replaced
-    atomically (os.replace), so the read is always whole."""
+    Doors riding this ONE rule: (1) est-byft8 — a QUEUED spawn refuses to
+    launch its stale prompt (the typed stale_graph refusal below);
+    (2) est-sy342.49 option 2 — a LIVE lane whose def an amend moved earns NO
+    wall extension: the wall ends the stale lane, its death record commits
+    efp-stale, and the node re-drives under the current definition by the
+    existing replay-skip path."""
     try:
         queued = efp(byid, node)
     except Exception:
@@ -9728,11 +9734,26 @@ def _stale_spawn_refusal(run, node, byid):
             return None
         if now_efp == queued:
             return None
-        why = f"amended since this spawn was queued (efp {queued} -> {now_efp})"
-    else:
-        why = f"deleted from the graph since this spawn was queued (queued efp {queued})"
+        return f"amended since this spawn was queued (efp {queued} -> {now_efp})"
+    return f"deleted from the graph since this spawn was queued (queued efp {queued})"
+
+def _stale_spawn_refusal(run, node, byid):
+    """est-byft8: the launch-instant staleness check for a QUEUED spawn.
+
+    A spawn may sit on a contended global agent seat for minutes; an amend
+    (or delete) landing during that queue window moves the node's effective
+    fingerprint after the prompt was composed. The queued definition must
+    NEVER launch. The comparison is _spawn_def_moved — the runner's OWN
+    staleness law, one rule for both staleness doors (see its docstring).
+
+    Returns None to proceed (unchanged def, or any unreadable/uncomputable
+    input — the guard catches DETECTED staleness and never invents a death),
+    or a record dict for the typed refusal."""
+    why = _spawn_def_moved(run, node, byid)
+    if why is None:
+        return None
     return {"status": "failed", "error_class": "stale_graph",
-            "error": (f"stale_graph: node {nid} was {why}; the queued spawn refuses to launch "
+            "error": (f"stale_graph: node {node.get('id')} was {why}; the queued spawn refuses to launch "
                       f"old work — the next scheduler pass reloads the graph and re-drives the node "
                       f"under the current definition"),
             "ms": 0}
@@ -10593,12 +10614,21 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             if not early_death and now_s >= deadline and not extended \
                     and not meta["_stop"].is_set() \
                     and (_log_recent(lp, log_created)
-                         or _session_recent(run, f"{skey}#a{attempt}" if skey else None, cue_home)):
+                         or _session_recent(run, f"{skey}#a{attempt}" if skey else None, cue_home)) \
+                    and _spawn_def_moved(run, node, byid) is None:
                 # EXTEND-NOT-KILL (#11): a child whose log shows a write within the
                 # last 120 s — or, for a block-buffered oneshot -Q child whose log never
                 # moves, whose own state.db session row moved in that window
                 # (est-2ek.1.595) — is working, not hung: grant ONE extension of 50% of
                 # the wall (node.extended); the second expiry kills.
+                # est-sy342.49 (option 2): and a lane whose def an amend MOVED earns
+                # NO grace — the wall IS the end of a stale lane (no kill-and-re-drive:
+                # the child dies at the wall it already earned, the death record
+                # commits efp-stale, and the next scheduler pass re-drives the node
+                # under the CURRENT definition by the existing replay-skip path). The
+                # guard is _spawn_def_moved — the ONE efp comparison behind the
+                # launch-instant refusal (est-byft8), so budgets-only amends still
+                # extend and an unreadable graph.json fails OPEN (extend as today).
                 extended = True
                 extra_s = round(timeout_s * 0.5) or 1
                 _ext_basis = "log" if _log_recent(lp, log_created) else "session"
