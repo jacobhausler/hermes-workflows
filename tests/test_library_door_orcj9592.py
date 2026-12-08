@@ -19,6 +19,15 @@ Contracts pinned here (each RED on the pre-fix main, GREEN at this PR's head):
       object` — a content verdict on a file whose bytes were never read, with a
       root-relative id that cannot tell the resolved shelf from the launch-root
       twin. The quarantine reason now carries the real error and the real path.
+  (3) TYPED REPLY SURVIVES EACCES on Python <=3.13, where `pathlib` re-raises
+      EACCES from `Path.exists()`/`Path.is_file()` instead of answering False
+      (3.14 suppresses it, which is why the estate seat never saw this face):
+      `_lib_read`'s packaged stat and `_lib_entry_path`'s file test are the door's
+      last two raising sites on a lookup path. A packaged root the process may not
+      enter, and a `library/general/` dir that is listable but not searchable, both
+      still answer `library_not_found` — never the handle()-caught
+      `{"error": "PermissionError: ...", "trace": ...}` blob that carries no
+      error_class and teaches the reader nothing.
 
 Standalone script (no pytest): python3 tests/test_library_door_orcj9592.py
 """
@@ -26,6 +35,7 @@ import errno
 import importlib.util
 import json
 import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +48,28 @@ spec.loader.exec_module(door)
 import wf_test_isolation as _iso9592; _iso9592.install(door)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
 
 G = {"name": "door9592", "nodes": [{"id": "e", "type": "echo", "output": 1}]}
+
+# CPython <=3.13 pathlib law: `Path.is_file()` answers False ONLY for the
+# enumerated harmless errnos and RE-RAISES anything else (3.14 broadened the
+# suppression to every OSError, which is why the estate seat never saw this
+# face). The old policy is installed for a test that plants a REAL mode-400
+# directory, so the EACCES is the filesystem's, not a mock's.
+_IGNORED_LEGACY = frozenset({errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP})
+
+
+def _legacy_is_file(self):
+    try:
+        return stat.S_ISREG(os.stat(str(self)).st_mode)
+    except OSError as e:
+        if e.errno in _IGNORED_LEGACY:
+            return False
+        raise
+
+
+def _untyped(r):
+    """True when handle() swallowed a raised exception instead of answering with a
+    typed door error: the catch-all envelope carries a `trace` and no error_class."""
+    return "trace" in r and "error_class" not in r
 
 
 class DoorLibrary592(unittest.TestCase):
@@ -174,6 +206,52 @@ class DoorLibrary592(unittest.TestCase):
         self.assertEqual("library_not_found", r.get("error_class"), r)
         self.assertIn("is on the shelf but invalid: unreadable:", r["error"], r)
         self.assertNotIn("not a JSON object", r["error"], r)
+
+    # ---------------- item 3: EACCES keeps the reply typed (Python <=3.13) ----------------
+
+    def test_denied_packaged_root_keeps_the_typed_reply(self):
+        """`general/<name>` is the ONE spelling that stats the packaged root, so
+        that stat is the door's last unguarded raise on a qualified lookup. The
+        DeniedDir models <=3.13 pathlib, where `Path.exists()` re-raises EACCES
+        instead of answering False (3.14 suppresses — the estate seat's 3.14.9
+        cannot see this face without the model)."""
+        class DeniedDir(Path):
+            def exists(self, follow_symlinks=True):      # <=3.13 re-raises EACCES here
+                raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        legacy = self._seat()
+        with patch.object(door._common, "launch_runs_root", return_value=legacy), \
+             patch.object(door, "_packaged_general_root", return_value=DeniedDir(self.packaged)):
+            r = json.loads(door.handle({"action": "run", "from": "general/decision-park"}))
+        self.assertFalse(_untyped(r), json.dumps(r))          # RED at base: PermissionError escapes
+        self.assertEqual("library_not_found", r.get("error_class"), r)
+        self.assertIn("general/decision-park", r["error"], r)
+
+    def test_unsearchable_general_dir_keeps_the_typed_reply(self):
+        """library/general/ readable (listable) but not searchable: the walk READS
+        the entry's failure and quarantines it, then `_lib_entry_path`'s file test
+        hits the same EACCES. On <=3.13 that raised out of the door; the EACCES
+        here is a real mode-400 directory, and the old interpreter's error policy
+        is installed as `Path.is_file` for the call."""
+        general = door.library_root() / "general"
+        general.mkdir(parents=True)
+        (general / "foo.json").write_text(json.dumps(G))
+        general.chmod(0o400)
+        self.addCleanup(general.chmod, 0o755)
+        try:
+            os.stat(str(general / "foo.json"))
+        except PermissionError:
+            pass
+        else:
+            general.chmod(0o755)
+            raise unittest.SkipTest(f"{general}: listing works but stat does not — "
+                                    "this user bypasses the search bit")
+        with patch.object(Path, "is_file", _legacy_is_file):   # the <=3.13 error policy
+            r = json.loads(door.handle({"action": "library", "name": "general/foo"}))
+        self.assertFalse(_untyped(r), json.dumps(r))          # RED at base: PermissionError escapes
+        self.assertEqual("library_not_found", r.get("error_class"), r)
+        self.assertIn("general/foo", r["error"], r)
+        self.assertIsInstance(r.get("closest"), list)
+        self.assertTrue(r.get("hint"))
 
 
 if __name__ == "__main__":

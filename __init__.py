@@ -2194,7 +2194,12 @@ def _lib_read(name, probed=None):
             if packaged != p:
                 if probed is not None:
                     probed.append(packaged)
-                if packaged.exists():
+                # est-orcj9.592: os.path, not Path.exists() — on Python
+                # <=3.13 pathlib RE-RAISES EACCES, so a packaged root the
+                # process may not enter used to escape the door as a bare
+                # PermissionError instead of the typed nudge (3.14 only
+                # started suppressing it). os.path fails closed on any user.
+                if os.path.exists(str(packaged)):
                     return packaged
         elif LIB_OK.match(n):
             for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
@@ -2779,7 +2784,11 @@ def _lib_entry_path(name):
     rel = str(name) + ".json"
     for root in _library_roots():
         p = root / rel
-        if p.is_file():
+        # est-orcj9.592: os.path.isfile, not Path.is_file() — on Python <=3.13
+        # pathlib re-raises EACCES, so a `library/general/` that is listable but
+        # not searchable turned this listing-side probe into a bare
+        # PermissionError out of the door. os.path fails closed on any user.
+        if os.path.isfile(str(p)):
             return p
     return None
 
