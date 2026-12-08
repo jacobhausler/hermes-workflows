@@ -91,6 +91,13 @@ est-sy342.80 item 3(a) (PR #863 review follow-up, test-only): the sweep reads
 dir, no child, no census. WF_ORCJ9161_PROC re-points the sweep (the guard's
 test input; point it at a missing path to exercise the skip without a non-Linux
 host — unguarded, the same environment dies in the finally's census instead).
+Item 3(b): a pid whose environment is token-less at first sight — the
+interpreter handoff makes that window real (tests/fake re-execs, and the
+reviewer's probe saw exactly this during fake startup) — is RE-LOOKED within
+CENSUS_WINDOW_S instead of being skipped, so a process in startup is not
+missed. The A3 leg forces the window with a child that sleeps before its
+environment carries the token; the leg FAILS under a single-census sweep
+(WF_ORCJ9161_HANDOFF_S widens it for the red demo).
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
@@ -216,6 +223,71 @@ def _token_pids():
             found.append(pid)
     return found
 
+CENSUS_WINDOW_S = 2.0            # est-sy342.80 item 3(b): re-look bound for mid-startup children
+
+def _identity_sweep(recheck=True, reapers=()):
+    """Token census + kill + confirm. Shared by the finally and the A3.2 leg
+    (the leg calls it directly to measure the window it is proving).
+
+    est-sy342.80 item 3(b): a process whose environment is unreadable or
+    token-less AT FIRST LOOK is not skipped forever. The fixture interpreter
+    handoff (tests/fake is a /bin/sh shim that re-execs into the stamped
+    interpreter; the reviewer's own probe saw a tokenless window during fake
+    startup) means a mid-startup child can gain the token a moment after the
+    census passed it by. Those pids get a SECOND LOOK within a short bound, so
+    a process in startup is not missed; a pid that never gains the token (not
+    ours to tag) simply ages out of the window. Returns (victims, warns)."""
+    victims = set(_token_pids())
+    for pid in victims:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    if recheck:
+        _eligible = {int(d) for d in os.listdir(_PROC_ROOT) if d.isdigit()} - victims
+        _eligible.discard(os.getpid())
+        _deadline = time.time() + CENSUS_WINDOW_S
+        while time.time() < _deadline and _eligible:
+            time.sleep(0.1)
+            _new = set(_token_pids()) & _eligible
+            for pid in _new:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            victims |= _new
+            _eligible -= _new
+    warns = []
+    end = time.time() + 5.0
+    pending = list(victims)
+    while pending and time.time() < end:
+        for r in reapers:
+            try:
+                r.poll()                  # OUR OWN children must be reaped to end: a
+            except OSError:               # zombie answers signal 0 forever
+                pass
+        for pid in list(pending):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                pending.remove(pid)
+            except PermissionError:
+                pending.remove(pid)       # dead-but-unstatable is not our zombie
+        time.sleep(0.05)
+    for pid in pending:
+        if _force_kill(pid):
+            warns.append("%d(REKILL)" % pid)
+    return victims, warns
+
+def _force_kill(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+
 def _reap_all():
     for p in PROCS:
         try:
@@ -229,28 +301,12 @@ def _reap_all():
         _drain(p)
     # identity sweep — the ledger is NOT the custody channel: a child the
     # runner launched before it died mid-record is still token-tagged, and so
-    # is any runner the group kill above did not reach. Kill every tagged pid
-    # and confirm death inside a bounded window (no waitpid — they are not OUR
-    # children once the runner died; the reaper is the OS).
-    victims = _token_pids()
-    for pid in victims:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
-    end = time.time() + 5.0
-    pending = list(victims)
-    while pending and time.time() < end:
-        for pid in list(pending):
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                pending.remove(pid)
-            except PermissionError:
-                pending.remove(pid)       # dead-but-unstatable is not our zombie
-        time.sleep(0.05)
-    if pending:
-        print("REAP-WARN: token-tagged pids still live after 5 s: " + ",".join(map(str, pending)), flush=True)
+    # is any runner the group kill above did not reach. est-sy342.80 item 3(b)
+    # lives inside _identity_sweep: pids whose env is not readable yet are
+    # re-looked within CENSUS_WINDOW_S, not skipped.
+    _victims, _warns = _identity_sweep()
+    if _warns:
+        print("REAP-WARN: token-tagged pids still live after 5 s: " + ",".join(_warns), flush=True)
 
 # ---------------- fail-fast verdict watcher (est-sy342.78) -------------------
 def wait_killed_or_storm(run_dir, start_idx, node_id, timeout, storm):
@@ -636,6 +692,43 @@ try:
           and _lines[1] == "FAST-CUSTODY census complete" and _lines[2] == "ALIVE"
           and "REAP-WARN" not in _out,
           "rc=%s out=%r" % (wrapper.returncode, _out[:300]))
+
+    # -------- est-sy342.80 item 3(b): the census re-looks at mid-startup children --------
+    # A child that only gains the token at re-exec — exactly the tests/fake
+    # /bin/sh -> stamped-interpreter handoff, widened by WF_ORCJ9161_HANDOFF_S
+    # — must not outrun the sweep. The leg launches such a child WITHOUT the
+    # token in its environment, runs the identity sweep while the child is
+    # pre-handoff, and requires it dead by the re-look bound. Under a
+    # single-census sweep the child is missed alive and this FAILS; the sweep
+    # must also close clean (no warns).
+    _handoff_s = float(os.environ.get("WF_ORCJ9161_HANDOFF_S", "0.5"))
+    _a32_src = ("import os,sys,time\n"
+                "time.sleep(float(sys.argv[1]))\n"
+                "os.environ[" + repr(WITNESS_SIGN_ENV) + "] = " + repr(WITNESS_SIGN) + "\n"
+                "os.execv(sys.executable, [sys.executable, '-c', "
+                "'import time; time.sleep(float(sys.argv[1]))', "
+                "str(float(sys.argv[2]) * 20)])\n")
+    _env_no_token = {k: v for k, v in os.environ.items() if k != WITNESS_SIGN_ENV}
+    a32 = subprocess.Popen([sys.executable, "-c", _a32_src, str(_handoff_s), str(_handoff_s)],
+                           env=_env_no_token, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        assert (Path(_PROC_ROOT) / str(a32.pid)).exists(), "A3 leg child never appeared in the process table"
+        _victims32, _warns32 = _identity_sweep(reapers=(a32,))   # sweep DURING the handoff window
+        _gone = False
+        _end = time.time() + CENSUS_WINDOW_S + 1.0
+        while time.time() < _end:
+            if a32.poll() is not None:    # poll reaps: a zombie answers signal 0 forever
+                _gone = True
+                break
+            time.sleep(0.05)
+        check("A3 the census re-looks at a token-less-at-first-sight child within the bound: "
+              "the handoff child is caught before it outruns the sweep (a single census leaves it ALIVE)",
+              _gone and not _warns32,
+              "handoff child alive past the re-look bound; warns=%s" % (_warns32,))
+    finally:
+        if a32.poll() is None:                        # the leg reaps its own child on any path
+            a32.kill()                                # (never signal a possibly-recycled pid)
 finally:
     # release every subprocess this witness started, on success, on assertion
     # failure and on the timeout paths alike (est-sy342.78).
