@@ -628,4 +628,13 @@ check("(j) detail=full still ships that output's bytes inline",
       full_j["nodes"]["h"].get("output") == optr_output,
       json.dumps(full_j["nodes"]["h"].get("output"))[:120])
 
+# (k) item 3: the published grammar must describe the shape the code sends —
+#     the echo's `output` is exactly the node entry's `output` (the pointer
+#     dict when the result node is pointed), never flattened sibling fields.
+_gram = (ROOT / "references" / "grammar.md").read_text()
+check("(k) references/grammar.md pins the pointed-result echo to the node entry's own output value (no flattened shape)",
+      "the echo's `output` is always exactly the node entry's `output`" in _gram
+      and "in place of `output`" not in _gram,
+      _gram[_gram.find("(`output` is null"):][:200] if "(`output` is null" in _gram else "anchor phrase missing")
+
 print("ALL PASS" if not fails else "FAILURES PRESENT"); sys.exit(0 if not fails else 1)
