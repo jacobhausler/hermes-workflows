@@ -70,15 +70,24 @@ when the defect is present, and must reap what it spawns on every exit path.
     dead inside a bounded window. Success, assertion failure and timeout all
     exit through the same finally — the witness leaves no token-tagged process
     behind on any path.
-    Probe (WF_ORCJ9161_PAUSE=1; est-sy342.80 item 2 rework): the self-probe
-    runs its OWN single-node run and enforces the launch-before-record
-    interleaving instead of narrating it. The child is a latch wrapper that
-    touches a latch file as its first action (the witness waits for it under a
-    bound); the run's spawn-ledger.jsonl is a DIRECTORY, so the runner's append
-    can never land and the ledger error the runner itself reports
-    (spawn.ledger.error) proves the record was owed and lost — no post-facto
-    truncation. The witness then freezes the runner and calls a REAL bounded
-    proc.wait that really times out. WF_ORCJ9161_EXIT=assert exits
+    Probe (WF_ORCJ9161_PAUSE=1; est-sy342.80 item 2 rework, PR #869 review
+    item 1): the self-probe runs its OWN single-node run and enforces the
+    launch-before-record interleaving instead of narrating it. The child is a
+    latch wrapper that touches a latch file as its first action (the witness
+    waits for it under a bound); the run's spawn-ledger.jsonl is a DIRECTORY,
+    so the runner's append can never land and the ledger error the runner
+    itself reports (spawn.ledger.error) proves the record was owed and lost —
+    no post-facto truncation. The order under test is GATED, not observed: the
+    probe launches the runner through a launcher of its OWN (a test-side hook
+    over `ledger_row` — no production edit) that refuses to attempt the
+    child-row append until the child's latch has appeared, under a bounded
+    wait (WF_ORCJ9161_GATE_S, default 0.5 s), and records what it saw in
+    probe-order.jsonl BEFORE attempting; the leg asserts the order from that
+    record, so delaying the latch (WF_ORCJ9161_LATCH_DELAY) inverts the record
+    and reddens the leg. The witness then freezes the runner and calls a REAL
+    bounded proc.wait that really times out, and the leg asserts the caught
+    TimeoutExpired CONSUMED its bound (elapsed >= 0.9 s of the 1.0 s wait), so
+    a hand-raised one reddens the leg too. WF_ORCJ9161_EXIT=assert exits
     through the finally on an AssertionError and =timeout propagates that real
     TimeoutExpired verbatim — it is never hand-constructed; PAUSE with no EXIT
     resumes the runner and the legs run to completion. In every mode the
@@ -375,11 +384,16 @@ import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings
 # The probe enforces the interleaving it documents (the reviewer's independent
 # replay: stop the runner after Popen, wait on a real bounded timeout). The
 # launch-before-record state is STRUCTURAL here: spawn-ledger.jsonl is a
-# directory, so the runner's append raises, the runner itself reports
+# directory, so the append can only fail, the runner itself reports
 # spawn.ledger.error, and no child row can exist anywhere — nothing is truncated
-# after the fact. The child's wrapper touches the latch file as its first action
-# (bounded wait), proving the launch. The frozen runner then times out a REAL
-# proc.wait; the exception reported is that real object, never a hand-built one.
+# after the fact. The ORDER is enforced, not observed (PR #869 review item 1):
+# the runner is launched through a probe-authored launcher that gates the
+# child-row `ledger_row` append on the child's latch under a bounded wait and
+# records what it saw before attempting the append; the leg asserts the order
+# from that record. The child's wrapper touches the latch file as its first
+# action (bounded wait), proving the launch. The frozen runner then times out a
+# REAL proc.wait that must consume its bound; the exception reported is that
+# real object, never a hand-built one.
 def _custody_selfprobe():
     ridp = "orcj9161-probe"
     rp = RUNS / ridp
@@ -391,21 +405,89 @@ def _custody_selfprobe():
     (rp / "run.json").write_text(json.dumps({"hermes_bin": str(HOME / "probe-bin"),
                                              "concurrency": 1, "node_timeout": 10}))
     latch = HOME / "probe-latch"
-    if latch.exists():
-        latch.unlink()
+    order = HOME / "probe-order.jsonl"
+    for _f in (latch, order):
+        if _f.exists():
+            _f.unlink()
     wrapper = HOME / "probe-bin"
+    # WF_ORCJ9161_LATCH_DELAY is the named reversal: a child that touches the
+    # latch late must be RECORDED as such (the gate expires, the append is
+    # attempted before the latch) and must redden the order check below.
     wrapper.write_text("#!/bin/sh\ncase \"${WF_ORCJ9161_LATCH:-}\" in \"\") echo \"probe: latch path not pinned\" >&2; exit 3;; esac\n"
+                       "[ -n \"${WF_ORCJ9161_LATCH_DELAY:-}\" ] && sleep \"$WF_ORCJ9161_LATCH_DELAY\"\n"
                        "echo $$ > \"$WF_ORCJ9161_LATCH\"\nexec " + sys.executable + " -c 'import time; time.sleep(120)'\n")
     wrapper.chmod(0o755)
+    # The gate seam is TEST-SIDE (no production edit): this launcher loads
+    # wf.py as a module and wraps `ledger_row` — a child-row append cannot be
+    # ATTEMPTED until the latch exists (bounded wait; an expired gate attempts
+    # anyway and records the miss), and the attempt is recorded before it
+    # happens. A runner-role row has no child yet and passes ungated.
+    launcher = HOME / "probe-runner.py"
+    launcher.write_text(
+        "import importlib.util, json, os, sys, time\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, " + repr(str(ROOT.resolve())) + ")\n"
+        "_latch = Path(os.environ['WF_ORCJ9161_LATCH'])\n"
+        "_order = Path(os.environ['WF_ORCJ9161_ORDER'])\n"
+        "_gate_s = float(os.environ.get('WF_ORCJ9161_GATE_S', '0.5'))\n"
+        "spec = importlib.util.spec_from_file_location('wf_gate_probe', "
+        + repr(str(ROOT.resolve() / "wf.py")) + ")\n"
+        "wf = importlib.util.module_from_spec(spec)\n"
+        "sys.modules['wf_gate_probe'] = wf\n"
+        "spec.loader.exec_module(wf)\n"
+        "_real = wf.ledger_row\n"
+        "def _gated(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None):\n"
+        "    if role == 'child':\n"
+        "        _end = time.time() + _gate_s\n"
+        "        seen = _latch.exists()\n"
+        "        while not seen and time.time() < _end:\n"
+        "            time.sleep(0.01)\n"
+        "            seen = _latch.exists()\n"
+        "        _lm = None\n"
+        "        if seen:\n"
+        "            try:\n"
+        "                _lm = _latch.stat().st_mtime\n"
+        "            except OSError:\n"
+        "                seen = False\n"
+        "        try:  # record BEFORE attempting: the leg asserts order from this row\n"
+        "            with _order.open('a') as f:\n"
+        "                f.write(json.dumps({'ev': 'append_attempted', 'ts': time.time(),\n"
+        "                                    'latch_seen': bool(seen), 'latch_mtime': _lm}) + '\\n')\n"
+        "        except OSError:\n"
+        "            pass\n"
+        "    return _real(meta_or_run, role, pid, node=node, index=index, skey=skey,\n"
+        "                 started_ns=started_ns)\n"
+        "wf.ledger_row = _gated\n"
+        "wf.main(sys.argv[2])\n")
     envp = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
                 WF_SEATS_DIR=str(HOME / "seats-probe"), WF_ORCJ9161_LATCH=str(latch),
+                WF_ORCJ9161_ORDER=str(order),
                 **{WITNESS_SIGN_ENV: WITNESS_SIGN})
-    procp = start_runner(ridp, envp)
+    procp = subprocess.Popen([sys.executable, str(launcher), "run", ridp], env=envp,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             start_new_session=True)
+    PROCS.append(procp)
     _end = time.time() + 10.0
     while time.time() < _end and not latch.exists():
         time.sleep(0.02)
     check("PROBE the fake child tripped the latch after launch, inside the bound",
           latch.exists(), "latch never written")
+    # The hook's order row is written BEFORE it attempts the append, so it
+    # bounds when SIGSTOP may land: freezing mid-gate would strand the record
+    # the leg exists to read. (A boot-time runner-role spawn.ledger.error can
+    # satisfy the event poll below long before the child row is attempted —
+    # waiting on the row itself is what orders the freeze.)
+    _orow = None
+    _end = time.time() + 3.0
+    while time.time() < _end and _orow is None:
+        try:
+            _orows = [json.loads(l) for l in order.read_text(encoding="utf-8").splitlines() if l.strip()]
+        except (OSError, ValueError):
+            _orows = []
+        if _orows:
+            _orow = _orows[0]
+        else:
+            time.sleep(0.02)
     _end = time.time() + 1.0
     while time.time() < _end and not any(e.get("event") == "spawn.ledger.error" for e in rows(rp)):
         time.sleep(0.05)
@@ -415,6 +497,7 @@ def _custody_selfprobe():
           and any(e.get("event") == "spawn.ledger.error" for e in rows(rp)),
           json.dumps([e.get("event") for e in rows(rp)][:10]))
     os.kill(procp.pid, signal.SIGSTOP)           # freeze the runner post-Popen
+    _wait_t0 = time.time()
     try:
         procp.wait(timeout=1.0)
         check("PROBE the stopped runner really timed out the bounded wait", False,
@@ -424,6 +507,18 @@ def _custody_selfprobe():
         _real = isinstance(exc.cmd, list) and ridp in exc.cmd
         check("PROBE the timeout is a real bounded wait on the frozen runner "
               "(never a hand-constructed TimeoutExpired)", _real, repr(exc.cmd))
+        _elapsed = time.time() - _wait_t0
+        check("PROBE the caught timeout CONSUMED its bound (a hand-raised TimeoutExpired "
+              "returns at once and fails here)", _elapsed >= 0.9,
+              "elapsed %.3f s of the 1.0 s wait" % _elapsed)
+        check("PROBE the order under test is real, not manufactured: the probe seam gated the "
+              "child-row ledger append on the child's latch and the recorded attempt post-dates "
+              "the recorded latch touch (a delayed latch — WF_ORCJ9161_LATCH_DELAY — inverts "
+              "this record and must fail here)",
+              _orow is not None and _orow.get("latch_seen") is True
+              and isinstance(_orow.get("latch_mtime"), (int, float))
+              and _orow.get("ts", 0) >= _orow["latch_mtime"],
+              json.dumps(_orow))
         if PROBE_EXIT == "assert":
             raise AssertionError("probe: assertion exit with a launched, ledger-unrecorded child")
         if PROBE_EXIT == "timeout":
