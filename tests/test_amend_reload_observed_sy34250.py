@@ -104,10 +104,26 @@ _real_alive = door.runner_alive
 # consume_markers echo shape). The stale pre-amend line must not count.
 r, g = base_run("run-observed", pre_reloaded=True)   # stale line must not count
 ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+def _wait_marker(run_dir):
+    """The fake runner's consume point: WAIT for the marker, never a blind sleep.
+    A fixed sleep raced the door's own write — under load the thread woke before
+    act_amend had committed restart.request (ENOENT in the thread, one red case
+    per loaded pass, est-3p1ax's own pass caught it) and, at the other end, woke
+    after a LATER amend had overwritten the identity the leg pins. Bounded, so a
+    missing marker says so instead of hanging.
+    """
+    p = Path(run_dir) / "restart.request"
+    deadline = time.time() + 2.0
+    while not p.exists() and time.time() < deadline:
+        time.sleep(0.005)
+    check("the fake runner found the restart.request it consumes", p.exists(), str(p))
+    return p
+
+
 def _consume_soon():
-    time.sleep(0.15)
-    _tok = (r / "restart.request").read_text()          # the identity of the
-    (r / "restart.request").unlink(missing_ok=True)     # request it consumed
+    p = _wait_marker(r)
+    _tok = p.read_text()                                # the identity of the
+    p.unlink(missing_ok=True)                           # request it consumed
     sha = hashlib.sha256((r / "graph.json").read_bytes()).hexdigest()[:16]
     with open(r / "events.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"ts": ts, "event": "graph.reloaded",
@@ -361,11 +377,10 @@ check("T9 the durable write stands regardless",
 rX, gX = base_run("run-abab")
 BOX = {}
 def _consume_defer():
-    time.sleep(0.15)
-    BOX["t1"] = (rX / "restart.request").read_text()      # first B's identity
+    p = _wait_marker(rX)
+    BOX["t1"] = p.read_text()                           # first B's identity
     BOX["sha1"] = hashlib.sha256((rX / "graph.json").read_bytes()).hexdigest()[:16]
-    (rX / "restart.request").unlink(missing_ok=True)      # consumed; the EVENT defers
-threading.Thread(target=_consume_defer, daemon=True).start()
+    p.unlink(missing_ok=True)                           # consumed; the EVENT defers
 tsX = "2026-12-07T00:00:03+00:00"
 def _release_on_third(_r, _event, **_kw):
     _real_append_event(_r, _event, **_kw)
@@ -378,6 +393,7 @@ door._common.append_event = _release_on_third
 setattr(door, "runner_alive", ALIVE)
 try:
     outX1 = door.act_amend({"run_id": "run-abab", "graph": heal_graph(gX)})   # A->B
+    _consume_defer()                                    # the runner's pass head
     outX2 = door.act_amend({"run_id": "run-abab", "graph": gX})               # B->A
     BOX["release"] = True
     outX3 = door.act_amend({"run_id": "run-abab", "graph": heal_graph(gX)})   # A->B again
@@ -408,9 +424,9 @@ rJ, gJ = base_run("run-no-journal-entry")
 (rJ / "events.jsonl").unlink()                # the field shape: no journal yet
 tsJ = "2026-12-07T00:00:04+00:00"
 def _consume_create():
-    time.sleep(0.15)
-    _tok = (rJ / "restart.request").read_text()
-    (rJ / "restart.request").unlink(missing_ok=True)
+    p = _wait_marker(rJ)                                # the apply's own marker
+    _tok = p.read_text()
+    p.unlink(missing_ok=True)
     _shaJ = hashlib.sha256((rJ / "graph.json").read_bytes()).hexdigest()[:16]
     with open(rJ / "events.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps({"ts": tsJ, "event": "graph.reloaded",
