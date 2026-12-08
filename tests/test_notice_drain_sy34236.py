@@ -29,6 +29,12 @@ ledger, the POSTs the owner's core received, and wall time):
   * The park_gate hold-entry wake stays synchronous and its undelivered
     verdict still books the watchdog strike into the held record UNDER A
     BLOCKED transport (the reviewer's behavioral gap on #870).
+  * An ordinary public amend must not strand an in-flight refusal: the
+    exact-key obligation of a refused notice rides the OPEN cascade record
+    across the revision (the amended observation redrives silently — no
+    re-key), and the original tid is retried and settled across the revision
+    and the final failed-close drain — wake.jsonl ends delivered:true for it
+    and the notice marker ends delivered (the hold-7526554680 strand).
 
 Run: cd tests && python3 test_notice_drain_sy34236.py
 """
@@ -339,6 +345,140 @@ try:
           and rows[0].get("gate") == "g1", str(rows))
 except Exception as exc:
     check("announce-handoff witness runs", False, repr(exc))
+
+# -------------------------------------- T5 (hold 7526554680, item 1): a real
+# amend must not strand an in-flight refusal. The vehicle is the reviewer's
+# incident replayed as a test: the real scheduler (wf.main), the public door's
+# amend action, and a fake native transport that REFUSES the first
+# node.action_required admission and accepts every later one. The blocked first
+# admission is released only after the reload has been consumed, so the
+# post-amend observation is in the seat the hold recorded it in.
+try:
+    import importlib
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    door = importlib.import_module("__init__")
+    import wf_test_isolation
+    wf_test_isolation.install(door)
+    door._ping_route_once = lambda p, m: {"liveness": "unknown"}
+    os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "0"    # the watch is OURS here
+
+    SENT5 = []                    # ordered (tid, kind) for every wire send
+    NAR5 = []                     # node.action_required tids, in send order
+    ENTERED5 = threading.Event()
+    LEAVE5 = threading.Event()
+    GO5 = threading.Event()
+
+    class RefuseOnce:
+        """Refuses the FIRST node.action_required admission — the refusal
+        lands only after the amend's reload was consumed (LEAVE5), so the
+        amended observation re-drives against the still-open record while the
+        send is in flight, exactly as in the field incident."""
+        SCHEMA = "fake-native/v1"
+
+        def deliver(self, sid, text, tid, home):
+            kind = ("node.action_required" if "node.action_required" in text
+                    else "run.failed" if "run.failed" in text else "other")
+            SENT5.append((tid, kind))
+            if kind == "node.action_required":
+                NAR5.append(tid)
+                if len(NAR5) == 1:
+                    ENTERED5.set()
+                    LEAVE5.wait(8)
+                    return {"outcome": "refused", "reason": "fixture_busy"}
+            return {"outcome": "delivered", "status": "queued", "admission_id": tid}
+
+    def events5():
+        p = r5 / "events.jsonl"
+        return [json.loads(l) for l in p.read_text().splitlines() if l.strip()] \
+            if p.exists() else []
+
+    def fake_child(r, meta, byid, n, outs, steering):
+        wf.log(r, "node.started", node=n["id"])
+        if n["id"] == "anchor":
+            GO5.wait(10)
+        wf.save_node(r, n, byid, {"status": "done", "output": {"ok": True}})
+
+    def drive5():
+        resp = {"error": "fixture: the first admission never arrived"}
+        try:
+            if ENTERED5.wait(8):
+                resp = door.act_amend({"run_id": r5.name,
+                                       "graph": {"name": r5.name,
+                                                 "nodes": [A5, B5, C5]}})
+                end = time.monotonic() + 8
+                while time.monotonic() < end and not any(
+                        e.get("event") == "graph.reloaded" for e in events5()):
+                    time.sleep(0.01)
+                time.sleep(0.05)      # let the reload pass's observation fold
+            AMEND5.append(resp)
+        finally:
+            LEAVE5.set()
+            GO5.set()
+
+    A5 = {"id": "failed", "type": "agent", "goal": "fixture failure"}
+    B5 = {"id": "anchor", "type": "agent", "goal": "fixture anchor"}
+    C5 = {"id": "late", "type": "agent", "goal": "fixture late",
+          "after": ["anchor"]}
+    r5 = seed("amend-strand", [A5, B5])
+    AMEND5 = []
+    _byid5 = {n["id"]: n for n in (A5, B5)}
+    (r5 / "nodes" / "failed.json").write_text(json.dumps(
+        {"status": "failed", "error": "fixture", "error_class": "declared_failure",
+         "skey": "wf:failed:a0", "attempts": 1,
+         "efp": wf.efp(_byid5, A5), "fp_rule_version": wf.FP_RULE_VERSION}))
+    _REAL5 = {k: getattr(wf, k) for k in
+              ("_boot_sweep", "_set_subreaper", "_sweep_orphans", "run_agent_node")}
+    wf._native_wake = lambda: RefuseOnce()
+    wf._boot_sweep = lambda *a, **k: None
+    wf._set_subreaper = lambda *a, **k: False
+    wf._sweep_orphans = lambda *a, **k: None
+    wf.run_agent_node = fake_child
+    t5 = threading.Thread(target=drive5, daemon=True)
+    t5.start()
+    out5 = io.StringIO()
+    try:
+        with redirect_stdout(out5):
+            wf.main(r5.name)
+    finally:
+        t5.join(10)
+        for _k, _v in _REAL5.items():
+            setattr(wf, _k, _v)
+        os.environ.pop("WORKFLOW_AMEND_RELOAD_WAIT_S", None)
+    check("T5 fixture: the public amend was accepted and reloaded while the "
+          "first admission was blocked",
+          len(AMEND5) == 1 and not AMEND5[0].get("error")
+          and any(e.get("event") == "graph.reloaded" for e in events5()),
+          str(AMEND5))
+    _tid0 = NAR5[0] if NAR5 else None
+    _rows0 = [w for w in wake_rows(r5)
+              if w.get("event") == "node.action_required" and w.get("id") == _tid0]
+    check("T5 the refused exact-key obligation is retried and settled across "
+          "the revision and the final failed-close drain: wake.jsonl ends "
+          "delivered:true for the ORIGINAL tid (RED at 1bf5ca2c: the amended "
+          "observation re-keyed the open record and the original tid never "
+          "gets a second row)",
+          _tid0 is not None and len(_rows0) >= 2
+          and _rows0[0].get("delivered") is False
+          and _rows0[-1].get("delivered") is True,
+          str([{k: w.get(k) for k in ("id", "delivered", "error_class")}
+               for w in wake_rows(r5)
+               if w.get("event") == "node.action_required"]))
+    _mk5 = marker(r5)
+    check("T5 the notice marker ends delivered: no deferral outlives the "
+          "runner (RED at 1bf5ca2c: the original tid's row stays `deferred` "
+          "with no arm left to re-drive it)",
+          bool(_mk5) and all(m.get("outcome") == "delivered" for m in _mk5)
+          and any(m.get("tid") == _tid0 for m in _mk5), str(_mk5))
+    check("T5 the run still closed failed with its terminal wake delivered "
+          "(the unchanged-outcome clause rides main's close order)",
+          any(w.get("event") == "run.failed" and w.get("delivered") is True
+              for w in wake_rows(r5))
+          and any(l.startswith("WORKFLOW_FAILED")
+                  for l in out5.getvalue().splitlines()),
+          f"{out5.getvalue()[:200]}")
+except Exception as exc:
+    check("T5 live-amend strand witness runs", False, repr(exc))
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
