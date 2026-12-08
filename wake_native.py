@@ -124,7 +124,12 @@ TRANSIENT_REFUSALS = frozenset({
 #: text yields "" from _reason and buckets honestly as transport_error:
 #: retryable, never echoed, never persisted verbatim into wake.jsonl.
 RPC_REASON_CODES = (REFUSAL_REASONS | TRANSIENT_REFUSALS
-                    | frozenset({"request_failed", "unknown_method"}))
+                    | frozenset({"request_failed", "unknown_method",
+                                 # session_authority raises this named floor on
+                                 # ANY control verb carrying a stale generation
+                                 # — the cancel pass must be able to echo it
+                                 # (est-orcj9.121).
+                                 "stale_generation"}))
 
 
 def _reason(exc):
@@ -291,3 +296,176 @@ def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEO
     s = str(status or "missing")
     return {"delivered": False,
             "reason": f"ack_{s}" if _BOUNDED_CODE.match(s) else "unknown_ack"}
+
+
+#: est-orcj9.121: the gateway-cancellation seam for a stopped/killed lane.
+#: A child PID disappearing is not a stopped gateway TURN — the turn lives in
+#: the gateway, which keeps running it after its CLI died (field shape
+#: 2026-12-08: CLI died, gateway turn ran on past stop). One pass per verb:
+#: ONE event loop, ONE total wall budget across every session (the caller
+#: passes its own cap), per-RPC timeout bounded by the remaining budget, and
+#: NEVER a raise — every failure is a bounded reason on the report, so the
+#: door's reply stays truthful even against a wedged gateway. Reports cover
+#: ONLY admissions this pass explicitly observed; hold_queue is a temporary
+#: shield (the repro revived on a queued automation prompt), so nothing here
+#: claims anything about future arrivals.
+CANCEL_BUDGET_S = 12.0
+CANCEL_RPC_TIMEOUT_S = 5.0
+CANCEL_POLL_S = 0.25
+CANCEL_SCHEMA = "wake-native-cancel/v1"
+
+
+def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
+    """Interrupt + drain the canonical sessions of stopped workflow lanes.
+
+    ``entries``: [{"session_id": ..., "title": ...}] — the session_id half of
+    the custody was read from gateway authority by the caller (state.db, ONE
+    open row under the SPAWNED title; never a guessed or recycled one). Per
+    session the generation is read from the gateway's OWN ``session.resume``
+    snapshot, never trusted from the caller. A running turn is interrupted
+    with ``hold_queue=True`` (temporary shielding only); every queued
+    admission the snapshot showed is explicitly cancelled — the field revival
+    rode one; every re-read is terminal authority. A later generation may be
+    interrupted a second time ONLY when independently attributable to this
+    same attempt: the admission running under it was observed by this pass.
+    Anything else about a later generation is reported ``revival_unattributed``
+    and left alone. Outcomes per session: ``settled`` (idle readback),
+    ``revived_settled`` (attributable revival, re-interrupted, idle readback),
+    ``stale`` (the gateway named our generation stale: the turn had already
+    moved — we touched nothing past the fence), ``unresolved`` (with the
+    bounded reason: identity_mismatch, no_generation, no_endpoint,
+    revival_unattributed, budget_exhausted, a named refusal, or
+    transport_error). The return is the whole truth the door may report:
+    ``{"schema", "endpoint": bool, "sessions": [reports...]}``."""
+    reports = [{"title": e.get("title"), "session_id": e.get("session_id"),
+                "outcome": "unresolved", "reason": "not_dialled",
+                "cancelled_admissions": [], "interrupted_generations": []}
+               for e in entries]
+    by_sid = {r["session_id"]: r for r in reports}
+
+    async def _cancel_one(client, entry, deadline):
+        rep = by_sid[entry["session_id"]]
+        loop = asyncio.get_running_loop()
+
+        async def _rpc(method, **kw):
+            left = deadline - loop.time()
+            if left <= 0.05:
+                raise NativeAdmissionError("budget_exhausted")
+            return await client.rpc(method, _timeout=min(CANCEL_RPC_TIMEOUT_S, left), **kw)
+
+        def _rows(s):
+            return {row["admission_id"]: row.get("status")
+                    for row in (s.get("pending") or [])
+                    if isinstance(row, dict) and isinstance(row.get("admission_id"), str)
+                    and row["admission_id"]}
+
+        sid = entry["session_id"]
+        observed = set()
+        try:
+            snap = await _rpc("session.resume", session_id=sid)
+            if not _same_session(snap, sid):
+                rep.update(outcome="unresolved", reason="identity_mismatch")
+                return
+            observed |= set(_rows(snap))
+            rep["generation_seen"] = snap.get("execution_generation")
+            if snap.get("running"):
+                gen = snap.get("execution_generation")
+                if not isinstance(gen, int) or isinstance(gen, bool):
+                    rep.update(outcome="unresolved", reason="no_generation")
+                    return
+                try:
+                    await _rpc("session.interrupt", session_id=sid,
+                               execution_generation=gen, hold_queue=True)
+                except Exception as exc:
+                    if _reason(exc) == "stale_generation":
+                        # The turn had ALREADY moved past the generation this
+                        # custody named: we own no right to interrupt what we
+                        # did not observe. Report, touch nothing further.
+                        rep.update(outcome="stale", reason="stale_generation")
+                        return
+                    raise
+                rep["interrupted_generations"].append(gen)
+            # Explicitly cancel the queued admissions THIS snapshot observed:
+            # the observed revival source. A cancel that races a claim rides
+            # the started-row readback below instead of a silent pass.
+            for aid in sorted(a for a, st in _rows(snap).items() if st == "queued"):
+                try:
+                    await _rpc("prompt.cancel", session_id=sid, admission_id=aid)
+                    rep["cancelled_admissions"].append(aid)
+                except NativeAdmissionError:
+                    raise
+                except Exception:
+                    rep["cancel_failed"] = (rep.get("cancel_failed") or []) + [aid]
+            while True:
+                snap = await _rpc("session.resume", session_id=sid)
+                if not _same_session(snap, sid):
+                    rep.update(outcome="unresolved", reason="identity_mismatch")
+                    return
+                rep["queue_held_final"] = snap.get("queue_held")
+                if not snap.get("running"):
+                    rep.update(outcome=("revived_settled"
+                                        if len(rep["interrupted_generations"]) > 1
+                                        else "settled"),
+                               reason="readback_idle")
+                    return
+                rows = _rows(snap)
+                g2 = snap.get("execution_generation")
+                if (rep["interrupted_generations"] and isinstance(g2, int)
+                        and g2 not in rep["interrupted_generations"]):
+                    started = {a for a, st in rows.items() if st == "started"}
+                    if started and started <= observed:
+                        try:
+                            await _rpc("session.interrupt", session_id=sid,
+                                       execution_generation=g2, hold_queue=True)
+                        except Exception as exc:
+                            if _reason(exc) == "stale_generation":
+                                rep.update(outcome="stale", reason="stale_generation")
+                                return
+                            raise
+                        rep["interrupted_generations"].append(g2)
+                        observed |= set(rows)
+                        continue
+                    rep.update(outcome="unresolved", reason="revival_unattributed",
+                               revival_generation=g2)
+                    return
+                observed |= set(rows)
+                left = deadline - loop.time()
+                if left <= CANCEL_POLL_S * 2:
+                    raise NativeAdmissionError("budget_exhausted")
+                await asyncio.sleep(min(CANCEL_POLL_S, left))
+        except NativeAdmissionError as exc:
+            rep.update(outcome="unresolved", reason=exc.reason)
+            return
+        except Exception as exc:
+            code = _reason(exc)
+            if code == "not_found":
+                # The authority does not know this session: no canonical turn
+                # can live under an authority that never heard of it.
+                rep.update(outcome="settled", reason="unknown_to_gateway")
+                return
+            rep.update(outcome="unresolved", reason=code or "transport_error")
+            return
+
+    async def _pass(endpoint):
+        async with _connect(endpoint) as client:
+            deadline = asyncio.get_running_loop().time() + budget_s
+            for e in entries:
+                await _cancel_one(client, e, deadline)
+
+    try:
+        endpoint = discover(home)
+        if endpoint is None:
+            for rep in reports:
+                rep.update(outcome="unresolved", reason="no_endpoint")
+            return {"schema": CANCEL_SCHEMA, "endpoint": False, "sessions": reports}
+        asyncio.run(asyncio.wait_for(_pass(endpoint), timeout=budget_s + 1.0))
+    except (asyncio.TimeoutError, TimeoutError):
+        for rep in reports:
+            if rep.get("reason") == "not_dialled":
+                rep["reason"] = "budget_exhausted"
+    except Exception as exc:
+        code = _reason(exc) or "transport_error"
+        for rep in reports:
+            if rep.get("reason") == "not_dialled":
+                rep["reason"] = code
+    return {"schema": CANCEL_SCHEMA, "endpoint": True, "sessions": reports}
