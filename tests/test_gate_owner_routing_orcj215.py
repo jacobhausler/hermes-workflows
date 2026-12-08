@@ -21,11 +21,16 @@ tests/test_gate_park_residency_lenient_orcj9233.py and the #243 re-pin law):
     keys into nodes[<id>].parked for status/wait), the committed machine
     answer, and the failed wait outputs.
 
-Seven scenarios, one per law, ported from the consumer-side binding tests
-banked at incident day (7/7 OK; the estate source paths ride the PR body),
-plus an eighth (est-sy342.17, review followup) pinning the provenance-
-separation `via` tag on the committed answer face and the closed-set
-advisory's acceptance of `owner_routing` on every kind.
+Seven original scenarios, one per law, ported from the consumer-side binding
+tests banked at incident day (7/7 OK; the estate source paths ride the PR
+body), plus two review followups: an eighth (est-sy342.17) pinning the
+provenance-separation `via` tag on the committed answer face and the closed-set
+advisory's acceptance of `owner_routing` on every kind, and a ninth
+(est-sy342.18) that trades the stub's captured env dicts for a REAL python3
+child under park_gate's own spawn — the pin bake and the clean mirror echo are
+witnessed from inside the child. The stub layer keeps only what a real probe
+cannot script: exit-code sequences, exhaustion, timeout bounds, and the
+conflicted re-park mirror's exact owner and conflicts.
 
 Run: python3 tests/test_gate_owner_routing_orcj215.py
 """
@@ -64,11 +69,12 @@ def events(run, name=None):
     return [e for e in rows if name is None or e.get("event") == name]
 
 def park(run_dir, codes, ambient, marks=None, timeout_s=600.0, until=None,
-         gate=None, kind=None):
+         gate=None, kind=None, real=False):
     """One park pass over a fresh-or-existing run dir with a stubbed probe.
     codes = the probe exits, in attempt order. Returns (verdict, [probe envs]).
     gate/kind let a scenario park a timer wait or a hold; the default is the
-    check gate every scenario was written against."""
+    check gate every scenario was written against. real=True skips the stub
+    and lets the gate's own until_argv run as a REAL child (est-sy342.18)."""
     envs = []
     it = chain(codes, repeat(1))   # red after the scripted exits: the deadline is the only terminator that matters
     def aux(cmd, timeout=None, cwd=None, env=None, **kw):
@@ -80,11 +86,13 @@ def park(run_dir, codes, ambient, marks=None, timeout_s=600.0, until=None,
     for k in ID_KEYS:
         os.environ.pop(k, None)
     os.environ.update(ambient)
+    _mk = (lambda: next(marks)) if marks else (lambda: None)
     try:
-        with patch.object(wf, "_aux_run", side_effect=aux):
-            res = wf.park_gate(run_dir, gate, {gate["id"]: gate},
-                               (lambda: next(marks)) if marks else (lambda: None),
-                               kind=kind)
+        if real:
+            res = wf.park_gate(run_dir, gate, {gate["id"]: gate}, _mk, kind=kind)
+        else:
+            with patch.object(wf, "_aux_run", side_effect=aux):
+                res = wf.park_gate(run_dir, gate, {gate["id"]: gate}, _mk, kind=kind)
     finally:
         for k in ID_KEYS:
             os.environ.pop(k, None)
@@ -122,16 +130,12 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
     #    HERMES_HOME rides ambient untouched; KEEPER_INTERNAL is never set;
     #    the committed answer carries the provenance record.
     run = mkrun(T, "20990101-000001-bound", META_BOUND)
-    res, envs = park(run, [0], {})
-    P = pins(envs[0]) if envs else {}
+    res, _ = park(run, [0], {})
     check("bound run: releases on the clean probe", res == "released", res)
-    check("bound run: probe env carries the run-owner pin",
-          envs and envs[0].get("HERMES_WF_OWNER") == "sess-a", P)
-    check("bound run: probe env carries the dispatched_by pin",
-          envs and envs[0].get("HERMES_WF_DISPATCHED_BY") == "duty", P)
-    check("bound run: HERMES_HOME rides ambient (never overridden), no KEEPER_INTERNAL",
-          envs and envs[0].get("HERMES_HOME") == str(T / "home")
-          and "KEEPER_INTERNAL" not in envs[0], P)
+    # (est-sy342.18) the env-capture pin-baking/HERMES_HOME/KEEPER_INTERNAL
+    # checks were dropped: the real-child scenario below witnesses them from
+    # inside the probe process; this stub keeps the answer-face and
+    # no-conflict laws.
     check("bound run: committed answer carries owner_routing provenance",
           answer(run).get("owner_routing", {}).get("owner") == "sess-a"
           and answer(run)["owner_routing"].get("dispatched_by") == "duty",
@@ -279,5 +283,39 @@ with tempfile.TemporaryDirectory(prefix="wf-owner-routing-") as tdir:
               and "owner_routing" in wf.wfcommon.gate_committed_fields(n)
               for n in _faces.values()),
           {k: sorted(wf.wfcommon.gate_committed_fields(v)) for k, v in _faces.items()})
+
+    # 9. (est-sy342.18 — review followup: the witness is the CHILD, not a
+    #    captured stub) park_gate with wf._aux_run NOT patched: a python3 probe
+    #    materialized under the run dir reports the env it actually received.
+    #    A stub records what the runner meant to pass; this records what a live
+    #    child got. No sleeps — the probe writes its report and exits 0 at once.
+    run = mkrun(T, "20990101-000010-realprobe", META_BOUND)
+    (run / "child_probe.py").write_text(
+        "import json, os\n"
+        "k = ('HERMES_WF_OWNER', 'HERMES_WF_DISPATCHED_BY', 'HERMES_HOME', 'KEEPER_INTERNAL')\n"
+        "p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'child-env.json')\n"
+        "open(p, 'w').write(json.dumps({x: os.environ.get(x) for x in k}))\n")
+    res, _ = park(run, [], {}, real=True,
+                  gate={"id": "probe", "type": "gate",
+                        "wait": {"until_argv": [sys.executable, str(run / "child_probe.py")],
+                                 "every_s": 0.2, "timeout_s": 10, "check_timeout_s": 30}})
+    kid = json.loads((run / "child-env.json").read_text()) if (run / "child-env.json").exists() else {}
+    check("real probe: released on the child's own clean exit", res == "released", res)
+    check("real probe: the child observed this run's routing pins",
+          kid.get("HERMES_WF_OWNER") == "sess-a"
+          and kid.get("HERMES_WF_DISPATCHED_BY") == "duty", kid)
+    check("real probe: HERMES_HOME rode through untouched, KEEPER_INTERNAL unset",
+          kid.get("HERMES_HOME") == str(T / "home") and kid.get("KEEPER_INTERNAL") is None, kid)
+    check("real probe: committed answer carries owner_routing with via=callback",
+          answer(run).get("owner_routing", {}).get("owner") == "sess-a"
+          and answer(run)["owner_routing"].get("via") == "callback",
+          answer(run).get("owner_routing", "<absent>"))
+    check("real probe: parked mirror carries the owner_routing echo",
+          mirror(run).get("owner_routing", {}).get("owner") == "sess-a"
+          and mirror(run)["owner_routing"].get("dispatched_by") == "duty",
+          mirror(run).get("owner_routing", "<absent>"))
+    check("real probe: the parked mirror carries no via (the tag belongs to the answer)",
+          "via" not in mirror(run).get("owner_routing", {}),
+          mirror(run).get("owner_routing", "<absent>"))
 
 sys.exit(1 if failures else 0)
