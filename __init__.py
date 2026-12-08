@@ -5487,6 +5487,9 @@ def _gateway_cancel_suffix(custody):
         cancelled = sum(len(s.get("cancelled_admissions") or []) for s in sess)
         if cancelled:
             seg.append(f"{cancelled} observed queued admission(s) cancelled")
+        term = sum(len(s.get("already_terminal_admissions") or []) for s in sess)
+        if term:
+            seg.append(f"{term} observed queued admission(s) already terminal (not cancelled)")
         parts.append("canonical gateway cancel: " + "; ".join(seg)
                      + " — hold_queue is a temporary shield, nothing claimed about "
                      "future arrivals")

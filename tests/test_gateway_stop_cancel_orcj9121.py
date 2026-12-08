@@ -165,20 +165,22 @@ def adm(aid, status, gen=None):
 
 class FakeGateway:
     """Scripted rpc: pops scripted dicts (raise Exceptions propagate, callables
-    compute), then repeats `tail` forever. Records (method, kwargs, probe)."""
+    compute), then repeats `tail` forever. Records (method, kwargs, probe) —
+    the ATTEMPTED call is logged BEFORE dispatch: an exhausted script must not
+    hide a spurious call (HOLD 7522212882: the log-after-dispatch order kept
+    the dial-after-refusal mutant alive)."""
     def __init__(self, script, tail=None, probe=None):
         self.script, self.tail, self.probe = list(script), tail, probe
         self.calls = []
     async def rpc(self, method, **kw):
+        self.calls.append((method, dict(kw), self.probe() if self.probe else None))
         item = self.script.pop(0) if self.script else self.tail
         if item is None:
             raise AssertionError(f"fake gateway script exhausted at {method}")
         if isinstance(item, Exception):
-            self.calls.append((method, dict(kw), self.probe() if self.probe else None))
             raise item
         if callable(item):
             item = item(method, kw)
-        self.calls.append((method, dict(kw), self.probe() if self.probe else None))
         return item
 
 WN = door._wake_native()
@@ -232,6 +234,8 @@ check("A the observed queued admission is explicitly cancelled",
       fake.calls)
 check("A settled is reported only from the idle readback",
       "settled" in note and "temporary shield" in note, note)
+check("A the cancelled-admission count is pinned exactly (not suppressible)",
+      "1 observed queued admission(s) cancelled" in note, note)
 check("A the stop marker is written before the control RPC (audit order)",
       fake.calls and fake.calls[0][2]["stop_request"] is True, fake.calls[:1])
 check("A the stop verb stays ok and keeps its handoff wording",
@@ -417,6 +421,8 @@ check("J a revival on an OBSERVED admission is independently attributable and re
       and fake.calls[4][1].get("execution_generation") == 8, methods(fake))
 check("J the revived settle is reported as revived then settled",
       "revived" in json.dumps(out8).lower() and "settled" in json.dumps(out8), json.dumps(out8))
+check("J a claim-raced 'started' receipt is not tallied as cancelled",
+      "observed queued admission(s) cancelled" not in json.dumps(out8), json.dumps(out8))
 
 fake = FakeGateway([snap("sess-b", True, 7, [adm("A7", "started")]),
                     {"status": "interrupted"},
@@ -564,10 +570,56 @@ try:
 finally:
     restore_alive()
 note = json.dumps(out17)
-check("O a same-title replacement after the marker is never interrupted",
-      "sess-repl" not in sids(fake), (methods(fake), sids(fake)))
+check("O a same-title replacement after the marker is never interrupted (zero RPCs attempted)",
+      fake.calls == [] and "sess-repl" not in sids(fake), (methods(fake), sids(fake)))
 check("O the custody change is refused as an unverified canonical turn, not a settle",
       "custody changed" in note and "settled" not in note and "never dialled" in note, note)
+
+# ========== P: the receipt and the drained queue, not the RPC's ok ==========
+# Blocker 3 (HOLD 7522212882): the canonical handler returns the CURRENT
+# admission receipt (already-terminal and claim-race cases included), and a
+# successful RPC is not a cancelled admission. Idle is not queue drain: a
+# settled verdict must account for the receipt AND the post-action pending
+# state under the same deadline; refusal, missing evidence and budget
+# exhaustion never become success.
+rid13, r13 = make_run("gsp", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                    pid=stub_child(f"wf:{i}:b#a0"))})
+for _tag, _rcpt in (("terminal", {"admission_id": "Q6", "status": "terminal"}),
+                    ("completed", {"admission_id": "Q6", "status": "completed"}),
+                    ("missing-status", {"admission_id": "Q6"})):
+    wipe_sessions(); seed_session(f"wf:{rid13}:b#a0", "sess-b")
+    fake = FakeGateway([snap("sess-b", True, 5, [adm("Q6", "queued")]),
+                        {"status": "interrupted"}, _rcpt,
+                        snap("sess-b", False, 5, [adm("Q6", "terminal")])])
+    with_alive((True,))
+    try:
+        with dialing(fake):
+            outp = door.act_stop({"run_id": rid13})
+    finally:
+        restore_alive()
+    note = json.dumps(outp)
+    check(f"P1 {_tag} receipt: read as what it says, never tallied as cancelled",
+          "observed queued admission(s) cancelled" not in note
+          and (("1 observed queued admission(s) already terminal" in note)
+               if _tag != "missing-status" else "already terminal" not in note), note)
+
+rid14, r14 = make_run("gsp2", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                     pid=stub_child(f"wf:{i}:b#a0"))})
+wipe_sessions(); seed_session(f"wf:{rid14}:b#a0", "sess-b")
+fake = FakeGateway([snap("sess-b", True, 5, [adm("Q6", "queued")]),
+                    {"status": "interrupted"},
+                    GatewayRPCError("permission_denied"),
+                    snap("sess-b", False, 5, [adm("Q6", "queued")])])
+with_alive((True,))
+try:
+    with dialing(fake):
+        outq = door.act_kill({"run_id": rid14, "node": "b"})
+finally:
+    restore_alive()
+note = json.dumps(outq)
+check("P2 a refused cancel that leaves the observed admission queued never reports settled",
+      "settled" not in note and "queue_not_drained" in note and "lane kill recorded" in note,
+      (methods(fake), note))
 
 for _p in CHILDREN:
     try:
