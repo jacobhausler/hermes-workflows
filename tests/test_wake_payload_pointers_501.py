@@ -130,6 +130,24 @@ def field(text, name):
     return val
 
 
+def pointer_keys(text):
+    """The ordered key names of the protocol segment, parsed EXACTLY: each
+    value is one JSON token, walked with raw_decode, so a value can never
+    masquerade as a key. The agent-bytes lane (C) review: the run.partial pin
+    must keep failing on an UNEXPECTED extra pointer — an exact key list, not
+    a presence check."""
+    proto = text.split(" \u2014 ", 1)[0]
+    dec = json.JSONDecoder()
+    keys = []
+    i = proto.index("] ") + 2                    # after "[runner-authored/v1] "
+    while i < len(proto):
+        eq = proto.index("=", i)
+        keys.append(proto[i:eq])
+        _val, end = dec.raw_decode(proto[eq + 1:])
+        i = eq + 1 + end + 1                     # value + the one separating space
+    return keys
+
+
 try:
     hermetic_env()
 
@@ -232,6 +250,11 @@ try:
                   field(t, "run_dir") == str(r)
                   and (field(t, "digest") or {}).get("counts", {}).get("failed") == 1,
                   t[:240])
+            # the review's restored protection: EXACTLY these keys — an
+            # unexpected extra pointer on run.partial fails the pin
+            check("run.partial carries exactly the allowed pointer keys (no extras)",
+                  pointer_keys(t) == ["run_id", "event", "digest", "run_dir"],
+                  str(pointer_keys(t)))
         else:
             check("gate.held body stays template-verbatim (E13 pointers ride before it)",
                   _post == wf._WAKE_TEMPLATES[ev], t[:200])

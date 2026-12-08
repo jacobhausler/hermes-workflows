@@ -16,7 +16,14 @@ bump: minor
   fixture): run.done 576→608 B, run.failed 884→1,047 B, keyed run.partial
   382→541 B — all three still under 1.1 KB; the follow-up status they no longer
   force is 6.1 KB on the same 40-node fixture after #842's clocks_template
-  fold (18.8 KB before it). The run.partial render pin in
+  fold (18.8 KB before it). Review pass (M1/M2): the counts ride the read
+  model's OWN derivation through its shared helpers (`workflow_nodes`,
+  `node_rec`, `prune_states`, graph from disk) so the digest never
+  disagrees with `status` for the same final state — an `on_exit` agent is
+  never verdict math and pruned-but-uncommitted nodes read skipped on both
+  sides — and the digest is computed ONCE PER WAKE INSTANCE (memo on the
+  instance identity), not once per retry-ladder attempt. The run.partial
+  render pin in
   tests/test_wake_payload_pointers_501.py is a sanctioned delta (same
   accommodation E13 made for gate.held); contract witnessed by
   tests/test_wake_digest_agentbytes.py (RED on 25edf80c, 17/17 GREEN). Note:

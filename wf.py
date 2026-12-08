@@ -1935,8 +1935,19 @@ def _wake_failed_node_logs(run, graph):
 _TERMINAL_DIGEST_MAX_FAILED = 5
 _TERMINAL_DIGEST_MAX_BYTES = 640
 
+# The once-per-WAKE memo (review finding (a)): the terminal retry ladder
+# re-drives ONE notify decision several times, and the digest must be computed
+# once per wake INSTANCE, not once per attempt (the reviewer measured it
+# recomputed per attempt: 9.8 ms at 400 nodes each time). The key IS the
+# instance identity (run, event, tid): a ladder retry re-drives the same tid,
+# while an amend landing mid-send mints a NEW one (rev/graph-fingerprint feed
+# the discriminant), so the memo can never freeze a digest against a
+# re-decided instance. Single entry: bounded by construction; a different
+# wake evicts the previous one.
+_TERMINAL_DIGEST_MEMO = [None, None]   # [key, digest]
 
-def _terminal_digest(run, graph):
+
+def _terminal_digest(run, graph=None):
     """The compact terminal facts for a run.done/run.partial/run.failed wake.
 
     The wake text alone forced a follow-up `status` on the most common
@@ -1944,11 +1955,24 @@ def _terminal_digest(run, graph):
     88% of journey J1's bytes — existed ONLY because run.done carried no
     digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
     (#501/est-mnd position, see the authority-law block above): counts by
-    node disposition over the CURRENT graph through the ONE validity rule
-    node_rec (a stale or absent record reads pending, never as a fact), and
-    the failed/partial node ids with their error_class — the harvest death
-    cause a repair/amend decision needs (counts carry the exact
-    dispositions; `failed` names the nodes that are not done and why).
+    node disposition plus the failed/partial node ids with their error_class
+    — the harvest death cause a repair/amend decision needs (counts carry
+    the exact dispositions; `failed` names the nodes that are not done and
+    why).
+
+    PARITY LAW (review M1/M2): the digest must never disagree with what
+    `status` reports for the same final state — an agent acting on the wake
+    without a status call is the whole point. The counts therefore ride the
+    read model's OWN derivation, by calling its shared helpers in its own
+    order, never a copy of the logic: the graph is read from disk (the one
+    source run_state reads — a caller-passed graph can be a boot-time
+    snapshot a mid-send amend already superseded), `wfcommon.workflow_nodes`
+    applies the verdict filter (#129: an `on_exit` agent is diagnostics,
+    never verdict math — M1), `node_rec` is the ONE validity rule (a stale
+    or absent record reads pending, never as a fact), and
+    `wfcommon.prune_states` applies the derived view (pruned-but-UNCOMMITTED
+    nodes read skipped exactly as the read model derives them — M2). `byid`
+    is built from the STORED nodes, as run_state builds it.
 
     Bounded whatever the graph size: at most _TERMINAL_DIGEST_MAX_FAILED
     listed entries, and entries are dropped (the count `failed_more` keeps
@@ -1960,24 +1984,26 @@ def _terminal_digest(run, graph):
     verdict line reports its own delivery), and a pre-wake copy would exclude
     this very wake. Never raises into the run loop."""
     try:
-        nodes = (graph or {}).get("nodes")
-        if not isinstance(nodes, list):
-            nodes = (jload(run / "graph.json", {}) or {}).get("nodes")
-        if not isinstance(nodes, list):
+        stored = jload(run / "graph.json", {}) or {}
+        nodes = [n for n in (stored.get("nodes") or [])
+                 if isinstance(n, dict) and n.get("id")]
+        if not nodes:
             return None
-        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
-        if not byid:
-            return None
-        counts, failed = {}, []
+        byid = {n["id"]: n for n in nodes}
+        verdict = wfcommon.workflow_nodes({**stored, "nodes": nodes})
+        states, recs = {}, {}
         memo = {}
-        for n in nodes:
-            if not isinstance(n, dict) or not n.get("id"):
-                continue
+        for n in verdict:
             st, rec = node_rec(run, n, byid, memo=memo)
+            states[n["id"]] = st
+            recs[n["id"]] = rec
+        prune_states(verdict, states)   # the read model's derived view, shared
+        counts, failed = {}, []
+        for nid, st in states.items():
             counts[st] = counts.get(st, 0) + 1
-            if st in ("failed", "partial") and isinstance(rec, dict):
-                ent = {"node": n["id"]}
-                ec = rec.get("error_class")
+            if st in ("failed", "partial"):
+                ent = {"node": nid}
+                ec = (recs.get(nid) or {}).get("error_class")
                 if isinstance(ec, str) and ec:
                     ent["error_class"] = ec
                 failed.append(ent)
@@ -1992,6 +2018,18 @@ def _terminal_digest(run, graph):
         return digest
     except Exception:
         return None
+
+
+def _terminal_digest_for_wake(run, event, tid):
+    """The digest for ONE wake instance — memoised on the instance identity
+    (run, event, tid) so the terminal retry ladder pays for it once per wake,
+    not once per attempt. See _TERMINAL_DIGEST_MEMO."""
+    key = (str(run), event, tid)
+    if _TERMINAL_DIGEST_MEMO[0] == key:
+        return _TERMINAL_DIGEST_MEMO[1]
+    dg = _terminal_digest(run)
+    _TERMINAL_DIGEST_MEMO[:] = [key, dg]
+    return dg
 
 
 def _wake_identity(run, event, key, graph=None):
@@ -3279,9 +3317,12 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         # agent-bytes lane (C): the terminal digest — computed AFTER the
         # discriminant (identity/dedupe read nothing it carries), rendered
         # through the SAME inert JSON-quoted pointer position; an unresolvable
-        # digest is absent, never fabricated.
+        # digest is absent, never fabricated. ONCE PER WAKE INSTANCE: the
+        # memo key is the instance identity (run, event, tid), so the retry
+        # ladder re-drives zero recomputes and a mid-send amend (new tid)
+        # never inherits a frozen digest.
         if event in ("run.done", "run.partial", "run.failed"):
-            _dg = _terminal_digest(run, graph)
+            _dg = _terminal_digest_for_wake(run, event, tid)
             if _dg:
                 ptr_pairs.append(("digest", _dg))
         # run_dir rides the partial close too: its body points at the budget

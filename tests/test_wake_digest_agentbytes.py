@@ -21,15 +21,30 @@ identity/dedupe ride the unchanged notify path):
   * run.partial carries run_dir + counts;
   * the digest is BOUNDED: 30 failed nodes out of 40 serialise under the
     byte cap, list at most the cap, and `failed_more` keeps the total exact;
-  * STALE records are not facts: a stale failed record reads pending and
+  * stale records are not facts: a stale failed record reads pending and
     never contributes a failed entry;
   * honest absence: no graph resolvable => no digest field, wake recorded;
   * the template body after the separator stays verbatim for all three;
   * dedupe/identity untouched: a second notify of the SAME decision adds no
     row (the digest is computed after the discriminant and feeds nothing).
 
+PARITY LAW (review M1/M2 — the digest must never disagree with what `status`
+reports for the same final state, because acting on the wake without a
+status call is the whole point): the counts ride the read model's OWN
+derivation through its shared helpers — the graph from disk, `workflow_nodes`
+(the verdict filter: an `on_exit` agent is diagnostics, never verdict math —
+M1), `node_rec` (the ONE validity rule), `prune_states` (the derived view:
+pruned-but-UNCOMMITTED nodes read skipped — M2) — and the battery below
+asserts digest counts == the `run_state` node-status histogram for done,
+partial, failed, skipped-via-`when`, on_exit, the abort path, pruned-
+uncommitted, a fan-out with a failed item, and a redriven run. The digest is
+also computed ONCE PER WAKE INSTANCE (memo on the instance identity), not
+once per retry-ladder attempt.
+
 RED on base (25edf80c): no digest field exists on any terminal wake and
-run.partial carries no run_dir, so every check below fails.
+run.partial carries no run_dir, so every check below fails. The M1/M2
+repro checks additionally fail at 7e7375c1 (the pre-fix digest counted the
+stored graph verbatim and never derived prune-skips).
 """
 import json
 import os
@@ -84,15 +99,21 @@ def wake(r, event, key=None, graph=None):
         return []
 
 
-def mk_run(run_id, nodes, records):
+def mk_run(run_id, nodes, records, events=None, on_exit=None):
     """A run dir with graph.json(nodes) + committed node records, crafted under
     the door's own efp law (the 501 idiom; `_stale` pins an amend-invalidated
-    commit)."""
+    commit). `events` writes an events.jsonl; `on_exit` declares the terminal
+    postmortem agent (the M1 repro shape)."""
     r = tmp / run_id
     (r / "nodes").mkdir(parents=True)
     (r / "gates").mkdir()
     graph = {"name": run_id, "nodes": nodes}
+    if on_exit:
+        graph["on_exit"] = on_exit
     (r / "graph.json").write_text(json.dumps(graph))
+    if events:
+        (r / "events.jsonl").write_text(
+            "".join(json.dumps(e) + "\n" for e in events))
     (r / "run.json").write_text(json.dumps(
         {"hermes_bin": "fake", "concurrency": 1, "node_timeout": 60, "owner": OWNER}))
     byid = {n["id"]: n for n in nodes}
@@ -235,6 +256,128 @@ try:
     n2 = len([x for x in (r / "wake.jsonl").read_text().splitlines() if x.strip()])
     check("a settled instance writes nothing (no new row, verdict delivered)",
           v8 == "delivered" and n2 == n1, f"{v8} {n1}->{n2}")
+
+    # ---- 9. REVIEWER REPRO M1: on_exit is diagnostics, never verdict math ----
+    # The abort/crash paths hand notify the STORED graph (on_exit included);
+    # the digest must count exactly what run_state counts: 7e7375c1 gave
+    # {done:2} against a status total of 1 (the postmortem agent counted).
+    nodes9 = [agent("a"), agent("bye", after=["a"])]
+    r9, g9 = mk_run("d9", nodes9,
+                     {"a": {"status": "done", "output": {}, "ms": 5},
+                      "bye": {"status": "done", "output": {}, "ms": 5}},
+                     events=[{"event": "run.failed"}], on_exit="bye")
+    t9 = wake(r9, "run.failed", graph=g9)[-1]["text"]
+    dg9 = field(t9, "digest")
+    st9 = wfcommon.run_state(r9, telemetry=False)
+    hist9 = {}
+    for v in st9["nodes"].values():
+        hist9[v["status"]] = hist9.get(v["status"], 0) + 1
+    check("M1 repro: on_exit excluded — digest counts == status histogram",
+          dg9 and dg9.get("counts") == hist9 == {"done": 1},
+          f"digest={dg9} hist={hist9}")
+    check("M1 repro: digest total == status total",
+          dg9 and sum(dg9["counts"].values()) == st9["total"] == 1,
+          f"{dg9} total={st9['total']}")
+
+    # ---- 10. REVIEWER REPRO M2: pruned-but-UNCOMMITTED reads skipped ----
+    # The runner died before committing the prune-skips; run_state derives
+    # them, the digest must derive them through the SAME shared helper.
+    # 7e7375c1 gave {skipped:1, pending:2} against state {skipped:3}.
+    nodes10 = [agent("a"), agent("b", after=["a"]), agent("c", after=["b"])]
+    r10, g10 = mk_run("d10", nodes10,
+                      {"a": {"status": "skipped", "output": {"skipped": "when false"}}})
+    t10 = wake(r10, "run.failed", graph=g10)[-1]["text"]
+    dg10 = field(t10, "digest")
+    st10 = wfcommon.run_state(r10, telemetry=False)
+    hist10 = {}
+    for v in st10["nodes"].values():
+        hist10[v["status"]] = hist10.get(v["status"], 0) + 1
+    check("M2 repro: prune derivation — digest counts == status histogram",
+          dg10 and dg10.get("counts") == hist10 == {"skipped": 3},
+          f"digest={dg10} hist={hist10}")
+
+    # ---- 11. the PARITY battery: digest counts == run_state for every shape ----
+    def parity(label, rid, nodes, records, event, key=None, **mkw):
+        r, g = mk_run(rid, nodes, records, **mkw)
+        t = wake(r, event, key=key, graph=g)[-1]["text"]
+        dg = field(t, "digest")
+        st = wfcommon.run_state(r, telemetry=False)
+        hist = {}
+        for v in st["nodes"].values():
+            hist[v["status"]] = hist.get(v["status"], 0) + 1
+        check(f"parity/{label}: digest counts == status histogram",
+              dg is not None and dg.get("counts") == hist,
+              f"digest={dg} hist={hist}")
+        check(f"parity/{label}: digest total == status total",
+              dg is not None and sum(dg["counts"].values()) == st["total"],
+              f"{dg} total={st['total']}")
+
+    parity("done", "dp1", [agent("a"), agent("b")],
+           {"a": {"status": "done", "output": {}, "ms": 5},
+            "b": {"status": "done", "output": {}, "ms": 5}}, "run.done")
+    parity("partial", "dp2", [agent("a"), agent("h")],
+           {"a": {"status": "done", "output": {}, "ms": 5},
+            "h": {"status": "partial", "error": "died post-answer",
+                  "error_class": "cap_exhausted", "output": {"ok": True}}}, "run.done")
+    parity("failed node", "dp3", [agent("a"), agent("b")],
+           {"a": {"status": "done", "output": {}, "ms": 5},
+            "b": {"status": "failed", "error": "x", "error_class": "transport"}},
+           "run.failed", key="aborted by b")
+    parity("skipped via when", "dp4", [agent("a"), agent("b")],
+           {"a": {"status": "skipped", "output": {"skipped": "when false"}},
+            "b": {"status": "done", "output": {}, "ms": 5}}, "run.done")
+    parity("on_exit present", "dp5", [agent("a"), agent("bye", after=["a"])],
+           {"a": {"status": "done", "output": {}, "ms": 5},
+            "bye": {"status": "done", "output": {}, "ms": 5}},
+           "run.failed", on_exit="bye", events=[{"event": "run.failed"}])
+    parity("abort path", "dp6", [agent("a"), agent("b"), agent("c")],
+           {"a": {"status": "done", "output": {}, "ms": 5},
+            "b": {"status": "failed", "error": "x", "error_class": "transport"}},
+           # c: NO record (a node that never committed reads pending on both sides)
+           "run.failed", key="aborted by b")
+    parity("pruned-uncommitted", "dp7", [agent("a"), agent("b", after=["a"]),
+                                          agent("c", after=["b"])],
+           {"a": {"status": "skipped", "output": {"skipped": "when false"}}},
+           "run.failed")
+    parity("fan-out failed item", "dp8",
+           [{"id": "lanes", "type": "agent", "goal": "audit {item}",
+             "fanout": {"items": ["x", "y"]}}, agent("tail", after=["lanes"])],
+           {"lanes": {"status": "failed", "error": "quorum not met",
+                      "error_class": "quorum",
+                      "output": {"all_results": [
+                          {"item": "x", "status": "done"},
+                          {"item": "y", "status": "failed", "error_class": "timeout"}]}}},
+           # tail: NO record (its fan-out parent failed, so it never committed)
+           "run.failed", key="graph stuck")
+    parity("redriven run", "dp9", [agent("a"), agent("b")],
+           {"a": {"status": "done", "output": {}, "ms": 5, "attempts": 2},
+            "b": {"status": "done", "output": {}, "ms": 5, "attempts": 2}},
+           "run.done", events=[{"event": "node.failed", "node": "a"},
+                               {"event": "node.retry", "node": "a",
+                                "error_class": "transport"}])
+
+    # ---- 12. once per WAKE INSTANCE: the memo, keyed on the identity ----
+    from unittest.mock import patch as _patch
+    calls = {"n": 0}
+    real_dg = wf._terminal_digest
+
+    def counting(run, graph=None):
+        calls["n"] += 1
+        return real_dg(run, graph)
+
+    r12, g12 = mk_run("d12", [agent("a")], {"a": {"status": "done", "output": {}, "ms": 5}})
+    disc12 = wf._wake_identity(r12, "run.done", None, g12)
+    tid12 = wf._wake_tid(r12.name, "run.done", disc12)
+    with _patch.object(wf, "_terminal_digest", counting):
+        d_a = wf._terminal_digest_for_wake(r12, "run.done", tid12)
+        d_b = wf._terminal_digest_for_wake(r12, "run.done", tid12)   # a ladder retry
+        check("one instance returns the SAME digest object (memo hit)",
+              d_a is d_b and d_a is not None, f"{d_a}")
+        check("the digest is computed ONCE per instance, not per attempt",
+              calls["n"] == 1, str(calls["n"]))
+        d_c = wf._terminal_digest_for_wake(r12, "run.done", tid12 + "x")
+        check("a NEW instance identity recomputes (no frozen digest across re-decisions)",
+              calls["n"] == 2 and d_c is not d_a, str(calls["n"]))
 
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
