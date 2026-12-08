@@ -137,7 +137,19 @@ h.check("ACCEPT(4b) recovery is E2E, phase B(i): the storm-ended run is REDRIVAB
 h.wf_run("scf34-two", {"WF_SEATS_DIR": SEATS_B, "FAKE_MODE": "create_fail",
                        "FAKE_CREATE_FAILS": "0",
                        "FAKE_ATTEMPT_DIR": str(HOME / "att-two")}, timeout=120)
-recB = h.rec_of(r_t, "a")
+# The record is the drive's LAST committed bytes, and a loaded host can make
+# the first read after the drive return land before it settles (the #865
+# review saw `status: running` at exactly this line on a CI lane). Wait for
+# the terminal record with a bounded deadline — the spawn-ledger witness
+# shape the T13 leg of test_amend_reload_observed_sy34250.py uses (deadline,
+# re-read, short sleep) — and assert once on what actually settled.
+_endB = time.time() + 30
+while True:
+    recB = h.rec_of(r_t, "a")
+    if (recB.get("status") in ("done", "failed", "partial", "skipped")
+            or time.time() >= _endB):
+        break
+    time.sleep(0.05)
 h.check("ACCEPT(4c) recovery is E2E, phase B(ii): driving THAT SAME RUN after the "
         "storm window lapsed re-gates green and the fan node COMPLETES (the "
         "re-drive of a create-stormed run converges once the arm ages out — "
