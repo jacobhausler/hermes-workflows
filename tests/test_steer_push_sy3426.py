@@ -135,6 +135,7 @@ def live_child_run(name):
     committed running record + a stub process carrying the launched title.
     The door sees the runner alive through the RUNNING patch (0924 (c) twin)."""
     rid, r = make_run(name, node_recs={"a": {"status": "done", "output": {"ok": True}}})
+    (r / "events.jsonl").write_text(json.dumps({"event": "run.started"}) + "\n")
     title = f"wf:{rid}:b#a1"
     pid = stub_child(title)
     graph = json.loads((r / "graph.json").read_text())

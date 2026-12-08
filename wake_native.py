@@ -226,3 +226,57 @@ def deliver(sid, text, tid, home):
     if result.get("status") in ACCEPTED_STATES:
         return {"outcome": "delivered", "schema": SCHEMA, **result}
     return {"outcome": "retry", "reason": "receipt_not_accepted"}
+
+
+#: est-sy342.6: the steer-push seam. Bounded so a push can never hold the door
+#: longer than the operator's steering call should wait; the caller falls back
+#: to the queue on any non-delivery.
+STEER_TIMEOUT_S = 15.0
+#: session.steer answers CanonicalCorrectionAck; 'queued' is the accepted
+#: verdict (core methods_session_interrupt: a live agent splices the text into
+#: its next tool result). 'redirected' rides the same fact for a redirect-
+#: capable agent. Anything else — 'rejected' (no agent live to see it) or an
+#: unrecognised shape — is NOT delivered: the caller queues the line.
+STEER_ACCEPTED_STATES = frozenset({"queued", "redirected"})
+
+
+def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEOUT_S):
+    """Push one steering line into a LIVE session through session.steer.
+
+    The transport half of the door's steer-push (est-sy342.6): the door has
+    proven a live child and the session row's generation; this fires the RPC
+    and reports. The shape mirrors deliver(): synchronous, discovery through
+    the owner endpoint, ONE event loop with a bounded wait_for — the door's
+    handler runs on a worker thread (same law as the route ping's subprocess
+    wall), so the gateway's event loop never waits on it. NEVER raises: every
+    failure maps to delivered=False with a bounded reason code (secret-leak
+    law: raw exception prose never rides out), so the caller's queue fallback
+    is the honest degradation. A timeout is the one outcome that may ALSO have
+    landed — timed_out says so (a repeated steer line is harmless, a lost one
+    is not), and the caller must not claim the line vanished from the push."""
+    async def _push(endpoint):
+        async with _connect(endpoint) as client:
+            return await client.rpc("session.steer", session_id=session_id,
+                                    text=text,
+                                    execution_generation=execution_generation,
+                                    _timeout=timeout)
+    try:
+        endpoint = discover(home)
+        if endpoint is None:
+            return {"delivered": False, "reason": "no_endpoint"}
+        ack = asyncio.run(asyncio.wait_for(_push(endpoint), timeout=timeout))
+    except (asyncio.TimeoutError, TimeoutError):
+        return {"delivered": False, "reason": "push_timeout", "timed_out": True}
+    except NativeAdmissionError as exc:
+        # reason is minted locally (discovery verdict or refused_no_endpoint):
+        # bounded by construction, never remote prose.
+        return {"delivered": False, "reason": exc.reason}
+    except Exception as exc:
+        code = _reason(exc)
+        return {"delivered": False, "reason": code or "transport_error"}
+    status = ack.get("status") if isinstance(ack, dict) else None
+    if status in STEER_ACCEPTED_STATES:
+        return {"delivered": True, "status": status}
+    s = str(status or "missing")
+    return {"delivered": False,
+            "reason": f"ack_{s}" if _BOUNDED_CODE.match(s) else "unknown_ack"}

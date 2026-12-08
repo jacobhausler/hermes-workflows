@@ -5149,6 +5149,110 @@ def act_release_lock(args):
                        "references/operations.md; do NOT retry-loop this verb.")
     return out
 
+_WAKE_NATIVE = None
+#: est-sy342.6 R4: the push RPC's bound — the door must never wait longer on
+#: a steer-push than this; the queue fallback is always reachable.
+STEER_PUSH_TIMEOUT_S = 15.0
+STEER_PUSH_DB_TIMEOUT_S = 2.0
+
+def _wake_native():
+    """Bind the sibling wake_native.py by path at first use (the same sibling-
+    binding law as _common; est-sy342.6: the steer-push transport lives there,
+    beside the session.resume client). Returns the module, or None when it
+    cannot be loaded — the seam maps that to not-delivered, never a raise."""
+    global _WAKE_NATIVE
+    if _WAKE_NATIVE is None:
+        try:
+            _wn_spec = importlib.util.spec_from_file_location(
+                "_hermes_workflows_wake_native",
+                Path(__file__).resolve().parent / "wake_native.py")
+            if _wn_spec is None or _wn_spec.loader is None:
+                return None
+            _mod = importlib.util.module_from_spec(_wn_spec)
+            _wn_spec.loader.exec_module(_mod)
+            _WAKE_NATIVE = _mod
+        except Exception:
+            return None
+    return _WAKE_NATIVE
+
+def _steer_session_row(title):
+    """The state.db half of the steer-push fence (est-sy342.6 R2): exactly one
+    open (ended_at null) sessions row under the launched title, carrying its
+    runtime_generation. Returns ((session_id, generation), None) or
+    (None, the honest reason). Read-only through the ONE sessions-ro site; any
+    DB failure is a reason, never a raise — a locked or unreadable seat DB
+    means the push does not happen and the queue path serves (a profile-
+    routed child's row lives in another home: no row here, same safe
+    degradation to the queue)."""
+    import sqlite3
+    try:
+        db = Path(_common.hermes_home()) / "state.db"
+        if not db.exists():
+            return None, "no state.db under the seat home"
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True,
+                            timeout=STEER_PUSH_DB_TIMEOUT_S)
+        try:
+            rows = c.execute(
+                "select id, runtime_generation from sessions "
+                "where title=? and ended_at is null", (title,)).fetchall()
+        finally:
+            c.close()
+    except Exception as exc:
+        return None, f"state.db lookup failed ({type(exc).__name__})"
+    if not rows:
+        return None, "no open session row for the launched title"
+    if len(rows) > 1:
+        return None, f"{len(rows)} open session rows for the launched title (ambiguous)"
+    sid, gen = rows[0]
+    if not isinstance(sid, str) or not sid:
+        return None, "open session row carries no id"
+    if not isinstance(gen, int) or isinstance(gen, bool):
+        return None, "session row carries no runtime_generation (never steer without it)"
+    return (sid, gen), None
+
+def _steer_push(r, node_id, text):
+    """est-sy342.6: the steer-push DELIVERY — one helper doing the lookup, the
+    fence and the RPC; the single seam a test replaces. A push is attempted
+    only on a child verified live under the existing spawn-record law
+    (spawn_record_live) whose launched title resolves to exactly one open
+    session row (R2); execution_generation is that row's runtime_generation,
+    never guessed. The RPC runs OUTSIDE the graph lock with a bounded timeout
+    through the wake_native transport (the door's other blocking calls are
+    bounded sync-on-worker-thread too — the route ping's wall, the native
+    wake's deliver). Returns {"delivered": True, "session_id": sid} or
+    {"delivered": False, "reason": ..., ["timed_out": True]}. NEVER raises:
+    every miss — no identity, ambiguous rows, missing endpoint, missing
+    import, RPC refusal, timeout, unknown answer — is a not-delivered verdict
+    the caller queues (R4); a timeout may have landed on both channels, and
+    the caller's event says so: a repeated steer line is harmless, a lost one
+    is not."""
+    try:
+        titles = sorted({i.get("skey") for i in _common.spawn_record_live(r, node_id)
+                         if isinstance(i.get("skey"), str) and i.get("skey")})
+        if not titles:
+            return {"delivered": False, "reason": "no live spawn identity"}
+        if len(titles) > 1:
+            return {"delivered": False,
+                    "reason": f"{len(titles)} live child titles (ambiguous lane)"}
+        wn = _wake_native()
+        if wn is None:
+            return {"delivered": False, "reason": "wake_native unavailable"}
+        ident, why = _steer_session_row(titles[0])
+        if ident is None:
+            return {"delivered": False, "reason": why}
+        sid, gen = ident
+        res = wn.steer_push(sid, text, gen, _common.hermes_home(),
+                            timeout=STEER_PUSH_TIMEOUT_S)
+        if res.get("delivered"):
+            return {"delivered": True, "session_id": sid}
+        out = {"delivered": False, "reason": str(res.get("reason") or "not delivered")}
+        if res.get("timed_out"):
+            out["timed_out"] = True
+            out["reason"] = "push timed out"
+        return out
+    except Exception as exc:
+        return {"delivered": False, "reason": f"push error ({type(exc).__name__})"}
+
 def act_steer(args):
     # est-cl7t: steering admission for a lane kill. cmd=kill is NOT steering text —
     # it is the node-targeted kill (act_kill). Without this door an empty
@@ -5199,8 +5303,27 @@ def act_steer(args):
                          "so the text would never be delivered; amend is the correct verb to make it eligible again"}
     # #19 (est-19k9w): optional CAS — steering text must not be queued against a
     # graph revision the caller never saw (the node set / defs may have moved).
-    # The append happens under the same lock as the check, and a refusal writes
-    # NOTHING: no inbox line, no steer.queued event, gate files untouched.
+    # est-sy342.6 R1: the gate runs BEFORE any delivery — a stale-head refusal
+    # writes nothing and pushes nothing, exactly as the single lock block did.
+    with _graph_lock(r):
+        _stale = _revision_cas(r, args)
+    if _stale:
+        return _stale
+    # est-sy342.6 R2/R4: the push rides a verified live child only, OUTSIDE the
+    # graph lock, bounded; every miss falls back to the queue below, never a
+    # raise. A delivered line is NOT also written to the inbox (R3: one
+    # mechanism per line — it would otherwise bake into a later spawn as well).
+    pushed = None
+    if node_status == "running":
+        pushed = _steer_push(r, node["id"], args.get("text", ""))
+        if pushed.get("delivered"):
+            _common.append_event(r, "steer.delivered", node=node["id"],
+                                 chars=len(args.get("text", "") or ""),
+                                 session_id=pushed.get("session_id"))  # R5
+            return {"ok": True,
+                    "delivery": f"delivered into the live session of {node['id']} "
+                                f"(session.steer, bounded {STEER_PUSH_TIMEOUT_S:.0f} s); "
+                                f"the text lands in that session's next tool result"}
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:
@@ -5208,8 +5331,16 @@ def act_steer(args):
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}) + "\n")
-    _common.append_event(r, "steer.queued", node=node["id"],
-                         chars=len(args.get("text", "") or ""))  # #17: the door logs the queue
+    # #17: the door logs the queue; R5: when a push was TRIED and did not
+    # deliver, the event says why (R4: a timed-out push may have landed on both
+    # channels — the row says so; a repeated steer line is harmless, a lost one
+    # is not).
+    _ev = {"node": node["id"], "chars": len(args.get("text", "") or "")}
+    if pushed is not None:
+        _ev["push_reason"] = pushed.get("reason")
+        if pushed.get("timed_out"):
+            _ev["push_timed_out"] = True
+    _common.append_event(r, "steer.queued", **_ev)
     if node_status == "running":
         # A verified live child pulls at its NEXT inbox call; lines it never
         # pulled are still baked into the node's next spawn. Both facts, no hedging.
