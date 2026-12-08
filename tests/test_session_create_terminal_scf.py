@@ -2,7 +2,10 @@
 """est-sy342.2 / est-sy342.34 — the titled-session create death under the
 est-sy342.34 contract: TYPED and TRANSIENT-UNDER-LADDER, and a started park
 cannot be stretched by a wall-clock rollback. The refill hold and the
-create-aware door signal are pinned in tests/test_fan_create_retry_scf34.py.
+create-aware door signal are pinned across the create-storm family:
+tests/test_fan_create_retry_scf34.py (retry, ledger shape),
+tests/test_fan_refill_hold_scf34.py (the hold), tests/test_fan_storm_recovery_scf34.py
+(the gate, the recovery) — harness and law map in tests/fan_door_lib.py.
 
 Field history. The #787 review (v2.4.0) made the class terminal at attempt 1
 because a lookup miss cannot prove absence of commit and a re-drive could mint
@@ -65,7 +68,7 @@ MARKER_A = "No session found matching 'wf:r:n:0:x.y#a0' and a new titled session
 
 # Fast schedules everywhere in this file: the CAP is a count law, not a clock
 # law, and the per-file wall is a hang guard — the hold's TIME assertions live
-# in test_fan_create_retry_scf34.py.
+# in test_fan_refill_hold_scf34.py.
 FAST_BACKOFF = {"base": 0.2, "ceiling": 1}
 
 def mk(run_id, nodes, **meta):
