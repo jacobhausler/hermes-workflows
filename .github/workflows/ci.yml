@@ -28,15 +28,19 @@
 # The check named `gates` is what the merge lane reads; shard lanes are
 # informational.
 #
-# Uniform gates cost LESS than the answer they give, so they run once: the scrub
-# audit and ESM parse stay per lane (seconds each), but the pinned-core pair —
-# clone, install, `hermes plugins validate` — measures ~97 s and is a pure
-# function of the checkout. Eight lanes paid it on their own wall for one verdict
-# (~13 min/pass of duplicated compute), so it moved to its own `plugin-contract`
-# job beside the lanes; the fan-in demands that leg's conclusion by name, so the
-# verdict still reddens the required check rather than merely going yellow. A lane
-# now runs the suite and nothing else, which is the point: the pass wall is the
-# fattest lane's case time (~390 s planned), not that plus someone else's setup.
+# Uniform gates cost LESS than the answer they give, so the redundant copy goes.
+# The pinned-core CLONE and INSTALL stay per lane: they are the suite's dep floor
+# (16 of 552 cases need the core or the `hermes` executable — fold-head pass
+# 47982248943 red exactly those when they were cut, so this is measured, not
+# caution, and a shallow clone is not the answer either: depth-1-by-tag and
+# depth-1-by-SHA both measured SLOWER than blob:none from a real seat, 67.1 s and
+# 76.3 s against 59.6 s, because the fetch is network-bound not object-bound).
+# What is a pure function of the checkout is `hermes plugins validate` — 47 s per
+# lane for one verdict — and that moved to its own `plugin-contract` job beside
+# the lanes; the fan-in demands that leg's conclusion by name, so the verdict
+# still reddens the required check rather than merely going yellow. The join's own
+# tail went the same way: the lane trio and the docs lint were a 153 s serial step
+# after the fan-in for coverage the shards had already banked.
 # Concurrency cancels superseded pushes instead of queueing a second full pass.
 #
 # HERMES_PIN = the CI core pin, tag v0.23.6 (current stable; still carries the
@@ -144,17 +148,35 @@ jobs:
         with:
           node-version: "22"
 
-      # est-3p1ax: no pinned-core checkout and no install here (measured 42 s +
-      # 8 s per lane). They existed solely to host `hermes plugins validate`,
-      # which is a pure function of the checkout and now runs once in
-      # `plugin-contract`, beside the lanes rather than inside them. The suite
-      # does not need a preinstalled core: every case runs against the sandboxed
-      # core the case itself provisions (in-proc cases skip, est-c4q4c), and
-      # tests/test_docs_lint.py leg (3) likewise skips when `import hermes`
-      # fails. Nothing may move back in: a lane's whole job is the suite, so the
-      # pass wall stays the fattest lane's case time and nothing else. The
-      # release-ZIP pair (scripts/pack.py, stdlib-only) also stays out — it runs
-      # in the join, once, against the same rev every lane holds.
+      # est-3p1ax: the pinned core STAYS in every lane because it is the suite's
+      # dep floor, not a convenience: 16 of 552 cases need it — 5 import hermes
+      # directly (test_stop_core_handoff_kwb, test_golden_seat_no_inherited_identity_862,
+      # test_validate_0923, test_shelf_isolation_71, test_tool_bridge_settings_9c41e2b7),
+      # the 11-* integration and dashboard-route cases need the `hermes` executable
+      # and fastapi/pyyaml it brings (test_node_facts, test_settings_route_z717,
+      # test_ship20_inspection_source, test_tiebreak_law_1n7gx and friends). The
+      # fold-head pass 47982248943 proved the cost of guessing: dropping the install
+      # red those 16 across five lanes. What DID move out is `hermes plugins
+      # validate` (47 s per lane), a pure function of the checkout: it runs once in
+      # `plugin-contract`, beside the lanes, and the fan-in demands its conclusion.
+      # The release-ZIP pair (scripts/pack.py, stdlib-only) stays out of the lanes
+      # too — it runs in the join, once, against the rev every lane holds.
+      - name: Checkout pinned hermes-agent
+        run: |
+          git clone --filter=blob:none https://github.com/NousResearch/hermes-agent /tmp/hermes-agent
+          git -C /tmp/hermes-agent checkout "$HERMES_PIN"
+
+      - name: Install pinned hermes (editable, uv override mirror)
+        # Plain pip is blind to core's [tool.uv] override-dependencies: core
+        # v0.22.5 needs Pillow==13.0.0 on py>=3.14 while browser-harness 0.1.13
+        # pins pillow==12.3.0 -> ResolutionImpossible (est-xddra, run 41441923619).
+        # Install with uv and mirror the single override; drop the mirror when
+        # browser-harness allows Pillow 13.
+        run: |
+          python -m pip install -q uv
+          printf 'Pillow==13.0.0\n' > /tmp/hermes-pin-overrides.txt
+          uv pip install --system -e /tmp/hermes-agent --override /tmp/hermes-pin-overrides.txt
+          hermes --version || true
 
       - name: Desktop half parses (ESM)
         run: cp desktop/plugin.js /tmp/plugin.check.mjs && node --check /tmp/plugin.check.mjs
