@@ -12,6 +12,13 @@ completes once its own rows age out of the window.
 The incident, the other laws, and why this case is separate:
 tests/fan_door_lib.py.
 
+TIMING (est-sy342.82 item 3): the amber leg's drive (`DRIVE scf34-door`)
+measures wall = 15.9 s on an idle runner (five replays, 15.8-15.9 s,
+2026-12-08; SCF34_TIMING=1 prints live figures) and the whole file runs
+~56 s. The #865 review hit this leg inside the pre-split monolith, where a
+110 s test-process cap cut the file off and only the uncapped replay passed
+— do not cap this file short of its measured walls and report a false red.
+
 Run: cd tests && python3 test_fan_storm_recovery_scf34.py
 """
 import json
