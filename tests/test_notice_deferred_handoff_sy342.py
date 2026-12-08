@@ -505,7 +505,7 @@ _p3g = len(POSTED)
 _buf3g = _OneDropFault()
 _real_deliver_3g = wf._wake_deliver
 _att3g = []
-def _transport_3g(rec, sid, text, tid, owner=None):
+def _transport_3g(rec, sid, text, tid, owner=None, run=None):
     _att3g.append(tid)
     if len(_att3g) == 3:
         raise OSError(32, "simulated: final rung never returned a disposition")
