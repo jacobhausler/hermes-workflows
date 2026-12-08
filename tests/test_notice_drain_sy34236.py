@@ -212,6 +212,11 @@ try:
             wf._notify_node_failure(r, "a1", handoff=True)
     evf.set()                                          # A's send unblocks
     wf._notice_drain_join(r, timeout=10)
+    # The next pass head (the running scan owns this boundary; a re-drive is
+    # always the NEXT boundary's single bounded attempt).
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r, "b2", handoff=True)
+    wf._notice_drain_join(r, timeout=10)
     rows = [w for w in wake_rows(r) if w.get("event") == "node.action_required"
             and w.get("delivered") is True]
     ids = {w.get("id") for w in rows}
