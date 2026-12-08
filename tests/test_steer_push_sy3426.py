@@ -281,9 +281,9 @@ check("a: steer.delivered event names node, chars and the session id",
           for e in ev), json.dumps(ev))
 check("a: a delivered line is NOT written to the inbox (R3)", inbox_lines(r) == [],
       inbox_lines(r))
-check("a: reply ok with the delivered-into-the-live-session wording",
-      ans.get("ok") is True and "delivered" in ans.get("delivery", "")
-      and "next tool result" in ans.get("delivery", ""), json.dumps(ans))
+check("a: reply ok with the gateway-accepted delivery wording",
+      ans.get("ok") is True and "accepted" in ans.get("delivery", "").lower()
+      and "tool-result boundary" in ans.get("delivery", ""), json.dumps(ans))
 
 # ===== (a2) R2 round 2: the pre-Popen launch marker is NOT a live child =====
 # The runner writes a status=running record with no pid BEFORE Popen, and
@@ -304,6 +304,50 @@ check("marker: steer.queued names the missing live spawn identity",
 check("marker: the reply keeps the queue wording",
       out.get("ok") is True and out.get("delivery", "").startswith("queued"),
       json.dumps(out))
+
+# ===== (a3) R4/R5 round 2: accept ONLY the answer session.steer itself gives =====
+# The gateway handler answers with a `status` field: 'queued' when the running
+# turn took the text (it reaches the agent at that turn's NEXT TOOL-RESULT
+# BOUNDARY; the same 'queued' also covers text latched for a turn not yet
+# built), 'rejected' when nothing live took it. 'redirected' belongs to
+# session.redirect and is never a valid answer here. A push is delivered only
+# on 'queued' WITH the sent generation echoed back; every other answer queues
+# the line with the bounded reason recorded (hold comment 7507164470 finding
+# 2). Nothing here claims the plugin saw the text being read.
+out, gw, rA = under_gateway("sy3426-ack-ok", [("sess-sy3426-ack", 77, None)],
+                            {"status": "queued", "execution_generation": 77})
+evA = steer_events(rA)
+check("ack/queued+gen: delivered and steer.delivered carries the gateway's ack",
+      out.get("ok") is True and inbox_lines(rA) == [] and any(
+          e["event"] == "steer.delivered" and e.get("ack") == "queued"
+          and e.get("session_id") == "sess-sy3426-ack" for e in evA),
+      json.dumps([out, evA]))
+check("ack/queued+gen: reply says the gateway ACCEPTED for the running turn and "
+      "names the tool-result boundary — never that the plugin saw it read",
+      "accepted" in out.get("delivery", "").lower()
+      and "tool-result boundary" in out.get("delivery", "")
+      and "lands" not in out.get("delivery", ""), json.dumps(out))
+for key, label, ack, reason in (
+        ("rej", "rejected", {"status": "rejected", "execution_generation": 77}, "ack_rejected"),
+        ("redir", "redirected (a session.redirect answer)",
+         {"status": "redirected", "execution_generation": 77}, "ack_redirected"),
+        ("gen", "different generation", {"status": "queued", "execution_generation": 78},
+         "ack_generation_mismatch"),
+        ("nogen", "generation absent", {"status": "queued"}, "ack_generation_mismatch"),
+        ("voice", "voice-stop reply (no status)", {"stopped": True, "was_voice": True},
+         "ack_missing"),
+        ("intstat", "non-string status", {"status": 7}, "unknown_ack"),
+        ("nonmap", "non-mapping ack", "queued", "unknown_ack")):
+    out, gw, rr = under_gateway(f"sy3426-ack-{key}", [("sess-sy3426-nq", 77, None)], ack)
+    lines = inbox_lines(rr)
+    check(f"ack/{label}: NOT delivered — the RPC fires once and the line queues",
+          len(gw.calls) == 1 and gw.calls[0]["method"] == "session.steer"
+          and len(lines) == 1 and lines[0]["text"] == "under the wire",
+          json.dumps([gw.calls, lines]))
+    check(f"ack/{label}: steer.queued records the bounded reason ({reason})",
+          any(e["event"] == "steer.queued" and e.get("push_reason") == reason
+              and "push_timed_out" not in e for e in steer_events(rr)),
+          json.dumps(steer_events(rr)))
 
 # ============ seam internals: the real door half vs the transport ============
 class Transport:
@@ -345,7 +389,7 @@ check("seam: the RPC rides the session row's id and its runtime_generation (R2),
       and tr.calls[0]["timeout"] == door.STEER_PUSH_TIMEOUT_S
       and door.STEER_PUSH_TIMEOUT_S <= 15, json.dumps(tr.calls))
 check("seam: delivered rides the reply and no inbox line lands",
-      out.get("ok") is True and "delivered" in out.get("delivery", "")
+      out.get("ok") is True and "accepted" in out.get("delivery", "").lower()
       and inbox_lines(r2) == [], json.dumps(out))
 
 out, tr, r2 = real_seam_run({"delivered": True, "status": "queued"}, [])
@@ -479,7 +523,7 @@ with p1, p2:
     with patch.object(door, "_steer_push", seam):
         ans = door.act_steer({"run_id": ridA, "node": "gone", "text": "amended-away push"})
     check("e: amended-away live child: a delivered push is the delivery",
-          ans.get("ok") is True and "delivered" in ans.get("delivery", "")
+          ans.get("ok") is True and "accepted" in ans.get("delivery", "").lower()
           and inbox_lines(rA) == [] and len(seam.calls) == 1, json.dumps(ans))
     seam = Seam({"delivered": False, "reason": "no open session row for the launched title"})
     with patch.object(door, "_steer_push", seam):

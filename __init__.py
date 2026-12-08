@@ -5250,7 +5250,7 @@ def _steer_push(r, node_id, text):
         res = wn.steer_push(sid, text, gen, _common.hermes_home(),
                             timeout=STEER_PUSH_TIMEOUT_S)
         if res.get("delivered"):
-            return {"delivered": True, "session_id": sid}
+            return {"delivered": True, "session_id": sid, "ack": res.get("status")}
         out = {"delivered": False, "reason": str(res.get("reason") or "not delivered")}
         if res.get("timed_out"):
             out["timed_out"] = True
@@ -5323,13 +5323,20 @@ def act_steer(args):
     if node_status == "running":
         pushed = _steer_push(r, node["id"], args.get("text", ""))
         if pushed.get("delivered"):
+            # R5 round 2: the event records the gateway's own answer (ack); the
+            # wording claims only what the ack grounds — the gateway accepted
+            # the text for the live session's running turn, and it joins that
+            # turn at the next tool-result boundary. The plugin never sees the
+            # text being read.
             _common.append_event(r, "steer.delivered", node=node["id"],
                                  chars=len(args.get("text", "") or ""),
-                                 session_id=pushed.get("session_id"))  # R5
+                                 session_id=pushed.get("session_id"),
+                                 ack=pushed.get("ack"))
             return {"ok": True,
-                    "delivery": f"delivered into the live session of {node['id']} "
-                                f"(session.steer, bounded {STEER_PUSH_TIMEOUT_S:.0f} s); "
-                                f"the text lands in that session's next tool result"}
+                    "delivery": f"accepted by the gateway for the live session of "
+                                f"{node['id']} (session.steer, bounded "
+                                f"{STEER_PUSH_TIMEOUT_S:.0f} s); the text joins that "
+                                f"turn at its next tool-result boundary"}
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:

@@ -232,12 +232,19 @@ def deliver(sid, text, tid, home):
 #: longer than the operator's steering call should wait; the caller falls back
 #: to the queue on any non-delivery.
 STEER_TIMEOUT_S = 15.0
-#: session.steer answers CanonicalCorrectionAck; 'queued' is the accepted
-#: verdict (core methods_session_interrupt: a live agent splices the text into
-#: its next tool result). 'redirected' rides the same fact for a redirect-
-#: capable agent. Anything else — 'rejected' (no agent live to see it) or an
-#: unrecognised shape — is NOT delivered: the caller queues the line.
-STEER_ACCEPTED_STATES = frozenset({"queued", "redirected"})
+#: session.steer answers with a `status` field: 'queued' when the running turn
+#: took the text (it reaches the agent at that turn's next tool-result
+#: boundary; the same 'queued' also covers text latched for a turn that has
+#: not built its agent yet), 'rejected' when nothing live took it.
+#: 'redirected' belongs to session.redirect and is NEVER a valid answer to
+#: session.steer (R4/R5 round-2 ruling, hold comment 7507164470). The push is
+#: delivered ONLY on that 'queued' with the sent execution_generation echoed
+#: back — a status without its generation does not name the turn this steer
+#: fenced against. Every other answer (rejected, redirected, a voice-stop
+#: reply, a missing or non-string status, a non-mapping, a different
+#: generation) is not delivered: the caller queues the line and the bounded
+#: reason rides the event.
+STEER_ACCEPTED_STATUS = "queued"
 
 
 def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEOUT_S):
@@ -274,9 +281,13 @@ def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEO
     except Exception as exc:
         code = _reason(exc)
         return {"delivered": False, "reason": code or "transport_error"}
-    status = ack.get("status") if isinstance(ack, dict) else None
-    if status in STEER_ACCEPTED_STATES:
-        return {"delivered": True, "status": status}
+    if not isinstance(ack, dict):
+        return {"delivered": False, "reason": "unknown_ack"}
+    status = ack.get("status")
+    if status == STEER_ACCEPTED_STATUS:
+        if ack.get("execution_generation") == execution_generation:
+            return {"delivered": True, "status": STEER_ACCEPTED_STATUS}
+        return {"delivered": False, "reason": "ack_generation_mismatch"}
     s = str(status or "missing")
     return {"delivered": False,
             "reason": f"ack_{s}" if _BOUNDED_CODE.match(s) else "unknown_ack"}
