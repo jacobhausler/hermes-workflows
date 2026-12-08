@@ -2484,7 +2484,10 @@ _NOTICE_DROP_LOCK = threading.Lock()   # est-sy342.64 A1: ONE narrow lock over
 #   runs the drains — so an unguarded read/fold/write loses the row another
 #   thread appended while this one was folding (measured on origin/main:
 #   concurrent miss+settle writers lost rows, and a reader saw a truncated
-#   file). It guards nothing else: the cascade, failed-set and seen-id sites
+#   file). The lock covers the file transaction ONLY — no transport, no emit,
+#   no event append runs inside it (tests/test_notice_ledger_sy34264.py A6
+#   pins that: a stuck stdout may not hold up another writer of this file).
+#   It guards nothing else: the cascade, failed-set and seen-id sites
 #   are single writes through _notice_write (tmp + os.replace), not
 #   read-modify-writes over a fold.
 CASCADE_COALESCE_S = 120.0          # the measured fan: 9 notices over 74 s
@@ -3024,7 +3027,11 @@ def _notice_abandon(run, tids):
     try:
         p = run / "notice_drop.json"
         # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
-        # transaction, written through _notice_write (tmp + os.replace).
+        # transaction, written through _notice_write (tmp + os.replace). The
+        # transaction is the ONLY thing the lock covers: the report below runs
+        # after the release, so a stuck stdout or an unwritable events.jsonl
+        # can never hold up another writer of this file (est-qcoa9's per-channel
+        # isolation and A6's lock scope are the same law).
         with _NOTICE_DROP_LOCK:
             doc = jload(p, {}) or {}
             rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
@@ -3036,24 +3043,24 @@ def _notice_abandon(run, tids):
                     flipped.append(r)
             if flipped:
                 _notice_write(p, {"rows": rows[-200:]})
-            # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
-            # silent loss — name each closed deferral exactly like _notice_miss
-            # would, from the row's own fields, after the durable write. The
-            # ordinary path flipped its rows inside _notice_miss already, so
-            # this fires only for the abandonment and never duplicates.
-            # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
-            # forfeits its own line only; every flipped row's events.jsonl
-            # name is attempted regardless of an earlier stdout fault.
-            for r in flipped:
-                cls = r.get("class") or "unknown"
-                try:
-                    log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
-                except Exception:
-                    pass
-                try:
-                    emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
-                except Exception:
-                    pass
+        # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
+        # silent loss — name each closed deferral exactly like _notice_miss
+        # would, from the row's own fields, after the durable write. The
+        # ordinary path flipped its rows inside _notice_miss already, so
+        # this fires only for the abandonment and never duplicates.
+        # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
+        # forfeits its own line only; every flipped row's events.jsonl
+        # name is attempted regardless of an earlier stdout fault.
+        for r in flipped:
+            cls = r.get("class") or "unknown"
+            try:
+                log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+            except Exception:
+                pass
+            try:
+                emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+            except Exception:
+                pass
     except Exception:
         pass
 
