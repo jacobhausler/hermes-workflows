@@ -25,9 +25,19 @@ The law pinned here (operator ruling: option 2, no kill-and-re-drive):
 
 Rows: U1-U7 the comparison unit (unchanged / budgets / goal / deleted /
 ancestor / unreadable graph.json / the est-byft8 delegation byte-shape);
-E1 the incident, amended goal (case b — RED at base: the stale lane extends);
+E1 the incident, amended goal — and ONLY the goal (case b — RED at base: the
+  stale lane extends). est-sy342.75 point 3: the timeout rides UNCHANGED and
+  the fake keeps the log hot to the wall (WRITE_EVERY) while the amended goal
+  answers at once (ANSWER_IF), so the no-extension verdict is attributable to
+  the goal edit alone — on main minus #845 this leg is red with a goal-only
+  amend;
 E2 no amend (case a — the grace fires exactly as before);
-E3 timeout-only amend mid-run (case c — the grace still fires, single spawn).
+E3 timeout-only amend mid-run (case c — the grace still fires, single spawn);
+E4 est-sy342.75 point 2: the ADOPTED path still extends. The runner dies, the
+  respawned runner adopts the live orphan, the def is then amended (goal-only)
+  while the lane rides adoption, and at the wall the adopted child still earns
+  its ONE `node.extended` (adopted: true) — the no-extension rule belongs to
+  the normal spawn pump only. RED if the adopted path ever stops extending.
 
 Run (stdlib only): python3 tests/test_amend_stale_lane_no_extension_sy34249.py
 """
@@ -107,15 +117,21 @@ def mk(rid, nodes):
     (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 30}))
     return r
 
-def runx(rid, tag, early_sleep, timeout=120):
-    """Launch the runner as a subprocess (early-mode fake child: flushes a
-    progress line, keeps cooking, answers). FAKE_LOG/FAKE_PROMPT_LOG per run."""
+def mkenv(tag, early_sleep, extra=None):
     env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
                FAKE_MODE="early", FAKE_EARLY_SLEEP=str(early_sleep),
                FAKE_LOG=str(HOME / f"fake-{tag}.log"),
                FAKE_PROMPT_LOG=str(HOME / f"prompts-{tag}.log"))
+    env.update(extra or {})
     for f in (env["FAKE_LOG"], env["FAKE_PROMPT_LOG"]):
         Path(f).write_text("")
+    return env
+
+def runx(rid, tag, early_sleep, timeout=120, extra=None):
+    """Launch the runner as a subprocess (early-mode fake child: flushes a
+    progress line, keeps cooking, answers). FAKE_LOG/FAKE_PROMPT_LOG per run.
+    `extra` adds per-leg fake knobs (est-sy342.75: the early-mode opt-ins)."""
+    env = mkenv(tag, early_sleep, extra)
     box = {}
     t = threading.Thread(daemon=True,
                          target=lambda: box.update(
@@ -154,27 +170,43 @@ def prompts(env):
     p = Path(env["FAKE_PROMPT_LOG"])
     return p.read_text().split("=====PROMPT=====")[1:] if p.exists() else []
 
+def wait_ev(r, pred, timeout):
+    """Poll events.jsonl until `pred(row)` holds; row count at that instant, -1 on timeout."""
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        if any(pred(e) for e in events(r)):
+            return len(events(r))
+        time.sleep(0.05)
+    return -1
+
 def rec(r):
     return json.loads((r / "nodes" / "a.json").read_text())
 
-# ---------------- E1: the incident — goal amended while the child is live (case b) ----------------
-# OLD child: flushes at ~0.15 s, keeps cooking 9 s (never answers before its wall).
-# wall 4 s; NO amend on the lane means the wall is the end. The amend moves the
-# goal AND lifts the timeout (30 s) so the re-driven lane finishes in one shot.
+# ---------------- E1: The incident — goal (and ONLY the goal) amended while the child is live (case b) ----------------
+# OLD child: flushes at ~0.15 s and then KEEPS WRITING to the wall (WRITE_EVERY
+# — a no-extension verdict on a silent log would not pin the def rule); wall 4 s.
+# The amendment moves the goal and NOTHING ELSE — timeout rides at 4 — and the
+# NEW goal answers at once (ANSWER_IF), so the re-drive finishes inside the same
+# wall (est-sy342.75 point 3: E1 isolates a goal-only edit; on main minus #845
+# this leg is red with the goal-only amendment).
 OLD = "GO sy34249-E1-OLD"
 NEW = "GO sy34249-E1-NEW"
 rE1 = mk("sy34249-e1", [{"id": "a", "type": "agent", "goal": OLD, "timeout": 4}])
-t1, box1, env1 = runx("sy34249-e1", "e1", early_sleep=9)
+t1, box1, env1 = runx("sy34249-e1", "e1", early_sleep=9,
+                     extra={"FAKE_EARLY_WRITE_EVERY": "0.4", "FAKE_EARLY_ANSWER_IF": NEW})
 armed = child_live(rE1)
 check("E1 setup: the child was live before the amend (spawn-ledger child row)", armed)
 if armed:
-    amend_graph(rE1, [{"id": "a", "type": "agent", "goal": NEW, "timeout": 30}])
+    amend_graph(rE1, [{"id": "a", "type": "agent", "goal": NEW, "timeout": 4}])
 t1.join(110)
 
 ev1 = events(rE1)
 ext1 = [e for e in ev1 if e["event"] == "node.extended"]
 pr1 = prompts(env1)
 fakev = Path(env1["FAKE_LOG"]).read_text()
+_a0 = (rE1 / "logs" / "a.a0.log").read_text() if (rE1 / "logs" / "a.a0.log").exists() else ""
+check("E1 premise: the stale child kept writing to the wall (a hot log — the denial is the def rule, not silence)",
+      _a0.count("still writing") >= 2, str(_a0.count("still writing")))
 check("E1 (RED at base): the stale lane earned NO node.extended — the wall ended it",
       len(ext1) == 0, json.dumps(ext1))
 check("E1: the death is the wall timeout of attempt 0 — the old child never finished its work",
@@ -223,6 +255,91 @@ check("E3 (RED if the gate over-reads): a timeout-only amend does NOT move the e
 check("E3: one spawn, done inside the grace (the efp-stale re-drive never triggered)",
       rec(rE3).get("status") == "done" and len(prompts(env3)) == 1,
       json.dumps({k: rec(rE3).get(k) for k in ("status", "error_class")}))
+
+# ---------------- E4 (est-sy342.75 point 2): the ADOPTED path still extends ----------------
+# The no-extension rule belongs to the NORMAL SPAWN PUMP only. Force adoption
+# the 790c6ad way: SIGKILL the runner while its child is live (the child owns
+# its process group and survives), relaunch, and the boot ADOPTS the verified
+# orphan (running record + efp match + live pid + skey-in-argv). Only once the
+# item.adopted row exists does the def move (goal-only). The adopted watch
+# carries no def-moved gate, so at the wall the child still earns its ONE
+# `node.extended` (adopted: true), dies at the extended deadline, and the node
+# re-drives under the amended def. RED if the adopted path ever stops extending.
+OLD4 = "GO sy34249-E4-OLD"
+NEW4 = "GO sy34249-E4-NEW"
+E4_DEF = lambda goal: [{"id": "a", "type": "agent", "timeout": 8,
+                        "fanout": {"items": ["solo"], "goal": goal + " {item}"}}]
+rE4 = mk("sy34249-e4", E4_DEF(OLD4))
+env4 = mkenv("e4", 30, extra={"FAKE_EARLY_WRITE_EVERY": "0.4", "FAKE_EARLY_ANSWER_IF": NEW4})
+runner4 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "sy34249-e4"],
+                           env=env4, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+armed4 = child_live(rE4)
+check("E4 setup: the child was live before the runner died", armed4)
+item4 = {}
+for _ in range(200):
+    p4 = rE4 / "nodes" / "a.0.json"
+    if p4.exists():
+        try:
+            item4 = json.loads(p4.read_text() or "{}")
+        except ValueError:
+            item4 = {}
+        if item4.get("status") == "running" and isinstance(item4.get("pid"), int):
+            break
+    time.sleep(0.05)
+child_pid4 = item4.get("pid")
+runner4.kill()                      # mid-flight crash: the runner dies, the child lives
+runner4.wait(timeout=10)
+_live4 = False
+if isinstance(child_pid4, int):
+    try:
+        os.kill(child_pid4, 0)
+        _live4 = True
+    except OSError:
+        pass
+check("E4 setup: the SIGKILLed runner left its child alive (the adoption candidate)", _live4, str(child_pid4))
+time.sleep(1.0)                     # a margin in which a naive re-launch would Popen a second child
+runner4b = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", "sy34249-e4"],
+                            env=env4, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+adopted4 = wait_ev(rE4, lambda e: e["event"] == "item.adopted" and e["node"] == "a", 30)
+check("E4 the respawned runner adopted the live orphan (item.adopted)", adopted4 >= 0,
+      json.dumps([e["event"] for e in events(rE4)][-8:]))
+check("E4: adoption spent no second prompt — one child, attached to, not re-spawned",
+      len(prompts(env4)) == 1, str(len(prompts(env4))))
+amend_graph(rE4, E4_DEF(NEW4))      # the def moves WHILE the lane rides adoption
+ext_at = wait_ev(rE4, lambda e: e["event"] == "node.extended", 30)
+check("E4: the amended def was consumed on the live runner (graph.reloaded, marker gone)",
+      wait_ev(rE4, lambda e: e["event"] == "graph.reloaded", 10) >= 0
+      and not (rE4 / "restart.request").exists())
+ev4 = events(rE4)
+ext4 = [e for e in ev4 if e["event"] == "node.extended"]
+check("E4 (RED if the adopted path stops extending): the def moved DURING adoption and the "
+      "adopted child still earned its ONE grace at the wall",
+      ext_at >= 0 and len(ext4) == 1, json.dumps(ext4))
+check("E4: the grace is the adopted grant — adopted: true, +50 % of the 8 s wall",
+      bool(ext4) and ext4[0].get("adopted") is True and ext4[0].get("extra_s") == 4,
+      json.dumps(ext4[0] if ext4 else {}))
+out4 = ""
+try:
+    runner4b.wait(timeout=90)
+    out4 = runner4b.stdout.read() if runner4b.stdout is not None else ""
+except subprocess.TimeoutExpired:
+    runner4b.kill()
+    out4 = ""
+ev4 = events(rE4)
+pr4 = prompts(env4)
+fake4 = Path(env4["FAKE_LOG"]).read_text()
+check("E4: the extended-deadline death re-drove the node — OLD billed once, NEW billed once",
+      len(pr4) == 2 and OLD4 in pr4[0] and NEW4 in pr4[1] and fake4.count(OLD4) == 1 and fake4.count(NEW4) == 1,
+      f"n={len(pr4)} old={fake4.count(OLD4)} new={fake4.count(NEW4)}")
+g4 = json.loads((rE4 / "graph.json").read_text())
+byid4 = {n["id"]: n for n in g4["nodes"]}
+r4 = rec(rE4)
+check("E4: the node re-drove under the CURRENT definition and committed done",
+      r4.get("status") == "done" and r4.get("efp") == wf.efp(byid4, byid4["a"]),
+      json.dumps({k: r4.get(k) for k in ("status", "error_class", "efp")}))
+check("E4: exactly the one adoption and the one extension in the whole event surface",
+      len([e for e in ev4 if e["event"] == "item.adopted"]) == 1 and len(ext4) == 1
+      and "WORKFLOW_DONE" in out4, json.dumps([e["event"] for e in ev4 if e["event"] in ("item.adopted", "node.extended")]))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

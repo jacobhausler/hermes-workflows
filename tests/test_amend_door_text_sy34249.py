@@ -25,12 +25,15 @@ sentence true):
     cannot silently eat the recovery truth.
 
   * the runbook copy (references/death-table.md timeout row,
-    references/operations.md reset paragraph, this PR's changelog fragment)
-    scopes the no-extension rule to the NORMAL SPAWN PUMP: a child adopted
-    after a runner restart still receives its `node.extended`
+    references/operations.md reset paragraph, and the folded release note in
+    CHANGELOG.md) scopes the no-extension rule to the NORMAL SPAWN PUMP: a child
+    adopted after a runner restart still receives its `node.extended`
     (`adopted: true`) after an amend of its definition — the adopted path
-    is unchanged (review 12-07 follow-up; pinned by rows 4-6, row 6
-    fold-safe: the fragment is absent after release).
+    is unchanged (review 12-07 follow-up; pinned by rows 4-6, est-sy342.75
+    point 1: each row pins the FULL clause, not the word "adopted", so the
+    reversed sentences fail; point 4: row 6 reads the folded CHANGELOG.md
+    entry — changelog.d/845.md was consumed by the v2.5.0 release fold and
+    the old exists-else-pass shape went vacuous).
 
 Isolated by construction (est-sy342.38 fixture convention): hand-written
 records around a fake_runner-shaped stub runner (guard argv `wf.py run <id>`,
@@ -207,23 +210,41 @@ check("row 3 recovery copy unchanged: the dead-runner branch still says live wor
 check("row 3: the respawn seam is what the dead-runner note stands on (respawn attempted once)",
       RESPAWN_CALLS == ["sy34249-d1"], RESPAWN_CALLS)
 
-# ---- rows 4-6: runbook copy scopes the rule to the normal spawn pump and
-# spares the adopted path (review 12-07 follow-up; RED at the held head:
-# the shipped statements are unqualified) ----
+# ---- rows 4-6 (est-sy342.75 points 1 and 4): the runbook copy scopes the rule
+# to the NORMAL SPAWN PUMP and spares the adopted path. Each row pins the FULL
+# clause, not the word "adopted", so a reversed sentence ("gets no grace either"
+# / "receives no extension") reddens the row. Row 6 reads the FOLDED
+# CHANGELOG.md release note: changelog.d/845.md was consumed by the v2.5.0
+# release fold (verified on the origin/main base of this branch — it is not in
+# the tree), and the old "absent-else-pass" shape was therefore vacuous. ----
 _DT = (BUILD / "references" / "death-table.md").read_text(encoding="utf-8")
 _dtrow = next((ln for ln in _DT.splitlines() if ln.startswith("| `timeout` |")), "")
-check("row 4 death-table timeout row scopes the no-extension rule to the normal spawn pump and spares the adopted path",
-      "normal spawn pump" in _dtrow and "adopted" in _dtrow, _dtrow[:300])
+check("row 4 death-table timeout row scopes the no-extension rule to the normal spawn pump (full clause)",
+      "on the normal spawn pump the wall IS the end of a stale lane" in _dtrow.replace("`", ""),
+      _dtrow[:300])
+check("row 4 death-table timeout row keeps the adopted child's grace after a def amend (full clause)",
+      "a child adopted after a runner restart still gets its one grace "
+      "(`node.extended` with `adopted: true`) even after an amend of its definition" in _dtrow,
+      _dtrow[:300])
 _OPS = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
 _opsrow = next((ln for ln in _OPS.splitlines()
                 if ln.startswith("On a live run, amendment admission")), "")
-check("row 5 operations.md reset paragraph carries the same scope",
-      "normal spawn pump" in _opsrow and "adopted: true" in _opsrow, _opsrow[:300])
-_CH = BUILD / "changelog.d" / "845.md"
-check("row 6 the 845 changelog fragment carries the same scope (fold-safe: absent after release = pass)",
-      (not _CH.exists())
-      or ("normal spawn pump" in _CH.read_text(encoding="utf-8") and "adopted" in _CH.read_text(encoding="utf-8")),
-      _CH.read_text(encoding="utf-8")[:300] if _CH.exists() else "")
+check("row 5 operations.md reset paragraph scopes the rule to the normal spawn pump (full clause)",
+      "on the normal spawn pump a moved def earns no `node.extended` grace" in _opsrow,
+      _opsrow[:300])
+check("row 5 operations.md reset paragraph keeps the adopted child's grace after a def amend (full clause)",
+      "a child ADOPTED after a runner restart still receives `node.extended` "
+      "(with `adopted: true`) after an amend of its definition" in _opsrow,
+      _opsrow[:300])
+_CL = (BUILD / "CHANGELOG.md").read_text(encoding="utf-8")
+_clrow = next((ln for ln in _CL.splitlines()
+               if "wall-extension grant now requires the definition to stand" in ln), "")
+check("row 6 the FOLDED CHANGELOG.md release note scopes the rule and keeps the adopted "
+      "child's extension (full clause; not a vacuous fragment-absent pass)",
+      "on the normal spawn pump, when an amend moves a running node's effective fingerprint" in _clrow
+      and "a child adopted after a runner restart still receives its extension — `adopted: true` — "
+      "that path is unchanged" in _clrow,
+      _clrow[:200] or "CHANGELOG.md line not found")
 
 for entry in list(STUBS):
     kill_live_runner(entry)
@@ -231,5 +252,5 @@ for entry in list(STUBS):
 _tmp.cleanup()
 
 print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)} "
-      f"({10 - len(FAILS)}/10)")
+      f"({12 - len(FAILS)}/12)")
 sys.exit(1 if FAILS else 0)
