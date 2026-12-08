@@ -12,9 +12,11 @@ file:line of every offender. Stdlib only.
 
 Audit surface (sys-1w0hoy ask 3): EVERY text file that ships, not a suffix
 whitelist — estate tokens hide in seat/label wording inside .yml graphs, .txt
-lists, and extensionless fixtures exactly as well as in .py. A file is text
+lists, and extensionless fixtures exactly as well as in .py, and (est-sy342.65)
+in the .sh scripts under ci/ and ue/ that this exporter copies. A file is text
 when its first 8 KiB carry no NUL byte (binary blobs are copied, never
-grepped; a NUL is also how an adversarial file would hide a grep miss).
+grepped; a NUL is also how an adversarial file would hide a grep miss) — except
+that a suffix in AUDIT_SUFFIXES is audited whatever its bytes say.
 """
 from __future__ import annotations
 
@@ -73,12 +75,15 @@ EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
                     "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
                     "tests/home*", "*.log",
                     ".git", ".git/*", "*/.git", "*/.git/*"]
-# Committee wf166 + wf166c A1 (P1, twice reopened): the known-text suffix set
-# must cover every text shape the repo actually ships. A NUL-prepend must not
-# buy immunity for a known suffix, and a shipped text extension missing from
-# this set is a whole-file blind spot — .yml (the shipped .github/workflows/
-# ci.yml) and .txt (mac-source.txt) both exported forbidden lines with "0 scrub
-# hits" under the old set. New text file types join here, never the skip path.
+# Committee wf166 + wf166c A1 (P1, twice reopened): the ALWAYS-AUDITED set.
+# A file carrying one of these suffixes is scrubbed whatever its first bytes
+# say, so a NUL-prepend buys it no immunity: .yml (the shipped
+# .github/workflows/ci.yml) and .txt (mac-source.txt) both exported forbidden
+# lines with "0 scrub hits" under the old set. est-sy342.65 removed the other
+# face of the set — it is no longer the ADMIT gate, since every copied text
+# file is audited and the is_text_file sniff alone exempts a binary. A new
+# text shape is therefore covered without joining this set; it joins only to
+# lose the sniff's NUL loophole.
 AUDIT_SUFFIXES = {".py", ".js", ".mjs", ".md", ".json", ".yaml", ".yml", ".txt", ".sig"}
 
 
@@ -87,10 +92,16 @@ def excluded(rel: str) -> bool:
 
 
 def is_text_file(path: Path) -> bool:
-    """Text = no NUL byte in the first 8 KiB (git's own binary sniff). Replaces
-    the old AUDIT_SUFFIXES whitelist, which let estate tokens ride along in
-    .yml/.txt/extensionless files — seat/label wording inside shipped graphs
-    was exactly the blind spot (sys-1w0hoy ask 3)."""
+    """Text = no NUL byte in the first 8 KiB (git's own binary sniff).
+
+    The copy-audit loop calls this for every copied file whose suffix is
+    OUTSIDE AUDIT_SUFFIXES: such a file is audited as text unless the sniff
+    says binary (est-sy342.65 — the loop used to skip by suffix, so shipped
+    .sh/.css/.html/.jsonl and any other unlisted text shape left the tree
+    unaudited while docs/PUBLISH-SCRUB.md promised every text file is
+    audited). A suffix INSIDE AUDIT_SUFFIXES never consults this: it is
+    audited whatever its first bytes say (committee wf166 A1). Unreadable is
+    not text: the file is skipped, exactly as a binary is."""
     try:
         with path.open("rb") as fh:
             return b"\0" not in fh.read(8192)
@@ -137,18 +148,16 @@ def main() -> int:
     for rel in copied:
         p = repo / rel
         raw = p.read_bytes()
-        if p.suffix:
-            if p.suffix not in AUDIT_SUFFIXES:
-                continue
-            # Committee wf166 A1 (P1): a known-text suffix must NEVER earn
-            # immunity from the null-byte sniff. Prepending one NUL to
-            # README.md used to flip the whole file to the binary skip —
-            # forbidden lines after the NUL exported green (0 hits) while the
-            # exported bytes still decoded and rendered. Known suffixes are
-            # ALWAYS audited (errors=replace makes the NUL inert); the sniff
-            # skips only the newly-admitted extensionless candidates.
-        elif b"\0" in raw[:8192]:
-            continue                                   # extensionless binary: nothing to scrub
+        if p.suffix not in AUDIT_SUFFIXES and not is_text_file(p):
+            continue          # unlisted shape and the NUL sniff says binary
+        # Committee wf166 A1 (P1): a known-text suffix must NEVER earn
+        # immunity from the null-byte sniff. Prepending one NUL to
+        # README.md used to flip the whole file to the binary skip —
+        # forbidden lines after the NUL exported green (0 hits) while the
+        # exported bytes still decoded and rendered. Known suffixes are
+        # ALWAYS audited (errors=replace makes the NUL inert); since
+        # est-sy342.65 the sniff gates only the UNLISTED shapes, so it is the
+        # one binary exemption and no suffix can hide a text file.
         text = raw.decode("utf-8", errors="replace")
         for i, line in enumerate(text.splitlines(), 1):
             if audit.search(line):

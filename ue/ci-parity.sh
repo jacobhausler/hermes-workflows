@@ -6,7 +6,7 @@
 # exit: 0 green | 1 red | 2 running | 3 submit-failed
 set -u
 WD="$1"; BEAD="$2"
-VDIR=/home/claude/.hermes/profiles/homelab/ue/verdicts
+VDIR="$HOME/.hermes/profiles/homelab/ue/verdicts"
 mkdir -p "$VDIR"
 SHA=$(git -C "$WD" rev-parse HEAD)
 SHORT=${SHA:0:7}

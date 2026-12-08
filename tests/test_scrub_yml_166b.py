@@ -14,8 +14,16 @@ Law pinned (adversary's acceptance recommendation):
     identically; extensionless text stays audited (A1) and extensionless
     binary stays skipped.
 
+est-sy342.65 (same blind spot, one class up): the suffix SET was the bug —
+docs/PUBLISH-SCRUB.md promises every text file is audited, so a known suffix is
+only an exemption from the NUL sniff, never an admission ticket. The .sh legs
+below pin that directly: a shipped ci/*.sh / ue/*.sh (ten of them ship) with a
+forbidden line is refused BEFORE export, while a genuinely binary file with an
+unlisted suffix is still copied ungrepped.
+
 Red-proof (run before the fix): the .yml probes exit 0 and export the forbidden
-line; green: exit 1 naming adversary-probe.yml:3 and nothing exported.
+line; green: exit 1 naming adversary-probe.yml:3 and nothing exported. The .sh
+probe is red the same way pre-est-sy342.65 (exit 0, poison exported).
 """
 import shutil, subprocess, sys
 from pathlib import Path
@@ -115,6 +123,21 @@ rc, out, exp = run_export({"adversary-probe.sig": b'{"0": "deadbeef"}\n'}, "sig-
 check("clean .sig still exports (audit, not ban)",
       rc == 0 and exp and "adversary-probe.sig" in exp,
       f"rc={rc} exported={bool(exp and 'adversary-probe.sig' in (exp or {}))}")
+
+# ---- est-sy342.65: the suffix set was the blind spot. ci/ and ue/ ship ten .sh
+# files; under the whitelist they were copied unaudited, so an estate token in a
+# shipped shell script exported with "0 scrub hits". Text is text by CONTENT, so
+# the audit now refuses it — and a REAL binary with an unlisted suffix still
+# skips byte-identically (the widening is sniff-gated, not a suffix ban).
+rc, out, exp = run_export({"ci/probe.sh": (FORBIDDEN_LINE + "\n").encode()}, "sh-plain")
+check("shipped .sh with forbidden line REFUSED before export (content decides, not the suffix set)",
+      rc != 0 and "ci/probe.sh:1" in out, f"rc={rc} out={out[:160]}")
+
+sh_bin = b"#!/bin/sh\n\0" + FORBIDDEN_LINE.encode() + b"\n\xff\xfe"
+rc, out, exp = run_export({"ue/probe.sh": sh_bin}, "sh-binary")
+check("control: a NUL-bearing .sh (real binary, unlisted suffix) is still skipped and ships byte-identically",
+      rc == 0 and exp and exp.get("ue/probe.sh") == sh_bin,
+      f"rc={rc} exported={bool(exp and 'ue/probe.sh' in (exp or {}))}")
 
 print("DONE test_scrub_yml_166b", "OK" if ok else "FAIL")
 sys.exit(0 if ok else 1)
