@@ -12,7 +12,7 @@
   node error ends with the last probe's exit code and ONE bounded line of its stderr (the last
   non-empty line, control characters folded, 160 characters max), so status's `failed_nodes` row
   reads `wait: timed out after 12s (check, attempt 3); last probe exit 1: seeded-research phase
-  failed: NotFoundError provider=qwen38-next`. A gate that ran no probe and a timer (`wait_s`)
+  failed: NotFoundError provider=research-fast`. A gate that ran no probe and a timer (`wait_s`)
   gate keep today's text; the `gate.wait_timeout` event stays a small counter row, because the
   event read model tails `events.jsonl` at 64 KiB and a fat tail there evicts lifecycle history.
   (est-sy342.62, est-sy342.63)

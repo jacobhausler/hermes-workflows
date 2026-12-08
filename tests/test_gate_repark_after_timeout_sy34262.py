@@ -101,7 +101,7 @@ runs.mkdir()
 COUNTER = home / "probe.count"
 FLAG = home / "ready.flag"
 MSG = home / "probe.msg"
-MSG.write_text("seeded-research phase failed: NotFoundError provider=qwen38-next\n")
+MSG.write_text("seeded-research phase failed: NotFoundError provider=research-fast\n")
 (home / "probe.sh").write_text(
     "#!/bin/sh\n"
     "# est-sy342.62/.63 fixture probe: counts its own dispatches, succeeds once the\n"
@@ -212,7 +212,7 @@ WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
 
 # ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------
 if {"1", "2", "3"} & LEGS:
-    failing("seeded-research phase failed: NotFoundError provider=qwen38-next\n")
+    failing("seeded-research phase failed: NotFoundError provider=research-fast\n")
     run = mkrun("gaterepark", WALL)
     boot(run)
     check(wfcommon.run_state(run)["status"] == "failed",
@@ -227,7 +227,7 @@ if {"1", "2", "3"} & LEGS:
         check(fn.get("id") == "w" and fn.get("error") == err,
               f"status's failed_nodes row carries the node's own error verbatim: {err}")
         check(err.endswith("; last probe exit 1: seeded-research phase failed: "
-                           "NotFoundError provider=qwen38-next"),
+                           "NotFoundError provider=research-fast"),
               f"the timeout error ENDS with the last probe's exit and stderr line: {err}")
     # a redrive over a still-failing probe re-parks, re-probes, and its own
     # complaint replaces the dead park's
@@ -244,7 +244,7 @@ if {"1", "2", "3"} & LEGS:
         check(err2.endswith("; last probe exit 1: phase-2 complaint: NotFoundError "
                             "model-lane-down"),
               f"the re-timeout names its OWN newer probe line: {err2}")
-        check("qwen38" not in tail2,
+        check("research-fast" not in tail2,
               "the dead park's line is gone from the tail (a fresh probe, not a carry-over)")
     n_before = probes()
     FLAG.write_text("spec fixed\n")              # the operator's fix, then a redrive
@@ -354,7 +354,7 @@ if "F" in LEGS:
 
 # ---- C [342.63]: the event row stays a small counter row ----
 if "C" in LEGS:
-    failing("event-face probe complaint: NotFoundError provider=qwen38-next\n")
+    failing("event-face probe complaint: NotFoundError provider=research-fast\n")
     run = mkrun("eventface", WALL)
     boot(run)
     rows = evts(run, "gate.wait_timeout", "w")
