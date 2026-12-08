@@ -1836,7 +1836,7 @@ def _wake_rev(run):
     except Exception:
         return 0
 
-def _wake_subject_fields(run, key, node=None, graph=None):
+def _wake_subject_fields(run, key, node=None, graph=None, rev=None):
     """Fields for the persisted trio row (v2 law: _WAKE_SCHEMA).
     Sources, in authority order: a caller-named JSON payload (the commit
     observer's node.action_required key carries node/efp/skey/attempts/rev);
@@ -1846,7 +1846,8 @@ def _wake_subject_fields(run, key, node=None, graph=None):
     payload's own rev when it carries one. Absent facts stay null — a field
     that exists with a null value answers "no lane", while an absent field
     would be the same hole the regex-era readers fell into. Never raises."""
-    fields = {"skey": None, "attempts": None, "rev": _wake_rev(run)}
+    fields = {"skey": None, "attempts": None,
+              "rev": _wake_rev(run) if rev is None else rev}
     try:
         payload = None
         if isinstance(key, str) and key.startswith("{"):
@@ -2032,7 +2033,7 @@ def _terminal_digest_for_wake(run, event, tid):
     return dg
 
 
-def _wake_identity(run, event, key, graph=None):
+def _wake_identity(run, event, key, graph=None, rev=None):
     """THE transition-instance discriminant (B3 law): a string that is IDENTICAL
     across retries/respawns of one lifecycle decision and DIFFERENT for every
     genuinely new decision, computed from ledger-persisted facts BEFORE the POST
@@ -2048,7 +2049,10 @@ def _wake_identity(run, event, key, graph=None):
         # The commit observer captured the revision under graph.lock. Delivery
         # may invoke an owner amend, so never re-bind this transition to its head.
         return f"{event}|x:{key}" if key is not None else None
-    rev = _wake_rev(run)
+    # rev may be handed in by a caller that already parsed the ledger for this
+    # decision (notify shares ONE events.jsonl read across both consumers);
+    # None reads it directly, exactly as before.
+    rev = _wake_rev(run) if rev is None else rev
     if key is not None:
         return f"{event}|x:{key}|r{rev}"
     gfp = None
@@ -3265,7 +3269,16 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         sid = owner.get("session_id")
         if not sid:
             return "skipped"
-        disc = _wake_identity(run, event, key, graph)
+        # ONE events.jsonl read per notify, shared by both consumers of the
+        # durable amendment generation (wfperf/notify, lane: notify): identity's
+        # rN suffix and the trio's rev field are the SAME fact, and it is a
+        # whole-file count (an amended line can sit anywhere in the ledger), so
+        # no tail can prove it — parse once, hand the value to both.
+        # node.action_required's identity is key-only (rev never consulted
+        # there): it passes None and the trio reads exactly as before, so the
+        # key-less skip path keeps its zero events reads.
+        rev = None if event == "node.action_required" else _wake_rev(run)
+        disc = _wake_identity(run, event, key, graph, rev=rev)
         if disc is None:
             return "skipped"                   # unresolvable identity: silent, never a duplicate
         if event not in _WAKE_EVENTS:
@@ -3275,7 +3288,8 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             # WORKFLOW_WAKE_RECORD_FAILED). Silence here was the gravity hole.
             print(f"WORKFLOW_WAKE_UNMAPPED_EVENT {run.name} {_wake_safe(event)}")
         tid = _wake_tid(run.name, event, disc)
-        trio = _wake_subject_fields(run, key, node=node, graph=graph)
+        trio = _wake_subject_fields(run, key, node=node, graph=graph,
+                                    rev=rev)
         _rows, settled = _wake_ledger_read(run)
         # est-sy342.48 pass 2: a delivery already on disk outranks every
         # persisted report — reconcile the marker from the ledger rows this
@@ -12696,6 +12710,45 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                     if isinstance(r.get("ms"), (int, float)):
                         census["dur"].append(r["ms"] / 1000.0)
                 _straggler_eval()
+            def _straggler_wait_s():
+                # Crossing wait (wfperf/notify lane: notify): the verdict is a
+                # pure function of time and cohort — the earliest instant an
+                # open item can cross the floor is min(max(t0, lt) + floor_s)
+                # over the LAUNCHED open items (straggler_verdict's own math:
+                # oldest = max(now - max(t0, lt)), fires on oldest > floor_s).
+                # Until the wave's ONE wake fires, wait for THAT instant
+                # instead of the fixed poll, so the wake lands at the crossing
+                # instead of up to poll_s late. Capped at poll_s: a clock
+                # problem can never strand the thread longer than the fixed
+                # poll it replaces. Once fired, the poll cadence resumes
+                # EXACTLY (the re-arm audit rows are ledger rows the lane does
+                # not move), and poll_s whenever no verdict is possible yet
+                # (no completions / <2 open / none launched) or the crossing
+                # computed from a since-changed census has slipped past —
+                # base cadence, no spin. Ticks own the event-driven re-evals.
+                import statistics   # same local-import idiom as the verdict
+                with strag_lock:
+                    if census["fired"] is not None:
+                        return poll_s
+                    open_idx = [j for j, x in enumerate(results) if x is None]
+                    finish = census["finish"]
+                    durs = census["dur"]
+                    if len(finish) < 1 or len(open_idx) < 2:
+                        return poll_s
+                    launched = [launch_ts[i] for i in open_idx
+                                if launch_ts.get(i) is not None]
+                    if not launched:
+                        return poll_s
+                    t0 = statistics.median(finish)
+                    floor_s = max(grace_s,
+                                  statistics.median(durs) if durs else 0)
+                    cross_at = min(max(t0, lt) + floor_s for lt in launched)
+                remain = cross_at - time.time()
+                if remain <= 0.0:
+                    return poll_s
+                return min(remain + 0.05, poll_s)   # +eps: the boundary is
+                # STRICT (oldest == floor stays silent, pinned by the nxr
+                # boundary test), and Event.wait granularity is ~ms.
             def _straggler_watchdog():
                 # The fat-tail cohort has NO further completions to ride — after the
                 # last fast item lands, only a clock-edge re-evaluation ages the open
@@ -12704,7 +12757,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 # NOT a daemon and never outlives `ex.map`. A poll here is the
                 # ENGINE clocking its own cohort; the WAKE still tells the owner to
                 # never poll — the difference is who watches (the harness, once).
-                while not strag_stop.wait(poll_s):
+                while not strag_stop.wait(_straggler_wait_s()):
                     try:
                         _straggler_eval()
                     except Exception as e:
