@@ -965,7 +965,29 @@ if _FAKE_MODE in ("session_pulse", "session_frozen"):   # est-2ek.1.595: the one
     sys.exit(0)
 if _FAKE_MODE == "early":          # writes stdout, then keeps cooking (mid-run log growth)
     print("partial progress line, flushed early", flush=True)
-    _t.sleep(float(os.environ.get("FAKE_EARLY_SLEEP", "3")))
+    _es = float(os.environ.get("FAKE_EARLY_SLEEP", "3"))
+    # est-sy342.75 (both opt-ins default off — existing users keep the bytes):
+    # a goal-only amend needs a child that separates the stale spawn from the
+    # re-drive. WRITE_EVERY keeps the log hot to the wall, so the stale child
+    # demonstrably dies at the wall by the def-moved rule and not by silence;
+    # ANSWER_IF matches the amended goal text and answers at once, inside the
+    # UNCHANGED timeout — which is what makes the E1 no-extension verdict
+    # attributable to the goal alone.
+    _ai = os.environ.get("FAKE_EARLY_ANSWER_IF")
+    _we = float(os.environ.get("FAKE_EARLY_WRITE_EVERY", "0") or 0)
+    if _ai and _ai in q:
+        pass                                        # the NEW-def child: answer now
+    elif _we > 0:
+        _e = time.time() + _es
+        while True:
+            _sl = _e - time.time()
+            if _sl <= 0:
+                break
+            _t.sleep(min(_we, _sl))
+            if time.time() < _e:
+                print("partial progress line, still writing", flush=True)
+    else:
+        _t.sleep(_es)
 if _FAKE_MODE == "bad_schema":     # valid json fence that fails the node's schema
     print("```json\n" + json.dumps({"wrong": True}) + "\n```")
     sys.exit(0)
