@@ -1,0 +1,68 @@
+[
+  {
+    "test": "test_11_common_team_readmodel.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_common_team_readmodel.py.log",
+    "s": 0.37
+  },
+  {
+    "test": "test_11_door_lane.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_door_lane.py.log",
+    "s": 2.47
+  },
+  {
+    "test": "test_11_integration_claim.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_integration_claim.py.log",
+    "s": 7.69
+  },
+  {
+    "test": "test_11_integration_crash_resume.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_integration_crash_resume.py.log",
+    "s": 68.15
+  },
+  {
+    "test": "test_11_integration_golden.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_integration_golden.py.log",
+    "s": 10.3
+  },
+  {
+    "test": "test_11_integration_lane_supervisor.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_integration_lane_supervisor.py.log",
+    "s": 63.74
+  },
+  {
+    "test": "test_11_integration_team.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_integration_team.py.log",
+    "s": 15.81
+  },
+  {
+    "test": "test_11_runner_profile.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_runner_profile.py.log",
+    "s": 1.02
+  },
+  {
+    "test": "test_11_runner_requires.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_11_runner_requires.py.log",
+    "s": 1.37
+  },
+  {
+    "test": "test_actionable_transition_identity_610.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_actionable_transition_identity_610.py.log",
+    "s": 0.77
+  },
+  {
+    "test": "test_actionable_transition_wake_610.py",
+    "exit": 0,
+    "log": "/home/hermes/.hermes/work/beads-mechanic/ci-speed/wt/--list/test_actionable_transition_wake_610.py.log",
+    "s": 4.48
+  }
+]
