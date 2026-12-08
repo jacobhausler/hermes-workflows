@@ -569,6 +569,59 @@ try:
           len(spaced_r3) == 2 and all(e["park_s"] >= 1.0 for e in spaced_r3),
           str([(e.get("park_s")) for e in spaced_r3])[:300])
     wfmod._DOOR_PROBE_PASS_S = None
+
+    # ---- (R4) the spacing decision reads ONLY clocks sampled INSIDE the
+    # lock (operator hold 3, ITEM 1): the held head samples the elapsed wall
+    # BEFORE acquiring the probe lock and fits against that sample, so a
+    # gate descheduled between the sample and the acquisition decides on a
+    # stale value. The delay is forced, not hoped for: the probe lock is
+    # swapped for a wrapper that sleeps before it acquires. Against a 0.60 s
+    # wall, a real 0.10 s red park and a forced 0.35 s delay just before the
+    # lock, the head passes and books the slot with ~0.15 s left (below the
+    # 0.25 s respawn reserve); the in-lock sample refuses typed door_wait and
+    # leaves the slot untouched. RED at the held head.
+    class _DelayAcquireLock:
+        """Probe-lock wrapper: sleeps BEFORE the inner acquire, pinning the
+        deschedule between any pre-lock sampling and the lock hold."""
+        def __init__(self, inner, delay_s):
+            self._inner = inner
+            self._delay_s = delay_s
+        def acquire(self, blocking=True, timeout=-1):
+            time.sleep(self._delay_s)
+            return self._inner.acquire(blocking, timeout)
+        def release(self):
+            return self._inner.release()
+        def __enter__(self):
+            self.acquire()
+            return self
+        def __exit__(self, *exc):
+            self.release()
+            return False
+
+    wfmod._DOOR_PROBE_PASS_S = None
+    RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
+    seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
+          line(t_now - 3, "create_failed")])
+    wfmod._DOOR_PARK_MAX_S = 0.1          # the REAL 0.10 s red park
+    _lock1 = wfmod._DOOR_PROBE_LOCK
+    wfmod._DOOR_PROBE_LOCK = _DelayAcquireLock(_lock1, 0.35)
+    try:
+        r_5 = wfmod._door_gate_wait(RUN_DIR, NODE, 11, 1, 0.6, lambda: False)
+    finally:
+        wfmod._DOOR_PROBE_LOCK = _lock1
+        wfmod._DOOR_PARK_MAX_S = 0.5
+    check("(R4) a deschedule between the elapsed-wall sample and the probe "
+          "lock buys no pass: 0.60 s wall, real 0.10 s red park, forced "
+          "0.35 s delay before the lock — the gate returns the typed "
+          "door_wait refusal (fit decided from clock reads taken inside the "
+          "lock, the refusal still built after the release) and the spacing "
+          "slot is untouched",
+          r_5 is not None and r_5.get("error_class") == "door_wait"
+          and "probe spacing" in r_5.get("error", "")
+          and wfmod._DOOR_PROBE_PASS_S is None
+          and not [e for e in evs_of(RUN_DIR) if e.get("event") == "door.probe"],
+          f"r={r_5} slot={wfmod._DOOR_PROBE_PASS_S}")
+    wfmod._DOOR_PROBE_PASS_S = None
 finally:
     (wfmod._DOOR_PARK_MAX_S, wfmod._DOOR_PROBE_SPACING_S,
      wfmod._DOOR_PROBE_PASS_S) = _saved

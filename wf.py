@@ -7129,27 +7129,30 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                     "error_class": "door_wait",
                     "ms": int((time.time() - w0) * 1000), "door": dict(ev)}
         global _DOOR_PROBE_PASS_S
-        _el = time.time() - w0                      # est-sy342.59 R2: the
-        # wall ACTUALLY elapsed since this gate call's red branch began — a
-        # wake that overran its scheduled park already spent the reserve
-        # that the schedule assumed.
-        rem2 = max(0.25, rem - _el)
         # R2 (est-sy342.59): the spacing wait is part of the admission wait —
         # the ratelimit-park law bounds the WHOLE wait (park + this probe's
         # spacing) with the same 15 % respawn reserve, cut against the
-        # elapsed wall above; and a probe that will not pass does NOT commit
-        # the spacing slot — the next probe owes the gap to the last REAL
-        # pass, never a wait behind a pass that never happened. Hold 2
+        # wall ACTUALLY elapsed since this gate call's red branch began (a
+        # wake that overran its scheduled park already spent the reserve
+        # that the schedule assumed); and a probe that will not pass does NOT
+        # commit the spacing slot — the next probe owes the gap to the last
+        # REAL pass, never a wait behind a pass that never happened. Hold 2
         # (est-sy342.59): the spacing decision is NOT atomic if the lock is
         # released mid-decision — read the last pass, compute this probe's
         # slot and the wait it owes, do the wall arithmetic and book the slot
         # all ride ONE lock hold, so two gates of this process can never book
         # the same second (only plain arithmetic is inside: no I/O, no
         # logging, no sleep; the refusal is built after the release from
-        # these values). A cancel after the booking is a run ending anyway,
-        # not a slot to hand back.
+        # these values). Hold 3 (est-sy342.59): BOTH clock reads ride inside
+        # that one hold — the elapsed-wall sample is taken next to the
+        # monotonic read, so a gate descheduled between a pre-lock sample and
+        # the acquisition can never pass and book on a stale elapsed.
+        # A cancel after the booking is a run ending anyway, not a slot to
+        # hand back.
         with _DOOR_PROBE_LOCK:
             _nowm = time.monotonic()
+            _el = time.time() - w0
+            rem2 = max(0.25, rem - _el)
             _slot = (_nowm if _DOOR_PROBE_PASS_S is None else
                      max(_nowm, _DOOR_PROBE_PASS_S + _DOOR_PROBE_SPACING_S))
             _need = _slot - _nowm
