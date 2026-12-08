@@ -367,6 +367,11 @@ INCLUDE_FILES = (
     # root. ZIP membership is pinned by tests/test_packaging.py.
     "tests/conftest.py",
     "tests/fake_runner.py",  # shared fake-runner helper for door-scan fixtures — same unshipped-helper shape as wf_test_markers above
+    # est-qz107: the storm-door harness the three create-storm cases import
+    # (check/mk/wf_run/ledger probes + the law map). tests/test_*.py glob cannot
+    # match it, so an unlisted lib ships a ZIP whose create-storm family dies at
+    # import — the est-4vnq finding-4 / est-jue3 shape a third time.
+    "tests/fan_door_lib.py",
     "tests/fixtures/mac-source.txt",
     "tests/fixtures/seat_acquire_driver.py",   # est-g2xx: seat-semaphore driver
     # est-2ek.1.762: the spawn-isolation law's shared helpers — SHIPPED because
