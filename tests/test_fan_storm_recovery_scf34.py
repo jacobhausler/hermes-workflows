@@ -12,6 +12,13 @@ completes once its own rows age out of the window.
 The incident, the other laws, and why this case is separate:
 tests/fan_door_lib.py.
 
+TIMING (est-sy342.82 item 3): the amber leg's drive (`DRIVE scf34-door`)
+measures wall = 15.9 s on an idle runner (five replays, 15.8-15.9 s,
+2026-12-08; SCF34_TIMING=1 prints live figures) and the whole file runs
+~56 s. The #865 review hit this leg inside the pre-split monolith, where a
+110 s test-process cap cut the file off and only the uncapped replay passed
+— do not cap this file short of its measured walls and report a false red.
+
 Run: cd tests && python3 test_fan_storm_recovery_scf34.py
 """
 import json
@@ -137,7 +144,19 @@ h.check("ACCEPT(4b) recovery is E2E, phase B(i): the storm-ended run is REDRIVAB
 h.wf_run("scf34-two", {"WF_SEATS_DIR": SEATS_B, "FAKE_MODE": "create_fail",
                        "FAKE_CREATE_FAILS": "0",
                        "FAKE_ATTEMPT_DIR": str(HOME / "att-two")}, timeout=120)
-recB = h.rec_of(r_t, "a")
+# The record is the drive's LAST committed bytes, and a loaded host can make
+# the first read after the drive return land before it settles (the #865
+# review saw `status: running` at exactly this line on a CI lane). Wait for
+# the terminal record with a bounded deadline — the spawn-ledger witness
+# shape the T13 leg of test_amend_reload_observed_sy34250.py uses (deadline,
+# re-read, short sleep) — and assert once on what actually settled.
+_endB = time.time() + 30
+while True:
+    recB = h.rec_of(r_t, "a")
+    if (recB.get("status") in ("done", "failed", "partial", "skipped")
+            or time.time() >= _endB):
+        break
+    time.sleep(0.05)
 h.check("ACCEPT(4c) recovery is E2E, phase B(ii): driving THAT SAME RUN after the "
         "storm window lapsed re-gates green and the fan node COMPLETES (the "
         "re-drive of a create-stormed run converges once the arm ages out — "
