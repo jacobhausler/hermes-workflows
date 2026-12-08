@@ -71,18 +71,33 @@ signal lands there. The rules the fixture now enforces, in one driver:
   * a fixture child dies through its OWN Popen handle (terminate -> bounded wait
     -> bounded SIGKILL -> bounded wait); an already-reaped handle is never
     signalled at all, because its pid is historical;
-  * a pid that came from anywhere else (a `test_child_pid` file, a holder's
-    captured child list) is touched only after it passes this fixture's exec-token
-    identity check; a pid that fails it was reaped by the OS, which no signal on a
-    recycled pid could ever mean;
+  * there is NO whole-table token census and no signal to a discovered number:
+    containment is handle-based plus OBSERVED. Before anything is reaped the
+    driver walks `task/<tid>/children` of exactly the handles it still owns and
+    has not reaped (a FINISHED handle never participates in process discovery —
+    its pid is historical), keeps only candidates that pass this fixture's
+    exec-token check while that authority is live, and after the reaping waits
+    under a bound for those observed pids to be gone. A pid that came from
+    private launch evidence (a `test_child_pid` file) is never signalled here —
+    the stub's seat child dies BY CONSTRUCTION: it blocks on a stdin pipe whose
+    write end dies with the stub, and the stub's own TERM handler kills it
+    first on the normal path;
+  * lock holders are direct fcntl children, childless by construction, registered
+    before their ready gate is waited on and stopped only through that handle.
+    Their private lifetime is bounded twice over: they block on a stdin pipe that
+    EOFs when this fixture dies (even under SIGKILL), and they self-alarm at
+    HOLDER_LIFE_S. After the reaping each holder's ORIGINAL lock must be
+    immediately acquirable again — the (i) row proves the property, not a census;
   * no reader thread and no communicate() call shares that ownership — either can
     win the reaper race against the driver — so the real-runner legs redirect the
     runner's stdout/stderr to files inside the private fixture root and the driver
     alone waits, and the file carries no `threading` import at all;
-  * no group lookup and no group signal aimed at a historical pid: the bottom
-  negative control spies os.getpgid/killpg over an in-memory replay and proves
-  neither is ever called, while the live runner leader still takes the owned
-  terminate->kill ladder;
+  * no group lookup and no group signal anywhere. The (i) control re-executes THIS
+    file over fabricated handles — a FINISHED holder plus a reaped entry carrying
+    a recycled foreign pid, beside one real live holder so the walk path is
+    exercised — and drives the REAL teardown with os.kill, os.getpgid, os.killpg
+    and the children-walk all recorded; the parent asserts the historical numbers
+    were never walked and never signalled;
   * every wait carries a bound, and an expired bound is a FAIL row, never a
     silent survivor.
 Items 2 and 3 add the triggers the checked-in real-runner case lacked: an APPLIED
@@ -99,6 +114,7 @@ Serial, stdlib only. HERMES_HOME and WF_RUNS_ROOT are pinned under tests/
 never the scratch. The door's route probe is stubbed: no network.
 """
 import atexit
+import fcntl
 import json
 import os
 import shutil
@@ -145,7 +161,11 @@ WITNESS_SIGN_ENV = ("WF" + "_SY34260_" + "TOKEN")   # exported value can't aim o
 print(FIXTURE_SIGN, flush=True)                   # the one disclosure channel
 CHILD_ENV = {WITNESS_SIGN_ENV: FIXTURE_SIGN}      # merged into every child env below
 TEARDOWN_WAIT_S = 5.0
-HOLDERS = []          # the direct fcntl lock holders (the descendant snapshot's roots)
+CHILD_EXIT_WAIT_S = 25.0    # bound for OBSERVED children: every fake in this file self-exits at
+                            # its own documented lifetime (FAKE_SEAT_HOLD=15 here) plus slack
+HOLDER_LIFE_S = 300         # a holder's self-alarm: bounded lifetime even without atexit
+HOLDERS: list = []    # the direct fcntl lock holders (live-roots for the child observation)
+HOLDER_LOCKS = {}     # holder pid -> lock path (re-acquirable after the reaping)
 stubs = []            # (runner Popen, run dir, recorded child pid) — the real helper's rows
 _EXPIRED = []         # every bounded wait that ran out, labelled with its seam
 _TEARED = False
@@ -161,21 +181,6 @@ def _ours(pid):
     except OSError:
         return False
     return (WITNESS_SIGN_ENV + "=" + FIXTURE_SIGN).encode() in raw.split(b"\0")
-
-def _token_pids():
-    """Every live pid carrying our token — scoped by identity, never an unscoped walk."""
-    needle = (WITNESS_SIGN_ENV + "=" + FIXTURE_SIGN).encode()
-    out = []
-    for d in os.listdir("/proc"):
-        if not d.isdigit() or int(d) == os.getpid():
-            continue
-        try:
-            raw = Path("/proc", d, "environ").read_bytes()
-        except OSError:
-            continue
-        if needle in raw.split(b"\0"):
-            out.append(int(d))
-    return out
 
 def _children_of(pid):
     """The kernel's own child list of a LIVE process — read from a root this fixture
@@ -231,49 +236,72 @@ def wait_runner(proc, label, timeout):
     return proc.poll() is not None
 
 def _teardown():
-    """atexit, idempotent, no leg state: whatever this fixture started is reaped through
-    its own handle, then the token census proves nothing of it is left answering to
-    /proc. Registered before the first spawn, so a raise anywhere after a registration
-    unwinds through it (the held-head cleanup sat at the module tail and leaked)."""
+    """atexit, idempotent, no leg state: whatever this fixture started is reaped
+    through its own handle, and containment is proved handle-first, observation-
+    second — never by a whole-table census. BEFORE any reaping the driver walks
+    the kernel's child lists of exactly the handles it still owns and has not
+    reaped (a FINISHED handle never participates in process discovery: its pid
+    is historical), keeps the candidates that pass this fixture's exec-token
+    check while that authority is live, and AFTER the reaping waits under a bound
+    for those observed pids to be gone. Registered before the first spawn, so a
+    raise anywhere after a registration unwinds through it (the held-head
+    cleanup sat at the module tail and leaked)."""
     global _TEARED
     if _TEARED:
         return
     _TEARED = True
-    _holder_live = {h.pid: h.poll() is None for h in HOLDERS}      # liveness AT the snapshot
-    _holder_kids = {h.pid: _children_of(h.pid) for h in HOLDERS}   # BEFORE any signal
+    _holder_kids = {}
+    _obs = []
+    for h_ in list(HOLDERS) + list(procs):
+        if h_.poll() is None:                       # owned, unreaped: LIVE discovery root
+            kids = _children_of(h_.pid)
+            if any(h_ is x for x in HOLDERS):
+                _holder_kids[h_.pid] = kids
+            _obs += [k for k in kids if _ours(k)]
+    _obs = sorted(set(_obs))
+    if _obs:
+        print("(i) observed live children of owned roots: " + ",".join(map(str, _obs)))
     for p_ in procs:
         _reap_popen(p_, "popen " + str(p_.pid))
     for entry in list(stubs):
         kill_live_runner(entry)
         stubs.remove(entry)
-    _cands = _token_pids()
-    for pid in _cands:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
     _surv = []
-    _end = time.time() + 5.0
+    _end = time.time() + CHILD_EXIT_WAIT_S
     while time.time() < _end:
-        _surv = [pid for pid in _cands if _ours(pid)]
+        _surv = [pid for pid in _obs if _ours(pid)]
         if not _surv:
             break
         time.sleep(0.05)
-    _desc = [d for kids in _holder_kids.values() for d in kids if _ours(d)]
+    _locks = {}
+    _fds = []                                   # kept until exit: the fixture holds the lock back
+    for h_ in HOLDERS:                          # every holder is now exited: take the lock back
+        try:
+            fd = os.open(HOLDER_LOCKS[h_.pid], os.O_RDONLY | os.O_CREAT, 0o666)
+        except OSError:
+            _locks[h_.pid] = False
+            continue
+        _fds.append(fd)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _locks[h_.pid] = True
+        except OSError:
+            _locks[h_.pid] = False
     shutil.rmtree(HOME, ignore_errors=True)
-    check("(i) cleanup leaves no fixture child and no descendant standing: every pid carrying "
-          "our exec token is gone inside the bounded window, and a pid that fails the token "
-          "check was reaped by the OS rather than signalled as a bare number. The claim is not "
-          "carried by the census alone: the fixture's lock holders are REGISTERED, were still "
-          "alive at the snapshot, and were CHILDLESS at it — the `flock <lock> sleep 120` holder "
-          "this replaces forks a sleeper that no census of ours could even name (it never "
-          "carried the token), and that sleeper was still holding a lock whose run dir had "
-          "already been deleted",
-          not _surv and not _desc and bool(HOLDERS)
-          and all(_holder_live.values())
+    check("(i) cleanup leaves no fixture process standing: every registered handle exited "
+          "through its OWN handle (poll() proves it), each holder's ORIGINAL lock is immediately "
+          "acquirable again after the reaping, every child OBSERVED under a still-owned live root "
+          "(exec-token-validated while that authority was live) is gone inside the bound, and no "
+          "finished handle was walked or signalled. Holders are direct childless fcntl children — "
+          "the `flock <lock> sleep 120` wrapper this replaces forks a token-less sleeper that no "
+          "census could even name, and it held a lock whose run dir had already been deleted — "
+          "with their private lifetime bounded by a stdin pipe to this parent and a self-alarm, "
+          "so a fixture that dies before atexit still leaves nothing behind",
+          bool(HOLDERS) and all(h_.poll() is not None for h_ in HOLDERS)
+          and all(_locks.values()) and not _surv
           and all(kids == [] for kids in _holder_kids.values()),
-          "survivors=" + str(sorted(set(_surv + _desc))) + " holder_kids=" + str(_holder_kids)
-          + " holders=" + str(len(HOLDERS)) + " live_at_snapshot=" + str(_holder_live))
+          "survivors=" + str(sorted(_surv)) + " holder_kids=" + str(_holder_kids)
+          + " locks=" + str(_locks) + " holders=" + str(len(HOLDERS)))
     print("\n(i) expired bounded waits: " + (", ".join(_EXPIRED) if _EXPIRED else "none"))
     print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)"
           + ("" if _NORMAL else "   (fixture unwound on an exception — the traceback above stands)"))
@@ -401,21 +429,27 @@ def lock_holder(run_dir):
     (red proof in the PR receipt: the child pid is in
     /proc/<flock-pid>/task/<flock-pid>/children, and it was still holding the lock after
     the wrapper was terminated and the run dir deleted). The fixture holds with a direct
-    fcntl.flock in ONE child it owns, so terminate is sufficient, the holder is childless
-    by construction, and the (i) row after teardown proves the property rather than
-    assuming it. The ready file turns the old blind 0.4 s handoff sleep into a bounded
-    wait."""
+    fcntl.flock in ONE child it owns, so terminate is sufficient and the holder is
+    childless by construction. Its private lifetime is bounded twice: it blocks on a
+    stdin pipe whose write end dies with this fixture (EOF = exit, even under SIGKILL,
+    where atexit never runs) and it self-alarms at HOLDER_LIFE_S. The Popen is registered
+    — in HOLDERS, in procs, with its lock path — BEFORE the ready gate is waited on, and
+    stopped only through that handle. The ready file turns the old blind 0.4 s handoff
+    sleep into a bounded wait."""
     ready = run_dir / "lockholder.ready"
-    src = ("import fcntl, os, pathlib, sys, time\n"
+    src = ("import fcntl, os, pathlib, signal, sys\n"
            "fd = os.open(sys.argv[1], os.O_RDONLY)\n"
            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
            "pathlib.Path(sys.argv[2]).write_text(str(os.getpid()))\n"
-           "time.sleep(float(sys.argv[3]))\n")
+           "signal.alarm(int(sys.argv[3]))\n"
+           "os.read(0, 1)\n")
     p = subprocess.Popen([sys.executable, "-c", src,
-                          str(run_dir / "runner.lock"), str(ready), "900"],
+                          str(run_dir / "runner.lock"), str(ready), str(HOLDER_LIFE_S)],
                          env=dict(os.environ, **CHILD_ENV),
+                         stdin=subprocess.PIPE,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     HOLDERS.append(p)
+    HOLDER_LOCKS[p.pid] = str(run_dir / "runner.lock")
     reap(p)
     deadline = time.time() + 10.0
     while not ready.exists():
@@ -441,6 +475,66 @@ def foreign_dir(rid, pid, recrow, ledger=True, holder=True):
     if holder:   # the runner's flock, held from "another container"
         lock_holder(r)     # est-sy342.79 item 1: one OWNED childless holder, ready-gated
     return r
+
+# ---- est-sy342.79 item 1: the (i) control drives the REAL teardown (see the module
+# docstring). When WF_SY34260_CTL_TRACE is set this process is the CONTROL: it ran the
+# legs above normally, then fabricates handles —
+#   * a FINISHED holder at pid 9999999 (poll() returned 0): its pid is history, and the
+#     real teardown must never walk it nor signal it;
+#   * an already-REAPED procs entry at the pid of a live FOREIGN process (our parent):
+#     the number is real and live, and it too must never be walked nor signalled;
+#   * a LIVE entry at our own pid: the owned terminate must land on the registered
+#     handle;
+#   * one REAL direct fcntl holder, so the walk path runs against a real process too.
+# os.kill, os.getpgid, os.killpg and the children-walk are recorded to the trace file
+# (a signal is delivered only to a registered handle); the parent-side leg of the test
+# asserts exactly what the driver touched and what it never touched.
+class _FakePopen:
+    """Stand-in for a Popen: poll() reports the recorded state; terminate/kill record."""
+    def __init__(self, pid, rc=None):
+        self.pid, self.returncode = pid, rc
+        self.calls = []
+    def poll(self):
+        return self.returncode
+    def wait(self, timeout=None):
+        return self.returncode
+    def terminate(self):
+        self.calls.append("terminate")
+    def kill(self):
+        self.calls.append("kill")
+
+_CTL_TRACE = os.environ.get("WF_SY34260_CTL_TRACE")
+if _CTL_TRACE:
+    _tr_f = open(_CTL_TRACE, "a", encoding="utf-8")
+    def _ctl_write(line):
+        _tr_f.write(line + "\n"); _tr_f.flush()
+    _real_kill, _real_getpgid, _real_killpg = os.kill, os.getpgid, os.killpg
+    _real_children = _children_of
+    def _spy_children(pid):
+        _ctl_write("children %d" % pid)
+        return _real_children(pid)
+    def _spy_kill(pid, sig):
+        _ctl_write("kill %d %d" % (pid, sig))
+        if pid in _registry:
+            _real_kill(pid, sig)              # a registered handle: the driver's own ladder
+    _cd = RUNS / "t-sy34260-ctl"
+    _cd.mkdir(parents=True)
+    (_cd / "runner.lock").write_text("")
+    _live_holder = lock_holder(_cd)
+    _registry = {_live_holder.pid} | {p_.pid for p_ in procs}
+    os.kill = _spy_kill
+    os.getpgid = lambda t: _ctl_write("getpgid %d" % t) or 0
+    os.killpg = lambda g, s: _ctl_write("killpg %d %d" % (g, s))
+    _children_of = _spy_children
+    for p_ in sorted(_registry):
+        _ctl_write("reg %d" % p_)
+    _ctl_write("holder %d" % _live_holder.pid)
+    HOLDERS.append(_FakePopen(9999999, 0))                    # FINISHED holder
+    HOLDER_LOCKS[9999999] = str(HOME / "ctl-finished.lock")   # a lock that was never held
+    procs.append(_FakePopen(os.getppid(), 0))                 # REAPED entry, recycled foreign pid
+    procs.append(_FakePopen(os.getpid()))                     # live entry: the owned terminate
+    _NORMAL = True
+    _teardown()          # the REAL driver; its os._exit decides the control's exit code
 
 pidH = dead_pid()
 # est-sy342.79 item 3 note: the run dir name IS the run id the metrics LIKE guards on
@@ -507,7 +601,8 @@ from pathlib import Path
 run_dir = Path(sys.argv[0]).resolve().parent / sys.argv[2]
 (run_dir / "wf.pid").write_text(str(os.getpid()))
 tok = os.environ["WF_TEST_SKEY"]
-_child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", tok])
+_child = subprocess.Popen([sys.executable, "-c", "import os; os.read(0, 1)", tok],
+                          stdin=subprocess.PIPE)
 (run_dir / "test_child_pid").write_text(str(_child.pid))
 def _done(*_):
     try: _child.kill()
@@ -536,24 +631,22 @@ def spawn_live_runner(r, token):
     raise RuntimeError("stub runner never stamped")
 
 def kill_live_runner(entry):
-    """The real helper, now bounded and anchored (est-sy342.79 item 1). The runner dies
-    through its OWN Popen; the child pid the test RECORDED is signalled only while it
-    still carries our exec token, and the confirmation walk carries a bound. The
-    original signalled the recorded number on sight and then walked /proc for it with no
-    bound and no report: a recycled pid is an unrelated process, and a death slower than
-    the walk simply reported success on borrowed identity."""
+    """The real helper, now bounded and anchored (est-sy342.79 item 1). The runner
+    dies through its OWN Popen; the stub's seat child dies BY CONSTRUCTION — its
+    stdin pipe EOFs the moment the stub exits under any death (handler, normal, or
+    SIGKILL), and the stub's own TERM handler kills it first on the normal path —
+    so there is no reaper race to lose and no signal for anyone to send. The child
+    pid this test RECORDED is never signalled (a number in a file is not a handle):
+    it is only CONFIRMED gone through the exec-token check, under a bound. The
+    original signalled the recorded number on sight and then walked /proc for it
+    with no bound and no report."""
     proc, _r, pid = entry
     _reap_popen(proc, "stub runner " + str(proc.pid))
     _end = time.time() + TEARDOWN_WAIT_S
-    while time.time() < _end:
-        if not _ours(pid):
-            return                      # reaped by its parent: nothing left to signal
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+    while time.time() < _end and _ours(pid):
         time.sleep(0.05)
-    _note_expiry("recorded child " + str(pid))
+    if _ours(pid):
+        _note_expiry("recorded child " + str(pid) + " still answers to our token")
 
 def agent(nid, after=()):
     return {"id": nid, "type": "agent", "after": list(after), "timeout": 30,
@@ -859,47 +952,43 @@ check("(g3) the re-fired child's own metrics row joined at the LAUNCHED title in
       "database (not a seed, not a rebuild): the '#a0' title of the fresh key carries a row",
       bool(_mr3) and (_mr3.get("last_activity") or 0) > 0, json.dumps(_m3)[:300])
 
-# ---- est-sy342.79 item 1: the historical-PID negative control, ENTIRELY in memory ----
-# A replay of the driver's own ladder over FABRICATED handles: no real child is started,
-# no signal is mocked, and the "reaped runner" entry carries a REAL live foreign pid — this
-# test process's parent — standing in for a pid that was ours and has been recycled by an
-# unrelated process. The claims: the historical pid is never walked and never signalled
-# (neither directly nor through a group), the live leader still takes the owned
-# terminate->kill ladder, and the file has no group path to aim at all.
-class _FakePopen:
-    def __init__(self, pid, rc=None):
-        self.pid, self.returncode = pid, rc
-        self.calls = []
-    def poll(self):
-        return self.returncode
-    def wait(self, timeout=None):
-        return self.returncode
-    def terminate(self):
-        self.calls.append("terminate")
-    def kill(self):
-        self.calls.append("kill")
-
-_REAPED, _LIVE = _FakePopen(os.getppid(), 0), _FakePopen(os.getpid())
-_sigs, _grps = [], []
-_real_kill, _real_getpgid, _real_killpg = os.kill, os.getpgid, os.killpg
-os.kill = lambda t, s: _sigs.append((t, s))            # recorded, never delivered
-os.getpgid = lambda t: _grps.append(t) or 0
-os.killpg = lambda g, s: _grps.append(g)
-try:
-    _reap_popen(_REAPED, "control reaped entry")
-    _reap_popen(_LIVE, "control live entry")
-    _ctl_pids = _token_pids()
-finally:
-    os.kill, os.getpgid, os.killpg = _real_kill, _real_getpgid, _real_killpg
-check("(i) negative control on the held teardown's exact ordering: a REAPED runner entry (its pid "
-      "simulated as reused by a live foreign process — this test's parent) is never walked, never "
-      "signalled, and never reached through a group; the live leader still takes the owned "
-      "terminate; no os.getpgid/os.killpg call happens anywhere in the driver (the held head walked "
-      "the historical pid and SIGKILLed whatever now owned its group)",
-      _REAPED.calls == [] and _LIVE.calls == ["terminate"] and _grps == []
-      and _sigs == [] and _REAPED.pid not in _ctl_pids and not _ours(_REAPED.pid)
-      and _EXPIRED == [],
-      "calls=%r/%r sigs=%r grps=%r expired=%r"
-      % (_REAPED.calls, _LIVE.calls, _sigs, _grps, _EXPIRED))
+# ---- (i) control, this time driving the REAL teardown (est-sy342.79 item 1, follow-up
+# ruling). Re-executing this file spawns a control that fabricates finished/reaped/live
+# handles beside a real live holder, installs recording spies over os.kill, os.getpgid,
+# os.killpg and the children-walk, and calls the SAME _teardown that atexit calls — an
+# in-memory replay of a helper would not be the driver. The child's exit code is the
+# real teardown's verdict; the row below asserts what the driver touched — registered
+# handles only, through their own ladders — and what it never touched: the historical
+# numbers (a finished holder's pid 9999999, and the reaped entry's pid — this test's own
+# parent here: live, foreign, and none of the driver's business).
+_ctl_trace = HOME.parent / (".sy34260-ctl-trace-%d.txt" % os.getpid())
+_cp = subprocess.run([sys.executable, str(Path(__file__).resolve()), "control"],
+                     env=dict(os.environ, WF_SY34260_CTL_TRACE=str(_ctl_trace),
+                              PYTHONUNBUFFERED="1"),
+                     capture_output=True, text=True, timeout=90)
+_walked, _killed, _grps, _reg, _holder = set(), [], [], set(), None
+for _ln in (_ctl_trace.read_text(encoding="utf-8").splitlines() if _ctl_trace.exists() else []):
+    _t = _ln.split()
+    if _t[0] == "children": _walked.add(int(_t[1]))
+    elif _t[0] == "kill": _killed.append((int(_t[1]), int(_t[2])))
+    elif _t[0] in ("getpgid", "killpg"): _grps.append(int(_t[1]))
+    elif _t[0] == "reg": _reg.add(int(_t[1]))
+    elif _t[0] == "holder": _holder = int(_t[1])
+_ctl_trace.unlink(missing_ok=True)
+check("(i) the REAL teardown, driven by a control over fabricated handles, never touches a "
+      "historical number: the FINISHED holder (pid 9999999, poll()==0) was neither walked nor "
+      "signalled, the REAPED entry carrying a live foreign pid (this test's own parent) was "
+      "neither walked nor signalled, the real live holder WAS walked (the walk runs on real "
+      "processes) and was signalled only through its own handle's terminate, no os.getpgid/"
+      "os.killpg call happened anywhere, every signal targeted a registered handle, and the "
+      "control's own real teardown reported no expired bound",
+      _cp.returncode == 0 and "expired bounded waits: none" in _cp.stdout
+      and _holder is not None and _holder in _walked
+      and (_holder, signal.SIGTERM) in _killed
+      and 9999999 not in _walked and os.getpid() not in _walked
+      and 9999999 not in [p for p, _s in _killed] and os.getpid() not in [p for p, _s in _killed]
+      and _grps == [] and all(p_ in _reg for p_, _s in _killed),
+      "rc=%s walked=%s killed=%s grps=%s holder=%s child_tail=%s" % (
+          _cp.returncode, sorted(_walked), _killed, _grps, _holder, _cp.stdout[-400:]))
 _NORMAL = True
 _teardown()         # prints the (i) rows and the summary, then exits with the run's status
