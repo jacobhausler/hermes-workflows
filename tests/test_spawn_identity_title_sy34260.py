@@ -458,8 +458,8 @@ tG = threading.Thread(daemon=True,
 tG.start()
 
 NODE_A = G1["nodes"][0]
-recA0 = wait_for(lambda: (wfcommon.jload(rG1 / "nodes" / "a.json") or {}).get("skey")) and \
-      (wfcommon.jload(rG1 / "nodes" / "a.json") or {})
+_got0 = wait_for(lambda: (wfcommon.jload(rG1 / "nodes" / "a.json") or {}).get("skey"))
+recA0 = (wfcommon.jload(rG1 / "nodes" / "a.json") or {}) if _got0 else {}
 titles = lambda: spawn_titles(envG["FAKE_ARGV_LOG"], "a")
 refired = wait_for(lambda: len(titles()) == 2, timeout=90)
 snap = (wfcommon.jload(rG1 / "nodes" / "a.json") or {})
@@ -518,7 +518,7 @@ check("(g1b) the appended node ran on the reloaded graph and the run closed clea
 # est-sy342.79 item 2 (PR #864 review follow-up): the checked-in real-runner row reached
 # the re-fire through a TRANSPORT re-drive only. This adds the ruling's one extra trigger —
 # an applied amend to a FAILED node — on the same single real-runner leg: node `a` first
-# launches through a counting wrapper that dies rc=1 with prose only (the `unknown` verdict
+# launches through a prompt-token wrapper that dies rc=1 with prose only (the `unknown` verdict
 # — no auto re-drive), while node `hold` keeps both the run and the runner alive. The
 # amended graph (pure append PLUS a goal patch on `a`) is consumed by the live runner; the
 # re-drive re-fires `a` at #a0 on a fresh skey (that node's cumulative spawn 2, record
@@ -531,12 +531,14 @@ shutil.rmtree(rG3, ignore_errors=True)
 (RUNS / f"argv-{rG3.name}.log").unlink(missing_ok=True)
 (rG3 / "nodes").mkdir(parents=True)
 (rG3 / "gates").mkdir()
-CNT3 = HOME / "g3-count"
-CNT3.write_text("0")
 BIN3 = HOME / "g3-bin"
-BIN3.write_text("#!/bin/sh\nn=$(( $(cat '" + str(CNT3) + "') + 1 )); echo $n > '" + str(CNT3) + "'\n"
-                "if [ $n -ge 2 ]; then exec '" + str(FAKE) + "' \"$@\"; fi\n"
-                "echo 'G3 first launch: no machine-readable answer'\nexit 1\n")
+# The wrapper matches node `a`'s FIRST spawn by its prompt-file token (`a.a0.prompt.md`;
+# fan-out launches children concurrently, so a launch counter kills whichever child wins
+# the race — a red run caught it killing `hold`). The re-fire after the amend gets
+# `a.a1.prompt.md` and `hold` never carries the token: only the first launch dies.
+BIN3.write_text("#!/bin/sh\ncase \"$*\" in\n"
+                "  *a.a0.prompt.md*) echo 'G3 first launch: no machine-readable answer'; exit 1;;\nesac\n"
+                "exec '" + str(FAKE) + "' \"$@\"\n")
 BIN3.chmod(0o755)
 G3A = {"id": "a", "type": "agent", "timeout": 60, "after": [], "goal": "GOAL-A3 sy34260"}
 G3 = {"name": rG3.name, "nodes": [G3A, {"id": "hold", "type": "agent", "timeout": 60,
@@ -555,13 +557,14 @@ tG3 = threading.Thread(daemon=True,
                            [sys.executable, str(BUILD / "wf.py"), "run", rG3.name],
                            env=envG3, capture_output=True, text=True, timeout=180).stdout.strip()))
 tG3.start()
-recA3_1 = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "failed",
-                   timeout=60) and (wfcommon.jload(rG3 / "nodes" / "a.json") or {})
+_got3 = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "failed",
+                 timeout=60)
+recA3_1 = (wfcommon.jload(rG3 / "nodes" / "a.json") or {}) if _got3 else {}
 time.sleep(3.0)   # grace for any in-runner auto re-drive of the failed node
 led3 = lambda: [json.loads(l) for l in (rG3 / "spawn-ledger.jsonl").read_text().splitlines()
                 if l.strip()] if (rG3 / "spawn-ledger.jsonl").exists() else []
 a_children_1 = [r for r in led3() if r.get("role") == "child" and r.get("node") == "a"]
-check("(g3) setup: the counting wrapper death settled `failed` under the `unknown` class with NO "
+check("(g3) setup: the prompt-token wrapper death settled `failed` under the `unknown` class with NO "
       "auto re-drive (exactly one child row for `a` before any amend) — the re-drive below is the "
       "amend's, not the runner's",
       recA3_1 and recA3_1.get("error_class") == "unknown" and len(a_children_1) == 1,
@@ -577,8 +580,9 @@ evG3 = lambda: [json.loads(l) for l in (rG3 / "events.jsonl").read_text().splitl
     if (rG3 / "events.jsonl").exists() else []
 reloaded3 = wait_for(lambda: any(e.get("event") == "graph.reloaded" for e in evG3()), timeout=40)
 titles3 = lambda: spawn_titles(envG3["FAKE_ARGV_LOG"], "a")
-snap3 = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "running",
-                 timeout=30) and (wfcommon.jload(rG3 / "nodes" / "a.json") or {})
+_got3r = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "running",
+                  timeout=30)
+snap3 = (wfcommon.jload(rG3 / "nodes" / "a.json") or {}) if _got3r else {}
 check("(g3) the applied amend re-fired the failed node: record RUNNING (not pending), "
       "cumulative spawn 2 for that node (`attempt: 1`) on a FRESH skey",
       reloaded3 and snap3.get("status") == "running" and snap3.get("attempt") == 1
@@ -598,7 +602,7 @@ tG3.join(170)
 recA3_2 = wfcommon.jload(rG3 / "nodes" / "a.json") or {}
 a_children_2 = [r for r in led3() if r.get("role") == "child" and r.get("node") == "a"]
 check("(g3) the lane rode the amend through: node `a` committed done (spawn 1, zero-based) with "
-      "exactly TWO launches — the counting death, then the one re-drive at #a0 — and the run closed clean",
+      "exactly TWO launches — the prompt-token death, then the one re-drive at #a0 — and the run closed clean",
       recA3_2.get("status") == "done" and recA3_2.get("spawn") == 1 and len(a_children_2) == 2
       and titles3() == [(snap3.get("skey") or "?") + "#a0"]
       and "WORKFLOW_DONE" in boxG3.get("out", ""),
