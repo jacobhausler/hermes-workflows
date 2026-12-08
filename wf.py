@@ -3807,8 +3807,9 @@ def _notify_node_failure(run, node_id):
 #                      re-drive unlinked it, or a settle) is honest waiting:
 #                      the next commit re-anchors by hash mismatch, so shared
 #                      fixers resolve to one re-drive for every face (MF1).
-#   phase "reviewing": symmetric — the superseded carrier commit rides in the
-#                      face ("snapshot") while its record is unlinked; the
+#   phase "reviewing": symmetric — the superseded carrier's committed STATUS
+#                      (the typed-abort proof) rides in the face
+#                      ("snapshot") while its record is unlinked; the
 #                      re-driven chain and the fresh target output feed the
 #                      re-review through the ordinary outs/inputs path. A
 #                      carrier that lands `skipped` (its own when pruned the

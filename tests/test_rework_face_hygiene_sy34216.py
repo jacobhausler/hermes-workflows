@@ -20,6 +20,10 @@ Legs (each RED on the pre-successor main, GREEN at this PR's head):
      `status`, the MF5 typed-abort proof the scheduler reads. Census on
      origin/main: zero readers of all five in wf.py/wfcommon.py/desktop/
      dashboard/scripts/docs.
+  C  DOCS TELL THE STATUS TRUTH: references/grammar.md and the wf.py layout
+     block say an open round carries the superseded carrier's committed
+     STATUS (the typed-abort proof) — and the #804/#808 sentences of the
+     rework paragraph survive the graft byte-identical on one physical line.
 
 Standalone script (no pytest): python3 tests/test_rework_face_hygiene_sy34216.py
 """
@@ -152,6 +156,36 @@ check("B4 every snapshot carries exactly the typed-abort proof `status`",
       all(set(f["snapshot"]) == {"status"} for f in captures if "snapshot" in f),
       next((f["snapshot"].keys() for f in captures
             if "snapshot" in f and set(f["snapshot"]) != {"status"}), None))
+
+
+# ---------------------------------------------------------------- leg C
+# The docs must teach the trimmed truth: an open round carries the superseded
+# carrier's committed STATUS (the typed-abort proof), not its commit — in the
+# grammar AND in the layout block. The #804/#808 sentences of the rework
+# paragraph (same-fixer freeze exemption, different-target rule,
+# settle-invalidates-first + sibling re-derive rule) must survive byte-
+# identical on the same physical line — this leg plus
+# tests/test_docs_surface_drift.py is the graft's teeth.
+GRAMMAR = (ROOT / "references" / "grammar.md").read_text()
+NEW_SUB = ("an open round carries the superseded carrier's committed STATUS "
+           "in the face's `snapshot` (the typed-abort proof) while its record "
+           "is unlinked")
+check("C1 grammar teaches the STATUS sub-clause", NEW_SUB in GRAMMAR)
+check("C2 the stale 'carries the superseded commit' phrase is gone",
+      "an open round carries the superseded commit in the face's" not in GRAMMAR)
+_rw_lines = [ln for ln in GRAMMAR.splitlines() if "BONDED LOOP-BACK EDGE" in ln]
+check("C3 the rework law is one physical line (paragraph graft, not rewrite)",
+      len(_rw_lines) == 1 and
+      all(kept in _rw_lines[0] for kept in (
+          "A SECOND freeze exception is same-fixer carriers",
+          "A carrier reworking a DIFFERENT target stays frozen",
+          "neither re-derive (settle's or an abort's unfreeze) touches a "
+          "SIBLING carrier whose face is open")),
+      f"rework lines={len(_rw_lines)}")
+check("C4 the wf.py layout block teaches the STATUS truth",
+      "the superseded carrier's committed STATUS" in SRC
+      and "(the typed-abort proof) rides in the face" in SRC
+      and "the superseded carrier commit rides" not in SRC)
 
 print(f"\n{total - fails}/{total} legs green")
 sys.exit(1 if fails else 0)
