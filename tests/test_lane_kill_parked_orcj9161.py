@@ -61,13 +61,20 @@ when the defect is present, and must reap what it spawns on every exit path.
     dead inside a bounded window. Success, assertion failure and timeout all
     exit through the same finally — the witness leaves no token-tagged process
     behind on any path.
-    Probe (WF_ORCJ9161_PAUSE=1): the witness freezes the runner the instant a
-    fake child has verifiably launched, empties the spawn ledger, and exits
-    through the finally on a forced AssertionError (WF_ORCJ9161_EXIT=assert)
-    or TimeoutExpired (=timeout) — the reviewer's launch-before-record
-    interleave made deterministic (frozen runner + empty ledger is the same
-    observable state, reached without racing a signal against a file write);
-    PAUSE with no EXIT resumes the runner and the legs run to completion.
+    Probe (WF_ORCJ9161_PAUSE=1; est-sy342.80 item 2 rework): the self-probe
+    runs its OWN single-node run and enforces the launch-before-record
+    interleaving instead of narrating it. The child is a latch wrapper that
+    touches a latch file as its first action (the witness waits for it under a
+    bound); the run's spawn-ledger.jsonl is a DIRECTORY, so the runner's append
+    can never land and the ledger error the runner itself reports
+    (spawn.ledger.error) proves the record was owed and lost — no post-facto
+    truncation. The witness then freezes the runner and calls a REAL bounded
+    proc.wait that really times out. WF_ORCJ9161_EXIT=assert exits
+    through the finally on an AssertionError and =timeout propagates that real
+    TimeoutExpired verbatim — it is never hand-constructed; PAUSE with no EXIT
+    resumes the runner and the legs run to completion. In every mode the
+    finally must reap the stopped runner and the launched, unrecorded,
+    token-tagged child with no ledger to read.
 
 est-sy342.80 item 3(a) (PR #863 review follow-up, test-only): the sweep reads
 /proc, so the platform precondition is DECLARED before anything spawns — where
@@ -273,7 +280,71 @@ RUNS.mkdir()
 door = load_door()
 import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
 
+# ------------- custody self-probe (est-sy342.80 item 2; opt-in via PAUSE) -------------
+# The probe enforces the interleaving it documents (the reviewer's independent
+# replay: stop the runner after Popen, wait on a real bounded timeout). The
+# launch-before-record state is STRUCTURAL here: spawn-ledger.jsonl is a
+# directory, so the runner's append raises, the runner itself reports
+# spawn.ledger.error, and no child row can exist anywhere — nothing is truncated
+# after the fact. The child's wrapper touches the latch file as its first action
+# (bounded wait), proving the launch. The frozen runner then times out a REAL
+# proc.wait; the exception reported is that real object, never a hand-built one.
+def _custody_selfprobe():
+    ridp = "orcj9161-probe"
+    rp = RUNS / ridp
+    (rp / "nodes").mkdir(parents=True)
+    (rp / "gates").mkdir()
+    (rp / "spawn-ledger.jsonl").mkdir()          # the append can only fail: never a row
+    (rp / "graph.json").write_text(json.dumps({"name": ridp, "nodes": [
+        {"id": "solo", "type": "agent", "goal": "probe child launched before any ledger record"}]}))
+    (rp / "run.json").write_text(json.dumps({"hermes_bin": str(HOME / "probe-bin"),
+                                             "concurrency": 1, "node_timeout": 10}))
+    latch = HOME / "probe-latch"
+    if latch.exists():
+        latch.unlink()
+    wrapper = HOME / "probe-bin"
+    wrapper.write_text("#!/bin/sh\ncase \"${WF_ORCJ9161_LATCH:-}\" in \"\") echo \"probe: latch path not pinned\" >&2; exit 3;; esac\n"
+                       "echo $$ > \"$WF_ORCJ9161_LATCH\"\nexec " + sys.executable + " -c 'import time; time.sleep(120)'\n")
+    wrapper.chmod(0o755)
+    envp = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
+                WF_SEATS_DIR=str(HOME / "seats-probe"), WF_ORCJ9161_LATCH=str(latch),
+                **{WITNESS_SIGN_ENV: WITNESS_SIGN})
+    procp = start_runner(ridp, envp)
+    _end = time.time() + 10.0
+    while time.time() < _end and not latch.exists():
+        time.sleep(0.02)
+    check("PROBE the fake child tripped the latch after launch, inside the bound",
+          latch.exists(), "latch never written")
+    _end = time.time() + 1.0
+    while time.time() < _end and not any(e.get("event") == "spawn.ledger.error" for e in rows(rp)):
+        time.sleep(0.05)
+    check("PROBE the launch-before-record interleave is structural, not truncated: "
+          "the ledger is a directory and the runner itself reports spawn.ledger.error",
+          (rp / "spawn-ledger.jsonl").is_dir()
+          and any(e.get("event") == "spawn.ledger.error" for e in rows(rp)),
+          json.dumps([e.get("event") for e in rows(rp)][:10]))
+    os.kill(procp.pid, signal.SIGSTOP)           # freeze the runner post-Popen
+    try:
+        procp.wait(timeout=1.0)
+        check("PROBE the stopped runner really timed out the bounded wait", False,
+              "a frozen runner exited (%s)" % procp.returncode)
+        raise AssertionError("probe: frozen runner exited instead of timing out")
+    except subprocess.TimeoutExpired as exc:
+        _real = isinstance(exc.cmd, list) and ridp in exc.cmd
+        check("PROBE the timeout is a real bounded wait on the frozen runner "
+              "(never a hand-constructed TimeoutExpired)", _real, repr(exc.cmd))
+        if PROBE_EXIT == "assert":
+            raise AssertionError("probe: assertion exit with a launched, ledger-unrecorded child")
+        if PROBE_EXIT == "timeout":
+            raise                                # the REAL exception rides out to the finally
+        try:
+            os.kill(procp.pid, signal.SIGCONT)   # resume mode: the legs and the run complete
+        except OSError:
+            pass
+
 try:
+    if PAUSE_AFTER_LAUNCH:
+        _custody_selfprobe()
     rid = "orcj9161-seatpark"
     r1 = RUNS / rid
     (r1 / "nodes").mkdir(parents=True)
@@ -287,30 +358,6 @@ try:
                 FAKE_MODE="seat_timing", FAKE_SEAT_HOLD=BLOCK_HOLD, WORKFLOW_MAX_SEATS="4",
                 **{WITNESS_SIGN_ENV: WITNESS_SIGN})
     proc = start_runner(rid, env1)
-    if PAUSE_AFTER_LAUNCH:
-        # The reviewer's interleave, made deterministic: freeze the runner the
-        # moment a real fake child has launched (the child's own FAKE_LOG line
-        # proves the Popen landed), empty the spawn ledger so custody cannot
-        # see any record, and exit through the finally on the forced error.
-        # PAUSE with no EXIT resumes the runner and the legs run to completion.
-        _deadline = time.time() + 10.0
-        def _child_up():
-            try:
-                return bool((HOME / "l1-fake.log").read_text(encoding="utf-8").strip())
-            except OSError:
-                return False
-        while time.time() < _deadline and not _child_up():
-            time.sleep(0.02)
-        assert _child_up(), "probe: the fake child never launched; interleave unobservable"
-        os.kill(proc.pid, signal.SIGSTOP)
-        _led0 = (r1 / "spawn-ledger.jsonl").read_text(encoding="utf-8") if (r1 / "spawn-ledger.jsonl").exists() else ""
-        (r1 / "spawn-ledger.jsonl").write_text("")
-        print("PROBE runner %d frozen; ledger-at-freeze: %s" % (proc.pid, "rows" if _led0.strip() else "empty"), flush=True)
-        if PROBE_EXIT == "assert":
-            raise AssertionError("probe: assertion exit with a launched, ledger-unrecorded child")
-        if PROBE_EXIT == "timeout":
-            raise subprocess.TimeoutExpired(cmd="witness-probe", timeout=1)
-        os.kill(proc.pid, signal.SIGCONT)
 
     seated = wait_for(r1, lambda e: (e.get("event") == "node.started"
                                      and sum(1 for x in rows(r1) if x.get("event") == "node.started") >= 4), 30)
