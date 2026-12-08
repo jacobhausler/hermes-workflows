@@ -1756,6 +1756,24 @@ def _confidence_substitute(n, ent, reason_note):
         return stamp
     return None
 
+def _refusal_provenance(evidence, tiers=None, seat=None):
+    """est-av3oj W3-S1 (a): a route-unavailable refusal states WHERE its evidence came
+    from, WHEN that evidence was taken, and WHICH providers the seat configures, so the
+    refusal is auditable without re-running the door (plan §6b's consumer law: the
+    catalog answers, the receipt records). Additive copy — the #25/#24 remedy text it
+    rides along with is unchanged — and read fresh at refusal time: the catalog re-reads
+    the seat rather than trusting a cached answer. Never raises: a seat this door cannot
+    read says so, which is itself the provenance."""
+    ids = sorted(_seat_provider_ids(model_tiers() if tiers is None else tiers,
+                                    _seat_model_cfg() if seat is None else seat))
+    try:
+        as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    except Exception:
+        as_of = "unknown"
+    catalog = ", ".join(ids) or "(none: no providers: keys, no provider-prefixed alias or tier target)"
+    return f" [evidence {evidence}; as-of {as_of}; configured providers: {catalog}]"
+
+
 def _route_enforcement(graph, routes, skip=(), models=None):
     """#25: a node that pins an explicit route and did NOT opt into the
     fallback ladder refuses to launch when the submit ping AFFIRMATIVELY proves the
@@ -1808,7 +1826,10 @@ def _route_enforcement(graph, routes, skip=(), models=None):
             rp = res_now.get("provider") or n.get("provider") or p
             rm = res_now.get("model") or n.get("model") or m
             n["route_verified"] = f"{rp}/{rm}"
-    return ("route_unavailable at submit — " + "; ".join(bad)) if bad else None
+    # (a): the refusal names its evidence, when the evidence was taken, and what the
+    # seat configures — once for the whole refusal, beside the per-node remedy copy.
+    return (("route_unavailable at submit — " + "; ".join(bad)
+             + _refusal_provenance("submit-time preflight ping")) if bad else None)
 
 def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
     """#24 (c): refuse a launch whose node pins a model the seat KNOWS is
@@ -1881,7 +1902,10 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
             return (f"route_unavailable at submit — node {nid!r} pins {key!r}, marked "
                     f"quota-exhausted (resets {eta}Z, per the provider's own horizon). "
                     f"Amend the node to a live model, or the route recovers after the "
-                    f"reset and the cache entry expires on its own.")
+                    f"reset and the cache entry expires on its own."
+                    # (a): the horizon alone is not provenance — say which cache answered
+                    # and when, and what the seat configures beside it.
+                    + _refusal_provenance(f"runner quota cache {pth}"))
     return None
 
 def _seat_model_cfg():
