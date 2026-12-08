@@ -2476,6 +2476,21 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 
 NOTICE_DIRNAME = "notices"
 NOTICE_SEEN_CAP = 200
+
+_NOTICE_DROP_LOCK = threading.Lock()   # est-sy342.64 A1: ONE narrow lock over
+#   the notice_drop.json read-modify-write transactions below. The runner
+#   already has several writers of that file inside one process — every
+#   `_sched_ex` lane thread commits a failed node through
+#   save_node -> _notify_node_failure -> notify, and the scheduler pass head
+#   runs the drains — so an unguarded read/fold/write loses the row another
+#   thread appended while this one was folding (measured on origin/main:
+#   concurrent miss+settle writers lost rows, and a reader saw a truncated
+#   file). The lock covers the file transaction ONLY — no transport, no emit,
+#   no event append runs inside it (tests/test_notice_ledger_sy34264.py A6
+#   pins that: a stuck stdout may not hold up another writer of this file).
+#   It guards nothing else: the cascade, failed-set and seen-id sites
+#   are single writes through _notice_write (tmp + os.replace), not
+#   read-modify-writes over a fold.
 CASCADE_COALESCE_S = 120.0          # the measured fan: 9 notices over 74 s
 GATE_HOLD_TEXT_CLAMP = 2000         # a hold notice is terse; full text lives in status
 
@@ -2484,8 +2499,16 @@ def _notice_path(run, name):
 
 def _notice_write(p, doc):
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_name(p.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(doc, ensure_ascii=False))
+    # est-sy342.64 A1: the tmp name is per THREAD as well as per process.
+    # The runner already has several writers of these files inside ONE
+    # process (every `_sched_ex` lane thread commits failed nodes through
+    # save_node -> _notify_node_failure -> notify, and the scheduler pass
+    # head runs the drains), so a pid-only name lets two threads clobber one
+    # tmp file before either replaces it. utf-8 is explicit: the marker text
+    # rides owner-authored strings, and a C-locale runner must not lose the
+    # write to a UnicodeEncodeError its fail-open net would hide.
+    tmp = p.with_name(p.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, p)              # a notice fact is a committed fact
 
 def _notice_state_identity(run, key, node=None, graph=None):
@@ -2636,7 +2659,12 @@ def _notice_funnel_after_deliver(run, event, funnel):
             p = _notice_path(run, "state_seen.json")
             ids = (jload(p, {}) or {}).get("ids") or []
             ident = funnel["__state_identity"]
-            _notice_write(p, {"ids": [ident] + [i for i in ids if i != ident][:NOTICE_SEEN_CAP]})
+            # est-sy342.64 A2: the doc caps the LEDGER at NOTICE_SEEN_CAP; the
+            # old expression sliced the TAIL to the cap and prepended the new
+            # id outside the slice, so the steady state was 201. Cap the whole
+            # list — newest first.
+            _notice_write(p, {"ids": ([ident] + [i for i in ids
+                                                 if i != ident])[:NOTICE_SEEN_CAP]})
     except Exception:
         pass
 
@@ -2852,21 +2880,25 @@ def _notice_miss(run, event, rec, deferred):
     (est-sy342.48)."""
     try:
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
-        row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
-               "outcome": "deferred" if deferred else "dropped"}
-        if deferred:
-            row["retry_handle"] = rec.get("id")
-        rows.append(row)
-        if not deferred:
-            for r in rows[:-1]:
-                if (isinstance(r, dict) and r.get("outcome") == "deferred"
-                        and r.get("tid") == rec.get("id")):
-                    r["outcome"] = "dropped"
-        p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
-                       encoding="utf-8")
+        # est-sy342.64 A1: the read, the fold and the write are ONE transaction
+        # under the drop-file lock (a lane thread can be mid-append on this very
+        # file), and the write goes through _notice_write — tmp + os.replace,
+        # so a reader never sees a half-written marker and no tmp is left.
+        with _NOTICE_DROP_LOCK:
+            doc = jload(p, {}) or {}
+            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            cls = rec.get("error_class") or _notice_class_of_error(rec.get("error"))
+            row = {"event": event, "class": cls, "at": now(), "tid": rec.get("id"),
+                   "outcome": "deferred" if deferred else "dropped"}
+            if deferred:
+                row["retry_handle"] = rec.get("id")
+            rows.append(row)
+            if not deferred:
+                for r in rows[:-1]:
+                    if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                            and r.get("tid") == rec.get("id")):
+                        r["outcome"] = "dropped"
+            _notice_write(p, {"rows": rows[-200:]})
     except Exception:
         return                      # nothing durable: the channels name nothing
     # est-qcoa9 (the _notice_abandon r5 law, mirrored): the marker is durable
@@ -2914,18 +2946,20 @@ def _notice_settle(run, tid):
     every marker write."""
     try:
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        dirty = False
-        for r in rows:
-            if (isinstance(r, dict)
-                    and r.get("outcome", "dropped") in ("deferred", "dropped")
-                    and r.get("tid") == tid):
-                r["outcome"] = "delivered"
-                dirty = True
-        if dirty:
-            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
-                       encoding="utf-8")
+        # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
+        # transaction, written through _notice_write (tmp + os.replace).
+        with _NOTICE_DROP_LOCK:
+            doc = jload(p, {}) or {}
+            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            dirty = False
+            for r in rows:
+                if (isinstance(r, dict)
+                        and r.get("outcome", "dropped") in ("deferred", "dropped")
+                        and r.get("tid") == tid):
+                    r["outcome"] = "delivered"
+                    dirty = True
+            if dirty:
+                _notice_write(p, {"rows": rows[-200:]})
     except Exception:
         pass
 
@@ -2952,19 +2986,20 @@ def _notice_reconcile_ledger(run, rows):
         if not delivered:
             return
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        dirty = False
-        for m in mrows:
-            if (isinstance(m, dict)
-                    and m.get("outcome", "dropped") != "delivered"
-                    and m.get("tid") in delivered):
-                m["outcome"] = "delivered"
-                dirty = True
-        if dirty:
-            p.write_text(json.dumps({"rows": mrows[-200:]},
-                                    ensure_ascii=False),
-                         encoding="utf-8")
+        # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
+        # transaction, written through _notice_write (tmp + os.replace).
+        with _NOTICE_DROP_LOCK:
+            doc = jload(p, {}) or {}
+            mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            dirty = False
+            for m in mrows:
+                if (isinstance(m, dict)
+                        and m.get("outcome", "dropped") != "delivered"
+                        and m.get("tid") in delivered):
+                    m["outcome"] = "delivered"
+                    dirty = True
+            if dirty:
+                _notice_write(p, {"rows": mrows[-200:]})
     except Exception:
         pass
 
@@ -2992,34 +3027,41 @@ def _notice_abandon(run, tids):
     §8b's delivered faces). Fail-open like every marker write."""
     try:
         p = run / "notice_drop.json"
-        doc = jload(p, {}) or {}
-        rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
-        flipped = []
-        for r in rows:
-            if (isinstance(r, dict) and r.get("outcome") == "deferred"
-                    and r.get("tid") in tids):
-                r["outcome"] = "dropped"
-                flipped.append(r)
-        if flipped:
-            p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False))
-            # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
-            # silent loss — name each closed deferral exactly like _notice_miss
-            # would, from the row's own fields, after the durable write. The
-            # ordinary path flipped its rows inside _notice_miss already, so
-            # this fires only for the abandonment and never duplicates.
-            # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
-            # forfeits its own line only; every flipped row's events.jsonl
-            # name is attempted regardless of an earlier stdout fault.
-            for r in flipped:
-                cls = r.get("class") or "unknown"
-                try:
-                    log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
-                except Exception:
-                    pass
-                try:
-                    emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
-                except Exception:
-                    pass
+        # est-sy342.64 A1: the flip is a read-modify-write — one drop-file
+        # transaction, written through _notice_write (tmp + os.replace). The
+        # transaction is the ONLY thing the lock covers: the report below runs
+        # after the release, so a stuck stdout or an unwritable events.jsonl
+        # can never hold up another writer of this file (est-qcoa9's per-channel
+        # isolation and A6's lock scope are the same law).
+        with _NOTICE_DROP_LOCK:
+            doc = jload(p, {}) or {}
+            rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+            flipped = []
+            for r in rows:
+                if (isinstance(r, dict) and r.get("outcome") == "deferred"
+                        and r.get("tid") in tids):
+                    r["outcome"] = "dropped"
+                    flipped.append(r)
+            if flipped:
+                _notice_write(p, {"rows": rows[-200:]})
+        # est-sy342.46 r4 (R7): a flip the loss-readers cannot see is a
+        # silent loss — name each closed deferral exactly like _notice_miss
+        # would, from the row's own fields, after the durable write. The
+        # ordinary path flipped its rows inside _notice_miss already, so
+        # this fires only for the abandonment and never duplicates.
+        # r5 (R6): isolation is PER ROW AND PER CHANNEL — one report fault
+        # forfeits its own line only; every flipped row's events.jsonl
+        # name is attempted regardless of an earlier stdout fault.
+        for r in flipped:
+            cls = r.get("class") or "unknown"
+            try:
+                log(run, "notice.drop", notice_event=r.get("event"), error_class=cls)
+            except Exception:
+                pass
+            try:
+                emit(f"WORKFLOW_NOTICE_DROP {run.name} {r.get('event','?')} {cls}")
+            except Exception:
+                pass
     except Exception:
         pass
 
@@ -3094,9 +3136,10 @@ def _notice_route_check(run):
         if not isinstance(owner, dict) or not owner.get("session_id"):
             return                       # no owner lane: no route claim either way
         reachable, cls = _notice_route_probe(owner)
-        (run / "notice_route.json").write_text(json.dumps(
-            {"reachable": reachable, "error_class": cls, "at": now()}),
-            encoding="utf-8")
+        # est-sy342.64 A1: the route stamp is a notice file too — tmp +
+        # replace through _notice_write, never a raw write of the final path.
+        _notice_write(run / "notice_route.json",
+                      {"reachable": reachable, "error_class": cls, "at": now()})
         log(run, "notice.route", reachable=reachable, error_class=cls)
         if not reachable:
             emit(f"WORKFLOW_NOTICE_ROUTE {run.name} drop_risk={cls} "
