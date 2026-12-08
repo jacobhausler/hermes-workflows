@@ -106,7 +106,7 @@ nodes = layered(3, 6)                     # 18 nodes; the deepest cold walk = 36
 run = make_run("spawn-diamond", nodes)
 rs = wf.Run(run)
 byid = rs.byid
-deepest = nodes[-1]
+deepest = rs.nodes[-1]   # the table's OWN def object — what _drive captures
 
 check("A0 the runner's table is a MemoById carrying an empty memo",
       isinstance(byid, dict) and getattr(byid, "fp_memo", None) == {},
@@ -120,7 +120,7 @@ reps = count(lambda: [wf.skey_for(run, byid, deepest) for _ in range(5)])
 check("A2 skey_for repeats hit the table memo",
       reps <= 5, f"def_hash={reps}; an unmemoized baseline re-walks ~{warm} per call")
 
-mid = nodes[-2]
+mid = rs.nodes[-2]
 commit = {"status": "done", "output": "x"}
 c1 = count(lambda: wf.save_node(run, mid, byid, dict(commit)))
 c2 = count(lambda: wf.save_node(run, mid, byid, dict(commit)))
@@ -128,7 +128,7 @@ check("A3 save_node: cold commit walks, re-commits hit the memo",
       c1 > 100 and c2 <= 2, f"cold={c1} repeat={c2}")
 
 lp = run / "logs" / "child.log"
-n3 = nodes[-3]
+n3 = rs.nodes[-3]
 w1 = count(lambda: wf.write_spawn_record(run, n3, byid, None, 1,
                                          ["fake-hermes"], lp, None, "wf:t:n.aaaaaa"))
 w2 = count(lambda: wf.write_spawn_record(run, n3, byid, None, 2,
@@ -139,11 +139,10 @@ check("A4 write_spawn_record: cold stamp walks, repeats hit the memo",
 # active_child: the running record is written DIRECTLY (a write_spawn_record
 # call would warm the memo first and hide the cold read). pid=None -> identity
 # None, but the efp half of the ONE verification law is checked first — that
-# is the counted read. The record's efp is computed on a PLAIN dict so the
-# runner's table memo stays cold for this node.
-n4 = nodes[-4]
-plain4 = {n["id"]: n for n in nodes}
-efp4 = wf.efp(plain4, n4)
+# is the counted read. The record's efp is computed WITHOUT the memo (the
+# classic walk) so the runner's table memo stays cold for this node.
+n4 = rs.nodes[-4]
+efp4 = wf.efp(byid, n4)
 (run / "nodes" / f"{n4['id']}.json").write_text(json.dumps(
     {"status": "running", "efp": efp4, "fp_rule_version": wfcommon.FP_RULE_VERSION,
      "pid": None, "skey": "wf:t:n4.cccccc", "started": "t", "attempt": 1,
@@ -158,7 +157,7 @@ check("A5 active_child: cold adoption check walks, repeats hit the memo",
 # prune). nodes[-5] is a layer-4 node: one cold walk = 121 defs. Cold: queued
 # + fresh = 2 walks; repeat: queued hits, fresh walks = 1. An unmemoized
 # queued side makes every repeat 2 walks — the witness.
-n5 = nodes[-5]
+n5 = rs.nodes[-5]
 s1 = count(lambda: wf._stale_spawn_refusal(run, n5, byid))
 s2 = count(lambda: wf._stale_spawn_refusal(run, n5, byid))
 check("A6 stale-check queued side hits the memo (fresh side always walks)",
@@ -196,7 +195,7 @@ check("B6 a plain-dict table carries no memo (classic walk)",
 nodes_c = layered(2, 4)                   # 8 nodes; small walks keep this fast
 run_c = make_run("stale-boundary", nodes_c)
 rs_c = wf.Run(run_c)
-node_c = nodes_c[-1]
+node_c = rs_c.nodes[-1]   # the table's OWN def object
 _ = wf.skey_for(run_c, rs_c.byid, node_c)   # warm the runner's memo with v1
 check("C1 unchanged graph proceeds", wf._stale_spawn_refusal(run_c, node_c, rs_c.byid) is None)
 

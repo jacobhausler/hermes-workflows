@@ -322,7 +322,9 @@ class MemoById(dict):
     reader holding an older table keeps the older (table, memo) pair, still
     consistent for it. The memo is shared across the runner's threads by
     design — entries are pure values of one immutable table, and a duplicate
-    computation writes the same bytes. Readers fetch it with table_memo(); a
+    computation writes the same bytes. Readers fetch it with table_memo();
+    the guarded entry point own_table_memo() additionally verifies the def
+    identity before handing the memo out (the stale-pair law — see there). A
     plain-dict table — the read model's, the door's, a fresh graph.json
     re-read — carries none and walks the classic way.
     """
@@ -335,6 +337,27 @@ class MemoById(dict):
 def table_memo(byid):
     """The efp memo this byid table carries, or None (see MemoById)."""
     return getattr(byid, "fp_memo", None)
+
+
+def own_table_memo(byid, node):
+    """The table's efp memo ONLY when `node` IS the table's own def object for
+    its id — else None, and the call walks unmemoized (exactly the base
+    behaviour for that call).
+
+    The memo is keyed (id, rule) and its values are pure for the table's OWN
+    defs, so reading or filling it is sound only when the def handed in IS the
+    def the table holds. The runner can hand it a foreign one: _drive captures
+    the def at launch and reads rs.byid when the queued thread runs, so a hot
+    reload in between gives the thread the NEW table with the OLD def.
+    Unguarded, skey_for would store the old generation's efp under that id in
+    the new table's memo, every later read of the current def would answer the
+    stale value, and the staleness door would refuse forever (2026-12-08 break
+    attempt: concurrency-1 livelock, 1603 false refusals in 50 s, run never
+    done). ONE helper, so no site can forget the identity check.
+    """
+    if byid.get(node.get("id")) is node:
+        return table_memo(byid)
+    return None
 
 
 def graph_fingerprint(graph, *, rule=FP_RULE_VERSION):
@@ -6634,7 +6657,7 @@ def _verify_spawn_rec(n, byid, rec):
     doors need only this — bd_2026-11-13-oaro).
     """
     if not isinstance(rec, dict) or rec.get("status") != "running" \
-            or not record_efp_valid(rec, byid, n, memo=table_memo(byid)):
+            or not record_efp_valid(rec, byid, n, memo=own_table_memo(byid, n)):
         return None
     return _spawn_rec_identity(rec)
 
