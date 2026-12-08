@@ -11,7 +11,9 @@
 #
 # Install shape mirrors ci.yml exactly: editable core at /tmp/hermes-agent,
 # `uv pip install --system --override` with the Pillow==13.0.0 mirror.
-# gh is here for scripts/pr_tag_audit.py; node is the single binary copied
+# /usr/bin/python3 is linked to the image's python: eleven suite files spawn
+# that exact path (a hosted ubuntu runner has it). gh is here for
+# scripts/pr_tag_audit.py; node is the single binary copied
 # from the official node image (the suite only runs `node`), which needs
 # libstdc++6 on the slim base.
 FROM node:22-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS node
@@ -25,7 +27,8 @@ LABEL org.opencontainers.image.revision="$VCS_REF" \
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl procps libstdc++6 gh \
- && rm -rf /var/lib/apt/lists/*
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -s /usr/local/bin/python3 /usr/bin/python3
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
