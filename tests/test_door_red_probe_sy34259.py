@@ -472,6 +472,103 @@ try:
           f"r={r_4} evs={evs_4}")
     wfmod._DOOR_PARK_MAX_S = 0.5
     wfmod._DOOR_PROBE_PASS_S = None
+
+    # ---- (R3) ONE lock hold makes the whole spacing decision (operator hold
+    # 2, ITEM 1): the held head reads the last pass under the lock, RELEASES,
+    # does the fit check, then takes the lock again to write the slot it
+    # computed earlier, so gates of one runner preempted between the two
+    # holds all compute the SAME slot. This leg forces that interleaving
+    # instead of hoping for it: the module's probe lock is swapped for a
+    # wrapper that yields at every RELEASE, and three red re-reads of THIS
+    # process reach the spacing decision together over a start barrier. The
+    # measure is a fake child's OWN start (the O_EXCL claim the child draws at
+    # its birth, popped at the seam where the runner calls Popen), never the
+    # door.probe event's intent — the same reading ACCEPT(3) uses. RED at the
+    # held head: all three children start within milliseconds of each other.
+    class _YieldReleaseLock:
+        """Probe-lock wrapper: the inner lock is ALREADY free when release()
+        sleeps, so a sibling gets the entire decision before the releasing
+        thread can re-acquire — the preemption the two-hold shape cannot
+        survive."""
+        def __init__(self, inner, yield_s):
+            self._inner = inner
+            self._yield_s = yield_s
+        def acquire(self, blocking=True, timeout=-1):
+            return self._inner.acquire(blocking, timeout)
+        def release(self):
+            self._inner.release()
+            time.sleep(self._yield_s)
+        def __enter__(self):
+            self.acquire()
+            return self
+        def __exit__(self, *exc):
+            self.release()
+            return False
+
+    wfmod._DOOR_PROBE_PASS_S = None
+    RUN_DIR.joinpath("events.jsonl").unlink(missing_ok=True)
+    seed([line(t_now - 5, "create_failed"), line(t_now - 4, "create_failed"),
+          line(t_now - 3, "create_failed")])
+    att_r3 = HOME / "att-r3"
+    shutil.rmtree(att_r3, ignore_errors=True)
+    att_r3.mkdir(parents=True)
+    q_r3 = att_r3 / "q.txt"
+    q_r3.write_text("REVIEW dp59 r3\n")
+    _lock0 = wfmod._DOOR_PROBE_LOCK
+    bar_r3 = threading.Barrier(3)
+    refusal_r3 = {}
+
+    def _r3_gate_then_spawn(k):
+        bar_r3.wait()                   # all three reach the gate together
+        r = wfmod._door_gate_wait(RUN_DIR, NODE, 20 + k, 1, 10,
+                                  lambda: False)
+        if r is not None:
+            refusal_r3[k] = r
+            return
+        # the gate passed this spawn; the runner's next act is Popen. Pop the
+        # real fake child HERE so the assertion reads its birthtime, not an
+        # event time. FAKE_CREATE_FAILS=0: it claims, answers, exits 0.
+        subprocess.run([FAKE, "chat", "--query-file", str(q_r3), "--oneshot",
+                        "-Q", "--source", "workflow"],
+                       env=dict(os.environ, HERMES_HOME=str(HOME),
+                                FAKE_LOG=str(att_r3 / "fake.log"),
+                                FAKE_MODE="create_fail",
+                                FAKE_CREATE_FAILS="0",
+                                FAKE_CREATE_SHARED="1",
+                                FAKE_ATTEMPT_DIR=str(att_r3)),
+                       capture_output=True, text=True, timeout=30)
+    wfmod._DOOR_PROBE_LOCK = _YieldReleaseLock(_lock0, 0.05)
+    try:
+        ths_r3 = [threading.Thread(target=_r3_gate_then_spawn, args=(k,))
+                  for k in range(3)]
+        for t in ths_r3:
+            t.start()
+        for t in ths_r3:
+            t.join(timeout=60)
+    finally:
+        wfmod._DOOR_PROBE_LOCK = _lock0
+    claim_r3 = att_r3 / "claims" / "shared"
+    missing_r3 = [n for n in (0, 1, 2) if not (claim_r3 / str(n)).is_file()]
+    starts_r3 = sorted((claim_r3 / str(n)).stat().st_mtime
+                       for n in (0, 1, 2)) if not missing_r3 else []
+    gaps_r3 = [round(b - a, 4) for a, b in zip(starts_r3, starts_r3[1:])]
+    check("(R3) the whole spacing decision is ONE atomic lock hold: three red "
+          "re-reads of one runner forced to reach it together (a probe lock "
+          "that yields on every release) all pass with no refusal and none "
+          "books a shared slot — their fake children's ACTUAL starts are "
+          "pairwise >= 1.0 s apart in three distinct whole seconds",
+          not refusal_r3 and not missing_r3 and len(starts_r3) == 3
+          and min(gaps_r3) >= 1.0 and len({int(s) for s in starts_r3}) == 3,
+          f"refusals={sorted(k for k in refusal_r3)} missing={missing_r3} "
+          f"gaps={gaps_r3} starts={starts_r3}")
+    spaced_r3 = [e for e in evs_of(RUN_DIR) if e.get("event") == "door.park"
+                 and e.get("signal") == "probe_spacing"]
+    check("(R3b) the children's gaps are the door's own waits: exactly the two "
+          "owed spacing parks are logged, each >= 1.0 s (a leg that started "
+          "three children in one second logged none)",
+          len(spaced_r3) == 2 and all(e["park_s"] >= 1.0 for e in spaced_r3),
+          str([(e.get("park_s")) for e in spaced_r3])[:300])
+    wfmod._DOOR_PROBE_PASS_S = None
 finally:
     (wfmod._DOOR_PARK_MAX_S, wfmod._DOOR_PROBE_SPACING_S,
      wfmod._DOOR_PROBE_PASS_S) = _saved

@@ -7134,21 +7134,29 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
         # wake that overran its scheduled park already spent the reserve
         # that the schedule assumed.
         rem2 = max(0.25, rem - _el)
-        with _DOOR_PROBE_LOCK:
-            _nowm = time.monotonic()
-            _slot = (_nowm if _DOOR_PROBE_PASS_S is None else
-                     max(_nowm, _DOOR_PROBE_PASS_S + _DOOR_PROBE_SPACING_S))
-            _need = _slot - _nowm
         # R2 (est-sy342.59): the spacing wait is part of the admission wait —
         # the ratelimit-park law bounds the WHOLE wait (park + this probe's
         # spacing) with the same 15 % respawn reserve, cut against the
         # elapsed wall above; and a probe that will not pass does NOT commit
         # the spacing slot — the next probe owes the gap to the last REAL
-        # pass, never a wait behind a pass that never happened. The commit
-        # rides just before the spacing sleep so two gates of this process
-        # can never book the same second (a cancel after the commit is a run
-        # ending anyway, not a slot to hand back).
-        if _el + _need + max(0.15 * rem, 0.25) > rem:
+        # pass, never a wait behind a pass that never happened. Hold 2
+        # (est-sy342.59): the spacing decision is NOT atomic if the lock is
+        # released mid-decision — read the last pass, compute this probe's
+        # slot and the wait it owes, do the wall arithmetic and book the slot
+        # all ride ONE lock hold, so two gates of this process can never book
+        # the same second (only plain arithmetic is inside: no I/O, no
+        # logging, no sleep; the refusal is built after the release from
+        # these values). A cancel after the booking is a run ending anyway,
+        # not a slot to hand back.
+        with _DOOR_PROBE_LOCK:
+            _nowm = time.monotonic()
+            _slot = (_nowm if _DOOR_PROBE_PASS_S is None else
+                     max(_nowm, _DOOR_PROBE_PASS_S + _DOOR_PROBE_SPACING_S))
+            _need = _slot - _nowm
+            _fits = _el + _need + max(0.15 * rem, 0.25) <= rem
+            if _fits:
+                _DOOR_PROBE_PASS_S = _slot          # the pass is decided
+        if not _fits:
             return {"status": "failed",
                     "error": f"door_wait: admission door red past the "
                              f"{round(park, 1)}s park (no new storm outcome "
@@ -7159,8 +7167,6 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                              f"the door)",
                     "error_class": "door_wait",
                     "ms": int((time.time() - w0) * 1000), "door": dict(ev)}
-        with _DOOR_PROBE_LOCK:
-            _DOOR_PROBE_PASS_S = _slot          # the pass is decided
         if _need > 0:
             log(run, "door.park", park_s=round(_need, 3),
                 **{**ev, "signal": "probe_spacing"})
