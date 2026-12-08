@@ -282,7 +282,7 @@ launcher (`tests/fake`, executable) instead of a real Hermes install.
 The one canonical suite entry is the command CI runs sharded — locally
 `python3 scripts/suite.py . ci-out` executes every Python and Node test
 serially; CI slices the same sorted case list, weighted by measured per-case
-cost (`tests/shard-weights.json`), into `--shard i/8` lanes and
+cost (`tests/timing.json`, the per-case manifest `scripts/timing_observe.py` writes from a real CI run), into `--shard i/8` lanes and
 fuses their ledgers back with `--merge` — bounds each test with its own
 timeout, sandboxes `HERMES_HOME`, and writes a pass/fail ledger plus per-test
 logs into the output directory:
