@@ -19,8 +19,7 @@ Legs:
        error naming the prefix, the credentialed+configured catalog and the remedy,
        instead of passing through unsplit (the est-2ek.1.46 HTTP-400 class);
   (e)  an explicit `provider:` pin that is neither credentialed nor configured is
-       refused at submit, with that catalog on stderr (the leg lands with the (e)
-       commit of this same unit);
+       refused at submit, with that catalog on stderr;
   (f)  fail-open law: with no provider surface to compare against (stdlib-only host,
        empty seat catalog, or a credential read that cannot answer) today's prefix-only
        rule rides and the launch is not refused — absence of evidence never blocks;
@@ -215,6 +214,23 @@ class RouteDoorAv3oj(unittest.TestCase):
         row = next((r for r in rows if "agg" in (r.get("nodes") or [])), {})
         self.assertEqual({"provider": None, "model": "anthropic/claude-opus-5-5"},
                          row.get("resolved"), out)
+
+    # ---------- (e) explicit provider pin ----------
+    def test_explicit_unknown_provider_pin_refused_with_catalog_on_stderr(self):
+        self.dead(200)
+        self.pings.clear()
+        err_stream = io.StringIO()
+        with redirect_stderr(err_stream):
+            out = door.act_run({"graph": {"name": "e-pin", "nodes": [
+                agent_node("a", provider="opnaic-codex", model="gpt-6.2-sol")]}, "dry_run": True})
+        err = out.get("error") or ""
+        self.assertIn("provider_unrouted at submit", err, out)
+        self.assertIn("'opnaic-codex'", err, out)
+        self.assertEqual([], self.pings, "a refused pin was pinged anyway")
+        seen = err_stream.getvalue()
+        self.assertIn("provider_unrouted", seen, seen)
+        for known in ("anthropic", "lite-llm", "openai-codex"):
+            self.assertIn(known, seen, seen)
 
     def test_credentialed_provider_pin_passes_the_door(self):
         """The pin that IS credentialed but is not seat-configured is accepted whole —

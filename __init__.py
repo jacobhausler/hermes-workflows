@@ -2028,14 +2028,15 @@ def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
     return out
 
 def _provider_door_refusal(graph, routes=None):
-    """est-av3oj W3-S1 (c′): a node that names a provider this seat cannot route is
-    refused at the submit door — before the ping, the run dir and the first Popen —
-    instead of passing through unsplit and dying in the child on core's Unknown-provider
-    banner (the HTTP-400 class est-2ek.1.46 records).
+    """est-av3oj W3-S1 (c′) + the still-real door half of (e): a node that names a
+    provider this seat cannot route is refused at the submit door — before the ping, the
+    run dir and the first Popen — instead of passing through unsplit and dying in the
+    child on core's Unknown-provider banner (the HTTP-400 class est-2ek.1.46 records, and
+    the typo class plan v8 §6 S1 (e) asks typed for).
 
-    The claim checked is the `provider/` prefix of a literal the door did NOT split (a
-    seat-routed prefix splits and is the seat's own word, never a claim under review
-    here). The catalog
+    Two claim forms are checked, because an author writes both: the `provider/` prefix of
+    a literal the door did NOT split (a seat-routed prefix splits and is the seat's own
+    word, never a claim under review here), and an explicit `provider:` field. The catalog
     a claim is compared against is credentialed ∪ configured ∪ the vendor namespaces
     inside a routing aggregator's own ids — so the `astra/…`, `litellm/…` and
     `opnaic-codex/…` classes refuse, while an aggregator `anthropic/…` literal passes
@@ -2046,7 +2047,8 @@ def _provider_door_refusal(graph, routes=None):
     seat that declares no provider surface of its own, or a host where core cannot answer,
     keeps today's prefix-only rule and launches — the same "missing evidence never blocks"
     the liveness gate runs on, and the clause that keeps a stdlib-only door host unchanged.
-    Returns the error string or None.
+    The catalog also rides stderr (delta (e)); a closed or hostile stderr cannot lose the
+    refusal, which is in the returned text. Returns the error string or None.
     """
     tiers, seat = model_tiers(), _seat_model_cfg()
     configured = _seat_provider_ids(tiers, seat)
@@ -2064,10 +2066,14 @@ def _provider_door_refusal(graph, routes=None):
         nid = n.get("id")
         ent = (routes or {}).get(nid) or {}
         written = (ent.get("requested") or {}).get("model") or n.get("model")
-        pre, sep, rest = str(written).partition("/")
-        if not sep or not pre.strip() or not rest.strip():
-            continue                                   # bare slug: rides the seat default
-        claim, form = pre.strip(), "model prefix"
+        pin = n.get("provider")
+        if pin:
+            claim, form = str(pin), "provider pin"
+        else:
+            pre, sep, rest = str(written).partition("/")
+            if not sep or not pre.strip() or not rest.strip():
+                continue                               # bare slug: rides the seat default
+            claim, form = pre.strip(), "model prefix"
         if claim.strip().lower() in lowered:
             continue
         bad.append(f"node {nid!r} claims provider {claim!r} via its {form} "
@@ -2075,6 +2081,11 @@ def _provider_door_refusal(graph, routes=None):
     if not bad:
         return None
     catalog = ", ".join(sorted((str(a) for a in accept), key=str.lower))
+    try:
+        print(f"provider_unrouted: this seat routes providers: {catalog} "
+              f"(evidence {prov['source']}; as-of {prov['as_of']})", file=sys.stderr)
+    except Exception:
+        pass                                           # a closed stream never loses the refusal
     return ("provider_unrouted at submit — " + "; ".join(bad)
             + f" — neither credentialed nor configured on this seat (providers: {catalog}; "
               f"evidence {prov['source']}; as-of {prov['as_of']}) — repoint the node to one "
