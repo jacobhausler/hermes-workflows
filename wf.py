@@ -2446,7 +2446,12 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        the next drain point (scheduler pass head, terminal flush,
 #                        runner boot — the same pass-head law as the trailing
 #                        re-checks), so the one notice names the root AND
-#                        the members folded so far.
+#                        the members folded so far. est-sy342.36: a leading
+#                        record OPENS notified=False — the record is the
+#                        durable pending fact, and a settled verdict flips it
+#                        (the rule the drain already applies); main opened
+#                        True before the first POST, so a kill mid-first-attempt
+#                        lost the failure with both recovery paths skipping it.
 #   NoticeDropRow      — notice_drop.json {"rows": [{"event", "class",
 #                        "at", "tid", "outcome", "retry_handle"?}...]} — one
 #                        row per delivery miss (est-sy342.22): outcome
@@ -2493,6 +2498,15 @@ _NOTICE_DROP_LOCK = threading.Lock()   # est-sy342.64 A1: ONE narrow lock over
 #   It guards nothing else: the cascade, failed-set and seen-id sites
 #   are single writes through _notice_write (tmp + os.replace), not
 #   read-modify-writes over a fold.
+_NOTICE_CASCADE_LOCK = threading.Lock()   # est-sy342.36: ONE narrow lock over
+#   the notices/cascade.json read-modify-write (the fold in _notice_cascade,
+#   the settled-flip in _cascade_drain, the open/close flags). The fold side
+#   is reached from _notify_node_failure INSIDE graph.lock and the drain flip
+#   runs on the notice drain worker thread — a second unlocked writer the
+#   est-sy342.64 A1 analysis already predicted for exactly this file. Lock
+#   order is ALWAYS graph.lock -> cascade ledger: nothing taken here ever
+#   reaches for graph.lock, and no transport, emit or audit line runs inside
+#   it (the A6 law: a stuck stdout may not hold another writer of this file).
 CASCADE_COALESCE_S = 120.0          # the measured fan: 9 notices over 74 s
 GATE_HOLD_TEXT_CLAMP = 2000         # a hold notice is terse; full text lives in status
 
@@ -2723,48 +2737,80 @@ def _notice_cascade(run, node_id, rec, byid, key):
     error_class inside the coalesce window (the gateway-death fan: siblings
     with no edges between them, one shared typed cause, 74 s apart at the
     limit). Only a broken store (False, no record) degrades to the plain
-    pre-funnel per-commit notice: the coalescer never eats a transition."""
+    pre-funnel per-commit notice: the coalescer never eats a transition.
+    est-sy342.36: the leading record OPENS notified=False — the caller's send
+    (synchronous on a lane commit, or handed to the bounded drain at the
+    scheduler) is what closes it, so the pending fact is durable BEFORE any
+    POST exists. While that record is OPEN a redrive under a MOVED key (an
+    ordinary amend advanced the generation the key carries) is silent and
+    leaves the key untouched: the obligation stays exact-key owned by the
+    instance that already missed its POST, is retried across the revision and
+    the final failed-close drain, and the revision delta re-arms through the
+    fold once the old instance settles (hold 7526554680: re-keying an open
+    record stranded the refused notice's deferral forever). The whole
+    read-fold-write runs as one transaction under
+    _NOTICE_CASCADE_LOCK (taken inside graph.lock — order graph.lock ->
+    cascade ledger, never the reverse) and the fold's audit row + stdout line
+    are emitted after the release: a stuck stdout may not hold another writer
+    of this file (est-sy342.64 A6, extended to this ledger)."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = jload(p, {}) or {}
-        if not isinstance(doc, dict):
-            doc = {}
-        now_s = time.time()
-        e = doc.get(node_id)
-        if isinstance(e, dict) and e.get("key") == key:
-            return False if not e.get("notified") else True   # redrive: silent once notified
-        ecls = rec.get("error_class") if isinstance(rec.get("error_class"), str) else None
-        causal = _notice_causal_root(run, node_id, byid)
-        target = None
-        if causal is not None and causal != node_id:
-            target = causal                       # causal fold wins over the class window
-        else:
-            for rid, e in doc.items():
-                if (isinstance(e, dict) and rid != node_id
-                        and e.get("error_class") == ecls
-                        and now_s - float(e.get("first_at", 0.0)) < CASCADE_COALESCE_S):
-                    target = rid
-                    break
-        if target is not None:
-            e = doc.get(target)
-            if isinstance(e, dict) and node_id in (e.get("members") or []):
-                return True                       # member redrive: silent, no duplicate row
-            if not isinstance(e, dict):
-                # the root's own commit predates the funnel (or the record is
-                # junk): its direct notice already went out — open a fold
-                # record marked notified so nothing ever double-notifies.
-                e = {"root": target, "error_class": ecls, "first_at": now_s,
-                     "members": [], "notified": True, "key": key}
-            members = e.get("members") if isinstance(e.get("members"), list) else []
-            e["members"] = members + [node_id]
-            doc[target] = e
-            _notice_write(p, doc)
-            _notice_audit_row(run, "node.action_required", f"cascade_of={target}",
+        folded_into = None
+        with _NOTICE_CASCADE_LOCK:
+            doc = jload(p, {}) or {}
+            if not isinstance(doc, dict):
+                doc = {}
+            now_s = time.time()
+            e = doc.get(node_id)
+            if isinstance(e, dict) and e.get("key") == key:
+                return False if not e.get("notified") else True   # redrive: silent once notified
+            if isinstance(e, dict) and not e.get("notified"):
+                # est-sy342.36 (hold 7526554680): an OPEN obligation keeps its
+                # EXACT key. A graph revision moves a re-drive's key, but the
+                # pending fact is the instance that already missed its POST —
+                # re-keying here strands its notice_drop deferral (no boundary
+                # can name that tid again) and the failed-close drain then
+                # settles a revision id that was never retried. The revision
+                # delta still gets its notice: once the old instance settles
+                # the record is closed and a later observation takes the fold
+                # path below and re-opens it under the new key — main's
+                # redrive-then-rearm order, minus the re-key.
+                return True
+            ecls = rec.get("error_class") if isinstance(rec.get("error_class"), str) else None
+            causal = _notice_causal_root(run, node_id, byid)
+            target = None
+            if causal is not None and causal != node_id:
+                target = causal                       # causal fold wins over the class window
+            else:
+                for rid, e in doc.items():
+                    if (isinstance(e, dict) and rid != node_id
+                            and e.get("error_class") == ecls
+                            and now_s - float(e.get("first_at", 0.0)) < CASCADE_COALESCE_S):
+                        target = rid
+                        break
+            if target is not None:
+                e = doc.get(target)
+                if isinstance(e, dict) and node_id in (e.get("members") or []):
+                    return True                       # member redrive: silent, no duplicate row
+                if not isinstance(e, dict):
+                    # the root's own commit predates the funnel (or the record is
+                    # junk): its direct notice already went out — open a fold
+                    # record marked notified so nothing ever double-notifies.
+                    e = {"root": target, "error_class": ecls, "first_at": now_s,
+                         "members": [], "notified": True, "key": key}
+                members = e.get("members") if isinstance(e.get("members"), list) else []
+                e["members"] = members + [node_id]
+                doc[target] = e
+                _notice_write(p, doc)
+                folded_into = target
+            else:
+                doc[node_id] = {"root": node_id, "error_class": ecls, "first_at": now_s,
+                                "members": [], "notified": False, "key": key}
+                _notice_write(p, doc)
+        if folded_into is not None:
+            _notice_audit_row(run, "node.action_required", f"cascade_of={folded_into}",
                               key=key, node=node_id, graph={"nodes": list(byid.values())})
             return True
-        doc[node_id] = {"root": node_id, "error_class": ecls, "first_at": now_s,
-                        "members": [], "notified": True, "key": key}
-        _notice_write(p, doc)
         return False                              # this commit leads: caller notices now
     except Exception:
         return False
@@ -2782,34 +2828,54 @@ def _notice_cascade_state(run, node_id):
     except Exception:
         return None
 
+def _notice_cascade_flag(run, node_id, notified):
+    """est-sy342.36: the ONE _NOTICE_CASCADE_LOCK transaction that moves a
+    record's notified flag (False = open pending — a redrive keeps the tri-state
+    retry line; True = settled, silent thereafter). Fail-open like every marker
+    write: an unreadable store claims nothing either way."""
+    try:
+        p = _notice_path(run, "cascade.json")
+        with _NOTICE_CASCADE_LOCK:
+            doc = jload(p, {}) or {}
+            e = doc.get(node_id) if isinstance(doc, dict) else None
+            if isinstance(e, dict) and bool(e.get("notified")) != bool(notified):
+                e["notified"] = bool(notified)
+                _notice_write(p, doc)
+    except Exception:
+        pass
+
 def _notice_cascade_reopen(run, node_id):
     """A leading notice that came back UNDELIVERED leaves its record open
     (notified=False): the pass-head redrive and the drain net re-notice it
     under the same instance id until the tri-state row settles."""
-    try:
-        p = _notice_path(run, "cascade.json")
-        doc = jload(p, {}) or {}
-        e = doc.get(node_id) if isinstance(doc, dict) else None
-        if isinstance(e, dict):
-            e["notified"] = False
-            _notice_write(p, doc)
-    except Exception:
-        pass
+    _notice_cascade_flag(run, node_id, False)
 
 def _cascade_drain(run, graph=None, retry_queued=None):
     """Retry net for cascade records whose leading notice never settled (a
-    record opened notified=False by a crashed first pass, or an undelivered
-    attempt held open by the tri-state law). Drains at the scheduler pass head and
-    the terminal flush — the same points the trailing re-checks use.
-    `retry_queued` is forwarded to each re-notify (est-sy342.22: the
+    record opened notified=False by a crashed first pass, by the est-sy342.36
+    drain handoff, or by an undelivered attempt held open by the tri-state
+    law). Drains at the scheduler pass head (on the ONE bounded notice drain
+    worker) and the terminal flush — the same points the trailing re-checks
+    use. `retry_queued` is forwarded to each re-notify (est-sy342.22: the
     last-boundary drain passes False — see _notice_last_boundary_drain for
-    the settlement law)."""
+    the settlement law).
+
+    est-sy342.36: the read and the flip are two short transactions under
+    _NOTICE_CASCADE_LOCK and the sends run UNLOCKED (no transport inside the
+    ledger lock — the est-sy342.64 A6 law, and no fold can stall behind a
+    blocked admission). The flip re-reads the store and touches only the
+    settled records' own flag, so a member that folded while a send was in
+    flight keeps its member (review finding 3's mutation made structurally
+    impossible). Fairness is per-record: every open record is attempted once
+    per scan, in sorted(rid) order — a re-offer cannot move anything because
+    nothing is inserted."""
     try:
         p = _notice_path(run, "cascade.json")
-        doc = jload(p, None)
+        with _NOTICE_CASCADE_LOCK:
+            doc = jload(p, None)
         if not isinstance(doc, dict) or not doc:
             return
-        dirty = False
+        settled = []
         for rid, e in sorted(doc.items()):
             if not isinstance(e, dict) or e.get("notified"):
                 continue
@@ -2819,10 +2885,19 @@ def _cascade_drain(run, graph=None, retry_queued=None):
                              cascade={"root": rid, "members": members},
                              retry_queued=retry_queued)
             if verdict != "undelivered":
-                e["notified"] = True
-                dirty = True
-        if dirty:
-            _notice_write(p, doc)
+                settled.append(rid)
+        if settled:
+            with _NOTICE_CASCADE_LOCK:
+                fresh = jload(p, None)
+                if isinstance(fresh, dict):
+                    dirty = False
+                    for rid in settled:
+                        e = fresh.get(rid)
+                        if isinstance(e, dict) and not e.get("notified"):
+                            e["notified"] = True
+                            dirty = True
+                    if dirty:
+                        _notice_write(p, fresh)
     except Exception:
         pass
 
@@ -2848,11 +2923,129 @@ def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=Non
     stop, the recheck already emitted `WORKFLOW_STOPPED` and the run did NOT
     end failed — the drain still settles the deferrals, but no failure line
     follows, so `WORKFLOW_STOPPED` stays the LAST lifecycle line on stdout
-    at every close that can consume a stop."""
+    at every close that can consume a stop.
+
+    est-sy342.36: the call opens with the BOUNDED join of the run's notice
+    drain worker (see _notice_drain_request): every close boundary —
+    finalize's drain-before-terminal-wake and every failed-close arm — first
+    lets the one in-flight send settle (bounded by the transport's own
+    ceiling), then runs main's forced drains synchronously, then prints its
+    close line. Main's terminal-wake / last-boundary-drain / WORKFLOW_FAILED
+    order is byte-identical at every arm; nothing here promises
+    terminal-last."""
+    _notice_drain_join(run)
     _cascade_drain(run, graph=graph, retry_queued=False)
     _wake_refire_pending(run, graph=graph, force=True, retry_queued=False)
     if close_detail is not None and close_verdict != "stopped":
         emit(f"WORKFLOW_FAILED {run.name}{close_detail}" + _wake_verdict_suffix(run))
+
+# ---------- ONE bounded notice drain worker (est-sy342.36) ----------
+# The scheduler pass must never wait on notice transport: every seam that
+# used to run the deferred-notice machinery synchronously (the pass-head
+# trailing refire, the pass-head cascade drain, the pass-head leading-failure
+# notify, and the gate.held announce — the one notice call whose verdict main
+# discards) now (1) ensures the durable pending fact is already on disk (an
+# open cascade record notified:False, an armed exact-key marker, or the just
+# committed held face), (2) triggers this worker, (3) continues the pass. The
+# worker runs the EXISTING drain functions; no queue, no thread per send: one
+# daemon thread per run, one slot, ONE scan per trigger — a trigger while a
+# scan is in flight adds no work (the durable stores are the pending set and
+# every boundary re-scans them whole), so pending facts cost at most one
+# bounded attempt per boundary and a lost trigger costs latency, never a
+# transition. Bounds: one scan's wall is capped by the transport's
+# own per-attempt ceilings (wake_native.py DISCOVER 2 s + ADMIT 60 s, the
+# 0.5/2/5 s in-call delays, attempts clamp 8 — ~187 s per notice at
+# defaults), so a wedged slot self-clears and cannot poison the cadence
+# forever; every close boundary joins it bounded (see
+# _notice_last_boundary_drain). Fair ordering: _cascade_drain attempts every
+# open record once per scan in sorted(rid) order — the reviewer's A,A,A,A,B
+# starvation is unrepresentable because there is no insertion. Delivery truth
+# is unchanged by construction: the same rows, the same fields, the same
+# settle/reconcile/abandon laws, only later in wall time; a handed-off notice
+# is "delivered" under exactly the same predicate as a synchronous one, and
+# the pass never reports delivered for an in-flight send (the handoff seams
+# never call notify at all — the worker does). The worker is a lossy
+# accelerator: any death before a delivered:true row leaves the durable fact
+# open and the next pass head (or the forced boundary drain) re-presents it,
+# so the crash window is strictly SMALLER than main's (main opened the
+# cascade record notified:True before the first POST and lost the failure on
+# a mid-first-attempt kill). _notice_abandon keeps its law — no ladder
+# deferral outlives a live runner — because the terminal ladder only ever
+# runs on the joined thread.
+
+_NOTICE_DRAIN_LOCK = threading.Lock()   # guards the slots below (never transport)
+_NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
+_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * 62.0 + 7.5   # the join bound at the shipped
+                                        # defaults: attempts x per-attempt
+                                        # ceiling + the in-call delay ladder
+
+
+def _notice_drain_request(run, graph=None, announce=None):
+    """Trigger this run's ONE bounded drain. Returns without touching the
+    transport; the durable pending fact is already committed at every call
+    site. `announce` = (wake-key, gate-id) hands off the scheduler gate.held
+    announce (its verdict is main's discarded one); repeated announces of one
+    key coalesce into the same slot, so the handoff never grows a queue entry
+    per send (bounded by the run's distinct gate definitions). A trigger
+    while a scan is already in flight adds no work: every pending fact is
+    durable and the next pass head (or the close-boundary join + forced
+    drain) re-scans it — one bounded attempt per boundary, never a thread or
+    queue entry per send."""
+    with _NOTICE_DRAIN_LOCK:
+        st = _NOTICE_DRAINS.get(str(run))
+        if st is None:
+            st = {"thread": None, "graph": None, "jobs": {}}
+            _NOTICE_DRAINS[str(run)] = st
+        if graph is not None:
+            st["graph"] = graph
+        if announce is not None:
+            st["jobs"][str(announce[0])] = (str(announce[0]), announce[1])
+        th = st["thread"]
+        if th is not None and th.is_alive():
+            return                          # the running scan owns this boundary
+        t = threading.Thread(target=_notice_drain_pass, args=(run, st),
+                             name="wf-notice-drain", daemon=True)
+        st["thread"] = t
+    t.start()
+
+
+def _notice_drain_pass(run, st):
+    """The worker body: ONE scan (every open record once, in sorted(rid)
+    order — fairness per record, not per arrival), then the slot is released
+    for the next boundary. A scan that dies mid-send leaves every pending
+    fact durable — exactly the at-least-once law the pass-head drains
+    already had, so a re-drive is always the NEXT boundary's single bounded
+    attempt."""
+    try:
+        with _NOTICE_DRAIN_LOCK:
+            graph = st["graph"]
+            jobs = sorted(st["jobs"].values())
+            st["jobs"] = {}
+        try:
+            _cascade_drain(run, graph=graph)
+            _wake_refire_pending(run, graph=graph)
+            for _key, _node in jobs:
+                notify(run, "gate.held", key=_key, node=_node)
+        except Exception:
+            pass     # the durable facts outlive the thread; next boundary
+    finally:
+        with _NOTICE_DRAIN_LOCK:
+            if st.get("thread") is threading.current_thread():
+                st["thread"] = None
+
+
+def _notice_drain_join(run, timeout=None):
+    """Bounded join of the run's drain worker, run by every close boundary
+    BEFORE its forced drains (ruling (c)). A timeout is fail-open like every
+    notice seam: the forced inline drain re-sends whatever the worker still
+    holds under the SAME tid (the Idempotency-Key law collapses the pair to
+    one owner turn) and the worker's own flip merges under the cascade lock
+    when it lands."""
+    with _NOTICE_DRAIN_LOCK:
+        st = _NOTICE_DRAINS.get(str(run))
+        th = st["thread"] if st is not None else None
+    if th is not None and th.is_alive():
+        th.join(_NOTICE_DRAIN_JOIN_TIMEOUT_S if timeout is None else timeout)
 
 def _notice_class_of_error(err):
     e = str(err or "")
@@ -3150,6 +3343,58 @@ def _notice_route_check(run):
     except Exception:
         pass
 
+def _gate_hold_staleness(run, key, node, graph):
+    """est-sy342.11: re-read the gate and the run state AT THE RENDER POINT.
+    A gate.held wake worded as a live hold that arrives after the answer or
+    after the terminal verdict is the stale-hold incident class (run
+    20261205-182321-poteto-takeover: hold 18:23:26Z, released 18:23:50Z,
+    run.done 19:12:25Z, wake delivered at ~20:43Z still reading "The workflow
+    is HELD" with dwell 0 — and two more instances logged 2026-12-06/07).
+    Returns a reason string when the hold is provably history, None when it
+    is live OR unprovable: an unreadable store passes the wake exactly like
+    the coalescer's fail-open law (a double wake is harmless, a lost
+    transition is not). The facts are the run's own committed bytes, the same
+    authority the E13 pointers already ride:
+      * an efp-VALID answer under the CURRENT definition
+        (wfcommon.gate_answer_valid — the door's release record, the gate's
+        own liveness predicate; an amend invalidates a stale answer, so a
+        re-held gate stays live);
+      * a committed terminal verdict: runner_exit.json on disk (the durable
+        close stamp; a resume boot deletes it), or the newest lifecycle fact
+        in the bounded events tail being run.done/run.failed/run.partial
+        (a run.resumed or gate answer event after it means the run is live
+        again — the tail adjudicates by the NEWEST fact, not by presence).
+    """
+    try:
+        gate_id = node if isinstance(node, str) else (
+            key.split(":", 1)[0] if isinstance(key, str) and key else None)
+        if gate_id is None:
+            return None
+        g = graph if isinstance(graph, dict) else {}
+        if not isinstance(g.get("nodes"), list):
+            g = jload(run / "graph.json", {}) or {}
+        nodes = g.get("nodes")
+        if not isinstance(nodes, list) or not nodes:
+            return None                     # store unreadable: fail open
+        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        gdef = byid.get(gate_id)
+        if isinstance(gdef, dict) and gdef.get("type") == "gate":
+            ans = wfcommon.gate_answer_valid(run, gdef, byid)
+            if isinstance(ans, dict):
+                return (f"gate_hold_stale=superseded_at_{ans.get('at') or '?'}")
+        if (run / "runner_exit.json").exists():
+            return "gate_hold_stale=run_terminal"
+        for ev in reversed(wfcommon.tail_events(run, limit=400)):
+            e = ev.get("event") if isinstance(ev, dict) else None
+            if e in ("run.done", "run.failed", "run.partial"):
+                return "gate_hold_stale=run_terminal"
+            if e in ("run.started", "run.resumed", "gate.released"):
+                break                       # live after the last lifecycle line
+        return None
+    except Exception:
+        return None
+
+
 def _gate_hold_pointers(run, event, key, node, graph, rows):
     """E13: a hold notice carries its payload instead of pointing at status
     — the gate id, a diff-first verdict over the fields a re-fire moved,
@@ -3254,7 +3499,17 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     parsing, while the legacy ``|x:`` payload stays in the text for one
     release);
     a duplicate of a SETTLED instance — delivered or nowhere-ever — writes
-    nothing, while a false row keeps the retry path open. AUTHORITY LAW (r5):
+    nothing to the ledger and makes no POST, while a delivered:false row keeps
+    the retry path open. SETTLING A REPLAY (est-sy342.73 item 1): "writes
+    nothing" is the wake-ledger and POST truth only — a settled replay can
+    REPAIR the notice marker: the ledger read that feeds this dedupe
+    reconciles the run's notice_drop.json rows for the id from the delivered
+    rows already on disk (_notice_reconcile_ledger, est-sy342.48), so a
+    delivery that outranks an earlier drop report lands its deferrals even
+    when the settle leg never ran. The re-drivable case is named: a
+    delivered:false row is not settled — it is exactly the row a boundary
+    re-drive (the drain net, the retry ladder, a redrive) re-POSTs under the
+    same id. AUTHORITY LAW (r5):
     this function takes no text parameter at all. The owner-facing content is
     generated by _wake_owner_text: the template table is the only prose author,
     with a fixed catch-all for unmapped events (est-jbcrw: never silent or None).
@@ -3362,6 +3617,21 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         if mnd_reason is not None:
             _notice_audit_row(run, event, mnd_reason, key=key, node=node, graph=graph)
             return "skipped"
+        # est-sy342.11: a gate.held wake is DROPPED at the render point once
+        # its hold is provably history (answered under the current definition,
+        # or the run terminal) — it must not read as a live hold. The drop is
+        # the funnel's own shape: one audit row naming the supersession
+        # (release time included), zero owner turns, and the "skipped" verdict
+        # the park watchdog already counts as a strike at the entry (#561 law:
+        # a suppressed hold IS a dispatcher strike, which is how a lost hold
+        # wake still surfaces). A hold that is merely unprovable stays live:
+        # the check reads the same committed bytes the E13 pointers ride and
+        # fails open.
+        if event == "gate.held":
+            _stale = _gate_hold_staleness(run, key, node, graph)
+            if _stale is not None:
+                _notice_audit_row(run, event, _stale, key=key, node=node, graph=graph)
+                return "skipped"
         # AUTHORITY LAW unchanged + #501 (est-qcyfi) + est-mnd (E10/E13): the
         # text is runner-generated only. The runner computes INERT POINTER
         # FIELDS at this point — the run dir, the efp-valid committed
@@ -3739,8 +4009,16 @@ def _on_fail_handles(node, byid):
             and policy not in ancestors and policy != node["id"])
 
 
-def _notify_node_failure(run, node_id):
-    """Observe canonical commits only, never retry attempts or fan-out items."""
+def _notify_node_failure(run, node_id, handoff=False):
+    """Observe canonical commits only, never retry attempts or fan-out items.
+    handoff=True (est-sy342.36 — the scheduler pass-head observation loop): a
+    leading commit's durable pending fact IS the cascade record, opened
+    notified=False, and the send rides the ONE bounded drain worker — this
+    returns None without touching the transport (main discarded this call
+    site's verdict; the only thing the pass-head ever got from it was the
+    50-94 s stall). Lane-worker commits (save_node) keep the default
+    synchronous send: they are off-scheduler already and the in-call
+    tri-state/reopen law is byte-identical."""
     try:
         with (run / "graph.lock").open("a+b") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -3772,11 +4050,24 @@ def _notify_node_failure(run, node_id):
         # No door lock during delivery: a synchronous owner may steer or amend.
         if not _mnd_leads:
             return None
+        if handoff:
+            # est-sy342.36: the open record is the pending fact; the drain
+            # (already triggered for this pass) sends it under the tri-state
+            # law, and an undelivered attempt leaves it open exactly as the
+            # reopen line below does for the synchronous seam.
+            _notice_drain_request(run, graph=graph)
+            return None
         _mnd_cs = _notice_cascade_state(run, node_id) if _mnd_leads else None
         _mnd_v = notify(run, "node.action_required", key=key, node=node_id,
                         graph=graph, cascade=_mnd_cs)
-        if _mnd_leads and _mnd_v == "undelivered":
-            _notice_cascade_reopen(run, node_id)   # keep the tri-state retry line open
+        if _mnd_leads:
+            if _mnd_v == "undelivered":
+                _notice_cascade_reopen(run, node_id)   # keep the tri-state retry line open
+            else:
+                # est-sy342.36: the record now OPENS notified=False, so a
+                # settled verdict is what closes it — the drain's own rule
+                # (verdict != "undelivered"), applied to the synchronous seam.
+                _notice_cascade_flag(run, node_id, True)
         return _mnd_v
     except Exception:
         return None  # observation must never replace a committed verdict
@@ -14453,6 +14744,13 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                 mirror()
         # The owner wake — AFTER the marker write (dwell reader). Its verdict is
         # the entry strike clock: an undelivered/skipped wake is one strike.
+        # est-sy342.36: the join lands an async gate.held ANNOUNCE for this same
+        # (id, efp) first — on main both sends were inline on one thread, so the
+        # announce always settled before the entry could re-notify; without the
+        # join a quiescent park could pay a second owner turn for the same
+        # instance the settled-dedupe net would otherwise collapse to zero. The
+        # entry wake itself stays synchronous: the verdict IS the strike feed.
+        _notice_drain_join(run)
         _wv = notify(run, "gate.held", key=f"{gate['id']}:{hdef}", node=gate["id"])
     def answer(rec):
         # Caller fields win (the hold expiry arm marks _machine "auto_release").
@@ -15565,12 +15863,17 @@ def main(run_id):
 
         # est-zmizd: due trailing re-checks of a coalesced wake burst land at the
         # scheduler pass head; finalize() flushes whatever is still pending before the
-        # terminal wake, so the final event of a burst always reaches the owner.
-        _wake_refire_pending(run, graph=rs.graph)
+        # terminal wake, so the final event of any burst always reaches the owner.
         # est-mnd (E10): deferred cascade leading notices drain at the same
         # boundary — one notice per cascade, naming the root and the members
         # folded since the last boundary.
-        _cascade_drain(run, graph=rs.graph)
+        # est-sy342.36: both pass-head drains now run on the ONE bounded notice
+        # drain worker — the pass triggers them and continues. The facts they
+        # act on are already durable (armed marker / open cascade record),
+        # so a lost trigger costs latency, never a transition, and the
+        # scheduler never waits on notice transport (reload and spawn proceed
+        # while a send is in flight — the 50-94 s m812 stall class).
+        _notice_drain_request(run, graph=rs.graph)
 
         states, outputs, prov = {}, {}, {}
         # ONE efp memo for this pass (efp law: pure values of one frozen
@@ -15630,7 +15933,10 @@ def main(run_id):
                     st, rec = node_rec(run, n, rs.byid, memo=fp_memo)
             states[n["id"]] = st
             if st == "failed":
-                _notify_node_failure(run, n["id"])
+                # est-sy342.36: pass-head observation hands off — the
+                # cascade record is the durable pending fact, the drain
+                # worker makes the send (see _notify_node_failure).
+                _notify_node_failure(run, n["id"], handoff=True)
             if st in ("done", "partial"): outputs[n["id"]] = (rec or {}).get("output")  # #4: partial output IS output
             # e68544a37be37657; est-ggqs: a validate-clamped harvest is the node's
             # own vouched `done` — its declared schema already held the answer.
@@ -15989,7 +16295,16 @@ def main(run_id):
                                     if k in ("blocked_since", "strikes")}
                 _htmp.write_text(json.dumps(_hp))
                 os.replace(_htmp, _hpath)
-                notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}", node=gate["id"])
+                # est-sy342.36: the announce is the one gate.held seam whose
+                # verdict main discards — its send rides the same ONE bounded
+                # drain (the durable fact is the held face committed just
+                # above; park_gate's synchronous hold-entry re-notify re-arms
+                # the wake when the run goes quiescent, and the est-sy342.11
+                # render-time re-check guarantees a wake that outlives its
+                # hold can never read as a live hold).
+                _notice_drain_request(
+                    run, graph=rs.graph,
+                    announce=(f"{gate['id']}:{_akey[1]}", gate["id"]))
             if pump_mode:
                 # est-sy342.31: a hold announced inside a pump pass DEFERS —
                 # the outer-path rule below, reached one pass earlier. The old
