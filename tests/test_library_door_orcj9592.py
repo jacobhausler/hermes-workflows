@@ -13,9 +13,16 @@ Contracts pinned here (each RED on the pre-fix main, GREEN at this PR's head):
       different rules. The fix applies the one launch-root rule
       (`_library_roots()[1:]`, F1 #14) to both spellings, in the documented order
       (resolved shelf > launch-root twin > packaged starter set).
+  (2) AN UNREADABLE OVERRIDE SAYS SO. A mode-000 shelf file failed the walk's
+      `read_text` with an OSError, the OSError was folded into `data = None`, and
+      `library_entry(None)` then reported the file as `invalid: not a JSON
+      object` — a content verdict on a file whose bytes were never read, with a
+      root-relative id that cannot tell the resolved shelf from the launch-root
+      twin. The quarantine reason now carries the real error and the real path.
 
 Standalone script (no pytest): python3 tests/test_library_door_orcj9592.py
 """
+import errno
 import importlib.util
 import json
 import os
@@ -79,6 +86,9 @@ class DoorLibrary592(unittest.TestCase):
         p.write_text(json.dumps(payload) if isinstance(payload, dict) else payload)
         return p
 
+    def _quarantine(self, out, name):
+        return next((q for q in out.get("quarantined", []) if q["name"] == name), None)
+
     # ---------------- item 1: the listing's own command must launch ----------------
 
     def test_legacy_general_entry_lists_and_launches(self):
@@ -123,6 +133,47 @@ class DoorLibrary592(unittest.TestCase):
             self.assertEqual(self.packaged / "foo.json", door._lib_read("general/foo"))
             launched = json.loads(door.handle({"action": "run", "from": "general/foo"}))
         self.assertIn("run_id", launched, launched)
+
+    def _deniable(self, p):
+        """Mode 000 a file, and skip (never silently pass) if this user bypasses
+        file modes — the shape only bites for a DAC-enforcing process."""
+        p.chmod(0o000)
+        self.addCleanup(p.chmod, 0o644)
+        try:
+            p.read_text(encoding="utf-8")
+        except PermissionError:
+            return
+        except OSError as e:                                  # EACCES under another errno name
+            if e.errno == errno.EACCES:
+                return
+        raise unittest.SkipTest(f"{p}: this user is not blocked by mode 000 (running as root?)")
+
+    # ---------------- item 2: an unreadable override names the real reason ----------------
+
+    def test_unreadable_override_reports_path_and_reason(self):
+        shadow = self._shelf("general/decision-park.json", G)
+        self._deniable(shadow)
+        out = json.loads(door.handle({"action": "library"}))
+        q = self._quarantine(out, "general/decision-park")
+        self.assertIsNotNone(q, json.dumps(out))
+        # RED at base: 'invalid: not a JSON object' — a content verdict on a file
+        # whose bytes were never read, and no path the reader can chmod.
+        self.assertTrue(q["reason"].startswith("invalid: unreadable:"), q)
+        self.assertIn("Permission denied", q["reason"], q)
+        self.assertIn(str(shadow), q["reason"], q)             # the REAL path, not the root-relative id
+        self.assertNotIn("not a JSON object", q["reason"], q)
+
+    def test_unreadable_override_names_itself_through_the_run_door(self):
+        """The same honest reason rides the lookup miss: the run door quotes the
+        walk's own quarantine record."""
+        legacy = self._seat()
+        shadow = self._shelf("general/decision-park.json", G)
+        self._deniable(shadow)
+        with patch.object(door._common, "launch_runs_root", return_value=legacy):
+            r = json.loads(door.handle({"action": "run", "from": "general/decision-park"}))
+        self.assertEqual("library_not_found", r.get("error_class"), r)
+        self.assertIn("is on the shelf but invalid: unreadable:", r["error"], r)
+        self.assertNotIn("not a JSON object", r["error"], r)
 
 
 if __name__ == "__main__":

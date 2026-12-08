@@ -2698,15 +2698,25 @@ def _library_rows():
                 continue
             seen.add(name)
             rel = str(p.relative_to(root))
+            unreadable = None
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
+            except OSError as e:
+                # est-orcj9.592: a file the walk could not READ is not a file with
+                # bad CONTENTS. Folding the OSError into `data = None` let
+                # library_entry(None) answer `invalid: not a JSON object` for a
+                # mode-000 override, so the `invalid: unreadable` default below
+                # never fired. Name the real error, and the REAL path: `id` is
+                # root-relative, so a twin-shelf override is otherwise unfindable.
+                data, unreadable = None, f"invalid: unreadable: {e.strerror or e}: {p}"
+            except ValueError:
+                data = None           # bad JSON / wrong shape: the normalizer's own reason
             entry = _common.library_entry(data)
             if "graph" not in entry:
                 skipped.append(rel)
                 quarantined.append({"id": rel, "name": name,
-                                    "reason": entry.get("invalid", "invalid: unreadable")})
+                                    "reason": unreadable
+                                    or entry.get("invalid", "invalid: unreadable")})
                 continue
             graph = entry["graph"]
             # est-2ek.1.828 (owner ruling 16, proposal
