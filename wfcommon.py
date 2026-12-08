@@ -9216,9 +9216,12 @@ def _sessions_ro_conn(db):
     return c, cols, exp_sel
 
 
-def child_metrics(run_id, home=None):
+def child_metrics(run_id, home=None, skey=None):
     """{skey: {tokens_in, tokens_out, cache_read, reasoning, api_calls, tool_calls, cost,
-    model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}."""
+    model, last_activity, last_desc, attempts, ended}} for every child of the run, or {}.
+    `skey` narrows the scan to ONE child (settle-metrics lane): the fold then holds only
+    rows that can land under that skey, so `.get(skey)` is identical to the run-wide
+    fold's entry while the query SEEKs idx_sessions_title_unique, not the whole table."""
     import sqlite3
     home = Path(home) if home else hermes_home()
     db = home / "state.db"
@@ -9235,6 +9238,26 @@ def child_metrics(run_id, home=None):
     # downstream). The honest-absence contract stands — a DB that never yields
     # still folds to {} — but only after a BOUNDED wait, never on first lock.
     rows = None
+    # settle-metrics lane: a settle reads ONE child's usage by its skey. A case-SENSITIVE
+    # title range [skey, skey#b) returns exactly the rows that fold under skey — the fold
+    # splits the title on "#a", and "#a" < "#b" puts EVERY attempt suffix inside the range
+    # and every other key outside it — and lets SQLite SEEK idx_sessions_title_unique
+    # instead of scanning the whole shared sessions table (linear in EVERY run's rows).
+    # Provably identical to the LIKE fold's .get(skey): a case-variant or wildcard title
+    # folds under a DIFFERENT key that .get(skey) never reads, so narrowing the scan
+    # cannot change the entry. The run-wide fold (skey None) keeps the case-insensitive
+    # LIKE — its consumers (_budget_refusal, run_child_metrics) iterate EVERY key, so the
+    # run-prefix scan must stay whole (a binary range there would drop case-variant keys).
+    if skey:
+        # Range seeks idx_sessions_title_unique down to THIS skey's rows; the
+        # run-prefix LIKE is a guard so the narrow path can never fold a row that
+        # the run-wide fold would have excluded -- child_metrics(run, home,
+        # skey=S).get(S) then equals the run-wide fold's .get(S) even for an S
+        # from another run (base returns {} there; the guard returns {} too).
+        _where = "where title >= ? and title < ? and title like ?"
+        _params = (skey, skey + "#b", f"wf:{run_id}:%")
+    else:
+        _where, _params = "where title like ?", (f"wf:{run_id}:%",)
     for _attempt in range(3):
         try:
             c, cols, exp_sel = _sessions_ro_conn(db)
@@ -9261,9 +9284,9 @@ def child_metrics(run_id, home=None):
                     f"select {id_sel}title, model, {bp_sel}input_tokens, output_tokens, cache_read_tokens, reasoning_tokens, "
                     "api_call_count, tool_call_count, estimated_cost_usd, last_activity_at, "
                     "last_activity_description, ended_at, started_at, "
-                    f"{exp_sel}rowid from sessions where title like ? "
+                    f"{exp_sel}rowid from sessions {_where} "
                     "order by started_at, rowid",
-                    (f"wf:{run_id}:%",)).fetchall()
+                    _params).fetchall()
             finally:
                 c.close()
             break
