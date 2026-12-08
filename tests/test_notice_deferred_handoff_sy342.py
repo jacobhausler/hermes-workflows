@@ -133,12 +133,20 @@ POSTED = []           # what the OWNER's core observed: {"tid": ..., "outcome": 
 class FakeNative:
     SCHEMA = "fake-native/v1"
     def deliver(self, sid, text, tid, home):
+        # est-sy342.73(2): the entry is COUNTED BEFORE the scripted result is
+        # dequeued, so a POST made with an empty script still lands in POSTED
+        # (outcome "unscripted") instead of vanishing behind the tripwire.
+        # The outcome is then updated in place — every prior assertion about
+        # POSTED entries and their order is unchanged (no script hook POSTs,
+        # so entry-time append and return-time append are the same sequence).
+        entry = {"tid": tid, "outcome": "unscripted"}
+        POSTED.append(entry)
         if not QUEUE:
             raise AssertionError("POST without a scripted outcome")
         act = QUEUE.pop(0)
         if callable(act):
             act = act(text) or "retry"             # the amend door lands INSIDE the send
-        POSTED.append({"tid": tid, "outcome": act})
+        entry["outcome"] = act
         if act == "deliver":
             return {"outcome": "delivered", "admission_id": "adm-fake-1",
                     "status": "queued"}
@@ -410,8 +418,19 @@ finally:
     builtins.open = _real_open_e
 tid3e = POSTED[_p3e0]["tid"]                      # rung 1's attempted instance
 mk3e = [r for r in marker(r3e) if r.get("tid") == tid3e]
-check("mixed-rung shape: undelivered, one POST, settle rides the carried id",
-      v3e == "undelivered" and len(POSTED) == _p3e0 + 1
+# est-sy342.73(2) migration: the entry-counting fake records the two raised
+# rungs too (each ENTERED the transport; the script was consumed) — under the
+# old dequeue-first fake those POSTs vanished unrecorded. The ledger law is
+# unchanged (est-sy342.46 r2: entering the send is no disposition — zero
+# disposition rows below); only the fake's instrumentation now sees them.
+check("mixed-rung shape: undelivered, one dispositioned POST plus two raised "
+      "entries the fake still counts (outcome 'unscripted'), settle rides "
+      "the carried id",
+      v3e == "undelivered" and len(POSTED) == _p3e0 + 3
+      and [POSTED[_p3e0]["outcome"]] + [p.get("outcome")
+                                        for p in POSTED[_p3e0 + 1:]]
+      == ["retry", "unscripted", "unscripted"]
+      and {p["tid"] for p in POSTED[_p3e0:_p3e0 + 3]} == {tid3e}
       and wake_rows(r3e)[-1].get("error_class") == "retry_exhausted"
       and wake_rows(r3e)[-1].get("id") == tid3e, f"{v3e} {wake_rows(r3e)}")
 check("the settle closes the stranded deferral as dropped (ledger contract)",
@@ -428,9 +447,11 @@ QUEUE[:] = ["deliver", _poison]     # poison stands guard: a real POST means the
                                     # dedupe law failed, not just a marker issue
 with redirect_stdout(io.StringIO()):
     v3e1 = wf.notify(r3e, "run.failed", key="gen-mixed")
-check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs,"
-      " and the marker holds no open deferral",
-      v3e1 == "delivered" and len(POSTED) == _p3e0 + 1
+check("re-drive after repair: the settled tid dedupes nowhere-ever, zero POSTs"
+      " (est-sy342.73(2): not even an entry — the fake was never entered; the"
+      " guard script is untouched), and the marker holds no open deferral",
+      v3e1 == "delivered" and len(POSTED) == _p3e
+      and QUEUE == ["deliver", _poison]
       and not any(r.get("outcome") == "deferred" for r in marker(r3e)),
       f"{v3e1} {POSTED[-3:]} {marker(r3e)}")
 
@@ -1407,6 +1428,30 @@ check("a delivered:null (nowhere-ever) row flips nothing: the replay is "
       and marker(r11b)[-1].get("outcome") == "dropped"
       and wf._notice_drop_suffix(r11b) == " notice_drop=native_retry",
       f"{v11b} {str(marker(r11b))}")
+
+# ---------------- 12. est-sy342.73(2): the fake counts a POST at ENTRY -------
+# The #823 verdict's follow-up: the empty-script tripwire used to raise BEFORE
+# the fake recorded anything, so a fixture bug that over-POSTed showed up as a
+# MISSING count rather than an unexpected entry. The fake now appends at entry
+# and only then dequeues the scripted result: a POST made with an empty script
+# is still counted (outcome "unscripted", naming the id it rode), and notify's
+# fail-open still reports the call undelivered with its typed prep row — the
+# tripwire no longer erases the POST it is tripping over.
+r12 = mk_run("defer-empty-script")
+_n12 = len(POSTED)
+QUEUE[:] = []                              # every scripted outcome consumed
+with redirect_stdout(io.StringIO()):
+    v12 = wf.notify(r12, "gate.held", key="g1:abc", node="g1",
+                    retry_queued=False)
+w12 = wake_rows(r12)
+check("12 a POST made with an empty script is still counted at the fake's "
+      "entry: exactly one new POSTED row (outcome 'unscripted', carrying an "
+      "id), and the call fail-opens to an undelivered notify_prep row",
+      v12 == "undelivered" and len(POSTED) == _n12 + 1
+      and POSTED[-1].get("outcome") == "unscripted" and POSTED[-1].get("tid")
+      and w12[-1].get("error_class") == "notify_prep"
+      and "notify-prep: AssertionError" in w12[-1].get("error", ""),
+      f"{v12} {POSTED[-1:]} {w12[-1:]}")
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))
