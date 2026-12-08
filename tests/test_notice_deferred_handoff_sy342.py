@@ -817,8 +817,9 @@ with redirect_stdout(buf3l):
     v3l = wf._notify_terminal(r3l, "run.done", nodes=NODES)
 _A3L = POSTED[_p3l + 1]["tid"]
 _a3l = [r for r in wake_rows(r3l) if r.get("id") == _A3L]
-check("3l fixture: the amended successor is suppressed with NO second adapter "
-      "call (the ladder exits 'skipped' carrying one rung-1 id)",
+check("3l fixture: the amended successor is suppressed with no transport "
+      "call on the suppressed rung (the ladder exits 'skipped' carrying one "
+      "rung-1 id)",
       v3l == "skipped" and QUEUE == ["retry"] and _A3L == POSTED[_p3l + 2]["tid"]
       and any(r.get("suppressed") == "silent_marker" for r in wake_rows(r3l)),
       f"{v3l} {QUEUE} {wake_rows(r3l)}")
@@ -841,6 +842,68 @@ check("3l the closed deferral is named where losses are read: one notice.drop "
            and e.get("notice_event") == "run.done"]) == 2
       and buf3l.getvalue().count("WORKFLOW_NOTICE_DROP") == 2,
       f"{miss_events(r3l)} {buf3l.getvalue()[:200]}")
+
+# ---- 3m (est-sy342.71, #824 verdict follow-up): a SIBLING WRITER settles the
+# previously carried id BETWEEN RUNGS. The fast path the r9 review named:
+# notify can return delivered from the settled-ledger dedupe WITHOUT publishing
+# a new carry id. Interleave: rung 1 POSTs try-later under id A and arms the
+# deferral marker; the exit ladder then sleeps between rungs, and the sibling
+# lands its settle fact (a delivered:true ledger row — a sibling whose settle
+# leg was killed after the disposition append, the est-sy342.48 pass-2 shape)
+# DURING that sleep, i.e. between the two ledger reads `notify` performs. Rung
+# 2's dedupe read must then see A settled and return "delivered" BEFORE the
+# text/POST leg: zero new POSTs (the scripted re-drive stays unconsumed), zero
+# new ledger rows, the delivered close leg tombstones nothing, and the marker
+# flip rides that same read's reconcile — so the ledger and the marker agree
+# with no second writer ever touching notice_drop.json.
+r3m = mk_run("defer-sibling-settle")
+_p3m = len(POSTED)
+_sib3m = []                          # rung 1's carried id, read at the seam
+_real_sleep_3m = wf.time.sleep
+
+
+def _sibling_between_rungs(_delay):
+    if not _sib3m:                   # fires in the ONE sleep between rungs
+        _sib3m.append(POSTED[-1]["tid"])
+        wf._wake_append(r3m, {"ts": "sibling", "event": "run.failed",
+                              "run_id": r3m.name, "id": _sib3m[0],
+                              "delivered": True})   # ledger fact ONLY: no
+                                                    # _notice_settle call —
+                                                    # the flip must come from
+                                                    # the dedupe read itself
+os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"        # bounded, wall-free
+QUEUE[:] = ["retry", "deliver", "deliver"]           # rung 1 try-later; the
+                                                     # rest guards the fast path
+buf3m = io.StringIO()
+try:
+    wf.time.sleep = _sibling_between_rungs    # type: ignore[assignment]
+    with redirect_stdout(buf3m):
+        v3m = wf._notify_terminal(r3m, "run.failed", nodes=NODES)
+finally:
+    wf.time.sleep = _real_sleep_3m
+_A3M = _sib3m[0]
+check("3m the ladder exits delivered off the sibling's settle: exactly one "
+      "POST (the rung-1 attempt), the scripted re-drive never consumed — the "
+      "fast path publishes no new carry id and enters the transport not once",
+      v3m == "delivered" and len(POSTED) == _p3m + 1
+      and QUEUE == ["deliver", "deliver"] and POSTED[_p3m]["tid"] == _A3M,
+      f"{v3m} {POSTED[_p3m:]} {QUEUE}")
+check("3m the ledger holds exactly rung 1's try-later row plus the sibling's "
+      "settle row: the fast-path rung wrote no disposition row and the "
+      "delivered close leg appended no tombstone",
+      [(r.get("id"), r.get("delivered")) for r in wake_rows(r3m)]
+      == [(_A3M, False), (_A3M, True)], str(wake_rows(r3m)))
+check("3m the marker agrees with the ledger: the rung-1 deferral resolved "
+      "delivered from the dedupe read's reconcile, no loss was named, the "
+      "tally counts one delivered instance, and no stale drop suffix rides on",
+      [(r.get("outcome"), r.get("tid")) for r in marker(r3m)]
+      == [("delivered", _A3M)]
+      and [e["event"] for e in miss_events(r3m)] == ["notice.deferred"]
+      and "WORKFLOW_NOTICE_DROP" not in buf3m.getvalue()
+      and wfcommon.wake_tally(r3m) == {"delivered": 1, "missed": 0,
+                                       "unsettled": 0, "suppressed": 0}
+      and wf._notice_drop_suffix(r3m) == "",
+      f"{marker(r3m)} {miss_events(r3m)} {wfcommon.wake_tally(r3m)}")
 
 # ---------------- 4. once-per-wave straggler miss: a LOSS, not a deferral ------
 r4 = mk_run("defer-straggler")
