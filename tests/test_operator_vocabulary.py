@@ -28,11 +28,6 @@ PHRASES = [
 # (path, phrase, reason) — tokens kept because every reader does not move in
 # this commit; retire a row the moment its token renames.
 ALLOW = [
-    ("AGENTS.md", "human gate",
-     "front-door gate-operations line: workers cannot edit AGENTS.md (the "
-     "exact replacement line 'An operator gate holds until `release`; `next` "
-     "names the first ready gate and its' is filed for the seat's own write); "
-     "retire this row the moment the line lands"),
     ("library/general/decision-park.json", "human-gate",
      "shelf tag value: stored shelf entries and tag searches carry the old "
      "string; renaming splits the shelf, so the token moves in its own change "

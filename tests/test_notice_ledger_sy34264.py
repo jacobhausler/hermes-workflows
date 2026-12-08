@@ -26,16 +26,21 @@ stops settling is red, not merely unwitnessed:
   A2  the route stamp is an OBSERVED stamp: the file exists and carries the
       probe's answer (reachable true, then reachable false with its class on a
       restamp, which also names the drop risk on stdout);
-  A3  miss appends, the REAL settle and the route stamp run concurrently while
-      an independent reader parses both ledgers every round: no half/torn
-      document on either, the committed marker parses when the writers are done,
-      the seeded row and every settled row read delivered, every expected row
-      survives inside the 200-row bound, no tmp litter;
+  A3  miss appends, the REAL settle and the route stamp run concurrently (two
+      route stampers) while an independent reader parses both ledgers, woken BY
+      each replacement: no half/torn document on either, every
+      notice_route.json replacement is followed by a reader pass (the sync is
+      keyed to the route-marker replacement, not to wall-clock luck), the
+      committed marker parses when the writers are done, the seeded row and
+      every settled row read delivered, and every expected row survives inside
+      the 200-row bound — with the EXACT missed ids named, not only a count;
   A4  300 distinct state identities leave EXACTLY the newest NOTICE_SEEN_CAP=200,
       newest first (origin/main left 201 — the new id rode outside the slice);
   A5  fail-open is preserved on all five writers (a write fault costs the
-      marker, never the call), the tree carries ONE narrow drop-file lock, and a
-      faulted write cannot strand it;
+      marker, never the call), with each update path seeded BEFORE the fault
+      injection so A5 actually exercises settle, reconcile and abandon as
+      read-modify-writes and asserts the faulted-write sequence; the tree
+      carries ONE narrow drop-file lock, and a faulted write cannot strand it;
   A6  that lock covers the file transaction ONLY: the abandonment's report
       (stdout emit, events.jsonl append) runs outside it, so a stuck transport
       cannot stall an unrelated drop-row writer.
@@ -191,33 +196,66 @@ check("A2 the unreachable face names the drop risk on stdout",
       f"emitted={EMITTED[:3]}")
 
 # --------------------------- A3: concurrent miss + real settle + route, one reader
+# est-sy342.85: the reader is SYNCHRONIZED TO THE REPLACEMENTS, not to wall-clock
+# luck. Every tmp -> final os.replace of a notice ledger (the route marker
+# included) wakes it, each pass records the replacement sequence it read behind,
+# and the leg asserts the reader covered EVERY notice_route.json replacement —
+# an idle reader that happened to parse between two writes used to end green
+# while never witnessing the swap at all. And the survival claim names the
+# EXACT missed ids, not a count: a lost row is identified, not merely noticed.
+# Two writers now stamp the route in the race, so the per-thread tmp name is
+# exercised by concurrent stampers too.
 r3 = new_run("ledger-race")
 WRITERS, ROUNDS = 8, 6
 seed_deferred(r3, "tid-seed")                       # the seeded row
 STOP = threading.Event()
 bad_reads, bad_route = [], []
 COUNTS = {"reads": 0, "route_reads": 0}
+SLOCK = threading.Lock()
+SEQ = [0]                 # replacements of notice final paths, in order
+REPLACED = []             # (final name, seq) per replacement
+PASS_SEQS = []            # seq value each reader pass observed (covered)
+WAKE = threading.Event()
+_real_replace = os.replace
+def _spy_replace(src, dst, *a, **kw):
+    rv = _real_replace(src, dst, *a, **kw)
+    name = os.path.basename(str(dst))
+    if name in FINAL:                     # a notice fact just swapped
+        with SLOCK:
+            SEQ[0] += 1
+            REPLACED.append((name, SEQ[0]))
+        WAKE.set()                        # the reader reads BECAUSE of this
+    return rv
+def _reader_pass():
+    try:
+        doc = json.loads((r3 / "notice_drop.json").read_text(encoding="utf-8"))
+        COUNTS["reads"] += 1
+        if not isinstance(doc.get("rows"), list):
+            bad_reads.append("no rows key")
+        elif doc["rows"] and any(not isinstance(x, dict) or not x.get("tid")
+                                 for x in doc["rows"]):
+            bad_reads.append(str(doc)[:80])         # a half-written document
+    except FileNotFoundError:
+        pass
+    except Exception as exc:                        # torn / truncated document
+        bad_reads.append(type(exc).__name__)
+    try:
+        json.loads((r3 / "notice_route.json").read_text(encoding="utf-8"))
+        COUNTS["route_reads"] += 1
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        bad_route.append(type(exc).__name__)
+    with SLOCK:
+        PASS_SEQS.append(SEQ[0])          # this pass read behind seq SEQ[0]
 def _reader():
     while not STOP.is_set():
-        try:
-            doc = json.loads((r3 / "notice_drop.json").read_text(encoding="utf-8"))
-            COUNTS["reads"] += 1
-            if not isinstance(doc.get("rows"), list):
-                bad_reads.append("no rows key")
-            elif doc["rows"] and any(not isinstance(x, dict) or not x.get("tid")
-                                     for x in doc["rows"]):
-                bad_reads.append(str(doc)[:80])         # a half-written document
-        except FileNotFoundError:
-            pass
-        except Exception as exc:                        # torn / truncated document
-            bad_reads.append(type(exc).__name__)
-        try:
-            json.loads((r3 / "notice_route.json").read_text(encoding="utf-8"))
-            COUNTS["route_reads"] += 1
-        except FileNotFoundError:
-            pass
-        except Exception as exc:
-            bad_route.append(type(exc).__name__)
+        if WAKE.wait(0.05):             # replacement-driven...
+            WAKE.clear()
+        _reader_pass()                  # ...plus a tight heartbeat, so a
+                                        # non-atomic writer is still caught
+                                        # mid-write (A3's torn leg predates
+                                        # the swap being atomic at all)
 
 def _writer(t):
     for i in range(ROUNDS):
@@ -226,13 +264,17 @@ def _writer(t):
                         {"id": tid, "error_class": "transport"}, deferred=True)
         if i % 2:
             wf._notice_settle(r3, tid)                  # the REAL settle path
-    if t == 0:
-        wf._notice_route_check(r3)                      # the route stamp, in the race
+    if t in (0, 1):
+        wf._notice_route_check(r3)    # the route stamp, in the race (est-sy342.85:
+                                      # a second stamper exercises per-thread tmp
+                                      # names on the route file and syncs the
+                                      # reader to more than one replacement)
 
 BAR = threading.Barrier(WRITERS + 1)
 def _writer_wrapped(t):
     BAR.wait(30)
     _writer(t)
+os.replace = _spy_replace                # type: ignore[assignment]
 rt = threading.Thread(target=_reader, daemon=True)
 rts = [threading.Thread(target=_writer_wrapped, args=(t,), daemon=True)
        for t in range(WRITERS)]
@@ -246,9 +288,27 @@ except threading.BrokenBarrierError:
 try:
     for th in rts:
         th.join(60)
+    # drain: every recorded replacement must be covered, then ONE quiet pass
+    # so each replacement (the last one included) has a clean after-read.
+    _deadline = time.monotonic() + 10
+    while time.monotonic() < _deadline:
+        with SLOCK:
+            _target, _covered = SEQ[0], (PASS_SEQS[-1] if PASS_SEQS else -1)
+            _n = len(PASS_SEQS)
+        if _covered >= _target:
+            WAKE.set()
+            while len(PASS_SEQS) <= _n and time.monotonic() < _deadline:
+                time.sleep(0.01)
+            break
+        WAKE.set()
+        time.sleep(0.01)
 finally:
     STOP.set()
     rt.join(30)
+    os.replace = _real_replace           # type: ignore[assignment]
+with SLOCK:
+    route_seqs = [s for n, s in REPLACED if n == "notice_route.json"]
+    covered_seqs = list(PASS_SEQS)
 final_doc, final_err = load_doc(r3 / "notice_drop.json")
 check("A3 the committed marker parses when the writers are done (a direct "
       "final-path write leaves a torn document behind)", final_err is None,
@@ -257,14 +317,28 @@ wf._notice_settle(r3, "tid-seed")                       # the seeded row settles
 rows = marker_rows(r3)
 tids = {r.get("tid") for r in rows}
 expected = 1 + WRITERS * ROUNDS                         # seed + every append, < 200
+expected_tids = {"tid-seed"} | {f"tid-w{t}-{i}" for t in range(WRITERS)
+                                for i in range(ROUNDS)}
+missed = sorted(expected_tids - tids)
+extra = sorted(tids - expected_tids)
 settled = {r["tid"] for r in rows if r.get("outcome") == "delivered"}
-check("A3 the reader saw no half/torn document on either ledger",
+check("A3 the reader saw no half/torn document on either ledger (it was woken "
+      "by the replacements, so it parsed the swap instants)",
       COUNTS["reads"] > 0 and not bad_reads and not bad_route,
       f"reads={COUNTS['reads']} bad={sorted(set(bad_reads))[:3]} "
       f"route_reads={COUNTS['route_reads']} bad_route={sorted(set(bad_route))[:3]}")
-check("A3 every appended row survived the concurrent fold (inside the 200-row "
-      "bound)", len(rows) == expected == len(tids),
-      f"rows={len(rows)} expected={expected}")
+check("A3 the reader is synchronized to the route-marker replacement: every "
+      "notice_route.json replacement (>= 2, concurrent stampers) was followed "
+      "by a reader pass that read behind it",
+      len(route_seqs) >= 2
+      and all(any(ps >= s for ps in covered_seqs) for s in route_seqs)
+      and covered_seqs and covered_seqs[-1] >= len(REPLACED),
+      f"route_seqs={route_seqs} replays={len(REPLACED)} passes={len(covered_seqs)} "
+      f"last_covered={covered_seqs[-1:]}")
+check("A3 every appended row survived the concurrent fold — the EXACT missed "
+      "ids, not a count — inside the 200-row bound",
+      not missed and not extra and len(rows) == expected,
+      f"missed={missed} extra={extra} rows={len(rows)} expected={expected}")
 check("A3 the seeded row and every settled row read delivered",
       len(settled) == 1 + WRITERS * (ROUNDS // 2)
       and all(f"tid-w{t}-{i}" in settled for t in range(WRITERS)
@@ -293,28 +367,50 @@ check("A4 what survives is the newest 200, newest first",
       f"first={seen[:3]} last={seen[-3:]}")
 
 # --------------------------------------------------------- A5: fail-open, no leak
+# est-sy342.85: each update path gets a REAL seeded row BEFORE the fault is
+# injected, and the faulted writer RECORDS every attempt. An update path seeded
+# under the same fault has no row to flip, skips the writer as a no-op, and the
+# old leg passed vacuously — a settle that never writes is indistinguishable
+# from a settle that fail-opens. Now A5 exercises settle, reconcile and abandon
+# as read-modify-writes on live rows, and asserts the faulted-write sequence.
 r5 = new_run("ledger-failopen")
+seed_deferred(r5, "tid-settle")
+seed_deferred(r5, "tid-reconcile")
+seed_deferred(r5, "tid-abandon")
+FAULTED = []                        # every write the fault blocked, in call order
 def _boom(p, doc):
+    FAULTED.append(p.name)
     raise OSError("fixture: the marker write failed")
 _real_write = wf._notice_write
 wf._notice_write = _boom                               # type: ignore[assignment]
 try:
     raised = None
     try:
-        seed_deferred(r5, "tid-x")
-        wf._notice_settle(r5, "tid-x")
-        wf._notice_reconcile_ledger(r5, [{"id": "tid-x", "delivered": True}])
-        wf._notice_abandon(r5, {"tid-x"})
+        wf._notice_settle(r5, "tid-settle")
+        wf._notice_reconcile_ledger(r5, [{"id": "tid-reconcile",
+                                          "delivered": True}])
+        wf._notice_abandon(r5, {"tid-abandon"})
         wf._notice_route_check(r5)
     except Exception as exc:
         raised = exc
 finally:
     wf._notice_write = _real_write
-check("A5 a write fault costs the marker, never the call (fail-open on all five "
-      "sites, which route through the helper)",
-      raised is None and not (r5 / "notice_drop.json").exists()
-      and not (r5 / "notice_route.json").exists(),
-      f"raised={raised!r} rows={marker_rows(r5)}")
+check("A5 every update path reached the faulted writer — settle, reconcile "
+      "and abandon each had a seeded live row (three marker writes) and the "
+      "route stamp is the fifth site — in call order",
+      FAULTED == ["notice_drop.json"] * 3 + ["notice_route.json"],
+      f"faulted={FAULTED}")
+check("A5 the fault costs the marker flip, never the call (fail-open on all "
+      "five sites, which route through the helper): no raise, the seeded rows "
+      "stay deferred (no flip landed), no route stamp landed, and the "
+      "abandonment named no drop it did not commit",
+      raised is None
+      and sorted((r["tid"], r["outcome"]) for r in marker_rows(r5))
+          == [("tid-abandon", "deferred"), ("tid-reconcile", "deferred"),
+              ("tid-settle", "deferred")]
+      and not (r5 / "notice_route.json").exists()
+      and not any(l.startswith("WORKFLOW_NOTICE_DROP") for l in EMITTED),
+      f"raised={raised!r} rows={marker_rows(r5)} emitted={EMITTED[:3]}")
 LOCK = getattr(wf, "_NOTICE_DROP_LOCK", None)
 check("A5 the tree carries ONE narrow drop-file lock (a ledger-wide lock is "
       "wider than its writers need)", isinstance(LOCK, type(threading.Lock())),
@@ -325,9 +421,12 @@ if LOCK is not None:
     if got:
         LOCK.release()
 seed_deferred(r5, "tid-after-fault")
-check("A5 the marker still writes after the fault",
-      len(marker_rows(r5)) == 1
-      and marker_rows(r5)[0]["tid"] == "tid-after-fault", f"rows={marker_rows(r5)}")
+check("A5 the marker still writes after the fault, on top of the intact "
+      "seeds (the faulted updates neither reordered nor relabeled them)",
+      [r["tid"] for r in marker_rows(r5)]
+          == ["tid-settle", "tid-reconcile", "tid-abandon", "tid-after-fault"]
+      and all(r["outcome"] == "deferred" for r in marker_rows(r5)),
+      f"rows={marker_rows(r5)}")
 
 # --------------------------------- A6: the lock covers the transaction, not the report
 r6 = new_run("ledger-lockscope")
