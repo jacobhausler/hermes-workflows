@@ -522,6 +522,36 @@ check("e: a failed push leaves the inbox pull as the only channel (caveat intact
       and "inbox pull" in out.get("delivery", "")
       and gw.calls == [] and len(inbox_lines(rA)) == 1, json.dumps([out, gw.calls]))
 
+# ===== (f) shipped help text matches the delivery truth (item 4) =====
+# The operator-facing sentences for steer must state what the door now does:
+# a VERIFIED live child gets the text through the gateway (it joins that
+# running turn at its next tool-result boundary); otherwise the text is
+# queued and baked into the next spawn. The stale claim that a running child
+# has to PULL the inbox is gone from both the action enum help and the node
+# param help — and the registered schema stays inside its shipped budget.
+_props = door.WORKFLOW_SCHEMA["parameters"]["properties"]
+_act = _props["action"]["description"]
+_node = _props["node"]["description"]
+_steer_clause = next(c for c in _act.split("; ") if c.startswith("steer="))
+check("f/action: no stale queue-pull claim for a running child",
+      "queue steering text" not in _steer_clause, _steer_clause)
+check("f/action: live child rides the gateway; the miss queues and bakes",
+      "verified live child" in _steer_clause and "gateway" in _steer_clause
+      and "queued" in _steer_clause and "baked" in _steer_clause
+      and "tool-result boundary" in _steer_clause, _steer_clause)
+check("f/action: the cmd=kill parenthetical survived",
+      "cmd=kill" in _steer_clause, _steer_clause)
+check("f/node: no stale pull-at-seam claim",
+      "next seam" not in _node and "pulls it" not in _node, _node)
+check("f/node: gateway delivery + queue-and-bake fallback, kill pointer intact",
+      "verified live child" in _node and "gateway" in _node
+      and "tool-result boundary" in _node and "baked" in _node
+      and "action=kill" in _node, _node)
+_schema_bytes = len(json.dumps(door.WORKFLOW_SCHEMA).encode("utf-8"))
+check("f/schema: the hint stays inside the shipped budget (<=32,000 chars)",
+      len(_act) <= 3900 and _schema_bytes <= 32_000,
+      json.dumps({"action": len(_act), "schema": _schema_bytes}))
+
 for p in CHILDREN:
     p.terminate()
 for p in CHILDREN:
