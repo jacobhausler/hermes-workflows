@@ -923,6 +923,18 @@ def _clip_record(rec):
 # failed_node_logs (the efp-valid committed records' log_path set) when
 # resolvable. The bodies above stay verbatim; the table stays the ONLY author
 # of owner prose. Absent pointer = unresolvable, never a fabricated value.
+# agent-bytes lane (C): the three TERMINAL wakes (run.done/run.partial/
+# run.failed) additionally carry one runner-COMPUTED `digest` pointer in that
+# same inert position — the compact terminal facts (counts by node
+# disposition over the current graph via the ONE validity rule node_rec, the
+# failed/partial node ids with their error_class, bounded whatever the graph
+# size) an agent needs to act WITHOUT a follow-up status call (the run.done
+# wake forced one — a whole extra turn on the most common journey) — and
+# run_dir now rides run.partial too (its body points at the budget ledger,
+# which lives under the run dir). Same laws throughout: the table stays the
+# ONLY prose author; absent pointer = unresolvable, never fabricated;
+# identity (disc/tid), dedupe and ledger-row semantics are untouched — the
+# digest is computed AFTER the discriminant and feeds nothing it reads.
 # OWNER RULING 2026-11-15 (clause inversion): the closing sentence of every body is
 # bidirectional — "grants no new scope and revokes no existing authority". The old
 # prohibition clause ("does not authorize repair, resume or a new launch") read to a
@@ -1917,6 +1929,70 @@ def _wake_failed_node_logs(run, graph):
         return sorted(set(logs))
     except Exception:
         return None
+
+# agent-bytes lane (C): the digest's bounds — a few hundred bytes whatever the
+# graph size (the wake text is delivered as the agent's next user turn).
+_TERMINAL_DIGEST_MAX_FAILED = 5
+_TERMINAL_DIGEST_MAX_BYTES = 640
+
+
+def _terminal_digest(run, graph):
+    """The compact terminal facts for a run.done/run.partial/run.failed wake.
+
+    The wake text alone forced a follow-up `status` on the most common
+    journey (the agent-cost recon: an 18.8 KB status for a 40-node run —
+    88% of journey J1's bytes — existed ONLY because run.done carried no
+    digest). This is the runner-COMPUTED, inert, JSON-quoted pointer payload
+    (#501/est-mnd position, see the authority-law block above): counts by
+    node disposition over the CURRENT graph through the ONE validity rule
+    node_rec (a stale or absent record reads pending, never as a fact), and
+    the failed/partial node ids with their error_class — the harvest death
+    cause a repair/amend decision needs (counts carry the exact
+    dispositions; `failed` names the nodes that are not done and why).
+
+    Bounded whatever the graph size: at most _TERMINAL_DIGEST_MAX_FAILED
+    listed entries, and entries are dropped (the count `failed_more` keeps
+    the total exact) until the serialised digest fits
+    _TERMINAL_DIGEST_MAX_BYTES. Honest absence: a graph that cannot be
+    resolved yields None — the field is omitted, never fabricated (the #501
+    omission law). The wake tally is deliberately NOT here: at the text seam
+    it is not computed (est-orcj9.27 rides it AFTER the terminal wake so the
+    verdict line reports its own delivery), and a pre-wake copy would exclude
+    this very wake. Never raises into the run loop."""
+    try:
+        nodes = (graph or {}).get("nodes")
+        if not isinstance(nodes, list):
+            nodes = (jload(run / "graph.json", {}) or {}).get("nodes")
+        if not isinstance(nodes, list):
+            return None
+        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        if not byid:
+            return None
+        counts, failed = {}, []
+        memo = {}
+        for n in nodes:
+            if not isinstance(n, dict) or not n.get("id"):
+                continue
+            st, rec = node_rec(run, n, byid, memo=memo)
+            counts[st] = counts.get(st, 0) + 1
+            if st in ("failed", "partial") and isinstance(rec, dict):
+                ent = {"node": n["id"]}
+                ec = rec.get("error_class")
+                if isinstance(ec, str) and ec:
+                    ent["error_class"] = ec
+                failed.append(ent)
+        digest = {"counts": counts}
+        if failed:
+            digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
+        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
+               and digest.get("failed")):
+            digest["failed"].pop()
+        if failed and len(digest.get("failed") or []) < len(failed):
+            digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
+        return digest
+    except Exception:
+        return None
+
 
 def _wake_identity(run, event, key, graph=None):
     """THE transition-instance discriminant (B3 law): a string that is IDENTICAL
@@ -3200,7 +3276,18 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             ptr_pairs.append(("cascade_members", len(_cm)))
             if _cm:
                 ptr_pairs.append(("cascade_member_ids", _cm))
-        run_dir = str(run) if event in ("run.failed", "run.done") else None
+        # agent-bytes lane (C): the terminal digest — computed AFTER the
+        # discriminant (identity/dedupe read nothing it carries), rendered
+        # through the SAME inert JSON-quoted pointer position; an unresolvable
+        # digest is absent, never fabricated.
+        if event in ("run.done", "run.partial", "run.failed"):
+            _dg = _terminal_digest(run, graph)
+            if _dg:
+                ptr_pairs.append(("digest", _dg))
+        # run_dir rides the partial close too: its body points at the budget
+        # ledger, which lives under the run dir (the #501 omission law is
+        # unchanged — str(run) is always resolvable here, the dir exists).
+        run_dir = str(run) if event in ("run.failed", "run.done", "run.partial") else None
         failed_logs = (_wake_failed_node_logs(run, graph)
                        if event == "run.failed" else None)
         text = _wake_owner_text(run.name, event, run_dir=run_dir,
