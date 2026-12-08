@@ -709,7 +709,10 @@ def _stamp_served(meta, result, node=None):
                                 f"or declare the substrate in the owner settings.")
             return result
     skey = result.get("skey")
-    metric = child_metrics(meta["_run"].name, _route_home(result)).get(skey, {}) if skey else {}
+    # settle-metrics lane: settle reads ONE child's usage — pass the skey so the
+    # fold narrows to that child's title range (idx_sessions_title_unique seek)
+    # instead of scanning the whole shared sessions table. .get(skey) is identical.
+    metric = child_metrics(meta["_run"].name, _route_home(result), skey=skey).get(skey, {}) if skey else {}
     result["served_model"] = metric.get("model")
     result["served_billing_provider"] = metric.get("billing_provider")
     result["metrics"] = _metrics_block(node, _ui2g, result, metric)   # ui2-round4
