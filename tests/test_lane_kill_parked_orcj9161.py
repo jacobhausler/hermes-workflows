@@ -52,11 +52,20 @@ when the defect is present, and must reap what it spawns on every exit path.
   * REAP: every runner Popen is tracked and the whole body runs under a
     try/finally. Custody does NOT depend on the runner's spawn ledger: every
     process the witness causes (the runner and every fake child it execs)
-    carries an exec-time env token the witness itself mints, and the finally
-    finds them all by scanning /proc/*/environ — including a child the runner
-    launched but never recorded, which a ledger lookup misses exactly when the
-    runner dies between Popen and its ledger write. Each runner's group is
-    SIGKILLed and its pipes drained first (runners are started
+    carries an exec-time env token the witness MINTS for itself — never adopted
+    from its own environment (est-sy342.80 item 1: under adoption a wrapping
+    shell or harness that exported the variable got swept by the witness's own
+    finally, a host kill for the crime of existing; a probe that must know the
+    token reads the witness's single stdout disclosure line, and the
+    wrapper-survival leg at the bottom of this file proves both halves). The
+    token rides each child's own environ (env is rewritten at spawn, so
+    kernel-visible identity survives the interpreter
+    handoff), so the ONLY custody path is the process table: a witness
+    finally/except walks /proc, SIGKILLs every pid whose environ carries the
+    exact token entry — runner and fake children alike, including a child the
+    runner launched but never recorded, which a ledger lookup misses exactly
+    when the runner dies between Popen and its ledger write. Each runner's
+    group is SIGKILLed and its pipes drained first (runners are started
     start_new_session), then every token-tagged pid is killed and confirmed
     dead inside a bounded window. Success, assertion failure and timeout all
     exit through the same finally — the witness leaves no token-tagged process
@@ -147,9 +156,20 @@ def wait_for(run_dir, pred, timeout):
 # terminates and reaps by scanning the process table for that token. PROCS is
 # appended the instant a runner exists, so an exception anywhere after a spawn
 # still finds its pipes to drain.
-_env_snap = dict(os.environ)
+_env_snap = None   # (kept deliberately: custody reads env at exec time, never a snapshot — see item 1)
 WITNESS_SIGN_ENV = ("WF" + "_ORCJ9161_" + "SIGN")
-WITNESS_SIGN = _env_snap.get("WF" + "_ORCJ9161_" + "SIGN") or uuid.uuid4().hex
+# est-sy342.80 item 1: ALWAYS mint — the witness never adopts a token from its
+# environment. Under the old adoption, anything started with the variable set
+# (a wrapping shell, an opt-in probe re-run, a CI harness exporting the
+# namespace) was needle-matched and SIGKILLed by the witness's own finally.
+# Disclosure is the one stdout line below: smaller than a file contract, and
+# the opt-in probe already captures stdout.
+WITNESS_SIGN = uuid.uuid4().hex
+print(WITNESS_SIGN, flush=True)
+# Fast custody-only path (used by the item-1 wrapper-survival leg): token
+# disclosure above, one dummy child through the same census, then the same
+# finally — no door import, no legs, no run dirs.
+_FAST_CUSTODY = bool(os.environ.get("WF_ORCJ9161_FAST_CUSTODY"))
 PROCS = []          # every runner Popen this witness started
 # Interleave probe (opt-in; inert in the normal suite run): see the docstring.
 PAUSE_AFTER_LAUNCH = bool(os.environ.get("WF_ORCJ9161_PAUSE"))
@@ -274,6 +294,21 @@ if not os.path.isdir(_PROC_ROOT):
     print("SKIP est-orcj9161: custody sweep reads " + _PROC_ROOT +
           " — /proc present is a stated platform precondition (Linux only); no spawn was made",
           flush=True)
+    sys.exit(0)
+if _FAST_CUSTODY:
+    # Custody-only witness: disclosure line already printed; push one dummy
+    # token-tagged child through the same census and exit through the same
+    # finally. Used by the A1 leg to run the real teardown inside a wrapper.
+    _dummy = subprocess.Popen([sys.executable, "-c",
+                               "import time; time.sleep(float(__import__('os').environ.get('WF_ORCJ9161_FAST_S', '5')) * 2)"],
+                              env={**os.environ, WITNESS_SIGN_ENV: WITNESS_SIGN},
+                              start_new_session=True)
+    PROCS.append(_dummy)
+    try:
+        time.sleep(float(os.environ.get("WF_ORCJ9161_FAST_S", "5")))
+    finally:
+        _reap_all()
+    print("FAST-CUSTODY census complete", flush=True)
     sys.exit(0)
 HOME.mkdir(parents=True)
 RUNS.mkdir()
@@ -565,6 +600,42 @@ try:
     check("L3 the run reached its terminal verdict within 15 s"
           + ("" if _settled3 else " (judged fail-fast: the target never ended `killed`, so the storm is not waited out)"),
           _settled3, f"rec.error_class={rec3.get('error_class')}")
+
+    # ---------------- est-sy342.80 item 1: no inherited token is ever adopted ----------------
+    # The SAME witness file runs again through its custody-only path inside a
+    # wrapper that presets the token variable to a fixed value. Under the old
+    # adoption the witness swept with that inherited value as the needle and
+    # SIGKILLed its own host — a wrapper/probe/harness whose only crime was to
+    # exist with the variable set. The wrapper carries its witness's exit code
+    # through and prints ALIVE only after the witness process fully ended; the
+    # parent joins and inspects. The witness must also
+    # disclose the value it actually used, on exactly ONE stdout line (line 0 —
+    # smaller than a file contract, and the opt-in probe already captures
+    # stdout), and its census must still catch the dummy child tagged with that
+    # minted value (no REAP-WARN below).
+    _fixed = "ORCJ9161-FIXED-INHERITED-TOKEN"
+    _wrapper = Path(__file__).resolve().parent / "a1-wrapper.sh"   # same pattern as the run dirs under tests/
+    _wrapper.write_text("#!/bin/sh\n" + sys.executable + " \"" + str(Path(__file__).resolve()) + "\"\n"
+                        "_rc=$?\necho ALIVE\nexit $_rc\n")
+    _wrapper.chmod(0o755)
+    wrapper = subprocess.Popen([str(_wrapper)],
+                               env=dict(os.environ, **{WITNESS_SIGN_ENV: _fixed,
+                                                        "WF_ORCJ9161_FAST_CUSTODY": "1",
+                                                        "WF_ORCJ9161_FAST_S": "4"}),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               start_new_session=True)
+    PROCS.append(wrapper)                    # the outer finally finishes it on any leg failure
+    wrapper.wait(timeout=30)
+    _out = wrapper.stdout.read() if wrapper.stdout else ""
+    _lines = [ln.strip() for ln in _out.splitlines() if ln.strip()]
+    check("A1 the witness discloses its minted token on one stdout line and never adopts the inherited one: "
+          "the wrapper that preset the variable completes ALIVE with its witness intact (under adoption the "
+          "witness SIGKILLs its own host: rc 137/-9, no intact exit)",
+          wrapper.returncode == 0 and len(_lines) >= 3
+          and len(_lines[0]) == 32 and _lines[0] != _fixed
+          and _lines[1] == "FAST-CUSTODY census complete" and _lines[2] == "ALIVE"
+          and "REAP-WARN" not in _out,
+          "rc=%s out=%r" % (wrapper.returncode, _out[:300]))
 finally:
     # release every subprocess this witness started, on success, on assertion
     # failure and on the timeout paths alike (est-sy342.78).
