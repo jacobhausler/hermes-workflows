@@ -122,8 +122,12 @@ class MetricsUnknownFold114(unittest.TestCase):
             hermes_home=lambda: tmp / "home",
             profiles_root=lambda home: Path(home) / "profiles",
             node_child_home=lambda r, nid, index=None: None)
+        # The wsr one-read fix hands the fold seam the published graph + the
+        # response's record map — the forge accepts (and ignores) them, the
+        # same pattern as the dashboard forge above.
         with patch.object(door, "_resolve_read_run", lambda rid: (tmp, dict(st), None)), \
-             patch.object(door._common, "run_child_metrics", lambda r: dict(cm)), \
+             patch.object(door._common, "run_child_metrics",
+                          lambda r, graph=None, records=None, **_: dict(cm)), \
              patch.object(api, "_workflow_common", lambda: fake_common), \
              patch.object(api, "profiles_by_session", lambda: {}):
             return door.act_status({"run_id": RUN, "detail": "full"}), api._view(tmp, full=True)
