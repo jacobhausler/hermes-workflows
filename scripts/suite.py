@@ -87,6 +87,11 @@ _RUN_ATTEMPT = os.environ.get('GITHUB_RUN_ATTEMPT')
 # tests/test_shard_weights_3p1ax.py pins the ratio against tests/timing.json so
 # this knob cannot drift under the suite a second time. The cap is a deadline,
 # not a sleep: nothing is paid when a case is fast.
+# est-qz107 superseded that witness at its source: the 158 s file was ONE case
+# and a case is indivisible — no split can move it and no runner speedup shrinks
+# it — so it is now three cases of 52/54/56 s (tests/fan_door_lib.py carries the
+# law map). 240 s stays: it is the deadline for the remaining fat integration
+# files, and the ratio pin re-grounds itself on each timing.json refresh.
 DEFAULT_PER_FILE_TIMEOUT_S = 240
 
 
