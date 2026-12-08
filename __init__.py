@@ -4246,6 +4246,31 @@ def _output_pointer(rec):
         [f"items:{len(out)}"] if isinstance(out, list) else [type(out).__name__])
     return {"output_ptr": "nodes (detail=\"full\")", "output_keys": keys, "output_bytes": size}
 
+# est-0k6be (R5): the ONE knob on the terminal status/wait payload budget. A
+# terminal answer ships every committed node output inline; on a large harvest
+# that answer blew past the harness tool-result ceiling (hermes-agent core
+# tools/results.py DEFAULT_RESULT_SIZE_CHARS replaces any result over 100,000
+# chars with a 1,500-char preview, so the caller lost the WHOLE answer, the
+# small verdict outputs it branches on included). WORKFLOW_STATUS_BUDGET is read
+# fresh on each call; a missing or non-positive-integer value means the shipped
+# default, parsed the same fail-closed way WORKFLOW_AMEND_RELOAD_WAIT_S parses
+# its bound (garbage -> default, never an error, never a silent 0). Default
+# 80,000 = the 100,000-char harness ceiling less 20% headroom for whatever the
+# door wraps around the returned dict.
+STATUS_BUDGET_DEFAULT = 80_000
+
+
+def _status_budget():
+    raw = str(os.environ.get("WORKFLOW_STATUS_BUDGET") or "").strip()
+    if not raw:
+        return STATUS_BUDGET_DEFAULT
+    try:
+        v = int(raw)
+    except ValueError:
+        return STATUS_BUDGET_DEFAULT
+    return v if v > 0 else STATUS_BUDGET_DEFAULT
+
+
 _CLOCKS_TEMPLATE = "clocks_template"   # est-sy342.20: the ONE place a shared clock field is stated
 
 
@@ -4439,8 +4464,13 @@ def act_status(args, _derived=None):
     if not full:
         # est-sy342.20: the compact slice folds clock fields every clocked node
         # shares into one run-level `clocks_template` (detail="full" never folds;
-        # the read model and the dashboard that reads it are untouched).
-        _fold_compact_clocks(out)
+        # the read model and the dashboard that reads it are untouched). The fold
+        # is applied at the TAIL of this function (est-0k6be), not here, so the
+        # terminal output budget can measure the whole answer uncompacted — the
+        # fold is an out-of-scope representation (R6) and must not swing the
+        # budget's size number. Nothing between here and the tail reads clocks,
+        # so every non-pointed answer is byte-identical to folding at this line.
+        pass
     if args.get("seats"):
         # est-ilnvx (spec §5): the admission door rides an opted-in status read —
         # ONE canonical answer to the operator question "is the door open?",
@@ -4592,8 +4622,10 @@ def act_status(args, _derived=None):
         # (feedback #76: 91% of a real wait payload; est-sy342.41: 98.7% of a
         # HELD run's status payload). The rule is the read model's ONE terminal
         # truth (wfcommon.RUN_TERMINAL), not a second list of status names:
-        # terminal payload always full; every non-terminal status (running,
-        # pending, held, interrupted) is compact unless detail=full.
+        # a terminal payload ships outputs inline HERE, and the tail budget pass
+        # (est-0k6be) points the largest only if the whole answer would overflow
+        # the status budget; every non-terminal status (running, pending, held,
+        # interrupted) is compact unless detail=full.
         show_out = full or _common.run_is_terminal(st["status"])
         if rec and v["status"] in ("done", "partial"):   # #4: partial output ships like done (harvest carries the death cause)
             out["nodes"][nid]["output"] = rec.get("output") if show_out else _output_pointer(rec)
@@ -4797,7 +4829,80 @@ def act_status(args, _derived=None):
                            *(out.get("next") or [])]
     except Exception:
         pass
+    # est-0k6be (R1-R4): a terminal status/wait answer ships every committed node
+    # output inline, and on a run with a large harvest that answer blew past the
+    # harness tool-result ceiling (hermes-agent core tools/results.py replaces any
+    # result over 100,000 chars with a 1,500-char preview, so the caller lost the
+    # WHOLE answer, the small verdict outputs it branches on included). So bound
+    # the WHOLE terminal answer, not each output: at/below the budget ship it
+    # untouched (byte-identical to today); above it, point the largest node
+    # outputs — the SAME pointer the non-terminal slice already uses
+    # (_output_pointer, unchanged shape) — until it fits. Nothing is ever silently
+    # truncated: an output ships whole or pointed whole. The measure is the answer
+    # serialized the way the door returns it, taken HERE (after every field is in
+    # `out`, before the clocks fold), so it is fold-independent and — for a
+    # terminal run, which has no live children to trim — exactly the size the same
+    # call with detail="full" returns (that answer differs only by the fold, which
+    # never applies under detail="full", and the argv trim, which needs a live
+    # child). R2 order (collapse-to-one, law est-1n7gx), stated with its
+    # because-clause: largest output first, ties by node id ascending, and the
+    # graph's declared `result` node LAST — the small outputs are the verdicts a
+    # caller branches on and the declared result is the run's answer, so the
+    # things worth keeping inline are pointed last. The running total moves by
+    # arithmetic off sizes already in hand (each output's and pointer's serialized
+    # bytes), never a re-serialize once per node; only the single result-node step
+    # re-measures, because pointing it re-shapes the echo's second copy too (R3).
+    # An output no smaller than its own pointer is not a candidate (pointing it
+    # cannot help) — which is exactly why a small verdict output is never pointed.
+    # If every candidate is pointed and the answer is still over, ship it as it is
+    # with the receipt (R4). detail="full" and every non-terminal answer skip this
+    # whole pass and stay byte-identical to origin/main.
+    _budget_receipt = None
+    if _common.run_is_terminal(st["status"]) and not full:
+        def _dj(v):
+            return json.dumps(v, ensure_ascii=False, default=str)   # the door's own serialization
+        _budget = _status_budget()
+        _payload_bytes = len(_dj(out))
+        if _payload_bytes > _budget:
+            _rid = st["graph"].get("result")
+            _echo = isinstance(_rid, str) and "result" in out
+            _cand = {}
+            for _nid, _v in out["nodes"].items():
+                _rec = recmap.get(_nid)
+                _out = _v.get("output")
+                if (_rec is not None and _v.get("status") in ("done", "partial", "failed")
+                        and "output" in _v
+                        and not (isinstance(_out, dict) and "output_ptr" in _out)):
+                    _ptr = _output_pointer(_rec)
+                    _inl, _psz = len(_dj(_out)), len(_dj(_ptr))
+                    if _psz < _inl:                     # pointing must actually shrink
+                        _cand[_nid] = (_inl, _ptr, _psz)
+            _order = sorted((_n for _n in _cand if _n != _rid),
+                            key=lambda _n: (-_cand[_n][0], _n))
+            _order += [_rid] if _rid in _cand else []
+            _cur, _pointed = _payload_bytes, 0
+            for _nid in _order:
+                if _cur <= _budget:
+                    break
+                _inl, _ptr, _psz = _cand[_nid]
+                out["nodes"][_nid]["output"] = _ptr
+                if _nid == _rid and _echo:
+                    out["result"]["output"] = _ptr      # R3: echo carries the pointer, never output:null
+                    _cur = len(_dj(out))                # result re-shapes two copies: re-measure once
+                else:
+                    _cur += _psz - _inl                 # output key unchanged: exact arithmetic delta
+                _pointed += 1
+            _budget_receipt = {"limit": _budget, "payload_bytes": _payload_bytes,
+                               "pointed": _pointed}
+    if not full:
+        # est-sy342.20 compact clocks fold — see the note at the head of this
+        # function for why it runs at the tail (the budget measures the answer
+        # uncompacted); the folded bytes are unchanged for every non-pointed run.
+        _fold_compact_clocks(out)
+    if _budget_receipt is not None:
+        out["output_budget"] = _budget_receipt
     return out
+
 
 def _wait_foreign(args, st, resolved_via):
     """#58: wait on a run resolved OUTSIDE the caller's resolved root. Read-only
