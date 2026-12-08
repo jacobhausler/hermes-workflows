@@ -47,3 +47,8 @@ superseded at the source, and `test_shard_weights_3p1ax.py` re-grounds the cap
 ratio on each `tests/timing.json` refresh, so the knob cannot drift again. The
 refresh for these three rows follows on the pattern #866 established (regenerate
 against a cited run, never hand-edit weights).
+
+`scripts/pack.py` gains one line: `tests/fan_door_lib.py` is shipped because the
+release ZIP's test glob is `tests/test_*.py` and cannot match a helper — the same
+miss `pack.py`'s own comments record at est-jue3 and est-4vnq finding-4 (an
+unlisted shared helper ships a package whose suite dies at import).
