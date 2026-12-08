@@ -60,17 +60,25 @@ def mk(run_id, nodes, **meta):
     return r
 
 def wf_run(run_id, extra_env=None, timeout=180):
+    # The drive bound below is sized from measured walls, and a bound can only be
+    # sized from a number that outlives it: SCF34_DRIVE_TIMEOUT loosens it for a
+    # measurement pass, SCF34_TIMING=1 prints what each drive actually cost.
+    timeout = int(os.environ.get("SCF34_DRIVE_TIMEOUT") or timeout)
     env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
                FAKE_LOG=str(HOME / "fake.log"), **(extra_env or {}))
+    _t0 = time.time()
     try:
-        return subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", run_id],
-                              env=env, capture_output=True, text=True,
-                              timeout=timeout).stdout.strip()
+        _o = subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", run_id],
+                            env=env, capture_output=True, text=True,
+                            timeout=timeout).stdout.strip()
     except subprocess.TimeoutExpired as e:
         _out = e.stdout
         if isinstance(_out, bytes):
             _out = _out.decode("utf-8", errors="replace")
-        return (_out or "").strip() + "\nLEG_TIMEOUT"
+        return (_out or "").strip() + f"\nLEG_TIMEOUT after {time.time() - _t0:.0f}s"
+    if os.environ.get("SCF34_TIMING"):
+        print(f"DRIVE {run_id} wall={time.time() - _t0:.1f}s bound={timeout}s")
+    return _o
 
 def rec_of(r, nid):
     return json.loads((r / "nodes" / f"{nid}.json").read_text())
@@ -368,6 +376,27 @@ except ValueError:
 for _L in _lines:
     _L["ts"] = _now - 200
 _lp.write_text("".join(json.dumps(_L) + "\n" for _L in _lines))
+# The storm lives in TWO files, and this leg only lapsed one of them. The seats
+# ledger makes the gate read green; the run's own retry-window.json carries the
+# per-node backoff deadline the boot waits out BEFORE its first spawn (wf.py
+# _retry_window_load, est-9ceqc), so a live deadline there costs the drive a
+# wait this leg never asked for. On a quiet runner the wait hid inside the drive
+# budget; on a loaded CI lane it pushed the drive past its settle bound and the
+# record came back `status: running` (run 47987066340, lane 0, est-3p1ax). Age
+# it with the same premise: the storm lapsed, so lapse all of it.
+_wp = r_t / wfcommon.RETRY_WINDOW_FILE
+if _wp.exists():
+    try:
+        _w = json.loads(_wp.read_text())
+    except ValueError:
+        _w = {}
+    for _k, _v in (list(_w.items()) if isinstance(_w, dict) else []):
+        if isinstance(_v, dict) and "deadline" in _v:
+            if os.environ.get("SCF34_TIMING"):
+                print(f"WINDOW {_k} deadline was {_v['deadline'] - _now:+.1f}s "
+                      f"from now — that much boot wait this leg removes")
+            _v["deadline"] = float(_now - 200)
+    _wp.write_text(json.dumps(_w))
 _envB = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),
              FAKE_LOG=str(HOME / "fake.log"), WF_SEATS_DIR=SEATS_B,
              FAKE_MODE="create_fail", FAKE_CREATE_FAILS="0",

@@ -1,13 +1,26 @@
 #!/usr/bin/env python3
 """Serial bounded suite with durable per-case logs and atomic exit ledger.
 
-The ledger resets per run: exits.json reports the CURRENT pass only.
+The ledger resets per run: exits.json reports the CURRENT pass only. Each row
+carries {test, exit, log} plus, additively since est-3p1ax, `s` — the case's
+wall seconds, which is what makes the weighted split and the lane-skew report
+possible; no existing key changed meaning.
 
-Sharding (CI wall clock, never serial semantics): `--shard I/N` runs exactly
-the cases at positions I::N of the SAME sorted discovery list the serial pass
-uses — serial-within-shard is untouched, and matrix jobs over shards are the
-only parallelism (in-process concurrency would share tests/.suite-home and is
-deliberately NOT offered). A COMPLETED shard pass also writes done.json
+Sharding (CI wall clock, never serial semantics): `--shard I/N` runs a
+disjoint slice of the SAME sorted discovery list the serial pass uses, so the
+union over all shards is exactly the serial case set — serial-within-shard is
+untouched, and matrix jobs over shards are the only parallelism (in-process
+concurrency would share tests/.suite-home and is deliberately NOT offered).
+The slice is WEIGHTED when the repo's measured per-case manifest
+(`tests/timing.json`, rows of {case, wall_s, timeout_s} written by
+scripts/timing_observe.py from a real CI run) covers the discovered list:
+greedy longest-processing-time over discovery order, so no lane inherits two
+fat tails and the pass wall stops depending on a coin flip. Without it (missing,
+malformed, or under-covered) the split is the historical position slice I::N.
+Either way the union law holds. The manifest is a HINT, never a gate, and the
+merge only REPORTS lane cost — refreshing the manifest stays the generator's
+job, because that is where its raise-citation law lives.
+A COMPLETED shard pass also writes done.json
 ({complete:true,total:N}); a ledger without its marker is an interrupted run.
 `--merge DIR [DIR...]` fuses shard out-dirs back into the SAME contract the
 serial pass emits: every named dir must carry a complete (marker-present),
@@ -45,6 +58,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 # ci-P1 (NEXTGEN-CI (d), S6 run-attempt law): the ledger grows run_attempt
@@ -65,7 +79,15 @@ _RUN_ATTEMPT = os.environ.get('GITHUB_RUN_ATTEMPT')
 # above the 120s hook-internal deadline #581 raised, so the inner deadline stays
 # the first responder. Override: --per-file-timeout N (int >= 1); CI's job wall
 # still backstops a pathological shard.
-DEFAULT_PER_FILE_TIMEOUT_S = 180
+# est-3p1ax retime (180 -> 240): the same law re-applied to the CURRENT observed
+# worst. Two full CI passes (main push + a PR head, 546 and 545 cases) both put
+# test_fan_create_retry_scf34.py at 157-158 s, so 180 sat at 88% of the cap and a
+# loaded runner only had to be 13% slower to red-exit a green suite (the exact
+# #592 failure mode, one file later). 240 s = 1.5x that 158 s witness, and
+# tests/test_shard_weights_3p1ax.py pins the ratio against tests/timing.json so
+# this knob cannot drift under the suite a second time. The cap is a deadline,
+# not a sleep: nothing is paid when a case is fast.
+DEFAULT_PER_FILE_TIMEOUT_S = 240
 
 
 def attempt_fields():
@@ -96,6 +118,82 @@ def load_baseline(path):
         print(f'suite: baseline ledger unusable ({path}): {type(exc).__name__}: {exc}',
               flush=True)
         raise SystemExit(2)
+
+
+# ---------------------------------------------------------------------------
+# ci-speed (est-3p1ax): WEIGHTED SHARD SPLIT.
+#
+# Why: the position split (I::N of the sorted discovery list) balances case
+# COUNT, and case cost is not uniform, so the pass wall was set by whichever
+# lane happened to inherit the tail. Measured on the 2026-12-08 pass to main:
+# 8 lanes of 68-69 cases each, lane case-time 221-659 s — one lane carried
+# test_fan_create_retry_scf34.py (158 s) and idled the other seven at its drain.
+# Greedy longest-processing-time over the same list flattens that pass's worst
+# lane to 391 s (4.5 min off the critical path) with the union law untouched.
+#
+# Total order (collapse-to-one law): assign in (cost desc, discovery index asc);
+# choose the lane by (lane load asc, lane index asc). Both are TOTAL, so every
+# lane recomputes the identical partition from the same committed file, and the
+# lane runs its own cases in discovery order (index asc) — the same relative
+# order the serial pass uses.
+#
+# The weights are a HINT, never a gate: a case missing from the manifest is
+# charged the manifest's median (a new test is never free), and if the manifest
+# is absent, unparseable, or covers under MANIFEST_MIN_COVERAGE of the
+# discovered list the split falls back to the historical position slice and
+# SAYS WHY on the banner.
+MANIFEST_FILE = 'timing.json'
+MANIFEST_MIN_COVERAGE = 0.6
+
+
+def load_weights(root, names):
+    """tests/timing.json -> ({case: wall seconds}, reason). Exactly one of the
+    two is None. Never raises: the split may not be the thing that reddens a
+    pass, so any read/parse failure is a reason, not an error. The manifest's
+    `timeout_s` (its per-case deadline rung, TIERS law) is not read here — that
+    belongs to the hang path, not to the split.
+
+    Row shape is validated per row rather than up front: a manifest with a few
+    junk rows still balances the cases it does know about."""
+    path = root / 'tests' / MANIFEST_FILE
+    if not path.exists():
+        return None, f'no timing manifest at {path.name}'
+    try:
+        raw = json.loads(path.read_text())
+    except Exception:
+        return None, f'{path.name} unparseable'
+    if not isinstance(raw, list) or not raw:
+        return None, f'{path.name} is empty or not a row list'
+    w = {}
+    for row in raw:
+        try:
+            case, wall = str(row['case']), float(row['wall_s'])
+        except (TypeError, KeyError, ValueError):
+            continue
+        if wall >= 0.0:
+            w[case] = wall
+    if not w:
+        return None, f'{path.name} has no rows with a numeric wall_s'
+    hit = sum(1 for n in names if n in w)
+    need = MANIFEST_MIN_COVERAGE * len(names)
+    if hit < need:
+        return None, (f'{path.name} covers {hit} of {len(names)} discovered cases, '
+                      f'under the {MANIFEST_MIN_COVERAGE:.0%} floor')
+    return w, None
+
+
+def weighted_lane(cases, weights, shard):
+    """This lane's slice of `cases` under greedy LPT. Returns (cases, plan_s)."""
+    vals = sorted(weights.values())
+    med = vals[len(vals) // 2]
+    cost = {i: weights.get(Path(c[-1]).name, med) for i, c in enumerate(cases)}
+    lanes = [[] for _ in range(shard[1])]
+    load = [0.0] * shard[1]
+    for i in sorted(range(len(cases)), key=lambda i: (-cost[i], i)):
+        j = min(range(shard[1]), key=lambda j: (load[j], j))
+        lanes[j].append(i)
+        load[j] += cost[i]
+    return [cases[i] for i in sorted(lanes[shard[0]])], load[shard[0]]
 
 
 def admission(base_reds, reds, baseline_path=None, *, present):
@@ -261,7 +359,7 @@ def receipt_tail(_rows, merged=False):
 # contract, and a fused pass must satisfy every serial law (complete, non-empty
 # shards only; disjoint rows; identical admission + exit code).
 if _merge_dirs:
-    _rows, _problems = [], []
+    _rows, _problems, _lane_costs = [], [], []
     for _d in _merge_dirs:
         _led, _mark = Path(_d) / 'exits.json', Path(_d) / 'done.json'
         try:
@@ -286,6 +384,13 @@ if _merge_dirs:
             _problems.append(f'zero-discovery shard ({_led}) — a lane that ran '
                              'nothing is not a pass (#112)')
             continue
+        # est-3p1ax drift report: a lane's measured case-time, only when EVERY
+        # row carries an `s` (a pre-est-3p1ax ledger is honest as `unknown`,
+        # never as a zero that would fake a perfectly-balanced pass).
+        _timed = [row['s'] for row in _srows
+                  if isinstance(row.get('s'), (int, float)) and not isinstance(row.get('s'), bool)]
+        _lane_costs.append((Path(_d).name,
+                            float(sum(_timed)) if len(_timed) == len(_srows) else None))
         _rows.extend(_srows)
     if _problems:
         print('suite: merge refused:', flush=True)
@@ -301,6 +406,25 @@ if _merge_dirs:
     _rows.sort(key=lambda r: r['test'])
     out.mkdir(parents=True, exist_ok=True)
     write_json_atomic(out / 'exits.json', _rows)
+    # est-3p1ax: lane-cost telemetry, not a new authority. The fused ledger is
+    # the observation; the manifest that drives the next split is written by
+    # scripts/timing_observe.py, because that generator is where the
+    # raise-citation law lives (a weight goes UP only against a named run) — an
+    # ungoverned rewrite here would let one loaded lap silently inflate every
+    # later plan. Skew is drift telemetry only: it never turns a pass red.
+    _timed = [c for _n, c in _lane_costs if c is not None]
+    if _timed and len(_timed) == len(_lane_costs) and len(_timed) > 1:
+        _lo, _hi = min(_timed), max(_timed)
+        print('suite: lane case-time ' + ' '.join(f'{n}={c:.0f}s' for n, c in _lane_costs),
+              flush=True)
+        print(f'suite: lane skew {_hi / max(_lo, 1.0):.2f}x (max {_hi:.0f}s, min {_lo:.0f}s)'
+              + ('' if _hi / max(_lo, 1.0) <= 1.6
+                 else ' — split stale; re-run scripts/timing_observe.py '
+                      '--run-id <this run> --cite-run <this run> and commit the manifest'),
+              flush=True)
+    elif _lane_costs:
+        print('suite: lane case-time unknown (a lane reported no per-case timings)',
+              flush=True)
     receipt_tail(_rows, merged=True)
 
 out.mkdir(parents=True, exist_ok=True)
@@ -317,12 +441,21 @@ py = sorted((root / 'tests').glob('test_*.py'))
 js = sorted((root / 'tests').glob('test_*.mjs'))
 cases = [[sys.executable, str(p)] for p in py] + [['node', '--experimental-strip-types', str(p)] for p in js]
 if _shard:
-    # ci-speed: same sorted discovery list, this lane takes positions I::N.
-    # Positions are taken BEFORE any other filter, so the union over all shards
-    # is exactly the serial pass's case set (disjoint by construction).
+    # ci-speed: this lane takes a DISJOINT slice of the sorted discovery list,
+    # taken BEFORE any other filter, so the union over all shards is exactly the
+    # serial pass's case set either way. Weighted when the committed hint covers
+    # the list (est-3p1ax: count-balance made the wall a lottery over which lane
+    # inherited the fat tail); otherwise the historical position slice.
     _n_all = len(cases)
-    cases = cases[_shard[0]::_shard[1]]
-    print(f'suite: shard {_shard[0]}/{_shard[1]} — {len(cases)} of {_n_all} cases', flush=True)
+    _wmap, _why = load_weights(root, [Path(c[-1]).name for c in cases]) if cases else (None, 'no cases discovered')
+    if _wmap is not None:
+        cases, _plan = weighted_lane(cases, _wmap, _shard)
+        print(f'suite: shard {_shard[0]}/{_shard[1]} — {len(cases)} of {_n_all} cases '
+              f'(weighted; this lane plans {_plan:.0f}s)', flush=True)
+    else:
+        cases = cases[_shard[0]::_shard[1]]
+        print(f'suite: shard {_shard[0]}/{_shard[1]} — {len(cases)} of {_n_all} cases '
+              f'(position slice — {_why})', flush=True)
 print(f'suite: per-file-timeout={_per_file_timeout}s', flush=True)
 # est-2ek.1.762: the serial run exports a TEMPORARY WF_RUNS_ROOT so a test that
 # forgets its own pin can never land fixture runs in the PRODUCTION runs root
@@ -376,6 +509,7 @@ _base_env = {k: v for k, v in os.environ.items()
 for argv in cases:
     name = Path(argv[-1]).name
     log = out / (name + '.log')
+    _t0 = time.monotonic()
     try:
         with log.open('w') as fh:
             result = subprocess.run(argv, cwd=root, env={**_base_env, 'HERMES_HOME': str(root / 'tests' / '.suite-home'),
@@ -387,7 +521,12 @@ for argv in cases:
     except Exception as exc:
         log.write_text(f'{type(exc).__name__}: {exc}\n')
         rc = 125
-    rows.append({'test': name, 'exit': rc, 'log': str(log)})
+    rows.append({'test': name, 'exit': rc, 'log': str(log),
+                 # est-3p1ax additive key: this case's wall seconds, which is what
+                 # --merge folds into the next shard plan. The stdout line keeps its
+                 # historical `name: rc` shape — consumers parse it by anchor, and the
+                 # ledger is the durable record.
+                 's': round(time.monotonic() - _t0, 2)})
     write_json_atomic(ledger, rows)
     print(f'{name}: {rc}', flush=True)
 receipt_tail(rows)
