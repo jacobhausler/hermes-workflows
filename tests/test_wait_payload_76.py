@@ -402,8 +402,9 @@ _BASE_DOOR = []
 
 
 def base_door():
-    """The origin/main door, exec'd from `git show origin/main:<file>` (its four
-    boot siblings included) in its own dir under the sandbox home, for a
+    """The origin/main door, exec'd from `git show origin/main:<file>` (its
+    boot siblings included; the notice spool rides only once main ships it) in
+    its own dir under the sandbox home, for a
     wire-byte compare against the SAME run dir. Returns None when the checkout
     cannot resolve origin/main (a shallow CI lane): the pinned wire-position
     check still pins the fold position there."""
@@ -411,10 +412,13 @@ def base_door():
         d2 = None
         bdir = HOME / "main-door"
         bdir.mkdir(exist_ok=True)
-        for f in ("__init__.py", "wfcommon.py", "wfstart.py", "orphan_watch.py"):
+        for f in ("__init__.py", "wfcommon.py", "wfstart.py", "orphan_watch.py",
+                  "notice_spool.py"):  # est-i9bn0 H: the post-spool main door binds it at import
             rr = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{f}"],
                                 capture_output=True, text=True)
             if rr.returncode != 0:
+                if f == "notice_spool.py":
+                    continue  # pre-spool main: its door never loads the sibling
                 d2 = None
                 break
             (bdir / f).write_text(rr.stdout)
