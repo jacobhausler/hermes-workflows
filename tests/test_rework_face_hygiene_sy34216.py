@@ -14,12 +14,16 @@ Legs (each RED on the pre-successor main, GREEN at this PR's head):
      tests/test_rework_loop_459.py, leg A of tests/test_rework_bounded_790.py).
 
   B  NO WRITE-ONLY FACE KEYS: one real rework round (fake children, in-process
-     `wf.main`) captures every face the pass saves — no open face may carry a
-     trimmed top-level key (`carrier` — the filename stem IS the carrier;
-     `fp_rule_version`; `opened_at`) and every `snapshot` must carry exactly
-     `status`, the MF5 typed-abort proof the scheduler reads. Census on
-     origin/main: zero readers of all five in wf.py/wfcommon.py/desktop/
-     dashboard/scripts/docs.
+     `wf.main`) with TWO HOLDs before the approval — so all three snapshot
+     saves run: the fixing->reviewing flip, the round advance, and the settle.
+     The spy captures the ACTUAL COMMITTED face JSON after every save. No
+     open face may carry a trimmed top-level key (`carrier` — the filename
+     stem IS the carrier; `fp_rule_version`; `opened_at`), every `snapshot`
+     must carry exactly `status`, the MF5 typed-abort proof the scheduler
+     reads, and B5/B6 pin that the round-advance save really happened and
+     that ITS snapshot is status-only — so reintroducing `snapshot.output`
+     only at that site reddens the leg. Census on origin/main: zero readers
+     of all five in wf.py/wfcommon.py/desktop/dashboard/scripts/docs.
   C  DOCS TELL THE STATUS TRUTH: references/grammar.md and the wf.py layout
      block say an open round carries the superseded carrier's committed
      STATUS (the typed-abort proof) — and the #804/#808 sentences of the
@@ -108,8 +112,10 @@ for _fn in ("_rework_freeze_ids", "_rework_pass"):
 # payload key — `status` (read at the reviewing branch and carried across
 # crash/resume as superset bytes: every face read is .get-based). The five
 # trimmed keys had zero readers at the successor base (fresh census on
-# origin/main). This leg drives one real loop (fix + review, HOLD once,
-# approve) with the fake child and inspects EVERY face the pass wrote.
+# origin/main). This leg drives one real loop (fix + review, TWO HOLDs before
+# approval — so all three snapshot saves run: the flip, the round advance, and
+# the settle) with the fake child and inspects the ACTUAL COMMITTED face JSON
+# after EVERY production save.
 def fresh_run(name, graph):
     root = Path(tempfile.mkdtemp(prefix="face_hygiene_"))
     runs = root / "workflows"
@@ -120,20 +126,43 @@ def fresh_run(name, graph):
     return root, runs
 
 
+class Cut(RuntimeError):
+    pass
+
+
+def _cleanup_runner():
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+
+
+def _committed_face(run, nid):
+    return json.loads(wf._rework_face_path(run, nid).read_text())
+
+
+def _retired_in(face):
+    bad = sorted(TRIMMED_TOP & set(face))
+    snap = face.get("snapshot")
+    if isinstance(snap, dict):
+        bad += sorted(TRIMMED_SNAP & set(snap))
+    return bad
+
+
 captures = []
 _real_save = wf._rework_face_save
 
 
 def _spy_save(run, nid, face):
-    captures.append(json.loads(json.dumps(face, default=str)))
-    return _real_save(run, nid, face)
+    _real_save(run, nid, face)
+    captures.append(_committed_face(run, nid))   # committed bytes, not the argument
 
 
 wf._rework_face_save = _spy_save
 _root, _runs = fresh_run("hygiene_trim1", [
     {"id": "fix", "type": "agent", "goal": "FIXIT-work"},
     {"id": "review", "type": "agent", "after": ["fix"],
-     "goal": "REVIEW b1 VERDICT-SEQ b1 HOLD=1 MUSTFIX=mf",
+     "goal": "REVIEW b1 VERDICT-SEQ b1 HOLD=2 MUSTFIX=mf",
      "rework": {"to": "fix", "max_iters": 2}},
 ])
 _env = pin_env(dict(os.environ, HERMES_HOME=str(_root)), _runs, home=_root)
@@ -163,6 +192,15 @@ check("B4 every snapshot carries exactly the typed-abort proof `status`",
       all(set(f["snapshot"]) == {"status"} for f in captures if "snapshot" in f),
       next((f["snapshot"].keys() for f in captures
             if "snapshot" in f and set(f["snapshot"]) != {"status"}), None))
+_nextround_saves = [f for f in captures
+                    if f.get("phase") == "fixing" and "snapshot" in f]
+check("B5 the next-round save (the round-advance site) actually occurred and rode the face",
+      bool(_nextround_saves) and any(f.get("round") == 2 for f in _nextround_saves),
+      _nextround_saves)
+check("B6 the next-round save carries the status-only snapshot (no retired snapshot key)",
+      all(set(f["snapshot"]) == {"status"} for f in _nextround_saves),
+      next((f["snapshot"].keys() for f in _nextround_saves
+            if set(f["snapshot"]) != {"status"}), None))
 
 
 # ---------------------------------------------------------------- leg D
@@ -176,29 +214,6 @@ check("B4 every snapshot carries exactly the typed-abort proof `status`",
 # runner — not on final success and not on the face merely disappearing —
 # that none of the five retired keys rides the bytes. Old faces stay
 # readable; this is a drop at the next save, no migration, no reader rewrite.
-class Cut(RuntimeError):
-    pass
-
-
-def _cleanup_runner():
-    if wf._LOCK_FD is not None:
-        os.close(wf._LOCK_FD)
-        setattr(wf, "_LOCK_FD", None)
-    wf._EXIT_WRITTEN[0] = False
-
-
-def _committed_face(run, nid):
-    return json.loads(wf._rework_face_path(run, nid).read_text())
-
-
-def _retired_in(face):
-    bad = sorted(TRIMMED_TOP & set(face))
-    snap = face.get("snapshot")
-    if isinstance(snap, dict):
-        bad += sorted(TRIMMED_SNAP & set(snap))
-    return bad
-
-
 wf._rework_face_save = _real_save          # leg B's spy is done
 _droot, _druns = fresh_run("hygiene_resume1", [
     {"id": "fix", "type": "agent", "goal": "FIXIT-work"},
