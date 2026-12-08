@@ -33,7 +33,8 @@ E1 the incident, amended goal — and ONLY the goal (case b — RED at base: the
   amend;
 E2 no amend (case a — the grace fires exactly as before);
 E3 timeout-only amend mid-run (case c — the grace still fires, single spawn);
-E4 est-sy342.75 point 2: the ADOPTED path still extends. The runner dies, the
+E4 est-sy342.75 point 2: the ADOPTED path still extends, in order (item.adopted
+  before graph.reloaded before node.extended, asserted by event index). The runner dies, the
   respawned runner adopts the live orphan, the def is then amended (goal-only)
   while the lane rides adoption, and at the wall the adopted child still earns
   its ONE `node.extended` (adopted: true) — the no-extension rule belongs to
@@ -307,7 +308,8 @@ check("E4: adoption spent no second prompt — one child, attached to, not re-sp
       len(prompts(env4)) == 1, str(len(prompts(env4))))
 amend_graph(rE4, E4_DEF(NEW4))      # the def moves WHILE the lane rides adoption
 ext_at = wait_ev(rE4, lambda e: e["event"] == "node.extended", 30)
-check("E4: the amended def was consumed on the live runner (graph.reloaded, marker gone)",
+check("E4: the amended def was consumed on the live runner (marker gone; the reload "
+      "itself is pinned BY ORDER against the adoption and the grant, below)",
       wait_ev(rE4, lambda e: e["event"] == "graph.reloaded", 10) >= 0
       and not (rE4 / "restart.request").exists())
 ev4 = events(rE4)
@@ -326,6 +328,13 @@ except subprocess.TimeoutExpired:
     runner4b.kill()
     out4 = ""
 ev4 = events(rE4)
+_i_ad4 = next((i for i, e in enumerate(ev4) if e.get("event") == "item.adopted" and e.get("node") == "a"), -1)
+_i_rl4 = next((i for i, e in enumerate(ev4) if e.get("event") == "graph.reloaded"), -1)
+_i_ex4 = next((i for i, e in enumerate(ev4) if e.get("event") == "node.extended" and e.get("node") == "a"), -1)
+check("E4 ORDER (est-sy342.75 point 2): item.adopted precedes graph.reloaded precedes "
+      "node.extended — the def moved on the adopted lane and the grace is the adopted grant",
+      0 <= _i_ad4 < _i_rl4 < _i_ex4,
+      f"adopted={_i_ad4} reloaded={_i_rl4} extended={_i_ex4}")
 pr4 = prompts(env4)
 fake4 = Path(env4["FAKE_LOG"]).read_text()
 check("E4: the extended-deadline death re-drove the node — OLD billed once, NEW billed once",
