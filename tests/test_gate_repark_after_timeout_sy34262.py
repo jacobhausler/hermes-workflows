@@ -207,7 +207,7 @@ def jload(path):
         return {}
 
 
-LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G").split(","))
+LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C").split(","))
 WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
 
 # ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------

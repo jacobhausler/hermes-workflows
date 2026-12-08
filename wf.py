@@ -14277,7 +14277,33 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         if deadline is not None and now >= deadline:
             out = {"answer": None, "wait": "timeout", "kind": kind, "attempt": attempt,
                    "owner_routing": _routing_face, **last}
-            save_node(run, gate, byid, {"status": "failed", "error": f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})", "output": out})
+            _err = f"wait: timed out after {int(now - t0)}s ({kind}, attempt {attempt})"
+            # est-sy342.63: the wall alone never said WHY the park died. The event
+            # row stays a small counter row (the read model tails events.jsonl at
+            # 64 KiB — `wfcommon._EVENTS_TAIL_WINDOW` — so a fat tail there evicts
+            # lifecycle history), and the node `output` already carries the raw
+            # tail; the OPERATOR face is the error text that status ships as
+            # `failed_nodes[].error`. So a check gate that dispatched a probe
+            # ends its failure text with that probe's exit code and ONE bounded
+            # line of its stderr: the last non-empty line, control characters
+            # folded to spaces, 160 chars max. A gate that ran no probe, and a
+            # timer gate, keep today's text — there is no exit code to name. The
+            # string goes down save_node's redact-then-clip choke (`_clip_record`),
+            # so a credential inside probe output is scrubbed on the way to the
+            # record, the wake and the status reply: no second redaction here.
+            _lp = last.get("last_exit")
+            if kind == "check" and isinstance(_lp, int):
+                for _line in reversed(str(last.get("stderr_tail") or "").splitlines()):
+                    # control characters (the probe's own \r, \x01, BOM, ZWSP) fold to
+                    # ONE space and the split() collapses runs: the tail is one line,
+                    # never a multi-line blob, by construction.
+                    if (_tail := " ".join(re.sub(r"[\x00-\x1f\x7f\u200b\ufeff]+", " ",
+                                                    _line).split())):
+                        _err += f"; last probe exit {_lp}: {_tail[:160]}"
+                        break
+                else:
+                    _err += f"; last probe exit {_lp}"
+            save_node(run, gate, byid, {"status": "failed", "error": _err, "output": out})
             log(run, "gate.wait_timeout", node=gate["id"], attempt=attempt, **{k: v for k, v in last.items() if k != "stderr_tail"})
             mirror(state="timeout")
             return "failed"
