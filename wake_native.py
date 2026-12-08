@@ -226,3 +226,68 @@ def deliver(sid, text, tid, home):
     if result.get("status") in ACCEPTED_STATES:
         return {"outcome": "delivered", "schema": SCHEMA, **result}
     return {"outcome": "retry", "reason": "receipt_not_accepted"}
+
+
+#: est-sy342.6: the steer-push seam. Bounded so a push can never hold the door
+#: longer than the operator's steering call should wait; the caller falls back
+#: to the queue on any non-delivery.
+STEER_TIMEOUT_S = 15.0
+#: session.steer answers with a `status` field: 'queued' when the running turn
+#: took the text (it reaches the agent at that turn's next tool-result
+#: boundary; the same 'queued' also covers text latched for a turn that has
+#: not built its agent yet), 'rejected' when nothing live took it.
+#: 'redirected' belongs to session.redirect and is NEVER a valid answer to
+#: session.steer (R4/R5 round-2 ruling, hold comment 7507164470). The push is
+#: delivered ONLY on that 'queued' with the sent execution_generation echoed
+#: back — a status without its generation does not name the turn this steer
+#: fenced against. Every other answer (rejected, redirected, a voice-stop
+#: reply, a missing or non-string status, a non-mapping, a different
+#: generation) is not delivered: the caller queues the line and the bounded
+#: reason rides the event.
+STEER_ACCEPTED_STATUS = "queued"
+
+
+def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEOUT_S):
+    """Push one steering line into a LIVE session through session.steer.
+
+    The transport half of the door's steer-push (est-sy342.6): the door has
+    proven a live child and the session row's generation; this fires the RPC
+    and reports. The shape mirrors deliver(): synchronous, discovery through
+    the owner endpoint, ONE event loop with a bounded wait_for — the door's
+    handler runs on a worker thread (same law as the route ping's subprocess
+    wall), so the gateway's event loop never waits on it. NEVER raises: every
+    failure maps to delivered=False with a bounded reason code (secret-leak
+    law: raw exception prose never rides out), so the caller's queue fallback
+    is the honest degradation. A timeout is the one outcome that may ALSO have
+    landed — timed_out says so (a repeated steer line is harmless, a lost one
+    is not), and the caller must not claim the line vanished from the push."""
+    async def _push(endpoint):
+        async with _connect(endpoint) as client:
+            return await client.rpc("session.steer", session_id=session_id,
+                                    text=text,
+                                    execution_generation=execution_generation,
+                                    _timeout=timeout)
+    try:
+        endpoint = discover(home)
+        if endpoint is None:
+            return {"delivered": False, "reason": "no_endpoint"}
+        ack = asyncio.run(asyncio.wait_for(_push(endpoint), timeout=timeout))
+    except (asyncio.TimeoutError, TimeoutError):
+        return {"delivered": False, "reason": "push_timeout", "timed_out": True}
+    except NativeAdmissionError as exc:
+        # reason is minted locally (discovery verdict or refused_no_endpoint):
+        # bounded by construction, never remote prose.
+        return {"delivered": False, "reason": exc.reason}
+    except Exception as exc:
+        code = _reason(exc)
+        return {"delivered": False, "reason": code or "transport_error"}
+    if not isinstance(ack, dict):
+        return {"delivered": False, "reason": "unknown_ack"}
+    status = ack.get("status")
+    if status == STEER_ACCEPTED_STATUS:
+        if ack.get("execution_generation") == execution_generation:
+            return {"delivered": True, "status": STEER_ACCEPTED_STATUS}
+        return {"delivered": False, "reason": "ack_generation_mismatch"}
+    s = str(status or "missing")
+    return {"delivered": False,
+            "reason": f"ack_{s}" if _BOUNDED_CODE.match(s) else "unknown_ack"}

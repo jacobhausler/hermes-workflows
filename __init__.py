@@ -843,7 +843,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=queue steering text for a node (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -882,7 +882,7 @@ WORKFLOW_PARAMS = {
         "graph_revision": {"type": "string", "description": "amend/steer/release: optional CAS token — the run's current graph revision (a fresh read rides every status/wait payload; amend echoes the new head). A token that differs from the head is refused with {error:'graph_revision_stale', yours, head} and NOTHING is written (no graph.json, no amends row, no restart.request, no inbox line, no gate answer). Absent = last-writer-wins (today's behavior). amend echoes the new head as graph_revision."},
         "gate_id": {"type": "string", "description": "release: gate node id."},
         "mode": {"type": "string", "enum": ["same-fingerprint-resume", "new-fingerprint-rerun"], "description": "redrive: OPTIONAL mode — an omitted mode DEFAULTS to same-fingerprint-resume (the safe side: it re-drives only the failed lanes and REFUSES with redrive_fingerprint_drift, naming the nodes and writing NOTHING, when a committed done/partial/skipped receipt sits under an effective fingerprint the current graph no longer produces — the resume is promised only where the receipts are current truth; the refusal names the other mode). The response echoes the applied mode and stamps mode_defaulted when the key was absent; an unknown mode keeps the closed-set refusal (wake-consumer law #692 as amended: what stays explicit-only is the token-spending rerun, never the safe resume). new-fingerprint-rerun accepts the drift: drifted receipts re-run under the efp override rule (stale == pending, amend's law) and only still-valid receipts are preserved."},
-        "node": {"type": "string", "description": "steer/kill: target node id (steer: a pending node picks it up at spawn; a LIVE child pulls it at its next seam via its own inbox call — the prompt is never rewritten. kill: see action=kill)."},
+        "node": {"type": "string", "description": "steer/kill: target node id (steer: a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary; otherwise it is queued and baked into the node's next spawn — the prompt is never rewritten. kill: see action=kill)."},
         "text": {"type": "string", "description": "steer: the steering message."},
         "cmd": {"type": "string", "enum": ["kill"], "description": "steer: cmd=kill = node-targeted lane kill (node required): that lane's in-flight children are SIGKILLed and the node finishes failed with error_class=killed; sibling nodes and the run keep going. Never queues steering text."},
         "dry_run": {"type": "boolean", "description": "amend: true = validate + preview {added, removed, changed, changed_fields (per-node changed FIELD names with value sizes), will_rerun, unchanged, invalidate_committed} ONLY — nothing is written, the runner is not touched; the models/routes echoes and the unified graph_diff are the detail:'full' surface (est-sy342.51: the default rows cover changed/added nodes only, so a preview scales with the amendment, not the graph). Normal amends echo the same lists. run: true = the same pre-launch gates (validate, bind, profile, policy, model resolve, route ping, quota, route enforcement) return {ok, dry_run, models, routes} and NOTHING is written — no run dir, no lane entry, no spawned runner."},
@@ -5149,6 +5149,116 @@ def act_release_lock(args):
                        "references/operations.md; do NOT retry-loop this verb.")
     return out
 
+_WAKE_NATIVE = None
+#: est-sy342.6 R4: the push RPC's bound — the door must never wait longer on
+#: a steer-push than this; the queue fallback is always reachable.
+STEER_PUSH_TIMEOUT_S = 15.0
+STEER_PUSH_DB_TIMEOUT_S = 2.0
+
+def _wake_native():
+    """Bind the sibling wake_native.py by path at first use (the same sibling-
+    binding law as _common; est-sy342.6: the steer-push transport lives there,
+    beside the session.resume client). Returns the module, or None when it
+    cannot be loaded — the seam maps that to not-delivered, never a raise."""
+    global _WAKE_NATIVE
+    if _WAKE_NATIVE is None:
+        try:
+            _wn_spec = importlib.util.spec_from_file_location(
+                "_hermes_workflows_wake_native",
+                Path(__file__).resolve().parent / "wake_native.py")
+            if _wn_spec is None or _wn_spec.loader is None:
+                return None
+            _mod = importlib.util.module_from_spec(_wn_spec)
+            _wn_spec.loader.exec_module(_mod)
+            _WAKE_NATIVE = _mod
+        except Exception:
+            return None
+    return _WAKE_NATIVE
+
+def _steer_session_row(title):
+    """The state.db half of the steer-push fence (est-sy342.6 R2): exactly one
+    open (ended_at null) sessions row under the launched title, carrying its
+    runtime_generation. Returns ((session_id, generation), None) or
+    (None, the honest reason). Read-only through the ONE sessions-ro site; any
+    DB failure is a reason, never a raise — a locked or unreadable seat DB
+    means the push does not happen and the queue path serves (a profile-
+    routed child's row lives in another home: no row here, same safe
+    degradation to the queue)."""
+    import sqlite3
+    try:
+        db = Path(_common.hermes_home()) / "state.db"
+        if not db.exists():
+            return None, "no state.db under the seat home"
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True,
+                            timeout=STEER_PUSH_DB_TIMEOUT_S)
+        try:
+            rows = c.execute(
+                "select id, runtime_generation from sessions "
+                "where title=? and ended_at is null", (title,)).fetchall()
+        finally:
+            c.close()
+    except Exception as exc:
+        return None, f"state.db lookup failed ({type(exc).__name__})"
+    if not rows:
+        return None, "no open session row for the launched title"
+    if len(rows) > 1:
+        return None, f"{len(rows)} open session rows for the launched title (ambiguous)"
+    sid, gen = rows[0]
+    if not isinstance(sid, str) or not sid:
+        return None, "open session row carries no id"
+    if not isinstance(gen, int) or isinstance(gen, bool):
+        return None, "session row carries no runtime_generation (never steer without it)"
+    return (sid, gen), None
+
+def _steer_push(r, node_id, text):
+    """est-sy342.6: the steer-push DELIVERY — one helper doing the lookup, the
+    fence and the RPC; the single seam a test replaces. A push is attempted
+    only on a child whose spawn record proves a live PROCESS under the existing
+    spawn-record law (spawn_record_live's process-proven result: a pid, alive,
+    carrying the launched title in its argv). The runner's pre-Popen launch
+    marker (pid absent) is NOT a live child for a steer — the kill law counts
+    it live because the kill is refused at the child's own launch seam, but it
+    proves no process to steer, so it takes the queue path (R2 round 2, hold
+    comment 7507164470). The title must resolve to exactly one open
+    session row (R2); execution_generation is that row's runtime_generation,
+    never guessed. The RPC runs OUTSIDE the graph lock with a bounded timeout
+    through the wake_native transport (the door's other blocking calls are
+    bounded sync-on-worker-thread too — the route ping's wall, the native
+    wake's deliver). Returns {"delivered": True, "session_id": sid} or
+    {"delivered": False, "reason": ..., ["timed_out": True]}. NEVER raises:
+    every miss — no identity, ambiguous rows, missing endpoint, missing
+    import, RPC refusal, timeout, unknown answer — is a not-delivered verdict
+    the caller queues (R4); a timeout may have landed on both channels, and
+    the caller's event says so: a repeated steer line is harmless, a lost one
+    is not."""
+    try:
+        titles = sorted({i.get("skey") for i in _common.spawn_record_live(r, node_id)
+                         if isinstance(i.get("pid"), int) and i["pid"] > 0
+                         and isinstance(i.get("skey"), str) and i.get("skey")})
+        if not titles:
+            return {"delivered": False, "reason": "no live spawn identity"}
+        if len(titles) > 1:
+            return {"delivered": False,
+                    "reason": f"{len(titles)} live child titles (ambiguous lane)"}
+        wn = _wake_native()
+        if wn is None:
+            return {"delivered": False, "reason": "wake_native unavailable"}
+        ident, why = _steer_session_row(titles[0])
+        if ident is None:
+            return {"delivered": False, "reason": why}
+        sid, gen = ident
+        res = wn.steer_push(sid, text, gen, _common.hermes_home(),
+                            timeout=STEER_PUSH_TIMEOUT_S)
+        if res.get("delivered"):
+            return {"delivered": True, "session_id": sid, "ack": res.get("status")}
+        out = {"delivered": False, "reason": str(res.get("reason") or "not delivered")}
+        if res.get("timed_out"):
+            out["timed_out"] = True
+            out["reason"] = "push timed out"
+        return out
+    except Exception as exc:
+        return {"delivered": False, "reason": f"push error ({type(exc).__name__})"}
+
 def act_steer(args):
     # est-cl7t: steering admission for a lane kill. cmd=kill is NOT steering text —
     # it is the node-targeted kill (act_kill). Without this door an empty
@@ -5199,8 +5309,34 @@ def act_steer(args):
                          "so the text would never be delivered; amend is the correct verb to make it eligible again"}
     # #19 (est-19k9w): optional CAS — steering text must not be queued against a
     # graph revision the caller never saw (the node set / defs may have moved).
-    # The append happens under the same lock as the check, and a refusal writes
-    # NOTHING: no inbox line, no steer.queued event, gate files untouched.
+    # est-sy342.6 R1: the gate runs BEFORE any delivery — a stale-head refusal
+    # writes nothing and pushes nothing, exactly as the single lock block did.
+    with _graph_lock(r):
+        _stale = _revision_cas(r, args)
+    if _stale:
+        return _stale
+    # est-sy342.6 R2/R4: the push rides a verified live child only, OUTSIDE the
+    # graph lock, bounded; every miss falls back to the queue below, never a
+    # raise. A delivered line is NOT also written to the inbox (R3: one
+    # mechanism per line — it would otherwise bake into a later spawn as well).
+    pushed = None
+    if node_status == "running":
+        pushed = _steer_push(r, node["id"], args.get("text", ""))
+        if pushed.get("delivered"):
+            # R5 round 2: the event records the gateway's own answer (ack); the
+            # wording claims only what the ack grounds — the gateway accepted
+            # the text for the live session's running turn, and it joins that
+            # turn at the next tool-result boundary. The plugin never sees the
+            # text being read.
+            _common.append_event(r, "steer.delivered", node=node["id"],
+                                 chars=len(args.get("text", "") or ""),
+                                 session_id=pushed.get("session_id"),
+                                 ack=pushed.get("ack"))
+            return {"ok": True,
+                    "delivery": f"accepted by the gateway for the live session of "
+                                f"{node['id']} (session.steer, bounded "
+                                f"{STEER_PUSH_TIMEOUT_S:.0f} s); the text joins that "
+                                f"turn at its next tool-result boundary"}
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:
@@ -5208,8 +5344,16 @@ def act_steer(args):
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
                                 "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}) + "\n")
-    _common.append_event(r, "steer.queued", node=node["id"],
-                         chars=len(args.get("text", "") or ""))  # #17: the door logs the queue
+    # #17: the door logs the queue; R5: when a push was TRIED and did not
+    # deliver, the event says why (R4: a timed-out push may have landed on both
+    # channels — the row says so; a repeated steer line is harmless, a lost one
+    # is not).
+    _ev = {"node": node["id"], "chars": len(args.get("text", "") or "")}
+    if pushed is not None:
+        _ev["push_reason"] = pushed.get("reason")
+        if pushed.get("timed_out"):
+            _ev["push_timed_out"] = True
+    _common.append_event(r, "steer.queued", **_ev)
     if node_status == "running":
         # A verified live child pulls at its NEXT inbox call; lines it never
         # pulled are still baked into the node's next spawn. Both facts, no hedging.
