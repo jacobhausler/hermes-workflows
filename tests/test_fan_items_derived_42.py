@@ -96,11 +96,44 @@ view = wfcommon.fan_items_view(o)
 check("fan_items_view derives the harvest in dispatch order",
       isinstance(view, list) and len(view) == 4
       and [v.get("goal") for v in view] == GOALS, str(view)[:200])
-check("resolve_ref answers `<fan>.items` from the derived view",
-      wfcommon.resolve_ref({"fan": o}, "fan.items") == view, str(view)[:120])
+FANDEF = {"fan": {"id": "fan", "type": "agent", "fanout": {"items": []}},
+          "solo": {"id": "solo", "type": "agent"}}
+NO_CHANNEL = object()
+def _rr(outputs, ref, byid=None):
+    """resolve_ref through the PROVENANCE CHANNEL. A reader with no such channel
+    (the held head) is the absence this lane exists to close, so it reports
+    NO_CHANNEL and the check FAILs instead of crashing the file before the
+    behavioural guards below can print."""
+    try:
+        return wfcommon.resolve_ref(outputs, ref, byid=byid)
+    except TypeError:
+        return NO_CHANNEL
+def _wt(expr, outputs, byid=None):
+    try:
+        return wfcommon.when_true({"when": expr}, outputs, byid=byid)
+    except TypeError:
+        return NO_CHANNEL
+check("resolve_ref answers `<fan>.items` from the derived view (graph-declared fan head)",
+      _rr({"fan": o}, "fan.items", FANDEF) == view, str(view)[:120])
 check("resolve_ref indexes into it (`fan.items.0.goal`)",
-      wfcommon.resolve_ref({"fan": o}, "fan.items.0.goal") == GOALS[0],
-      str(wfcommon.resolve_ref({"fan": o}, "fan.items.0.goal"))[:80])
+      _rr({"fan": o}, "fan.items.0.goal", FANDEF) == GOALS[0],
+      str(_rr({"fan": o}, "fan.items.0.goal", FANDEF))[:80])
+check("the derived view is keyed to FAN PROVENANCE, never to payload shape: the same "
+      "`all_results` bytes under a node the graph does not declare as a fan stay absent",
+      _rr({"solo": o}, "solo.items", FANDEF) is None
+      and _rr({"solo": o}, "solo.items") is None, str(_rr({"solo": o}, "solo.items", FANDEF))[:120])
+check("the derivation is a FIRST-SEGMENT rule: a nested payload `items` is user bytes",
+      _rr({"solo": {"result": {"items": [1]}}}, "solo.result.items", FANDEF) == [1]
+      and _rr({"fan": {"result": {}}}, "fan.result.items", FANDEF) is None, "")
+check("node_declares_fanout answers from the node definition alone",
+      getattr(wfcommon, "node_declares_fanout", lambda _b, _n: None)(FANDEF, "fan") is True
+      and getattr(wfcommon, "node_declares_fanout", lambda _b, _n: None)(FANDEF, "solo") is False
+      and getattr(wfcommon, "node_declares_fanout", lambda _b, _n: None)(None, "fan") is False, "")
+check("the `when` reader rides the same lookup: a fan's derived view answers, a solo "
+      "payload with `all_results` bytes does not, and an out-of-range index stays absent",
+      _wt("out.fan.items.0.result == 'ok'", {"fan": o}, FANDEF) is True
+      and _wt("out.fan.items.9.result == 'ok'", {"fan": o}, FANDEF) is False
+      and _wt("out.solo.items.0.result == 'ok'", {"solo": o}, FANDEF) is False, "")
 
 prompts = PLOG.read_text()
 # one FAKE_LOG line per spawn (the prompt's first line): an exact 'chained ok'
@@ -138,6 +171,69 @@ check("legacy record answers from its STORED bytes byte-identically",
 check("non-fan dicts with an `items` key are untouched by the law",
       wfcommon.fan_items_view({"items": [1]}) == [1]
       and wfcommon.fan_items_view({"result": "x"}) is None, "")
+
+# ---- est-sy342.42 hold 1 (review 7500425847): `when` over the DERIVED view ----
+# The review's guard as behaviour: `when: "out.fan.items.3.key == 'ROW-3'"`
+# launches its child EXACTLY once. At the held head `_when_atom` walked raw
+# stored keys, a fan record ships no second copy there, and the branch was
+# silently SKIPPED — behaviour removed by the shrink, not preserved by it.
+WHEN_NODES = [
+    # each item's goal carries the fake's CLOSE-CLAIM marker, so the item's
+    # committed output is exactly {"key": "ROW-<index>"} — the review's shape.
+    {"id": "fan", "type": "agent",
+     "fanout": {"items": [{"goal": f'CLOSE-CLAIM {{"key": "ROW-{i}"}}'} for i in range(4)],
+                "quorum_mode": "all"}},
+    {"id": "branch3", "type": "agent", "after": ["fan"], "order_only": ["fan"],
+     "when": "out.fan.items.3.key == 'ROW-3'", "goal": "WHEN-FIRE-3"},
+    # the same law at its boundary: an out-of-range index invents no value and
+    # no launch.
+    {"id": "branch9", "type": "agent", "after": ["fan"], "order_only": ["fan"],
+     "when": "out.fan.items.9.key == 'ROW-9'", "goal": "WHEN-FIRE-9"},
+    {"id": "sink", "type": "echo", "output": {"s": 1}, "after": ["branch3", "branch9"]},
+]
+r4 = mk("fid42-when", WHEN_NODES)
+out4 = wf("fid42-when")
+check("when-guarded wave closed done", out4.startswith("WORKFLOW_DONE"), out4[:160])
+_sp = Path(env["FAKE_LOG"]).read_text().splitlines()
+check("hold 1: a `when` over the derived items view launches its child EXACTLY once",
+      _sp.count("WHEN-FIRE-3") == 1 and rec(r4, "branch3").get("status") == "done",
+      f"spawns={_sp.count('WHEN-FIRE-3')} rec={json.dumps(rec(r4, 'branch3'))[:160]}")
+check("hold 1 boundary: an out-of-range derived index stays absent (skipped, zero spawns)",
+      _sp.count("WHEN-FIRE-9") == 0 and rec(r4, "branch9").get("status") == "skipped",
+      f"spawns={_sp.count('WHEN-FIRE-9')} rec={json.dumps(rec(r4, 'branch9'))[:160]}")
+
+# ---- est-sy342.42 hold 2 (review 7500425847): no invented input on a NON-fan ----
+# A SOLO report whose whole answer happens to be an object carrying
+# `all_results` is NOT a fan aggregate. At the held head `_ref_walk` decided
+# fan-ness by that SHAPE, so `report.items.0.key` resolved to `phantom` and the
+# dependent launched on an input that was never an input; origin/main fails it
+# typed `inputs` before launch — that is the behaviour being restored.
+PHANTOM_NODES = [
+    {"id": "report", "type": "echo",
+     "output": {"all_results": [{"status": "done", "output": {"key": "phantom"}}]}},
+    {"id": "dep-input", "type": "agent", "after": ["report"],
+     "inputs": ["report.items.0.key"], "goal": "PHANTOM-DEPENDENT"},
+    # BOTH readers: the `when` reader must refuse the same invented path.
+    {"id": "dep-when", "type": "agent", "after": ["report"],
+     "when": "out.report.items.0.key == 'phantom'", "goal": "PHANTOM-WHEN"},
+]
+r5 = mk("fid42-phantom", PHANTOM_NODES)
+out5 = wf("fid42-phantom")
+_sp5 = Path(env["FAKE_LOG"]).read_text().splitlines()
+check("hold 2: a solo `all_results` payload is not a fan — the dependent fails typed "
+      "`inputs` BEFORE launch (zero spawns), exactly as on origin/main",
+      _sp5.count("PHANTOM-DEPENDENT") == 0
+      and rec(r5, "dep-input").get("status") == "failed"
+      and rec(r5, "dep-input").get("error_class") == "inputs",
+      f"spawns={_sp5.count('PHANTOM-DEPENDENT')} rec={json.dumps(rec(r5, 'dep-input'))[:200]}")
+check("hold 2 in the `when` reader too: the same path stays absent, so the branch is skipped",
+      _sp5.count("PHANTOM-WHEN") == 0 and rec(r5, "dep-when").get("status") == "skipped",
+      f"spawns={_sp5.count('PHANTOM-WHEN')} rec={json.dumps(rec(r5, 'dep-when'))[:200]}")
+
+# ---- item 4's fact, pinned in code: `output` is not a served meta key ----
+check("`output` is NOT in the closed meta record-key set, so `meta.<fan>.output.items` is "
+      "not a served compatibility path on any pin (the meta contract stays closed here)",
+      "output" not in wfcommon.META_RECORD_KEYS, str(sorted(wfcommon.META_RECORD_KEYS)))
 
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)
