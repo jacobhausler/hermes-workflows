@@ -1,22 +1,37 @@
 # CI for hermes-workflows: the same gates the release integrator runs by hand,
-# fanned out to bound PR wall clock (the serial pass measured 28.7-32.0 min;
-# census: median case 1.1 s, top-25 cases = 54% of the wall — one lane, one tail).
+# fanned out to bound PR wall clock. Census 2026-12-07 over 23 completed runs (20
+# with full step data): run wall 17 min median / 25 min max, ~73 runner-minutes
+# per pass; the serial pass measured 28.7-32.0 min, median case 0.9 s, and the
+# top-25 cases are 45% of the suite's compute — one lane, one tail.
 # Plus the CONTRIBUTING-documented gates wired up by the fork bootstrap (now run on
 # every push/PR): pr_tag_audit — every `(open PR #NN)` doc tag still points at an
-# OPEN PR; and tests/11-canary / 11-lane-supervisor / 11-golden-solo — the lane
-# kill/resume trio + golden-solo byte compare.
+# OPEN PR; and the lane kill/resume trio + golden-solo byte compare, which ride
+# the suite as tests/test_11_integration_{crash_resume,lane_supervisor,golden}.py
+# (est-3p1ax removed the join job's second copy of them: 153 s of strictly-serial
+# tail for coverage the shards had already banked, and the same dedup applies to
+# the runtime-docs lint — tests/test_docs_lint.py leg (1) lints the real tree).
 #
 # Topology: fan-out/fan-in. `gates-shard` runs 8 matrix lanes, each executing
 # `suite.py --shard I/8` — serial-within-lane, the SAME sorted case list, split
-# disjoint by position. The `gates` join job fuses the shard ledgers with
-# `suite.py --merge`, which re-demands the full contract: every lane present,
-# marker-complete, non-empty, rows disjoint (a crashed or empty lane is RED,
-# never a green slice — #112 extended from the suite to its lanes). The check
-# named `gates` is what the merge lane reads; shard lanes are informational.
+# disjoint by measured cost (tests/shard-weights.json; see scripts/suite.py —
+# a count split left lane case-time at 221-659 s for 68-69 cases each, so the
+# pass wall was a lottery over which lane inherited the fat tail). The `gates`
+# join job fuses the shard ledgers with `suite.py --merge`, which re-demands the
+# full contract: every lane present, marker-complete, non-empty, rows disjoint (a
+# crashed or empty lane is RED, never a green slice — #112 extended from the suite
+# to its lanes), and writes the regenerated shard plan next to the merged ledger
+# so the refresh ships as an artifact of every pass:
+#   cp ci-out/shard-weights.json tests/   (run at the head of a green main pass)
+# The check named `gates` is what the merge lane reads; shard lanes are
+# informational.
 #
-# The cheap gates are uniform per lane (they cost seconds): ESM parse, scrub
-# audit, `hermes plugins validate` against the pinned core. Concurrency cancels
-# superseded pushes instead of queueing a second full pass.
+# Uniform gates cost LESS than the answer they give, so they run once: the scrub
+# audit and ESM parse stay per lane (seconds), but `hermes plugins validate`
+# measures 47 s and is a pure function of the checkout — per-lane it was 6.3
+# min/pass of duplicated compute for one verdict, and every lane paid it on its
+# own wall. It now runs on lane 0 only, which is still a real red on a real lane
+# (shard lanes have headroom: the plan targets ~390 s of case time per lane).
+# Concurrency cancels superseded pushes instead of queueing a second full pass.
 #
 # HERMES_PIN = the CI core pin, tag v0.23.6 (current stable; still carries the
 # private-import lint first shipped in v0.22.0, so tests/test_private_core_imports.py
@@ -161,6 +176,12 @@ jobs:
         run: python3 scripts/make_public.py /tmp/public-tree
 
       - name: Validate plugin against pinned hermes
+        # est-3p1ax: one lane, not eight. The check is a pure function of the
+        # checkout (manifest + SDK surface + security scan), measured at 47 s —
+        # per-lane it cost 6.3 min of compute per pass and 47 s of wall on every
+        # lane. A red here still reddens a shard lane, which still refuses the
+        # fan-in, so the gate's honesty is unchanged.
+        if: matrix.shard == 0
         run: hermes plugins validate .
 
   gates:
@@ -203,15 +224,6 @@ jobs:
           python3 scripts/pack.py --output /tmp/release-ship.zip
           python3 scripts/pack.py --verify /tmp/release-ship.zip
 
-      - name: Runtime docs dead-reference lint (docs/runtime)
-        # bd_2026-11-13-7m0: extract every shell command, door action, run-dir
-        # path, JSON field shape and citation from docs/runtime/**/*.md, execute
-        # them against a fixture run in a temp state dir (tests/fake children +
-        # the door in-process, the repo's own test idiom) and fail on dead verb,
-        # dead path, drifted field, dead env, dead symbol — each violation names
-        # doc file:line. tools/docs_lint.py carries the data shapes and taxonomy.
-        run: python3 tools/docs_lint.py
-
       - name: "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"
         # The `(open PR #NN)` tags in README/CONTRIBUTING/CHANGELOG/references
         # name PRs in the PARENT repo (upstream numbering); resolving them
@@ -220,31 +232,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/pr_tag_audit.py --repo jacobhausler/hermes-workflows
 
-      - name: Clone pinned core
-        run: |
-          git clone --filter=blob:none https://github.com/NousResearch/hermes-agent /tmp/hermes-agent
-          git -C /tmp/hermes-agent checkout "$HERMES_PIN"
-
-      - name: Install pinned hermes (editable, uv override mirror)
-        # Plain pip is blind to core's [tool.uv] override-dependencies: core
-        # v0.22.5 needs Pillow==13.0.0 on py>=3.14 while browser-harness 0.1.13
-        # pins pillow==12.3.0 -> ResolutionImpossible (est-xddra, run 41441923619).
-        # Install with uv and mirror the single override; drop the mirror when
-        # browser-harness allows Pillow 13.
-        run: |
-          python -m pip install -q uv
-          printf 'Pillow==13.0.0\n' > /tmp/hermes-pin-overrides.txt
-          uv pip install --system -e /tmp/hermes-agent --override /tmp/hermes-pin-overrides.txt
-          hermes --version || true
-
-      - name: Lane trio (canary + supervisor kill/resume, golden-solo compare)
-        # CONTRIBUTING-documented gates that never ran in CI before this fork
-        # bootstrap. Pre-landing local proof (python 3.12, pinned core):
-        # canary 20/20, lane-supervisor 20/20, golden-solo EMPTY diff.
-        run: |
-          python3 tests/11-canary.py
-          python3 tests/11-lane-supervisor.py
-          python3 tests/11-golden-solo.py compare . tests/golden_solo/v1.0.15.json
+      # est-3p1ax: the join job's remaining three steps — `Runtime docs
+      # dead-reference lint`, `Clone pinned core` + `Install pinned hermes` for
+      # the Lane trio, and the Lane trio itself (153 s median) — were removed.
+      # Every one of them re-ran coverage the shard lanes had already banked: the
+      # docs lint bites on the real tree inside tests/test_docs_lint.py, and the
+      # trio is what tests/test_11_integration_{crash_resume,lane_supervisor,golden}.py
+      # execute. The join is the serial tail of a fan-in, so duplicated work there
+      # costs pure wall clock and buys a second sample of nothing.
 
       - name: Upload merged suite ledger
         if: always()
