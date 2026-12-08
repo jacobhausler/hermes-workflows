@@ -14258,6 +14258,15 @@ def _probe_line_for_operator(text):
     return ""
 
 
+# The mirror `state` values that mark an ENDED park — a mirror carrying any of
+# them anchors nothing, so re-entry over it (a redrive's respawned runner) takes
+# the fresh-park branch. `timeout` is the wall arm's stamp (est-sy342.62);
+# `watchdog_settled` is the park watchdog's (est-sy342.83): inheriting either
+# ended park's elapsed window or watchdog clock re-settles the fresh park before
+# its first dispatch. Only a state-less mirror is a still-open park.
+_PARK_ENDED_STATES = ("timeout", "watchdog_settled")
+
+
 def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     """ONE park loop for every gate shape: the wait-gate timer (wait_s), the
     until_argv check, and the operator hold (kind="hold" — sprint101 #14):
@@ -14348,15 +14357,15 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
     # The persisted watchdog clock: a re-park inherits the elapsed window (a
     # restart must not buy a fresh park/hold); an efp-invalid mirror starts
     # clean — for a hold the clock rides INSIDE the held marker. An ENDED park
-    # starts clean too (est-sy342.62): the mirror's `state` stamp is the
-    # liveness decision (see the re-park anchor below), and inheriting a dead
-    # park's elapsed box would settle a redrive's fresh park before its first
-    # dispatch — the same no-probe failure through the watchdog door.
+    # starts clean too (est-sy342.62, est-sy342.83): the mirror's `state` stamp
+    # names the ended park (see _PARK_ENDED_STATES and the re-park anchor below),
+    # and inheriting a dead park's elapsed box would settle a redrive's fresh
+    # park before its first dispatch — the same no-probe failure through the watchdog door.
     watch = {}
     if pw_cfg is not None:
         _prev = hm if hold else (jload(pk_path, {}) or {})
         if (record_efp_valid(_prev, byid, gate, "_def") and isinstance(_prev.get("watch"), dict)
-                and _prev.get("state") != "timeout"):
+                and _prev.get("state") not in _PARK_ENDED_STATES):
             watch = {k: v for k, v in _prev["watch"].items() if k in ("blocked_since", "strikes")}
         if not isinstance(watch.get("blocked_since"), (int, float)):
             watch["blocked_since"] = hm.get("since", t0) if hold else t0
@@ -14381,11 +14390,15 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
         # Pre-fix it inherited the expired wall and re-committed
         # `gate.wait_timeout` in the same second with zero probes — four dead
         # research rooms on 2026-12-06, unredrivable until the gate was edited.
+        # est-sy342.83: the park watchdog's settlement is the same terminal path
+        # seen through a different door, so it stamps its own ended state on the
+        # one mirror already stored (see settle_watchdog) and joins the anchor
+        # refusal — a redrive after `gate.watchdog_settled` re-parks fresh too.
         _pm = jload(pk_path, {}) or {}
         _repark = bool(record_efp_valid(_pm, byid, gate, "_def")
                        and _pm.get("kind") == kind
                        and isinstance(_pm.get("started"), (int, float))
-                       and _pm.get("state") != "timeout")
+                       and _pm.get("state") not in _PARK_ENDED_STATES)
         if _repark:
             t0 = min(t0, float(_pm["started"]))
             wait_until = t0 + float(w.get("wait_s", 0))
@@ -14422,6 +14435,12 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             log(run, "gate.watchdog_settled", node=gate["id"], reason=reason, kind=kind,
                 attempt=attempt, strikes=int(watch.get("strikes", 0) or 0),
                 blocked_s=int(time.time() - watch["blocked_since"]))
+            # est-sy342.83: end the park on its OWN mirror — like the wall arm's
+            # `state: "timeout"`, this stamp is what the ended-park guards read,
+            # so the one record already stored decides that a same-fingerprint
+            # redrive starts a fresh window instead of inheriting this
+            # settlement's elapsed watchdog clock.
+            mirror(state="watchdog_settled")
         return "failed"
     def pw_tick(now_ts, dispatch_failed=False, persist=True):
         if pw_cfg is None:

@@ -27,6 +27,13 @@ Laws pinned here:
      park-watchdog clock: a redrive over a dead park whose elapsed box already
      passed the timebox must PROBE, not settle the fresh park failed before its
      first dispatch.
+  W [342.83, RED before] the park watchdog's own settlement ends the park on the
+     mirror already stored: `gate.watchdog_settled` stamps `state:
+     "watchdog_settled"`, so a same-fingerprint redrive takes the fresh-park
+     branch exactly as it does over a mirror stamped `timeout` — probe dispatched
+     before any settle, new window, attempt reset, watchdog clock restarted, one
+     new `gate.parked` row, no second settle — while live re-entry of a still-open
+     park keeps its exact window (leg B).
   2 [342.63, RED before] a check gate whose probe exits 1 with a known stderr
      line: after the timeout the `status` answer shows that line in the failed
      node's error, as `...; last probe exit 1: <line>`.
@@ -224,7 +231,7 @@ def jload(path):
         return {}
 
 
-LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C,E,R").split(","))
+LEGS = set((os.environ.get("SY34262_LEGS") or "1,B,G,2,3,4,F,C,E,R,W").split(","))
 WALL = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 1.0}
 
 # ---- 1 [342.62] with 2/3 [342.63] riding the same parks --------------------
@@ -333,6 +340,49 @@ if "G" in LEGS:
           and (m2.get("watch") or {}).get("blocked_since", 0)
           > m1["watch"]["blocked_since"] + 3600,
           f"the attempt count AND the watchdog clock restarted: {json.dumps(m2)[:200]}")
+
+# ---- W [342.83]: a redrive over a WATCHDOG-settled mirror re-parks fresh ----
+if "W" in LEGS:
+    failing()
+    W_LIVE = {"until_argv": PROBE, "every_s": 0.2, "timeout_s": 600}
+    run = mkrun("wdogpark", W_LIVE)
+    check(drive(run, W_LIVE, [None]) == "stopped",
+          "the first park polled once and the marker ended the pass")
+    m1 = mirror(run)
+    m1.update(attempt=4)                                    # a park with real history
+    m1["watch"]["blocked_since"] = time.time() - 7 * 3600   # its box elapsed for real
+    (run / "gates" / "w.parked.json").write_text(json.dumps(m1))
+    check(drive(run, W_LIVE, [None]) == "failed",
+          "the aged clock settles the park failed through the watchdog")
+    rows = evts(run, "gate.watchdog_settled", "w")
+    check(len(rows) == 1, f"exactly ONE watchdog-settle row journalled: {len(rows)}")
+    n_rec = rec(run)
+    check(n_rec.get("status") == "failed"
+          and str(n_rec.get("error", "")).startswith("park-watchdog: gate w parked (check)"),
+          f"the committed record is the watchdog death: {json.dumps(n_rec)[:160]}")
+    m2 = mirror(run)
+    check(m2.get("state") == "watchdog_settled"
+          and (m2.get("watch") or {}).get("settled") == "timebox"
+          and m2.get("started") == m1.get("started"),
+          "the ENDED park is decided by the ONE mirror already stored — its own "
+          f"terminal stamp, no duplicate record: {json.dumps(m2)[:200]}")
+    (run / "nodes" / "w.json").unlink()       # the redrive verb unlinks the record and nothing else
+    n_before = probes()
+    verdict = drive(run, W_LIVE, [None])
+    check(verdict == "stopped",
+          f"the redrive keeps parking — it does NOT settle before its first probe: {verdict}")
+    check(probes() > n_before,
+          f"the redrive DISPATCHED before any settle ({n_before} -> {probes()} dispatches)")
+    check(len(evts(run, "gate.watchdog_settled", "w")) == 1,
+          "the ended park's elapsed box settled nothing on the redrive")
+    check(len(ts(run, "gate.parked", "w")) == 2,
+          "the redrive bought its own gate.parked row (the fresh-park branch)")
+    m3 = mirror(run)
+    check("state" not in m3 and m3.get("attempt", 99) < 4
+          and m3.get("started", 0) > m2.get("started", 0)
+          and (m3.get("watch") or {}).get("blocked_since", 0)
+          > m2["watch"]["blocked_since"] + 3600,
+          f"the fresh window restarted the wall AND the watchdog clock: {json.dumps(m3)[:200]}")
 
 # ---- 4 [342.63]: a long multi-line stderr collapses to one clean bounded line ----
 if "4" in LEGS:
