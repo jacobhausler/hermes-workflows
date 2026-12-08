@@ -16093,19 +16093,27 @@ def main(run_id):
                 return "pass"
         _face_pumps[0] = 0
         if all(states[n["id"]] in ("done", "partial", "skipped") for n in rs.nodes):   # #4: a harvested partial closes the run
-            _forks = wfcommon.dead_end_forks(
+            _de = wfcommon.dead_end_forks(
                 rs.nodes, states,
                 lambda c: jload(run / "nodes" / f"{c}.json", {}) or {})
-            if _forks:
+            if _de:
                 # WF-GRAFT-4: a settled router with NO satisfiable edge is a
-                # failed close naming the fork(s) — never a finalize done.
-                log(run, "run.blocked", failed=_forks, blocked=[],
-                    error_class="dead_end", forks=_forks)
+                # failed close — never a finalize done. est-sy342.56: the
+                # report names the PRUNED nodes and, for each, the node whose
+                # committed output decided the prune — the wake line, the
+                # runner_exit reason and status.next all say "<pruned> decided
+                # by <owner>"; a done node the prunes merely ordered after
+                # (an order_only predecessor) is never named as a cause, and
+                # the failed set stays empty — nothing failed.
+                _names = "; ".join(f"{d['pruned']} decided by "
+                                   + ",".join(d["decided_by"]) for d in _de)
+                log(run, "run.blocked", failed=[], blocked=[],
+                    error_class="dead_end", dead_end=_de)
                 _notify_terminal(run, "run.failed", key="dead end", graph=rs.graph)
-                _v = _recheck_or("blocked by failed dead_end at " + ",".join(_forks))
+                _v = _recheck_or("blocked by failed dead_end: " + _names)
                 if _v is _REPASS: continue
                 _notice_last_boundary_drain(
-                    run, rs.graph, f" (dead end at fork {','.join(_forks)})", _v)
+                    run, rs.graph, f" (dead end: {_names})", _v)
                 return _v
             unreceipted = []
             for n in rs.nodes:
