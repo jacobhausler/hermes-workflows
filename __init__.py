@@ -1949,14 +1949,69 @@ def _seat_model_cfg():
         pass
     return out
 
-def _seat_provider_ids(tiers=None, seat=None):
+_CRED_CATALOG_UNAVAILABLE = "core list_authenticated_providers unavailable (not importable, or the read raised)"
+
+def _credentialed_provider_catalog():
+    """(provider_ids, aggregator_vendor_ids, provenance) — the credential half of the
+    door's provider catalog (est-av3oj W3-S1 c′). Core owns credential detection, so the
+    door ASKS instead of keeping a second list (plan §5: the provider registry plus the
+    credential set is the one place; no second place ever defines a name).
+
+    Lazy (imported at call time, never at plugin import) and guarded: a stdlib-only host,
+    a core that raises, or a read that cannot answer yields ``_CRED_CATALOG_UNAVAILABLE``
+    provenance and the caller keeps today's prefix-only law — absence of evidence never
+    blocks, the same fail-open contract the #25 liveness gate runs on. Re-read per submit,
+    never cached: a credential that appears at 14:00 must be visible to the 14:01 launch.
+    The read is the picker's non-blocking form (curated/cached catalogs, no live endpoint
+    probes) so a degraded provider cannot stall a submit.
+
+    A routing AGGREGATOR — a row whose whole catalog is `vendor/model` ids (openrouter
+    class, and this estate's Portal row) — is NOT returned as a provider id:
+    est-2ek.1.46's exclusion says an aggregator's vendor/model namespace is not a provider
+    claim. Its vendor prefixes come back in the second set instead, so the door can PASS an
+    aggregator `vendor/model` literal (the `anthropic/…` class) while estate code keeps
+    refusing to SPLIT it. Both halves are read from the rows — no provider name is pinned
+    in this file.
+    """
+    as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        from hermes_cli.config import load_config_readonly
+        from hermes_cli.model_switch_providers import list_authenticated_providers
+        rows = list_authenticated_providers(
+            user_providers=(load_config_readonly() or {}).get("providers") or {},
+            probe_custom_providers=False, non_blocking_catalogs=True)
+    except Exception:
+        return set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE, "as_of": as_of}
+    ids: set[str] = set()
+    vendors: set[str] = set()
+    for row in rows or []:
+        slug = str((row or {}).get("slug") or "").strip().lower()
+        if not slug:
+            continue
+        models = [str(mid).strip().lower() for mid in ((row or {}).get("models") or [])
+                  if str(mid).strip()]
+        compounds = [mid for mid in models if "/" in mid]
+        if models and len(compounds) == len(models):
+            vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
+        else:
+            ids.add(slug)
+    return ids, vendors, {"source": "core list_authenticated_providers", "as_of": as_of}
+
+def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
     """Provider ids the SEAT itself routes through: the 'provider/' prefix of every seat
     alias and tier target, plus the configured `providers:` keys when hermes_cli is
     importable (stdlib-only hosts fall back to the alias/tier prefixes). Deliberately not
     the core's whole provider catalogue: an aggregator route's 'vendor/model' namespace
     must not be mistaken for a provider claim (est-2ek.1.46). `seat` rides the caller's
     hoisted _seat_model_cfg() read (w2-012) instead of re-reading the config here; the
-    providers: keys stay a fresh hermes_cli read (it owns that half)."""
+    providers: keys stay a fresh hermes_cli read (it owns that half).
+
+    est-av3oj W3-S1 (c′): `credentialed` = the (provider ids, aggregator vendor ids) pair
+    from _credentialed_provider_catalog() unions the credential half in, so one function
+    answers both catalog questions. Left None (every existing caller, including the
+    est-2ek.1.46 split site) the answer is exactly the seat-scoped set it always was — the
+    credential half is for the door's REFUSAL, never for a truncated split.
+    """
     out = set()
     aliases = (seat if seat is not None else _seat_model_cfg())["aliases"]
     for target in [*aliases.values(), *(tiers or {}).values()]:
@@ -1968,7 +2023,64 @@ def _seat_provider_ids(tiers=None, seat=None):
         out |= {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
     except Exception:
         pass
+    if credentialed:
+        out |= {str(x) for x in (credentialed[0] or set())} | {str(x) for x in (credentialed[1] or set())}
     return out
+
+def _provider_door_refusal(graph, routes=None):
+    """est-av3oj W3-S1 (c′): a node that names a provider this seat cannot route is
+    refused at the submit door — before the ping, the run dir and the first Popen —
+    instead of passing through unsplit and dying in the child on core's Unknown-provider
+    banner (the HTTP-400 class est-2ek.1.46 records).
+
+    The claim checked is the `provider/` prefix of a literal the door did NOT split (a
+    seat-routed prefix splits and is the seat's own word, never a claim under review
+    here). The catalog
+    a claim is compared against is credentialed ∪ configured ∪ the vendor namespaces
+    inside a routing aggregator's own ids — so the `astra/…`, `litellm/…` and
+    `opnaic-codex/…` classes refuse, while an aggregator `anthropic/…` literal passes
+    whole and UNsplit (the pinned est-2ek.1.46 exclusion, read from data rather than from
+    a list of provider names this repo would have to keep current).
+
+    Fail-open law (#25): the refusal needs a catalog to prove a name unknown AGAINST. A
+    seat that declares no provider surface of its own, or a host where core cannot answer,
+    keeps today's prefix-only rule and launches — the same "missing evidence never blocks"
+    the liveness gate runs on, and the clause that keeps a stdlib-only door host unchanged.
+    Returns the error string or None.
+    """
+    tiers, seat = model_tiers(), _seat_model_cfg()
+    configured = _seat_provider_ids(tiers, seat)
+    if not configured:
+        return None
+    cred, vendors, prov = _credentialed_provider_catalog()
+    if prov.get("source") == _CRED_CATALOG_UNAVAILABLE:
+        return None
+    accept = _seat_provider_ids(tiers, seat, credentialed=(cred, vendors))
+    lowered = {str(a).strip().lower() for a in accept}
+    bad = []
+    for n in graph["nodes"]:
+        if n.get("type") != "agent" or not n.get("model"):
+            continue                                   # unpinnable: nothing to hold
+        nid = n.get("id")
+        ent = (routes or {}).get(nid) or {}
+        written = (ent.get("requested") or {}).get("model") or n.get("model")
+        pre, sep, rest = str(written).partition("/")
+        if not sep or not pre.strip() or not rest.strip():
+            continue                                   # bare slug: rides the seat default
+        claim, form = pre.strip(), "model prefix"
+        if claim.strip().lower() in lowered:
+            continue
+        bad.append(f"node {nid!r} claims provider {claim!r} via its {form} "
+                   f"on model {str(n.get('model'))!r}")
+    if not bad:
+        return None
+    catalog = ", ".join(sorted((str(a) for a in accept), key=str.lower))
+    return ("provider_unrouted at submit — " + "; ".join(bad)
+            + f" — neither credentialed nor configured on this seat (providers: {catalog}; "
+              f"evidence {prov['source']}; as-of {prov['as_of']}) — repoint the node to one "
+              f"of those providers, or write a bare model id and let the seat default route "
+              f"it: this door never substitutes a provider for a name it cannot route.")
+
 
 # (w2-012 merge) _seat_aliases()/_seat_default() deleted: thin wrappers re-invoking a
 # FULL config read per call; every resolution pass now hoists one
@@ -3938,6 +4050,14 @@ def act_run(args):
     if err:
         return {"error": err}
     assert models is not None and routes is not None
+    # est-av3oj W3-S1 (c′)+(e door): a provider claim the seat cannot route refuses the
+    # launch HERE — before the ping, the lane registry, the run dir and the first Popen —
+    # rather than launching a child that dies on core's Unknown-provider banner. Ahead of
+    # the ping on purpose: a refused name is never pinged, so a typo cannot spend a retry
+    # ladder at the door either (plan §12: the typed-error path refuses once).
+    _pd = _provider_door_refusal(graph, routes)
+    if _pd:
+        return {"error": _pd, "routes": _routes_echo(routes)}
     # FEEDBACK #152be7f7: warn-and-surface liveness ping (annotates `routes` in place;
     # never blocks — every failure path yields liveness='unknown' and the launch).
     _liveness_notes = _route_liveness_ping(routes)
