@@ -2411,7 +2411,8 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
         if force:
             _tail()
         else:
-            _notice_handoff(run, (event, key), _tail)
+            if not _notice_handoff(run, (event, key), _tail):
+                _tail()   # R3 inline fallback (map full / disarmed): as today
 
 # ---------------- NOTICE HANDOFF: one worker thread per runner --------------
 # est-sy342.36 (R1..R7). The scheduler pass must never WAIT on notice
@@ -2445,8 +2446,13 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 NOTICE_HANDOFF_MAX = 16                        # constant cap, no knob
 _NOTICE_HANDOFF_LOCK = threading.Lock()
 _NOTICE_HANDOFF_COND = threading.Condition(_NOTICE_HANDOFF_LOCK)
-_NOTICE_HANDOFF = {"queue": [], "keys": set(), "inflight": 0,
-                   "armed": False, "worker": None}
+# A queue entry is the list [key_pair, tail]; it is ALSO the re-drive latch:
+# an offer for a key already pending or in flight is not submitted a second
+# time (one send per in-flight key) and instead records the key in `again`, so
+# the worker runs the same tail once more when its send lands. Nothing the
+# handoff receives is ever dropped, and the map never grows a duplicate.
+_NOTICE_HANDOFF = {"queue": [], "keys": set(), "again": set(), "inflight": 0,
+                   "executing": None, "armed": False, "worker": None}
 
 def _notice_handoff_arm():
     """The admitted runner's boot arms the handoff (main, below the lock)."""
@@ -2460,36 +2466,80 @@ def _notice_handoff_disarm():
 
 def _notice_handoff_worker():
     while True:
-        with _NOTICE_HANDOFF_LOCK:
+        with _NOTICE_HANDOFF_COND:
             while not _NOTICE_HANDOFF["queue"]:
                 _NOTICE_HANDOFF_COND.wait()
-            key_pair, tail = _NOTICE_HANDOFF["queue"].pop(0)
+            ent = _NOTICE_HANDOFF["queue"].pop(0)
+            key_pair, tail = ent[0], ent[1]
+            _NOTICE_HANDOFF["again"].discard(key_pair)
             _NOTICE_HANDOFF["inflight"] += 1
+            _NOTICE_HANDOFF["executing"] = key_pair
         try:
             tail()
         except Exception:
             pass                    # fail-open: the durable records re-drive
         finally:
             with _NOTICE_HANDOFF_LOCK:
-                _NOTICE_HANDOFF["keys"].discard(key_pair)
+                _NOTICE_HANDOFF["executing"] = None
                 _NOTICE_HANDOFF["inflight"] -= 1
-                if (not _NOTICE_HANDOFF["queue"]
-                        and not _NOTICE_HANDOFF["inflight"]):
-                    _NOTICE_HANDOFF_COND.notify_all()
+                if key_pair in _NOTICE_HANDOFF["again"]:
+                    # R3 (nothing dropped): a duplicate offer arrived while
+                    # this send was on the wire, so the pass head's re-offer is
+                    # honored NOW instead of on the next pass. The re-run costs
+                    # zero rows and zero POSTs when the first send delivered
+                    # (notify's settled-ledger net), and is the one extra
+                    # attempt the synchronous pass head used to pay for itself.
+                    _NOTICE_HANDOFF["again"].discard(key_pair)
+                    _NOTICE_HANDOFF["queue"].insert(0, ent)
+                else:
+                    _NOTICE_HANDOFF["keys"].discard(key_pair)
+                    if (not _NOTICE_HANDOFF["queue"]
+                            and not _NOTICE_HANDOFF["inflight"]):
+                        _NOTICE_HANDOFF_COND.notify_all()
+
+
+def _notice_handoff_inflight(event, key):
+    """True while an identical (event, key) tail sits pending or in flight on
+    the notice worker: the one-send law (R3) read ACROSS threads. notify's
+    settled net is a disk read, and the row of an in-flight send is not on
+    disk yet, so without this probe a second call site for the same instance
+    (park_gate's hold-entry notice behind the handed-off announce of the same
+    hold — same event, same key, one hold) would pay the owner twice for one
+    notice. The worker's own send is NOT its own duplicate: the tail it runs
+    is keyed by exactly this pair, so the executing entry passes."""
+    if not _NOTICE_HANDOFF["armed"]:
+        return False
+    with _NOTICE_HANDOFF_LOCK:
+        pair = (event, key)
+        if pair not in _NOTICE_HANDOFF["keys"]:
+            return False
+        w = _NOTICE_HANDOFF["worker"]
+        if (_NOTICE_HANDOFF["executing"] == pair
+                and w is not None and threading.current_thread() is w):
+            return False
+        return True
 
 
 def _notice_handoff(run, key_pair, tail):
-    """Hand one lock-free notice tail to the worker thread. True = enqueued,
-    or this offer duplicates a key already pending/in flight (R3: one send
-    per in-flight key): the caller reports 'coalesced' — the re-drive
-    verdict, reused (R7). False = run the tail INLINE at the call site, as
-    today: handoff not armed (direct callers, the door), no owner stamp
-    (the send would write nothing anyway), or the pending map is full."""
+    """Hand one lock-free notice tail to the worker thread.
+
+    True  = the handoff TOOK this notice: either enqueued, or it duplicates a
+            key already pending/in flight (R3: one send per in-flight key),
+            in which case the duplicate is recorded and the same tail re-runs
+            once the in-flight send lands (nothing is dropped). The call site
+            runs NOTHING of its tail and reports 'coalesced' — the re-drive
+            verdict the coalescer already returns (R7).
+    False = the handoff did NOT take it: run the tail INLINE at the call site,
+            exactly as today (the call sites below all do the same): the
+            handoff is not armed (direct in-process callers, the door), there
+            is no owner stamp (the send would write nothing), or the pending
+            map is full (R3: a constant 16, no knob)."""
     if _NOTICE_HANDOFF["armed"]:
         owner = (jload(run / "run.json", {}) or {}).get("owner")
         if isinstance(owner, dict) and owner.get("session_id"):
             with _NOTICE_HANDOFF_LOCK:
                 if key_pair in _NOTICE_HANDOFF["keys"]:
+                    _NOTICE_HANDOFF["again"].add(key_pair)   # R3: re-drive it
                     return True                       # R3 dedupe: one send
                 if (_NOTICE_HANDOFF["inflight"]
                         + len(_NOTICE_HANDOFF["queue"]) < NOTICE_HANDOFF_MAX):
@@ -2502,7 +2552,6 @@ def _notice_handoff(run, key_pair, tail):
                         _NOTICE_HANDOFF["worker"].start()
                     _NOTICE_HANDOFF_COND.notify()
                     return True
-    tail()
     return False
 
 
@@ -2511,6 +2560,9 @@ def _notice_handoff_join():
     forced drains and the terminal wake. No new timeout: an in-flight send
     is bounded by the retry ladder's own wall."""
     with _NOTICE_HANDOFF_LOCK:
+        w = _NOTICE_HANDOFF["worker"]
+        if w is not None and threading.current_thread() is w:
+            return                  # the worker never waits for itself
         while _NOTICE_HANDOFF["queue"] or _NOTICE_HANDOFF["inflight"]:
             _NOTICE_HANDOFF_COND.wait()
 
@@ -2940,7 +2992,8 @@ def _cascade_drain(run, graph=None, retry_queued=None, force=False):
             if force:
                 _tail()
             else:
-                _notice_handoff(run, ("node.action_required", e.get("key")), _tail)
+                if not _notice_handoff(run, ("node.action_required", e.get("key")), _tail):
+                    _tail()   # R3 inline fallback (map full / disarmed): as today
     except Exception:
         return                          # fail-open; a missed drain re-lands on the next boundary
 
@@ -3465,6 +3518,19 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         _notice_reconcile_ledger(run, _rows)
         if tid in settled:
             return "delivered"           # settled (delivered or nowhere-ever): zero rows, zero POSTs
+        # est-sy342.36 (R3/R7): the same instance pending or in flight ON THE
+        # WORKER is the one-send state across threads — the row of an in-flight
+        # send is not on disk yet, so the settled net above cannot see it and a
+        # second call site for the same (event, key) would pay the owner twice
+        # for one notice (the park hold-entry notice behind the handed-off
+        # announce of the same hold). It gets the verdict the coalescer already
+        # returns for "not sent now, will be re-driven": "coalesced" — never
+        # "delivered", which this send has not earned. Zero rows, zero POSTs,
+        # exactly as the settled net; the caller's own durable record (an open
+        # cascade entry, a pending re-check marker) re-offers it if the send on
+        # the wire does not land.
+        if _notice_handoff_inflight(event, key):
+            return "coalesced"
         # est-mnd (E10): the notice funnel — a zero-delta re-notice over state
         # that already reached the owner costs ONE audit row, never an owner
         # turn. It sits AFTER the settled-instance net (a re-drive of one
@@ -15779,9 +15845,11 @@ def main(run_id):
                 # notice worker (R2) — the pass does not wait on a busy owner;
                 # the hold-entry notice inside park_gate stays synchronous
                 # (R4), and the .held.json read face above is already durable.
-                _notice_handoff(run, ("gate.held", f"{gate['id']}:{_akey[1]}"),
-                                lambda _g=gate["id"], _k=f"{gate['id']}:{_akey[1]}":
-                                notify(run, "gate.held", key=_k, node=_g))
+                if not _notice_handoff(run, ("gate.held", f"{gate['id']}:{_akey[1]}"),
+                                       lambda _g=gate["id"], _k=f"{gate['id']}:{_akey[1]}":
+                                       notify(run, "gate.held", key=_k, node=_g)):
+                    notify(run, "gate.held", key=f"{gate['id']}:{_akey[1]}",
+                           node=gate["id"])   # R3 inline fallback: as today
             if pump_mode:
                 # est-sy342.31: a hold announced inside a pump pass DEFERS —
                 # the outer-path rule below, reached one pass earlier. The old
@@ -16267,6 +16335,15 @@ def _notify_terminal(run, event, nodes=None, key=None, graph=None):
     shorthand for graph={"nodes": nodes}."""
     if graph is None and nodes is not None:
         graph = {"nodes": nodes}
+    # est-sy342.36 (R5): the terminal wake is the LAST notice on EVERY close.
+    # The failed-close exits send it BEFORE the last-boundary drain (today's
+    # order at origin/main), so the worker join lives here and not only at the
+    # drain's head: whatever a pass head handed to the notice worker has landed
+    # (bounded by the retry ladder's own wall; no new timeout) before this wake
+    # is stamped. On the finalize path the drain's join already ran, so this is
+    # a no-op. Never join from the worker itself: a tail would wait on itself.
+    if threading.current_thread() is not _NOTICE_HANDOFF["worker"]:
+        _notice_handoff_join()
     delays = _wake_terminal_retry_delays()
     carried = {}
     out = notify(run, event, key=key, graph=graph, retry_queued=bool(delays),

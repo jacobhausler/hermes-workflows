@@ -75,7 +75,8 @@ SCRIPT = []                               # scripted outcome per POST (FIFO)
 class GateNative:
     SCHEMA = "gate-native/v1"
     def deliver(self, sid, text, tid, home):
-        POSTS.append({"tid": tid, "thread": threading.current_thread().name})
+        POSTS.append({"tid": tid, "thread": threading.current_thread().name,
+                      "text": text[:400]})
         if not HOLD.is_set():
             ARRIV.set()
             assert HOLD.wait(30), "the gate was never released"
@@ -216,6 +217,42 @@ check("(e) the record closed exactly once", _c5["d"].get("notified") is True,
       str(_c5))
 _reclean()
 
+# ====== (e2) R3 nothing-dropped: a coalesced duplicate re-drives on failure ==
+# The dedupe must not swallow the pass head's re-offer. Two offers of one key
+# while the first send is on the wire, and that send does NOT land: the second
+# offer is honored the moment the first fails (the tail runs again) instead of
+# waiting for the next pass. The re-run costs zero POSTs and zero rows when the
+# first send delivered (the (e) leg), which is what keeps this one attempt and
+# not a loop.
+r5b = _seed("handoff-redrive", r5nodes)
+_commit_fail(r5b, r5nodes, "d", "boom e2")
+(r5b / "notices").mkdir(exist_ok=True)
+(r5b / "notices" / "cascade.json").write_text(json.dumps({
+    "d": {"root": "d", "error_class": "agent_error", "first_at": time.time(),
+          "members": [], "notified": False, "key": "redrive-key"}}))
+HOLD.clear(); SCRIPT[:] = ["retry", "retry"]
+_d2 = [threading.Thread(target=lambda: wf._cascade_drain(r5b, graph=None),
+                        name=f"redrive{i}") for i in range(2)]
+for th in _d2:
+    th.start(); time.sleep(0.15)          # in flight: the re-offer coalesces
+HOLD.set()
+for th in _d2:
+    th.join(30)
+if HAS_SEAM:
+    wf._notice_handoff_join()
+check("(e2) R3 (nothing dropped): the coalesced duplicate of a FAILED send "
+      "re-drives the tail at once — exactly two attempts, both on the worker "
+      "(origin/main pays the same two sends, but the second one stalls a "
+      "scheduler thread)",
+      len(POSTS) == 2 and len({p["tid"] for p in POSTS}) == 1
+      and all(p["thread"] == "wf-notice-worker" for p in POSTS),
+      f"posts={[(p['tid'][:8], p['thread']) for p in POSTS]}")
+_c5b = json.loads((r5b / "notices" / "cascade.json").read_text())
+check("(e2) the failed re-drive leaves the record OPEN for the next boundary "
+      "(tri-state retry line unchanged)",
+      _c5b["d"].get("notified") is False, str(_c5b))
+_reclean()
+
 # ============ (d) undelivered verdict ON the worker: reopened, re-offered ===
 r4 = _seed("handoff-reopen", _fail_graph("root"))
 _commit_fail(r4, _fail_graph("root"), "root", "boom d")
@@ -255,6 +292,8 @@ if HAS_SEAM:
                                  _tail(k)) for k in range(1, 16)]
     overflow = wf._notice_handoff(r6, ("node.action_required", "cap17"),
                                   _tail(17))
+    if overflow is False:
+        _tail(17)()      # R3: a False return means the CALL SITE runs its tail
     check("(f) with the pending map full (cap NOTICE_HANDOFF_MAX=16), the "
           "next notice runs its tail inline at the call site (R3)",
           first is True and all(filled) and overflow is False
@@ -455,18 +494,27 @@ th8.join(60)
 _restore(old8)
 _w8 = _rows(r8 / "wake.jsonl")
 _threads8 = [p["thread"] for p in POSTS]   # captured BEFORE the reclean wipe
+_held8 = [p for p in POSTS if ' event="gate.held" ' in p.get("text", "")]
 _reclean()
+# >= 1, not >= 2: the pass-head re-drive POST may still be waiting on the
+# held transport when this is sampled (the re-drive law runs it the moment
+# the send lands — pinned exactly by the (d)/(e) legs); what THIS leg owns is
+# the field claim: the ready node started while a notice was in flight.
 check("(b)+(h) RED on origin/main: while the pass-head notice sat in flight "
       "the scheduler STARTED the ready node inside the hold window "
       f"(started_n during hold={started_now}; origin/main starts it only "
       "after the release — the field stall of est-sy342.36)",
-      started_now and posts_during_hold >= 2)
+      started_now and posts_during_hold >= 1)
 check("(h) the hold ANNOUNCE ran on the notice worker; the hold-ENTRY "
-      "notice (park_gate, unedited) sent on the calling thread",
-      "wf-notice-worker" in _threads8
-      and any(t != "wf-notice-worker" for t in _threads8)
-      and any(w.get("event") == "gate.held" for w in _w8),
-      f"threads={_threads8} wake={[w.get('event') for w in _w8]}")
+      "notice (park_gate, unedited) cost no second POST: the in-flight "
+      "announce of the same (event, key) coalesces it, exactly as the "
+      "settled-ledger net coalesced it on origin/main (one notice per hold, "
+      "R3/R4)",
+      "wf-notice-worker" in _threads8 and len(_held8) == 1
+      and _held8[0]["thread"] == "wf-notice-worker"
+      and sum(1 for w in _w8 if w.get("event") == "gate.held") == 1,
+      f"threads={_threads8} held_posts={_held8} "
+      f"wake={[w.get('event') for w in _w8]}")
 check("(h) the run closed as held with the drain and announce rows landed",
       str(hold8.get("reason", "")).startswith("held")
       and any(w.get("event") == "gate.held" for w in _w8)
