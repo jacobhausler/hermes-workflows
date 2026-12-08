@@ -112,7 +112,10 @@ the owned scope for every registered process, so the traceback must leave
 nothing of the fixture answering to /proc (est-sy342.80 item 3; the same demo
 knob in the title witness is WF_SY34260_RAISE). The A3 finally's fallback kill
 carries a bounded wait, and a child that outlives the bound is a FAIL line,
-never a silent survivor.
+never a silent survivor — the survivor report sits INSIDE the finally, and
+WF_ORCJ9161_A3_STOP forces the expiry for real (a child frozen before its
+handoff exec), so no unwinding exception can skip the report (PR #869 review
+item 3).
 
 Style: stdlib-only serial script, PASS/FAIL lines, exit 0 = green, whole file
 well under 40 s wall.
@@ -321,7 +324,10 @@ def _reap_all():
     # re-looked within CENSUS_WINDOW_S, not skipped.
     _victims, _warns = _identity_sweep()
     if _warns:
-        print("REAP-WARN: token-tagged pids still live after 5 s: " + ",".join(_warns), flush=True)
+        # PR #869 review item 3: the census's own exhaustion is a FAIL line, not
+        # a bare print — it counts against the witness and cannot read as noise.
+        check("custody census left token-tagged pids alive after the bounded window "
+              "(REAP-WARN; never a silent survivor)", False, ",".join(_warns))
 
 # ---------------- fail-fast verdict watcher (est-sy342.78) -------------------
 def wait_killed_or_storm(run_dir, start_idx, node_id, timeout, storm):
@@ -823,6 +829,17 @@ try:
     a32 = subprocess.Popen([sys.executable, "-c", _a32_src, str(_handoff_s), str(_handoff_s)],
                            env=_env_no_token, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, start_new_session=True)
+    # est-sy342.80 item 3 (reviewer's forced replay, PR #869): WF_ORCJ9161_A3_STOP
+    # freezes the child before its handoff exec, so it never gains the token and
+    # its wait never completes while frozen — the census re-look misses it, the
+    # finally's bounded fallback wait expires for REAL (no hand-raised exception),
+    # and the finally's survivor check must print its FAIL line however the leg
+    # unwinds. The SIGCONT+SIGKILL re-drive then reaps the child: a red demo is
+    # still an owned demo.
+    _A32_STOP = bool(os.environ.get("WF_ORCJ9161_A3_STOP"))
+    if _A32_STOP:
+        time.sleep(0.05)
+        os.kill(a32.pid, signal.SIGSTOP)
     try:
         assert (Path(_PROC_ROOT) / str(a32.pid)).exists(), "A3 leg child never appeared in the process table"
         _victims32, _warns32 = _identity_sweep(reapers=(a32,))   # sweep DURING the handoff window
@@ -841,16 +858,35 @@ try:
               "(rc=%s); warns=%s" % (a32.returncode, _warns32,))
     finally:
         if a32.poll() is None:                        # the leg reaps its own child on any path
-            a32.kill()                                # (never signal a possibly-recycled pid)
+            if not _A32_STOP:                         # (never signal a possibly-recycled pid)
+                a32.kill()                            # _A32_STOP stands in for a kill that does
+            #                                         # not reap (D state, lost signal)
             # est-sy342.80 item 3: the fallback kill carries a bounded wait; a
             # child that outlives the bound is a reported FAIL, never silent.
+            # PR #869 review item 3: the survivor check lives INSIDE this finally —
+            # at the held head it followed the finally block, so an exception
+            # already unwinding skipped the FAIL line and pushed orphan custody
+            # onto the reviewer. On expiry the cleanup reports at the seam itself
+            # (the original exception keeps unwinding) and then re-drives the kill
+            # under a second bound — SIGCONT then SIGKILL, so a merely-stopped
+            # target goes down on the re-drive; a target that still outlives it
+            # stays a recorded survivor.
             try:
                 a32.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 _A32_SURVIVORS.append(a32.pid)
-    check("A3 the handoff finally waited out its fallback kill under a bound (a child that "
-          "outlives the bound gets a FAIL line, never a silent survivor)",
-          not _A32_SURVIVORS, str(_A32_SURVIVORS))
+                try:
+                    os.kill(a32.pid, signal.SIGCONT)
+                    os.kill(a32.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                try:
+                    a32.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass                              # the FAIL is already on the record
+        check("A3 the handoff finally waited out its fallback kill under a bound (a child that "
+              "outlives the bound gets a FAIL line, never a silent survivor)",
+              not _A32_SURVIVORS, str(_A32_SURVIVORS))
 finally:
     # release every subprocess this witness started, on success, on assertion
     # failure and on the timeout paths alike (est-sy342.78).

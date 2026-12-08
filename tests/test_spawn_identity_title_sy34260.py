@@ -110,63 +110,150 @@ RUNNER_PG = []                   # session leaders (stamped runners): the GROUP 
 # their fake-child trees), registered with atexit so ANY exit path — including
 # a raise after a registration or a readiness failure — lands here. Fallback
 # kills carry a bounded wait; a child that outlives the bound is a reported
-# FAIL line, never a silent survivor.
+# FAIL line, never a silent survivor. PR #869 review item 3: the real runners'
+# fake children are separate process-group leaders (wf.py spawns with
+# start_new_session), so a runner frozen against TERM leaks them through a
+# group kill — teardown snapshots their pid-reuse-proof identities BEFORE
+# terminating the parent and kills only those; the (g1)/(g3) reader threads are
+# joined under a bound; and the (i) report is emitted FROM the cleanup itself,
+# so an unwinding exception can neither skip it nor make an exhausted bound
+# silent.
 _TEARDOWN_DONE = False
-_KIDS_AT_KILL = {}
-_TEAR = {"kids_alive": [], "holders_alive": [], "survivors": []}
+_KIDS_AT_KILL = {}                 # owner pid -> {descendant pid: (starttime, pgid)}
+_READERS = []                      # (g1)/(g3) reader threads: joined, bounded, in _teardown
+_TEAR = {"kids_alive": [], "holders_alive": [], "survivors": [], "threads_alive": []}
+def _proc_stat_tail(pid):
+    """(/proc starttime, pgid, state) of a pid — its identity: the starttime is fixed
+    at fork (execv does not move it) and differs on reuse, so a captured identity can
+    never turn cleanup into signalling an unrelated process."""
+    try:
+        _parts = Path(f"/proc/{int(pid)}/stat").read_text().rsplit(")", 1)[1].split()
+        return _parts[19], int(_parts[2]), _parts[0]
+    except (OSError, IndexError, ValueError):
+        return None
+def _ours(pid, start):
+    """Still ours only if PRESENT and carrying the captured starttime. A killed-but-
+    unreaped child lingers in /proc as a zombie, so survival checks are bounded on
+    reaping (our reaped parents, or init for re-parented ones), not instantaneous."""
+    if start is None:
+        return False
+    _cur = _proc_stat_tail(pid)
+    return _cur is not None and _cur[0] == start
+def _desc_snap(pid):
+    """Transitive descendants of an owner pid, captured BEFORE the parent dies:
+    /proc/<pid>/children disappears with it, and a re-parented fake can no longer
+    be found by parentage."""
+    out = {}
+    frontier = [int(pid)]
+    while frontier:
+        nxt = []
+        for _q in frontier:
+            _kids = []
+            try:
+                for _t in Path(f"/proc/{_q}/task").iterdir():
+                    try:
+                        _kids += [int(x) for x in (_t / "children").read_text().split()]
+                    except OSError:
+                        pass
+            except OSError:
+                pass          # owner already exited: nothing can survive it
+            for _k in _kids:
+                _st = _proc_stat_tail(_k)
+                if _st is not None and _k not in out and _k != int(pid):
+                    out[_k] = (_st[0], _st[1])
+                    nxt.append(_k)
+        frontier = nxt
+    return out
+def _note_expiry(what):
+    # PR #869 review item 3: an exhausted bounded wait is a FAIL line AT THE CLEANUP
+    # SEAM where it happens — the (i) survivor row alone goes silent when teardown
+    # is reached by unwind.
+    check("(i) cleanup bounded wait EXPIRED at " + what, False)
+def _reap_popen(p_, what):
+    """terminate -> bounded wait -> fallback kill -> bounded wait, every bound
+    reported and recorded, never raising: one stuck process may not skip the rest
+    of the sweep, the joins, or the report."""
+    try:
+        p_.terminate()
+    except OSError:
+        pass
+    try:
+        p_.wait(timeout=5)
+        return
+    except subprocess.TimeoutExpired:
+        _note_expiry(what + ": terminate wait (frozen target: catchables stay pending)")
+    except Exception:
+        pass        # a reader thread's communicate() may own the reap; the kill and
+                    # the bounded thread joins below still complete the cleanup
+    try:
+        p_.kill()
+    except OSError:
+        pass
+    try:
+        p_.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        _note_expiry(what + ": kill wait")
+        if _r_alive(p_.pid) and p_.pid not in _TEAR["survivors"]:
+            _TEAR["survivors"].append(p_.pid)
+    except Exception:
+        pass
 def _teardown():
     global _TEARDOWN_DONE
     if _TEARDOWN_DONE:
         return
     _TEARDOWN_DONE = True
-    for _h in HOLDERS:                 # snapshot holder descendants BEFORE the kill
-        _kids = []
-        try:
-            for _t in Path(f"/proc/{_h.pid}/task").iterdir():
-                try:
-                    _kids += [int(x) for x in (_t / "children").read_text().split()]
-                except OSError:
-                    pass
-        except OSError:
-            pass          # holder already exited: nothing can survive it
-        _KIDS_AT_KILL[_h.pid] = _kids
-    for _r in RUNNER_PG:               # polite first: the stub runner's handler kills its child;
-        try:                           # real runners own fake-child trees the token reaper
-            if _r.poll() is None:      # cannot reach until a ledger row exists
+    for _h in HOLDERS + RUNNER_PG:         # snapshot descendants BEFORE the kill: holder
+        _KIDS_AT_KILL[_h.pid] = _desc_snap(_h.pid)   # children and real-runner fake-child
+    for _r in RUNNER_PG:                   # trees, each identity a (starttime, pgid)
+        try:                               # pair — after re-parenting, parentage alone
+            if _r.poll() is None:          # cannot find them
                 os.killpg(os.getpgid(_r.pid), signal.SIGTERM)
         except OSError:
             pass
     for p_ in procs:
-        try:
-            p_.terminate()
-            p_.wait(timeout=5)
-        except Exception:
-            try:
-                p_.kill()
-            except Exception:
-                pass
-            try:
-                p_.wait(timeout=5)
-            except Exception:
-                if _r_alive(p_.pid) and p_.pid not in _TEAR["survivors"]:
-                    _TEAR["survivors"].append(p_.pid)
-    for _r in RUNNER_PG:               # the group may still hold fake children the runner lost
+        _reap_popen(p_, "pid %s" % p_.pid)
+    for _r in RUNNER_PG:                   # the group may still hold fake children the runner lost
         try:
             os.killpg(os.getpgid(_r.pid), signal.SIGKILL)
         except OSError:
             pass
-        try:
-            _r.wait(timeout=5)
-        except Exception:
-            if _r_alive(_r.pid) and _r.pid not in _TEAR["survivors"]:
-                _TEAR["survivors"].append(_r.pid)
+        if _r.poll() is None:
+            _reap_popen(_r, "runner %s after group kill" % _r.pid)
+    for _snap in _KIDS_AT_KILL.values():   # the snapshotted fake-child tree: identity-checked,
+        for _k, (_st_, _pg_) in _snap.items():      # scoped signals only — a frozen runner never
+            _cur = _proc_stat_tail(_k)              # handled its TERM, so its children outlived
+            if _cur is None or _cur[0] != _st_:     # the group kill and must be reached by the
+                continue                            # capture (gone or pid-reused: not ours)
+            try:
+                if _pg_ == _k:
+                    os.killpg(_k, signal.SIGKILL)   # separate group leader (fake child): whole
+                else:                               # tree at once; a mere group member is
+                    os.kill(_k, signal.SIGKILL)     # killed by pid (holders share OUR group)
+            except OSError:
+                pass
+    _end = time.time() + 5.0
+    while time.time() < _end:
+        if not any(_ours(_k, _st_) for _snap in _KIDS_AT_KILL.values()
+                   for _k, _st_ in _snap.items()):
+            break
+        time.sleep(0.05)
     for entry in list(stubs):
         kill_live_runner(entry)
+    for _t in _READERS:                    # PR #869 review item 3: reader threads are owned
+        _t.join(5.0)                       # too — bounded join, an unjoined reader is FAIL
+    _TEAR["threads_alive"] = sorted(_t.name for _t in _READERS if _t.is_alive())
     shutil.rmtree(HOME, ignore_errors=True)
-    _TEAR["kids_alive"] = sorted({k for _ks in _KIDS_AT_KILL.values() for k in _ks
-                                  if Path(f"/proc/{k}").exists()})
+    _TEAR["kids_alive"] = sorted({_k for _snap in _KIDS_AT_KILL.values()
+                                  for _k, _st_ in _snap.items() if _ours(_k, _st_)})
     _TEAR["holders_alive"] = sorted(_h.pid for _h in HOLDERS
                                     if Path(f"/proc/{_h.pid}").exists())
+    check("(i) no fixture child remains after teardown: every holder and every real runner was "
+          "CHILDLESS at kill or its snapshotted identities are gone (pid reuse is never signalled; "
+          "the `flock ... sleep 120` wrapper forked — terminating it left the sleeper alive holding "
+          "the deleted lock), every registered process died within the bounded wait after its "
+          "fallback kill, and both reader threads joined within their deadline",
+          not _TEAR["kids_alive"] and not _TEAR["holders_alive"] and not _TEAR["survivors"]
+          and not _TEAR["threads_alive"], json.dumps(_TEAR))
 atexit.register(_teardown)
 def _r_alive(pid):
     return Path(f"/proc/{int(pid)}").exists()
@@ -422,28 +509,28 @@ def spawn_live_runner(r, token):
     for _ in range(200):
         cp = r / "test_child_pid"
         if cp.exists():
-            stubs.append((proc, r, int(cp.read_text())))
-            return int(cp.read_text())
+            _cpid = int(cp.read_text())
+            _cst = _proc_stat_tail(_cpid)          # captured identity (PR #869 review item 3):
+            stubs.append((proc, r, _cpid, _cst[0] if _cst else None))   # cleanup kills it only
+            return _cpid                           # while it is provably this child
         time.sleep(0.05)
     raise RuntimeError("stub runner never stamped")
 
 def kill_live_runner(entry):
-    proc, _r, pid = entry
-    proc.terminate()
-    try:
-        proc.wait(timeout=10)
-    except subprocess.TimeoutExpired:
-        proc.kill(); proc.wait(timeout=5)
-    for _ in range(100):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            break
+    proc, _r, pid, start = entry
+    _reap_popen(proc, "stub runner %s" % proc.pid)
+    _end = time.time() + 5.0
+    while time.time() < _end:              # the stub's fake child: the runner's own SIGTERM
+        if not _ours(pid, start):          # handler reaps it; belt-and-bounded here, with
+            break                          # the captured identity so a recycled pid is
+        try:                               # never an unrelated signal
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
         time.sleep(0.05)
-    else:
-        # est-sy342.80 item 3: outlived the bounded wait — REPORTED, never silent
-        if _r_alive(pid) and pid not in _TEAR["survivors"]:
-            _TEAR["survivors"].append(pid)
+    # est-sy342.80 item 3: outlived the bounded wait — REPORTED, never silent
+    if _ours(pid, start) and pid not in _TEAR["survivors"]:
+        _TEAR["survivors"].append(pid)
 
 def agent(nid, after=()):
     return {"id": nid, "type": "agent", "after": list(after), "timeout": 30,
@@ -558,6 +645,7 @@ def _drive_runner(proc, box):
 
 tG = threading.Thread(daemon=True, target=_drive_runner, args=(pG, boxG))
 tG.start()
+_READERS.append(tG)
 
 NODE_A = G1["nodes"][0]
 _got0 = wait_for(lambda: (wfcommon.jload(rG1 / "nodes" / "a.json") or {}).get("skey"))
@@ -665,6 +753,7 @@ pG3 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", rG3.name],
 reap(pG3); RUNNER_PG.append(pG3)
 tG3 = threading.Thread(daemon=True, target=_drive_runner, args=(pG3, boxG3))
 tG3.start()
+_READERS.append(tG3)
 _got3 = wait_for(lambda: (wfcommon.jload(rG3 / "nodes" / "a.json") or {}).get("status") == "failed",
                  timeout=60)
 recA3_1 = (wfcommon.jload(rG3 / "nodes" / "a.json") or {}) if _got3 else {}
@@ -717,6 +806,15 @@ check("(g3) the re-fired child reads LIVE, at the launched title, through the re
       and (nA3.get("active_spawn") or {}).get("verified", True) is True
       and "ppid" in (nA3.get("active_spawn") or {})
       and "unverified_because" not in (nA3.get("active_spawn") or {}), json.dumps(nA3))
+if os.environ.get("WF_SY34260_G3_STOP"):
+    # est-sy342.80 item 3 (the reviewer's forced replay, PR #869): at the live-read
+    # boundary, stop the fixture runner ONLY — its fake children keep running in
+    # their own groups and the runner can no longer handle TERM — and raise before
+    # any reader-thread join. The atexit teardown must kill the snapshotted
+    # fake-child identities, join both reader threads under a bound, and print the
+    # (i) report itself; nothing of the fixture may answer to /proc at the exit.
+    os.kill(pG3.pid, signal.SIGSTOP)
+    raise RuntimeError(f"WF_SY34260_G3_STOP cleanup demo: frozen runner pid {pG3.pid}")
 tG3.join(170)
 recA3_2 = wfcommon.jload(rG3 / "nodes" / "a.json") or {}
 a_children_2 = [r for r in led3() if r.get("role") == "child" and r.get("node") == "a"]
@@ -728,25 +826,21 @@ check("(g3) the lane rode the amend through: node `a` committed done (spawn 1, z
       json.dumps({k: recA3_2.get(k) for k in ("status", "spawn", "error_class")})
       + " " + str(titles3()) + " rows=" + str(len(a_children_2)))
 
-# ---- est-sy342.80 item 3: the ONE owned cleanup pass, then report ----
+# ---- est-sy342.80 item 3: the ONE owned cleanup pass reports from itself ----
 # The held head ran this proof at the module tail, so a raise after a child was
 # registered (e.g. a readiness failure) unwound past it and left a real child
 # running — the red proof: a forced raise right after the first live_stub leaked
-# its `sleep 120` child through the exit. Cleanup now lives in _teardown(),
-# registered with atexit before the first spawn, and every fallback kill is
-# waited out under a bound; a child that outlives the bound is a reported FAIL,
-# never a silent survivor. The holder-descendant snapshot keeps est-sy342.79
-# item 1's finding 2 shape: descendants are read BEFORE the kill, in the same
-# pass (the `flock ... sleep 120` wrapper forks — terminating the wrapper left
-# the sleeper alive holding the deleted lock), and nothing of the fixture may
-# answer to /proc after teardown.
+# its `sleep 120` child through the exit. Cleanup lives in _teardown(),
+# registered with atexit before the first spawn, and every bounded wait — a
+# fallback-kill expiry, an unjoined reader — prints its FAIL from the seam where
+# it happens, so an unwinding exception can neither skip the (i) report (emitted
+# inside the teardown, once, on every path) nor make an exhausted bound silent.
+# The holder-descendant snapshot keeps est-sy342.79 item 1's finding 2 shape and
+# now covers the real runners too: descendants are read BEFORE the kill, with
+# starttime identities (a frozen runner never handled its TERM; its separately-
+# grouped fakes outlive the group kill and are reached by the capture), and
+# nothing of the fixture may answer to /proc after teardown.
 _teardown()
-check("(i) no fixture child remains after teardown: every lock holder was CHILDLESS at kill "
-      "and no holder pid survives the terminate (the `flock ... sleep 120` wrapper forked — "
-      "terminating it left the sleeper alive holding the deleted lock), and every registered "
-      "process died within the bounded wait after its fallback kill",
-      not _TEAR["kids_alive"] and not _TEAR["holders_alive"] and not _TEAR["survivors"],
-      json.dumps(_TEAR))
 
 print(f"\n{'ALL PASS' if not FAILS else 'FAILED: ' + ', '.join(FAILS)}  ({len(FAILS)} fail)")
 sys.exit(1 if FAILS else 0)
