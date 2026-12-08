@@ -1,6 +1,6 @@
 {
   "meta": {
-    "description": "Decision park: present a parked decision to the operator, hold it a day on a self-releasing 'defer' default, capture the answer as data, apply its effect in the tracker. Twin of basics/human-atom.",
+    "description": "Decision park: present a parked decision to the operator, hold it a day on a self-releasing 'defer' default, capture the answer as data, apply its effect in the tracker. Twin of basics/operator-atom.",
     "tags": ["use_case:decision", "domain:human-loop", "starter", "human-gate"],
     "params": {
       "record": {"desc": "where the decision request lives: a file path or a tracker id readable with your tools", "required": true}

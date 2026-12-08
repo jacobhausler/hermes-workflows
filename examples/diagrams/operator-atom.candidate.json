@@ -47,10 +47,10 @@
     }
   ],
   "meta": {
-    "output": "examples/diagrams/human-atom.html",
+    "output": "examples/diagrams/operator-atom.html",
     "quality_profile": "standard",
     "subtitle": "The decision-park starter: owner-decision intake with zero authoring. An echo commits the brief (zero tokens),",
-    "title": "human-atom"
+    "title": "operator-atom"
   },
   "nodes": [
     {
