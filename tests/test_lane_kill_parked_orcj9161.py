@@ -105,6 +105,7 @@ shutil.rmtree(HOME, ignore_errors=True)
 HOME.mkdir(parents=True)
 RUNS.mkdir()
 door = load_door()
+import wf_test_isolation as _iso71; _iso71.install(door)  # #71 r5: pin settings.runs_root alongside WF_RUNS_ROOT
 
 rid = "orcj9161-seatpark"
 r1 = RUNS / rid
