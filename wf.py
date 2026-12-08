@@ -2330,17 +2330,23 @@ def _wake_refire_pending(run, graph=None, now=None, force=False, retry_queued=No
 #                        instance (retry_handle = the instance id the re-drive
 #                        rides), resolved to "delivered" when it lands or
 #                        "dropped" when the last attempt dies; a miss with
-#                        nothing armed is written "dropped" at once. The class
+#                        nothing armed is written "dropped" at once — and a
+#                        later delivery under the same tid resolves even a
+#                        "dropped" row (est-sy342.48: a drop is a report at
+#                        write time, not a seal the ledger's own
+#                        delivered:false row already left re-drivable). The class
 #                        is the wake row's typed error_class closed set
 #                        (missing_endpoint | http_status | redirect |
 #                        timeout | transport | native_* | notify_prep).
-#                        notice.deferred promises a re-drive; notice.drop
-#                        means nothing will retry. For the coalescer term the
-#                        promise binds to the marker's EXACT key, not its
-#                        event class: one slot per event, so a re-check armed
-#                        by a sibling wave under another key re-drives that
-#                        instance and promises nothing to this one
-#                        (est-sy342.45).
+#                        notice.deferred promises an ARMED re-drive;
+#                        notice.drop reports that no retry was armed AT WRITE
+#                        TIME: the ledger leaves the instance re-drivable and
+#                        a later delivery outranks the report. For the
+#                        coalescer term the promise binds to the marker's
+#                        EXACT key, not its event class: one slot per event,
+#                        so a re-check armed by a sibling wave under another
+#                        key re-drives that instance and promises nothing to
+#                        this one (est-sy342.45).
 #   NoticeRouteStamp   — notice_route.json {"reachable", "error_class",
 #                        "at"} — written at runner admission (E11: the
 #                        accepted run states its drop risk, not a silent
@@ -2718,7 +2724,10 @@ def _notice_miss(run, event, rec, deferred):
     handle (the instance tid — the same id the wake.jsonl row rides and the
     wire sends as Idempotency-Key); a miss with nothing armed is the loss
     main reported: notice.drop, and it closes any older deferred rows under
-    the same tid, so the marker read top-to-bottom is the miss's final state."""
+    the same tid, so the marker read top-to-bottom is the miss's final
+    state — until a delivery under that tid outranks it: _notice_settle
+    resolves EVERY row under the id, reported drops included
+    (est-sy342.48)."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
@@ -2774,20 +2783,66 @@ def _notice_settle(run, tid):
     its open rows flip outcome deferred -> delivered (append-time history
     lives in events.jsonl; the marker carries the settled state). This is
     what keeps the finalize-line suffix honest: a wake that deferred and
-    then landed is not a miss. Fail-open like every marker write."""
+    then landed is not a miss. est-sy342.48: so does a REPORTED drop resolve
+    — a boundary-drain drop rides a delivered:false wake row, which the
+    dedupe law leaves re-drivable across a restart, and a delivery landing
+    on that same tid outranks the earlier report: the marker's final state
+    for the instance is delivered and the verdict line carries no stale
+    notice_drop= beside a tally that counts it delivered. Fail-open like
+    every marker write."""
     try:
         p = run / "notice_drop.json"
         doc = jload(p, {}) or {}
         rows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
         dirty = False
         for r in rows:
-            if (isinstance(r, dict) and r.get("outcome") == "deferred"
+            if (isinstance(r, dict)
+                    and r.get("outcome", "dropped") in ("deferred", "dropped")
                     and r.get("tid") == tid):
                 r["outcome"] = "delivered"
                 dirty = True
         if dirty:
             p.write_text(json.dumps({"rows": rows[-200:]}, ensure_ascii=False),
                        encoding="utf-8")
+    except Exception:
+        pass
+
+def _notice_reconcile_ledger(run, rows):
+    """est-sy342.48 pass 2: a delivery already ON DISK outranks every
+    reported drop, even when the settle leg never ran. The settled-id dedupe
+    returns "delivered" BEFORE any _notice_settle call, so a delivered:true
+    row written by a pre-upgrade runner — or by a runner killed between
+    _wake_append and the settle — left the instance's marker rows unresolved
+    forever: the replay cost zero POSTs and zero rows (right), yet the
+    verdict line kept riding a stale notice_drop=<class> beside a tally
+    counting the instance delivered. The ledger read that feeds the dedupe
+    therefore reconciles the marker against the EXPLICIT delivered:true rows
+    it already carries — the same flip _notice_settle performs on the
+    fresh-delivery path, driven by the ledger fact instead of the POST, no
+    second scan added. A delivered:null (nowhere-ever) id flips nothing: its
+    drop is the dead-ladder loss the verdict line must keep riding, and the
+    tri-state law (test_wake_delivery_truth_orcj27) stays pinned. Fail-open
+    like every marker write; write only when a row actually moves."""
+    try:
+        delivered = {r.get("id") for r in rows
+                     if isinstance(r, dict) and r.get("delivered") is True
+                     and r.get("id")}
+        if not delivered:
+            return
+        p = run / "notice_drop.json"
+        doc = jload(p, {}) or {}
+        mrows = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+        dirty = False
+        for m in mrows:
+            if (isinstance(m, dict)
+                    and m.get("outcome", "dropped") != "delivered"
+                    and m.get("tid") in delivered):
+                m["outcome"] = "delivered"
+                dirty = True
+        if dirty:
+            p.write_text(json.dumps({"rows": mrows[-200:]},
+                                    ensure_ascii=False),
+                         encoding="utf-8")
     except Exception:
         pass
 
@@ -3105,6 +3160,11 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         tid = _wake_tid(run.name, event, disc)
         trio = _wake_subject_fields(run, key, node=node, graph=graph)
         _rows, settled = _wake_ledger_read(run)
+        # est-sy342.48 pass 2: a delivery already on disk outranks every
+        # persisted report — reconcile the marker from the ledger rows this
+        # dedupe read already parsed, before the dedupe return can bypass
+        # the settle leg.
+        _notice_reconcile_ledger(run, _rows)
         if tid in settled:
             return "delivered"           # settled (delivered or nowhere-ever): zero rows, zero POSTs
         # est-mnd (E10): the notice funnel — a zero-delta re-notice over state
