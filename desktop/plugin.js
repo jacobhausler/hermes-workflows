@@ -2138,7 +2138,7 @@ export function gateAnswerFor(detail, def, st) {
   return out && typeof out === 'object' && 'answer' in out ? out : null
 }
 
-/** The one decision surface for a held human gate (UI-2 RC, gate-answer-flow):
+/** The one decision surface for a held operator gate (UI-2 RC, gate-answer-flow):
  *  verbatim question, declared requester, every recorded option; a click
  *  POSTs the SAME answer path the tool uses (_release_core(ui=True)) and the
  *  surface becomes a durable receipt. The submit/draft/resume-toast chain is

@@ -96,7 +96,9 @@ def tail_events(run_dir, limit=400, max_bytes=_EVENTS_TAIL_WINDOW):
     appender racing in after the sample could inflate beyond the caller's
     budget. What "the tail" resolves to is therefore the sampled snapshot:
     rows appended after the sample are outside this call (and inside the
-    next), never mid-read surprises.
+    next), never mid-read surprises. Sub-window caveat: when the sampled size
+    is at most `window` the offset is 0, so a complete row appended after the
+    sample can still land in this call.
     `max_bytes` is the CALLER's I/O budget (x222 review): the default one
     64 KiB window is the session-close hook's original fixed read; pass
     max_bytes=None for the file-size-bound doubling (the dashboard's budget —
@@ -6755,6 +6757,7 @@ def _progress_for(r, n):
                 if size > 65536:
                     fh.seek(-65536, os.SEEK_END)
                     fh.readline()  # drop the window's own head: it may itself be torn
+                    # read-to-EOF is right here: rows an appender lands after the size sample are the artifact's own newer tail; this reader enforces no byte budget
                     data = fh.read()
                 else:
                     data = fh.read()
