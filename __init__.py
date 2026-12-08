@@ -2179,7 +2179,18 @@ def _lib_read(name, probed=None):
     if not p.exists():
         n = str(name or "").strip().lower()
         if n.startswith(_GENERAL_PREFIX) and LIB_OK.match(n[len(_GENERAL_PREFIX):]):
-            packaged = _packaged_general_root() / f"{n[len(_GENERAL_PREFIX):]}.json"
+            sub = n[len(_GENERAL_PREFIX):]
+            # est-orcj9.592: the SAME launch-root rule the bare spelling below
+            # applies (F1 #14) — the listing walks every private root, so a
+            # qualified ask that skipped the twin was listed with a `run
+            # from=general/<name>` command the lookup then refused.
+            for twin in _library_roots()[1:]:
+                legacy = twin / _GENERAL_PREFIX / f"{sub}.json"
+                if probed is not None:
+                    probed.append(legacy)
+                if legacy.exists():
+                    return legacy
+            packaged = _packaged_general_root() / f"{sub}.json"
             if packaged != p:
                 if probed is not None:
                     probed.append(packaged)
