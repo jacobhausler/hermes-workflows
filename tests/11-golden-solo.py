@@ -131,7 +131,14 @@ def normalize(value, paths):
         # P02 adds read-only telemetry; persisted files remain in the golden.
         # Behavior/unknown/accounting contracts live in test_execution_clocks_p02.
         if 'runner_live' in value and isinstance(value.get('nodes'), dict):
-            value = {k: v for k, v in value.items() if k != 'accounting'}
+            # est-sy342.20: the compact door slice folds the clock fields EVERY
+            # clocked node shares into ONE run-level 'clocks_template' (node-level
+            # 'clocks' are dropped two lines below either way). Sanctioned delta
+            # exactly like 'accounting': the frozen v1.0.15 baseline predates the
+            # fold, and the fold's shape, its losslessness and its no-fold cases are
+            # proven by tests/test_status_clock_fold_sy34220.py, not by the golden.
+            value = {k: v for k, v in value.items()
+                     if k not in ('accounting', 'clocks_template')}
             value['nodes'] = {nid: {k: v for k, v in row.items()
                                     if k not in ('clocks', 'item_counts')}
                               for nid, row in value['nodes'].items()}

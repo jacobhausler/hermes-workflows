@@ -4202,6 +4202,113 @@ def _output_pointer(rec):
         [f"items:{len(out)}"] if isinstance(out, list) else [type(out).__name__])
     return {"output_ptr": "nodes (detail=\"full\")", "output_keys": keys, "output_bytes": size}
 
+_CLOCKS_TEMPLATE = "clocks_template"   # est-sy342.20: the ONE place a shared clock field is stated
+
+
+def _clock_leaves(block, prefix=()):
+    """(dot-path, value) for every non-dict leaf of a clocks block."""
+    leaves = []
+    for key, val in (block or {}).items():
+        if isinstance(val, dict):
+            leaves.extend(_clock_leaves(val, prefix + (key,)))
+        else:
+            leaves.append((prefix + (key,), val))
+    return leaves
+
+
+def _clocks_prune(block, paths):
+    """A copy of `block` without `paths` (dot-path tuples), dropping any parent the
+    fold emptied — and only those: a parent that was already an empty dict keeps its
+    (empty) place, so the fold never silently deletes unrelated evidence."""
+    rest = json.loads(json.dumps(block))
+    for path in paths:
+        parents, cur = [], rest
+        for part in path[:-1]:
+            nxt = cur.get(part) if isinstance(cur, dict) else None
+            if not isinstance(nxt, dict):
+                cur = None
+                break
+            parents.append((cur, part))
+            cur = nxt
+        if isinstance(cur, dict):
+            cur.pop(path[-1], None)
+        for parent, part in reversed(parents):   # bottom-up: only parents we emptied
+            if isinstance(parent, dict) and isinstance(parent.get(part), dict) \
+                    and not parent[part]:
+                del parent[part]
+    return rest
+
+
+def _clocks_canon(val):
+    """The fold's equality: canonical JSON TEXT of one clock leaf (est-sy342.61
+    hold). Python `==` calls `90` and `90.0` (and `1` and `true`, inside lists
+    too) equal, but they SERIALIZE differently — and a lifted path hands every
+    node the template's one value, so uniformity is decided on what is written,
+    not on what `==` believes. `sort_keys=True` normalizes object member order,
+    which is deliberately NOT part of the contract."""
+    return json.dumps(val, sort_keys=True)
+
+
+def _fold_compact_clocks(out):
+    """est-sy342.20: fold compact wait/status clocks so a done node is ONE line.
+
+    The field evidence (est-sy342.20 ADD): every node of a re-driven run repeated
+    the same `clocks.work` vocabulary block and the same `task_total_ceiling`; a
+    10-node read spent ~7.5 KB saying the same sentence N times. Here the door's
+    COMPACT slice states each clock field that EVERY clocked node shares exactly once
+    in a run-level `clocks_template`, and a node's `clocks` keeps only what differs.
+    The read model is untouched (`wfcommon.execution_clocks` stays per-node, the
+    dashboard/desktop read it directly) — this is the door's own payload slice, and
+    `detail:"full"` is the no-compaction verb: it never folds.
+
+    The rule is uniformity, not a field list: a path lifts only when it exists in
+    EVERY clocked node's block with the SAME SERIALIZED VALUE — canonical JSON text
+    (`json.dumps(v, sort_keys=True)`), nested list contents included — never when
+    Python `==` merely waves it through (est-sy342.61 hold: `90` and `90.0` are
+    `==` but serialize apart, and a template lifted on that equality hands a node
+    another node's number; so does `1` vs `true`, and inside list rows such as the
+    queue's `configured_timeout_s`). What lifts is what every node gets back, so
+    equal JSON text — number representation included — is the contract; object
+    member order is not part of it (sort_keys normalizes it). A node-authored
+    ceiling, an extra `exhaustion_reason`, or a single clocked node therefore pins
+    the bytes inline. Fewer than two clocked nodes → nothing repeats → no fold at
+    all, so single-node payloads (and the golden) stay byte-identical. A node whose
+    block folds completely keeps an explicit `{}`: the key present means "the
+    template describes me", the key absent keeps today's honest "no clocks
+    recorded". Lossless by construction: node clocks = `clocks_template`
+    deep-merged over the node's `clocks`, and the rebuild equals the pre-fold
+    clocks as serialized JSON text (keys sorted) — pinned by
+    tests/test_status_clock_fold_sy34220.py (R8 holds the mixed-representation
+    queue fixture)."""
+    nodes = out.get("nodes") or {}
+    clocked = {nid: rec["clocks"] for nid, rec in nodes.items()
+               if isinstance(rec.get("clocks"), dict)}
+    if len(clocked) < 2:
+        return
+    per = {nid: dict(_clock_leaves(blk)) for nid, blk in clocked.items()}
+    common = None
+    for leaves in per.values():
+        common = set(leaves) if common is None else (common & set(leaves))
+    first = per[next(iter(sorted(per)))]
+    uniform = sorted(p for p in (common or ())
+                     if all(_clocks_canon(leaves[p]) == _clocks_canon(first[p])
+                            for leaves in per.values()))
+    if not uniform:
+        return
+    template = {}
+    for path in uniform:
+        cur = template
+        for part in path[:-1]:
+            nxt = cur.get(part)
+            if not isinstance(nxt, dict):
+                nxt = cur[part] = {}
+            cur = nxt
+        cur[path[-1]] = first[path]
+    for nid, blk in clocked.items():
+        nodes[nid]["clocks"] = _clocks_prune(blk, uniform) or {}
+    out[_CLOCKS_TEMPLATE] = template
+
+
 def _resolve_read_run(rid):
     """#58: ONE run-dir resolution for the READ verbs (status/wait): strict resolved
     path first (find_run), sibling-root scan as fallback. Returns (dir, run_state,
@@ -4266,6 +4373,11 @@ def act_status(args):
            # #19: the graph head rides EVERY status read (derived, never stored —
            # status is where a CAS caller reads the token before a guarded write).
            "graph_revision": _graph_revision(r)}
+    if not full:
+        # est-sy342.20: the compact slice folds clock fields every clocked node
+        # shares into one run-level `clocks_template` (detail="full" never folds;
+        # the read model and the dashboard that reads it are untouched).
+        _fold_compact_clocks(out)
     if args.get("seats"):
         # est-ilnvx (spec §5): the admission door rides an opted-in status read —
         # ONE canonical answer to the operator question "is the door open?",
