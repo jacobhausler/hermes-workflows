@@ -109,6 +109,18 @@ Legs:
       unpatched): the leg bounds the pass-head record reads — at c2842edf the
       cap trips and the run never closes; with the staleness gate the run
       closes `graph stuck` inside the bound.
+  (l) the late window with an ALREADY-FAILED sibling (H1 of HOLD 7543967638,
+      port of `probe_fu2_failed_late.py`): X's child result is injected
+      `failed`, `pre` SLEEPs 1 so X has failed and retired before `tail`
+      launches, `tail` (after pre) commits-and-retires inside the terminal
+      `_live()` of the pass past its ready computation (the banked r29
+      `late` seam), `report` after tail. With the staleness gate standing
+      only before the `graph stuck` fall-through this stale pass draws
+      `blocked by failed` first: `report` never starts and run.blocked
+      names it blocked behind a durably-done node (red at 204f0c63). The
+      gate must sit ahead of EVERY terminal verdict: the late run must
+      match the no-late-window run — `report` starts and the run closes
+      `blocked by failed X` with `blocked: []`.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -1184,6 +1196,62 @@ check("legK honest totals: A twice (round 0 + C1's re-drive), C1 twice, T twice 
                      "C2": "done", "report": "pending"}
       and (rk / "rework" / "C2.json").exists(),
       (starts_k, recs_k))
+shutil.rmtree(root, ignore_errors=True)
+
+# --------------------------- leg (l): the late window with a failed sibling
+# H1 of HOLD 7543967638 (port of `probe_fu2_failed_late.py`): the staleness
+# gate must sit AHEAD OF EVERY terminal verdict, not only before the stuck
+# fall-through. With X durably failed and tail's commit-and-retire landing
+# inside the terminal `_live()` of the pass past its ready computation, a
+# gate placed late lets the same stale pass draw `blocked by failed` first:
+# report never starts and run.blocked names it blocked behind a durably-done
+# node (red at 204f0c63). With the gate ahead of the terminal verdicts the
+# late run matches the no-late-window run: report starts, and the run closes
+# `blocked by failed X` with `blocked: []`.
+FL = [{"id": "X", "type": "agent", "goal": "X-work"},
+      {"id": "pre", "type": "agent", "goal": "pre-work SLEEP 1"},
+      {"id": "tail", "type": "agent", "after": ["pre"], "goal": "OK tail"},
+      {"id": "report", "type": "agent", "after": ["tail"], "goal": "REPORT-work"}]
+root, runs, l_forced, lerr, lfire = drive_windows(
+    "failed_late_57", [dict(n) for n in FL], parked=["tail"],
+    victims=["tail"], late=True,
+    child_results={"X": {"status": "failed", "error_class": "declared_failure",
+                         "ms": 0, "error": "legL: X declared failure"}})
+o = observe(root, runs, "failed_late_57")
+rl = runs / "failed_late_57"
+exit_l = json.loads((rl / "runner_exit.json").read_text()) \
+    if (rl / "runner_exit.json").exists() else {}
+starts_l = {n: len(ev_ix(o["ev"], "node.started", node=n))
+            for n in ("X", "pre", "tail", "report")}
+blk_l = [e for e in o["ev"] if e.get("event") == "run.blocked"]
+check("legL the late window was really forced on a failed-sibling shape: "
+      "exactly one commit-and-retire inside the terminal _live() of the pass "
+      "past its ready computation, with the victim live and its pass states "
+      "unsettled at the seam",
+      l_forced and lerr is None and len(lfire) == 1
+      and isinstance(lfire[0].get("pass"), int)
+      and lfire[0]["stale_state"] in ("pending", "running"),
+      (l_forced, lerr, lfire))
+check("legL the stale pass re-passes BEFORE drawing any terminal verdict: "
+      "report starts and the closed run.blocked row is blocked [] / "
+      "unconverged [] — the no-late-window outcome (red at 204f0c63: report "
+      "never starts, blocked ['report'])",
+      len(blk_l) == 1
+      and blk_l[-1].get("failed") == ["X"]
+      and blk_l[-1].get("blocked") == []
+      and blk_l[-1].get("unconverged") == []
+      and starts_l["report"] == 1,
+      (starts_l, [ {k: e.get(k) for k in ("failed", "blocked", "unconverged")}
+                   for e in blk_l]))
+recs_l = {n["id"]: wf.node_rec(rl, n, {x["id"]: x for x in FL})[0] for n in FL}
+check("legL honest totals: every lane started exactly once, pre/tail/report "
+      "durable done, X failed, and the run closes blocked by failed X",
+      starts_l == {"X": 1, "pre": 1, "tail": 1, "report": 1}
+      and recs_l == {"X": "failed", "pre": "done", "tail": "done",
+                     "report": "done"}
+      and o["status"] == "failed"
+      and exit_l.get("reason") == "blocked by failed X",
+      (starts_l, recs_l, o["status"], exit_l.get("reason")))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
