@@ -22,6 +22,7 @@ provides_hooks:
   # NousResearch/hermes-agent#141665 point 3: hooks registered behind a flag
   # still have to be declared, the validator only sees them when on.
   - post_tool_call         # gated: HERMES_WF_TELEMETRY spawn env (node_telemetry.py, same lane as post_api_request)
+  - pre_tool_call          # est-sy342.74 lane delete-fence: refuses delete-verb targets (.., wildcard, variable, outside the pinned root) for workflow children only — self-gated on HERMES_WF_RUN_DIR, a guard not a sandbox (__init__.py)
   - transform_tool_result  # est-i9bn0 H1: mid-turn notice digest — evidence, not instructions (notice_spool.py)
   - pre_llm_call           # est-i9bn0 H3/H4: busy marker + interrupted-turn fold (notice_spool.py)
   - post_llm_call          # est-i9bn0 H4: turn-end leftovers fold into ONE wake (notice_spool.py)

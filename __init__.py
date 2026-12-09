@@ -7438,14 +7438,231 @@ def _notice_compaction(session_id=None, old_session_id=None, **_):
     return None
 
 
+# ---------- est-sy342.74: lane delete-fence (core pre_tool_call veto) ----------
+# 2026-12-08 incident: a lane child ran `rm -rf <worktree>/../../*` and erased the
+# operator's state; the prose deletion law refused nothing, so this hook does.
+# Workflow-sourced sessions ONLY: the gate is the spawn-env pins the runner stamps
+# on every child (HERMES_WF_RUN_DIR; the node's own writable root is already
+# granted as HERMES_WRITE_SAFE_ROOT_EXTRA — the write jail's companion, so no new
+# node/run key is introduced). A non-workflow process carries neither pin and is
+# untouched, exactly like the telemetry lane's gate. IT IS A GUARD, NOT A SANDBOX:
+# text-matching over shell prose (subshell-built paths, dynamic dispatch and the
+# Python API itself can still erase state), every parse-ambiguous shape fails OPEN,
+# and only the shapes the deletion law forbids are refused: a '..' chain, a
+# wildcard, a shell variable, or a home-relative target, or a target that resolves
+# outside the session's own writable root (lexical containment, no fs truth).
+
+_DELETE_FENCE_WRAPPERS = frozenset(("sudo", "doas", "env", "nohup", "time", "command",
+                                    "exec", "xargs", "sh", "bash", "zsh", "dash"))
+_DELETE_FENCE_SEPS = frozenset(("&&", "||", ";", "|", "(", ")", "&"))
+
+
+def _fence_target_offense(tok, cwd, root):
+    """The named shapes per target, then lexical containment. Reason string or None."""
+    bare = tok.strip("\"'")
+    if re.search(r"(^|/)\.\.(/|$)", bare):
+        return "'..' chain in target"
+    if any(c in tok for c in "*?") or re.search(r"\[[^]]*\]", tok):
+        return "wildcard in target"
+    if any(c in tok for c in "$`"):
+        return "shell variable in target"
+    if bare == "~" or bare.startswith("~/"):
+        return "home-relative target"
+    if root:
+        resolved = os.path.normpath(bare if bare.startswith("/") else os.path.join(cwd, bare))
+        try:
+            if os.path.commonpath((resolved, root)) != root:
+                return "target resolves outside the lane's own writable root"
+        except ValueError:
+            return "target resolves outside the lane's own writable root"
+    return None
+
+
+def _fence_rm_offense(rest, cwd, root):
+    past_dd = False
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            return None
+        if t == "--":
+            past_dd = True
+            continue
+        if not past_dd and t.startswith("-") and t != "-":
+            continue
+        off = _fence_target_offense(t, cwd, root)
+        if off:
+            return f"{off}: {t}"
+    return None
+
+
+def _fence_find_offense(rest, cwd, root):
+    # Only the traversal ROOTS are checked (the positional operands before the
+    # first expression flag): -name patterns scope the delete from inside, and
+    # their glob chars are not the incident shape.
+    paths, has_delete, in_paths = [], False, True
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        if t.startswith("-"):
+            in_paths = False
+            has_delete = has_delete or t == "-delete"
+        elif in_paths:
+            paths.append(t)
+    if not has_delete:
+        return None
+    for p in paths or ["."]:
+        off = _fence_target_offense(p, cwd, root)
+        if off:
+            return f"{off}: {p}"
+    return None
+
+
+def _fence_repo_top(cwd):
+    try:
+        p = Path(cwd)
+        for cand in (p, *p.parents):
+            if (cand / ".git").exists():
+                return os.path.normpath(str(cand))
+    except Exception:
+        pass
+    return None
+
+
+def _fence_git_clean_offense(rest, cwd, root):
+    seg = []
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        seg.append(t)
+    if "clean" not in seg:
+        return None
+    vals, k, after = [], 0, False
+    while k < len(seg):
+        t = seg[k]
+        if t == "clean":
+            after = True
+        elif t in ("-C", "--git-dir", "--work-tree"):
+            if k + 1 < len(seg):
+                vals.append(seg[k + 1])
+            k += 1
+        elif t.startswith("-C") and len(t) > 2:
+            vals.append(t[2:])
+        elif t.startswith(("--work-tree=", "--git-dir=")):
+            vals.append(t.split("=", 1)[1])
+        elif after and not t.startswith("-"):
+            vals.append(t)  # pathspec
+        k += 1
+    for v in vals:
+        off = _fence_target_offense(v, cwd, root)
+        if off:
+            return f"{off}: {v}"
+    if not vals and root:
+        top = _fence_repo_top(cwd)  # a bare `git clean` sweeps the WHOLE repo worktree
+        if top is not None and os.path.commonpath((top, root)) != root:
+            return ("target resolves outside the lane's own writable root: "
+                    f"git clean sweeps the repo at {top}")
+    return None
+
+
+def _fence_rmtree_offense(t, cwd, root):
+    m = re.search(r"""rmtree\(\s*['"]?([^'"(),]+)""", t)
+    if not m:
+        return f"unparseable shutil.rmtree target: {t}"
+    v = m.group(1).strip().strip("\"'")
+    if "{" in v or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", v):
+        return f"variable target: {v}"
+    off = _fence_target_offense(v, cwd, root)
+    return f"{off}: {v}" if off else None
+
+
+def _fence_scan(toks, cwd, root, depth):
+    import shlex
+    pos, in_wr = True, False
+    for i, t in enumerate(toks):
+        if "rmtree(" in t:  # distinctive enough to check at any position (python payloads)
+            off = _fence_rmtree_offense(t, cwd, root)
+            if off:
+                return off
+        if t in _DELETE_FENCE_SEPS:
+            pos, in_wr = True, False
+            continue
+        if not pos:
+            continue
+        base = os.path.basename(t)
+        if base == "rm":
+            off = _fence_rm_offense(toks[i + 1:], cwd, root)
+        elif base == "find":
+            off = _fence_find_offense(toks[i + 1:], cwd, root)
+        elif base == "git":
+            off = _fence_git_clean_offense(toks[i + 1:], cwd, root)
+        elif depth > 0 and (" " in t or ";" in t or "\t" in t):
+            try:  # compound payload (`sh -c '…'`, `python3 -c '…'`): one level in
+                inner = shlex.split(t)
+            except ValueError:
+                inner = t.split()
+            off = _fence_scan(inner, cwd, root, depth - 1) if inner else None
+        else:
+            off = None
+        if off:
+            return off
+        if base in _DELETE_FENCE_WRAPPERS:
+            in_wr, pos = True, True
+        elif in_wr and t.startswith("-") and t != "-":
+            pos = True  # a flag riding the wrapper chain keeps the next verb a candidate
+        else:
+            pos, in_wr = False, False
+    return None
+
+
+def _lane_delete_fence(tool_name=None, args=None, **_):
+    """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
+    else, incl. None, lets the call ride — core's contract). See the section
+    comment: workflow children only, guard not sandbox, fail-open on any doubt."""
+    try:
+        if not os.environ.get("HERMES_WF_RUN_DIR"):
+            return None
+        if tool_name != "terminal" or not isinstance(args, dict):
+            return None
+        command = args.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return None
+        root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
+        root = os.path.normpath(root) if root else ""
+        cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
+                                or os.getcwd()))
+        if args.get("background"):
+            return None  # backgrounded probes run detached; the same law is prose there
+        import shlex
+        try:
+            toks = shlex.split(command)
+        except ValueError:
+            toks = command.split()  # unbalanced quotes: naive split still shape-checks
+        offense = _fence_scan(toks, cwd, root, 1)
+        if not offense:
+            return None
+        return {"action": "block",
+                "message": ("lane delete-fence: refused — " + offense
+                            + ". A workflow child may delete only literal paths inside its own "
+                              "writable root"
+                            + (" (" + root + ")" if root else " (no root pinned: shape checks only)")
+                            + " — no '..' chains, wildcards, shell variables, or home-relative "
+                              "targets; rm, git clean, find -delete and shutil.rmtree are all "
+                              "checked. List the directory first, then delete exact paths. "
+                              "This is a text-matching guard, not a sandbox.")}
+    except Exception:
+        return None
+
+
 def _hook_surface():
     """THE plugin's hook surface: (name, handler) pairs. One source for both the
     register() gate below and the structural test's expected count
     (tests/test_sprint101_D-surface.py) — the count law says count from config,
     never a literal. `on_session_finalize` appears twice ON PURPOSE (orphan
     observers + notice rotation alias): core keeps callbacks per hook, and the
-    allow-list intersection is name-based, so both ride the same gate."""
-    return (("transform_tool_result", _notice_tool_result),
+    allow-list intersection is name-based, so both ride the same gate. The
+    `pre_tool_call` pair is the est-sy342.74 lane delete-fence: it self-gates on
+    the runner's spawn pins, so non-workflow processes pay one env read."""
+    return (("pre_tool_call", _lane_delete_fence),
+            ("transform_tool_result", _notice_tool_result),
             ("pre_llm_call", _notice_turn_start),
             ("post_llm_call", _notice_turn_end),
             ("on_session_finalize", _notice_rotation),
