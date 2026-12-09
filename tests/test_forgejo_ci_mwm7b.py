@@ -82,13 +82,18 @@ check("gates sweeps with the forge-only helper", "python3 .forgejo/scripts/ledge
 # Every step of a job can read whatever that job holds (host mode: one uid, one
 # container, steps in sequence), so the forge workflows name only narrow
 # secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
-# else; GH_READ_TOKEN reads GitHub. A site-admin token here is readable by
-# every test the suite runs.
-ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN", "GH_READ_TOKEN"}
+# else. A site-admin token here is readable by every test the suite runs, and
+# so is any GitHub token: the PR-tag audit reads the forge's own PRs with the
+# job token instead.
+ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN"}
 for path, text in ((CI, ci), (IMG, img)):
     named = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", text))
     check(f"{path.name}: only narrow secrets ({sorted(ALLOWED_SECRETS)})", named <= ALLOWED_SECRETS,
           f"names {sorted(named - ALLOWED_SECRETS)}")
+check("the PR-tag audit reads this forge's PRs with the job token, not a GitHub token",
+      re.search(r'^\s+FORGE_TOKEN: \$\{\{ github\.token \}\}$', ci, re.M) is not None
+      and 'pr_tag_audit.py --repo "$GITHUB_REPOSITORY" --forge "$GITHUB_SERVER_URL"' in ci
+      and "GH_TOKEN" not in ci and "GH_READ_TOKEN" not in ci)
 check("the image push logs in as the token's own user",
       re.search(r"^\s+REGISTRY_USER: hwci-publish$", img, re.M) is not None and "forge_api_bot" not in img + ci)
 

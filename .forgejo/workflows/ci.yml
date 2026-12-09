@@ -185,9 +185,11 @@ jobs:
             exit 1; }
 
       - name: "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"
+        # The forge is trunk (est-mwm7b R5), so `(open PR #NN)` tags name this
+        # forge repo's PRs. The job's own token reads them; no GitHub credential.
         env:
-          GH_TOKEN: ${{ secrets.GH_READ_TOKEN }}
-        run: python3 scripts/pr_tag_audit.py --repo jacobhausler/hermes-workflows
+          FORGE_TOKEN: ${{ github.token }}
+        run: python3 scripts/pr_tag_audit.py --repo "$GITHUB_REPOSITORY" --forge "$GITHUB_SERVER_URL"
 
       - name: Drop this run's ledgers (green only)
         if: success()
