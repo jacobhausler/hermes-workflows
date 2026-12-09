@@ -18,7 +18,9 @@ ledger, the POSTs the owner's core received, and wall time):
     worker (RED on main, where the caller returns only after the transport
     releases, and the record opens notified:True BEFORE any POST exists).
   * The handed-off delivery is the synchronous shape field-for-field: same
-    instance id, same text, same tri-state row, later wall time only.
+    instance id, same text, same tri-state row, later wall time only. The one
+    normalised field is the inert `run_dir=` pointer's PATH (est-iftr3: the two
+    twins sit under different parents); its presence is still compared.
   * Fairness is per-record: each scan attempts every open record once in
     sorted(rid) order, and a re-offered failure cannot move anything — B is
     delivered despite repeated A re-offers, and A gets no attempt inflation.
@@ -68,6 +70,7 @@ Run: cd tests && python3 test_notice_drain_sy34236.py
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -171,10 +174,25 @@ def commit_failed(r, node_id, ecls="agent_failed"):
 
 
 VOLATILE = {"ts", "admission_id"}
+# est-iftr3 (hold 7556693545 B2): the notify tuple change puts an inert
+# `run_dir="<dir>"` pointer into node.action_required text. The two twins this
+# leg compares live under DIFFERENT parents (sync/ vs handoff/), so the
+# pointer's VALUE is per-dir while the row's content stays the contract.
+# Normalise the path inside any string field only: the field's presence and its
+# position in the protocol segment are still compared, so a payload that ever
+# loses the pointer goes red again.
+RUN_DIR_PTR = re.compile(r' run_dir="[^"]*"')
 
 
 def shape(row):
-    return {k: v for k, v in sorted(row.items()) if k not in VOLATILE}
+    out = {}
+    for k, v in row.items():
+        if k in VOLATILE:
+            continue
+        if isinstance(v, str):
+            v = RUN_DIR_PTR.sub(' run_dir="<run>"', v)
+        out[k] = v
+    return dict(sorted(out.items()))
 
 
 AG = [{"id": "x", "type": "agent", "goal": "g"}]
@@ -218,7 +236,8 @@ try:
           len(handed) == 1 and handed[0].get("delivered") is True, str(handed))
     check("the notice outcome rows are UNCHANGED IN CONTENT: the handed-off "
           "delivery equals the synchronous shape field-for-field (same "
-          "instance id, same text; only ts moved)",
+          "instance id, same text; only ts and the run_dir pointer's path "
+          "moved)",
           len(handed) == len(refd) == 1 and shape(handed[0]) == shape(refd[0]),
           f"handed={handed[:1]} ref={refd[:1]}")
     check("a settled verdict closes the record (notified flips True)",

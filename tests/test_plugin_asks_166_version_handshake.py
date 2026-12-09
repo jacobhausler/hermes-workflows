@@ -49,7 +49,13 @@ sys.path.insert(0, str(ROOT))
 _STATE_PARENT = Path(os.environ.get("WF_TEST_SANDBOX_ROOT") or tempfile.gettempdir())
 _STATE_PARENT.mkdir(parents=True, exist_ok=True)
 HOME = Path(tempfile.mkdtemp(prefix="home_166-", dir=_STATE_PARENT))
-env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(HOME / "fake_166.log"))
+# est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
+# WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
+# run.json and the runner's wake seam suppress the whole owner-wake class with
+# reason `test_scratch` (est-xfcps) — hermetic fixture runs must never page live
+# seats, independent of the ambient WF_OWNER_SESSION fence.
+env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(HOME / "fake_166.log"),
+           WF_TEST_SCRATCH="1")
 FAKE = str(BUILD / "fake")
 
 fails = 0
@@ -117,6 +123,13 @@ os.environ["HERMES_WF_HERMES_BIN"] = FAKE
 # POSTs, zero notices, pane-only. Precedent: test_blocked_legibility_100,
 # test_convoy_splice_ij0.
 os.environ["WF_OWNER_SESSION"] = ""
+# est-iftr3 (hold 7556693545 B1): the launch-env dict above reaches only the
+# `wf.py run` subprocesses. Every run this fixture arms is armed through the
+# in-process door, and act_run decides the committed `ephemeral_test` stamp from
+# the DOOR's own process env — so the opt-in is pinned here as well, exactly as
+# test_unconditional_version_stamp.py does it. Leg (9) is the check that fails
+# without it.
+os.environ["WF_TEST_SCRATCH"] = "1"
 
 spec = importlib.util.spec_from_file_location("asks166_door", ROOT / "__init__.py")
 door = importlib.util.module_from_spec(spec)
@@ -298,6 +311,38 @@ mid_write = sorted(p.name for p in (HOME / "workflows").glob("*")
                    if p.is_dir() and (p / "graph.json").exists() and run_open(p))
 check("(8) no run dir in the fixture's own tree was left mid-write",
       not mid_write, json.dumps(mid_write))
+
+# ---- (9) est-iftr3 (#763 ask a, hold 7556693545 B1): the opt-in reaches the
+# ---- runs the DOOR ARMS. act_run commits `ephemeral_test` from the door's OWN
+# ---- process env (__init__.py act_run), so a launch-env dict — which only the
+# ---- `wf.py run` subprocesses ever see — leaves every armed run unstamped and
+# ---- its wake on the delivery path (the hold's probe recorded 4 `delivered:false`
+# ---- run.done rows with no `suppressed`). RED at f26cf707 for all three runs.
+# ---- The suppression below must rest on the COMMITTED fact, never on the ambient
+# ---- WF_OWNER_SESSION="" fence leg (2) pins, so the env marker is lifted from the
+# ---- decision call and restored: wf._wake_test_scratch's env fallback may not
+# ---- launder a missing stamp.
+import wf as _wf9
+_ARMED9 = [x for x in (real.get("run_id"),
+                       (bad6 if isinstance(bad6, dict) else {}).get("run_id"),
+                       rid7) if x]
+check("(9) the probe covers the three runs the door armed",
+      len(_ARMED9) == 3, json.dumps(_ARMED9))
+for _rid9 in sorted(_ARMED9):        # sorted(): the printed row order is stable across runs
+    _rd9 = HOME / "workflows" / _rid9
+    _m9 = json.loads((_rd9 / "run.json").read_text())
+    check(f"(9) armed run {_rid9} run.json carries the ephemeral_test stamp",
+          isinstance(_m9.get("ephemeral_test"), dict), json.dumps(_m9)[:200])
+    _held9 = os.environ.pop("WF_TEST_SCRATCH", None)
+    try:
+        _sup9 = _wf9._wake_suppression(_rd9, "run.done", None,
+                                       json.loads((_rd9 / "graph.json").read_text()))
+    finally:
+        if _held9 is not None:
+            os.environ["WF_TEST_SCRATCH"] = _held9
+    check(f"(9) armed run {_rid9} wake is suppressed as test_scratch",
+          _sup9 == "test_scratch", repr(_sup9))
+
 shutil.rmtree(HOME, ignore_errors=True)
 time.sleep(0.5)   # one runner tick: enough for a writer that escaped leg (8) to land
 check("(8) no fixture writer outlived the teardown (state root stays gone)",
