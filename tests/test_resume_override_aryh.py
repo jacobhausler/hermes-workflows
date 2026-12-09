@@ -437,7 +437,8 @@ _f10 = _c10.execute("select model, provider from sessions where title=?",
 _c10.close()
 check("T10 the '#a1' row froze on the AUTHORED route, not the seat default",
       _f10 == (MODEL, PROV), _f10)
-check("T10 a KEEPER dispatch carries no strip stamp (honest absence, not an empty dict)",
+check("T10 the OPEN-face dispatch carries no strip stamp at all — honest absence, "
+      "not an empty dict, so a reader cannot mistake it for a drop with lost detail",
       "resume_strip" not in res10c, res10c)
 
 # ---- T11: the bounded retry has teeth (est-orcj9.596 item 2; mutation M3) -----
