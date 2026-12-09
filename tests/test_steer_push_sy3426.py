@@ -515,7 +515,12 @@ check("b/real timeout: the reply names 'may have reached the live child' and nev
       "'not delivered' (steer_push timeout contract)",
       "may have reached the live child" in out.get("delivery", "")
       and "push tried, not delivered" not in out.get("delivery", "")
-      and " not delivered" not in out.get("delivery", ""),
+      and " not delivered" not in out.get("delivery", "")
+      # est-sy342.98 F4 (surviving mutation): the timeout reply's push_reason
+      # was unpinned — dropping it left this file ALL PASS (87/87, measured).
+      # The bounded code is part of the timeout contract: the caller must be
+      # able to tell 'push timed out' from any other tried-miss reason.
+      and "push_reason: push timed out" in out.get("delivery", ""),
       json.dumps(out))
 
 # ================= (c) every refusal: seam zero calls, nothing written =================
