@@ -701,8 +701,8 @@
   },
   {
     "case": "test_fail_closed_f1w4u.py",
-    "wall_s": 6.4,
-    "timeout_s": 20
+    "wall_s": 13.9,
+    "timeout_s": 42
   },
   {
     "case": "test_failed_events_77.py",
@@ -1350,6 +1350,11 @@
     "timeout_s": 1
   },
   {
+    "case": "test_notice_batch_i9bn0.py",
+    "wall_s": 11.7,
+    "timeout_s": 36
+  },
+  {
     "case": "test_notice_deferred_handoff_sy342.py",
     "wall_s": 1.7,
     "timeout_s": 6
@@ -1476,8 +1481,8 @@
   },
   {
     "case": "test_papercuts_0922b.py",
-    "wall_s": 7.5,
-    "timeout_s": 23
+    "wall_s": 14.2,
+    "timeout_s": 43
   },
   {
     "case": "test_params_contract_bwv0h.py",
@@ -1613,6 +1618,11 @@
     "case": "test_proctree_identity_80.py",
     "wall_s": 2.0,
     "timeout_s": 6
+  },
+  {
+    "case": "test_proctree_nonleader_40zxg24.py",
+    "wall_s": 0.6,
+    "timeout_s": 2
   },
   {
     "case": "test_profile_home_0928.py",
