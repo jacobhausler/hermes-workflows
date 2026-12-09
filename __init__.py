@@ -5937,6 +5937,10 @@ def act_steer(args):
                     + ("the timed-out push may have reached the live child"
                        if pushed.get("timed_out")
                        else "the push did not deliver"))
+                # est-sy342.98 F2: the queued reply and the steer.queued event
+                # carry a tried push's bounded code as a field; the mid-push-
+                # amend refusal said it in prose only — ride the field too.
+                _stale["push_reason"] = pushed.get("reason")
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
