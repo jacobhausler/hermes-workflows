@@ -328,7 +328,7 @@ check("T8 fold: missing db is definitive absence, NOT uncertainty (first creatio
       wf._resume_face_strip_evidence("wf:x:never#a0", ghost) is False)
 check("T8 fold: a row at ANY readable home is True (re-entry strips)",
       wf._resume_face_strip_evidence("wf:aryh-resume:pinned#a0", ghost) is True)
-check("T8 fold: an unreadable home on a resume face outranks another home's no-row answer",
+check("T8 fold: an unreadable home makes the answer None — absence at another home cannot disprove presence behind an unreadable db",
       wf._resume_face_strip_evidence("wf:x:never#a0", bad, runner_home=HOME) is None)
 
 # ---- T9/T10: cure (a) — the closed face is gated on a prior dispatch ----------
@@ -356,8 +356,9 @@ def _hold_exclusive(home, hold_s):
 
 # T9: the reviewer's probe C — a FIRST CREATION whose probed db is unreadable
 # must keep the authored pair (origin/main's face). Unreadable here = the
-# ghost profile's corrupt db (T8 law: it outranks the runner home's no-row
-# answer); no spawn-ledger row exists because this run never dispatched.
+# ghost profile's corrupt db (T8 law: one unreadable home answers None even when
+# another home answers no-row); no spawn-ledger row exists because this run never
+# dispatched.
 r9 = mkrun("aryh-create-unreadable")
 n9 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
 res9 = wf.run_child(META(r9), n9, {"pinned": n9}, "do the work", "", None,
