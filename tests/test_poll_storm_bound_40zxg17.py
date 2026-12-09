@@ -47,22 +47,17 @@ This test pins, deterministically:
      daemon poller (no fake clock): the fake log shows all EIGHT fan launches
      before anything else (est-sy342.24: the leg may not pass on a runner that
      never spawned its fan); inside an aligned all-cooking window the
-     runner's state.db connects stay under the FOLD LAW CEILING (est-sy342.95
-     replaced the old rate bet "<= 2/s", which sat BELOW the production retry
-     ceiling and flaked at 3.0-4.0/s on loaded CI hosts — five observed
-     hosted reds, two on main, green on rerun): at most 3 connects per fold
-     cycle (the bounded retry ladder leg C pins exactly) times
-     floor(window/BUDGET_CUE_POLL_S)+1 cycles that can start in any window,
-     printed with its measured margin. The leg carries a deterministic
-     in-process slow-host knob, POLL_STORM_SQLITE_FAIL=N: every state.db
-     connect in the runner raises 'database is locked' unless its attempt
-     index is a multiple of N (N=1: every fold burns the full ladder — the
-     observed CI shape), and the bound holds at every N while the
-     width-proportional fold storm (pre-fix ~8/s; h2: 24,451 -> 10,039 read
-     syscalls/s once the fold stops multiplying) breaks it. The fan still
-     settles done, and /proc table probes are REPORTED, not bounded — the
-     ride-less watch walks once per spawn per tick on purpose; leg D pins
-     that floor.
+     runner opens state.db <= 2x per second (pre-fix: ~8/s,
+     width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
+     stops multiplying), printed with its measured value and margin; the fan
+     still settles done, and /proc table probes are REPORTED, not bounded —
+     the ride-less watch walks once per spawn per tick on purpose; leg D pins
+     that floor. (est-sy342.95: the hosted 3.0-4.0/s reds that flaked this
+     leg — five on unrelated heads, two on main, green on rerun — were the
+     probe's own buffered flush DUPLICATING ROWS when a slow host widened
+     its write-then-clear window, not extra connects; the flush is now
+     atomic, so the rate bet rides the real count again.
+     PROBE_FLUSH_DELAY / PROBE_ATOMIC=0 re-run both shapes on demand.)
   C  SQLite-contention regression at the REAL seam (review #777 round 4): a
      REAL exclusive rollback-journal writer holds the fixture state.db while
      monitor-path cue polls open ZERO connections (the must_fix: the poll
@@ -259,7 +254,6 @@ try:
         "import sqlite3, os, time, json, atexit, threading\n"
         "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]; _LK=threading.Lock()\n"
         "_D=float(os.environ.get('PROBE_FLUSH_DELAY') or 0)\n"
-        "_K=int(os.environ.get('POLL_STORM_SQLITE_FAIL') or 0)\n"
         "def _fl0():\n"
         "    try:\n"
         "        with open(_F,'a') as f:\n"
@@ -276,15 +270,12 @@ try:
         "        if _D: time.sleep(_D)\n"
         "    except OSError: pass\n"
         "if os.environ.get('PROBE_ATOMIC','1')=='0': _fl=_fl0\n"
-        "_c=sqlite3.connect\n_n=[0]\n"
+        "_c=sqlite3.connect\n"
         "def _conn(*a,**k):\n"
         "    t=str(a[0]) if a else str(k.get('database',''))\n"
         "    if 'state.db' in t:\n"
         "        _B.append({'t':time.time(),'pid':os.getpid(),'kind':'sqlite'})\n"
         "        if len(_B)>=200: _fl()\n"
-        "        if _K>0:\n"
-        "            _n[0]+=1\n"
-        "            if _K==1 or _n[0]%_K: raise sqlite3.OperationalError('database is locked')\n"
         "    return _c(*a,**k)\n"
         "sqlite3.connect=_conn\n"
         "_l=os.listdir\n"
@@ -357,30 +348,24 @@ try:
     walks_s = sum(1 for e in win if e["kind"] == "procwalk") / dt
     print(f"  measured: syscr/s={syscr_s:.0f} state.db_opens/s={opens_s:.1f} "
           f"proc_table_probes/s={walks_s:.1f} (window {dt:.1f}s, width {n_items})")
-    # est-sy342.95: B1 is a LAW CEILING, not a rate estimate. The old bet
-    # ("opens <= 2/s") sat BELOW the production retry ceiling — child_metrics
-    # folds take at most 3 connects per cycle (the bounded ladder leg C pins
-    # exactly), so ANY CI contention that made folds retry measured 3.0-4.0/s
-    # and reddened this leg five times on unrelated heads, green on rerun.
-    # A slow host moves a rate; it cannot move the ceiling: the poller sleeps
-    # BUDGET_CUE_POLL_S between folds, so at most floor(dt/POLL_S)+1 cycles
-    # can reach a window of length dt, each contributing at most the retry
-    # ladder's 3 connects. The width-proportional storm breaks this bound at
-    # ANY window length (8 monitor-path folds/cycle at width 8); the
-    # injected slow host (POLL_STORM_SQLITE_FAIL, every level) cannot.
-    _cycles = int(dt // wf.BUDGET_CUE_POLL_S) + 1     # +1: the boundary cycle
-    _b1_bound = 3 * _cycles                           # 3: the retry ladder (leg C)
-    print(f"  B1: connects={n_opens} over {dt:.2f}s = {opens_s:.1f}/s; law bound="
-          f"{_b1_bound} (cycles<={_cycles} x retry-ceil 3); margin={_b1_bound - n_opens} "
-          f"connects ({(_b1_bound - n_opens) / _b1_bound * 100:.0f}% of bound); "
-          f"injected slow host POLL_STORM_SQLITE_FAIL="
-          f"{os.environ.get('POLL_STORM_SQLITE_FAIL') or '0 (none)'}")
-    check("B1 state.db opens stay within the fold law at width 8: <= 3 connects per "
-          "fold cycle (+1 boundary cycle) over the window — the width-proportional "
-          "storm (~8/s pre-fix, one fold per capped monitor) breaks it; a slow host's "
-          "bounded retry grind cannot (est-sy342.95: replaced the <= 2/s rate bet that "
-          "flaked under CI contention)",
-          n_opens <= _b1_bound, f"connects={n_opens} bound={_b1_bound} ({opens_s:.1f}/s)")
+    # est-sy342.95 (review HOLD 7552877831): main's <= 2/s rate bet, restored
+    # exactly. The hosted 3.0-4.0/s reds were never extra connects — the
+    # probe's non-atomic flush rewrote the whole buffer k times whenever a
+    # slow host widened the write-then-clear window, so opens AND /proc
+    # probes scaled by the SAME integer (hosted artifacts: opens
+    # 1.0/2.0/3.0/4.0 per s tracked probes 29/57/81/114 per s). The atomic
+    # flush removes that multiplier; a slow host can no longer move this leg.
+    # The bound-15 "fold law ceiling" the first pass shipped with defended a
+    # retry-ladder failure this leg never sees (the fan children run QSLEEP 8
+    # and never write state.db, so child_metrics' ladder cannot fire here) —
+    # dropped, knob and all. PROBE_FLUSH_DELAY/PROBE_ATOMIC=0 re-run the
+    # duplicating shape on demand: old flush RED below the restored bound,
+    # fixed flush GREEN strictly above the failing delay.
+    _b1_bound = 2.0 * dt                      # <= 2/s == 8 connects in a 4 s window
+    print(f"  B1: connects={n_opens} over {dt:.2f}s = {opens_s:.1f}/s; bound=2.0/s "
+          f"({_b1_bound:.0f} connects in window); margin={_b1_bound - n_opens:.1f} connects")
+    check("B1 state.db opens stay <= 2/s at width 8 (pre-fix: ~8/s, width-proportional)",
+          opens_s <= 2.0, f"{opens_s:.1f}/s")
     check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 8: 24451/s, "
           "width 20: 41650/s — the fold leg; the walk leg h2-measured ~10k/s width-flat)",
           syscr_s <= 15000, f"{syscr_s:.0f}/s")
