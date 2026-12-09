@@ -327,7 +327,11 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # behaviour, no authoring-grammar change => feature floor, per the
                        # plan's "ships in the next 2.x minor" row. Retires itself when the
                        # next cut folds the fragment.
-                       "889": "minor"}
+                       "889": "minor",
+                       # est-b9s2o (#912): the dispatch door verb is new authoring
+                       # and operator surface — new action + param keys => feature
+                       # floor. Retires itself when the next cut folds the fragment.
+                       "912": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()

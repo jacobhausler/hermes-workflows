@@ -860,8 +860,8 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
-        "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "dispatch", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); dispatch=batch; list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "run_id": {"type": "string", "description": "Run id (required for every action except run/start/dispatch/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
         "from": {"type": "string", "description": "run: library graph name to replay (instead of graph or graph_path)."},
@@ -916,6 +916,11 @@ WORKFLOW_PARAMS = {
         "runs_roots": {"type": "array", "items": {"type": "string"}, "description": "gc (optional): explicit run roots to scan; omit = the pair list() reads (resolved runs_root + legacy launch root). Only dirs matching the run-id shape ^\\d{8}-\\d{6}- are ever deleted — every other entry (library, dot-state, dash-date residue) is reported, never touched."},
         "cold_store": {"type": "string", "description": "gc (optional, default <runs_root>/gc-archive): where metadata tars land (one <run-id>.tar.gz + .sha256 sidecar per sealed run, hash verified by re-read BEFORE any deletion). The dir itself is never a scan candidate."},
         "protect": {"type": "array", "items": {"type": "string"}, "description": "gc (optional): run-dir names to skip whole (the folded pin law); a .owner-held / OWNER_HELD marker inside any run dir protects it with no argument at all."},
+        "items": {"type": "array", "description": "dispatch (required): the batch — a non-empty list, admitted IN LIST ORDER (insertion order is the contract, collapse-to-one law). Each element is a string (its own key) or an object: `key` names it (else the canonical JSON of the whole object does), `run_context` merges OVER the materialized run_context_template for that item, `name` overrides the run name, and any other field is readable to a {item.field} placeholder. Scalars take their canonical JSON as the key. Answer: one typed row per item (`{item, run_id, state: admitted|held|refused, reason}`; held reasons door-wait / seat-wait / dedup) — a batch with held rows is still `ok:true`, and admitted items are ordinary runs; full shape incl. the one park, `no_park` and the CLI: references/grammar.md §Dispatch."},
+        "run_context_template": {"type": "object", "description": "dispatch (optional): the per-item run_context template. String leaves may embed `{item}` (the item key) or `{item.field}` (one field of an object item; non-strings ride as canonical JSON text); an unknown or malformed field ask refuses THAT item typed (`dispatch_item_template`), never the batch. Containers recurse for placeholder purposes, but run's own law stays whole: the run_context map admits only non-empty string VALUES, so a template carrying a dict/int/list leaf refuses that ONE item with run's own typed message (propagated verbatim, never softened) — the portable template is a map of string leaves. The materialized dict then binds exactly what `run` binds — graph `params` contracts and {run.KEY} placeholders included; dispatch adds no second binder."},
+        "lane_key_template": {"type": "string", "description": "dispatch (optional): per-item lane key; may embed `{item}`/`{item.field}` like the context template. DEFAULT derives `<team>/dispatch-<slug>-<sha12-of-item-key>` (or no team prefix) so a re-dispatch of an unfinished item dedupes to one held-dedup row naming the incumbent — run's lane law verbatim. Pass the EMPTY STRING to disable dedup (every dispatch spawns)."},
+        "wait_s": {"type": "number", "description": "dispatch (optional, default 120 — the gate's own red-park ceiling — capped at 600): the ONE batch park's budget, shared across the whole call and taken INSIDE the existing admission gate (_door_gate_wait: its own park slice, re-read, and probe law, never a second scheduler). It bounds the door-wait only; seat-wait and dedup rows report immediately (the seat pool's own pacing lives in the runners). 0 is the no-park shape."},
+        "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key makes the retry dedupe-safe."},
     },
     "required": ["action"],
 }
@@ -6938,6 +6943,380 @@ def act_redrive(args):
             "hint": "runner relaunched detached; completed receipts stand and the run resumes from "
                     "them — watch with status/wait; transitions wake the owner session on their own"}
 
+# ---------- #692 slice 3: dispatch — the engine's batch launch ----------
+# ONE door call admits N item runs through act_run's OWN pipeline (every gate,
+# lane dedup, durability proof, detached spawn): a consumed admission is an
+# ordinary run in every read surface, and the batch layer adds exactly two
+# things — {item}/{item.field} template materialization and ONE bounded wait
+# taken inside the engine's existing admission gate (wf._door_gate_wait), never
+# a second scheduler. Seat pressure, the door knob and that wait are read in a
+# SHORT-LIVED wf.py PROCESS (`wf.py dispatch-gate`), the same shape by which a
+# launch runs `wf.py run`: the door must not import the runner at all (the
+# import-purity contract), so the batch never holds a copy of a runner law —
+# it asks the runner's own code and reports what came back. A blocked item
+# reports a typed held row (door-wait vs seat-wait vs dedup) instead of a
+# doomed run directory.
+DISPATCH_GATE_MARGIN_S = 15.0    # spawn + I/O slack on top of the park budget
+
+def _dispatch_gate_child(req):
+    """Ask the runner's own admission code (the `dispatch-gate` arm beside this
+    verb's CLI arm) in a short-lived child. Returns (answer, None) on a
+    well-formed reply, (None, "absent") when no wf.py sits beside this door — a
+    partial-tree copy, where the caller fails open to the plain fan exactly as
+    WORKFLOW_DOOR=off means — and (None, reason) for a child that was missing,
+    crashed, timed out or printed garbage. The two failure kinds are separated
+    on purpose: a dead probe is NEVER reported as an admission, and the door
+    carries no in-process copy of a runner law that could answer instead.
+    The child's env pins the resolution the door already made (HERMES_HOME,
+    WF_RUNS_ROOT), so the child's `_seats_dir()` is the ledger this door reads.
+    Timeout = the park budget plus a margin: a child that outran the gate's own
+    bound is a dead child, not a slow one."""
+    wf = Path(__file__).resolve().parent / "wf.py"
+    if not wf.is_file():
+        return None, "absent"
+    timeout = float(req.get("wait_s") or 0) + DISPATCH_GATE_MARGIN_S
+    try:
+        cp = subprocess.run([sys.executable, str(wf), "dispatch-gate",
+                             json.dumps(req)],
+                            capture_output=True, text=True, timeout=timeout,
+                            cwd=str(HERE),
+                            env={**os.environ,
+                                 "HERMES_HOME": str(_common.hermes_home()),
+                                 "WF_RUNS_ROOT": str(runs_root())})
+    except Exception as exc:            # timeout, OSError, decode fault
+        return None, f"{type(exc).__name__}: {exc}"
+    if cp.returncode != 0:
+        return None, f"exit {cp.returncode}: {(cp.stderr or '').strip()[-200:]}"
+    for line in reversed((cp.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                out = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(out, dict) and out.get("ok"):
+                return out, None
+    return None, f"no JSON answer on stdout: {(cp.stdout or '')[-120:]!r}"
+
+DISPATCH_PARK_DEFAULT_S = 120.0    # _DOOR_PARK_MAX_S: the gate's own red-park ceiling
+DISPATCH_PARK_MAX_S = 600.0        # the documented knob cap
+DISPATCH_BATCH_TTL_S = 86400       # park-event scratch dirs are one-day, self-reaping
+_DISPATCH_TPL_FIELD = re.compile(r"\{item(?:\.([^{}]*))?\}")
+
+def _dispatch_field_name(fld):
+    """A field ask is a simple name ([A-Za-z0-9_-]+); anything else inside
+    {item.…} is a typo, and the honest answer to a typo is the typed refusal,
+    never silent literal text (4c.8)."""
+    return fld is not None and re.fullmatch(r"[A-Za-z0-9_-]+", fld) is not None
+
+def _dispatch_key(value):
+    """The item's dedup key: a string item IS its key; an object with a
+    non-empty string `key` takes it; every other JSON scalar and every object
+    without an explicit key take their canonical JSON (the one spelling two
+    processes always agree on)."""
+    if isinstance(value, str):
+        return value
+    if (isinstance(value, dict) and isinstance(value.get("key"), str)
+            and value["key"].strip()):
+        return value["key"]
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+def _dispatch_sub_leaf(text, key, item):
+    """Substitute {item} / {item.field} inside one template string leaf. A
+    dict item's {item} rides the KEY (explicit or canonical), {item.field}
+    reads the item's own field verbatim when a string, canonical JSON when
+    not; an unknown field or a field ask on a scalar item names THAT item —
+    never a silent empty string (4c.8: honest refusal over fabricated text).
+    Returns (text, None) or (None, reason)."""
+    bad = [None]
+    def _one(m):
+        fld = m.group(1)
+        if fld is None:
+            return key
+        if not _dispatch_field_name(fld):
+            bad[0] = f"unknown item field {fld!r}"
+            return m.group(0)
+        if not isinstance(item, dict) or fld not in item:
+            bad[0] = f"unknown item field {fld!r}"
+            return m.group(0)
+        v = item[fld]
+        return v if isinstance(v, str) else json.dumps(
+            v, sort_keys=True, separators=(",", ":"))
+    out = _DISPATCH_TPL_FIELD.sub(_one, text)
+    if bad[0]:
+        return None, bad[0]
+    return out, None
+
+def _dispatch_materialize(tpl, key, item):
+    """Deep-copy the template with every string leaf substituted. Containers
+    recurse; non-string leaves ride unchanged (exactly what `run` binds for a
+    literal run_context). Returns (value, None) or (None, reason)."""
+    if isinstance(tpl, dict):
+        out = {}
+        for k, v in tpl.items():
+            mv, err = _dispatch_materialize(v, key, item)
+            if err:
+                return None, err
+            out[k] = mv
+        return out, None
+    if isinstance(tpl, list):
+        out = []
+        for v in tpl:
+            mv, err = _dispatch_materialize(v, key, item)
+            if err:
+                return None, err
+            out.append(mv)
+        return out, None
+    if isinstance(tpl, str):
+        return _dispatch_sub_leaf(tpl, key, item)
+    return tpl, None
+
+def _dispatch_batch_dir(batch_id):
+    """<runs_root>/dispatch/<batch-id>/ — the park-event scratch home. The
+    dir never matches the run-id shape, so the gc census reports it, never
+    treats it as a run; every dispatch call sweeps siblings past their TTL
+    (name-shaped ^d\\d{14}-<pid>$, one day old, only ever holding
+    events.jsonl), which is what keeps the surface bounded. Fail-open in
+    every direction: no dir, no park, plain fan."""
+    root = runs_root() / "dispatch"
+    now = time.time()
+    try:
+        for p in root.iterdir() if root.is_dir() else []:
+            try:
+                if (p.is_dir() and re.fullmatch(r"d\d{14}-\d+", p.name)
+                        and now - p.stat().st_mtime > DISPATCH_BATCH_TTL_S):
+                    shutil.rmtree(p, ignore_errors=True)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    d = root / batch_id
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return d
+
+def act_dispatch(args):
+    """#692 slice 3: batch launch with metered admission. graph (| graph_path |
+    from) + items + optional run_context_template / lane_key_template; every
+    item is admitted by calling act_run itself, so the whole run admission
+    pipeline applies VERBATIM (validate-style single pipeline: includes,
+    defaults bake, params contract, policy, route resolve/enforcement, lane
+    dedup, durability proof, detached spawn, watchdog arm). Pressure is read
+    once per call from the estate's own ledgers; the default-mode wait is ONE
+    park inside the existing gate, so the engine still has exactly one
+    scheduler. no_park (or wait_s:0) is the fan-and-report shape for cron
+    drivers: read once, admit what passes NOW, report the rest as held rows."""
+    items = args.get("items")
+    if not isinstance(items, list) or not items:
+        return {"error": "dispatch needs a non-empty `items` list "
+                         "(strings, JSON scalars, or objects; admitted IN LIST ORDER)",
+                "error_type": "dispatch_items",
+                "example": {"action": "dispatch", "graph": {"name": "audit", "nodes": [
+                                {"id": "a", "type": "agent", "goal": "audit {item}"}]},
+                            "items": ["alpha", {"key": "beta", "path": "srv/beta"}]}}
+    tpl = args.get("run_context_template")
+    if tpl is not None and not isinstance(tpl, dict):
+        return {"error": "dispatch run_context_template must be an object",
+                "error_type": "dispatch_template"}
+    lkt = args.get("lane_key_template")
+    if lkt is not None and not isinstance(lkt, str):
+        return {"error": "dispatch lane_key_template must be a string "
+                         "(\"\" disables dedup)", "error_type": "dispatch_template"}
+    wait_s = args.get("wait_s", DISPATCH_PARK_DEFAULT_S)
+    if isinstance(wait_s, bool) or not isinstance(wait_s, (int, float)) or wait_s < 0:
+        return {"error": f"dispatch wait_s must be a number 0..{int(DISPATCH_PARK_MAX_S)}",
+                "error_type": "dispatch_wait"}
+    wait_s = min(float(wait_s), DISPATCH_PARK_MAX_S)
+    no_park = args.get("no_park")
+    if no_park is not None and not isinstance(no_park, bool):
+        return {"error": "dispatch no_park must be a boolean", "error_type": "dispatch_flags"}
+    team = args.get("team")
+    bad = _team_args_error({"team": team}) if team is not None else None
+    if bad:
+        return bad
+    graph, bad = _input_graph(args, library=True)
+    if bad:
+        return bad
+    if graph is None:
+        return {"error": "dispatch needs graph, graph_path or from=<library name>"}
+    src = {k: args[k] for k in ("graph_path", "from") if args.get(k) is not None} \
+        or {"graph": args.get("graph")}
+    # The graph name feeds the derived lane keys — read it the way act_run will
+    # (args name overrides graph.name overrides "workflow"), without baking.
+    gname = args.get("name") or graph.get("name") or "workflow"
+    if not isinstance(gname, str) or not gname.strip():
+        return {"error": "dispatch name must be a non-empty string"}
+
+    # -- pressure read: the estate's own numbers, never a private guess ------
+    # One short-lived `wf.py dispatch-gate` child answers the pool and the door
+    # knob with the RUNNER's own code; the door keeps no in-process copy of a
+    # runner law to drift against.
+    parked = {"waited_s": 0.0, "outcome": None}
+    door_blocked = seat_blocked = False
+    door_err = None
+    door = _common.door_view(_common.door_ledger_path())
+    seats_view = None
+    probe, probe_why = _dispatch_gate_child({"wait_s": 0.0})
+    if probe is None and probe_why != "absent":
+        # A dead probe is not an empty pool and never an admission: refuse the
+        # whole call, having launched nothing, rather than guess pressure.
+        return {"error": "dispatch could not read the admission gate: the "
+                        f"`wf.py dispatch-gate` probe failed ({probe_why}); "
+                        "nothing was launched — re-dispatch, or bypass the gate "
+                        "read with WORKFLOW_DOOR=off",
+                "error_type": "dispatch_gate"}
+
+    def _seat_state(pr):
+        """Apply one probe answer to the seat view. `pr` None (a probe that died
+        mid-batch) KEEPS the last honest numbers: inventing room would report an
+        admission the pool may not have, and each item's own runner still meters
+        admission through the same gate."""
+        nonlocal seat_blocked, seats_view
+        if pr is None:
+            return
+        seats_view = pr.get("seats")
+        cap = (seats_view or {}).get("cap")
+        seat_blocked = bool(cap) and ((seats_view or {}).get("live") or 0) >= cap
+
+    if probe is not None:
+        _seat_state(probe)
+        door_blocked = bool(probe.get("door_enabled")) and door.get("signal") == "red"
+    else:
+        # partial-tree copy without the sibling runner: no seat/door truth in
+        # reach — fail open to the plain fan (exactly WORKFLOW_DOOR=off's
+        # meaning) rather than invent a second read of the ledgers.
+        no_park = True
+    probe_available = probe is not None
+
+    if (door_blocked or seat_blocked) and not no_park and wait_s > 0 and door_blocked:
+        t0 = time.monotonic()
+        deadline = t0 + wait_s
+        batch_id = f"d{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
+        gd = _dispatch_batch_dir(batch_id)
+        if gd is None:
+            parked["outcome"] = "no-park-dir"
+        else:
+            # The gate's own minimum-wall law floors a park at 0.25 s, so the
+            # budget handed to the child is floored too: an exhausted budget
+            # gets the GATE's refusal, never the arm skipping the call.
+            pr, why = _dispatch_gate_child({
+                "wait_s": max(0.25, deadline - time.monotonic()),
+                "park_dir": str(gd),
+                "park_name": f"dispatch:{batch_id}"})
+            parked["waited_s"] = round(time.monotonic() - t0, 2)
+            door = _common.door_view(_common.door_ledger_path())
+            if pr is None:
+                # The park child died: the batch stays held (nothing was
+                # launched), and the row's detail names the real cause.
+                parked["outcome"] = "probe-failed"
+                door_err = f"dispatch-gate probe failed ({why})"
+            else:
+                pk = pr.get("park") or {}
+                door_err = pk.get("detail")
+                _seat_state(pr)                    # the wait may have freed seats
+                parked["outcome"] = pk.get("outcome") or "refused"
+                door_blocked = parked["outcome"] != "cleared"
+    elif door_blocked or seat_blocked:
+        if no_park or wait_s <= 0:
+            parked["outcome"] = "skipped"
+        else:
+            parked["outcome"] = "seat-only"   # pressure sat in the pool, which the
+                                              # park cannot drain (the runners pace it)
+
+    # -- the fan: one act_run call per item, IN LIST ORDER (collapse-to-one:  -
+    # list order is the contract, pinned by test_dispatch_verb.py T5) --------
+    rows = []
+    counts = {"admitted": 0, "held": 0, "refused": 0}
+    for item in items:
+        key = _dispatch_key(item)
+        row = {"item": key}
+        if lkt is None:
+            lane_key = (f"{team}/" if team else "") + \
+                f"dispatch-{_slug(gname)}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]}"
+        elif lkt == "":
+            lane_key = None
+        else:
+            lane_key, err = _dispatch_sub_leaf(lkt, key, item)
+            if err:
+                row.update(state="refused",
+                           reason=f"dispatch_item_template: lane_key_template: {err}")
+                counts["refused"] += 1
+                rows.append(row)
+                continue
+        ctx = None
+        item_ctx = item.get("run_context") if isinstance(item, dict) else None
+        if isinstance(item, dict) and "run_context" in item and not isinstance(item_ctx, dict):
+            row.update(state="refused",
+                       reason="dispatch_item: run_context must be an object")
+            counts["refused"] += 1
+            rows.append(row)
+            continue
+        if tpl is not None or item_ctx:
+            ctx, err = _dispatch_materialize(tpl or {}, key, item)
+            if err:
+                row.update(state="refused", reason=f"dispatch_item_template: {err}")
+                counts["refused"] += 1
+                rows.append(row)
+                continue
+            ctx = dict(ctx, **(item_ctx or {}))
+        if door_blocked:
+            row.update(state="held", reason="door-wait",
+                       **({"detail": door_err} if door_err else {}),
+                       hint="re-dispatch when the door cools; the derived lane key makes the retry dedup-safe")
+            counts["held"] += 1
+            rows.append(row)
+            continue
+        if seat_blocked:
+            row.update(state="held", reason="seat-wait",
+                       seats=seats_view,
+                       hint="re-dispatch later; the derived lane key makes the retry dedup-safe")
+            counts["held"] += 1
+            rows.append(row)
+            continue
+        run_args = dict(src)
+        run_args["lane_key"] = lane_key
+        if team is not None:
+            run_args["team"] = team
+        if ctx is not None:
+            run_args["run_context"] = ctx
+        if isinstance(item, dict) and item.get("name") is not None:
+            run_args["name"] = item["name"]
+        out = act_run(run_args)
+        if out.get("deduped"):
+            row.update(run_id=out.get("run_id"), state="held", reason="dedup",
+                       incumbent=out.get("run_id"),
+                       incumbent_state=out.get("state"),
+                       hint=out.get("hint"))
+            counts["held"] += 1
+        elif out.get("error"):
+            row.update(state="refused", reason=str(out["error"]))
+            counts["refused"] += 1
+        else:
+            row.update(run_id=out.get("run_id"), state="admitted")
+            counts["admitted"] += 1
+            if probe_available:
+                # this launch may have filled the pool: re-read, in a child
+                _seat_state(_dispatch_gate_child({"wait_s": 0.0})[0])
+        rows.append(row)
+
+    held_any = counts["held"] > 0
+    return {"ok": True, "action": "dispatch",
+            "dispatched": len(items),
+            **counts, "rows": rows,
+            "park": parked,
+            "door": {"signal": door.get("signal"),
+                     "convoy_recent": door.get("convoy_recent"),
+                     "create_recent": door.get("create_recent"),
+                     "ewma_per_min": door.get("ewma_per_min")},
+            "seats": seats_view,
+            "hint": ("admitted items are ordinary runs — watch each with "
+                     "workflow{action:\"status\", run_id}; held rows re-dispatch "
+                     "dedup-safe" if held_any else
+                     "admitted items are ordinary runs — watch each with status/wait")}
+
+
 def act_list(_args):
     def _row(r, lock_state):
         st = run_state(r, telemetry=False, lock_state=lock_state)
@@ -7538,7 +7917,7 @@ def act_gc(args):
 
 ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act_wait, "release": act_release,
            "release_lock": act_release_lock,
-           "steer": act_steer, "inbox": act_inbox, "amend": act_amend, "diff": act_diff, "stop": act_stop, "kill": act_kill, "redrive": act_redrive, "list": act_list,
+           "steer": act_steer, "inbox": act_inbox, "amend": act_amend, "diff": act_diff, "stop": act_stop, "kill": act_kill, "redrive": act_redrive, "dispatch": act_dispatch, "list": act_list,
            "save": act_save, "submit": act_submit, "library": act_library,
            "doctor_version": act_doctor_version, "validate": act_validate, "gc": act_gc}
 
