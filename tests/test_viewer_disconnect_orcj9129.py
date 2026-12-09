@@ -37,6 +37,15 @@ commit and the fixture measures real drift past 15 s) for the row to
 read terminal. The leg never raises: every failure mode rides the record as
 settled:false plus a bounded phase/reason.
 
+est-sy342.111 (the #913 follow-ups) rides the same file: the death WORDS type
+only off the capture's TRAILING DEATH BLOCK (N1 — a mid-capture quote of the
+core sentence is prose), a death line printed AFTER a machine marker outranks
+that marker (N4 — the later line is the later fact), and the settlement leg
+runs on EVERY face that commits the class, the harvest-adopted partial
+included (N2; the empty-log twin documents why it owes none). N3 is the E2
+leg: the runner-level LIVE-row shape, where the dial itself — not just a
+settled readback — is what the leg asserts.
+
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
 """
@@ -222,6 +231,69 @@ check("an unrelated Error: death still lands 'unknown' (no over-match)",
 cls_l, _ = wf._classify_rc_output("Error: Gateway disconnected while the operator watched")
 check("'gateway disconnected' alone (neither marker clause) stays 'unknown'",
       cls_l == "unknown", f"got {cls_l!r}")
+# ---- N1 (est-sy342.111): the death words type only off the TRAILING DEATH ----
+# BLOCK (the last `Error:` line onward; with no `Error:` line, the last line).
+# A mid-capture QUOTE of the core sentence is prose: a reply restating an
+# earlier gateway error, a receipt echoing the marker. Typing off every line
+# made such a quote outrank the real death beneath it — terminal class plus a
+# cancel dial against an unrelated crash. RED at the #913 head: viewer_disconnect.
+_q1 = wf._classify_rc_output(
+    "Notes from the last attempt:\n"
+    "  the CLI replied: Gateway disconnected; turn outcome is unknown. Resume the "
+    "printed session ID to check whether it completed or was interrupted; do not "
+    "resend the work.\n"
+    "Error: the sandbox vanished underneath the child\n")
+check("N1 a QUOTE of the core sentence above a real Error: death is prose -> unknown "
+      "(RED at the #913 head: viewer_disconnect)",
+      _q1[0] == "unknown" and "sandbox vanished" in (_q1[1] or ""), f"got {_q1!r}")
+_q2 = wf._classify_rc_output(
+    "Reply: the gateway said Gateway disconnected; turn outcome is unknown. Resume "
+    "the printed session ID to check whether it completed or was interrupted; do not "
+    "resend the work.\n"
+    "Provider said: Error code: 429 (rate_limit)\n")
+check("N1 a quoted sentence in a reply body does not outrank the machine marker below it "
+      "(RED at the #913 head: viewer_disconnect, which skips every ladder and never "
+      "re-drives a rate limit)",
+      _q2[0] == "transport", f"got {_q2!r}")
+_q3 = wf._classify_rc_output(
+    "tool chatter\n"
+    "Error: an unrelated line quoting 'do not resend the work' from a ticket\n"
+    + DISC_ERR + "\n")
+check("N1 the LAST Error: line is the cause: a quote on an earlier Error: line stays "
+      "prose while the real death line below it types",
+      _q3[0] == "viewer_disconnect", f"got {_q3!r}")
+check("N1 the bare phrase as the capture's LAST line still types (the core prints "
+      "nothing else; the trailing-block rule is not a narrower net on real deaths)",
+      wf._classify_rc_output("chatter\n" + DISCONNECTED)[0] == "viewer_disconnect")
+# ---- N4 (est-sy342.111, the hold's F3): precedence between a machine marker ----
+# and a death line printed AFTER it. The later line is the later fact: a child
+# that recovered a 503 and then lost its viewer died terminal, not transient.
+# RED at the #913 head: the marker won and the transient ladder re-drove a turn
+# the gateway still held — the exact disease this bead exists for.
+_p1 = wf._classify_rc_output(
+    "Provider said: Error code: 503\n"
+    + DISC_ERR + "\n")
+check("N4 a 503 marker line followed by the real disconnect death line is "
+      "viewer_disconnect (RED at the #913 head: transport, which re-drove)",
+      _p1[0] == "viewer_disconnect", f"got {_p1!r}")
+_p2 = wf._classify_rc_output(
+    DISC_ERR + "\n"
+    "Provider said: Error code: 503\n")
+check("N4 the rule is ORDER, not class preference: the same pair reversed keeps the "
+      "later marker's transient class (the death line did not outrank a later fact)",
+      _p2[0] == "transport", f"got {_p2!r}")
+_p3 = wf._classify_rc_output(
+    "Reply: Gateway disconnected; turn outcome is unknown. Resume the printed session "
+    "ID to check whether it completed or was interrupted; do not resend the work.\n"
+    "Provider said: Error code: 503\n"
+    "Error: the child segfaulted on the way out\n")
+check("N4 with the quote ABOVE the marker and an unrelated death below, neither "
+      "typing rule fires and the marker's class stands -> transport",
+      _p3[0] == "transport", f"got {_p3!r}")
+check("an EMPTY capture types nothing (the empty-log harvest face can never owe the "
+      "settlement leg — why it carries none, est-sy342.111 N2's documented twin)",
+      wf._classify_rc_output("")[0] == "unknown"
+      and wf._classify_rc_output("")[1] is None)
 check("not_sent rides the transient ladder (its own words prove nothing was sent)",
       "not_sent" in wf._RETRYABLE_CLASSES)
 check("viewer_disconnect stays OUTSIDE every ladder ('do not resend the work')",
@@ -418,6 +490,144 @@ with TemporaryDirectory(prefix="vd129e-") as td:
           "wf:e2e:work#a1" in (erec.get("error") or "")
           and "settlement verified" in (erec.get("error") or ""),
           str(erec.get("error", ""))[:300])
+
+# ---- E2 (est-sy342.111 N3): the runner-level leg on a LIVE row — the dial ----
+# The E leg's row was already terminal, so the whole cancel leg could be absent
+# and E would still pass (`phase: already_terminal`, no dial, no wait). Here the
+# attempt's row is OPEN at the gateway and a FakeGateway control channel is the
+# named route: the leg must show ONE spawn, ONE session.cancel frame, and the
+# record reading cancel_dialled -> settled_after_cancel. That is the runner-level
+# proof the settlement leg actually runs (the out-of-repo fixture measured the
+# re-drive-without-cancel disease; the repo had no leg for it).
+with TemporaryDirectory(prefix="vd129e2-") as td2:
+    h2 = Path(td2)
+    db2 = h2 / "state.db"
+    c2 = sqlite3.connect(db2)
+    c2.execute(SCHEMA)
+    c2.commit()
+    c2.close()
+    E2_SID = "local-" + "e2" * 24 + "00"
+    seed(db2, E2_SID, "wf:e2live:work#a1", ended=None)        # LIVE turn at the gateway
+    gw2 = FakeGateway(h2 / "gw.sock", db2, settle_after_dial=True)
+    stub2 = h2 / "hermes_viewer.py"
+    stub2.write_text("#!/usr/bin/env python3\n"
+                     "import os, sys\n"
+                     "a = sys.argv[1:]\n"
+                     "if '--continue' in a:\n"
+                     "    open(os.environ['VD129_LEDGER'], 'a').write(\n"
+                     "        a[a.index('--continue') + 1] + '\\n')\n"
+                     "    sys.stderr.write(" + json.dumps(FIELD_CAPTURE) + ")\n"
+                     "    sys.exit(1)\n"
+                     "sys.exit(0)\n")
+    stub2.chmod(0o755)
+    led2 = h2 / "spawns.ledger"
+    led2.write_text("")
+    os.environ["VD129_LEDGER"] = str(led2)
+    run2 = h2 / "runs" / "e2live"
+    (run2 / "nodes").mkdir(parents=True)
+    (run2 / "gates").mkdir()
+    node2 = {"id": "work", "type": "agent", "goal": "disconnect lifecycle"}
+    (run2 / "graph.json").write_text(json.dumps({"name": "e2live", "nodes": [node2]}))
+    meta2 = {"_run": run2, "hermes_bin": str(stub2), "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 15}
+    with _env({"HERMES_HOME": str(h2), "HERMES_WF_GATEWAY_SOCK": str(h2 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):    # bounded, not the 30 s default
+        rec2 = wf.run_child(meta2, node2, {"work": node2}, "disconnect lifecycle", "",
+                            None, attempt=1, skey="wf:e2live:work")
+    spawns2 = [l for l in led2.read_text().splitlines() if l.strip()]
+    gs2 = rec2.get("gateway_settlement") or {}
+    # The FakeGateway records each frame AFTER its ack, so give the handler thread
+    # its moment — the leg asserts the frame's CONTENTS, and a race here would be
+    # the test's own bug, not the runner's.
+    for _ in range(50):
+        if gw2.frames:
+            break
+        time.sleep(0.02)
+    _f0 = gw2.frames[0] if gw2.frames else {}
+    _sid0 = _f0.get("session_id") or (_f0.get("params") or {}).get("session_id")
+    check("E2 (N3): a LIVE row through the runner still costs exactly ONE spawn "
+          "(the class is outside every ladder — 'unknown' would have re-driven)",
+          rec2.get("status") == "failed"
+          and rec2.get("error_class") == "viewer_disconnect"
+          and spawns2 == ["wf:e2live:work#a1"], str((rec2.get("error_class"), spawns2)))
+    check("E2 (N3): the runner dialled session.cancel ONCE against this attempt's "
+          "session on the named channel (the E leg's already-terminal row proved "
+          "nothing about the dial)",
+          len(gw2.frames) == 1
+          and gs2.get("phase") == "settled_after_cancel"
+          and gs2.get("settled") is True and gs2.get("session_id") == E2_SID,
+          str((len(gw2.frames), gs2)))
+    check("E2 (N3): the cancel frame carries the core's own envelope (cmd/session_id"
+          "/verb) — the shape the gateway accepts, not a private dialect",
+          _f0.get("cmd") == "session.cancel" and _sid0 == E2_SID
+          and _f0.get("verb") == "session.interrupt", str(gw2.frames[:1]))
+    check("E2 (N3): the error text names the dialled session and its settlement for "
+          "the re-drive to read",
+          "wf:e2live:work#a1" in (rec2.get("error") or "")
+          and "settlement verified" in (rec2.get("error") or ""),
+          str(rec2.get("error", ""))[:300])
+    gw2.stop()
+
+# ---- N2 (est-sy342.111): the harvest-ADOPTED face owes the SAME leg ----------
+# A child that printed its fenced answer and then died on the marker line lands
+# `partial` with the class — and before this it committed terminal with NO
+# cancel and NO gateway_settlement, i.e. the re-drive read had been lost exactly
+# where the answer happened to survive. Red at the #913 head: the field absent.
+with TemporaryDirectory(prefix="vd129n2-") as td3:
+    h3 = Path(td3)
+    db3 = h3 / "state.db"
+    c3 = sqlite3.connect(db3)
+    c3.execute(SCHEMA)
+    c3.commit()
+    c3.close()
+    N2_SID = "local-" + "n2" * 24 + "00"
+    seed(db3, N2_SID, "wf:n2adopt:work#a1", ended=time.time())   # drained, no dial owed
+    stub3 = h3 / "hermes_viewer.py"
+    stub3.write_text("#!/usr/bin/env python3\n"
+                     "import json, os, sys\n"
+                     "a = sys.argv[1:]\n"
+                     "print('```json'); print(json.dumps({'verdict': 'harvested'})); print('```')\n"
+                     "if '--continue' in a:\n"
+                     "    open(os.environ['VD129_LEDGER'], 'a').write(\n"
+                     "        a[a.index('--continue') + 1] + '\\n')\n"
+                     "    sys.stderr.write(" + json.dumps(DISC_ERR + "\n") + ")\n"
+                     "    sys.exit(1)\n"
+                     "sys.exit(0)\n")
+    stub3.chmod(0o755)
+    led3 = h3 / "spawns.ledger"
+    led3.write_text("")
+    os.environ["VD129_LEDGER"] = str(led3)
+    run3 = h3 / "runs" / "n2adopt"
+    (run3 / "nodes").mkdir(parents=True)
+    (run3 / "gates").mkdir()
+    node3 = {"id": "work", "type": "agent", "goal": "answer then die",
+             "schema": {"type": "object", "required": ["verdict"]}}
+    (run3 / "graph.json").write_text(json.dumps({"name": "n2adopt", "nodes": [node3]}))
+    meta3 = {"_run": run3, "hermes_bin": str(stub3), "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 15}
+    with _env({"HERMES_HOME": str(h3)}), patch.object(wf, "_native_wake", return_value=None):
+        rec3 = wf.run_child(meta3, node3, {"work": node3}, "answer then die", "",
+                            node3["schema"], attempt=1, skey="wf:n2adopt:work")
+    spawns3 = [l for l in led3.read_text().splitlines() if l.strip()]
+    gs3 = rec3.get("gateway_settlement") or {}
+    check("N2: the answer is still harvested on the adopted face (status partial, "
+          "the fenced output rides)",
+          rec3.get("status") == "partial"
+          and (rec3.get("output") or {}).get("verdict") == "harvested", str(rec3)[:300])
+    check("N2: the adopted partial carries the class AND the settlement leg — "
+          "gateway_settlement for this attempt's row (RED at the #913 head: absent)",
+          rec3.get("error_class") == "viewer_disconnect"
+          and gs3.get("session_id") == N2_SID and gs3.get("settled") is True
+          and gs3.get("phase") == "already_terminal", str(gs3))
+    check("N2: one spawn, and the partial's error names the session and its "
+          "settlement state like the generic face does",
+          spawns3 == ["wf:n2adopt:work#a1"]
+          and "wf:n2adopt:work#a1" in (rec3.get("error") or "")
+          and "settlement verified" in (rec3.get("error") or ""),
+          str((spawns3, rec3.get("error", "")))[:300])
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)

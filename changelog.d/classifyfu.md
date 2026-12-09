@@ -15,3 +15,15 @@ Upgrade edge, by design: a run whose ledger was written before this release has 
 its spawn rows, so a re-dispatch under an unreadable state.db takes the OPEN face and the pair
 rides into that now-typed refusal — one attempt, a legible death naming the frozen route — instead
 of the fail-closed drop.
+
+Death captures classify the gateway disconnect sentences off the TRAILING DEATH BLOCK only: the
+last `Error:` line onward, or the last line when the capture printed no `Error:` line at all
+(est-sy342.111 N1). A reply that merely quotes the core sentence no longer stamps a terminal class
+on an unrelated crash underneath it. And a death line printed AFTER a machine marker outranks that
+marker (est-sy342.111 N4): a child that recovered `Error code: 503` and then lost its viewer dies
+terminal (`viewer_disconnect`), not transient, so the ladder stops re-driving a turn the gateway
+still holds. The settlement leg (title join → session-level cancel → bounded wait for the row to
+read terminal) now runs on EVERY face that commits the class, the harvest-adopted partial included
+— the shape where the answer survived and the turn did not, which previously committed terminal
+with no cancel dial and no `gateway_settlement` fact for a re-drive to read (est-sy342.111 N2; the
+empty-log harvest twin carries none by construction, an empty capture cannot type the class).
