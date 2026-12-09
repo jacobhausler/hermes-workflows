@@ -333,7 +333,16 @@ _MARKER = "face read " + "is"                     # the false universal claim (s
                                                   # the seam so this file never carries
                                                   # the marker its own bytes forbid)
 _FRAG = ROOT / "changelog.d" / "878.md"
-_frag_txt = _FRAG.read_text() if _FRAG.exists() else ""
+# Fold-safe source (v2.5.1 cut): the fragment is deleted when a release folds it into
+# CHANGELOG.md, so after the fold the rationale is read from its folded bullet — the
+# one top-level entry that opens "Rework-face hygiene (est-sy342.16". Same assertions.
+def _rationale_source():
+    if _FRAG.exists():
+        return _FRAG.read_text()
+    log = (ROOT / "CHANGELOG.md").read_text()
+    hits = [b for b in log.split("\n- ") if b.startswith("Rework-face hygiene (est-sy342.16")]
+    return hits[0].split("\n## ")[0] if len(hits) == 1 else ""
+_frag_txt = _rationale_source()
 _self_txt = Path(__file__).read_text()
 check("C5 compat rationale states the true invariant in fragment and in this file's bytes",
       _TRUTH in _frag_txt and _TRUTH in _self_txt

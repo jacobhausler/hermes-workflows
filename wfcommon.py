@@ -3236,7 +3236,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.5.0"
+CODE_VERSION = "2.5.1"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -5323,6 +5323,114 @@ def fan_item_replay_scan(r, byid, node, memo=None):
         elif irec.get("status") == "running":   # never a filename re-parse
             started.append(_idx)
     return preserved, failed, started
+
+# ---------- est-sy342.68: record ownership across amend revisions ----------
+
+def _record_path_claim(stem, name, idset):
+    """The ONE identity that owns record file `nodes/<name>` under the graph whose
+    node table is `idset`, or None when that graph attributes the path to no
+    node. Aggregate wins (a node literally named `X.3` owns `X.3.json`), then fan
+    items under the ledger name law (fan_item_record_id): a fan claims EVERY
+    decimal index of its ledger name — static and dynamic rosters alike (est-
+    sy342.68 re-ruling, verdict comment 7539021716: a roster bound here made a
+    prior revision's `X.<N>.json` dead weight beside a shrunk or short static
+    roster, and every LEDGER CONSUMER then needed its own patch — redrive got
+    one, the rework round's whole-ledger unlink still ate the record; one claim
+    scope covers all consumers together). The ledger name IS the ownership
+    claim, the same law #835 enforces in-revision. A file the graph attributes
+    to neither is dead weight, never a claim."""
+    if stem in idset:
+        return ("agg", stem, None)
+    if "." not in stem:
+        return None
+    parent = stem.rsplit(".", 1)[0]
+    idx = fan_item_record_id(parent, name)
+    if idx is None or parent not in idset:
+        return None
+    fan = idset[parent].get("fanout")
+    if not isinstance(fan, dict):
+        return None
+    return ("item", parent, idx)
+
+def _record_owner_nodes_tbl(nodes):
+    return {n["id"]: n for n in (nodes or [])
+            if isinstance(n, dict) and isinstance(n.get("id"), str)}
+
+def amend_record_ownership_errors(graph, run_dir=None):
+    """est-sy342.68 (cross-revision half of #835): a prior writer's record file
+    must not silently change owner when a revision admits a different identity
+    at the same path. #835 refuses node `X.3` beside fan `X` inside ONE revision;
+    across revisions the pair never coexists — the fan is amended away and its
+    committed `nodes/X.3.json` stands on disk, so a later revision admitting node
+    `X.3` (mirror: admitting the fan whose item lands on a committed aggregate)
+    would read or overwrite a record it did not write. The amend door refuses
+    such a claim with ONE clear error naming the stale record.
+
+    Decidable where it must bite: for every `nodes/*.json` that EXISTS in the run
+    dir, the new graph's claim (_record_path_claim) must match the identity the
+    file's NEWEST committing revision attributes it to — every graph the run ever
+    committed, oldest first (first amends.jsonl row's `old`, then each `new`, via
+    _amend_snapshots), the on-disk head last, so the head alone governs an
+    unamended run and a timeline governs an amended one. File unattributed by
+    any revision (orphan) -> no prior owner, lands; claim == owner (a fan
+    keeping its item ledger, a node re-running under its own def edit) -> lands.
+    run_dir=None (run launch, submit, save — no prior revisions) contributes
+    nothing; a run dir without a committed graph likewise."""
+    if run_dir is None:
+        return []
+    r = Path(run_dir)
+    head = jload(r / "graph.json")
+    if not isinstance(head, dict):
+        return []                                   # no committed graph = no history
+    new_nodes = (graph or {}).get("nodes") if isinstance(graph, dict) else None
+    if not isinstance(new_nodes, list):
+        return []
+    new_tbl = _record_owner_nodes_tbl(new_nodes)
+    if not new_tbl:
+        return []
+    revisions = []                                  # every graph this run committed
+    try:
+        for _at, old_nodes, new_rev_nodes in _amend_snapshots(r):
+            revisions.append(old_nodes)
+            revisions.append(new_rev_nodes)
+    except Exception:
+        pass                                        # torn timeline: the head still governs
+    revisions.append(head.get("nodes"))
+    revision_tbls = [_record_owner_nodes_tbl(n) for n in reversed(revisions)]
+    try:
+        files = sorted((r / "nodes").glob("*.json"))
+    except OSError:
+        return []
+    errs = []
+    for p in files:
+        try:
+            if not p.is_file():
+                continue
+        except OSError:
+            continue
+        name = p.name
+        stem = name[:-len(".json")]
+        claim = _record_path_claim(stem, name, new_tbl)
+        if claim is None:
+            continue                                # the new graph wants nothing here
+        owner = None
+        for tbl in revision_tbls:
+            owner = _record_path_claim(stem, name, tbl)
+            if owner is not None:
+                break                               # newest committing revision wins
+        if owner is None or owner == claim:
+            continue
+        def _who(kind, nid, idx):
+            return (f"the aggregate record of node {nid!r}" if kind == "agg"
+                    else f"fan item {idx} of node {nid!r}")
+        rec_path = f"nodes/{name}"
+        errs.append({"node": claim[1], "field": "id",
+                     "msg": f"amend refused: {rec_path} was committed as "
+                            f"{_who(*owner)}; the new graph claims the same path as "
+                            f"{_who(*claim)} — the new claimant would read or "
+                            f"overwrite a record it did not write. Unlink "
+                            f"{rec_path} or choose a different node id"})
+    return errs
 
 # ---------- node state (the ONE validity rule: stored efp == current efp) ----------
 
