@@ -200,6 +200,7 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
     single = wf._stamp_served({"_run": run}, {"skey": title.split("#a", 1)[0],
                               "status": "done"}, _copy.deepcopy(baked))
     check("single-model child still passes with a one-item billed_models",
-          single.get("status") == "done" and single.get("billed_models") == ["m-1"], single)
+          single.get("status") == "done" and single.get("billed_models") == ["m-1"]
+          and "route_challenge" not in single, single)
 print("ALL PASS" if not failures else f"FAILURES: {failures}")
 sys.exit(bool(failures))

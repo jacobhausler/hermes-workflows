@@ -125,18 +125,19 @@ def CHALLENGED(r):
 # hyphenated spelling for a node that completed.
 meta = {"_run": Path(tmp_dir.name)}
 PROOF = {"model": DOT, "provider": "anthropic", "route_verified": f"anthropic/{DOT}"}
-out = wfmod._route_hold({"status": "done", "served_model": HY}, PROOF)
+out = wfmod._route_hold({"status": "done", "served_model": HY}, dict(PROOF))
 check("commit hold: proven-and-run alias pair (5.1 proved, 5-1 billed) -> NOT route_unavailable",
-      out.get("status") == "done", out)
+      out.get("status") == "done" and "route_challenge" not in out, out)
 # reverse spelling: proved hyphenated, billed dotted
 out = wfmod._route_hold({"status": "done", "served_model": DOT},
                         {"model": HY, "provider": "anthropic",
                          "route_verified": f"anthropic/{HY}"})
 check("commit hold: reverse spelling (5-1 proved, 5.1 billed) -> NOT route_unavailable",
-      out.get("status") == "done", out)
+      out.get("status") == "done" and "route_challenge" not in out, out)
 # provider-qualified served row
-out = wfmod._route_hold({"status": "done", "served_model": f"anthropic/{HY}"}, PROOF)
-check("commit hold: provider-qualified billed alias passes", out.get("status") == "done", out)
+out = wfmod._route_hold({"status": "done", "served_model": f"anthropic/{HY}"}, dict(PROOF))
+check("commit hold: provider-qualified billed alias passes",
+      out.get("status") == "done" and "route_challenge" not in out, out)
 # require_route NOT weakened: a genuinely different billed model still fails
 out = wfmod._route_hold({"status": "done", "served_model": OTHER}, dict(PROOF))
 check("commit hold: different model billed despite alive proof -> still challenged",
@@ -157,7 +158,8 @@ class FRResult(dict):
         return str(seat) if k == "profile_home" else dict.get(self, k, d)
 out = wfmod._route_hold(FRResult({"status": "done", "served_model": HY}),
                         {"model": HY, "route_verified": f"anthropic/{HY}"})
-check("commit hold: seat alias spelling passes", out.get("status") == "done", out)
+check("commit hold: seat alias spelling passes",
+      out.get("status") == "done" and "route_challenge" not in out, out)
 
 # ---- 2. post-admission receipt hold: same ONE contract --------------------------
 # The lane has a proved-alive receipt for dotted; a re-spawn that asks the hyphenated

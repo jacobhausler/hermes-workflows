@@ -104,7 +104,8 @@ check("H3 the challenge LEAVES the proof on the def (B2: the void is per record,
 r4 = wf._route_hold({"status": "done", "served_model": PIN}, dict(BASE_NODE))
 r5 = wf._route_hold({"status": "done", "served_model": None}, dict(BASE_NODE))
 check("H3 matching served passes; unknown (None) still never counted",
-      r4.get("status") == "done" and r5.get("status") == "done")
+      r4.get("status") == "done" and r5.get("status") == "done"
+      and "route_challenge" not in r4 and "route_challenge" not in r5)
 
 # ---- R group: stale-receipt re-drive law --------------------------------------
 STUB = HOME / "hermes_stub.py"
