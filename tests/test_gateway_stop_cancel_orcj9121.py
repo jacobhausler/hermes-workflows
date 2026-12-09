@@ -280,6 +280,10 @@ check("A interrupt carries the snapshot's exact generation + hold_queue",
       methods(fake) == ["session.resume", "session.interrupt", "prompt.cancel", "session.resume"]
       and fake.calls[1][1].get("execution_generation") == 5
       and fake.calls[1][1].get("hold_queue") is True, fake.calls)
+check("A every session.resume asks for the snapshot only (no transcript, no banner inventory)",
+      all(kw.get("omit_messages") is True and kw.get("banner") is False
+          for m, kw, _p in fake.calls if m == "session.resume"),
+      [kw for m, kw, _p in fake.calls if m == "session.resume"])
 check("A every rpc rides a bounded per-call timeout",
       all(isinstance(kw.get("_timeout"), float) and 0 < kw["_timeout"] <= 5.0 + 1e-9
           for _m, kw, _p in fake.calls), [(c[1].get("_timeout")) for c in fake.calls])
