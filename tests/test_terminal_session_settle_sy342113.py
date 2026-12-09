@@ -614,6 +614,87 @@ def leg_v():
 
 
 # ============================================================================
+# (vi) Store-honesty on the settle read — the B1(3) face. The store read is
+# on the spawn hook's HOT path (and on every terminal-exit settle), and the
+# function contract is NEVER-RAISES (wf.py has no module-level `import
+# sqlite3`; a bare `except sqlite3.OperationalError` turns every store failure
+# into NameError — the shape this head must not ship). Three faces:
+#   A. NO state.db: DEFINITE absence (the `_lane_turn_rows` law) — return at
+#      once with an honest phase, zero retries, never a raise.
+#   B. present but PERMANENTLY UNOPENABLE (a file sqlite cannot read as a
+#      database at all): same honesty, at once.
+#   C. LOCKED store ("database is locked"): transient contention — the
+#      bounded `_GATEWAY_SETTLE_READ_TRIES` retry (main's shape, with its
+#      0.15 s between tries) must SURVIVE; fast-failing this is dropping the
+#      retry `bd_2026-11-25-cj2` exists for.
+# Counts are SLEEP CALLS, not wall time.
+# ============================================================================
+def leg_vi():
+    with TemporaryDirectory(prefix="sy342-113-vi-") as td:
+        sleeps = {"n": 0}
+
+        def counting_sleep(x):
+            sleeps["n"] += 1
+
+        def settle_once(h):
+            out = raised = None
+            with patch.object(wf.time, "sleep", counting_sleep):
+                try:
+                    out = wf._gateway_turn_settle("wf:RUNH:nid#a0", Path(h))
+                except Exception as exc:                          # noqa: BLE001
+                    raised = exc
+            return out, raised
+
+        # A. absent store
+        home_a = Path(td) / "home-a"
+        home_a.mkdir()
+        out, raised = settle_once(home_a)
+        check("(vi) a home WITHOUT state.db is definite absence: `_gateway_turn_settle` "
+              "returns at once (phase store_absent, zero retries) and never raises — "
+              "the never-raises contract holds on every store shape",
+              raised is None and out is not None and out["settled"] is False
+              and out["phase"] == "store_absent" and sleeps["n"] == 0,
+              f"raised={raised!r} out={out} sleeps={sleeps['n']}")
+
+        # B. present but permanently unopenable: a file sqlite cannot read as
+        # a database at all. (A disk I/O error — e.g. a directory in the
+        # file's place — is NOT a named-permanent shape and stays on the
+        # retry side: only messages that PROVE the store cannot answer
+        # fast-fail; anything else keeps the bounded ladder.)
+        home_b = Path(td) / "home-b"
+        home_b.mkdir()
+        (home_b / "state.db").write_bytes(b"not a database at all")
+        sleeps["n"] = 0
+        out, raised = settle_once(home_b)
+        check("(vi) a present but UNOPENABLE store is the same permanent shape: "
+              "store_unopenable at once, zero retries, never a raise",
+              raised is None and out is not None and out["settled"] is False
+              and out["phase"].startswith("store_unopenable") and sleeps["n"] == 0,
+              f"raised={raised!r} out={out} sleeps={sleeps['n']}")
+
+        # C. locked store: the file exists, EVERY read answers 'database is
+        # locked' — transient; the main retry ladder must be intact, VERBATIM:
+        # TRIES attempts and a sleep after each failed one (main sleeps on the
+        # last try too — this count pins the ladder's shape, not just its
+        # existence: a fast-path that swallows locks reads 0).
+        home_c = Path(td) / "home-c"
+        home_c.mkdir()
+        (home_c / "state.db").write_bytes(b"")
+        def locked_connect(*a, **k):
+            raise sqlite3.OperationalError("database is locked")
+        sleeps["n"] = 0
+        with patch.object(sqlite3, "connect", locked_connect):
+            out, raised = settle_once(home_c)
+        check("(vi) a LOCKED store keeps main's bounded retry verbatim: "
+              "_GATEWAY_SETTLE_READ_TRIES tries with the 0.15 s between, and the "
+              "honest read_failed phase — the fast path must not swallow it",
+              raised is None and out is not None and out["settled"] is False
+              and out["phase"] == "read_failed:OperationalError"
+              and sleeps["n"] == wf._GATEWAY_SETTLE_READ_TRIES,
+              f"raised={raised!r} out={out} sleeps={sleeps['n']}")
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -635,7 +716,7 @@ def leg_wiring():
 
 
 if __name__ == "__main__":
-    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_wiring):
+    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook

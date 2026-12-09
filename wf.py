@@ -11262,6 +11262,20 @@ _GATEWAY_SETTLE_WAIT_S = 30.0
 #: are the settle poll itself — a failed tick is just a tick.
 _GATEWAY_SETTLE_READ_TRIES = 3
 
+# est-sy342.113 B1(3): the PERMANENT store shapes — an OperationalError naming
+# one of these (lower-cased substring) says this store CANNOT answer the read,
+# so retrying it is pure stall on the (a) hook's hot path (the fan-storm red,
+# run 48409320597). A LOCKED store is the opposite shape (transient
+# contention) and keeps the bounded `_GATEWAY_SETTLE_READ_TRIES` retry that
+# `bd_2026-11-25-cj2` added — never fast-path it.
+_STORE_UNOPENABLE_SHAPES = ("unable to open database file", "no such file",
+                            "no such table", "file is not a database")
+
+
+def _store_unopenable(exc):
+    msg = str(exc).lower()
+    return any(shape in msg for shape in _STORE_UNOPENABLE_SHAPES)
+
 
 def _gateway_turn_settle(title, home):
     """est-orcj9.129 (b)+(c): mediate the gateway-side turn whose viewer died.
@@ -11319,6 +11333,18 @@ def _gateway_turn_settle(title, home):
     if not title:
         out["phase"] = "no_title"
         return out
+    import sqlite3    # the except-clause below names this function's binding:
+    #                 a module-level import does not exist (rule 7 keeps it
+    #                 lazy), so WITHOUT this line the clause itself raises
+    #                 NameError out of a never-raises function (2f967163's
+    #                 defect, est-sy342.113 B1(3)).
+
+    # est-sy342.113 B1(2): a MISSING state.db is DEFINITE absence — the same
+    # honest-absence law `_lane_turn_rows` applies (`absent` before any
+    # retry). Retrying it is what stalled every spawn of the fan-storm red.
+    if not (home / "state.db").exists():
+        out["phase"] = "store_absent"
+        return out
 
     def _title_rows():
         import sqlite3
@@ -11340,15 +11366,21 @@ def _gateway_turn_settle(title, home):
         try:
             found = _title_rows()
             break
-        except sqlite3.OperationalError as exc:
-            # UNOPENABLE store (no such file, no such table): a PERMANENT shape,
-            # not a transient one — and a store that cannot be read cannot hold
-            # the row, so retrying only burns spawn-time seconds (the (a) hook
-            # rides on a hot path). est-sy342.113: test_fan_storm_recovery_scf34
-            # phase B(ii) pinned exactly this stall on a hermetic home with no
-            # state.db.
-            out["phase"] = f"store_unopenable:{exc}"[:160]
-            return out
+        except sqlite3.DatabaseError as exc:
+            # est-sy342.113 B1(3): the DECIDER is the message, not the
+            # subclass (sqlite raises "file is not a database" as the
+            # DatabaseError BASE, "database is locked"/"no such table" as
+            # OperationalError). ONLY the named permanent shapes fast-fail
+            # (the race face: the file vanished between the existence check
+            # and the open, a store with no `sessions` table, a file sqlite
+            # cannot read as a database). "database is locked" and every
+            # other read error keep main's bounded retry verbatim — a
+            # momentary lock is NOT the absence of the authority.
+            if _store_unopenable(exc):
+                out["phase"] = f"store_unopenable:{exc}"[:160]
+                return out
+            out["phase"] = f"read_failed:{type(exc).__name__}"
+            time.sleep(0.15)
         except Exception as exc:
             out["phase"] = f"read_failed:{type(exc).__name__}"
             time.sleep(0.15)
