@@ -792,6 +792,9 @@ def emit(line):
 
 # ---------- #8 (P0, remaining half): the spawn-ledger (issue item 1's legibility half) ----------
 # <run>/spawn-ledger.jsonl rows {ts,pid,role,node,index,skey,purpose:'workflow-runner'}
+# (a `child` row also carries `attempt`: the dispatched title is
+# '{skey}#a{attempt}' and the est-orcj9.596 resume-strip gate vouches per
+# EXACT TITLE — skey AND attempt).
 # make the runner's spawn tree LEGIBLE to an EXTERNAL reaper (core's
 # process_registry lives outside this repo — the plugin cannot change core; it
 # can only publish the exemption hint). SOLE-OWNER law: the ADMITTED runner
@@ -801,11 +804,14 @@ def emit(line):
 # gateway-log match).
 SPAWN_LEDGER_PURPOSE = "workflow-runner"
 
-def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None):
+def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None,
+               attempt=None):
     run = meta_or_run.get("_run") if isinstance(meta_or_run, dict) else meta_or_run
     row = {"ts": now(), "pid": pid, "role": role,
            "node": node, "index": index, "skey": skey,
            "purpose": SPAWN_LEDGER_PURPOSE}
+    if attempt is not None:
+        row["attempt"] = attempt   # est-orcj9.596 hold-2: which title this row vouches for
     if started_ns is not None:
         row["started_ns"] = started_ns
     try:
@@ -6743,8 +6749,11 @@ def _titled_session_row_exists(title, home=None):
     unreadable db, query failure). A zero-message row COUNTS: the titled-create
     convoy lands server-side after the client gave up (core branch
     fix/titled-create-convoy-retry field data), and that is exactly the row the
-    next spawn re-enters. Honest absence: None leaves the creation pairs in
-    place (fail open) — the strip is evidence-driven, never a guess."""
+    next spawn re-enters. Three-state on purpose: the DECISION is the fold's, not
+    this probe's — _resume_face_strip_evidence reads every candidate home and
+    interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
+    unreadable one is unknown, and the caller fails CLOSED on unknown only where
+    its run's spawn-ledger proves a prior dispatch of the skey."""
     if not title:
         return None
     import sqlite3
@@ -6761,6 +6770,63 @@ def _titled_session_row_exists(title, home=None):
             c.close()
     except Exception:
         return None
+
+
+# est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
+# shape is a momentary lock on a multi-GB state.db under WAL pressure
+# (est-rxa0z: 2.6 GB db, 158 MB WAL), not a durable condition — and the resume
+# face cannot let one unlucky read ride the pair into a deterministic rc=2.
+_RESUME_PROBE_RETRY_S = 0.2
+
+
+def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
+    """est-orcj9.596: the resume-face strip's evidence FOLD over every candidate
+    state.db. The single-home probe turned a transient read failure into a wall:
+    a lock-read answered None, the fail-open face rode the creation pair onto a
+    re-entry whose route was already frozen, and the policy refusal burned all
+    three attempts identically (run 20261208-060751-zap-burn-w58). Estate
+    spawn-provenance law reads BOTH homes — a profile-routed node's rows live in
+    the target profile's db, an unpinned node's in the runner's own, a
+    delegation-route child's in the root db (wfcommon.node_child_home) — so every
+    DISTINCT home is a candidate and each unreadable one gets one bounded retry.
+    Precedence names which error the fold prefers: riding the pair is only safe
+    when the row provably does not exist (the pair DEFINES the route on a real
+    first creation), while on a real re-entry it carries no information and is
+    exactly the rc=2 landmine —
+      True  — the exact title has a sessions row at a readable home;
+      None  — some candidate db is present but unreadable after the retry and no
+              home proved the row: the caller fails CLOSED (strip + typed cause)
+              only beside a prior `child` row for this EXACT title (skey AND
+              attempt) in its spawn-ledger (est-orcj9.596 cure (a)); with no
+              prior dispatch this is a first
+              creation and the pair rides, as origin/main keeps it;
+      False — every candidate answered (readable no-row, or the db is MISSING —
+              a missing db cannot hold a row): the create face keeps the pair.
+    `runner_home` is a test seam; production resolves hermes_home()/hermes_root()."""
+    if not title:
+        return None
+    rh = Path(runner_home) if runner_home else hermes_home()
+    homes, seen = [], set()
+    for h in (profile_home, rh, hermes_root(rh)):
+        if h is None:
+            continue
+        s = str(Path(h))
+        if s not in seen:
+            seen.add(s)
+            homes.append(Path(h))
+    unknown = False
+    for h in homes:
+        if not (h / "state.db").exists():
+            continue                        # definitive absence at this home
+        r = _titled_session_row_exists(title, h)
+        if r is None:
+            time.sleep(_RESUME_PROBE_RETRY_S)
+            r = _titled_session_row_exists(title, h)   # the lock is momentary
+        if r is True:
+            return True                     # re-entry proven: strip
+        if r is None:
+            unknown = True                  # present-but-unreadable: the face is closed below
+    return None if unknown else False
 
 
 def _drop_resume_creation_flags(cmd, flags):
@@ -11103,17 +11169,67 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # model_requested, and zero-message landed rows all surface as 'differs
     # from this session's launch', and no retry ladder can beat a
     # deterministic refusal. On re-entry the session already froze the route;
-    # the pair carries no information there, only the landmine. Absent
-    # evidence fails OPEN: the pair rides, argv byte-identical to today.
+    # the pair carries no information there, only the landmine. est-orcj9.596
+    # narrowed the absent-evidence face: the evidence FOLD reads every candidate
+    # state.db (profile, runner, root) with one bounded retry; when none can
+    # answer, the face fails CLOSED — the pair is dropped and the skipped gate
+    # is typed (resume_override_strip_skipped) — but ONLY where the runner's own
+    # spawn-ledger proves it already dispatched this EXACT title (hold-2 cure:
+    # the argv title is '{skey}#a{attempt}', so the vouch matches the child
+    # row's skey AND attempt — a '#a0' row cannot vouch for the schema-correction
+    # or fresh-skey re-drive of '#a1', which is a NEW first creation, and a row
+    # without the attempt field proves nothing; re-drive, runner restart, redrive
+    # and the client-gave-up convoy all leave a row for their own title; a
+    # momentary db lock must not burn three identical attempts on the
+    # rc=2 landmine, field run 20261208-060751-zap-burn-w58). With NO prior
+    # dispatch of the exact title this is a first creation: the unreadable db
+    # cannot prove the row absent and the pair DEFINES the route, so it rides
+    # exactly as origin/main keeps it — absent evidence never silently
+    # re-routes a create. A MISSING
+    # db stays definitive absence, and an unreadable ledger proves nothing and
+    # takes the same open face.
     if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
         _rt = f"{skey}#a{attempt}"
-        if _titled_session_row_exists(_rt,
-                                      _profile_evidence(node).get("profile_home")) is True:
+        _ev = _resume_face_strip_evidence(_rt,
+                                          _profile_evidence(node).get("profile_home"))
+        if _ev is None:
+            _prior = False
+            try:
+                with open(Path(run) / "spawn-ledger.jsonl", encoding="utf-8") as _lf:
+                    for _ln in _lf:
+                        try:
+                            _row = json.loads(_ln)
+                        except ValueError:
+                            continue
+                        if (isinstance(_row, dict)
+                                and _row.get("role") == "child" and _row.get("skey") == skey
+                                and _row.get("attempt") == attempt):
+                            _prior = True
+                            break
+            except Exception:
+                pass   # no ledger, unreadable ledger, mid-write line: proves nothing
+            if not _prior:
+                _ev = False
+        if _ev is not False:
             cmd, _dropped = _drop_resume_creation_flags(cmd, _RESUME_STRIPPED_FLAGS)
+            if _ev is True:
+                _why = "row-exists"
+                _det = ("titled session row exists: the creation overrides ride "
+                        "the session's frozen route, not the resume argv")
+            else:
+                _why = "probe-unavailable"
+                log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
+                    kind="resume_override_strip_skipped", title=_rt, reason=_why,
+                    detail="sessions evidence unreadable at every candidate state.db: "
+                           "the evidence-gated strip is skipped and the resume face "
+                           "fails CLOSED (est-orcj9.596) — the drop below is without "
+                           "row evidence, never a guess about the row")
+                _det = ("creation overrides dropped WITHOUT row evidence (fail "
+                        "CLOSED): on a resume dispatch the pair carries no "
+                        "information there, only the rc=2 landmine")
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="resume_override_strip", dropped=_dropped, title=_rt,
-                detail="titled session row exists: the creation overrides ride "
-                       "the session's frozen route, not the resume argv")
+                reason=_why, detail=_det)
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
     if (node.get("display_title") and meta.get("_dt_capable") is False
@@ -11595,7 +11711,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         except Exception as e:
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
-        ledger_row(meta, "child", proc.pid, node=node["id"], index=index, skey=skey, started_ns=started_ns)
+        ledger_row(meta, "child", proc.pid, node=node["id"], index=index, skey=skey, started_ns=started_ns,
+                   attempt=attempt)
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
                "spawn": spawn_no, **route}
