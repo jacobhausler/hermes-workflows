@@ -8701,20 +8701,51 @@ def _lane_kill_sweep(run, meta):
 # cancel_attempts, #874); these are the runner's own kill sites, plus the
 # proof gate in front of every re-drive. The authority is the sessions row
 # read from the seat DB — never guessed, like the #102 message probe.
-OWNER_TURN_PROOF_S = 60.0    # the bead's bound: no accrual within it after the bank
 OWNER_TURN_CANCEL_S = 12.0   # same bound as the door's stop dial (GATEWAY_CANCEL_BUDGET_S)
 _TURN_SETTLED = ("settled", "revived_settled")   # wake-native-cancel/v1 —
 # NOT "stale": that verdict means "the turn had already moved past the fence,
 # we touched nothing" (est-orcj9.121), a claim about the fence, never an idle
 # readback of THIS row. A re-arming turn answers `stale` while still billing
 # (hold 7542353791 B1); such a dial falls through to the quiet window.
+# H1 (est-sy342.102, hold 7560026941): the installed core moves NEITHER
+# api_call_count NOR tool_call_count during one tool call — both ride message
+# inserts (persistence/sqlite/conversation/_store/messages.py
+#::_bump_session_counters). The only witness that moves while a tool runs is
+# the sessions.last_activity_at heartbeat, whose cadence the core pins at
+# agent/session_activity.py:SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS
+# (contract >= 30 s; measured 60.5–64.5 s gaps on a live served turn). So the
+# UNSET proof window is at least twice the cadence plus a margin, floored at
+# 135 s — a shorter window can miss even the heartbeat. An explicit
+# owner_turn_proof_s knob is honoured un-floored (the bound stays
+# operator-shortenable and every test leg drives one).
+OWNER_TURN_HEARTBEAT_FALLBACK_S = 60.0
+OWNER_TURN_HEARTBEAT_MARGIN_S = 15.0
+OWNER_TURN_PROOF_MIN_S = 135.0
+
+
+def _heartbeat_cadence_s():
+    """The durable session-activity heartbeat cadence of the INSTALLED core —
+    the floor for the proof window. Guarded import, fallback 60.0 (the
+    reviewed core's constant); a private core import per AGENTS.md 4c rule 7,
+    allow-listed in tests/test_private_core_imports.py."""
+    try:
+        from agent.session_activity import (
+            SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS as _cad)
+        _cad = float(_cad)
+    except Exception:
+        return OWNER_TURN_HEARTBEAT_FALLBACK_S
+    return _cad if _cad > 0 else OWNER_TURN_HEARTBEAT_FALLBACK_S
 
 
 def _owner_turn_proof_s(meta):
+    if meta.get("owner_turn_proof_s") is None:
+        return max(2.0 * _heartbeat_cadence_s() + OWNER_TURN_HEARTBEAT_MARGIN_S,
+                   OWNER_TURN_PROOF_MIN_S)
     try:
-        v = float(meta.get("owner_turn_proof_s", OWNER_TURN_PROOF_S))
+        v = float(meta.get("owner_turn_proof_s"))
     except (TypeError, ValueError):
-        v = OWNER_TURN_PROOF_S
+        return max(2.0 * _heartbeat_cadence_s() + OWNER_TURN_HEARTBEAT_MARGIN_S,
+                   OWNER_TURN_PROOF_MIN_S)
     return max(0.0, v)
 
 
@@ -8932,10 +8963,17 @@ def _owner_turn_gate(meta, r):
     # F1 (est-sy342.102): a turn parked INSIDE one long tool call shows no
     # api delta and read quiet while demonstrably running (hold 7542353791
     # F1) — the tool counter rides the observation; a moved tool counter is
-    # LIVE, not quiet.
-    before = {x["title"]: (x["api_calls"], x.get("tool_calls")) for x in rows}
+    # LIVE, not quiet. H1 (hold 7560026941): on the installed core NEITHER
+    # counter moves during a tool call — both ride message inserts — so the
+    # last_activity_at heartbeat is the THIRD witness; a turn parked in one
+    # long tool call beats it (cadence-gated, contract >= 30 s), and a moved
+    # heartbeat is LIVE too. The window is sized to exceed twice the cadence.
+    before = {x["title"]: (x["api_calls"], x.get("tool_calls"),
+                           x.get("last_activity_at")) for x in rows}
     at = _turn_api_total(rows)
     tools_at = _turn_tool_total(rows)
+    hb_at = max((v for v in (x.get("last_activity_at") for x in rows)
+                 if isinstance(v, (int, float))), default=None)
     t0 = time.monotonic()
     deadline = t0 + _owner_turn_proof_s(meta)
     stopped = False
@@ -8952,12 +8990,17 @@ def _owner_turn_gate(meta, r):
                             "cancel": reports}}
     after = _turn_api_total(rows2)
     tools_after = _turn_tool_total(rows2)
+    hb_after = max((v for v in (x.get("last_activity_at") for x in rows2)
+                    if isinstance(v, (int, float))), default=None)
     open_now = {x["title"] for x in rows2}
     still_open = [x for x in rows if x["title"] in open_now]
     observed = {"api_calls_at_dial": at, "api_calls_after": after}
     if tools_at is not None or tools_after is not None:
         observed["tool_calls_at_dial"] = tools_at
         observed["tool_calls_after"] = tools_after
+    if hb_at is not None or hb_after is not None:
+        observed["heartbeat_at_dial"] = hb_at
+        observed["heartbeat_after"] = hb_after
     if not still_open:                               # ended during the window
         return {"pass": True, "proof": {"proof": "ended_readback",
                                         "waited_s": waited,
@@ -8969,7 +9012,12 @@ def _owner_turn_gate(meta, r):
                and x["api_calls"] > b[0]
                or isinstance(b[1], int) and isinstance(x.get("tool_calls"), int)
                and x["tool_calls"] > b[1]
-               for x in rows2 for b in [before.get(x["title"], (None, None))])
+               or isinstance(b[2], (int, float)) and not isinstance(b[2], bool)
+               and isinstance(x.get("last_activity_at"), (int, float))
+               and not isinstance(x.get("last_activity_at"), bool)
+               and x["last_activity_at"] > b[2]
+               for x in rows2
+               for b in [before.get(x["title"], (None, None, None))])
     if grew:
         return {"pass": False, "refused": "owner_turn_live",
                 "payload": {"refused": "owner_turn_live", "observed": observed,
@@ -9002,9 +9050,14 @@ def _owner_turn_refusal_text(ot, eclass):
     tools = ("; tool_call_count {} -> {}".format(ob.get("tool_calls_at_dial"),
                                                  ob.get("tool_calls_after"))
              if "tool_calls_at_dial" in ob else "")   # F1 (est-sy342.102)
+    hb = ("; heartbeat {} -> {}".format(
+              round(float(ob["heartbeat_at_dial"]), 1),
+              round(float(ob["heartbeat_after"]), 1))
+          if isinstance(ob.get("heartbeat_at_dial"), (int, float))
+          and isinstance(ob.get("heartbeat_after"), (int, float)) else "")
     return (f"{eclass or 'failed'} re-drive refused: the dead attempt's OWNER-SIDE turn is "
             f"still live in the owner process (api_call_count {ob.get('api_calls_at_dial')}"
-            f" -> {ob.get('api_calls_after')}{tools} across the {p.get('waited_s')} s proof "
+            f" -> {ob.get('api_calls_after')}{tools}{hb} across the {p.get('waited_s')} s proof "
             "window; the cancel dial's verdict rides the owner_turn payload). A blind "
             "re-drive would put a second writer into the same lane: the turn must end, "
             "or its row go quiet for owner_turn_proof_s, before attempt 2 enters.")
@@ -14038,6 +14091,7 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
                 or meta["_stop"].is_set():
             return r
     return r
+
 
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c

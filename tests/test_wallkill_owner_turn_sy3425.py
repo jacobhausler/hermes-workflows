@@ -16,8 +16,9 @@ the gate in front of the next attempt:
 
   * every kill site dials the cancel for the dead attempt's canonical session;
   * the retry's spawn is gated on PROOF the owner-side turn ended — an idle
-    readback, or no activity delta across the bound (the bead's 60 s, knob-
-    shortenable via run.json `owner_turn_proof_s`);
+    readback, or no activity delta across the bound (knob
+    `owner_turn_proof_s`; est-sy342.102 H1: the UNSET default derives from
+    the core heartbeat cadence, floored at 135 s);
   * the proof rides the retry's spawn record (`node.retry` event + the
     attempts_log entry + the merged record);
   * an unprovable turn REFUSES the re-drive typed instead of putting a second
@@ -62,10 +63,14 @@ LIVE turn and bills the next observation):
       absent gateway over a FRESH row still pays the window — leg E survives (F4)
   R11 a stop-truncated window is labelled stopped_before_bound (F5)
   R12 a parked tool call (frozen api, advancing tool counter) is LIVE (F1)
+  R13 a heartbeat-only park — the installed core's real shape (api AND tool
+      counters frozen, last_activity_at beating) — is LIVE; and the unset-knob
+      proof window is max(2x core heartbeat cadence + 15, 135) s, explicit
+      knob honoured un-floored (F1, hold 7560026941)
   F9 (in row G): the accrual pin is re-anchored from the floored bank stamp
       to the row's own end stamp, margin 2.0 s -> 0.5 s (F9)
-  F2 closes on the live probe in the PR receipt (real-gateway runner-exit
-      dial) — no code; F10 is latency-only by the row's own words.
+  F10 is latency-only by the row's own words; the runner-exit dial keeps its
+      live probe in the PR receipt.
 """
 import importlib.util
 import json
@@ -695,6 +700,64 @@ def row_R12_tool_park(home):
           json.dumps(ob))
 
 
+def row_R13_heartbeat_park(home):
+    """H1 (est-sy342.102, hold 7560026941): the installed core moves NEITHER
+    counter during one tool call — api_call_count and tool_call_count both
+    move only when a message is inserted
+    (persistence/sqlite/conversation/_store/messages.py::_bump_session_counters).
+    The only witness that moves while a tool runs is the sessions.last_activity_at
+    heartbeat (agent/session_activity.py, SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS,
+    contract >= 30 s, measured 60.5–64.5 s gaps on a live served turn). The
+    fake parks exactly that way: both counters frozen the whole window, ONE
+    heartbeat beat mid-window. origin/main and c703c8ad both pass it as
+    quiet_window and admit the second writer — the bead's own incident (spawn 0
+    inside a full local suite). The window must also exceed the cadence: the
+    unset-knob default is max(2x cadence + margin, 135) s; an explicit
+    owner_turn_proof_s knob — every other row in this file — is honoured
+    un-floored, so the observation stays testable and operator-shortenable."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=13, tools=16)      # the reviewer's measured counters
+    owner = FakeOwner(db, title, settle=False, bump_on_read=False)
+
+    def beat():
+        time.sleep(0.15)                      # inside the 0.4 s window
+        c = sqlite3.connect(str(db), timeout=2.0)
+        c.execute("update sessions set last_activity_at=? where title=?",
+                  (time.time(), title))
+        c.commit()
+        c.close()
+
+    th = threading.Thread(target=beat)
+    th.start()
+    r = run_dir(home, "runs-r13")
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        out = wf._owner_turn_gate(meta_for(r), dead_rec(r))
+    th.join()
+    ob = (out.get("payload") or {}).get("observed") or {}
+    check("R13 a heartbeat-only park (the core's real shape) is not quiet "
+          "(red at c703c8ad: pass + quiet_window)",
+          out.get("pass") is False and out.get("refused") == "owner_turn_live",
+          json.dumps({k: out.get(k) for k in ("pass", "refused")}))
+    check("R13 the refusal names the heartbeat stamps around the beat",
+          isinstance(ob.get("heartbeat_at_dial"), (int, float))
+          and isinstance(ob.get("heartbeat_after"), (int, float))
+          and ob["heartbeat_after"] > ob["heartbeat_at_dial"], json.dumps(ob))
+    check("R13 the frozen counters still ride the observation",
+          ob.get("api_calls_at_dial") == 13 and ob.get("tool_calls_after") == 16,
+          json.dumps(ob))
+    cad = getattr(wf, "_heartbeat_cadence_s", lambda: 60.0)()
+    w = wf._owner_turn_proof_s({})
+    check("R13 the unset-knob window is at least twice the heartbeat cadence "
+          "plus margin, floored at 135 s (red at c703c8ad: 60 s)",
+          w == max(2.0 * cad + 15.0, 135.0) and w >= 135.0,
+          f"window={w} cadence={cad}")
+    check("R13 an explicit owner_turn_proof_s knob is honoured un-floored",
+          wf._owner_turn_proof_s({"owner_turn_proof_s": 0.4}) == 0.4)
+
+
 def row_K5_kill_mirror(home):
     """F7 (carry of hold 7542353791): when the KILL SITE's dial has already
     ended the row, the re-drive gate finds no open row and passed
@@ -1168,11 +1231,12 @@ def row_G_wall_kill_no_retry(home):
           bool(banked) and row is not None and row[1] is not None
           # F9 (est-sy342.102): re-pinned from `banked + 2.0`. The bank stamp
           # is a FLOOR (the dial runs after it and may take the whole cancel
-          # budget) AND second-truncated, so the blunt 2 s margin hid up to
-          # 100 holder writes at the 20 ms step. The honest anchor is the
-          # row's own end stamp: the holder only writes un-ended rows, so the
-          # last accrual must precede the settle the dial attested, by at
-          # most one commit race (0.5 s = 25 steps).
+          # budget) AND second-truncated (int(now())), so the blunt 2 s margin
+          # hid up to 100 holder writes at the 20 ms step. The honest anchor
+          # is the row's OWN end stamp — written with sub-second precision by
+          # the same update the ended read returns: the holder only writes
+          # un-ended rows, so the last accrual must precede the settle the
+          # dial attested, by at most one commit race (0.5 s = 25 steps).
           and bool(cancels) and row[2] <= row[1] + 0.5,
           json.dumps({"banked_t": banked[:1], "row": row,
                       "run_rc": p.returncode, "out": p.stdout[-200:]}))
@@ -1264,7 +1328,8 @@ def main():
                row_R8_stale_billing, row_R9_transient_proof, row_R6x_range_bound,
                row_K1_tree_kill, row_K5_kill_mirror, row_K3_account_tree,
                row_K4_adopt_wall_kill, row_K2_term_kill,
-               row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park):
+               row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park,
+               row_R13_heartbeat_park):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
