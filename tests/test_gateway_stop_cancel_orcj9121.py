@@ -557,8 +557,16 @@ _runner.write_spawn_record(r11, _byid11["b"], _byid11, None, 0,
                            ["fake", "--continue", title_n],
                            r11 / "logs" / "b.0.log", _pn.pid, f"wf:{rid11}:b")
 wipe_sessions(); seed_session(title_n, "sess-repl-n")   # replacement open BEFORE the verb
+# The transcript below is COMPLETE for the replacement session (resume, interrupt
+# ack, the Q2 cancel receipt, the idle readback with Q2 terminal): if a code
+# shape ever dialled this same-title row, the pass would run to a truthful
+# `settled` — not die on an exhausted script and land on an unresolved
+# (transport_error) note that the unresolved-note pin cannot tell apart from the
+# custody refusal (est-sy342.89 item 3). The zero-attempted-RPC pin stays.
 fake = FakeGateway([snap("sess-repl-n", True, 3, [adm("Q2", "queued")]),
-                    {"status": "interrupted"}, snap("sess-repl-n", False, 3)],
+                    {"status": "interrupted"},
+                    cancel_receipt("Q2", "terminal", "cancelled"),
+                    snap("sess-repl-n", False, 3, [adm("Q2", "terminal")])],
                    probe=lambda: {"stop_request": (r11 / "stop.request").exists()})
 with_alive((True,))
 try:
@@ -569,9 +577,13 @@ finally:
 note = json.dumps(out14)
 check("N stop dials NOTHING for a reaped CLI, even with a same-title open row",
       fake.calls == [] and "sess-repl-n" not in sids(fake), fake.calls)
-check("N the reaped-CLI stop keeps the OS handoff and reports the turn unresolved",
-      out14.get("ok") is True and "stop durable" in note and "unresolved" in note
-      and "settled" not in note, note)
+check("N the reaped-CLI unresolved note is the custody refusal, never a transport fault "
+      "(est-sy342.89 item 3: with the complete transcript above, a code shape that dialled "
+      "the replacement reports settled here — a transport-fault wording also fails this pin)",
+      out14.get("ok") is True and "stop durable" in note and "settled" not in note
+      and "gateway turn(s) unresolved" in note
+      and "launch evidence, not session custody" in note
+      and "transport" not in note, note)
 fake = FakeGateway([snap("sess-repl-n", True, 4, []), {"status": "interrupted"},
                     snap("sess-repl-n", False, 4)],
                    probe=lambda: {"kill_marker": (r11 / "kill" / "b.json").exists()})
