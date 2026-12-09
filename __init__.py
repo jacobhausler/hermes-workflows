@@ -4883,6 +4883,10 @@ def act_status(args, _derived=None):
             out["nodes"][nid]["parked"] = v["parked"]
         if v.get("seat_wait"):   # est-2ek.1.833: global seat back-pressure, derive-only
             out["nodes"][nid]["seat_wait"] = v["seat_wait"]
+        if v.get("route_challenge"):
+            # est-sy342.104 F1: the commit-with-note challenge rides BOTH payload
+            # shapes (honest absence: no key on an unchallenged run).
+            out["nodes"][nid]["route_challenge"] = v["route_challenge"]
         sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
         if sm:
             out["nodes"][nid]["steer"] = sm

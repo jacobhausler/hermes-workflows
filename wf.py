@@ -1989,7 +1989,9 @@ def _terminal_digest(run, graph=None):
     node disposition plus the failed/partial node ids with their error_class
     — the harvest death cause a repair/amend decision needs (counts carry
     the exact dispositions; `failed` names the nodes that are not done and
-    why).
+    why) — plus, when committed records carry a `route_challenge` note, the
+    challenged node ids under `route_challenged` (est-sy342.104 F1: the same
+    presence the `status` node row publishes).
 
     PARITY LAW (review M1/M2): the digest must never disagree with what
     `status` reports for the same final state — an agent acting on the wake
@@ -2029,7 +2031,7 @@ def _terminal_digest(run, graph=None):
             states[n["id"]] = st
             recs[n["id"]] = rec
         prune_states(verdict, states)   # the read model's derived view, shared
-        counts, failed = {}, []
+        counts, failed, challenged = {}, [], []
         for nid, st in states.items():
             counts[st] = counts.get(st, 0) + 1
             if st in ("failed", "partial"):
@@ -2038,14 +2040,28 @@ def _terminal_digest(run, graph=None):
                 if isinstance(ec, str) and ec:
                     ent["error_class"] = ec
                 failed.append(ent)
+            rc = (recs.get(nid) or {}).get("route_challenge")
+            if st in ("done", "partial", "failed") and isinstance(rc, str) and rc:
+                # est-sy342.104 F1: the commit-with-note challenge — the same
+                # presence the `status` node row publishes (PARITY LAW). Insertion
+                # order = graph declaration order, the same contract `failed` rides.
+                challenged.append(nid)
         digest = {"counts": counts}
         if failed:
             digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
+        _chal_rows = challenged[:_TERMINAL_DIGEST_MAX_FAILED]
+        if challenged:
+            digest["route_challenged"] = _chal_rows
         while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
                and digest.get("failed")):
             digest["failed"].pop()
         if failed and len(digest.get("failed") or []) < len(failed):
             digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
+        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
+               and _chal_rows):
+            _chal_rows.pop()
+        if challenged and len(_chal_rows) < len(challenged):
+            digest["route_challenged_more"] = len(challenged) - len(_chal_rows)
         return digest
     except Exception:
         return None
@@ -17900,7 +17916,14 @@ def finalize(run, graph, status):
     # the node outputs are here. #4: harvested partial output stays in.
     for n in nodes:
         rec = jload(run / "nodes" / f"{n['id']}.json") or {}
-        lines.append(f"\n## {n['id']} — {rec.get('status') or 'no record'}")
+        _line = f"\n## {n['id']} — {rec.get('status') or 'no record'}"
+        _rc = rec.get("route_challenge")
+        if isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: a done that billed another route carries the
+            # commit-with-note challenge — name it on the status line, never a
+            # bare `done` (an unchallenged line stays main's bytes).
+            _line += " (route_challenge)"
+        lines.append(_line)
         if rec.get("output") is not None:
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
