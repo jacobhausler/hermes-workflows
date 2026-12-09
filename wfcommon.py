@@ -5962,7 +5962,8 @@ def when_true(gate, outputs, records=None, byid=None):
 # input site and when_true — no drift twins.
 META_REF_HEAD = "meta"
 META_RECORD_KEYS = ("attempts", "billed_models", "error_class", "metrics", "ms",
-                    "served_billing_provider", "served_model", "status")
+                    "route_challenge", "served_billing_provider", "served_model",
+                    "status")
 
 
 def parse_meta_ref(ref, node_ids):

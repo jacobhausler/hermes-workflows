@@ -63,6 +63,7 @@ _spawned = []
 door._spawn_runner = lambda r: _spawned.append(r.name)
 
 import wf
+import wfcommon
 
 fails = 0
 def check(label, cond, detail=""):
@@ -300,6 +301,19 @@ check("C6 F8: ONE event per item, index (0, 1) threaded through the fan-out comm
       len(chal_f) == 2 and {e.get("index") for e in chal_f} == {0, 1}
       and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
               and e.get("error") == item0.get("route_challenge") for e in chal_f), chal_f)
+
+# ---- F1 (est-sy342.104): the read model serves route_challenge -----------------------
+# The challenge was invisible to every meta.<node>.<key> reader — the closed served
+# set omitted it, so a `when:` on a noted-but-done ancestor refused at the door with
+# the typed unserved-key error instead of branching the graph in-run.
+check("F1 route_challenge is a served meta.<node>.<key> record key",
+      "route_challenge" in wfcommon.META_RECORD_KEYS, sorted(wfcommon.META_RECORD_KEYS))
+_f1_nodes = [{"id": "gen", "type": "agent", "goal": "g"},
+             {"id": "c", "type": "agent", "goal": "g2", "after": ["gen"],
+              "when": "meta.gen.route_challenge == None"}]
+check("F1 the door accepts a when: on meta.<node>.route_challenge (no unserved-key refusal)",
+      wfcommon.validate_graph_errors({"nodes": [dict(n) for n in _f1_nodes]}) == [],
+      wfcommon.validate_graph_errors({"nodes": [dict(n) for n in _f1_nodes]}))
 
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
