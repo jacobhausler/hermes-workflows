@@ -41,10 +41,12 @@ est-sy342.111 (the #913 follow-ups) rides the same file: the death WORDS type
 only off the capture's TRAILING DEATH BLOCK (N1 — a mid-capture quote of the
 core sentence is prose), a death line printed AFTER a machine marker outranks
 that marker (N4 — the later line is the later fact), and the settlement leg
-runs on EVERY face that commits the class, the harvest-adopted partial
-included (N2; the empty-log twin documents why it owes none). N3 is the E2
-leg: the runner-level LIVE-row shape, where the dial itself — not just a
-settled readback — is what the leg asserts.
+runs on EVERY face that commits the class — the generic rc≠0 death (E/E2), the
+harvest-adopted partial (N2) and the adopted-death record (N2b, the #934
+re-review's B1: the orphan re-adopted after a runner respawn, joined on its
+own spawn title and profile home); the empty-log twin documents why it owes
+none. N3 is the E2 leg: the runner-level LIVE-row shape, where the dial itself
+— not just a settled readback — is what the leg asserts.
 
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
@@ -53,6 +55,7 @@ import json
 import os
 import sqlite3
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -648,6 +651,86 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
           and "wf:n2adopt:work#a1" in (rec3.get("error") or "")
           and "settlement verified" in (rec3.get("error") or ""),
           str((spawns3, rec3.get("error", "")))[:300])
+
+# ---- N2b (est-sy342.111, the #934 re-review's B1): the ADOPTED-DEATH face ----
+# The third face of the same duty. A respawned runner ADOPTS a live orphan (its
+# rc is unknowable), the orphan then dies on the core's real disconnect print
+# while its gateway turn is still LIVE, and the capture's only fence is closed
+# but unparseable — the one shape that reaches `_classify_rc_output` inside
+# `_adopt_child` (a parseable fence harvests; prose falls back to {result:…}).
+# At the held head eee1ba8c this record committed `viewer_disconnect` with
+# `gateway_settlement` absent, 0 cancel frames and the row still live — the
+# reviewer's own fixture (hw-lanes/pr934/t/review/probe_adopt.py, ev/adopt-*.json).
+# Ported here as the committed leg. Unlike the N2 partial (a drained row), this
+# row is LIVE, so the leg asserts the DIAL itself, like E2: the leg goes red if
+# the `_stamp_disconnect_settlement` call is removed from `_adopt_child`.
+with TemporaryDirectory(prefix="vd129n2b-") as td4:
+    h4 = Path(td4)
+    db4 = h4 / "state.db"
+    c4 = sqlite3.connect(db4)
+    c4.execute(SCHEMA)
+    c4.commit()
+    c4.close()
+    N2B_SID = "local-" + "n3" * 24 + "00"
+    seed(db4, N2B_SID, "wf:n2adoptd:work#a1", ended=None)         # LIVE turn
+    seed(db4, "local-n2b-bare", "wf:n2adoptd:work", ended=None)   # bare-skey decoy
+    seed(db4, "local-n2b-prior", "wf:n2adoptd:work#a0", ended=None)  # prior attempt
+    gwb = FakeGateway(h4 / "gw.sock", db4, settle_after_dial=True)
+    run4 = h4 / "runs" / "n2adoptd"
+    (run4 / "nodes").mkdir(parents=True)
+    (run4 / "gates").mkdir()
+    (run4 / "logs").mkdir()
+    node4 = {"id": "work", "type": "agent", "goal": "orphan",
+             "schema": {"type": "object", "required": ["verdict"]}}
+    (run4 / "graph.json").write_text(json.dumps({"name": "n2adoptd", "nodes": [node4]}))
+    lp4 = run4 / "logs" / "work.a1.log"
+    lp4.write_text("Working...\n```json\n{verdict: half-written\n```\n"
+                   + DISC_ERR + "\n\nsession_id: " + N2B_SID + "\n")
+    _orph = subprocess.Popen(["true"])
+    _orph.wait()                        # a pid that is already dead: the orphan died
+    child4 = {"pid": _orph.pid, "log_path": str(lp4),
+              "skey": "wf:n2adoptd:work#a1", "attempt": 1,
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    meta4 = {"_run": run4, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    with _env({"HERMES_HOME": str(h4), "HERMES_WF_GATEWAY_SOCK": str(h4 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+        rec4 = wf._adopt_child(meta4, node4, None, child4, node4["schema"])
+    gs4 = rec4.get("gateway_settlement") or {}
+    for _ in range(50):                 # the FakeGateway records after its ack
+        if gwb.frames:
+            break
+        time.sleep(0.02)
+    _f4 = gwb.frames[0] if gwb.frames else {}
+    check("N2b (B1): the adopted death commits viewer_disconnect AND the settlement "
+          "leg — gateway_settlement for this attempt's spawn-title row, dialled to "
+          "terminal (RED at eee1ba8c: no settlement, 0 frames, row live)",
+          rec4.get("status") == "failed"
+          and rec4.get("error_class") == "viewer_disconnect"
+          and str(rec4.get("error", "")).startswith("adopted child died (rc unobservable")
+          and gs4.get("session_id") == N2B_SID and gs4.get("settled") is True
+          and gs4.get("phase") == "settled_after_dial",
+          str({k: rec4.get(k) for k in ("status", "error_class", "gateway_settlement")}))
+    check("N2b (B1): exactly ONE cancel frame, core's own envelope, against THIS "
+          "attempt's session — never the bare skey, never the prior attempt",
+          len(gwb.frames) == 1
+          and set(_f4) == {"protocol", "verb", "id", "params"}
+          and _f4.get("verb") == "session.interrupt"
+          and (_f4.get("params") or {}).get("session_id") == N2B_SID,
+          str(gwb.frames[:1]))
+    c4b = sqlite3.connect(db4)
+    l4 = dict(c4b.execute("select title, ended_at from sessions").fetchall())
+    c4b.close()
+    check("N2b (B1): the error names the session and its settlement for the re-drive "
+          "to read; the decoy rows (bare skey, prior attempt) stay live and untouched",
+          "wf:n2adoptd:work#a1" in (rec4.get("error") or "")
+          and "settlement verified" in (rec4.get("error") or "")
+          and l4.get("wf:n2adoptd:work") is None
+          and l4.get("wf:n2adoptd:work#a0") is None,
+          str((str(rec4.get("error", ""))[:300], l4)))
+    gwb.stop()
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
