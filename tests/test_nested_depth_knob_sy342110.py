@@ -251,6 +251,34 @@ check(out.get("run_id") and out.get("parent_run_id") == top_rid,
       "S5 the child join needs no pins at all — the session row alone is enough")
 kill_run(out.get("run_id"))
 
+# The owed proof (HOLD B1): a depth-3 run's node over the SERVED route — NO
+# WF_RUN_* anywhere in the env — sees every launch face refuse the 4th level.
+deep = RUNS / "20990101-000003-deep"
+deep.mkdir()
+(deep / "run.json").write_text(json.dumps({"name": "deep3", "depth": 3}))
+c = sqlite3.connect(db)
+c.execute("insert into sessions values ('sess-deep3',?,'cron', null, 1.0)",
+          ("wf:20990101-000003-deep:a:0#a1",))
+c.commit()
+c.close()
+env(WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None)
+out_dry, _ = capture_launch({"graph": one_graph("s5d"), "dry_run": True,
+                             "_session_id": "sess-deep3"})
+check(out_dry.get("error_type") == "workflow_depth_exceeded"
+      and out_dry.get("current_depth") == 3,
+      "S5 the served-route dry_run PREVIEW answers the 4th-level refusal")
+out_run, _ = capture_launch({"graph": one_graph("s5d"), "_session_id": "sess-deep3"})
+check(out_run.get("error_type") == "workflow_depth_exceeded"
+      and out_run.get("max_depth") == 3 and out_run.get("depth") == 4,
+      "S5 the served-route run refuses the 4th level (session join, no env pins)")
+n_before = sorted(p.name for p in RUNS.iterdir())
+out_disp = door.act_dispatch({"graph": one_graph("s5batch"), "items": ["one", "two"],
+                              "_session_id": "sess-deep3"})
+check(out_disp.get("error_type") == "workflow_depth_exceeded" and "rows" not in out_disp,
+      "S5 the served-route dispatch refuses the batch WHOLE")
+check(sorted(p.name for p in RUNS.iterdir()) == n_before,
+      "S5 the served-route refusals created nothing")
+
 # ---------- S6: dispatch refuses a past-cap batch WHOLE ----------
 env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=3)
 n_before = sorted(p.name for p in RUNS.iterdir())
