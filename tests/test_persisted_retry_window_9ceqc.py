@@ -155,10 +155,15 @@ try:
     finally:
         wf.time = time
     w = snap.get("window", {})
+    # est-40zxg.22: the transient delay now jitters, so the persisted deadline
+    # rides now + DRAWN delay, bounded by the schedule's own rung (0.05 for
+    # [0.05, 0.05] -> draw in [0, 0.05]). The window law is unchanged: the
+    # deadline is inside the persisted window bound and already passed by the
+    # time the re-spawn runs.
     check("window persisted per node during the backoff",
           rec["status"] == "done" and "n" in w
           and w["n"]["attempts"] == 1
-          and abs(w["n"]["deadline"] - (t5 + 0.05)) < 1e-6
+          and t5 <= w["n"]["deadline"] <= t5 + 0.05 + 1e-6
           and snap["t"] >= w["n"]["deadline"], json.dumps(snap))
     check("window cleared once the node settled done",
           not (run5 / "retry-window.json").exists())

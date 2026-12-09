@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 HOME = HERE / "home_scf34b"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(HOME / "workflows")
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins hold/park law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 sys.path.insert(0, str(HERE))
 import fan_door_lib as lib  # noqa: E402  (the home pins above come first: import order is the law)
 

@@ -107,11 +107,14 @@ check("both draws are bounded by the first cap (5 s)",
 check("failed record carries the subtype marker, class stays transport",
       ev1 and r1.get("subtype") == "rate_limited", json.dumps(r1))
 
-# non-429 transport keeps the fixed ladder exactly
+# non-429 transport keeps the fixed ladder as the CENTRE of the jitter band
+# (est-40zxg.22: transient rungs jitter +/- max(det/2, 4.0 s), clamped to the
+# schedule bound). First step of (5.0, 20.0): rung 5.0 -> band [1.0, 9.0].
 conn_raw = "hermes -z: agent failed: openai.APIConnectionError. Connection error."
 _, ev3 = transient_delay(11, conn_raw)
-check("non-429 transport keeps the fixed ladder (5.0 s first step)",
-      len(ev3) == 1 and ev3[0]["backoff_s"] == 5.0 and ev3[0]["rate_limited"] is False,
+check("non-429 transport draws inside the jittered first rung (5.0 -> [1, 9])",
+      len(ev3) == 1 and 1.0 <= ev3[0]["backoff_s"] <= 9.0
+      and ev3[0]["rate_limited"] is False,
       json.dumps(ev3))
 
 # ---- bounded retry: rate-limited wait is a jitter draw within [0, 5]; others fixed ----
