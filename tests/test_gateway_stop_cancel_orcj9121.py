@@ -53,6 +53,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -86,6 +87,14 @@ DB = HOME121 / "state.db"
 
 NODE = lambda i, **kw: dict({"id": i, "type": "agent", "goal": "x"}, **kw)
 CHILDREN = []
+
+#: Today's no-child stop reply, byte-pinned by section M. A lane that proves no
+#: process (a pre-Popen marker) must return EXACTLY these bytes: the verb dials
+#: nothing and adds no explanation — the reply the changelog's pre-Popen wording
+#: must match (est-sy342.89 item 2).
+NO_CHILD = {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
+            "observed inside the handoff window: verify at the next status read; if the run "
+            "stalls, re-drive by resubmitting the stop once the run reads interrupted"}
 
 def stub_child(title):
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", title])
@@ -230,6 +239,24 @@ def sids(fake):
 
 def methods(fake):
     return [m for m, _kw, _p in fake.calls]
+
+
+@contextlib.contextmanager
+def dialing_slow(fake, discover_s, connect_s):
+    """dialing() with real wall time on the pre-RPC legs: discovery and the
+    transport's connect each sleep inside the dial (est-sy342.89 item 1 — the
+    whole-verb witness pays those costs, not just the RPC budget)."""
+    @contextlib.asynccontextmanager
+    async def _connect(endpoint):
+        time.sleep(connect_s)     # rides BEFORE the cancel deadline arms
+        yield fake
+
+    def _discover(home):
+        time.sleep(discover_s)    # rides BEFORE the event loop even starts
+        return "fake://endpoint"
+    with patch.object(WN, "discover", _discover), \
+         patch.object(WN, "_connect", _connect):
+        yield
 
 
 # ================= A: clean stop — interrupt, queue drain, readback ============
@@ -391,6 +418,48 @@ finally:
     restore_alive()
 check("G a pre-Popen marker dials nothing and adds no cancel claim",
       fake.calls == [] and "canonical gateway cancel" not in json.dumps(out5), (fake.calls, out5))
+check("G the pre-Popen reply is byte-identical to the no-child reply (est-sy342.89 item 2)",
+      out5 == NO_CHILD, out5)
+
+#: est-sy342.89 item 2 (doc side): the 874 entry's pre-Popen wording must
+#: match the reply these pins just proved — the byte-identical no-child note,
+#: no dial and no added explanation — and must never lump that lane into the
+#: refusal list whose replies DO explain ("dial nothing and say so"). B1
+#: (HOLD 7541252917): the v2.5.1 fold (#904) deleted the fragment, so the pin
+#: reads changelog.d/874.md when it exists and the ONE folded ## 2.5.1
+#: CHANGELOG.md bullet otherwise — it fails only on the wording of whichever
+#: source it read, so no future fold can lose the correction silently.
+_FRAG874 = ROOT / "changelog.d" / "874.md"
+
+def _folded_874_norm():
+    # The ## 2.5.1 bullet this fragment was folded into: title line through the
+    # blank line closing the entry, whitespace-normalised like the fragment.
+    _in_251, _cap = False, None
+    for _ln in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if _ln.startswith("## "):
+            if _cap is not None:
+                break
+            _in_251 = _ln.startswith("## 2.5.1")
+        elif _cap is None:
+            if _in_251 and _ln.startswith("- fix(door): stop/kill stop the canonical"):
+                _cap = [_ln]
+        elif _ln.strip() == "" or _ln.startswith("- "):
+            break
+        else:
+            _cap.append(_ln)
+    return " ".join(" ".join(_cap).split()) if _cap else ""
+
+if _FRAG874.exists():
+    _DOCS874_SRC = str(_FRAG874)
+    _FRAG_NORM = " ".join(_FRAG874.read_text(encoding="utf-8").split())
+else:
+    _DOCS874_SRC = "CHANGELOG.md ## 2.5.1 stop/kill entry"
+    _FRAG_NORM = _folded_874_norm()
+check("DOCS 874 pre-Popen wording matches the byte-identical no-child reply (est-sy342.89 item 2)",
+      _FRAG_NORM != "" and "no dial and no added explanation" in _FRAG_NORM
+      and "or a pre-Popen marker dial nothing and say so" not in _FRAG_NORM
+      and "a pre-Popen marker still proves no process and dials nothing" not in _FRAG_NORM,
+      _DOCS874_SRC)
 
 # H: a recycled attempt counter must not steer the dial — the LAUNCHED title rules
 rid6, r6 = make_run("gsh", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0", attempt=5,
@@ -511,9 +580,7 @@ try:
 finally:
     restore_alive()
 check("M a run without verified live children returns today's reply byte-identical",
-      out13 == {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
-              "observed inside the handoff window: verify at the next status read; if the run "
-              "stalls, re-drive by resubmitting the stop once the run reads interrupted"}, out13)
+      out13 == NO_CHILD, out13)
 
 # ====== N: the reaped CLI is LAUNCH EVIDENCE, not session custody ==============
 # Blocker 1 (HOLD comment 7524578894): the stamped pid + argv title prove the
@@ -537,8 +604,16 @@ _runner.write_spawn_record(r11, _byid11["b"], _byid11, None, 0,
                            ["fake", "--continue", title_n],
                            r11 / "logs" / "b.0.log", _pn.pid, f"wf:{rid11}:b")
 wipe_sessions(); seed_session(title_n, "sess-repl-n")   # replacement open BEFORE the verb
+# The transcript below is COMPLETE for the replacement session (resume, interrupt
+# ack, the Q2 cancel receipt, the idle readback with Q2 terminal): if a code
+# shape ever dialled this same-title row, the pass would run to a truthful
+# `settled` — not die on an exhausted script and land on an unresolved
+# (transport_error) note that the unresolved-note pin cannot tell apart from the
+# custody refusal (est-sy342.89 item 3). The zero-attempted-RPC pin stays.
 fake = FakeGateway([snap("sess-repl-n", True, 3, [adm("Q2", "queued")]),
-                    {"status": "interrupted"}, snap("sess-repl-n", False, 3)],
+                    {"status": "interrupted"},
+                    cancel_receipt("Q2", "terminal", "cancelled"),
+                    snap("sess-repl-n", False, 3, [adm("Q2", "terminal")])],
                    probe=lambda: {"stop_request": (r11 / "stop.request").exists()})
 with_alive((True,))
 try:
@@ -549,9 +624,13 @@ finally:
 note = json.dumps(out14)
 check("N stop dials NOTHING for a reaped CLI, even with a same-title open row",
       fake.calls == [] and "sess-repl-n" not in sids(fake), fake.calls)
-check("N the reaped-CLI stop keeps the OS handoff and reports the turn unresolved",
-      out14.get("ok") is True and "stop durable" in note and "unresolved" in note
-      and "settled" not in note, note)
+check("N the reaped-CLI unresolved note is the custody refusal, never a transport fault "
+      "(est-sy342.89 item 3: with the complete transcript above, a code shape that dialled "
+      "the replacement reports settled here — a transport-fault wording also fails this pin)",
+      out14.get("ok") is True and "stop durable" in note and "settled" not in note
+      and "gateway turn(s) unresolved" in note
+      and "launch evidence, not session custody" in note
+      and "transport" not in note, note)
 fake = FakeGateway([snap("sess-repl-n", True, 4, []), {"status": "interrupted"},
                     snap("sess-repl-n", False, 4)],
                    probe=lambda: {"kill_marker": (r11 / "kill" / "b.json").exists()})
@@ -762,6 +841,113 @@ for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
           ints == [51], (methods(fake), ints))
     check(f"T {_verb}: the queued-then-started generation 52 is revival_unattributed, never settled",
           "revival_unattributed" in note and "settled" not in note, note)
+
+# ====== T2: an admission first seen DURING the attributing read expands nothing ===
+# est-sy342.89 item 4 (#874 MERGE review 7528481262, FOLLOW-UPS 4): the reviewed
+# pass removed BOTH post-action expansions of the trusted admission set, and T
+# walks the shape where no re-interrupt ever happens. This is the other shape:
+# the pre-interrupt snapshot DOES carry a queued Q52, so the claim-raced revival
+# to generation 52 is legitimately attributable and gets its re-interrupt (J's
+# control). The SAME read that attributes gen 52 first shows an independent Q53
+# sitting queued — exactly the admission a pass with any live trusted-set would
+# reach for. Post-action reads are readback only: the interrupt sequence stays
+# [51, 52] (a trusted-set expansion would add a third interrupt when Q53 starts
+# as generation 53), prompt.cancel rides Q52 alone (a cancel-side expansion
+# would dial Q53), and the gen-53 start reports revival_unattributed — never
+# settled. T cannot catch the cancel-side expansion (it asserts no
+# prompt.cancel identity and never takes the re-interrupt branch); this pins it
+# separately.
+for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
+                    ("kill", lambda i: door.act_kill({"run_id": i, "node": "b"}))):
+    rid17, _r17 = make_run("gst53", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                           pid=stub_child(f"wf:{i}:b#a0"))})
+    wipe_sessions(); seed_session(f"wf:{rid17}:b#a0", "sess-b")
+    fake = FakeGateway([snap("sess-b", True, 51, [adm("A51", "started"), adm("Q52", "queued")]),
+                        {"status": "interrupted"},                       # interrupt(51)
+                        cancel_receipt("Q52", "started", gen=51),        # claim race
+                        snap("sess-b", True, 52, [adm("Q52", "started", gen=52),
+                                                  adm("Q53", "queued")]),  # attributing read
+                        {"status": "interrupted"},                       # interrupt(52)
+                        snap("sess-b", True, 53, [adm("Q52", "terminal"),
+                                                  adm("Q53", "started", gen=53)])],
+                       tail=snap("sess-b", True, 53, [adm("Q52", "terminal"),
+                                                      adm("Q53", "started", gen=53)]))
+    with_alive((True,))
+    try:
+        with dialing(fake):
+            outt2 = _act(rid17)
+    finally:
+        restore_alive()
+    note = json.dumps(outt2)
+    ints = [kw.get("execution_generation") for m, kw, _p in fake.calls
+            if m == "session.interrupt"]
+    cancels = [kw.get("admission_id") for m, kw, _p in fake.calls if m == "prompt.cancel"]
+    check(f"T2 {_verb}: the gen-53 start seen beside the attributing read buys no third interrupt",
+          ints == [51, 52], (methods(fake), ints))
+    check(f"T2 {_verb}: the admission first seen on the attributing read is never cancelled",
+          cancels == ["Q52"], (methods(fake), cancels))
+    check(f"T2 {_verb}: gen 53 reports revival_unattributed, never settled",
+          "revival_unattributed" in note and "settled" not in note, note)
+
+# ===== U: the WHOLE stop verb is deadline-bounded across every cost class at once =
+# est-sy342.89 item 1 (#874 MERGE review 7528481262, FOLLOW-UPS 1): A caps each
+# per-RPC timeout and K caps the re-read budget, but no witness paid discovery,
+# connect, SQLite contention and TWO lanes' RPCs together inside one verb. Here
+# the verb costs all of them at once: the custody read waits behind an EXCLUSIVE
+# state.db writer, discovery and the transport's connect each sleep inside the
+# dial (before the budget even arms), and two process-proven live lanes share
+# the one budget the door passes. The first lane burns the budget in a never-idle
+# poll; the second is refused with budget_exhausted WITHOUT a single extra dial.
+# Every leg's bound is a pin: a leg that stopped capping its per-call timeout by
+# the remaining budget reddens the _timeout pin even while the wall holds, an
+# unbounded leg reddens the wall bound, and a first dial that arrived before the
+# DB wait + discovery + connect were actually paid reddens the sequence pin.
+rid18, _r18 = make_run("gsu", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                     pid=stub_child(f"wf:{i}:b#a0")),
+                               "c": lambda i, g: rec(i, g, "c", f"wf:{i}:c#a0",
+                                                     pid=stub_child(f"wf:{i}:c#a0"))})
+wipe_sessions()
+seed_session(f"wf:{rid18}:b#a0", "sess-b")
+seed_session(f"wf:{rid18}:c#a0", "sess-c")
+_db_hold = sqlite3.connect(str(DB), isolation_level=None,
+                           check_same_thread=False)  # SQLite contention at the seam
+_db_hold.execute("begin exclusive")
+_db_hold.execute("insert or replace into sessions (id, title, ended_at, runtime_generation) "
+                 "values ('lock-holder', 'lock:probe', NULL, 1)")
+def _release_db(_h=_db_hold):
+    time.sleep(0.30)
+    _h.execute("commit")
+    _h.close()
+_dbt = threading.Thread(target=_release_db, daemon=True)
+_dbt.start()
+fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
+                   tail=snap("sess-b", True, 5, []),
+                   probe=lambda: {"stop_request": (_r18 / "stop.request").exists(),
+                                  "elapsed_s": time.monotonic() - t0})
+with patch.object(door, "GATEWAY_CANCEL_BUDGET_S", 1.0), \
+     patch.object(WN, "CANCEL_POLL_S", 0.02):
+    t0 = time.monotonic()
+    with_alive((True,))
+    try:
+        with dialing_slow(fake, 0.30, 0.30):
+            out18 = door.act_stop({"run_id": rid18})
+        took = time.monotonic() - t0
+    finally:
+        restore_alive()
+        _dbt.join(5)
+note = json.dumps(out18)
+check("U every dialled rpc caps its timeout by the REMAINING verb budget, not by 5 s",
+      fake.calls and all(isinstance(kw.get("_timeout"), float)
+                         and 0 < kw["_timeout"] <= 1.0 + 1e-9 for _m, kw, _p in fake.calls),
+      [c[1].get("_timeout") for c in fake.calls])
+check("U the first dial waited for the contended custody read and the slow pre-RPC legs",
+      fake.calls and fake.calls[0][2]["stop_request"] is True
+      and fake.calls[0][2]["elapsed_s"] >= 0.85, fake.calls[:1])
+check("U the second lane is refused budget_exhausted with zero extra dials, no false settle",
+      "sess-c" not in sids(fake) and "2 unresolved (budget_exhausted)" in note
+      and "settled" not in note, (methods(fake), note))
+check("U the whole verb — DB wait + discovery + connect + budget + outer backstop — stays bounded",
+      took < 4.0, took)
 
 for _p in CHILDREN:
     try:

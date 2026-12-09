@@ -326,8 +326,9 @@
   and argv title are launch evidence, not session custody: with no durable
   attempt-to-canonical-session-ID link on main, a CLI that exited and was
   reaped keeps the OS handoff, reports that gateway turn unresolved, and
-  dials nothing, while a pre-Popen marker still proves no process and dials
-  nothing. A
+  dials nothing, while a pre-Popen marker still proves no process: the stop
+  reply for that lane is today's byte-identical no-child note — no dial and
+  no added explanation. A
   same-title replacement opened inside the handoff window is a different
   session and is refused as a custody change, never interrupted. The
   generation comes from the gateway's own resume snapshot; observed queued
@@ -344,8 +345,9 @@
   budget. The reply reports what actually settled,
   went stale, revived (attributable to the same attempt only) or remained
   unresolved, and claims nothing about future arrivals; absent, ambiguous or
-  changed custody, an undiscoverable gateway or a pre-Popen marker dial
-  nothing and say so. Unrelated sessions — an operator seat turn, a detached
+  changed custody or an undiscoverable gateway dial nothing and say so; a
+  pre-Popen marker dials nothing and adds no explanation to the plain
+  no-child reply. Unrelated sessions — an operator seat turn, a detached
   native rollback guardian — are never dialled. No new settings, no new
   reply fields, no transport change; the OS-side kill, marker/event
   ordering and the run_child watch loop are untouched.
