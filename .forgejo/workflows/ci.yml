@@ -74,7 +74,11 @@ jobs:
           test -n "$PIN" && test "$IMG" = "$PIN"
 
       - name: Suite shard
-        run: python3 scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS
+        # lane-time.py records realized user/sys CPU and peak RSS for the lane
+        # (est-mwm7b.6): the print lives in the task log, lane-resources.txt
+        # rides the ledger tgz. The suite command below stays byte-exact —
+        # tests/test_forgejo_ci_mwm7b.py pins it.
+        run: python3 .forgejo/scripts/lane-time.py --record "ci-out-shard-${{ matrix.shard }}" -- python3 scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS
 
       - name: Publish the shard ledger (pass or fail)
         if: always()

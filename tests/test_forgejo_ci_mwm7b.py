@@ -45,6 +45,15 @@ check("matrix is exactly range(SHARDS)", [int(x) for x in matrix.split(",")] == 
 check("lane name carries SHARDS", f"/{shards})" in ci)
 check("shard runs suite.py --shard I/SHARDS",
       'scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS' in ci)
+# est-mwm7b.6: every lane must report REALIZED resources (user/sys CPU, peak RSS),
+# or the fan-out sizing stays a guess. The wrap keeps the suite command byte-exact.
+check("the suite leg is wrapped by the lane resource meter",
+      re.search(r"run: python3 \.forgejo/scripts/lane-time\.py --record "
+                r"\"ci-out-shard-\$\{\{ matrix\.shard \}\}\" -- python3 scripts/suite\.py \.",
+                ci) is not None)
+_lw = (ROOT / ".forgejo" / "scripts" / "lane-time.py").read_text(encoding="utf-8")
+check("lane-time prints the metric line and propagates the child exit code",
+      "lane-resources:" in _lw and "waitstatus_to_exitcode" in _lw and "os.wait4" in _lw)
 check("every lane publishes its ledger, pass or fail, and gates fetches each",
       ci.count("api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID") == 2 and "Publish the shard ledger (pass or fail)" in ci)
 check("gates merges every lane", "seq 0 $((SHARDS - 1))" in ci and "--merge $dirs" in ci)
