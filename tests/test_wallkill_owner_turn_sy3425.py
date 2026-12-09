@@ -36,13 +36,21 @@ LIVE turn and bills the next observation):
                                               #102 neighborhood law), no claim
   R6 db present but unreadable             -> typed refusal naming the evidence gap
   R7 the transient ladder takes the same gate (accruing row refuses; absent row re-drives)
+  R8 the dial answers `stale` while the row keeps billing -> NOT proof: typed
+                                              refusal, zero respawns (hold B1)
   K1 a tree_kill dialls this lane's open turn and nothing else (both skey forms)
+  K3 the #61 completeness gate ITSELF (a live descendant at exit-0) dials and
+     records node.turn_cancel — the caller-side teeth hold B3 asked for
   K2 the runner's term kill dials every open turn of the run before it leaves
   E  subprocess e2e: a fake child whose CLI dies at the wall while a detached
      holder keeps the turn billing -> ONE child spawn only, typed refusal, and the
      row is still climbing at the end (the second writer never entered the lane)
   F  subprocess e2e: the same wall death against a quiet turn -> the re-drive happens
      and its node.retry event carries the proof
+  G  subprocess e2e (hold B2): a wall death with NO re-drive after it
+     (retry.bounded: 0) against a cancel-honouring fake gateway -> the dial
+     fires AT THE KILL SITE: node.turn_cancel(why=wall_kill) after
+     node.banked and zero accrual past it (the bead's acceptance)
 """
 import importlib.util
 import json
@@ -540,6 +548,55 @@ def row_K1_tree_kill(home):
           "s-wf:wt:done:ab12cd34.nonce04#a0" not in owner.dials)
 
 
+def row_K3_account_tree(home):
+    """B3 (hold 7542353791): the _account_tree kill-site dial needs a CALLER-side
+    check. K1 drives the dial seam directly and E/F never reach the exit-0
+    live-descendant legs, so deleting both `tree_kill` dials left the whole PR
+    test green (the hold's mutation M1). This row drives the #61 completeness
+    gate itself — a live descendant must produce the dial AND the record event."""
+    db = make_db(home)
+    r = run_dir(home, "runs-k3")
+    meta = meta_for(r)
+    meta["proctree_hold_s"] = 0.05        # fail fast on the drain hold
+    meta["proctree_kill_proof_s"] = 1.0
+    mine = "wf:wt:w:ab12cd34.nonce01#a0"
+    sibling = "wf:wt:s:99aa11bb.nonce02#a0"
+    put_row(db, mine, api=3)
+    put_row(db, sibling, api=3)
+    (r / "nodes" / "w.json").write_text(json.dumps({
+        "status": "running", "skey": mine.rsplit("#a", 1)[0],
+        "profile_home": str(Path(r).parent.parent)}))
+    owner = FakeOwner(db, mine)
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                         start_new_session=True)      # its own group, like a spawn
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        verdict = wf._account_tree(meta, {"id": "w"}, None, 0, p.pid, set(), False)
+    try:
+        os.kill(p.pid, 0)
+        state = Path(f"/proc/{p.pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        alive_after = state != "Z"
+    except (ProcessLookupError, FileNotFoundError, IndexError):
+        alive_after = False
+    check("K3 a live descendant at the exit-0 gate still fails typed (verdict untouched)",
+          verdict is not None and verdict[0] == "failed"
+          and p.pid in (verdict[1].get("tree_descendants") or []),
+          json.dumps(verdict)[:300])
+    check("K3 the completeness gate's kill dials this lane's open turn",
+          owner.dials == ["s-" + mine], repr(owner.dials))
+    evs = events(r, "node.turn_cancel")
+    check("K3 the dial is on the record with why=tree_kill",
+          len(evs) == 1 and evs[0].get("why") == "tree_kill", json.dumps(evs[:1]))
+    check("K3 a sibling lane's open turn is untouched",
+          get_row(db, sibling)[1] is None and ("s-" + sibling) not in owner.dials)
+    check("K3 the descendant was proven dead", not alive_after, f"pid={p.pid}")
+    try:
+        p.wait(timeout=5)
+    except Exception:
+        p.kill()
+        p.wait()
+
+
 def row_K2_term_kill(home):
     """The runner-leaving leg: `_kill_registered_children` SIGKILLs the CLIs; the
     turns those CLIs owned must be ended in the same pass, or they outlive the run."""
@@ -874,7 +931,8 @@ def rows_e2e(home):
 def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
                row_R5_no_db, row_R6_unreadable, row_R7_transient,
-               row_R8_stale_billing, row_K1_tree_kill, row_K2_term_kill):
+               row_R8_stale_billing, row_K1_tree_kill, row_K3_account_tree,
+               row_K2_term_kill):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
