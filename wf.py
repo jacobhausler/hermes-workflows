@@ -14099,6 +14099,44 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
     return r
 
 
+def _front_gate_prior_attempt(run, nid, index):
+    """B1 (est-sy342.102, hold 7562226810): positive evidence that THIS run
+    holds a prior attempt for (node nid, fan index or None) — the ONLY thing
+    that lets the front gate fail closed on an UNREADABLE authority. An
+    unreadable state.db proves no OPEN row (its SELECTs raise), and a first
+    spawn has nothing to fence: refusing one strands a fresh node behind a
+    stub-seated or corrupt authority (the hosted ps8i9 / 3acn / sched_live
+    reds). The carriers are the ones the hold names, read off the run's own
+    durable surface: a committed node/item record, its redrive-history
+    archive (the persisted attempts_log lines), or a started event. Started
+    matching follows the writers' order: a fan item's own item.started lands
+    INSIDE spawn(), after the gate, so ANY matching item.started is a prior
+    generation; a solo node's node.started lands at 14511 BEFORE the ladder
+    chain, so only a SECOND row — a prior generation beside this drive's own —
+    proves a re-drive. A missing events.jsonl means nothing ever started; any
+    other read error fails closed (the ladder law keeps its teeth)."""
+    nodes = Path(run) / "nodes"
+    stem = nid if index is None else f"{nid}.{index}"
+    try:
+        if (nodes / f"{stem}.json").exists() or \
+                (nodes / f"{stem}.redrive-history.jsonl").exists():
+            return True
+    except OSError:
+        return True
+    started = "node.started" if index is None else "item.started"
+    starts = 0
+    try:
+        for row in wfcommon.iter_event_rows(run):
+            if row.get("event") == started and row.get("node") == nid and (
+                    index is None or row.get("index") == index):
+                starts += 1
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return starts >= (1 if index is not None else 2)
+
+
 def _redrive_front_gate(meta, kind, ident, node):
     """H2 (est-sy342.102, hold 7560026941): boot, wait and amend re-drives all
     enter the ladder chain through the plain spawn() at the head of
@@ -14113,7 +14151,12 @@ def _redrive_front_gate(meta, kind, ident, node):
     An in-run re-drive is untouched: its kill-site dial already ended (or
     mirrored) the prior row, so the probe finds nothing open and the chain
     proceeds exactly as today. No prior open row, or no authority at all:
-    the spawn proceeds as today, no claim stamped (the R4/R5 law). A turn that cannot be proven ended refuses typed as
+    the spawn proceeds as today, no claim stamped (the R4/R5 law). B1 (hold
+    7562226810): an UNREADABLE authority alone refuses only a drive the run
+    positively holds a prior attempt for — _front_gate_prior_attempt — since
+    unreadable SELECTs prove no open row, and failing a FRESH spawn closed
+    over e.g. a schema-mismatched state.db strands nodes that never had an
+    attempt (the hosted ps8i9 / 3acn / sched_live reds). A turn that cannot be proven ended refuses typed as
     `precondition` (the hw-sq1 never-spawned shape: attempts 0, never
     retried) with node.retry_refused and the owner_turn payload; the retry
     budget is never drawn. Returns the refusal record, or None to let the
@@ -14129,6 +14172,11 @@ def _redrive_front_gate(meta, kind, ident, node):
         rows, state = _lane_turn_rows(fam, home)
         if state == "absent":
             return None                        # honest absence: today's path
+        if state == "unreadable" and not _front_gate_prior_attempt(run, nid, index):
+            # B1 (hold 7562226810): no open row is PROVEN by unreadable
+            # SELECTs, and this run holds no positive evidence of a prior
+            # attempt for (node, index) — a first spawn takes today's path.
+            return None
         if state != "ok" or rows:
             ot = _owner_turn_gate(meta, {"skey": fam, "profile_home": str(home)})
             if not ot["pass"]:

@@ -71,6 +71,11 @@ LIVE turn and bills the next observation):
       with the prior attempt's row open (the reviewer's f2_probe shape) takes
       the gate before spawn() — a quiet prior row admits, a billing prior row
       refuses typed with ZERO spawns (F2 re-drive half, hold 7560026941)
+  B1 the front gate refuses ONLY on positive evidence of a prior attempt: a
+      fresh node and a fresh fan item over an UNREADABLE state.db spawn (red
+      at 8da4f100 — the hosted ps8i9/3acn/sched_live-legI face), while a
+      re-drive whose run holds the prior attempt still refuses evidence_unreadable
+      (hold 7562226810 B1)
   F9 (in row G): the accrual pin is re-anchored from the floored bank stamp
       to the row's own end stamp, margin 2.0 s -> 0.5 s (F9)
   F10 is latency-only by the row's own words; the runner-exit dial keeps its
@@ -854,6 +859,93 @@ def row_F2_redrive_front(home):
           json.dumps(out3.get("attempts_log")))
 
 
+def row_B1_corrupt_fresh_front(home):
+    """B1 (est-sy342.102, hold 7562226810): the front gate refuses at the front
+    ONLY on positive evidence of a PRIOR attempt. Over an UNREADABLE state.db
+    (garbage bytes: the ro open raises and _lane_turn_rows answers `unreadable`)
+    a FRESH node and a FRESH fan item hold no prior attempt in this run, so
+    they take today's path and SPAWN. Red at 8da4f100: spawns [], precondition
+    / evidence_unreadable — the face of the hosted ps8i9, 3acn and
+    sched-live-legI reds (their stubs' sessions table lacks the `id` column,
+    the other face of the same honest `unreadable`). The re-drive halves keep
+    the ladder law: the same unreadable authority over a run that DOES hold a
+    prior attempt for that (node, index) still refuses typed."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    (Path(home) / "state.db").write_bytes(b"not a sqlite file, no header at all")
+    seat = patch.object(wf, "hermes_home", lambda: Path(home))
+    quiesce = patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr)
+
+    def done_spawn(bucket, sk):
+        def spawn(**kw):
+            bucket.append(kw)
+            return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                    "skey": sk, "attempts": 1}
+        return spawn
+
+    # Fresh solo node: the current attempt's node.started is already on the
+    # event stream (_run_node logs it before the ladder chain) — one row, and
+    # no prior generation's row beside it.
+    r1 = run_dir(home, "rb1")
+    wf.log(r1, "node.started", node="n", skey="wf:rb1:n:fresh0001.rb1")
+    spawns1 = []
+    with seat, quiesce:
+        out1 = wf._drive_retry_ladders(meta_for(r1), done_spawn(spawns1, "wf:rb1:n:fresh0001.rb1"),
+                                       "node", {"node": "n"}, {"id": "n"})
+    check("B1 a fresh node over an unreadable authority SPAWNS "
+          "(red at 8da4f100: precondition/evidence_unreadable)",
+          len(spawns1) == 1 and out1.get("status") == "done", json.dumps(out1)[:300])
+    check("B1 the fresh spawn logged no front refusal",
+          events(r1, "node.retry_refused") == [], json.dumps(events(r1, "node.retry_refused")))
+
+    # Fresh fan item: the fan node's own node.started rides the stream (14511's
+    # shape, skey None); item.started is logged INSIDE spawn(), after the gate,
+    # so this (fan, 1) has no prior attempt.
+    r2 = run_dir(home, "rb2")
+    wf.log(r2, "node.started", node="fan", skey=None)
+    spawns2 = []
+    with seat, quiesce:
+        out2 = wf._drive_retry_ladders(meta_for(r2), done_spawn(spawns2, "wf:rb2:fan:1:beef0002.rb2"),
+                                       "item", {"node": "fan", "index": 1}, {"id": "fan"})
+    check("B1 a fresh fan item over the unreadable authority SPAWNS",
+          len(spawns2) == 1 and out2.get("status") == "done", json.dumps(out2)[:300])
+
+    # Re-drive half (solo): this run HOLDS the prior attempt — two node.started
+    # rows, the prior generation's and this re-drive's own (logged before the
+    # gate at 14511) — so the unreadable authority stays fail-closed.
+    r3 = run_dir(home, "rb3")
+    wf.log(r3, "node.started", node="n", skey="wf:rb3:n:old00003.rb3")
+    wf.log(r3, "node.started", node="n", skey="wf:rb3:n:new00004.rb3")
+    spawns3 = []
+    with seat, quiesce:
+        out3 = wf._drive_retry_ladders(meta_for(r3), done_spawn(spawns3, "wf:rb3:n:new00004.rb3"),
+                                       "node", {"node": "n"}, {"id": "n"})
+    check("B1 a re-drive over the same unreadable authority still refuses typed",
+          spawns3 == [] and out3.get("error_class") == "precondition"
+          and out3.get("retry_refused") == "evidence_unreadable", json.dumps(out3)[:300])
+    check("B1 the re-drive refusal is logged",
+          len(events(r3, "node.retry_refused")) == 1, json.dumps(events(r3, "node.retry_refused")))
+
+    # Re-drive half (item): the prior attempt's item.started rides the stream;
+    # a SIBLING item never started stays fresh and spawns.
+    r4 = run_dir(home, "rb4")
+    meta4 = meta_for(r4)
+    wf.log(r4, "node.started", node="fan", skey=None)
+    wf.log(r4, "item.started", node="fan", index=1, skey="wf:rb4:fan:1:cafe0005.rb4")
+    spawns4 = []
+    with seat, quiesce:
+        out4 = wf._drive_retry_ladders(meta4, done_spawn(spawns4, "wf:rb4:fan:1:cafe0005.rb4"),
+                                       "item", {"node": "fan", "index": 1}, {"id": "fan"})
+    check("B1 a fan-item re-drive over the unreadable authority still refuses",
+          spawns4 == [] and out4.get("error_class") == "precondition"
+          and out4.get("retry_refused") == "evidence_unreadable", json.dumps(out4)[:300])
+    spawns5 = []
+    with seat, quiesce:
+        out5 = wf._drive_retry_ladders(meta4, done_spawn(spawns5, "wf:rb4:fan:2:cafe0006.rb4"),
+                                       "item", {"node": "fan", "index": 2}, {"id": "fan"})
+    check("B1 the sibling item with no prior attempt still spawns",
+          len(spawns5) == 1 and out5.get("status") == "done", json.dumps(out5)[:300])
+
+
 def row_K5_kill_mirror(home):
     """F7 (carry of hold 7542353791): when the KILL SITE's dial has already
     ended the row, the re-drive gate finds no open row and passed
@@ -1425,7 +1517,8 @@ def main():
                row_K1_tree_kill, row_K5_kill_mirror, row_K3_account_tree,
                row_K4_adopt_wall_kill, row_K2_term_kill,
                row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park,
-               row_R13_heartbeat_park, row_F2_redrive_front):
+               row_R13_heartbeat_park, row_F2_redrive_front,
+               row_B1_corrupt_fresh_front):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
