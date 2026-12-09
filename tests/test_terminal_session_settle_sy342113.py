@@ -629,9 +629,9 @@ def leg_wiring():
           b < c < d)
     e = src.index("def _end_run_turns(")
     f = src.index('log(run, "runner.turn_cancel"', e)
-    g = src.index("_settle_session_titles(run, [db.parent]", e)
+    g = src.index("_settle_session_titles(", e)
     check("(wiring) the terminal settle runs inside _end_run_turns, after the exit dial",
-          f < g < e + src[e:].index("def _settle_session_titles"))
+          e < f < g < e + src[e:].index("def _settle_session_titles"))
 
 
 if __name__ == "__main__":

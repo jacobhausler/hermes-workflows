@@ -9293,15 +9293,24 @@ def _end_run_turns(meta, why="term"):
     # with its gateway turn and its pending queue, and while the run is
     # terminal nothing else ever touches it again: any boot can revive it and
     # the stale notices replay as ownerless writers (the 2026-12-09 wave1
-    # zombies). Push every row once through the ONE settle path (canonical
-    # #874 cancel, control-socket fallback, row readback as the only
-    # settlement proof; an already-terminal row short-circuits at zero dial
-    # cost). Fail-open by law: the pass records and never blocks the terminal
-    # transition.
+    # zombies). Push every row the dial did not PROVE settled once through the
+    # ONE settle path (canonical #874 cancel, control-socket fallback, row
+    # readback as the only settlement proof; a dial-proven row costs zero
+    # dials, and an already-terminal row short-circuits at zero dial cost).
+    # A `stale` outcome is NOT in the proven set: it is a claim about the
+    # fence, never an idle readback of this row (the #931 law), so a re-arming
+    # row still owes the settle pass. Fail-open by law: the pass records and
+    # never blocks the terminal transition.
     try:
-        _settle_session_titles(run, [db.parent],
-                               [x["title"] for x in rows if x.get("title")],
-                               why=f"terminal:{why}")
+        proven = {rep.get("title")
+                  for rep in ((reports or {}).get("sessions") or [])
+                  if isinstance(rep, dict)
+                  and rep.get("outcome") in _TURN_SETTLED}
+        _settle_session_titles(
+            run, [db.parent],
+            [x["title"] for x in rows
+             if x.get("title") and x["title"] not in proven],
+            why=f"terminal:{why}")
     except Exception:
         pass
 
