@@ -5284,19 +5284,27 @@ def fan_item_record_paths(r, node_id):
 def fan_item_replay_scan(r, byid, node, memo=None):
     n = byid[node["id"]]
     preserved, failed, started = {}, [], []
-    # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
-    # ledger row for ANY fan, but a replay claim exists only where a record
-    # maps 1:1 onto an index of the graph itself — see the docstring. A
-    # dynamic roster therefore contributes only its failed legs; its done and
-    # `running` rows are not claims at all (exact-head hold 2: claiming them
-    # advertised item bytes the wholesale re-launch overwrites).
-    static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    static_items = (node.get("fanout") or {}).get("items")
+    static_roster = isinstance(static_items, list)
+    # est-cj2-dyn-efp (static-scoping precedent): a replay claim exists only
+    # where a record maps 1:1 onto an index of the graph itself — see the
+    # docstring. A dynamic roster therefore contributes only its failed legs;
+    # its done and `running` rows are not claims at all (exact-head hold 2:
+    # claiming them advertised item bytes the wholesale re-launch overwrites).
+    # est-sy342.68 narrows the delete-set to the SAME scope the amend door
+    # claims: a static roster bounds it (an out-of-roster index is not this
+    # fan's row — a prior revision's aggregate at that path must not be
+    # archived-and-unlinked away, or redrive silently consumes a foreign
+    # record and loses its error detail); a dynamic roster's size is unknown
+    # from the graph, so its delete-set stays shape-free.
     for _idx, p in fan_item_record_paths(r, n["id"]):
         try:
             irec = json.loads(p.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             continue
         if irec.get("status") == "failed":
+            if static_roster and int(_idx) >= len(static_items):
+                continue            # est-sy342.68: foreign to this roster — leave it
             failed.append(p)            # Path: the caller archives and unlinks
             continue
         if not static_roster:
@@ -5314,8 +5322,10 @@ def fan_item_replay_scan(r, byid, node, memo=None):
                                         # launched and re-committed exactly
                                         # those bytes: the door advertised
                                         # item bytes it overwrote (main's
-                                        # false claim). Only the delete-set
-                                        # above is shape-free.
+                                        # false claim). Only a DYNAMIC leg's
+                                        # half of the delete-set above is
+                                        # shape-free (est-sy342.68: the static
+                                        # half is roster-bounded).
         if not record_efp_valid(irec, byid, n, memo=memo):
             continue
         if irec.get("status") in ("done", "partial", "skipped"):
