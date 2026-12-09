@@ -686,7 +686,12 @@ check("T14 setup: the real runner launched its fake worker", _live2)
 os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "5"
 try:
     outQ = door.act_amend({"run_id": _PROD2.name, "graph": {"nodes": [
-        {"id": "slow", "type": "agent", "goal": "QSLEEP 1", "timeout": 20}]}})
+        {"id": "slow", "type": "agent", "goal": "QSLEEP 1", "timeout": 20},
+        # est-sy342.91: an amend-ONLY node — the tightening below asserts its
+        # committed result, so a run that completed under the ORIGINAL
+        # one-node graph goes RED where bare WORKFLOW_DONE stayed green.
+        {"id": "t14mark", "type": "agent", "after": ["slow"],
+         "goal": 'JSON:{"t14": "amended"}', "timeout": 20}]}})
 finally:
     os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "0.6"
 check("T14 real producer + no journal at entry = OBSERVED (the combination "
@@ -714,9 +719,24 @@ check("T14 the reply quotes the real graph.reloaded timestamp, and that row "
 check("T14 restart.request was consumed by the real runner (marker not left "
       "dangling)", not (_PROD2 / "restart.request").exists())
 _t2.join(120)
-check("T14 the real run completed under the amended definition (WORKFLOW_DONE)",
-      bool(_prod2_out) and "WORKFLOW_DONE" in _prod2_out[0],
-      str(_prod2_out)[:120])
+# est-sy342.91 (from the #891 review): WORKFLOW_DONE alone does not
+# distinguish execution of the CHANGED graph from completion of the ORIGINAL
+# one — it would have closed green over a lost amend. Assert the amend-only
+# node's committed result: the marker exists only in the replacement graph,
+# so a run that completed under the original definition goes RED here.
+_t14mark = {}
+try:
+    _t14mark = json.loads((_PROD2 / "nodes" / "t14mark.json").read_text())
+except (OSError, ValueError):
+    pass
+check("T14 the real run completed under the amended definition: the amend-only "
+      "node committed its result (WORKFLOW_DONE alone would close green over "
+      "the original graph)",
+      bool(_prod2_out) and "WORKFLOW_DONE" in _prod2_out[0]
+      and _t14mark.get("status") == "done"
+      and _t14mark.get("output") == {"t14": "amended"},
+      str(_prod2_out)[:120] + " t14mark=" + json.dumps(
+          {"status": _t14mark.get("status"), "output": _t14mark.get("output")})[:160])
 
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)

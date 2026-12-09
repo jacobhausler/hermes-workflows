@@ -93,6 +93,27 @@ with tempfile.TemporaryDirectory(prefix="shelf71-") as td:
 # env var writes straight into the owner's canary while exiting 0. A properly
 # pinned door (wf_test_isolation.install → settings.runs_root resolves to the SAME
 # scratch root, context-locally) must leave the canary byte-for-byte EMPTY.
+# est-sy342.91 (from the #891 review): the positive control depends on the core
+# really parsing the profile config.yaml, and that parse needs PyYAML — without
+# the yaml module the settings read returns {} and the control writes to the
+# SCRATCH root instead of the configured canary. Name the missing parser in the
+# S4a/S4c failure detail so a cold reader sees an environment gap, not a leak.
+try:
+    from wfcommon import _yaml_load as _s4_yaml_load_probe  # noqa: F401
+    try:
+        _s4_yaml_load_probe("a: 1")
+        _S4_PARSER_NOTE = ""
+    except ImportError:
+        _S4_PARSER_NOTE = (
+            "  [env note: NO YAML parser on this tree (hermes_yaml, ruamel.yaml "
+            "and PyYAML all missing) — wfcommon._raw_owner_settings swallows the "
+            "ImportError and reads the owner settings as {}, so the "
+            "settings.runs_root canary above was never read and the positive "
+            "control wrote to the scratch root instead of the configured "
+            "canary. Install PyYAML to exercise S4; this is an environment "
+            "gap, not the r5 tripwire firing.]")
+except Exception:
+    _S4_PARSER_NOTE = ""
 with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
     sb = Path(td2)
     canary = sb / "canary"                      # what the owner configured
@@ -126,7 +147,7 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
         check("S4a control: unpinned door leaks into the settings canary",
               (canary / "library" / "s4-leak.json").exists()
               and not (scratch / "library" / "s4-leak.json").exists(),
-              json.dumps(r))
+              json.dumps(r) + _S4_PARSER_NOTE)
         # (b) machine law: the pinned door — ZERO files in the owner canary.
         d_pin = fresh_door("pinned")
         import wf_test_isolation as _iso71
@@ -137,7 +158,7 @@ with tempfile.TemporaryDirectory(prefix="shelf71b-") as td2:
               and (scratch / "library" / "s4-pinned.json").exists(), json.dumps(r))
         leaked = sorted(p.relative_to(canary).as_posix() for p in canary.rglob("*") if p.is_file())
         check("S4c owner canary STAYS EMPTY under the pinned mechanism",
-              leaked == ["library/s4-leak.json"], f"canary: {leaked}")
+              leaked == ["library/s4-leak.json"], f"canary: {leaked}{_S4_PARSER_NOTE}")
         # (c) the pinned door's own resolution proves the pin, not just the files
         check("S4d resolved runs_root == env pin despite settings.runs_root",
               str(d_pin.runs_root()) == str(scratch.resolve())

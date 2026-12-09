@@ -53,11 +53,22 @@ def check(name, cond, detail=""):
 # owner: "test" skipped owner notification altogether) and the wake lands on
 # a local sink on WF_WAKE_SINK_PORT (the test-only transport hook).
 POSTS = []
+# est-sy342.88 first-miss/second-success leg: when armed, the NEXT wake POST
+# is answered 500 (still recorded, so the witness can inspect the miss). The
+# terminal grace must re-drive the same instance — same Idempotency-Key,
+# same dead_end pointer — and land on the second attempt.
+FAIL_NEXT = {"n": 0}
 
 class _Sink(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         POSTS.append((self.headers.get("Idempotency-Key"), body))
+        if FAIL_NEXT["n"] > 0:
+            FAIL_NEXT["n"] -= 1
+            self.send_response(500)
+            self.end_headers()
+            self.wfile.write(b'{"error":"synthetic first-miss (est-sy342.88)"}')
+            return
         self.send_response(202)
         self.end_headers()
         self.wfile.write(b"{}")
@@ -244,6 +255,49 @@ check("wake: the transported wake keeps failed_delta/failed_set EMPTY",
       and _wake_pointer(_wake_msg, "failed_set") == [],
       json.dumps([_wake_pointer(_wake_msg, "failed_delta"),
                   _wake_pointer(_wake_msg, "failed_set")]))
+
+# ---- 2c. est-sy342.88: first-miss/second-success. The committed witness
+# above covered first-attempt delivery only. The terminal grace must re-drive
+# a genuine try-later (HTTP 500) under the SAME instance: assert the sink
+# sees two requests for the one terminal wake, both carrying the identical
+# non-empty Idempotency-Key and the identical dead_end pointer. The leg goes
+# RED if the retry regenerates the key or drops the pointer.
+_wake_n0 = len(POSTS)
+ENV["WF_WAKE_TERMINAL_DELAYS"] = "1"
+FAIL_NEXT["n"] = 1
+r2 = fresh("de-retry", [
+    echo("review", {"verdict": "hold"}),
+    agent("m1", ["review"], when="out.review.verdict == 'merge'", on_skip="prune"),
+    agent("m2", ["review"], when="out.review.verdict == 'merge'", on_skip="prune"),
+], owner={"session_id": "de-retry-owner"})
+out2 = run_runner(r2)
+_lines2 = out2.splitlines()
+check("retry leg: the run FAILS closed despite the wake's first-attempt miss",
+      any(l.startswith("WORKFLOW_FAILED de-retry") for l in _lines2), out2[:160])
+check("retry leg: the miss is typed, not swallowed (deferred-notice line names http_status)",
+      any(l.startswith("WORKFLOW_NOTICE_DEFERRED de-retry run.failed http_status retry=")
+          for l in _lines2), out2[:200])
+check("retry leg: the read model reads the run failed after the retry landed",
+      wfcommon.run_state(r2, telemetry=False)["status"] == "failed")
+_retry_posts = [(k, b) for k, b in POSTS[_wake_n0:]
+                if any('event="run.failed"' in m.get("content", "")
+                       for m in b.get("messages", [{}]))]
+check("retry leg: a first-miss and one re-drive rode the sink for the one terminal wake",
+      len(_retry_posts) == 2, f"requests={len(_retry_posts)}")
+_retry_keys = {k for k, _ in _retry_posts}
+check("retry leg: both requests carry the SAME non-empty Idempotency-Key",
+      len(_retry_keys) == 1 and bool(next(iter(_retry_keys), "")),
+      json.dumps(sorted(_retry_keys))[:120])
+_retry_ptrs = [_wake_pointer(b.get("messages", [{}])[0].get("content", ""), "dead_end")
+               for _, b in _retry_posts]
+check("retry leg: miss and re-drive carry the identical dead_end cause rows",
+      len(_retry_ptrs) == 2
+      and _retry_ptrs[0] == _retry_ptrs[1] == [
+          {"pruned": "m1", "decided_by": ["review"]},
+          {"pruned": "m2", "decided_by": ["review"]}],
+      json.dumps(_retry_ptrs)[:300])
+ENV.pop("WF_WAKE_TERMINAL_DELAYS", None)
+FAIL_NEXT["n"] = 0
 
 st = wfcommon.run_state(r, telemetry=False)
 check("row: the read model reads failed", st["status"] == "failed", st["status"])
