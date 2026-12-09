@@ -72,6 +72,7 @@ RUNID = "r-sy34274"
 SRUN = HOME / "workflows" / RUNID           # WF_RUNS_ROOT names this root
 SWD = SRUN / "work" / "node"                # the SESSION-derived writable root
 (SWD / "scratch").mkdir(parents=True)
+(SWD / "build").mkdir()
 (SRUN / "work" / "aliasnode").mkdir(parents=True)
 (SRUN / "run.json").write_text("{}\n")
 (SRUN / "nodes").mkdir(parents=True, exist_ok=True)
@@ -172,6 +173,38 @@ try:
           not refused_s("rm -rf ../../*", "local-op"))
     check("BG2 served route: background: True refuses too (no background exemption on either gate source)",
           refused_s("rm -rf ../../*", "local-child", background=True))
+    # S9 (B1, HOLD 7557220148): the served route with the process cwd OUTSIDE
+    # the session root (the gateway's own cwd — no workdir, no TERMINAL_CWD):
+    # `find <abs in-root> -exec rm {} +` is the ordinary lane shape and MUST
+    # ride. '{}' is find's per-match placeholder, not a path: it must never be
+    # resolved against the hook's cwd. An out-of-root starting point is still
+    # refused — and the refusal must name the STARTING POINT, not the
+    # placeholder (the placeholder reason is the B1 regression).
+    _s9_cwd = os.getcwd()
+    os.chdir(OP)  # gateway-shaped frame: cwd outside the session-derived root
+    try:
+        m_b1 = fence_s("find " + str(SWD / "build") + " -name '*.o' -exec rm {} +", "local-child") or {}
+        check("S9 served route: `find <root>/build -name *.o -exec rm {} +` rides ('{}' is a placeholder, not a target)",
+              not (isinstance(m_b1, dict) and m_b1.get("action") == "block"), str(m_b1)[:200])
+        check("S9b served route: the ';' form rides too",
+              not refused_s("find " + str(SWD / "build") + " -name '*.o' -exec rm {} ;", "local-child"))
+        check("S9c served route: `-exec rm -- {} +` rides (after --, only the placeholder)",
+              not refused_s("find " + str(SWD / "build") + " -name x -exec rm -- {} +", "local-child"))
+        check("S9d served route: `-execdir`/`-ok` arms ride too (same arm serves them)",
+              not refused_s("find " + str(SWD / "build") + " -execdir rm {} ;", "local-child")
+              and not refused_s("find " + str(SWD / "build") + " -ok rm {} ;", "local-child"))
+        m_b1e = fence_s("find " + str(SWD / "build") + " -exec rm {}/junk ;", "local-child") or {}
+        check("S9e served route: an operand with '{}' embedded rides (never resolved as a target)",
+              not (isinstance(m_b1e, dict) and m_b1e.get("action") == "block"), str(m_b1e)[:200])
+        m_b1r = fence_s("find /etc -exec rm {} ;", "local-child") or {}
+        check("S9f served route: out-of-root starting point still refused, naming the STARTING POINT",
+              isinstance(m_b1r, dict) and m_b1r.get("action") == "block"
+              and "writable root" in m_b1r.get("message", "")
+              and m_b1r.get("message", "").split(".")[0].endswith(": /etc"), str(m_b1r)[:200])
+        check("S9g served route: a '{}' EMBEDDED in an escaping shape is still refused",
+              refused_s("find " + str(SWD / "build") + " -exec rm {}/../x ;", "local-child"))
+    finally:
+        os.chdir(_s9_cwd)
     os.environ["HERMES_WF_RUN_DIR"] = str(RUN)
     os.environ["HERMES_WRITE_SAFE_ROOT_EXTRA"] = str(WD)
     os.environ["TERMINAL_CWD"] = str(WD)

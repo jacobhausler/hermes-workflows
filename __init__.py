@@ -8109,11 +8109,10 @@ _DELETE_FENCE_SEPS = frozenset(("&&", "||", ";", "|", "(", ")", "&"))
 _DELETE_FENCE_EXEC_VERBS = frozenset(("rm", "rmdir", "unlink"))  # find -exec delete class
 
 
-def _fence_target_offense(tok, cwd, root):
-    """The named shapes per target, then lexical containment. Reason string or None.
-    `cwd` is the CURRENT frame (None after an untrackable cd, est-sy342.103):
-    an absolute target is judged on its own; a relative target with an unknown
-    frame cannot be contained and fails OPEN (shape checks still apply)."""
+def _fence_shape_offense(tok):
+    """The four named shapes a target may never carry, whatever frame it would
+    resolve against (est-sy342.103 B1: the exec-arm placeholder needs the shape
+    law without the containment law). Reason string or None."""
     bare = tok.strip("\"'")
     if re.search(r"(^|/)\.\.(/|$)", bare):
         return "'..' chain in target"
@@ -8123,6 +8122,18 @@ def _fence_target_offense(tok, cwd, root):
         return "shell variable in target"
     if bare == "~" or bare.startswith("~/"):
         return "home-relative target"
+    return None
+
+
+def _fence_target_offense(tok, cwd, root):
+    """The named shapes per target, then lexical containment. Reason string or None.
+    `cwd` is the CURRENT frame (None after an untrackable cd, est-sy342.103):
+    an absolute target is judged on its own; a relative target with an unknown
+    frame cannot be contained and fails OPEN (shape checks still apply)."""
+    off = _fence_shape_offense(tok)
+    if off:
+        return off
+    bare = tok.strip("\"'")
     if root:
         if bare.startswith("/"):
             resolved = os.path.normpath(bare)
@@ -8196,9 +8207,16 @@ def _fence_find_offense(rest, cwd, root):
     # their glob chars are not the incident shape. The delete classes are
     # -delete AND -exec/-execdir/-ok/-okdir carrying a delete verb
     # (est-sy342.103): for those the roots are checked too, plus the exec'd
-    # rm's literal operands ('{}' is the found path and rides its own root's
-    # check). An exec payload that wraps the verb (`find . -exec sh -c
-    # 'rm -rf $1' _ {} ;`) is NOT read — guard, not sandbox (section comment).
+    # rm's literal operands. '{}' (and '{}' embedded in a larger operand) is
+    # find's per-match placeholder, NOT a path (B1, HOLD 7557220148): it is
+    # never resolved as a target — that lands on the gateway's cwd and false-
+    # refuses the ordinary `find <abs in-root> -exec rm {} +`. The containment
+    # question for an exec delete is find's own starting points, checked at the
+    # bottom of this function (cwd-relative exactly as every other relative
+    # target, '.' when none is given); an embedded placeholder keeps its shape
+    # check ('{}/../x' still carries a '..' chain). An exec payload that wraps
+    # the verb (`find . -exec sh -c 'rm -rf $1' _ {} ;`) is NOT read — guard,
+    # not sandbox (section comment).
     paths, has_delete, in_paths = [], False, True
     i = 0
     while i < len(rest):
@@ -8213,7 +8231,13 @@ def _fence_find_offense(rest, cwd, root):
                     has_delete = True
                     j, arms = i + 2, []
                     while j < len(rest) and rest[j] not in (";", "+"):
-                        arms.append(rest[j])
+                        if "{" in rest[j]:
+                            if rest[j] != "{}":
+                                off = _fence_shape_offense(rest[j])
+                                if off:
+                                    return f"{off}: {rest[j]}"
+                        else:
+                            arms.append(rest[j])
                         j += 1
                     off = _fence_rm_offense(arms, cwd, root)
                     if off:
