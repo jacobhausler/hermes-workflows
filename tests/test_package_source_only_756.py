@@ -264,6 +264,21 @@ def main():
         _pin_unguarded = '_x = (ROOT / "scripts" / "sy34287_missing.py")\n'
         assert script_deps(_pin_unguarded) == ["scripts/sy34287_missing.py"], _pin_unguarded
         print("PASS pin: unguarded reference to a missing script fails even parenthesized")
+        # The #884 spelling verbatim: the INNER wrap, `(ROOT / "scripts") /
+        # "x"`. SCRIPT_REF cannot match it — the closing paren breaks the
+        # `/"scripts"/"x"` run — so these three lines, and not the whole-wrap
+        # pin above, are what turns RED if this check is ever reverted to the
+        # spelling scan. Parens are invisible to the AST, so none of them may
+        # change an answer.
+        _pin_inner = '_x = (ROOT / "scripts") / "sy34287_missing.py"\n'
+        assert script_deps(_pin_inner) == ["scripts/sy34287_missing.py"], _pin_inner
+        print("PASS pin: unguarded inner-wrap join (the #884 spelling) is a dependency")
+        _pin_inner_exec = 'exec(((ROOT / "scripts") / "sy34287_missing.py").read_text())\n'
+        assert script_deps(_pin_inner_exec) == ["scripts/sy34287_missing.py"], _pin_inner_exec
+        print("PASS pin: unguarded inner-wrap join inside exec() is a dependency")
+        _pin_inner_build = '_x = (BUILD / "scripts") / "sy34287_missing.py"\n'
+        assert script_deps(_pin_inner_build) == ["scripts/sy34287_missing.py"], _pin_inner_build
+        print("PASS pin: unguarded inner-wrap join on the BUILD base is a dependency")
         assert (script_deps('_x = ROOT / "scripts" / "sy34287_missing.py"\n')
                 == script_deps(_pin_unguarded))
         print("PASS pin: the exemption is the guard, not the parentheses")
