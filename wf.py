@@ -8655,7 +8655,7 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     proof, stuck = _tree_quiesce(known, group if group else -1, 0.0,
                                 _proctree_kill_proof_s(meta))
     ev = {"tree_descendants": sorted(known),
-          "tree_proof": ("dead" if proof in ("dead", "") else
+          "tree_proof": ("dead" if proof in ("dead", "", "settled") else       # est-sy342.19: 'settled' is dead-without-kill
                          "stuck" if proof == "stuck" else "unknown")}
     if stuck:
         ev["tree_pids"] = sorted(stuck)
@@ -9308,6 +9308,25 @@ def _tree_verdict_error(node_id, spawn_no, pid, live, out):
             f"prose. Re-run the work in the foreground and return the fenced json verdict; "
             f"the prior tree was killed and proven dead first (#61). Last words: {tail}")
 
+def _proc_cmdline(pid):
+    """est-sy342.19: argv of a pid from /proc/<pid>/cmdline, capped like the
+    hw-32b killer_cmd field; '<exited>' when unreadable or empty (a reaped or
+    reaping pid's cmdline reads empty). The tree_kill attribution channel: the
+    20261206 door-canary incident carried seven bare numbers and could not say
+    whether they were the CLI's own exit helpers or leaked work."""
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except Exception:                                   # never fatal: a
+        return "<exited>"                               # diagnostic channel,
+                                                        # not a verdict path —
+                                                        # real /proc raises
+                                                        # OSError, test fakes
+                                                        # KeyError
+    parts = [p for p in raw.split(b"\0") if p]
+    if not parts:
+        return "<exited>"
+    return " ".join(p.decode("utf-8", "replace") for p in parts)[:200]
+
 def _left_live_record(pid, stuck, note, r=None):
     """The typed fail-closed record: the tree could not be PROVEN dead, so the
     node fails instead of committing (or re-spawning into) a contaminated tree.
@@ -9374,12 +9393,25 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     tracked |= known
     if not any(_proc_alive(p) for p in known):
         return None                              # dead-or-empty: verdict untouched
+    # est-sy342.19: name the ghosts BEFORE quiesce — /proc/<pid>/cmdline reads
+    # empty once a pid is reaping. The field incident's seven pids stayed
+    # unattributable because the event carried numbers only.
+    argv = {p: _proc_cmdline(p) for p in sorted(known)}
     proof, stuck = _tree_quiesce(known | {pid}, pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
+    if proof == "settled":
+        # est-sy342.19: the tree drained on its own inside the hold window — no
+        # signal was ever sent. Same no-judgment contract as the mid-check '':
+        # the exit-0 verdict stands (a tool-free answer is not demoted by its
+        # CLI's own exit helpers), but the drain gets its diagnostic event.
+        log(run, ("item." if index is not None else "node.") + "tree_kill",
+            **{"node": node["id"], "spawn": spawn_no, "pid": pid,
+               "index": index, "pids": sorted(known), "proof": proof, "argv": argv})
+        return None
     if proof == "":
         return None                              # drained naturally mid-check
     ev = {"node": node["id"], "spawn": spawn_no, "pid": pid,
-          "index": index, "pids": sorted(known), "proof": proof}
+          "index": index, "pids": sorted(known), "proof": proof, "argv": argv}
     if proof != "dead":
         log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
         # est-sy342.5: the process kill is only half — dial this attempt's
@@ -10598,12 +10630,18 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     spawn); known pids are killed INDIVIDUALLY because setsid detach escapees
     sit OUTSIDE the group (the 06f57ea9 shape). Returns (proof, still_live):
     ('', []) when there was nothing to account for — the dead-or-empty case the
-    healthy retry path must not touch; ('dead', []) once PROVEN; ('stuck', pids)
+    healthy retry path must not touch; ('settled', []) when every pid exited on
+    its own inside the hold window and NO signal was ever sent — the same
+    natural-drain contract as '', distinct only so the exit-0 gate can still
+    log the diagnostic (est-sy342.19: a tool-free answer's CLI exit helpers
+    drain there; judging that 'dead' demoted a correct answer to partial);
+    ('dead', []) once PROVEN over a signaled tree; ('stuck', pids)
     when the proof budget ran out (fail closed upstream, never blind-respawn);
     ('unknown', known_pids) when the table became unreadable (#61b B2). Known
     PIDs are attribution evidence, not proof they are still live: unreadability
     can never produce 'dead' or a readable still-live verdict."""
     known = set(known)
+    sent = False                      # est-sy342.19: any signal sent toward the tree?
     def _live():
         s = {p for p in known if _proc_alive(p)}
         members = _proc_pids_by_pgid(pgid)
@@ -10630,6 +10668,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     if live:
         # SIGTERM first (B3 quarantine law): a polite exit gets a chance to
         # flush; the SIGKILL below is the fallback, not the opener. ESRCH fine.
+        sent = True
         for p in live:
             try: os.kill(p, signal.SIGTERM)
             except OSError: pass
@@ -10656,12 +10695,16 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
         if live is None:
             return "unknown", sorted(known)           # unreadable: never claim dead
         if not live:
-            return "dead", []
+            # est-sy342.19: drained without any signal from us — the hold window
+            # settled the tree (the CLI exit-helper shape). Same no-judgment
+            # contract as the entry dead-or-empty '', under a distinct label so
+            # the diagnostic still rides the event.
+            return ("settled" if not sent else "dead"), []
         if time.time() >= deadline:
             # #448: the stuck verdict rides a bounded reap settle — a pid caught
             # mid-reap (exited, wait() not yet landed) is reaped-class, not live.
             if not _reap_settle(live):
-                return "dead", []
+                return ("settled" if not sent else "dead"), []
             return "stuck", live
         time.sleep(0.1)
 
@@ -10730,8 +10773,8 @@ def _isolate_prior(meta, r, ev, ev_kw):
         return None
     proof, stuck = _tree_quiesce(known | set(live), pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
-    if proof == "":
-        return None                              # drained naturally mid-check
+    if proof in ("", "settled"):
+        return None                    # drained naturally (mid-check or in-hold)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof
     log(run, f"{ev}.tree_kill", **kw)
     _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -10986,14 +11029,17 @@ def _final_quiesce(meta, r, ev, ev_kw):
         _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
                         f"{ev}.unprovable", live, "unreadable")
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
-    if proof == "":
+    if proof in ("", "settled"):
         # #448: the tree drained between this guard's liveness sample and the
         # quiesce's first pass — REAPED, not live (the same dead-or-empty
         # contract _account_tree and _isolate_prior already honor). The record
         # keeps its own verdict: a banked-complete node commits through the
         # existing harvest-on-death law instead of dead-lettering under a
         # manufactured left_live_descendants (the #427 nightly shape, where
-        # the guard itself quoted the live tree as []).
+        # the guard itself quoted the live tree as []). est-sy342.19: 'settled'
+        # — drained inside the hold window with no signal sent — is the same
+        # natural-drain contract at a wider window: nothing was killed, so
+        # #61b B4 has nothing to demote over.
         return r
     if proof != "dead":
         _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
