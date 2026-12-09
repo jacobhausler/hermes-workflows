@@ -333,9 +333,14 @@ class Test6DoorPark(_Env):
         # second call owes is measured across process launches (~0.4 s each on
         # this file). The gate's spacing is therefore pinned through the child
         # env — the leg tests the GATE's `_fits` arithmetic, and a pin keeps a
-        # loaded runner's process launch from deciding the verdict. test_e is
+        # loaded runner's process launch from deciding the verdict. The pin is
+        # 60 s: the inter-call path measures 1.6-3.0 s (H1), so any pin near
+        # that range is a launch-latency bet, while 60 s makes the second call
+        # owe ~57 s against the 0.6 s budget — it refuses whatever the launch
+        # speed. The first call is unaffected: a fresh seats dir has no carried
+        # slot, so it is still a first probe and passes. test_e is
         # the same carry with a NARROW pin: the opposite verdict.
-        with patch.dict(os.environ, {"WORKFLOW_DOOR_PROBE_SPACING_S": "3"}):
+        with patch.dict(os.environ, {"WORKFLOW_DOOR_PROBE_SPACING_S": "60"}):
             with patch.object(door, "_spawn_runner", lambda r: self.spawned.append(r)):
                 first = self.call(items=["solo"], wait_s=0.6)
                 self.assertEqual(first["rows"][0]["state"], "admitted")
