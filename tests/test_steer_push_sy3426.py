@@ -399,6 +399,17 @@ for key, label, ack, reason in (
           out.get("ok") is True and out.get("delivery", "").startswith("queued")
           and f"push_reason: {reason}" in out.get("delivery", ""),
           json.dumps(out))
+    # est-sy342.98 F3 (surviving mutation): the NON-timeout queued wording was
+    # never pinned — routing every tried miss through the timeout branch left
+    # this file ALL PASS (74/74 at the #901 squash, 80/80 even with the F1/F2
+    # legs). These acks are refusals, not timeouts: the reply must say the push
+    # was tried and not delivered, and must not carry the may-have-landed
+    # hedge a timeout alone earns.
+    check(f"ack/{label}: the queued reply says 'push tried, not delivered' and carries "
+          f"no 'may have reached' hedge (est-sy342.98 F3)",
+          "push tried, not delivered" in out.get("delivery", "")
+          and "may have reached" not in out.get("delivery", ""),
+          json.dumps(out))
 
 # ===== (b) the row fence and the transport's failure modes, below the wire =====
 out, gw, r2 = under_gateway("sy3426-norows", [],
