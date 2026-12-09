@@ -627,6 +627,59 @@ def row_R6x_range_bound(home):
           repr(owner.dials))
 
 
+def row_K4_adopt_wall_kill(home):
+    """F8 (est-sy342.102): the boot/revive reaper's wall-kill bank site in
+    `_adopt_child` must dial the owner-side half like every other kill site.
+    An adopted child that dies at its re-armed wall with no re-drive left its
+    turn billing until the runner leaves (and the runner-exit dial is F2's
+    unverified path). Drives the real `_adopt_child` wait: the child is live,
+    its re-armed wall is already past, and both extend witnesses are quiet —
+    so the adoption dies `timed_out` and the bank site runs."""
+    db = make_db(home)
+    r = run_dir(home, "runs-k4")
+    meta = meta_for(r)
+    mine = "wf:wt:w:ab12cd34.nonce01#a0"
+    sibling = "wf:wt:s:99aa11bb.nonce02#a0"
+    put_row(db, mine, api=3)
+    put_row(db, sibling, api=3)
+    # quiet extend witnesses: the row's last activity long past, no log file
+    c = sqlite3.connect(str(db))
+    c.execute("update sessions set last_activity_at=? where title=?",
+              (time.time() - 100, mine))
+    c.commit()
+    c.close()
+    (r / "nodes" / "w.json").write_text(json.dumps({
+        "status": "running", "skey": mine.rsplit("#a", 1)[0],
+        "profile_home": str(Path(r).parent.parent)}))
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                         start_new_session=True)          # its own group, like a spawn
+    child = {"pid": p.pid, "skey": mine, "attempt": 0,
+             "started": datetime.fromtimestamp(time.time() - 60).isoformat(),
+             "log_path": str(r / "logs" / "w.a0.log")}    # absent: no extend witness
+    owner = FakeOwner(db, mine, settle=True)
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        out = wf._adopt_child(meta, {"id": "w", "timeout": 2}, None, child, None)
+    check("K4 the adopted wall death stands (failed/timeout)",
+          out.get("status") == "failed" and out.get("error_class") == "timeout",
+          json.dumps({k: out.get(k) for k in ("status", "error_class")}))
+    evs = events(r, "node.turn_cancel")
+    check("K4 the adopt-site wall kill dials the owner-side turn",
+          len(evs) == 1 and evs[0].get("why") == "adopt_wall_kill"
+          and evs[0].get("dialed") == [mine], json.dumps(evs[:1]))
+    check("K4 the dial settled this attempt's row", get_row(db, mine)[1] is not None,
+          repr(get_row(db, mine)))
+    check("K4 a sibling lane's open turn is untouched",
+          get_row(db, sibling)[1] is None and ("s-" + sibling) not in owner.dials,
+          repr(owner.dials))
+    try:
+        p.wait(timeout=5)
+    except Exception:
+        p.kill()
+        p.wait()
+
+
 def row_K2_term_kill(home):
     """The runner-leaving leg: `_kill_registered_children` SIGKILLs the CLIs; the
     turns those CLIs owned must be ended in the same pass, or they outlive the run."""
@@ -962,7 +1015,7 @@ def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
                row_R5_no_db, row_R6_unreadable, row_R7_transient,
                row_R8_stale_billing, row_R6x_range_bound, row_K1_tree_kill, row_K3_account_tree,
-               row_K2_term_kill):
+               row_K4_adopt_wall_kill, row_K2_term_kill):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")

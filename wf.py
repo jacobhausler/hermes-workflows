@@ -11297,6 +11297,15 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         try: os.unlink(report_path)
         except OSError: pass
         bk = _bank_the_corpse(run, node, index, child.get("attempt"), out)   # #131
+        # est-sy342.102 F8 (carry of est-sy342.5 F8): the boot/revive reaper's
+        # wall kill is a kill site like run_child's — the adopted CLI dies at
+        # its re-armed wall while its OWNER-SIDE turn keeps billing. Dial the
+        # merged cancel here, by the spawn record's own skey; like the bank, a
+        # failed dial never changes the timeout verdict.
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="adopt_wall_kill")
+        except Exception:
+            pass
         if bk:
             evd["banked"] = bk
         # E24 (bd_2026-11-13-42t): the adopted death names the same account —
