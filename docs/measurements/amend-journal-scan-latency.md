@@ -26,7 +26,7 @@ measured on synthetic long journals, and the recorded accept decision.
 
 ## Figures
 
-| rows | journal bytes | pass_ms (median, warm) | not-observed pass_ms | scan MB/s | passes in a shipped 1.5 s bound | total bytes scanned per watch |
+| rows | journal bytes | pass_ms (median, warm) | not-observed pass_ms | scan MB/s | passes est. in a shipped 1.5 s bound | total bytes scanned per watch |
 |---:|---:|---:|---:|---:|---:|---:|
 | 170 | 17,658 | 0.37 | 0.37 | 48 | 31 | 0.5 MB |
 | 1,000 | 104,406 | 2.18 | 2.08 | 48 | 30 | 3.1 MB |
@@ -35,12 +35,15 @@ measured on synthetic long journals, and the recorded accept decision.
 | 100,000 | 10,638,904 | 210.42 | 218.80 | 51 | 6 | 63.8 MB |
 | 250,000 | 26,763,903 | 538.56 | 528.53 | 50 | 3 | 80.3 MB |
 
-`passes in a shipped 1.5 s bound` replays the shipped loop (deadline checked
-after each complete pass, `AMEND_RELOAD_POLL_S` 0.05 s between passes) against
-the measured pass time — the worst case is the honest not-observed answer at
-the shipped `AMEND_RELOAD_WAIT_S = 1.5` bound. The scan is linear in journal
-size at ~50 MB/s; reply overshoot past the bound is at most one pass (the
-per-pass deadline law the watch already documents).
+`passes est. in a shipped 1.5 s bound` (the sixth column) ESTIMATES the pass
+count from the measured median warm pass_ms — it is an estimate, not an
+executed count. The shipped loop checks its deadline only AFTER a complete
+pass (`AMEND_RELOAD_POLL_S` 0.05 s between passes), so a watch may start —
+and pay for — one final pass after the poll sleep; the honest reading is the
+estimate ±1 pass, worst case still the not-observed answer at the shipped
+`AMEND_RELOAD_WAIT_S = 1.5`. The scan is linear in journal size at ~50 MB/s;
+reply overshoot past the bound is at most one pass (the per-pass deadline law
+the watch already documents).
 
 Field context, read live from the estate runs root the same day: the largest
 `events.jsonl` present is 485,662 bytes (`20261205-133327-hw-night-1205-wo2b`),
@@ -70,7 +73,10 @@ ever produced (486 KB) scans from byte zero in 9.49 ms — 0.63% of the
 1.5 s bound, i.e. two orders of magnitude below the one scheduler tick the
 watch is already willing to wait — and even a 55x synthetic (26.8 MB)
 completes a full pass in 538.6 ms, inside the bound, so the observed reply
-still lands on its first pass and a not-observed reply caps at ~3 passes
-(80.3 MB) of pure sequential reads. A read cursor would trade this
+still lands on its first pass and the not-observed reply is ESTIMATED at at
+most ~3 passes (~80.3 MB, derived from the measured median pass time — the
+loop checks its deadline only after a complete pass and can start a final
+pass after the poll sleep, so the executed count reads ±1; see Figures) of
+pure sequential reads. A read cursor would trade this
 noise-cost for exactly the entry-offset dependency the 12-07 ruling removed
 (position carries no weight under identity binding), so it is declined.
