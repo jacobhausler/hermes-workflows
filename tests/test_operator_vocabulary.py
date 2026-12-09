@@ -28,11 +28,6 @@ PHRASES = [
 # (path, phrase, reason) — tokens kept because every reader does not move in
 # this commit; retire a row the moment its token renames.
 ALLOW = [
-    ("library/general/decision-park.json", "human-gate",
-     "shelf tag value: stored shelf entries and tag searches carry the old "
-     "string; renaming splits the shelf, so the token moves in its own change "
-     "with a shelf migration (filename examples/basics/human-atom.json and "
-     "tag domain:human-loop do not match any banned phrase and need no row)"),
     ("receipts/gated-publish/peer-clean-run-austin.json", "human gate",
      "published run-evidence receipt: narrates a lap that ran under the old "
      "text; rewriting evidence misstates history (same law as CHANGELOG.md)"),

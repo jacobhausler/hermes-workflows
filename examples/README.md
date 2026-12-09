@@ -47,7 +47,7 @@ others.
 |---|---|---|
 | agent + schema + shape | [`smoke.json`](basics/smoke.json) | everything below |
 | parent-output injection (`after` orders AND injects) | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | [`incident-response.json`](ops/incident-response.json) (probe records into the verdict seat) |
-| operator gate (holds until released) | [`human-atom.json`](basics/human-atom.json) | [`approve-publish.json`](basics/approve-publish.json), [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json), [`submit-pr.workflow.json`](release/submit-pr.workflow.json) |
+| operator gate (holds until released) | [`operator-atom.json`](basics/operator-atom.json) | [`approve-publish.json`](basics/approve-publish.json), [`escalation-ladder.workflow.json`](review/escalation-ladder.workflow.json), [`submit-pr.workflow.json`](release/submit-pr.workflow.json) |
 | complementary `when` + `on_skip: "prune"` pair | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json), [`issue-to-pr.workflow.json`](release/issue-to-pr.workflow.json), [`incident-response.json`](ops/incident-response.json) |
 | fan-out — explicit-`quorum` race (SIGKILL straggler) ‖ `quorum_mode:"all"` barrier | [`quorum-probe.workflow.json`](build/quorum-probe.workflow.json) | [`triage-route.workflow.json`](build/triage-route.workflow.json) (`batch-run`, no-quorum wave) |
 | fan-out — wait-all barrier (`quorum_mode: "all"`, every lane answered or named missing) | [`census-fanout.workflow.json`](build/census-fanout.workflow.json) | [`crew-shape.workflow.json`](build/crew-shape.workflow.json), [`incident-response.json`](ops/incident-response.json) (per-member live probes via `items_from`) |
@@ -69,7 +69,7 @@ close. Read it after the teachers: it is the catalog's pieces, assembled.
 | [`smoke.json`](basics/smoke.json) | agent → 2-way fan-out → agent | The provider smoke test: the shortest legal path that proves a route answers before you trust a real graph with it. No seeds, no gates; the first two nodes carry minimal `{result}` schemas — a route that answers with garbage fails the smoke instead of passing it quietly. |
 | [`approve-publish.json`](basics/approve-publish.json) | draft → operator gate → single arm | The two gate laws: an operator `gate` holds until released, and complementary `when` + `on_skip: "prune"` branches route exactly one arm. |
 | [`branch-on-verdict.json`](basics/branch-on-verdict.json) | judge → verdict-branch pair | Routing on a *machine* answer instead of an operator one. |
-| [`human-atom.json`](basics/human-atom.json) | brief echo → operator hold → join | The decision-park starter: an operator hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is from a fresh clone. |
+| [`operator-atom.json`](basics/operator-atom.json) | brief echo → operator hold → join | The decision-park starter: an operator hold is a park, not a wall — no `hold_timeout`, so no timer ever answers in the owner's place. Run it as-is from a fresh clone. |
 | [`exchange-run.workflow.json`](basics/exchange-run.workflow.json) | echo → courier → leaf | Byte portability: a graph travels save → library → re-run and the hand-off is proven by re-reading committed records, never chat memory. |
 
 ## build/ — fan-out, barriers, ledgers

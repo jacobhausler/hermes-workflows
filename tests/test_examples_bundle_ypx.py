@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hw-ypx: the shipped bundle must carry a human atom, a decision-park starter
+"""hw-ypx: the shipped bundle must carry an operator atom, a decision-park starter
 term, and a carrier-scale reference. The council's gap-grep (bead wording)
 must go non-empty against the shipped tree, and both new graphs must pass the
 door as authored. Stdlib-only; prints PASS/FAIL, exit 0 = green."""
@@ -24,7 +24,7 @@ def check(name, cond, detail=""):
         print(f"FAIL {name} :: {detail[:200]}")
 
 
-ATOM = ROOT / "examples" / "basics" / "human-atom.json"
+ATOM = ROOT / "examples" / "basics" / "operator-atom.json"
 CARRIER = ROOT / "examples" / "ops" / "bead-to-prod.json"
 
 
@@ -37,16 +37,16 @@ def door_validate(path):
                           cwd=ROOT, capture_output=True, text=True)
 
 
-check("B1 basics/human-atom.json is bundled", ATOM.is_file(), str(ATOM))
+check("B1 basics/operator-atom.json is bundled", ATOM.is_file(), str(ATOM))
 check("B2 ops/bead-to-prod.json is bundled", CARRIER.is_file(), str(CARRIER))
 
 if ATOM.is_file():
     r = door_validate(ATOM)
-    check("B3 human-atom passes the door", r.returncode == 0, r.stdout + r.stderr)
+    check("B3 operator-atom passes the door", r.returncode == 0, r.stdout + r.stderr)
     g = load(ATOM)
     gates = [n for n in g.get("nodes", []) if n.get("type") == "gate"]
-    check("B4 the human atom carries a human gate", bool(gates), str(g))
-    check("B5 post hold-vs-wall: a human decision gate holds, no wall "
+    check("B4 the operator atom carries an operator gate", bool(gates), str(g))
+    check("B5 post hold-vs-wall: an operator decision gate holds, no wall "
           "(no hold_timeout on the gate)",
           all("hold_timeout" not in n for n in gates),
           str([n.get("id") for n in gates if "hold_timeout" in n]))
@@ -74,13 +74,13 @@ for gpath in (ATOM, CARRIER):
 
 # The bead's own gap-grep: its wording finds the bundle in the shipped tree.
 maptext = (ROOT / "examples" / "README.md").read_text()
-for term in ("human-atom", "bead-to-prod", "decision-park"):
+for term in ("operator-atom", "bead-to-prod", "decision-park"):
     hits = subprocess.run(
         ["grep", "-rli", term, str(ROOT / "examples")],
         capture_output=True, text=True).stdout.strip()
     check(f"B11 gap-grep '{term}' goes non-empty in examples/", bool(hits), hits)
-check("B12 the human atom and the carrier are on the examples map",
-      "human-atom.json" in maptext and "bead-to-prod.json" in maptext, "")
+check("B12 the operator atom and the carrier are on the examples map",
+      "operator-atom.json" in maptext and "bead-to-prod.json" in maptext, "")
 
 print(f"{'ALL PASS' if ok else 'FAILURES PRESENT'} ({_n} bundle contracts)")
 sys.exit(0 if ok else 1)
