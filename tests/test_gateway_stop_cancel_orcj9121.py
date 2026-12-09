@@ -1027,15 +1027,20 @@ check("U the whole verb — DB wait + discovery + connect + budget + outer backs
 # ===== V: the two backstops U cannot see (est-sy342.105 item 1) =====
 # U pays connect as a BLOCKING sleep, so its dial only ever stops because the
 # sleep ended: with `asyncio.wait_for(_pass, budget_s + 1.0)` deleted around a
-# genuinely hung connect, U rides the hang and stays green (its wall bound is
-# 4.0 s, wider than the hang would cost), and the verb has no bound left. V1
-# pays the connect ASYNC for longer than budget_s + 1, so the backstop is the
+# genuinely hung connect, U rides the hang and stays green (measured: U's four
+# legs all pass on that mutation), and the verb has no bound left. V1 pays the
+# connect ASYNC for _V_HANG_S, far past budget_s + 1, so the backstop is the
 # only thing that can end the verb: zero RPCs dialled, budget_exhausted
-# reported, and the verb wall lands between the backstop's own moment and the
-# hang. V2 pins the other half — the shipped `discover` must hand the gateway's
-# discovery call a FINITE timeout, so a dropped kwarg (an unbounded wait inside
-# discovery) reddens a leg instead of just moving a line.
-_V_BUDGET_S, _V_HANG_S = 1.0, 3.0      # the backstop fires at _V_BUDGET_S + 1.0
+# reported, and the wall landing at the backstop's own moment. The bound is
+# _V_WALL_BOUND = 4.5 s against a nominal ~2.8 (the door pays its 0.75 s
+# handoff grace before it dials) and a hang 2x the bound, so a red here means
+# the backstop is gone or mis-sized, not that the runner was busy; measured at
+# 7-way oversubscription on one core the wall reached 3.2 s. V2 pins the other
+# half — the shipped `discover` must hand the gateway's discovery call a FINITE
+# timeout, so a dropped kwarg (an unbounded wait inside discovery) reddens a leg
+# instead of just moving a line.
+_V_BUDGET_S, _V_HANG_S = 1.0, 9.0      # the backstop fires at _V_BUDGET_S + 1.0
+_V_WALL_BOUND = 4.5                    # ~1.7 s above the nominal wall; hang is 9.0
 rid19, _r19 = make_run("gsv", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
                                                      pid=stub_child(f"wf:{i}:b#a0"))})
 wipe_sessions()
@@ -1057,8 +1062,12 @@ _vnote = json.dumps(out19)
 check("V1 a connect hung past budget_s+1 is cut by the verb backstop: zero dials, no false settle",
       fake.calls == [] and "1 unresolved (budget_exhausted)" in _vnote
       and "settled" not in _vnote, (len(fake.calls), methods(fake)[:3], _vnote))
-check("V1 the backstop, not the hang, ends the verb: budget_s+1 <= wall < hang",
-      _V_BUDGET_S + 1.0 <= took_v < _V_HANG_S, took_v)
+check("V1 the backstop, not the hang, ends the verb: budget_s+1 <= wall < bound, well inside the hang",
+      _V_BUDGET_S + 1.0 <= took_v < _V_WALL_BOUND, took_v)
+if os.environ.get("WF_V_PROBE"):
+    print(f"V1 margin wall={took_v:.3f} backstop={_V_BUDGET_S + 1.0:.1f} "
+          f"bound={_V_WALL_BOUND} slack_to_bound={_V_WALL_BOUND - took_v:.3f} "
+          f"hang={_V_HANG_S}")
 with stub_gateway_runtime(_discover_rec):
     _v_ep = WN.discover(HOME121)
 _v_to = (_discover_rec.calls[0][1].get("timeout") if _discover_rec.calls else None)
