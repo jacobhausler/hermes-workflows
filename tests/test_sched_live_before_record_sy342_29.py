@@ -1720,7 +1720,12 @@ shutil.rmtree(root, ignore_errors=True)
 # is released, `report` runs, and the run closes `done`.
 SC = [{"id": "A", "type": "agent", "goal": "a-work"},
       {"id": "T", "type": "agent", "after": ["A"], "goal": "T-work",
-       "when": "out.A.verdict == 'hold'", "on_skip": "prune"},
+       "when": "out.A.verdict == 'hold'", "on_skip": "prune",
+       # est-orcj9.18.1 (#927): the fixture seeds A `approve`, so T's prune
+       # under a green C2/report owes a ledger justification. The skip is
+       # incidental to what legs (p)/(q) pin (the rework-face settle); pay it
+       # explicitly.
+       "skip_ok": True},
       {"id": "C2", "type": "agent", "after": ["T"],
        "goal": "REVIEW c2 VERDICT-SEQ c2 HOLD=99 MUSTFIX=m2",
        "rework": {"to": "T", "max_iters": 3}},
