@@ -35,6 +35,19 @@ ledger, the POSTs the owner's core received, and wall time):
     re-key), and the original tid is retried and settled across the revision
     and the final failed-close drain — wake.jsonl ends delivered:true for it
     and the notice marker ends delivered (the hold-7526554680 strand).
+  * (est-sy342.90) The one-tick pass witness is shown RED on the OLD
+    scheduler, not only green on the new: T6 drives the REAL scheduler
+    (wf.main) on BOTH pass-head notice seams — the failure observation and
+    the gate.held announce — with the first send held on a test-owned gate
+    and asserts pass progress (the ready sibling spawns, wake.jsonl still
+    empty). The pre-#890 pin is reached at the scheduler's own seams (the
+    verbatim pre-squash call-site behaviour applied by monkeypatching the
+    wf module: handoff ignored, announce notify inline, synchronous
+    pass-head drains), so the stall lands INSIDE the product pass; the
+    switch (WF_SY34290_PIN=pre|post) forces both pins through one shape and
+    inverts the witness red in each direction, and reverting the two
+    scheduler call sites in wf.py to their pre-#890 shape reddens the
+    shipped legs without any switch.
 
 Run: cd tests && python3 test_notice_drain_sy34236.py
 """
@@ -479,6 +492,181 @@ try:
           f"{out5.getvalue()[:200]}")
 except Exception as exc:
     check("T5 live-amend strand witness runs", False, repr(exc))
+
+# ------------------------------------ T6 (est-sy342.90, hold 7540417043):
+# BOTH-PINS negative control ON THE PRODUCT SCHEDULER — the one-tick pass
+# witness shown RED on the old scheduler, not only green on the new. Each
+# leg drives the REAL scheduler (wf.main, as T5 above does) over a graph
+# with one ready sibling and ONE notice due at the pass head, and holds the
+# first wake send on a test-owned gate:
+#   * shipped pin: the pass SPAWNS the sibling while that send is still in
+#     flight — at the witness point the sibling has logged node.started and
+#     wake.jsonl is still EMPTY (zero deliveries);
+#   * pre-#890 pin: the pass STALLS — no spawn, no row — until the gate
+#     releases, then the same delivery truth.
+# The pre pin reaches PRODUCT code, not a test-local copy: the two
+# scheduler call sites #890 changed are monkeypatched ON THE wf MODULE to
+# the verbatim pre-squash behaviour (1a74c969^: the states loop called
+# `_notify_node_failure(run, n["id"])` synchronously, the gate.held announce
+# ran `notify(...)` inline, and the pass-head drain was the synchronous
+# `_wake_refire_pending` + `_cascade_drain` pair). The scheduler resolves
+# these names through the module, so the patch stalls the pass itself — and
+# the reviewer's M5 (the two call sites restored to that shape inside
+# wf.py) reddens the shipped legs with NO switch at all.
+# The switch (WF_SY34290_PIN=pre|post) forces both pins through one shape
+# and inverts the witness red in each direction — the acceptance the #890
+# review (comment 7529068233) banked.
+try:
+    FORCE6 = os.environ.get("WF_SY34290_PIN", "")          # "" | "pre" | "post"
+    WITNESS_S = 1.0     # one scheduler tick: the pass-progress witness bound
+
+    _REAL6 = {"nf": wf._notify_node_failure, "dr": wf._notice_drain_request}
+
+    def _pin6(pre_default):
+        return {"pre": True, "post": False}.get(FORCE6, pre_default)
+
+    def _drive6(seam, pin):
+        """One real scheduler run (wf.main) whose FIRST wake send is held on
+        a test gate; returns (witness, run dir, stdout). `seam` picks which
+        pass-head notice site produces that send."""
+        nodes6 = ([{"id": "x", "type": "agent", "goal": "g"},
+                   {"id": "sib", "type": "agent", "goal": "g"}]
+                  if seam == "fail" else
+                  [{"id": "g1", "type": "gate", "question": "q?",
+                    "options": ["y"]},
+                   {"id": "sib", "type": "agent", "goal": "g"}])
+        r6 = seed(f"prodpin-{seam}-{pin}", nodes6)
+        if seam == "fail":
+            _byid6 = {n["id"]: n for n in nodes6}
+            (r6 / "nodes" / "x.json").write_text(json.dumps(
+                {"status": "failed", "error": "fixture",
+                 "error_class": "declared_failure", "skey": "wf:failed:a0",
+                 "attempts": 1, "efp": wf.efp(_byid6, nodes6[0]),
+                 "fp_rule_version": wf.FP_RULE_VERSION}))
+        ENTERED6, GATE6, GO6 = (threading.Event(), threading.Event(),
+                                threading.Event())
+
+        class Gate6:
+            """The transport: the first send reports in, then waits on the
+            test gate; every later send settles immediately."""
+            SCHEMA = "fake-native/v1"
+            _first = True
+
+            def deliver(self, sid, text, tid, home):
+                POSTED.append({"tid": tid, "text": text})
+                if self._first:
+                    self._first = False
+                    ENTERED6.set()
+                    GATE6.wait(25)
+                return {"outcome": "delivered", "admission_id": "adm-fake-6",
+                        "status": "queued"}
+
+        def child6(r, meta, byid, n, outs, steering):
+            wf.log(r, "node.started", node=n["id"])
+            if n["id"] == "sib":
+                GO6.wait(10)    # the run may not close/park on its own
+                                # while the transport is held
+            wf.save_node(r, n, byid, {"status": "done", "output": {"ok": True}})
+
+        def _started6(rr):
+            p = rr / "events.jsonl"
+            return p.exists() and any(
+                json.loads(l).get("event") == "node.started"
+                and json.loads(l).get("node") == "sib"
+                for l in p.read_text().splitlines() if l.strip())
+
+        WIT6 = {"entered": False, "got": False, "rows_during": None}
+
+        def watch6():
+            WIT6["entered"] = ENTERED6.wait(8)
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < WITNESS_S:
+                if WIT6["entered"] and _started6(r6):
+                    WIT6["got"] = True
+                    break
+                time.sleep(0.01)
+            WIT6["rows_during"] = wake_rows(r6)   # the whole block so far
+            GATE6.set()
+            GO6.set()
+
+        use_pre = _pin6(pin == "pre")
+        if use_pre:
+            def _nf6(r, nid, handoff=False):                # handoff ignored
+                return _REAL6["nf"](r, nid)
+
+            def _dr6(r, graph=None, announce=None):         # verbatim pre pair
+                if announce is not None:                    # inline announce
+                    wf.notify(r, "gate.held", key=str(announce[0]),
+                              node=announce[1])
+                    return
+                wf._wake_refire_pending(r, graph=graph)
+                wf._cascade_drain(r, graph=graph)
+
+            wf._notify_node_failure, wf._notice_drain_request = _nf6, _dr6
+        _REAL_S6 = {k: getattr(wf, k) for k in
+                    ("_boot_sweep", "_set_subreaper", "_sweep_orphans",
+                     "run_agent_node")}
+        wf._boot_sweep = lambda *a, **k: None
+        wf._set_subreaper = lambda *a, **k: False
+        wf._sweep_orphans = lambda *a, **k: None
+        wf.run_agent_node = child6
+        wf._native_wake = lambda: Gate6()
+        tw = threading.Thread(target=watch6, daemon=True)
+        tw.start()
+        out6 = io.StringIO()
+        try:
+            with redirect_stdout(out6):
+                wf.main(r6.name)
+            tw.join(10)
+        finally:
+            if use_pre:
+                wf._notify_node_failure = _REAL6["nf"]
+                wf._notice_drain_request = _REAL6["dr"]
+            for _k, _v in _REAL_S6.items():
+                setattr(wf, _k, _v)
+        return WIT6, r6, out6.getvalue(), _started6(r6)
+
+    W6 = {}
+    for _seam6 in ("fail", "announce"):
+        W6[(_seam6, "pre")] = _drive6(_seam6, "pre")      # the OLD scheduler
+        W6[(_seam6, "post")] = _drive6(_seam6, "post")    # the shipped one
+
+    for _seam6, _evt6, _lbl6 in (
+            ("fail", "node.action_required", "pass-head failure observation"),
+            ("announce", "gate.held", "gate.held announce")):
+        _wpre, _rpre, _opre, _spre = W6[(_seam6, "pre")]
+        check(f"T6 NEGATIVE CONTROL ({_lbl6}): pre-#890 behaviour REACHED "
+              "PRODUCT CODE — on the real scheduler the pass head stalls at "
+              "the blocked send: the send entered the wire, the ready "
+              "sibling did NOT spawn and NOTHING was delivered while the "
+              "transport was still blocked",
+              _wpre["entered"] and not _wpre["got"]
+              and _wpre["rows_during"] == [], str(_wpre))
+        _wpo, _rpo, _opo, _spo = W6[(_seam6, "post")]
+        check(f"T6 ({_lbl6}): the identical witness on the shipped "
+              "scheduler — the ready sibling SPAWNED while the same send "
+              "was still blocked and wake.jsonl was still empty",
+              _wpo["entered"] and _wpo["got"]
+              and _wpo["rows_during"] == [], str(_wpo))
+        for _tag6, _w6, _r6_, _o6, _sp6 in (
+                ("pre pin", _wpre, _rpre, _opre, _spre),
+                ("post pin", _wpo, _rpo, _opo, _spo)):
+            _rows6 = [w for w in wake_rows(_r6_) if w.get("event") == _evt6]
+            _dlv6 = [w for w in _rows6 if w.get("delivered") is True]
+            _extra6 = (_r6_ / "gates" / "g1.held.json").exists() \
+                if _seam6 == "announce" else \
+                (cascade(_r6_).get("x", {}).get("notified") is True
+                 and any(l.startswith("WORKFLOW_FAILED")
+                         for l in _o6.splitlines()))
+            check(f"T6 ({_lbl6}, {_tag6}): delivery truth invariant — after "
+                  "release exactly one delivered:true "
+                  f"{_evt6} row, the sibling spawned, the run reached its "
+                  "own face (the control varies TIMING, never delivery)",
+                  len(_dlv6) == 1 and len(_rows6) == 1 and _sp6
+                  and bool(_extra6), str(wake_rows(_r6_)))
+except Exception as exc:
+    check("T6 both-pins product-scheduler negative control runs", False,
+          repr(exc))
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

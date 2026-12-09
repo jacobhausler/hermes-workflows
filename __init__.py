@@ -20,6 +20,7 @@ _spec.loader.exec_module(_common)
 run_state = _common.run_state
 validate_graph_errors = _common.validate_graph_errors
 admission_ledger_errors = _common.admission_ledger_errors   # #85: the artifact-admission guard
+amend_record_ownership_errors = _common.amend_record_ownership_errors   # est-sy342.68: cross-revision record owner
 efp = _common.efp
 jload = _common.jload
 amend_preview = _common.amend_preview
@@ -369,6 +370,12 @@ def _validation_error(graph, run_dir=None):
     # measure them in (amend, and validate given run_id); the 1:1 structural law
     # always runs.
     errs.extend(admission_ledger_errors(graph, run_dir=run_dir))
+    # est-sy342.68: the cross-revision record-ownership guard composes HERE too —
+    # it needs the run dir (the committed graph, the amends timeline, the record
+    # files) and therefore bites exactly the paths that pass a run_dir: amend
+    # and validate-with-run_id. Run/submit/save pass run_dir=None and are never
+    # gated by a history they do not have.
+    errs.extend(amend_record_ownership_errors(graph, run_dir=run_dir))
     if not errs:
         return None
     # z79: every rejection row carries `example` (structured accepting fragment
@@ -1766,6 +1773,43 @@ def _confidence_substitute(n, ent, reason_note):
         return stamp
     return None
 
+def _refusal_provenance(evidence, tiers=None, seat=None, as_of=None):
+    """est-av3oj W3-S1 (a): a route-unavailable refusal states WHERE its evidence came
+    from, WHEN that evidence was taken, and WHICH providers the seat configures, so the
+    refusal is auditable without re-running the door (plan §6b's consumer law: the
+    catalog answers, the receipt records). Additive copy — the #25/#24 remedy text it
+    rides along with is unchanged — and read fresh at refusal time: the catalog re-reads
+    the seat rather than trusting a cached answer. Never raises: a seat this door cannot
+    read says so, which is itself the provenance.
+
+    refix 3: `as_of` is the EVIDENCE's own moment. The quota refusal passes the cached
+    stamp's retained observation time (`at`, rendered UTC); a legacy stamp without one
+    says `unknown` rather than laundering the submit clock into an evidence time. The
+    ping refusal — whose evidence IS this submit — leaves it unset and gets now."""
+    ids = sorted(_seat_provider_ids(model_tiers() if tiers is None else tiers,
+                                    _seat_model_cfg() if seat is None else seat))
+    if as_of is None:
+        try:
+            as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        except Exception:
+            as_of = "unknown"
+    catalog = ", ".join(ids) or "(none: no providers: keys, no provider-prefixed alias or tier target)"
+    return f" [evidence {evidence}; as-of {as_of}; configured providers: {catalog}]"
+
+
+def _quota_stamp_as_of(at):
+    """The quota refusal's evidence time: the cached stamp's OWN observation time in UTC
+    (the runner retains `at` at stamp time — wf.py _quota_note), so the operator sees how
+    old the exhaustion evidence is. A legacy stamp without `at` (written before the field
+    existed) is honest `unknown`, never the submit clock (AGENTS.md 4c rule 8)."""
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        try:
+            return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
+        except (OverflowError, OSError, ValueError):
+            pass
+    return "unknown (legacy quota stamp: no observation time recorded)"
+
+
 def _route_enforcement(graph, routes, skip=(), models=None):
     """#25: a node that pins an explicit route and did NOT opt into the
     fallback ladder refuses to launch when the submit ping AFFIRMATIVELY proves the
@@ -1818,7 +1862,10 @@ def _route_enforcement(graph, routes, skip=(), models=None):
             rp = res_now.get("provider") or n.get("provider") or p
             rm = res_now.get("model") or n.get("model") or m
             n["route_verified"] = f"{rp}/{rm}"
-    return ("route_unavailable at submit — " + "; ".join(bad)) if bad else None
+    # (a): the refusal names its evidence, when the evidence was taken, and what the
+    # seat configures — once for the whole refusal, beside the per-node remedy copy.
+    return (("route_unavailable at submit — " + "; ".join(bad)
+             + _refusal_provenance("submit-time preflight ping")) if bad else None)
 
 def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
     """#24 (c): refuse a launch whose node pins a model the seat KNOWS is
@@ -1891,7 +1938,12 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
             return (f"route_unavailable at submit — node {nid!r} pins {key!r}, marked "
                     f"quota-exhausted (resets {eta}Z, per the provider's own horizon). "
                     f"Amend the node to a live model, or the route recovers after the "
-                    f"reset and the cache entry expires on its own.")
+                    f"reset and the cache entry expires on its own."
+                    # (a): the horizon alone is not provenance — say which cache answered
+                    # and when, and what the seat configures beside it. refix 3: the
+                    # "when" is the stamp's own observation time, not this submit's clock.
+                    + _refusal_provenance(f"runner quota cache {pth}",
+                                          as_of=_quota_stamp_as_of(hit.get("at"))))
     return None
 
 def _seat_model_cfg():
@@ -1935,26 +1987,188 @@ def _seat_model_cfg():
         pass
     return out
 
-def _seat_provider_ids(tiers=None, seat=None):
+_CRED_CATALOG_UNAVAILABLE = "core list_authenticated_providers unavailable (not importable, or the read raised)"
+
+def _credentialed_provider_catalog():
+    """(provider_ids, aggregator_vendor_ids, provenance) — the credential half of the
+    door's provider catalog (est-av3oj W3-S1 c′). Core owns credential detection, so the
+    door ASKS instead of keeping a second list (plan §5: the provider registry plus the
+    credential set is the one place; no second place ever defines a name).
+
+    Lazy (imported at call time, never at plugin import) and guarded: a stdlib-only host,
+    a core that raises, or a read that cannot answer yields ``_CRED_CATALOG_UNAVAILABLE``
+    provenance and the caller keeps today's prefix-only law — absence of evidence never
+    blocks, the same fail-open contract the #25 liveness gate runs on. Re-read per submit,
+    never cached: a credential that appears at 14:00 must be visible to the 14:01 launch.
+    The read is the picker's non-blocking form (curated/cached catalogs, no live endpoint
+    probes) so a degraded provider cannot stall a submit.
+
+    A routing AGGREGATOR — a row whose whole catalog is `vendor/model` ids (openrouter
+    class, and this estate's Portal row) — comes back in BOTH sets: its own slug is a
+    credentialed provider id (the seat holds a credential for the aggregator, so
+    `provider: openrouter` is a provider claim core can route — hold 7538913019 item 2b,
+    a regression from origin/main), while its `vendor/…` prefixes come back in the second
+    set alone, because an aggregator's vendor namespace is not a provider claim
+    (est-2ek.1.46's exclusion). The door therefore PASSES an aggregator `vendor/model`
+    literal (the `anthropic/…` class) and still refuses `provider: anthropic` on an
+    aggregator-only vendor, while estate code keeps refusing to SPLIT either. Both halves
+    are read from the rows — no provider name is pinned in this file.
+    """
+    as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        from hermes_cli.config import load_config_readonly
+        from hermes_cli.model_switch_providers import list_authenticated_providers
+        rows = list_authenticated_providers(
+            user_providers=(load_config_readonly() or {}).get("providers") or {},
+            probe_custom_providers=False, non_blocking_catalogs=True)
+    except Exception:
+        return set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE, "as_of": as_of}
+    ids: set[str] = set()
+    vendors: set[str] = set()
+    for row in rows or []:
+        slug = str((row or {}).get("slug") or "").strip().lower()
+        if not slug:
+            continue
+        models = [str(mid).strip().lower() for mid in ((row or {}).get("models") or [])
+                  if str(mid).strip()]
+        compounds = [mid for mid in models if "/" in mid]
+        ids.add(slug)                             # an authenticated row is a credential, any shape
+        if models and len(compounds) == len(models):
+            vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
+    return ids, vendors, {"source": "core list_authenticated_providers", "as_of": as_of}
+
+def _configured_provider_ids():
+    """The seat's own `providers:` table keys, lowercase-free (hermes_cli read, empty on
+    a stdlib-only host or a seat with no table). est-av3oj W3-S1 (e) uses it alone: an
+    explicit `provider:` pin is a claim about what the seat DECLARED it serves, so that
+    half of the door refusal needs a table to be unknown against — a seat that names
+    providers only inside alias targets has declared no provider surface of its own."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        return {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
+    except Exception:
+        return set()
+
+def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
     """Provider ids the SEAT itself routes through: the 'provider/' prefix of every seat
     alias and tier target, plus the configured `providers:` keys when hermes_cli is
     importable (stdlib-only hosts fall back to the alias/tier prefixes). Deliberately not
     the core's whole provider catalogue: an aggregator route's 'vendor/model' namespace
     must not be mistaken for a provider claim (est-2ek.1.46). `seat` rides the caller's
     hoisted _seat_model_cfg() read (w2-012) instead of re-reading the config here; the
-    providers: keys stay a fresh hermes_cli read (it owns that half)."""
+    providers: keys stay a fresh hermes_cli read (it owns that half).
+
+    est-av3oj W3-S1 (c′): `credentialed` = the (provider ids, aggregator vendor ids) pair
+    from _credentialed_provider_catalog() unions the credential half in, so one function
+    answers both catalog questions. Left None (every existing caller, including the
+    est-2ek.1.46 split site) the answer is exactly the seat-scoped set it always was — the
+    credential half is for the door's REFUSAL, never for a truncated split.
+    """
     out = set()
     aliases = (seat if seat is not None else _seat_model_cfg())["aliases"]
     for target in [*aliases.values(), *(tiers or {}).values()]:
         p, sep, rest = str(target).partition("/")
         if sep and p.strip() and rest.strip():
             out.add(p.strip())
-    try:
-        from hermes_cli.config import load_config_readonly
-        out |= {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
-    except Exception:
-        pass
+    out |= _configured_provider_ids()
+    if credentialed:
+        out |= {str(x) for x in (credentialed[0] or set())} | {str(x) for x in (credentialed[1] or set())}
     return out
+
+def _provider_door_refusal(graph, routes=None):
+    """est-av3oj W3-S1 (c′) + the still-real door half of (e): a node that names a
+    provider this seat cannot route is refused at the submit door — before the ping, the
+    run dir and the first Popen — instead of passing through unsplit and dying in the
+    child on core's Unknown-provider banner (the HTTP-400 class est-2ek.1.46 records, and
+    the typo class plan v8 §6 S1 (e) asks typed for).
+
+    Two claim forms are checked, because an author writes both, and they are measured
+    against DIFFERENT sets: the `provider/` prefix of a literal the door did NOT split
+    (a seat-routed prefix splits and is the seat's own word, never a claim under review
+    here) is a claim about a NAME the seat could route, so it passes on credentialed ∪
+    configured ∪ the vendor namespaces inside a routing aggregator's own ids; an
+    explicit `provider:` field claims a PROVIDER, so it is measured against the
+    provider ids alone — credentialed ∪ configured ∪ seat-prefixed — never the vendor
+    namespaces (refix 2, hold finding 2: an aggregator-only vendor like `anthropic`
+    under an OpenRouter credential must not pass as a pin and get pinged). Net effect:
+    the `astra/…`, `litellm/…` and `opnaic-codex/…` classes and a vendor-namespace pin
+    refuse, while an aggregator `anthropic/…` literal passes whole and UNsplit (the
+    pinned est-2ek.1.46 exclusion, read from data rather than from a list of provider
+    names this repo would have to keep current).
+
+    Fail-open law (#25): each claim class is measured against the surface that defines it,
+    and a class with no surface to be unknown against stays today's prefix-only rule. The
+    compound prefix needs a seat that names providers at all (a `providers:` key or a
+    provider-prefixed alias/tier target); the explicit `provider:` pin needs the seat's OWN
+    `providers:` table, because that pin contradicts a declaration rather than a hint. Both
+    need the credential read to answer: a host where core cannot be asked, or a seat with no
+    provider surface, keeps today's rule and launches — the same "missing evidence never
+    blocks" the liveness gate runs on, and the clause that keeps a stdlib-only door host
+    unchanged.
+    The catalog also rides stderr (delta (e)); a closed or hostile stderr cannot lose the
+    refusal, which is in the returned text. Returns the error string or None.
+    """
+    tiers, seat = model_tiers(), _seat_model_cfg()
+    configured = _seat_provider_ids(tiers, seat)
+    if not configured:
+        return None                                   # no provider surface: today's rule
+    declared = _configured_provider_ids()             # the (e) half's own surface
+    cred, vendors, prov = _credentialed_provider_catalog()
+    if prov.get("source") == _CRED_CATALOG_UNAVAILABLE:
+        return None                                   # core cannot answer: today's rule
+    accept = _seat_provider_ids(tiers, seat, credentialed=(cred, vendors))
+    lowered = {str(a).strip().lower() for a in accept}
+    # refix 2 (hold finding 2): the two claim forms do NOT share one accepted set. An
+    # explicit `provider:` pin claims a PROVIDER, so it is measured against credentialed
+    # ∪ configured ∪ seat-prefixed ids — an aggregator's vendor namespace is not a
+    # provider (est-2ek.1.46) and may not slip through as a pin. A `provider/` prefix on
+    # a model literal is the weaker claim and still passes on the vendor half, so the
+    # aggregator `anthropic/…` literal rides unsplit exactly as before.
+    pin_accept = _seat_provider_ids(tiers, seat, credentialed=(cred, ()))
+    pin_lowered = {str(a).strip().lower() for a in pin_accept}
+    vendor_only = {str(v).strip().lower() for v in (vendors or set())} - pin_lowered
+    bad = []
+    for n in graph["nodes"]:
+        if n.get("type") != "agent" or not n.get("model"):
+            continue                                   # unpinnable: nothing to hold
+        nid = n.get("id")
+        ent = (routes or {}).get(nid) or {}
+        written = (ent.get("requested") or {}).get("model") or n.get("model")
+        pin = n.get("provider")
+        if pin:
+            if not declared:
+                continue             # (e) needs the seat's own providers: table to contradict
+            claim, form = str(pin), "provider pin"
+            if claim.strip().lower() in pin_lowered:
+                continue
+        else:
+            pre, sep, rest = str(written).partition("/")
+            if not sep or not pre.strip() or not rest.strip():
+                continue                               # bare slug: rides the seat default
+            claim, form = pre.strip(), "model prefix"
+            if claim.strip().lower() in lowered:
+                continue
+        bad.append(f"node {nid!r} claims provider {claim!r} via its {form} "
+                   f"on model {str(n.get('model'))!r}")
+    if not bad:
+        return None
+    # The remedy proposes replacement provider pins, so the provider list carries no
+    # vendor namespaces; they are named separately as model-literal prefixes only.
+    p_cat = ", ".join(sorted(pin_lowered, key=str.lower))
+    v_cat = ", ".join(sorted(vendor_only, key=str.lower)) or "(none)"
+    try:
+        print(f"provider_unrouted: this seat routes providers: {p_cat}; vendor namespaces "
+              f"(model-literal prefixes, never provider pins): {v_cat} "
+              f"(evidence {prov['source']}; as-of {prov['as_of']})", file=sys.stderr)
+    except Exception:
+        pass                                           # a closed stream never loses the refusal
+    return ("provider_unrouted at submit — " + "; ".join(bad)
+            + f" — neither credentialed nor configured on this seat (providers: {p_cat}; "
+              f"vendor namespaces ride model literals but are never provider pins: {v_cat}; "
+              f"evidence {prov['source']}; as-of {prov['as_of']}) — repoint the node to one "
+              f"of those providers, or write a bare model id and let the seat default route "
+              f"it: this door never substitutes a provider for a name it cannot route.")
+
 
 # (w2-012 merge) _seat_aliases()/_seat_default() deleted: thin wrappers re-invoking a
 # FULL config read per call; every resolution pass now hoists one
@@ -3958,6 +4172,14 @@ def act_run(args):
     if err:
         return {"error": err}
     assert models is not None and routes is not None
+    # est-av3oj W3-S1 (c′)+(e door): a provider claim the seat cannot route refuses the
+    # launch HERE — before the ping, the lane registry, the run dir and the first Popen —
+    # rather than launching a child that dies on core's Unknown-provider banner. Ahead of
+    # the ping on purpose: a refused name is never pinged, so a typo cannot spend a retry
+    # ladder at the door either (plan §12: the typed-error path refuses once).
+    _pd = _provider_door_refusal(graph, routes)
+    if _pd:
+        return {"error": _pd, "routes": _routes_echo(routes)}
     # FEEDBACK #152be7f7: warn-and-surface liveness ping (annotates `routes` in place;
     # never blocks — every failure path yields liveness='unknown' and the launch).
     _liveness_notes = _route_liveness_ping(routes)
@@ -5697,6 +5919,19 @@ def act_steer(args):
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:
+            if pushed is not None:
+                # est-sy342.81 item 1: an amend moved the head while the push
+                # was in flight. The CAS law still refuses the write — nothing
+                # lands — but the bare refusal hid the one inference the caller
+                # needs: a timed-out push may already have reached the live
+                # child, and the line was NOT queued. Say exactly what the
+                # caller may (and may not) conclude.
+                _stale["note"] = (
+                    "a steer push was tried before this refusal and the line "
+                    "was NOT queued; "
+                    + ("the timed-out push may have reached the live child"
+                       if pushed.get("timed_out")
+                       else "the push did not deliver"))
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
@@ -5717,6 +5952,17 @@ def act_steer(args):
         delivery = (f"queued; the running child will pull it at its next inbox call "
                     f"— no delivery guarantee; anything it does not pull is baked "
                     f"into the next spawn of {node['id']}")
+        if pushed is not None and pushed.get("reason"):
+            # est-sy342.81 item 3: the event already records why a TRIED push
+            # did not deliver; the reply must carry it too, so the caller sees
+            # why the live path was not taken without opening events.jsonl.
+            # B1 (verdict 7540452481): a TIMED-OUT push may also have landed
+            # (steer_push's contract, the R4 comment above, and this PR's
+            # item-1 note) — the reply must not claim the line vanished.
+            delivery += (" — push timed out — it may have reached the live child "
+                         "(a repeated line is harmless); push_reason: "
+                         if pushed.get("timed_out")
+                         else " — push tried, not delivered; push_reason: ") + pushed["reason"]
         if node["id"] not in byid:
             # bd_2026-11-13-oaro (O-9): an amended-away node has no scheduled
             # next spawn — the live child's pull is the only channel, and the
