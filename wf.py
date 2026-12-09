@@ -16670,28 +16670,16 @@ def main(run_id):
         # terminal liveness read closed the "nothing lives" proof. The pass
         # then holds a stale unsettled read of a lane whose final record is
         # already durable, and the naive fall-through closes `graph stuck`
-        # over a committed done. Before the stuck verdict, re-read the
-        # durable done ledger ONCE by the unsettled id (the same node_rec
-        # law the pass head applies — a lane absent from the live ledger at
-        # this point retired, so the pop-before-read makes the record FINAL,
-        # est-sy342.29's cycle-2 rule). Only a re-read that SETTLES re-passes:
-        # the re-pass consumes the retirement exactly like the launch-head
-        # re-pass does — the id cannot re-enter `_live_ids` inside this pass
-        # (launches are behind it), so the next pass's unpinned read sees the
-        # durable final and the re-pass runs at most once per lane
-        # retirement. A retired lane whose re-read is STILL unsettled never
-        # committed (a crash-retire) and falls through to the ordinary stuck
+        # over a committed done. Re-pass on the pass's ONE staleness predicate
+        # (est-sy342.29 cycle-2): only an id live at its own pass-head sample
+        # can have retired unseen here. A settled record re-read would not do:
+        # the rework pass deliberately writes `running` over NOT-live ids while
+        # a face is open (cone freeze, fixing-phase target holds), and on an
+        # un-advanceable face re-passing on those reads hot-spins the pump
+        # past the #804 mf1 bound — B1 at c2842edf. A crash-retire that never
+        # committed is not was-live and falls through to the ordinary stuck
         # verdict, exactly as before.
-        _stuck_re = False
-        for n in rs.nodes:
-            if states[n["id"]] not in ("pending", "running") \
-                    or _live_ids.get(n["id"]):
-                continue
-            if node_rec(run, n, rs.byid, memo=fp_memo)[0] \
-                    in ("done", "partial", "failed", "skipped"):
-                _stuck_re = True
-                break
-        if _stuck_re:
+        if _retired_after_sample():
             continue
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")

@@ -94,10 +94,21 @@ Legs:
       the terminal call itself via the banked sys.setprofile seam (caller
       `_sched_tick`, past the ready computation, states still unsettled).
       The stale unsettled read must not close the run `graph stuck` over a
-      durable done record: the terminal-verdict leg re-reads the durable
-      ledger by the unsettled id before the stuck verdict and the run
-      settles. Deterministic; the pass cap pins termination (every settle
-      re-read consumes one retirement — est-sy342.29's bound).
+      durable done record: the terminal-verdict leg re-passes on the pass's
+      own staleness predicate (`_retired_after_sample()` — the id was live
+      at its own pass-head sample and its read never settled) before the
+      stuck verdict, and the next pass reads the durable done.
+      Deterministic; the pass cap pins termination (every re-pass consumes
+      one retirement — est-sy342.29's bound).
+  (k) an un-advanceable rework face (B1, HOLD at c2842edf): the rework pass
+      deliberately writes `running` over NOT-live ids whose records are
+      settled (cone freeze, fixing-phase target holds) while a face is open.
+      A terminal guard that re-passed on any pending/running absent id with a
+      settled record hot-spun forever on such a face — main closes that run
+      `graph stuck`. Port of the reviewer probe (nested review loops, runner
+      unpatched): the leg bounds the pass-head record reads — at c2842edf the
+      cap trips and the run never closes; with the staleness gate the run
+      closes `graph stuck` inside the bound.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -1062,6 +1073,117 @@ check("legJ the stale unsettled read does not close the run `graph stuck`: "
       "the settle re-read consumes the retirement and the run closes done",
       o["status"] == "done" and exit_j.get("reason") == "done",
       (o["status"], exit_j.get("reason")))
+shutil.rmtree(root, ignore_errors=True)
+
+# ------------------------------------------- leg (k): an un-advanceable face
+# est-sy342.57 B1 (HOLD on head c2842edf): the terminal guard must re-pass on
+# the ONE staleness predicate the pass already owns — `_retired_after_sample()`
+# — not on every pending/running absent id whose record reads settled. The
+# rework pass deliberately writes `running` over not-live ids with settled
+# records (cone freeze, fixing-phase target holds) while a face is open; on an
+# un-advanceable face the broader predicate hot-spins the pump forever and the
+# #804 mf1 fall-through never lands. Port of the reviewer probe
+# (`probe_face_stuck.py`, nested review loops; the graph is validator-clean and
+# the runner is otherwise UNPATCHED): the only seam is a counting `node_rec`
+# wrapper that raises once `_sched_tick` itself has taken `read_cap` record
+# reads. A live pass re-reads every node at its head, so real progress adds
+# ~one read per node per pass, while a spinning fall-through trips the cap in
+# seconds. The cap replaces no record and no verdict — it bounds the leg,
+# never the engine. Red at c2842edf: the cap trips and the run never closes;
+# with the staleness gate the run closes `graph stuck` well inside the bound,
+# exactly like origin/main.
+KCAP = 1000
+FS = [
+    {"id": "A", "type": "agent", "goal": "VERDICT-SEQ a HOLD=1 MUSTFIX=x"},
+    {"id": "C1", "type": "agent", "after": ["A"],
+     "goal": "REVIEW c1 SLEEP 2 VERDICT-SEQ c1 HOLD=1 MUSTFIX=m1",
+     "rework": {"to": "A", "max_iters": 2}},
+    {"id": "T", "type": "agent", "after": ["A"], "goal": "T-work SLEEP 1",
+     "when": "out.A.verdict == 'hold'", "on_skip": "prune"},
+    {"id": "C2", "type": "agent", "after": ["T"],
+     "goal": "REVIEW c2 VERDICT-SEQ c2 HOLD=99 MUSTFIX=m2",
+     "rework": {"to": "T", "max_iters": 3}},
+    {"id": "report", "type": "agent", "after": ["C2"], "goal": "REPORT-work"},
+]
+
+
+def drive_bounded(rid, graph, read_cap):
+    """Run `graph` on fake CLI children with a counting node_rec hook (raises
+    after `read_cap` reads taken directly by `_sched_tick`). Returns (root,
+    runs, error, reads)."""
+    root, runs = fresh(rid)
+    r = runs / rid
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE,
+                                            "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+
+    class BoundedCut(Exception):
+        pass
+
+    orig_rec = wf.node_rec
+    reads = [0]
+
+    def rec(rn, n, byid, *a, **kw):
+        if sys._getframe(1).f_code.co_name == "_sched_tick":
+            reads[0] += 1
+            if reads[0] > read_cap:
+                raise BoundedCut(f"force: {reads[0]} _sched_tick record reads "
+                                 f"(cap {read_cap}) — the pump never closed "
+                                 f"the run (hot spin)")
+        return orig_rec(rn, n, byid, *a, **kw)
+
+    wf.node_rec = rec
+    err = [None]
+    try:
+        with patch.dict(os.environ, env, clear=True):
+            wf.main(rid)
+    except BoundedCut as c:
+        err[0] = c
+    finally:
+        wf.node_rec = orig_rec
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    return root, runs, err[0], reads[0]
+
+
+root, runs, kerr, kreads = drive_bounded("face_stuck_57",
+                                         [dict(n) for n in FS], KCAP)
+o = observe(root, runs, "face_stuck_57")
+rk = runs / "face_stuck_57"
+exit_k = json.loads((rk / "runner_exit.json").read_text()) \
+    if (rk / "runner_exit.json").exists() else {}
+starts_k = {n: len(ev_ix(o["ev"], "node.started", node=n))
+            for n in ("A", "C1", "T", "C2", "report")}
+check("legK the un-advanceable face closes the run `graph stuck` inside the "
+      "bounded pass-head read budget — the terminal guard does not re-pass on "
+      "the rework pass's running-over-non-live (red at c2842edf: the cap "
+      f"trips and nothing closes; cap {KCAP}, observed {kreads})",
+      kerr is None and o["status"] == "interrupted"
+      and exit_k.get("reason") == "graph stuck",
+      (kerr, o["status"], exit_k.get("reason"), kreads))
+recs_k = {n["id"]: wf.node_rec(rk, n, {x["id"]: x for x in FS})[0]
+          for n in FS}
+check("legK honest totals: A twice (round 0 + C1's re-drive), C1 twice, T twice "
+      "(C2's face re-drive launches while A's round-0 HOLD still holds T's "
+      "`when`; its re-driven commit lands after C1's round flips A to approve "
+      "and prunes to `skipped`), C2 once, report never; T's record skipped, "
+      "C2's hold durable, C2's face still open at the stuck close — the run "
+      "terminates on the ordinary verdict, not on the spin",
+      starts_k == {"A": 2, "C1": 2, "T": 2, "C2": 1, "report": 0}
+      and recs_k == {"A": "done", "C1": "done", "T": "skipped",
+                     "C2": "done", "report": "pending"}
+      and (rk / "rework" / "C2.json").exists(),
+      (starts_k, recs_k))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
