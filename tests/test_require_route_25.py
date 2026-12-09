@@ -200,25 +200,34 @@ if rid:
         check("author-forged route_verified resubmit still accepted (launches)", False, out_f)
     set_ping({})
 
-# ---- 9. the runner commit hold: served mismatch fails, match/unknown pass -----------
+# ---- 9. the runner commit hold: served mismatch CHALLENGES the committed record ------
 import wf as wfmod
 class Meta(dict): pass
 meta = Meta({"_run": Path(tmp_dir.name)})
 PROOF = {"model": "gpt-6-sol-900k", "provider": "openai-codex",
          "route_verified": "openai-codex/gpt-6-sol-900k"}
-# mismatch: door proved openai/m-1, row says the fallback served it
+# mismatch: door proved openai/m-1, row says the fallback served it. est-orcj9.290:
+# the post-completion challenge keeps the completed record DONE and stamps the
+# note (the old terminalization threw artifact-backed work away); the legs below
+# ride their own def copies so no check can starve a sibling of its proof.
 r = {"status": "done", "served_model": "qwen38-next"}
-out2 = wfmod._route_hold(dict(r), PROOF)
-check("commit hold: fallback served despite alive-proof -> route_unavailable",
-      out2.get("status") == "failed" and out2.get("error_class") == "route_unavailable", out2)
+out2 = wfmod._route_hold(dict(r), dict(PROOF))
+check("commit hold: fallback served despite alive-proof -> challenged, record kept DONE",
+      out2.get("status") == "done"
+      and "route_unavailable: node billed 'qwen38-next'" in (out2.get("route_challenge") or "")
+      and "error_class" not in out2, out2)
 check("commit hold: the record NEVER carries node_def (golden-solo leak guard)",
       "node_def" not in out2, out2)
-# match (literal)
+# match (literal). est-orcj9.290 B3: under the commit-with-note posture a
+# challenge ALSO leaves status done — a positive check must pin the ABSENCE of
+# the note, and ride its own def copy so no sibling check can feed it.
+_o3 = wfmod._route_hold({"status": "done", "served_model": "gpt-6-sol-900k"}, dict(PROOF))
 check("commit hold: matching served_model passes",
-      wfmod._route_hold({"status": "done", "served_model": "gpt-6-sol-900k"}, PROOF)["status"] == "done")
+      _o3["status"] == "done" and "route_challenge" not in _o3, _o3)
 # match (provider/model form recorded by core)
+_o4 = wfmod._route_hold({"status": "done", "served_model": "openai-codex/gpt-6-sol-900k"}, dict(PROOF))
 check("commit hold: provider-qualified served matches",
-      wfmod._route_hold({"status": "done", "served_model": "openai-codex/gpt-6-sol-900k"}, PROOF)["status"] == "done")
+      _o4["status"] == "done" and "route_challenge" not in _o4, _o4)
 # unknown served (no row): never counted
 check("commit hold: unknown served passes (never invents known)",
       wfmod._route_hold({"status": "done", "served_model": None}, PROOF)["status"] == "done")
@@ -235,7 +244,7 @@ class FRResult(dict):
 out5 = wfmod._route_hold(FRResult({"status": "done", "served_model": "sol"}),
                          {"model": "sol", "route_verified": "openai-codex/gpt-6-sol-900k"})
 check("commit hold: alias that resolves to the verified route passes",
-      out5.get("status") == "done", out5)
+      out5.get("status") == "done" and "route_challenge" not in out5, out5)
 
 # ---- 10. gate/echo nodes are never gated --------------------------------------------
 set_ping({"raise_": HTTP429("Error code: 429 - nope")})

@@ -153,29 +153,38 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
     db = sqlite3.connect(home / "state.db")
     db.execute("update sessions set model='aux-fallback' where id='child1'")
     db.commit(); db.close()
+    # est-orcj9.290: an off-route serve AFTER completion no longer terminalizes the
+    # node — the completed record rides on with a `route_challenge` note, and the
+    # contradicted proof is voided (the opt-out's own posture), so every leg here
+    # presents a freshly baked proof exactly as a new submit re-bakes it.
+    import copy as _copy
     wrong_final = wf._stamp_served({"_run": run}, {"skey": title.split("#a", 1)[0],
-                                    "status": "done"}, baked)
-    check("committed child_metrics off-route model fails the node", wrong_final.get("status") == "failed"
-          and wrong_final.get("error_class") == "route_unavailable", wrong_final)
+                                    "status": "done"}, _copy.deepcopy(baked))
+    check("committed child_metrics off-route model challenges the record, keeps it DONE",
+          wrong_final.get("status") == "done"
+          and "route_unavailable: node billed 'aux-fallback'" in (wrong_final.get("route_challenge") or "")
+          and "error_class" not in wrong_final, wrong_final)
+    baked_mid = _copy.deepcopy(baked)
     db = sqlite3.connect(home / "state.db")
     db.execute("update sessions set model='m-1' where id='child1'")
     db.commit(); db.close()
     result = wf._stamp_served({"_run": run}, {"skey": title.split("#a", 1)[0],
-                               "status": "done"}, baked)
-    check("mid-turn fallback bills off-route => route_unavailable", result.get("status") == "failed"
-          and result.get("error_class") == "route_unavailable", result)
+                               "status": "done"}, baked_mid)
+    check("mid-turn fallback bills off-route => challenged, committed DONE",
+          result.get("status") == "done" and "route_unavailable" in (result.get("route_challenge") or ""), result)
     # est-2ek.1.774: the record names every main-loop model billed (aux task excluded), and the
     # error says which one was the final served model and which was billed mid-session.
     check("record lists every main-loop model billed, not the aux task",
           sorted(result.get("billed_models") or []) == ["aux-fallback", "m-1"], result.get("billed_models"))
-    check("error names the final served model and the mid-session model",
-          "final served_model 'm-1'" in result.get("error", "")
-          and "mid-session call billed 'aux-fallback'" in result.get("error", ""), result.get("error"))
-    wf.save_node(run, baked, {baked["id"]: baked}, result)
+    check("the challenge names the final served model and the mid-session model",
+          "final served_model 'm-1'" in result.get("route_challenge", "")
+          and "mid-session call billed 'aux-fallback'" in result.get("route_challenge", ""),
+          result.get("route_challenge"))
+    wf.save_node(run, baked_mid, {baked_mid["id"]: baked_mid}, result)
     rec = json.loads((run / "nodes" / f"{baked['id']}.json").read_text())
     check("committed node record carries billed_models",
           sorted(rec.get("billed_models") or []) == ["aux-fallback", "m-1"], rec)
-    wf.commit_item_record(run, baked, {baked["id"]: baked}, 0, result)
+    wf.commit_item_record(run, baked_mid, {baked_mid["id"]: baked_mid}, 0, result)
     item = json.loads((run / "nodes" / f"{baked['id']}.0.json").read_text())
     check("fan-out item record carries billed_models too",
           sorted(item.get("billed_models") or []) == ["aux-fallback", "m-1"], item)
@@ -189,8 +198,9 @@ def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info
     db.execute("delete from session_model_usage where model='aux-fallback'")
     db.commit(); db.close()
     single = wf._stamp_served({"_run": run}, {"skey": title.split("#a", 1)[0],
-                              "status": "done"}, baked)
+                              "status": "done"}, _copy.deepcopy(baked))
     check("single-model child still passes with a one-item billed_models",
-          single.get("status") == "done" and single.get("billed_models") == ["m-1"], single)
+          single.get("status") == "done" and single.get("billed_models") == ["m-1"]
+          and "route_challenge" not in single, single)
 print("ALL PASS" if not failures else f"FAILURES: {failures}")
 sys.exit(bool(failures))
