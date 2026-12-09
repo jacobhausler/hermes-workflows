@@ -5696,6 +5696,11 @@ def act_steer(args):
         delivery = (f"queued; the running child will pull it at its next inbox call "
                     f"— no delivery guarantee; anything it does not pull is baked "
                     f"into the next spawn of {node['id']}")
+        if pushed is not None and pushed.get("reason"):
+            # est-sy342.81 item 3: the event already records why a TRIED push
+            # did not deliver; the reply must carry it too, so the caller sees
+            # why the live path was not taken without opening events.jsonl.
+            delivery += f" — push tried, not delivered; push_reason: {pushed['reason']}"
         if node["id"] not in byid:
             # bd_2026-11-13-oaro (O-9): an amended-away node has no scheduled
             # next spawn — the live child's pull is the only channel, and the

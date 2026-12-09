@@ -384,6 +384,16 @@ for key, label, ack, reason in (
           any(e["event"] == "steer.queued" and e.get("push_reason") == reason
               and "push_timed_out" not in e for e in steer_events(rr)),
           json.dumps(steer_events(rr)))
+    # est-sy342.81 item 3 (operator): the reason rode ONLY events.jsonl — the
+    # running-child queue reply still just promised an inbox pull, so the
+    # caller could not see why the live path was not taken without opening
+    # the ledger. The reply now carries it.
+    check(f"ack/{label}: the queued reply carries the push reason "
+          f"(est-sy342.81 item 3)",
+          out.get("ok") is True and out.get("delivery", "").startswith("queued")
+          and f"push_reason: {reason}" in out.get("delivery", ""),
+          json.dumps(out))
+
 # ===== (b) the row fence and the transport's failure modes, below the wire =====
 out, gw, r2 = under_gateway("sy3426-norows", [],
                             {"status": "queued", "execution_generation": 77})
