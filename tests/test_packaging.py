@@ -362,16 +362,19 @@ def main() -> None:
                 os.symlink("missing-target", src / "dangling.sh")  # unreadable: rc follows -> ENOENT
                 subprocess.run(["git", "add", "-A"], cwd=src, check=True)
                 subprocess.run(["git", "commit", "-qm", "fixture"], cwd=src, check=True)
-                # The parenthesized (ROOT / "scripts") / "<file>" join form is
-                # load-bearing: the SCRIPT_REF sweep in
-                # tests/test_package_source_only_756.py reads the unparenthesized
-                # two-quoted-segment form of a scripts/ path in a SHIPPED test as
-                # an unshipped hard dependency (sweep is text-based, comments
-                # included — do not spell it out here), and make_public.py is
-                # source-only (pack.py SOURCE_ONLY_SCRIPTS). The .git guard
-                # above already carries the runtime premise; bare names are the
-                # shipped-test idiom for source-only scripts (see
-                # test_side_source_only).
+                # The parenthesized (ROOT / "scripts") / "<file>" join form
+                # WAS load-bearing: the SCRIPT_REF spelling sweep in
+                # tests/test_package_source_only_756.py read the
+                # unparenthesized two-quoted-segment form of a scripts/ path
+                # in a SHIPPED test as an unshipped hard dependency (text
+                # based, comments included) — so #884 re-parenthesized this
+                # equivalent join to get past it. est-sy342.87 replaced that
+                # sweep with a guard-aware AST dependency check: this join
+                # sits behind the .git guard above, so it answers
+                # checkout-only — not a runtime dependency — whichever way
+                # the parentheses fall. The spelling stays as the #884 cure's
+                # fossil; bare names remain the shipped-test idiom for
+                # source-only scripts (see test_side_source_only).
                 proc = subprocess.run([sys.executable, str((ROOT / "scripts") / "make_public.py"),
                                        str(dst), "--repo", str(src)],
                                       capture_output=True, text=True)
