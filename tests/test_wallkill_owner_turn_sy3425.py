@@ -54,6 +54,7 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -175,6 +176,24 @@ class FakeOwner:
                              "outcome": "unresolved", "reason": "budget_exhausted",
                              "cancelled_admissions": []})
         return {"schema": self.CANCEL_SCHEMA, "endpoint": self.reachable, "sessions": sess}
+
+
+class StaleOwner(FakeOwner):
+    """The dial's `stale` outcome (wake-native-cancel/v1): "the turn had already
+    moved past the fence — we touched nothing". wake_native's stop path reports
+    it APART from settled for exactly this reason: it is a claim about the
+    fence, never an idle readback of this row. A row that keeps re-arming turns
+    (the bead's process-exit shape) can answer `stale` while still billing."""
+
+    def cancel_attempts(self, entries, home, budget_s=None):
+        self.budgets.append(budget_s)
+        for e in entries:
+            self.dials.append(e.get("session_id"))
+        return {"schema": self.CANCEL_SCHEMA, "endpoint": True,
+                "sessions": [{"session_id": e.get("session_id"), "title": e.get("title"),
+                              "outcome": "stale", "reason": "stale_generation",
+                              "cancelled_admissions": [], "interrupted_generations": []}
+                             for e in entries]}
 
 
 def bumping(orig, owner, on):
@@ -458,6 +477,33 @@ def row_R7_transient(home):
     check("R7 no dial for a turn the authority already ended", owner2.dials == [])
 
 
+def row_R8_stale_billing(home):
+    """B1 (hold 7542353791): a `stale` dial verdict is NOT proof the turn ended.
+    The row keeps billing (api rises, ended_at null) — the gate must fall
+    through to the quiet window, observe the delta, and refuse."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=7)
+    owner = StaleOwner(db, title, settle=False, bump_on_read=True)
+    out, calls, meta, r = drive_bounded(home, dead_rec(home / "runs" / "runs-r8"), owner, tag="r8")
+    check("R8 a `stale` dial admits NO second writer — zero respawns", calls == [], repr(calls))
+    check("R8 the gate refuses owner_turn_live, keeping the wall death's class",
+          out.get("retry_refused") == "owner_turn_live"
+          and out.get("error_class") == "timeout" and out.get("status") == "failed",
+          json.dumps(out)[:300])
+    evs = events(r, "node.retry_refused")
+    check("R8 the refusal carries the dial's stale verdict as the rejected claim",
+          len(evs) == 1
+          and [s.get("outcome") for s in (evs[0].get("owner_turn") or {}).get(
+              "cancel", {}).get("sessions", [])] == ["stale"],
+          json.dumps(evs[:1]))
+    check("R8 the refusal happens BEFORE the budget draw", meta["_retries_left"] == 5)
+    check("R8 no re-drive event (the rung was never taken)", events(r, "node.retry") == [])
+    row = get_row(db, title)
+    check("R8 the row is still un-ended and still billing",
+          row[0] > 7 and row[1] is None, repr(row))
+
+
 def row_K1_tree_kill(home):
     """The tree-kill leg: a spawn whose process tree outlived its turn gets the
     OWNER-SIDE half too, and only for its own lane."""
@@ -615,6 +661,141 @@ def stub_run(home, runs_root, run_id, nodes, cnt, env_extra):
                           cwd=str(ROOT))
 
 
+# ------------------------------------------------- G-row: wall kill, NO re-drive
+# A cancel-HONOURING fake gateway (nr_probe's shape): a scratch copy of the
+# repo root whose wake_native.py is replaced by a module whose cancel_attempts
+# really ends the row in the shared state.db. The copy is needed because
+# wf._load_sibling resolves the runner's own `__file__` dir — a symlinked
+# wf.py would resolve back to the real root and find the REAL wake_native.
+FAKE_GW = r'''
+import os, sqlite3, time
+SCHEMA = "wake-native-admission/v1"
+CANCEL_SCHEMA = "wake-native-cancel/v1"
+
+def deliver(sid, text, tid, home):
+    return {"outcome": "unavailable"}
+
+def cancel_attempts(entries, home, budget_s=None):
+    sess = []
+    for e in entries:
+        try:
+            c = sqlite3.connect(os.environ["WF_DB"], timeout=2.0)
+            c.execute("update sessions set ended_at=? where id=? and ended_at is null",
+                      (time.time(), e.get("session_id")))
+            c.commit(); c.close()
+        except Exception:
+            pass
+        sess.append({"session_id": e.get("session_id"), "title": e.get("title"),
+                     "outcome": "settled", "reason": "readback_idle",
+                     "cancelled_admissions": []})
+    return {"schema": CANCEL_SCHEMA, "endpoint": True, "sessions": sess}
+'''
+
+STUB_G = r'''
+import json, os, subprocess, sys, time
+a = sys.argv[1:]
+q = open(a[a.index("--query-file") + 1]).read()
+home = os.environ["HERMES_HOME"]
+title = a[a.index("--continue") + 1] if "--continue" in a else None
+if "G-HOLD" in q:
+    holder = os.path.join(home, "holder.py")
+    ready = os.path.join(home, "holder_g.ready")
+    code = ("import os,sys;pid=os.fork()\n"
+            "if pid==0:\n"
+            "    os.setsid();pid2=os.fork()\n"
+            "    if pid2>0: os._exit(0)\n"
+            "    os.execv(sys.executable,[sys.executable]+sys.argv[1:])\n"
+            "os._exit(0)\n")
+    subprocess.run([sys.executable, "-c", code, holder, os.environ["WF_DB"], title,
+                    "40", "0.05", ready], check=True,
+                   env={"PATH": os.environ.get("PATH", ""), "HERMES_HOME": home},
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(400):
+        if os.path.exists(ready): break
+        time.sleep(0.02)
+    print("TURN-HELD past my CLI's death", flush=True)
+    time.sleep(120)                       # the wall lands while the turn keeps billing
+if "G-SIBLING" in q:
+    time.sleep(float(os.environ.get("G_SIB_S", "6")))
+print("```json\n" + json.dumps({"result": "ok"}) + "\n```")
+'''
+
+
+def fake_root(home):
+    """Scratch repo root: wf.py is a REAL copy (its __file__ must stay inside
+    the scratch dir), every other top-level entry a symlink, and
+    wake_native.py the cancel-honouring fake."""
+    root = Path(home) / "fakeroot"
+    root.mkdir(exist_ok=True)
+    for entry in ROOT.iterdir():
+        if entry.name in ("wake_native.py", "wf.py", "__pycache__", ".git"):
+            continue
+        os.symlink(str(entry), str(root / entry.name))
+    shutil.copyfile(str(ROOT / "wf.py"), str(root / "wf.py"))
+    (root / "wake_native.py").write_text(FAKE_GW)
+    return root
+
+
+def row_G_wall_kill_no_retry(home):
+    """B2 (hold 7542353791): a wall death with NOTHING re-driving it after
+    (retry.bounded: 0) must still dial the owner-side turn AT THE KILL SITE.
+    A sibling keeps the runner alive past the death so the runner-exit dial
+    cannot be the thing that ends the row: the bead's acceptance is accrual
+    stopping at node.banked, not at `wf.py run` exiting."""
+    home = Path(home)
+    (home / "stub_g.py").write_text("#!" + sys.executable + "\n" + STUB_G)
+    (home / "stub_g.py").chmod(0o755)
+    root = fake_root(home)
+    rid = "sy3425-nowall"
+    r = home / "runs" / rid
+    (r / "nodes").mkdir(parents=True)
+    (r / "gates").mkdir()
+    (r / "graph.json").write_text(json.dumps({"name": rid, "nodes": [
+        {"id": "w", "type": "agent", "goal": "G-HOLD",
+         "timeout": 3, "retry": {"transient": 3, "bounded": 0}},
+        {"id": "s", "type": "agent", "goal": "G-SIBLING", "timeout": 60}]}))
+    (r / "run.json").write_text(json.dumps({
+        "hermes_bin": str(home / "stub_g.py"), "concurrency": 2, "node_timeout": 30,
+        "owner_turn_proof_s": 2.0, "owner_turn_cancel_s": 1.0,
+        "retry": {"bounded": 0}}))
+    env = launch_env(home, home / "runs",
+                     extra={"WF_DB": str(home / "state.db"), "G_SIB_S": "6"})
+    p = subprocess.run([sys.executable, str(root / "wf.py"), "run", rid],
+                       env=env, capture_output=True, text=True, timeout=240,
+                       cwd=str(root))
+    evs = [json.loads(l) for l in (r / "events.jsonl").read_text().splitlines() if l.strip()]
+    def ts(e):
+        return datetime.fromisoformat(e["ts"].replace("Z", "+00:00")).timestamp()
+    banked = [ts(e) for e in evs if e["event"] == "node.banked"]
+    cancels = [e for e in evs if e["event"] == "node.turn_cancel"]
+    logs = sorted(x.name for x in (r / "logs").glob("w.a*.log"))
+    rec = json.loads((r / "nodes" / "w.json").read_text())
+    title = (rec.get("skey") or "") + "#a0"
+    row = get_row(home / "state.db", title)
+    check("G the wall death stands: one spawn, timeout class, no re-drive (bounded 0)",
+          logs == ["w.a0.log"] and rec.get("error_class") == "timeout"
+          and rec.get("status") == "failed" and not events(r, "node.retry"),
+          repr(logs) + " " + json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
+    check("G the wall kill dials the owner-side turn at the kill site "
+          "(node.turn_cancel why=wall_kill after node.banked)",
+          bool(banked) and len(cancels) == 1 and cancels[0].get("why") == "wall_kill"
+          and ts(cancels[0]) >= banked[0],
+          json.dumps({"banked": [round(b, 2) for b in banked],
+                      "cancels": [{k: e.get(k) for k in ("why", "dialed")}
+                                  for e in cancels]}))
+    check("G the dial names this attempt's row",
+          bool(cancels) and cancels[0].get("dialed") == [title],
+          json.dumps(cancels[:1]))
+    check("G no api accrual after the bank (the bead's acceptance)",
+          bool(banked) and row is not None and row[1] is not None
+          and row[2] <= banked[0] + 2.0,
+          json.dumps({"banked_t": banked[:1], "row": row,
+                      "run_rc": p.returncode, "out": p.stdout[-200:]}))
+    check("G the sibling finished — the runner was alive long after the bank",
+          json.loads((r / "nodes" / "s.json").read_text()).get("status") == "done")
+
+
 def rows_e2e(home):
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)
@@ -684,11 +865,16 @@ def rows_e2e(home):
           json.loads((r2 / "nodes" / "verify2.json").read_text()).get("status") == "done"
           and "WORKFLOW_DONE" in p2.stdout)
 
+    # G: B2 — a wall death with NO re-drive after it (retry.bounded: 0) must
+    # still dial the owner-side turn at the kill site. Red at the held head:
+    # the dial existed only inside the re-drive gate and the runner-exit pass.
+    row_G_wall_kill_no_retry(home)
+
 
 def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
-               row_R5_no_db, row_R6_unreadable, row_R7_transient, row_K1_tree_kill,
-               row_K2_term_kill):
+               row_R5_no_db, row_R6_unreadable, row_R7_transient,
+               row_R8_stale_billing, row_K1_tree_kill, row_K2_term_kill):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")

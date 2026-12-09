@@ -8371,7 +8371,11 @@ def _lane_kill_sweep(run, meta):
 # read from the seat DB — never guessed, like the #102 message probe.
 OWNER_TURN_PROOF_S = 60.0    # the bead's bound: no accrual within it after the bank
 OWNER_TURN_CANCEL_S = 12.0   # same bound as the door's stop dial (GATEWAY_CANCEL_BUDGET_S)
-_TURN_SETTLED = ("settled", "revived_settled", "stale")   # wake-native-cancel/v1
+_TURN_SETTLED = ("settled", "revived_settled")   # wake-native-cancel/v1 —
+# NOT "stale": that verdict means "the turn had already moved past the fence,
+# we touched nothing" (est-orcj9.121), a claim about the fence, never an idle
+# readback of THIS row. A re-arming turn answers `stale` while still billing
+# (hold 7542353791 B1); such a dial falls through to the quiet window.
 
 
 def _owner_turn_proof_s(meta):
