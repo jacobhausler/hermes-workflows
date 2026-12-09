@@ -29,4 +29,5 @@ rather than buying free nesting. The runner stamps `depth` on every run and
 in `status` derived from the stamp. An invalid knob value falls back to the
 default and SAYS SO — the family's stderr `WORKFLOW_KNOB_WARN` line plus an
 `{source: default, ignored: <raw>}` entry in the `knobs` block of
-`doctor_version` (always) and `status` (when an override exists).
+`doctor_version` (always) and `status` (ONLY when the value is invalid, so a
+legal override leaves the status wire byte-identical to the pre-knob answer).

@@ -7628,11 +7628,15 @@ def _knobs_report(always=False):
     exact failure acceptance #1 bans). Fresh per the family law; the invalid
     shape re-reads through the same wfcommon line, printing the family WARN
     again — a WARN per read is the family's own price, paid only on surfaces
-    that report knobs. doctor/version ships this always; status ships it only
-    when an override exists, so an unset seat keeps its historic status keys."""
+    that report knobs. doctor/version ships this always. `status` ships it
+    ONLY when the value is INVALID — the one case where silence would be the
+    lie — so a LEGAL override never moves the status wire: test_wait_payload_76
+    leg (g) pins the small terminal answer byte-for-byte against origin/main and
+    the suite pins this knob at 64 for every case, so shipping on mere presence
+    made a historic response differ for any caller who set a legal value."""
     env_raw = (os.environ.get(_common.WORKFLOW_MAX_DEPTH_ENV) or "").strip()
     cap, invalid_raw = _common.workflow_max_depth()
-    if not always and not env_raw:
+    if not always and invalid_raw is None:
         return None
     k = {"value": cap, "source": "default" if (not env_raw or invalid_raw is not None) else "env"}
     if invalid_raw is not None:

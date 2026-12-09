@@ -323,7 +323,8 @@ check(dv["knobs"]["WORKFLOW_MAX_DEPTH"] == {"value": 3, "source": "default"},
       "S7 with no override the knobs block still reports the default honestly")
 st = door.act_status({"run_id": top_rid})
 check("knobs" not in st,
-      "S7 status ships the knobs block only when an override exists (historic keys intact)")
+      "S7 status ships the knobs block only when the value needs reporting (historic "
+      "keys intact; the valid-override case is S11)")
 check("depth" not in st and "parent_run_id" not in st,
       "S7 a depth-1 status ships neither nesting key (the wire-identity law; "
       "the nested echo is proven in S3)")
@@ -471,5 +472,27 @@ check(o.get("error_type") == "workflow_depth_exceeded"
       f"S10 the batch refuses WHOLE on a reaped caller record (got {json.dumps(o)[:220]})")
 check(sorted(p.name for p in RUNS.iterdir()) == _n10,
       "S10 the fail-closed refusals created nothing")
+
+# ---------- S11: knobs on STATUS only when the value is INVALID (HOLD B3) ----------
+# The suite pins WORKFLOW_MAX_DEPTH=64 (valid) for every case, and
+# `test_wait_payload_76` leg (g) compares the small terminal `status` answer
+# BYTE-FOR-BYTE against origin/main. Shipping the block whenever the env merely EXISTS
+# made the reviewed wire differ from main for any caller who set a legal override — a
+# 65-byte delta on the answer a gate branches on. Acceptance #1 asks for honesty where
+# silence would lie (an INVALID value); `doctor_version` keeps reporting always.
+env(WORKFLOW_MAX_DEPTH=64, WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None)
+st = door.act_status({"run_id": top_rid})
+dv = door.act_doctor_version({})
+check("knobs" not in st
+      and dv["knobs"]["WORKFLOW_MAX_DEPTH"] == {"value": 64, "source": "env"},
+      f"S11 a VALID override moves the doctor report but NOT the status wire "
+      f"(status knobs={st.get('knobs')!r})")
+env(WORKFLOW_MAX_DEPTH="wide")
+st = door.act_status({"run_id": top_rid})
+check(st.get("knobs") == {"WORKFLOW_MAX_DEPTH":
+                          {"value": 3, "source": "default", "ignored": "wide"}},
+      f"S11 an INVALID value STILL reports on status — the default fallback is never "
+      f"silent (got {st.get('knobs')!r})")
+env(WORKFLOW_MAX_DEPTH=None)
 
 print(f"\nALL {ok} CHECKS PASSED")
