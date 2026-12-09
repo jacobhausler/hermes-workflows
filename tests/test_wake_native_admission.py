@@ -176,6 +176,9 @@ try:
     check("prompt.submit carries exact owner SID + the stable input_id (=tid)",
           submit.get("session_id") == STORED_SID and submit.get("input_id") == rows[0].get("id"),
           str(submit))
+    resume = dict(client.calls[0][1])
+    check("session.resume asks for the snapshot only (no transcript, no banner inventory)",
+          resume.get("omit_messages") is True and resume.get("banner") is False, str(resume))
     check("prompt.submit is queued=True unattended=False (no bypass flags)",
           submit.get("queued") is True and submit.get("unattended") is False, str(submit))
     check("receipt readback asked for the returned admission_id",
