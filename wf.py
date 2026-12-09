@@ -4625,6 +4625,28 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 log(run, "node.rework_aborted", node=nid, to=tgt,
                     round=face["round"], why="rework target failed")
                 continue
+            if st_t == "skipped" and _h == face.get("replaces"):
+                # est-sy342.77 (B1, HOLD 7561446440): the anchor IS the fixer's
+                # committed skip (a sibling carrier's re-drive flipped the
+                # fixer's `when` while this face sat in fixing). The re-drive
+                # below cannot move that anchor: the unlink lands the same false
+                # `when`, which re-commits a byte-identical skip (no output, efp
+                # unchanged), so the anchor matches again EVERY pass, no round
+                # advances, and the pass ends at the ready arm's `return "pass"`
+                # with nothing launchable — the #804 mf1 bound below the gate
+                # decision is never reached and the pump never closes the run
+                # (16,236 `agent.skipped` rows in one leg K trip; the same cap
+                # trip lands on origin/main's engine, so the face predates this
+                # PR). A standing HOLD whose fixer can no longer run is the
+                # iteration bound in all but name: settle EXHAUSTED (the stamp
+                # is what keeps the durable HOLD from reopening the loop) and
+                # restore the cone the branch froze above, so this pass's ready
+                # pick releases the downstream chain instead of falling through
+                # stuck over a frozen board.
+                face["snapshot"] = {"status": "skipped"}
+                _rework_settle(run, n, rs.byid, face, "exhausted", inter)
+                _rework_unfreeze(run, rs, states, cone, nid)
+                continue
             if _h == face.get("replaces"):   # the anchored commit is still the live
                 _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
                 states[nid] = "running"      # unlinking (pending alone dies with
