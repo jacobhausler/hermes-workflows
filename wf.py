@@ -9288,6 +9288,142 @@ def _end_run_turns(meta, why="term"):
     _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     log(run, "runner.turn_cancel", why=why,
         dialed=[x["title"] for x in rows], cancel=reports)
+    # est-sy342.113 (cure b): the exit dial above REPORTS, it does not VERIFY,
+    # and it has no fallback channel — a row it fails to settle stays open
+    # with its gateway turn and its pending queue, and while the run is
+    # terminal nothing else ever touches it again: any boot can revive it and
+    # the stale notices replay as ownerless writers (the 2026-12-09 wave1
+    # zombies). Push every row the dial did not PROVE settled once through the
+    # ONE settle path (canonical #874 cancel, control-socket fallback, row
+    # readback as the only settlement proof; a dial-proven row costs zero
+    # dials, and an already-terminal row short-circuits at zero dial cost).
+    # A `stale` outcome is NOT in the proven set: it is a claim about the
+    # fence, never an idle readback of this row (the #931 law), so a re-arming
+    # row still owes the settle pass. Fail-open by law: the pass records and
+    # never blocks the terminal transition.
+    #
+    # est-sy342.113 B2: the pass settles rows so that NO BOOT CAN REVIVE them —
+    # that is owed exactly when the run itself has gone terminal. On a SIGTERM
+    # or crash exit the run is `interrupted` and `workflow wait` revives it, so
+    # its children must keep their turns and their pending notices (bead hard
+    # limit 1; the review HOLD's P1b shape). The decider is the run's OWN
+    # derived state (wfcommon.run_state → the one RUN_TERMINAL law over
+    # runner_exit.json / events / node records — a blocked close reads
+    # `failed` there), NEVER this cleanup's `why`: every exit path funnels
+    # through one hook, and only the run knows which exit is terminal. An
+    # underivable state reads non-terminal: the settle is re-owed at the next
+    # terminal close, the same fail-toward-life reading leg (iii) gives an
+    # unsettled row — and the est-sy342.5 exit DIAL above still ran on every
+    # exit, untouched.
+    _terminal = False
+    try:
+        _terminal = wfcommon.run_is_terminal(
+            (wfcommon.run_state(Path(run)) or {}).get("status"))
+    except Exception:
+        _terminal = False
+    if _terminal:
+        try:
+            proven = {rep.get("title")
+                      for rep in ((reports or {}).get("sessions") or [])
+                      if isinstance(rep, dict)
+                      and rep.get("outcome") in _TURN_SETTLED}
+            _settle_session_titles(
+                run, [db.parent],
+                [x["title"] for x in rows
+                 if x.get("title") and x["title"] not in proven],
+                why=f"terminal:{why}")
+        except Exception:
+            pass
+
+
+def _settle_session_titles(run, homes, titles, why):
+    """est-sy342.113: the ONE settle pass both cures share. Every title goes
+    through `_gateway_turn_settle`: the canonical #874 cancel first, the
+    control-socket fallback second, and the row readback as the only
+    settlement proof; a row already terminal costs zero dials (`already_
+    terminal`), and a title this home's store never knew (`no_row`) is retried
+    against the next candidate home at most once per remaining home. A
+    SETTLED row has no running turn and no live queue row: wake_native reports
+    `settled` only on an affirmative idle readback whose post-action queue
+    holds no row outside terminal/cancelled (wake_native.py:492-509), so the
+    boot finds nothing to revive and nothing to replay. Never raises: each
+    failure mode is a bounded phase on the row, and the rows ride ONE
+    session.settle event — a settle that cannot prove itself is a recorded
+    fact, never a blocked terminal transition or spawn. Returns the rows."""
+    out = []
+    for t in titles:
+        rec = {"settled": False, "phase": "no_home"}
+        for i, home in enumerate(homes):
+            try:
+                rec = _gateway_turn_settle(t, home) or rec
+            except Exception as exc:    # belt: the settle path is
+                rec = {"settled": False,        # never-raises by contract and
+                       "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
+            if rec.get("phase") != "no_row" or i + 1 >= len(homes):
+                break
+        out.append({"title": t, "settled": bool(rec.get("settled")),
+                    "phase": str(rec.get("phase"))})
+    if run is not None and out:
+        try:
+            log(run, "session.settle", why=why, rows=out)
+        except Exception:
+            pass
+    return out
+
+
+def _settle_superseded_spawns(run, node, index, skey, attempt, route):
+    """est-sy342.113 (cure a): at EVERY attempt spawn, settle the prior
+    attempts of THIS (node,index) before the new writer enters the lane. The
+    evidence is the run's own spawn-ledger: a `child` row vouches for the
+    launched title `{skey}#a{attempt}` it recorded (the est-orcj9.596 exact-
+    title law; a row without the attempt field proves nothing, and a missing
+    or unreadable ledger proves nothing), so a first spawn never opens the
+    session store. Concurrent siblings (any other node or item index) are
+    never named, and the CURRENT title is excluded by the same expression the
+    argv builder used (the ledger's child row for it lands after Popen, but
+    the equality is the belt): a live run's current attempt survives this
+    pass, because the operator's post-restart `workflow wait` revive depends
+    on that session keeping its pending notice (bead hard limit 1). The DB is
+    the attempt's OWN resolved profile home with the runner's home as the
+    second base — a prior attempt may have spawned under the other one
+    (`no_row` retries once per remaining home, bounded). Fail-open by law:
+    this pass records, never blocks the spawn, and runs OUTSIDE
+    `_procs_lock` so a slow settle never holds the stop watcher out of the
+    lock."""
+    try:
+        ledger = (Path(run) / "spawn-ledger.jsonl").read_text(encoding="utf-8")
+    except Exception:
+        return []
+    cur = f"{skey}#a{attempt}"
+    titles, seen = [], set()
+    for line in ledger.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (not isinstance(row, dict) or row.get("role") != "child"
+                or row.get("node") != node.get("id")
+                or row.get("index") != index):
+            continue
+        r_skey, r_attempt = row.get("skey"), row.get("attempt")
+        if not isinstance(r_skey, str) or not r_skey or r_attempt is None:
+            continue
+        t = f"{r_skey}#a{r_attempt}"
+        if t == cur or t in seen:
+            continue
+        seen.add(t)
+        titles.append(t)
+    if not titles:
+        return []
+    homes, seen_h = [], set()
+    for h in ((route or {}).get("profile_home"), str(hermes_home())):
+        if h and str(h) not in seen_h:
+            seen_h.add(str(h))
+            homes.append(Path(str(h)))
+    return _settle_session_titles(
+        run, homes, titles,
+        why="superseded node={} index={} attempt={}".format(
+            node.get("id"), index, attempt))
 
 
 def _kill_registered_children(meta, reason):
@@ -11147,6 +11283,20 @@ _GATEWAY_SETTLE_WAIT_S = 30.0
 #: are the settle poll itself — a failed tick is just a tick.
 _GATEWAY_SETTLE_READ_TRIES = 3
 
+# est-sy342.113 B1(3): the PERMANENT store shapes — an OperationalError naming
+# one of these (lower-cased substring) says this store CANNOT answer the read,
+# so retrying it is pure stall on the (a) hook's hot path (the fan-storm red,
+# run 48409320597). A LOCKED store is the opposite shape (transient
+# contention) and keeps the bounded `_GATEWAY_SETTLE_READ_TRIES` retry that
+# `bd_2026-11-25-cj2` added — never fast-path it.
+_STORE_UNOPENABLE_SHAPES = ("unable to open database file", "no such file",
+                            "no such table", "file is not a database")
+
+
+def _store_unopenable(exc):
+    msg = str(exc).lower()
+    return any(shape in msg for shape in _STORE_UNOPENABLE_SHAPES)
+
 
 def _gateway_turn_settle(title, home):
     """est-orcj9.129 (b)+(c): mediate the gateway-side turn whose viewer died.
@@ -11204,6 +11354,18 @@ def _gateway_turn_settle(title, home):
     if not title:
         out["phase"] = "no_title"
         return out
+    import sqlite3    # the except-clause below names this function's binding:
+    #                 a module-level import does not exist (rule 7 keeps it
+    #                 lazy), so WITHOUT this line the clause itself raises
+    #                 NameError out of a never-raises function (2f967163's
+    #                 defect, est-sy342.113 B1(3)).
+
+    # est-sy342.113 B1(2): a MISSING state.db is DEFINITE absence — the same
+    # honest-absence law `_lane_turn_rows` applies (`absent` before any
+    # retry). Retrying it is what stalled every spawn of the fan-storm red.
+    if not (home / "state.db").exists():
+        out["phase"] = "store_absent"
+        return out
 
     def _title_rows():
         import sqlite3
@@ -11225,6 +11387,21 @@ def _gateway_turn_settle(title, home):
         try:
             found = _title_rows()
             break
+        except sqlite3.DatabaseError as exc:
+            # est-sy342.113 B1(3): the DECIDER is the message, not the
+            # subclass (sqlite raises "file is not a database" as the
+            # DatabaseError BASE, "database is locked"/"no such table" as
+            # OperationalError). ONLY the named permanent shapes fast-fail
+            # (the race face: the file vanished between the existence check
+            # and the open, a store with no `sessions` table, a file sqlite
+            # cannot read as a database). "database is locked" and every
+            # other read error keep main's bounded retry verbatim — a
+            # momentary lock is NOT the absence of the authority.
+            if _store_unopenable(exc):
+                out["phase"] = f"store_unopenable:{exc}"[:160]
+                return out
+            out["phase"] = f"read_failed:{type(exc).__name__}"
+            time.sleep(0.15)
         except Exception as exc:
             out["phase"] = f"read_failed:{type(exc).__name__}"
             time.sleep(0.15)
@@ -12725,6 +12902,15 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         _seat_release(seat)
         return _spawn_denial(spawn_no, f"spawn capture could not open ({lp}): {e}", route)
     log_created = time.time()   # the file's own creation stamp: never counts as activity
+    # est-sy342.113 (cure a): settle this (node,index)'s PRIOR attempts (the
+    # spawn-ledger's vouched titles) before the new writer enters the lane.
+    # First spawn = no ledger rows = no store open; fail-open, bounded, and
+    # deliberately OUTSIDE _procs_lock so a slow settle never holds the stop
+    # watcher out of the check->Popen->register section.
+    try:
+        _settle_superseded_spawns(run, node, index, skey, attempt, route)
+    except Exception:
+        pass
     try:
         try:
             with meta["_procs_lock"]:
