@@ -9,8 +9,8 @@ RED on origin/main (5e04d8c3): both markers —
 (verbatim core hermes_cli/gateway_client.py; reaching the runner as the
 oneshot escalation line, rc=1) — classified `unknown`: the word "do not
 resend the work" erased into the same bucket as any prose death. The banked
-fixture on the bead (/home/hermes/.hermes/work/orcj9-129/fixture) measured
-the disease at this head against a real gateway simulator: the Q4 ladder
+fixture on the bead (its durable fixture directory) measured the
+disease at this head against a real gateway simulator: the Q4 ladder
 re-drove while the prior gateway session still lived (3 spawns, 3 live
 sessions), cancel commands to the gateway = 0 (the #61 quarantine walks the
 dead viewer's PROCESS TREE only — the session lives in the gateway daemon,
