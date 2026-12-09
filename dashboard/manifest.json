@@ -1,6 +1,6 @@
 {
   "name": "hermes-workflows",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "api": "plugin_api.py",
   "entry": "index.js",
   "tab": { "hidden": true }

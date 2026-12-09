@@ -1,4 +1,4 @@
-# Manual installation and rollback — Hermes Workflows 2.5.1
+# Manual installation and rollback — Hermes Workflows 2.6.0
 
 Version literals are hand-maintained at release preparation: the literals
 below name the release this guide documents, and a release ZIP ships these
@@ -45,10 +45,10 @@ copy state or workflow runs into the package, and do not copy one machine's
 Place the ZIP and `.zip.sha256` sidecar together:
 
     cd "$HOME"
-    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-2.5.1.zip.sha256; else shasum -a 256 -c hermes-workflows-2.5.1.zip.sha256; fi
+    if command -v sha256sum >/dev/null; then sha256sum -c hermes-workflows-2.6.0.zip.sha256; else shasum -a 256 -c hermes-workflows-2.6.0.zip.sha256; fi
     PACKAGE_STAGE="$(mktemp -d "$HOME/hermes-workflows.XXXXXX")"
-    unzip -q "$HOME/hermes-workflows-2.5.1.zip" -d "$PACKAGE_STAGE"
-    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.5.1"
+    unzip -q "$HOME/hermes-workflows-2.6.0.zip" -d "$PACKAGE_STAGE"
+    PACKAGE_DIR="$PACKAGE_STAGE/hermes-workflows-2.6.0"
     (cd "$PACKAGE_DIR" && if command -v sha256sum >/dev/null; then sha256sum -c SHA256SUMS; else shasum -a 256 -c SHA256SUMS; fi)
 
 Use `unzip` rather than Python `ZipFile.extractall` when running the tests: the
@@ -135,7 +135,7 @@ Before the `mv`, call `workflow {"action":"list"}` and stop every live run with
 end, restart, and disable. If this host keeps the optional skill link, refresh
 it after the swap (it points at the directory, so `ln -sfn` re-points nothing;
 verify with `readlink`). Restart the process hosting `hermes serve`, then run
-Verification below — the version must read `2.5.1`, and the `BACKUP` path
+Verification below — the version must read `2.6.0`, and the `BACKUP` path
 belongs on the host receipt.
 
 A tracked install may alternatively run `hermes plugins update
