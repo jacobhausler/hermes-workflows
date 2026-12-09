@@ -5339,11 +5339,16 @@ def fan_item_replay_scan(r, byid, node, memo=None):
 def _record_path_claim(stem, name, idset):
     """The ONE identity that owns record file `nodes/<name>` under the graph whose
     node table is `idset`, or None when that graph attributes the path to no
-    node. Aggregate wins (a node literally named `X.3` owns `X.3.json`), then
-    fan items under the ledger name law (fan_item_record_id): a STATIC roster
-    claims only indices it declares; a DYNAMIC roster (items_from) claims any
-    decimal index — the same conservative shape rule #835 enforces in-revision.
-    A file the graph attributes to neither is dead weight, never a claim."""
+    node. Aggregate wins (a node literally named `X.3` owns `X.3.json`), then fan
+    items under the ledger name law (fan_item_record_id): a fan claims EVERY
+    decimal index of its ledger name — static and dynamic rosters alike (est-
+    sy342.68 re-ruling, verdict comment 7539021716: a roster bound here made a
+    prior revision's `X.<N>.json` dead weight beside a shrunk or short static
+    roster, and every LEDGER CONSUMER then needed its own patch — redrive got
+    one, the rework round's whole-ledger unlink still ate the record; one claim
+    scope covers all consumers together). The ledger name IS the ownership
+    claim, the same law #835 enforces in-revision. A file the graph attributes
+    to neither is dead weight, never a claim."""
     if stem in idset:
         return ("agg", stem, None)
     if "." not in stem:
@@ -5355,13 +5360,6 @@ def _record_path_claim(stem, name, idset):
     fan = idset[parent].get("fanout")
     if not isinstance(fan, dict):
         return None
-    items = fan.get("items")
-    if isinstance(items, list):
-        try:
-            if int(idx) >= len(items):
-                return None
-        except ValueError:
-            return None
     return ("item", parent, idx)
 
 def _record_owner_nodes_tbl(nodes):

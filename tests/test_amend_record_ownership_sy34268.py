@@ -28,10 +28,14 @@ old-item-vs-new-aggregate apply legs (A, D) set accept_invalidate:true so the
 main control APPLIES the colliding amendment (the stale file silently gains a
 new owner) instead of stopping at the unrelated collateral-ack guard (verdict
 comment 7527479580 follow-up); the mirror legs (B, C) and G fail on the guard's
-absence; the end-to-end H legs fail because the redrive door archives and
-unlinks the foreign prior-revision aggregate, losing its error detail. The
-benign and #835 legs are green on both sides as the over-refusal / do-not-touch
-controls. Stdlib only.
+absence. The third review (verdict comment 7539021716) re-ruled the end-to-end
+shape into ONE admission rule: a static roster claims ANY decimal index of its
+ledger name, exactly as a dynamic one already does, so a prior revision's
+committed `map.<N>.json` makes an admitting fan REFUSE (H) — the redrive and
+rework consuming doors never again meet a foreign record there, and R replays
+the reviewer's rework-round repro at the real amend door, stopping at the
+second amend with the stale file byte-identical. The benign and #835 legs are
+green on both sides as the over-refusal / do-not-touch controls. Stdlib only.
 """
 import atexit, importlib, json, os, sys, tempfile
 from pathlib import Path
@@ -156,6 +160,13 @@ out = submit({"name": "g68", "nodes": [A_ECHO, wave_fan(6)]})
 check("E2 a fan that keeps its own item ledger lands (same-owner claim)",
       not out.get("error"), json.dumps(out)[:300])
 
+fresh(ITEM3)                                        # rev1: four-item fan, item 3 done
+out = submit({"name": "g68", "nodes": [A_ECHO, wave_fan(2)]})
+check("E5 a fan SHRINKING its own roster keeps its out-of-roster item ledger "
+      "(same owner at any index — the claim does not evaporate with the item)",
+      not out.get("error") and (R / "nodes" / "wave.3.json").exists(),
+      json.dumps(out)[:300])
+
 REV1 = REV1_AGG
 fresh(AGG3)
 out = submit({"name": "g68", "nodes": [A_ECHO, {"id": "wave.3", "type": "echo", "output": {"y": 9}}]})
@@ -186,17 +197,19 @@ if _fn is not None:
           _fn({"nodes": [A_ECHO, {"id": "wave.3", "type": "echo", "output": {}}]},
               run_dir=str(R.parent / "nope-r68")) == [])
 
-# ---------------- H: end to end — redrive leaves a foreign FAILED aggregate alone ----------------
-# The hold at fa076e5b (verdict comment 7527479580), run through the REAL doors:
-# node `map.3` commits a FAILED aggregate; an amend removes it; an amend admits a
-# static fan `map` with a two-item roster (index 3 is out of it, so the claim is
-# honest dead weight and both revisions land on main and at this head). After the
-# fan itself fails, an ordinary `redrive` must NOT consume nodes/map.3.json: the
-# delete-set that archives-and-unlinks is only ever scoped to the roster whose
-# replay claim the door consumed. RED at fa076e5b: the redrive door classified the
-# foreign file as a failed leg (the classification sat before any roster check),
-# archived it under an orphan stem, unlinked it, and the aggregate's own error
-# detail was gone with it.
+# ---------------- H: end to end — the re-ruled admission of a static fan ----------------
+# The same shape as the hold at fa076e5b (verdict comment 7527479580), re-ruled by
+# the third review (comment 7539021716): node `map.3` commits a FAILED aggregate;
+# an amend removes it; an amend admits a static fan `map` with a two-item roster.
+# A static fan claims ANY decimal index of its ledger name — exactly as a dynamic
+# fan already does — so the second amend is REFUSED with the same ownership error
+# legs A-D pin, and nodes/map.3.json survives with its detail. At the held head
+# the roster bound made the claim dead weight, the fan landed, and every ledger
+# consumer then needed its own patch: redrive got one (bcd77557) yet a rework
+# round's whole-ledger unlink still ate the record (leg R). One admission rule
+# replaces patching each consuming door. Unlinking the stale record — the repair
+# the refusal's own error text names — makes the same amend land, and an ordinary
+# redrive afterwards consumes exactly the fan's own ledger and nothing else.
 REV1 = {"name": "g68", "nodes": [A_ECHO,
                                  {"id": "map.3", "type": "echo", "output": {"y": 2}}]}
 
@@ -221,8 +234,21 @@ FAN2 = {"id": "map", "type": "agent", "goal": "fan two",
 out = submit({"name": "g68", "nodes": [A_ECHO]})
 check("H1 the amend that removes map.3 lands (real door, dead-weight record law)",
       not out.get("error"), json.dumps(out)[:400])
+_before = snap()
+_rqb = (R / "restart.request").read_bytes() if (R / "restart.request").exists() else None
+_foreign_before = (R / "nodes" / "map.3.json").read_bytes()
 out = submit({"name": "g68", "nodes": [A_ECHO, FAN2]})
-check("H2 the two-item static fan amend lands (index 3 unclaimed by the new roster)",
+check("H2 the two-item static fan amend is REFUSED beside the foreign map.3 record "
+      "(a static fan claims every decimal index of its ledger name)",
+      refused(out, "nodes/map.3.json"), json.dumps(out)[:400])
+_rqnow = (R / "restart.request").read_bytes() if (R / "restart.request").exists() else None
+check("H2b the refusal left the prior aggregate byte-identical and wrote nothing "
+      "(H1's restart marker is untouched, not a new one)",
+      (R / "nodes" / "map.3.json").read_bytes() == _foreign_before and snap() == _before
+      and _rqnow == _rqb)
+(R / "nodes" / "map.3.json").unlink()          # the repair the refusal's error text names
+out = submit({"name": "g68", "nodes": [A_ECHO, FAN2]})
+check("H3 the same fan amend lands once the stale record is unlinked (refusal was precise)",
       not out.get("error"), json.dumps(out)[:400])
 
 _fin_byid = {n["id"]: n for n in [A_ECHO, FAN2]}
@@ -230,24 +256,69 @@ _fin_byid = {n["id"]: n for n in [A_ECHO, FAN2]}
     {"status": "failed", "efp": wfcommon.efp(_fin_byid, FAN2), "error": "fan lane died"}))
 (R / "nodes" / "map.0.json").write_text(json.dumps(
     {"status": "failed", "efp": wfcommon.efp(_fin_byid, FAN2), "error": "item 0 died"}))
-_foreign_before = (R / "nodes" / "map.3.json").read_bytes()
 
 out = door.act_redrive({"run_id": "r68"})
-check("H3 ordinary redrive re-drives the fan (ok, map in re_drive, a preserved)",
+check("H4 ordinary redrive re-drives the fan (ok, map in re_drive, a preserved)",
       out.get("ok") and "map" in (out.get("re_drive") or [])
       and any(p.get("node") == "a" for p in (out.get("preserved") or [])),
       json.dumps(out)[:400])
-check("H4 redrive consumed the fan's OWN failed records (aggregate + in-range leg, archived)",
+check("H5 redrive consumed the fan's OWN failed records (aggregate + in-range leg, archived)",
       not (R / "nodes" / "map.json").exists() and not (R / "nodes" / "map.0.json").exists()
       and (R / "nodes" / "map.redrive-history.jsonl").exists()
       and (R / "nodes" / "map.0.redrive-history.jsonl").exists(),
       json.dumps(out)[:400])
-check("H5 redrive LEFT the foreign failed aggregate in place, bytes unchanged "
-      "(original error detail survives)",
-      (R / "nodes" / "map.3.json").exists()
-      and (R / "nodes" / "map.3.json").read_bytes() == _foreign_before)
-check("H6 no orphan redrive archive was written for the foreign stem",
-      not (R / "nodes" / "map.3.redrive-history.jsonl").exists())
+check("H6 the foreign stem left no redrive residue: its bytes ended at the door plus the "
+      "operator unlink, never at a consuming door",
+      not (R / "nodes" / "map.3.json").exists()
+      and not (R / "nodes" / "map.3.redrive-history.jsonl").exists())
+
+# ---------------- R: the rework-round repro, re-ruled — refused at admission ----------------
+# The third review's repro (verdict comment 7539021716, script force_rework_r68.py):
+# rev1 [fix, map.3] with nodes/map.3.json a FAILED aggregate -> amend [fix] -> amend
+# [fix, map (static two-item fan after fix), review (rework->fix, holds once),
+# report]. At the held head BOTH amends landed, the run drove done, the rework round
+# opened, and the round's whole-ledger unlink (wf._rework_record_unlink, wf.py:4301,
+# called at 4335/4396 — a name-law unlink with no roster bound at all, and none
+# wanted under one admission rule) deleted the admitted foreign map.3.json with no
+# archive. Under the one admission rule the fan-admitting amend is itself refused,
+# so a round can never stand beside a foreign ledger row: nodes/map.3.json survives
+# byte-identical, refused before any write.
+FIX_NODE = {"id": "fix", "type": "agent", "goal": "fix the thing"}
+REV1 = {"name": "g68", "nodes": [FIX_NODE,
+                                 {"id": "map.3", "type": "echo", "output": {"y": 2}}]}
+import shutil as _sh
+_sh.rmtree(R, ignore_errors=True)
+for _d in ("nodes", "gates", "logs"):
+    (R / _d).mkdir(parents=True)
+(R / "graph.json").write_text(json.dumps(REV1))
+(R / "amends.jsonl").write_text("")
+_byid = {n["id"]: n for n in REV1["nodes"]}
+(R / "nodes" / "fix.json").write_text(json.dumps(
+    {"status": "done", "efp": wfcommon.efp(_byid, _byid["fix"]), "output": {"r": 1}}))
+(R / "nodes" / "map.3.json").write_text(json.dumps(
+    {"status": "failed", "efp": wfcommon.efp(_byid, _byid["map.3"]),
+     "error": "ORIG-REWORK: the aggregate's own death"}))
+out = submit({"name": "g68", "nodes": [FIX_NODE]})
+check("R1 the amend that removes map.3 lands (dead-weight record law)",
+      not out.get("error"), json.dumps(out)[:400])
+_before = snap()
+_rqb = (R / "restart.request").read_bytes() if (R / "restart.request").exists() else None
+_foreign_before = (R / "nodes" / "map.3.json").read_bytes()
+REV3 = {"name": "g68", "nodes": [
+    FIX_NODE,
+    dict(FAN2, after=["fix"]),
+    {"id": "review", "type": "agent", "after": ["map"],
+     "goal": "REVIEW d VERDICT-SEQ r HOLD=0 MUSTFIX=mf",
+     "rework": {"to": "fix", "max_iters": 1}},
+    {"id": "report", "type": "echo", "after": ["review"], "output": {"z": 1}}]}
+out = submit(REV3)
+check("R2 the rework-round revision is REFUSED at the door (the reviewer's repro amend)",
+      refused(out, "nodes/map.3.json"), json.dumps(out)[:400])
+_rqnow = (R / "restart.request").read_bytes() if (R / "restart.request").exists() else None
+check("R3 the refusal leaves nodes/map.3.json byte-identical and wrote nothing "
+      "(no rework round can ever open over the foreign record)",
+      (R / "nodes" / "map.3.json").read_bytes() == _foreign_before and snap() == _before
+      and _rqnow == _rqb)
 
 print(f"\n{'ALL PASS' if not fails else 'FAILED (' + str(fails) + ')'}")
 sys.exit(1 if fails else 0)
