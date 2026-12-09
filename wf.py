@@ -6405,6 +6405,43 @@ def _typed_disconnect(low):
     return None
 
 
+# est-sy342.101 (carried from the #900 re-review): the core's resume-policy
+# refusal (hermes_cli/gateway_chat.py exit_on_resume_refusal) reaches the runner
+# as `Error: ` + the sentence at rc=2 and was typed `unknown`, so the death read
+# as an unexplained crash instead of the deterministic fact it is: the session
+# already froze its route, so the authored pin CANNOT ride this argv — the SAME
+# posture as the #483 CREATE-face refusal, hence the existing class. The refusal
+# does not change between attempts, so it must sit OUTSIDE both retry ladders
+# (route_inexpressible is in neither `_RETRYABLE_CLASSES` nor
+# `_BOUNDED_RETRY_CLASSES` — pinned in tests/test_resume_override_aryh.py).
+_RESUME_POLICY_REFUSAL = "resume retains gateway session policy"
+
+
+def _typed_trailing_death(lines, err_i):
+    """est-sy342.111 (N1) + est-sy342.101: the death WORDS type the class ONLY off
+    the capture's TRAILING DEATH BLOCK — the run of lines from the last `Error:`
+    line onward (the installed core prints its death as `Error: ` + message and
+    everything after it belongs to that print's trailer), or, when the capture
+    printed no `Error:` line at all, the final line. A mid-capture QUOTE of a death
+    sentence — a reply restating an earlier gateway error, a receipt echoing the
+    refusal — is prose, not a death: typing off every line let one such quote
+    outrank the real `Error: something else broke` beneath it and stamp a terminal
+    class plus a cancel dial on an unrelated crash. Returns (error_class,
+    line_index) or None; the caller compares the index against the marker's to rule
+    precedence (N4: the later LINE is the later FACT)."""
+    if not lines:
+        return None
+    tail = range(err_i, len(lines)) if err_i >= 0 else (len(lines) - 1,)
+    for i in reversed(list(tail)):
+        low = lines[i].lower()
+        dclass = _typed_disconnect(low)
+        if dclass:
+            return dclass, i
+        if _RESUME_POLICY_REFUSAL in low:
+            return "route_inexpressible", i
+    return None
+
+
 def _classify_rc_output(out):
     """(error_class, last-marker line) from the child's MERGED stdout/stderr
     capture. Pin on the LAST line that looks like a machine-readable marker line
@@ -6412,34 +6449,46 @@ def _classify_rc_output(out):
     exception str) — never grep prose. When no machine marker exists, the child's
     LAST `Error:` line is the cause (E19): the head of the capture is CLI startup
     banner, and quoting it as the verdict pointed 661/662 operators at a gateway
-    restart that never was the disease. `timeout` is a fact the runner knows (it
-    killed the child); `max_turns` comes ONLY from _typed_error_class() reading
-    the child's core -Q turn report — nothing on stdout can prove it (the
-    usage-file report is -z-only)."""
+    restart that never was the disease. The death WORDS (the disconnect pair,
+    the resume-policy refusal) type off the same trailing block the E19 rule
+    names, and a death line printed AFTER the last marker outranks that marker
+    (est-sy342.111 N4: the later line is the later fact — a 503 marker the core
+    recovered from cannot outrank the disconnect that killed the child, or the
+    transient ladder re-drives a turn the gateway still holds). `timeout` is a
+    fact the runner knows (it killed the child); `max_turns` comes ONLY from
+    _typed_error_class() reading the child's core -Q turn report — nothing on
+    stdout can prove it (the usage-file report is -z-only)."""
     lines = [l.strip() for l in (out or "").splitlines() if l.strip()]
     marker = None
-    for l in reversed(lines):  # the LAST machine-readable marker line wins
+    marker_i = -1
+    for i in range(len(lines) - 1, -1, -1):  # the LAST machine marker wins
+        l = lines[i]
         if _is_session_create_line(l):   # est-sy342.2: the two-sided pin, hoisted
             return "session_create_failed", l
         low = l.lower()
         if low.startswith(_AGENT_FAIL_PREFIX) or low.startswith(_PROVIDER_SAID) or "error code: " in low \
                 or low.rstrip(".") in _TRANSPORT_EXACT or low.startswith(_TRANSPORT_EXACT):
             marker = l
+            marker_i = i
             break
-    err_line = next((l for l in reversed(lines) if l.lower().startswith("error:")), None)
+    err_i = next((i for i in range(len(lines) - 1, -1, -1)
+                  if lines[i].lower().startswith("error:")), -1)
+    err_line = lines[err_i] if err_i >= 0 else None
+    # est-orcj9.129 (B1): the installed core's real death print is `Error: ` +
+    # marker sentence (gateway_chat.py failed()) — an `Error:` line is never a
+    # marker line, so without this the rungs below are never reached and the
+    # field capture dies `unknown`. est-sy342.101 added the core's resume-policy
+    # refusal to that typing; est-sy342.111 (N1/N4) put BOTH sentences on the
+    # trailing death block and ranked them against the marker by POSITION, not by
+    # class preference. Every other no-marker death keeps the unknown/E19 rule
+    # untouched.
+    death = _typed_trailing_death(lines, err_i)
     if marker is None:
-        # est-orcj9.129 (B1): the installed core's real death print is
-        # `Error: ` + marker sentence (gateway_chat.py failed()) — an `Error:`
-        # line is never a marker line, so without this the rungs below are
-        # never reached and the field capture dies `unknown`. Type the core's
-        # two sentences wherever they sit in the merged capture (the LAST
-        # disconnect line wins — same law as the marker loop); every other
-        # no-marker death keeps the unknown/E19 rule untouched.
-        for l in reversed(lines):
-            dclass = _typed_disconnect(l.lower())
-            if dclass:
-                return dclass, l
+        if death is not None:
+            return death[0], lines[death[1]]
         return "unknown", err_line
+    if death is not None and death[1] > marker_i:
+        return death[0], lines[death[1]]
     low = marker.lower()
     if any(t in low for t in _UNRESOLVED_MODEL_TOKENS) or any(t in low for t in _MODEL404_TOKENS):
         return "unresolved_model", marker
@@ -6806,20 +6855,29 @@ def _attempt_counts(run, r, metrics=None):
     its own state.db row (each spawn has a fresh skey, so the row IS the attempt).
     Honest absence: no skey / no db / no row -> {} (never zeros), and an
     unknown api counter stays None. Lets a dead-letter reader tell "worked and
-    died" from "never started" without classifying on final:'' alone."""
+    died" from "never started" without classifying on final:'' alone.
+    est-sy342.101 (the #900 re-review's "the skip cause lives only in
+    events.jsonl"): a spawn whose resume-face strip fired forwards its
+    `resume_strip` probe result into the attempt's own attempts_log entry, so the
+    reason the creation pair vanished is readable on the node record and not only
+    in the event log."""
+    out = {}
+    rs = (r or {}).get("resume_strip")
+    if rs:
+        out["resume_strip"] = rs
     skey = (r or {}).get("skey")
     if not skey:
-        return {}
+        return out
     try:
         if metrics is None:
             metrics = (child_metrics(run.name, r["profile_home"]) if r.get("profile_home")
                        else child_metrics(run.name))
         m = metrics.get(skey)
     except Exception:
-        return {}
+        return out
     if not m:
-        return {}
-    return {"tool_calls": m.get("tool_calls"),
+        return out
+    return {**out, "tool_calls": m.get("tool_calls"),
             "api_calls": m.get("api_calls") if m.get("api_calls_known", True) else None}
 
 # #102 (measured 2026-10-01, three lanes burned 4-6h): the core CLI line a child
@@ -10877,7 +10935,8 @@ _GATEWAY_SETTLE_READ_TRIES = 3
 def _gateway_turn_settle(title, home):
     """est-orcj9.129 (b)+(c): mediate the gateway-side turn whose viewer died.
 
-    The core's DISCONNECTED marker (`gateway_client.py:52-55`) proves a turn
+    The core's DISCONNECTED marker (`gateway_client.py:65-69`, the verbatim pair
+    `_typed_disconnect` pins) proves a turn
     is IN FLIGHT AT THE GATEWAY while the CLI viewer's socket is gone. The
     #61 quarantine walks only the reaped viewer's PROCESS TREE, and core's
     ws-orphan reaper ends only its own admission row ("never as a close that
@@ -10900,15 +10959,24 @@ def _gateway_turn_settle(title, home):
       * only when that channel cannot be used at all — the adapter or its
         endpoint is undiscoverable, the reaped-viewer shape — falls back to
         the control socket itself (the seat's `HERMES_WF_GATEWAY_SOCK`
-        override, else core's own `home/gateway.sock`, else the row's banked
-        fixture seam `STUB_GW_SOCK`), dialling core's OWN control envelope
-        (`{"protocol":1,"verb":"session.interrupt",…}`). The ack is RECORD,
-        never proof: today's control socket has no session verbs at all and
-        answers `unknown verb`, so settlement is verified ONLY by the row
+        override, else core's own `home/gateway.sock`), dialling core's OWN
+        control envelope, whose key set is exactly
+        `{"protocol","verb","id","params"}`: the socket's private-verb gate
+        (gateway/control_socket.py) REFUSES any request carrying an extra key,
+        so a fixture-shaped key here would be refused the day core grows the
+        verb — the envelope is pinned by tests (est-sy342.111 F2). The ack is
+        RECORD, never proof: today's control socket has no session verbs at all
+        and answers `unknown verb`, so settlement is verified ONLY by the row
         readback below, and the ack rides the record honestly;
-      * WAITS `_GATEWAY_SETTLE_WAIT_S`, bounded, for the row to read terminal
+      * WAITS `_GATEWAY_SETTLE_WAIT_S` (30 s) for the row to read terminal
         (ended_at non-null, or the row gone = archived = terminal). A re-drive
-        of the node therefore never races an unsettled turn.
+        of the node therefore never races an unsettled turn. The leg's whole
+        worst case on the node worker is bounded: the #874 cancel budget
+        (12 s, the door's own bound) + the dial's 2 s socket timeout +
+        `_GATEWAY_SETTLE_WAIT_S` + `_GATEWAY_SETTLE_READ_TRIES` × the sqlite
+        busy timeout ⇒ ≤ ~47 s, and it runs ONLY on a death that is already
+        terminal by class (no ladder, so no repeated bill) (est-sy342.111 F4);
+    
 
     Returns {session_id, settled, phase, …} and NEVER raises: every failure
     mode is a bounded phase/reason on the record, so a broken settle is a
@@ -10982,10 +11050,12 @@ def _gateway_turn_settle(title, home):
                 out["cancel_reason"] = str(s["reason"])[:200]
         except Exception as exc:
             out["cancel_reason"] = f"{type(exc).__name__}"[:200]
-    sock = None                             # fallback: the control socket itself
+    sock = None                             # fallback: the control socket itself.
+    # Only the documented seat knob and core's own default path: a second,
+    # fixture-only env name here would let production obey a test harness
+    # (est-sy342.111 F2).
     for cand in (os.environ.get("HERMES_WF_GATEWAY_SOCK"),
-                 str(home / "gateway.sock"),
-                 os.environ.get("STUB_GW_SOCK")):
+                 str(home / "gateway.sock")):
         if cand and os.path.lexists(cand):
             sock = cand
             break
@@ -10996,8 +11066,10 @@ def _gateway_turn_settle(title, home):
         c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         c.settimeout(2.0)
         c.connect(sock)
+        # Core's own envelope, and NOTHING else in it: the socket's
+        # private-verb gate refuses a request whose keys are not exactly
+        # {protocol, verb, id, params} (est-sy342.111 F2).
         c.sendall(json.dumps({"protocol": 1, "verb": "session.interrupt",
-                              "cmd": "session.cancel",
                               "id": 1, "params": {"session_id": sid}})
                   .encode("utf-8") + b"\n")
         try:
@@ -11021,12 +11093,52 @@ def _gateway_turn_settle(title, home):
         except Exception:
             continue                        # a locked tick is a lost tick
         if sid not in rows or rows[sid] is not None:
-            out["phase"], out["settled"] = "settled_after_cancel", True
+            # `after_dial`, not `after_cancel`: the ack is record only, so what
+            # this leg proves is the READBACK (the row ended after we dialled),
+            # not that our dial is what ended it — a row that finished on its
+            # own under a refused ack reads the same way, and the phase must not
+            # claim more than the evidence (est-sy342.111 F4).
+            out["phase"], out["settled"] = "settled_after_dial", True
             return out
     return out                              # settled:false, phase
                                             # cancel_dialled (+ `ack`,
                                             # `cancel_reason`) — the record
                                             # carries what a re-drive must read
+
+
+def _stamp_disconnect_settlement(rec, skey, attempt, route):
+    """est-orcj9.129 (b)+(c), ONE call for EVERY face of a viewer_disconnect
+    death (est-sy342.111 N2): the marker says a turn is in flight at the gateway
+    while its viewer died. Resolve that exact session through the title join,
+    dial the session-level cancel (the canonical #874 channel, or the direct
+    control-socket dial for the reaped-viewer shape), and wait bounded for
+    terminal settlement BEFORE this death commits — the record's
+    gateway_settlement then carries the truth a re-drive must read, and
+    `do not resend the work` is honoured by the class itself: viewer_disconnect
+    sits outside every retry ladder.
+
+    The join key is the SPAWN title — the SAME expression the argv builder passes
+    to `--continue` (`<skey>#a<attempt>`), not the bare skey: attempt N+1's row
+    must not be settled under attempt N's name (the #596 titled-row law). The DB
+    is the attempt's OWN resolved profile home (same authority as the
+    `_attempt_api_calls` join beside it), never the runner's env. Used to run
+    only on the generic rc!=0 face, so a harvest-ADOPTED disconnect death (the
+    answer rode stdout or the workdir while the turn died) committed terminal
+    with no cancel and no settlement fact at all — the same duty, the same leg,
+    whichever return the death reaches (pinned in
+    tests/test_viewer_disconnect_orcj9129.py)."""
+    _spawn_title = (f"{skey}#a{attempt}" if skey else None)
+    rec["gateway_settlement"] = _gateway_turn_settle(
+        _spawn_title, (route or {}).get("profile_home"))
+    rec["error"] = (f"{rec['error']} | gateway session "
+                    f"{_spawn_title}: "
+                    f"{rec['gateway_settlement']['phase']}"
+                    + (", settlement verified"
+                       if rec["gateway_settlement"]["settled"]
+                       else " — settlement NOT verified; re-drive only "
+                            "after the named session reads terminal")
+                    + f" (est-orcj9.129)")
+
 
 def _final_quiesce(meta, r, ev, ev_kw):
     """#61 quarantine law at the COMMIT edge: after both retry ladders are
@@ -11562,6 +11674,33 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             "ms": ms, "final": final_reply, **evd}
     if eclass == "ratelimit":   # est-t0vz: adopted deaths keep the banner too
         rec["ratelimit_banner"] = marker
+    if eclass == "viewer_disconnect":
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
+        # THIRD face of the same duty (after the generic rc!=0 and the
+        # harvest-adopted partial) — the orphan's turn is in flight at the
+        # gateway whatever the spawner's fate, and rc-unobservable is grounds
+        # for humility, not for owing no settlement. The join rides the
+        # ADOPTED CHILD's own spawn title and its own profile home, never the
+        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
+        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
+        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
+        # per-(node,index) spawn counter, while the title carries run_child's
+        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
+        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
+        # joins a title the live process never carried: the row never resolves,
+        # the turn is never dialled, and the error sends the operator to watch a
+        # session that will never settle. The active_child identity carries the
+        # launched title verbatim in `skey`; a raw node record (the on_exit
+        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
+        # both, and only the pre-argv legacy shape falls back to the rebuild.
+        # Split back into base + attempt for the shared join key, on the LAST
+        # `#a` (a node id may itself carry one — the wfcommon convention).
+        _title = wfcommon._launched_title(child) if child.get("skey") else ""
+        _head, _sep, _tail = _title.rpartition("#a")
+        if not (_sep and _tail.isdigit()):
+            _head, _tail = _title, "0"        # no attempt suffix to split
+        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
+                                     _profile_evidence(node))
     return rec
 
 def _spawn_def_moved(run, node, byid):
@@ -12021,6 +12160,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # re-routes a create. A MISSING
     # db stays definitive absence, and an unreadable ledger proves nothing and
     # takes the same open face.
+    # est-orcj9.596 re-review carry (est-sy342.101): the strip's probe RESULT
+    # rides the spawn record from here (`resume_strip` below, and the attempts_log
+    # entries `_attempt_counts` folds from it). Before this the cause lived only
+    # in events.jsonl, so a node record whose creation pair had vanished said
+    # nothing about WHY the argv lost its pin — the fail-closed face was a
+    # one-channel fact.
+    _strip = None
     if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
         _rt = f"{skey}#a{attempt}"
         _ev = _resume_face_strip_evidence(_rt,
@@ -12063,6 +12209,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="resume_override_strip", dropped=_dropped, title=_rt,
                 reason=_why, detail=_det)
+            _strip = {"evidence": _why, "title": _rt, "dropped": _dropped}
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
     if (node.get("display_title") and meta.get("_dt_capable") is False
@@ -12567,6 +12714,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
                "spawn": spawn_no, **route}
+        if _strip:   # est-sy342.101: the strip's probe result rides every return
+            evd["resume_strip"] = _strip   # of this spawn, not only events.jsonl
         extended = False
         first_msg_s = _first_message_s(meta)
         # #24 (take-over graft): `wall` arrives ALREADY resolved — wall_s-aware
@@ -12989,7 +13138,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             # empty capture, so no config precedence moved.
             hv = _harvest_workdir(run, node, index, harvest_schema, t0_ns, out)
             if hv:
-                eclass, marker = _classify_rc_output(out)   # the same twin the non-empty shape lands
+                # The same twin the non-empty shape lands. NO settlement leg is
+                # owed here (est-sy342.111 N2, the documented alternative): an
+                # empty capture carries no death line, so `_classify_rc_output`
+                # can only answer `unknown` for it — viewer_disconnect is
+                # unreachable on this face by construction (pinned in
+                # tests/test_viewer_disconnect_orcj9129.py, leg A-empty).
+                eclass, marker = _classify_rc_output(out)
                 return {"status": "partial",
                         "error": f"child exited rc={rc} (answer harvested from "
                                  f"{_harvest_source(hv)}; log empty)",
@@ -13020,9 +13175,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # answer-first workdir adopt — the one funnel.
         hv = _harvest_on_death(run, node, index, harvest_schema, t0_ns, out)
         if hv:
-            return {"status": "partial",
-                    "error": f"child exited rc={rc} (answer harvested from {_harvest_source(hv)})",
-                    "error_class": eclass, "ms": ms, "final": final_reply, **hv, **sk, **evd}
+            rec = {"status": "partial",
+                   "error": f"child exited rc={rc} (answer harvested from {_harvest_source(hv)})",
+                   "error_class": eclass, "ms": ms, "final": final_reply, **hv, **sk, **evd}
+            if eclass == "viewer_disconnect":
+                # est-sy342.111 (N2): a harvest-ADOPTED disconnect death is the
+                # same duty as the generic one — the turn is still in flight at
+                # the gateway whether or not the answer made it out. Before this
+                # the partial face committed the terminal class with no cancel
+                # dial and no gateway_settlement fact for a re-drive to read.
+                _stamp_disconnect_settlement(rec, skey, attempt, route)
+            return rec
         if eclass == "quota_exhausted":
             # E21: the deterministic account-state 429. Its machine-readable form
             # is `quota_exhausted{identity, reset}`: identity is the subscription
@@ -13126,32 +13289,10 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if eclass == "ratelimit":   # est-t0vz: keep the verbatim banner for the park's
             rec["ratelimit_banner"] = marker   # give-up text + model extraction
         if eclass == "viewer_disconnect":
-            # est-orcj9.129 (b)+(c): the marker says a turn is in flight at
-            # the gateway while its viewer died. Resolve that exact session
-            # through the title join, dial the session-level cancel (the
-            # canonical #874 channel, or the direct control-socket dial for
-            # the reaped-viewer shape), and wait bounded for terminal
-            # settlement BEFORE this death commits — the record's
-            # gateway_settlement then carries the truth a re-drive must
-            # read, and `do not resend the work` is honoured by the class
-            # itself: viewer_disconnect sits outside every retry ladder.
-            # The join key is the SPAWN title — the SAME expression the argv
-            # builder above passes to `--continue` (`<skey>#a<attempt>`), not
-            # the bare skey: attempt N+1's row must not be settled under
-            # attempt N's name (the #596 titled-row law). The DB is the
-            # attempt's OWN resolved profile home (same authority as the
-            # `_attempt_api_calls` join beside it), never the runner's env.
-            _spawn_title = (f"{skey}#a{attempt}" if skey else None)
-            rec["gateway_settlement"] = _gateway_turn_settle(
-                _spawn_title, (route or {}).get("profile_home"))
-            rec["error"] = (f"{rec['error']} | gateway session "
-                            f"{_spawn_title}: "
-                            f"{rec['gateway_settlement']['phase']}"
-                            + (", settlement verified"
-                               if rec["gateway_settlement"]["settled"]
-                               else " — settlement NOT verified; re-drive only "
-                                    "after the named session reads terminal")
-                            + f" (est-orcj9.129)")
+            # est-orcj9.129 (b)+(c), est-sy342.111 N2: the settlement leg is ONE
+            # helper, called by every face that commits this class — see
+            # `_stamp_disconnect_settlement`.
+            _stamp_disconnect_settlement(rec, skey, attempt, route)
         return rec
     detached = _poll_registered_job(meta, node, byid) if rc == 0 and index is None else None
     parsed, perr = extract_json(out)
