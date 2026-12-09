@@ -53,6 +53,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -238,6 +239,24 @@ def sids(fake):
 
 def methods(fake):
     return [m for m, _kw, _p in fake.calls]
+
+
+@contextlib.contextmanager
+def dialing_slow(fake, discover_s, connect_s):
+    """dialing() with real wall time on the pre-RPC legs: discovery and the
+    transport's connect each sleep inside the dial (est-sy342.89 item 1 — the
+    whole-verb witness pays those costs, not just the RPC budget)."""
+    @contextlib.asynccontextmanager
+    async def _connect(endpoint):
+        time.sleep(connect_s)     # rides BEFORE the cancel deadline arms
+        yield fake
+
+    def _discover(home):
+        time.sleep(discover_s)    # rides BEFORE the event loop even starts
+        return "fake://endpoint"
+    with patch.object(WN, "discover", _discover), \
+         patch.object(WN, "_connect", _connect):
+        yield
 
 
 # ================= A: clean stop — interrupt, queue drain, readback ============
@@ -841,6 +860,66 @@ for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
           cancels == ["Q52"], (methods(fake), cancels))
     check(f"T2 {_verb}: gen 53 reports revival_unattributed, never settled",
           "revival_unattributed" in note and "settled" not in note, note)
+
+# ===== U: the WHOLE stop verb is deadline-bounded across every cost class at once =
+# est-sy342.89 item 1 (#874 MERGE review 7528481262, FOLLOW-UPS 1): A caps each
+# per-RPC timeout and K caps the re-read budget, but no witness paid discovery,
+# connect, SQLite contention and TWO lanes' RPCs together inside one verb. Here
+# the verb costs all of them at once: the custody read waits behind an EXCLUSIVE
+# state.db writer, discovery and the transport's connect each sleep inside the
+# dial (before the budget even arms), and two process-proven live lanes share
+# the one budget the door passes. The first lane burns the budget in a never-idle
+# poll; the second is refused with budget_exhausted WITHOUT a single extra dial.
+# Every leg's bound is a pin: a leg that stopped capping its per-call timeout by
+# the remaining budget reddens the _timeout pin even while the wall holds, an
+# unbounded leg reddens the wall bound, and a first dial that arrived before the
+# DB wait + discovery + connect were actually paid reddens the sequence pin.
+rid18, _r18 = make_run("gsu", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                     pid=stub_child(f"wf:{i}:b#a0")),
+                               "c": lambda i, g: rec(i, g, "c", f"wf:{i}:c#a0",
+                                                     pid=stub_child(f"wf:{i}:c#a0"))})
+wipe_sessions()
+seed_session(f"wf:{rid18}:b#a0", "sess-b")
+seed_session(f"wf:{rid18}:c#a0", "sess-c")
+_db_hold = sqlite3.connect(str(DB), isolation_level=None,
+                           check_same_thread=False)  # SQLite contention at the seam
+_db_hold.execute("begin exclusive")
+_db_hold.execute("insert or replace into sessions (id, title, ended_at, runtime_generation) "
+                 "values ('lock-holder', 'lock:probe', NULL, 1)")
+def _release_db(_h=_db_hold):
+    time.sleep(0.30)
+    _h.execute("commit")
+    _h.close()
+_dbt = threading.Thread(target=_release_db, daemon=True)
+_dbt.start()
+fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
+                   tail=snap("sess-b", True, 5, []),
+                   probe=lambda: {"stop_request": (_r18 / "stop.request").exists(),
+                                  "elapsed_s": time.monotonic() - t0})
+with patch.object(door, "GATEWAY_CANCEL_BUDGET_S", 1.0), \
+     patch.object(WN, "CANCEL_POLL_S", 0.02):
+    t0 = time.monotonic()
+    with_alive((True,))
+    try:
+        with dialing_slow(fake, 0.30, 0.30):
+            out18 = door.act_stop({"run_id": rid18})
+        took = time.monotonic() - t0
+    finally:
+        restore_alive()
+        _dbt.join(5)
+note = json.dumps(out18)
+check("U every dialled rpc caps its timeout by the REMAINING verb budget, not by 5 s",
+      fake.calls and all(isinstance(kw.get("_timeout"), float)
+                         and 0 < kw["_timeout"] <= 1.0 + 1e-9 for _m, kw, _p in fake.calls),
+      [c[1].get("_timeout") for c in fake.calls])
+check("U the first dial waited for the contended custody read and the slow pre-RPC legs",
+      fake.calls and fake.calls[0][2]["stop_request"] is True
+      and fake.calls[0][2]["elapsed_s"] >= 0.85, fake.calls[:1])
+check("U the second lane is refused budget_exhausted with zero extra dials, no false settle",
+      "sess-c" not in sids(fake) and "2 unresolved (budget_exhausted)" in note
+      and "settled" not in note, (methods(fake), note))
+check("U the whole verb — DB wait + discovery + connect + budget + outer backstop — stays bounded",
+      took < 4.0, took)
 
 for _p in CHILDREN:
     try:
