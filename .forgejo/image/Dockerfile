@@ -30,6 +30,21 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/local/bin/python3 /usr/bin/python3
 
+# One CI job = one Nomad batch alloc of this image (ops job hwci-runner,
+# est-mwm7b): the alloc registers an ephemeral runner and runs
+# `forgejo-runner one-job --handle` in host mode, so the job's steps execute
+# HERE, inside Nomad-reserved CPU/memory, as the unprivileged `runner` user
+# (uid 1000, like a hosted runner) -- no docker socket, no job container.
+# The runner binary is checksum-pinned to the upstream release asset.
+ARG FORGEJO_RUNNER_VERSION=13.2.1
+ARG FORGEJO_RUNNER_SHA256=bb369fe1ecb50fdc983c0b1d993f19b0920df6e5864511892b3cdbf16d858b34
+RUN curl -fsSL -o /usr/local/bin/forgejo-runner \
+      "https://code.forgejo.org/forgejo/runner/releases/download/v${FORGEJO_RUNNER_VERSION}/forgejo-runner-${FORGEJO_RUNNER_VERSION}-linux-amd64" \
+ && echo "${FORGEJO_RUNNER_SHA256}  /usr/local/bin/forgejo-runner" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/forgejo-runner \
+ && forgejo-runner --version \
+ && useradd -m -u 1000 -s /bin/bash runner
+
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 RUN test -n "$HERMES_PIN" \
@@ -42,4 +57,7 @@ RUN test -n "$HERMES_PIN" \
  && node --version \
  && gh --version
 
+# The pin also lands in a file: a host-mode job's steps get the runner's
+# environment, not necessarily the image ENV, so CI reads the file.
+RUN printf '%s\n' "$HERMES_PIN" > /etc/hwci-hermes-pin
 ENV HWCI_HERMES_PIN=$HERMES_PIN

@@ -58,8 +58,11 @@ check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it",
 for path in sorted((ROOT / ".forgejo" / "workflows").glob("*.yml")):
     text = path.read_text(encoding="utf-8")
     check(f"{path.name}: no hosted actions", re.search(r"^\s*-?\s*uses:", text, re.M) is None)
-    check(f"{path.name}: runs on the hwci label only",
-          set(re.findall(r"runs-on: (\S+)", text)) == {"hwci"})
+    # CI jobs run on `hwci` (one Nomad alloc per job, no docker socket); only
+    # the image build needs the host daemon, on `hwci-build`.
+    want = {"hwci-build"} if path == IMG else {"hwci"}
+    check(f"{path.name}: runs on {sorted(want)} only",
+          set(re.findall(r"runs-on: (\S+)", text)) == want)
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402

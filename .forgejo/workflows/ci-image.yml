@@ -1,10 +1,12 @@
 # ci-image — build and push the hw-ci image (.forgejo/image/Dockerfile) to the
-# forge container registry (est-mwm7b). Runs on the repo's own runner (label
-# hwci) inside the docker CLI image, talking to the HOST daemon through the
-# socket (docker-outside-of-docker; the runner allowlists the socket bind).
+# forge container registry (est-mwm7b). Runs on the repo's image-build runner
+# (label hwci-build) inside the docker CLI image, talking to that host's daemon
+# through the socket (docker-outside-of-docker). CI jobs on `hwci` never get a
+# docker socket: each is a Nomad batch alloc OF this image.
 # The pin comes from .github/workflows/ci.yml, the one place it is written.
-# After a push, copy the printed digest into the three `image:` lines of
-# .forgejo/workflows/ci.yml (tests/test_forgejo_ci_mwm7b.py keeps them equal).
+# After a push, the printed digest is the image the ops job hwci-runner pins
+# (ops/nomad/jobs/hwci-runner.nomad.hcl); every CI job asserts the image's
+# baked pin still equals ci.yml's HERMES_PIN.
 name: ci-image
 
 on:
@@ -17,7 +19,7 @@ on:
 
 jobs:
   build-push:
-    runs-on: hwci
+    runs-on: hwci-build
     timeout-minutes: 30
     container:
       image: docker@sha256:2357639ad1ea7d0194134bf3292622fd4e562483966ed674e5d7c945b5f3b28d
