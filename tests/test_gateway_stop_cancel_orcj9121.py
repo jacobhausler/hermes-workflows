@@ -87,6 +87,14 @@ DB = HOME121 / "state.db"
 NODE = lambda i, **kw: dict({"id": i, "type": "agent", "goal": "x"}, **kw)
 CHILDREN = []
 
+#: Today's no-child stop reply, byte-pinned by section M. A lane that proves no
+#: process (a pre-Popen marker) must return EXACTLY these bytes: the verb dials
+#: nothing and adds no explanation — the reply the changelog's pre-Popen wording
+#: must match (est-sy342.89 item 2).
+NO_CHILD = {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
+            "observed inside the handoff window: verify at the next status read; if the run "
+            "stalls, re-drive by resubmitting the stop once the run reads interrupted"}
+
 def stub_child(title):
     p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", title])
     CHILDREN.append(p)
@@ -391,6 +399,20 @@ finally:
     restore_alive()
 check("G a pre-Popen marker dials nothing and adds no cancel claim",
       fake.calls == [] and "canonical gateway cancel" not in json.dumps(out5), (fake.calls, out5))
+check("G the pre-Popen reply is byte-identical to the no-child reply (est-sy342.89 item 2)",
+      out5 == NO_CHILD, out5)
+
+#: est-sy342.89 item 2 (doc side): the 874 fragment's pre-Popen wording must
+#: match the reply these pins just proved — the byte-identical no-child note,
+#: no dial and no added explanation — and must never lump that lane into the
+#: refusal list whose replies DO explain ("dial nothing and say so").
+_FRAG874 = ROOT / "changelog.d" / "874.md"
+_FRAG_NORM = " ".join(_FRAG874.read_text(encoding="utf-8").split()) if _FRAG874.exists() else ""
+check("DOCS 874.md pre-Popen wording matches the byte-identical no-child reply (est-sy342.89 item 2)",
+      _FRAG_NORM != "" and "no dial and no added explanation" in _FRAG_NORM
+      and "or a pre-Popen marker dial nothing and say so" not in _FRAG_NORM
+      and "a pre-Popen marker still proves no process and dials nothing" not in _FRAG_NORM,
+      str(_FRAG874))
 
 # H: a recycled attempt counter must not steer the dial — the LAUNCHED title rules
 rid6, r6 = make_run("gsh", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0", attempt=5,
@@ -511,9 +533,7 @@ try:
 finally:
     restore_alive()
 check("M a run without verified live children returns today's reply byte-identical",
-      out13 == {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
-              "observed inside the handoff window: verify at the next status read; if the run "
-              "stalls, re-drive by resubmitting the stop once the run reads interrupted"}, out13)
+      out13 == NO_CHILD, out13)
 
 # ====== N: the reaped CLI is LAUNCH EVIDENCE, not session custody ==============
 # Blocker 1 (HOLD comment 7524578894): the stamped pid + argv title prove the
