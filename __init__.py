@@ -8084,14 +8084,36 @@ def _notice_compaction(session_id=None, old_session_id=None, **_):
 # outside the session's own writable root (lexical containment, no fs truth). A
 # `background: true` call is refused by the same law: the flag must not launder
 # the incident command past the veto.
+# est-sy342.103 (#905 follow-ups) closes the named bypass classes with the SAME
+# refusal shape: `cd` moves the frame relative targets resolve against;
+# `find -exec rm`, `rsync --delete`, and the execute_code tool (its `code` text
+# is scanned like a command) are checked. Classes this guard cannot close
+# soundly, NAMED not papered over: a cd that PERSISTS across tool calls lives in
+# the core terminal backend and is invisible here (the call's own
+# workdir/TERMINAL_CWD remains the spawn-time fallback); python-API deletes
+# inside execute_code (os.remove, pathlib .unlink, interpolated rmtree args) and
+# os.system/subprocess payloads ride; an exec payload that wraps the verb
+# (`find . -exec sh -c 'rm -rf $1' _ {} ;`) rides; rsync remote endpoints are
+# read as local paths (false-RIDE, never false-REFUSE); `;` glued to a token is
+# not a segment boundary for shlex, so `cd x; rm -rf ../y` can hide the verb;
+# the node root is the node's OWN work dir, so an out-of-dir lane-worktree
+# `rm -rf` refuses (clean via `git worktree remove <literal path>`); when no
+# node record matches the title the root degrades to shape-only checks; and the
+# fail-open edges — transient state.db doubt is re-probed not cached, and a
+# sessions row in another profile's state.db simply never matches here. Root
+# width is a design point: widening it re-opens the 2026-12-08 incident.
 
 _DELETE_FENCE_WRAPPERS = frozenset(("sudo", "doas", "env", "nohup", "time", "command",
                                     "exec", "xargs", "sh", "bash", "zsh", "dash"))
 _DELETE_FENCE_SEPS = frozenset(("&&", "||", ";", "|", "(", ")", "&"))
+_DELETE_FENCE_EXEC_VERBS = frozenset(("rm", "rmdir", "unlink"))  # find -exec delete class
 
 
 def _fence_target_offense(tok, cwd, root):
-    """The named shapes per target, then lexical containment. Reason string or None."""
+    """The named shapes per target, then lexical containment. Reason string or None.
+    `cwd` is the CURRENT frame (None after an untrackable cd, est-sy342.103):
+    an absolute target is judged on its own; a relative target with an unknown
+    frame cannot be contained and fails OPEN (shape checks still apply)."""
     bare = tok.strip("\"'")
     if re.search(r"(^|/)\.\.(/|$)", bare):
         return "'..' chain in target"
@@ -8102,13 +8124,54 @@ def _fence_target_offense(tok, cwd, root):
     if bare == "~" or bare.startswith("~/"):
         return "home-relative target"
     if root:
-        resolved = os.path.normpath(bare if bare.startswith("/") else os.path.join(cwd, bare))
+        if bare.startswith("/"):
+            resolved = os.path.normpath(bare)
+        elif cwd:
+            resolved = os.path.normpath(os.path.join(cwd, bare))
+        else:
+            return None  # unknown frame: containment undecidable, fail open
         try:
             if os.path.commonpath((resolved, root)) != root:
                 return "target resolves outside the lane's own writable root"
         except ValueError:
             return "target resolves outside the lane's own writable root"
     return None
+
+
+def _fence_cd_frame(cur, args):
+    """The cwd frame after a `cd <args>` segment (est-sy342.103): a following
+    relative delete target resolves against the cwd the COMMAND set, not the
+    spawn-time one. Returns None (unknown frame: containment skipped, shapes
+    kept) for dynamic targets and dir-stack forms; a bare `cd` goes to $HOME
+    and bash `cd a b` errors leaving the frame unchanged, so both are decided
+    without guessing."""
+    target, skip = None, False
+    for t in args:
+        if skip:
+            skip = False
+            continue
+        if t.startswith("-"):
+            if t == "-" or re.fullmatch(r"[+-]\d+", t):
+                return None            # dirprev / dirpopd: stack state, not lexical
+            if t == "-f":
+                skip = True            # cd -f PATHENV consumes its operand
+            continue
+        if target is None:
+            target = t
+        else:
+            return cur                 # too many args: cd errors, frame unchanged
+    if target is None:
+        return os.path.expanduser("~")
+    if any(c in target for c in "$`*?") or re.search(r"\[[^]]*\]", target):
+        return None                    # dynamic target: frame undecidable
+    bare = target.strip("\"'")
+    if bare == "~" or bare.startswith("~/"):
+        return os.path.normpath(os.path.expanduser(bare))
+    if bare.startswith("/"):
+        return os.path.normpath(bare)
+    if cur is None:
+        return None
+    return os.path.normpath(os.path.join(cur, bare))
 
 
 def _fence_rm_offense(rest, cwd, root):
@@ -8130,19 +8193,61 @@ def _fence_rm_offense(rest, cwd, root):
 def _fence_find_offense(rest, cwd, root):
     # Only the traversal ROOTS are checked (the positional operands before the
     # first expression flag): -name patterns scope the delete from inside, and
-    # their glob chars are not the incident shape.
+    # their glob chars are not the incident shape. The delete classes are
+    # -delete AND -exec/-execdir/-ok/-okdir carrying a delete verb
+    # (est-sy342.103): for those the roots are checked too, plus the exec'd
+    # rm's literal operands ('{}' is the found path and rides its own root's
+    # check). An exec payload that wraps the verb (`find . -exec sh -c
+    # 'rm -rf $1' _ {} ;`) is NOT read — guard, not sandbox (section comment).
     paths, has_delete, in_paths = [], False, True
-    for t in rest:
+    i = 0
+    while i < len(rest):
+        t = rest[i]
         if t in _DELETE_FENCE_SEPS:
             break
         if t.startswith("-"):
             in_paths = False
-            has_delete = has_delete or t == "-delete"
+            if t in ("-exec", "-execdir", "-ok", "-okdir"):
+                verb = rest[i + 1] if i + 1 < len(rest) else ""
+                if os.path.basename(verb) in _DELETE_FENCE_EXEC_VERBS:
+                    has_delete = True
+                    j, arms = i + 2, []
+                    while j < len(rest) and rest[j] not in (";", "+"):
+                        arms.append(rest[j])
+                        j += 1
+                    off = _fence_rm_offense(arms, cwd, root)
+                    if off:
+                        return off
+                    i = j - 1
+            else:
+                has_delete = has_delete or t == "-delete"
         elif in_paths:
             paths.append(t)
+        i += 1
     if not has_delete:
         return None
     for p in paths or ["."]:
+        off = _fence_target_offense(p, cwd, root)
+        if off:
+            return f"{off}: {p}"
+    return None
+
+
+def _fence_rsync_offense(rest, cwd, root):
+    # `rsync --delete*` prunes the DESTINATION tree (est-sy342.103): every
+    # positional operand is checked like any other target. A remote endpoint
+    # (`host:/p`) reads as a local relative path — false-RIDE, never
+    # false-REFUSE of a legal in-lane rsync of literal in-root paths.
+    seg = []
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        seg.append(t)
+    if not any(t.startswith("--delete") for t in seg):
+        return None
+    for p in seg:
+        if p.startswith("-"):
+            continue
         off = _fence_target_offense(p, cwd, root)
         if off:
             return f"{off}: {p}"
@@ -8210,9 +8315,10 @@ def _fence_rmtree_offense(t, cwd, root):
 def _fence_scan(toks, cwd, root, depth):
     import shlex
     pos, in_wr = True, False
+    cur = cwd  # cd-tracked frame targets resolve against (est-sy342.103)
     for i, t in enumerate(toks):
         if "rmtree(" in t:  # distinctive enough to check at any position (python payloads)
-            off = _fence_rmtree_offense(t, cwd, root)
+            off = _fence_rmtree_offense(t, cur, root)
             if off:
                 return off
         if t in _DELETE_FENCE_SEPS:
@@ -8222,17 +8328,26 @@ def _fence_scan(toks, cwd, root, depth):
             continue
         base = os.path.basename(t)
         if base == "rm":
-            off = _fence_rm_offense(toks[i + 1:], cwd, root)
+            off = _fence_rm_offense(toks[i + 1:], cur, root)
         elif base == "find":
-            off = _fence_find_offense(toks[i + 1:], cwd, root)
+            off = _fence_find_offense(toks[i + 1:], cur, root)
+        elif base == "rsync":
+            off = _fence_rsync_offense(toks[i + 1:], cur, root)
         elif base == "git":
-            off = _fence_git_clean_offense(toks[i + 1:], cwd, root)
+            off = _fence_git_clean_offense(toks[i + 1:], cur, root)
+        elif base == "cd":  # frame moves; `cd` itself deletes nothing
+            off = None
+            arms, j = [], i + 1
+            while j < len(toks) and toks[j] not in _DELETE_FENCE_SEPS:
+                arms.append(toks[j])
+                j += 1
+            cur = _fence_cd_frame(cur, arms)
         elif depth > 0 and (" " in t or ";" in t or "\t" in t):
             try:  # compound payload (`sh -c '…'`, `python3 -c '…'`): one level in
                 inner = shlex.split(t)
             except ValueError:
                 inner = t.split()
-            off = _fence_scan(inner, cwd, root, depth - 1) if inner else None
+            off = _fence_scan(inner, cur, root, depth - 1) if inner else None
         else:
             off = None
         if off:
@@ -8340,26 +8455,33 @@ def _fence_session_root(session_id):
 def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
     """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
     else, incl. None, lets the call ride — core's contract). See the section
-    comment: workflow children only, guard not sandbox, fail-open on any doubt."""
+    comment: workflow children only, guard not sandbox, fail-open on any doubt.
+    Two tools carry a delete surface (est-sy342.103): `terminal` (its `command`)
+    and `execute_code` (its `code` text, scanned with the same tokenizer)."""
     try:
         root = _fence_session_root(session_id)
         if root is None:
             if not os.environ.get("HERMES_WF_RUN_DIR"):
                 return None      # second source: a CLI-spawned (non-gateway) child
             root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
-        if tool_name != "terminal" or not isinstance(args, dict):
+        if not isinstance(args, dict):
             return None
-        command = args.get("command")
-        if not isinstance(command, str) or not command.strip():
+        if tool_name == "terminal":
+            text = args.get("command")
+        elif tool_name == "execute_code":
+            text = args.get("code")
+        else:
+            return None
+        if not isinstance(text, str) or not text.strip():
             return None
         root = os.path.normpath(root) if root else ""
         cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
                                 or os.getcwd()))
         import shlex
         try:
-            toks = shlex.split(command)
+            toks = shlex.split(text)
         except ValueError:
-            toks = command.split()  # unbalanced quotes: naive split still shape-checks
+            toks = text.split()  # unbalanced quotes: naive split still shape-checks
         offense = _fence_scan(toks, cwd, root, 1)
         if not offense:
             return None
@@ -8369,8 +8491,10 @@ def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
                               "writable root"
                             + (" (" + root + ")" if root else " (no root pinned: shape checks only)")
                             + " — no '..' chains, wildcards, shell variables, or home-relative "
-                              "targets; rm, git clean, find -delete and shutil.rmtree are all "
-                              "checked. List the directory first, then delete exact paths. "
+                              "targets; rm, git clean, find -delete, find -exec rm, "
+                              "rsync --delete and shutil.rmtree are all checked, in terminal "
+                              "commands and execute_code payloads. List the directory first, "
+                              "then delete exact paths. "
                               "This is a text-matching guard, not a sandbox.")}
     except Exception:
         return None
@@ -8383,7 +8507,9 @@ def _hook_surface():
     never a literal. `on_session_finalize` appears twice ON PURPOSE (orphan
     observers + notice rotation alias): core keeps callbacks per hook, and the
     allow-list intersection is name-based, so both ride the same gate. The
-    `pre_tool_call` pair is the est-sy342.74 lane delete-fence: it self-gates on
+    `pre_tool_call` pair is the est-sy342.74 lane delete-fence (bypass
+    classes closed at est-sy342.103: cd-tracked frames, find -exec rm,
+    rsync --delete, execute_code): it self-gates on
     the session's workflow identity (the state.db title join; the runner's spawn
     pins ride as a second source), so non-workflow processes pay one cached dict
     read."""
