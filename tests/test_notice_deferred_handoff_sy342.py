@@ -47,6 +47,10 @@ the status tally, stdout, and the POSTs the owner's core received):
     the ONE bounded drain and the announce lands under the SAME B3 instance id
     — exactly one POST, exactly one delivered:true row (no loss, no double).
     WF_SY34290_RESTART=lose|double inverts the claim for the reversal proof.
+    (est-sy342.99: the restart leg drives the REAL boot pass — wf.main —
+    so the re-announce is the product's pass-head site's act, not a hand
+    call the test makes for it, and the ENTERED wait is a named check, not
+    a bare assert that crashes the file.)
 
 Run: cd tests && python3 test_notice_deferred_handoff_sy342.py
 """
@@ -1497,9 +1501,15 @@ check("12 a POST made with an empty script is still counted at the fake's "
 # announce executes must still get the wake out on the boot pass — under the
 # SAME B3 instance id, exactly one POST, exactly one delivered:true row. The
 # held face (byte-shape of the pass-head site's commit) is the durable pending
-# fact; the re-request below is what the boot pass does when the process-local
-# _announced_holds is empty again. WF_SY34290_RESTART=lose|double inverts the
-# claim (no re-drive at restart / a second POST under the same tid) — the
+# fact. RESTART DRIVES THE REAL BOOT PASS (est-sy342.99 items 3-4): wf.main
+# boots a fresh scheduler over the run dir, the process announce memory is
+# empty, the held face is efp-valid, and the product's pass-head announce
+# site re-requests the ONE bounded drain — so a product change that stopped
+# the boot pass re-announcing reddens THIS leg (the leg used to call
+# _notice_drain_request by hand, which no product change could fail).
+# WF_SY34290_RESTART=lose|double inverts the claim (no boot re-announce at
+# all / the killed send POSTs belatedly, so the ledger settles under the
+# ghost's row and the boot re-announce collapses to zero-POST) — the
 # acceptance reversal this leg must show.
 import threading
 import time
@@ -1510,13 +1520,18 @@ r13 = mk_run("hold-restart-once")
 _g13 = NODES[0]
 _efp13 = wf.efp({"g1": _g13}, _g13)
 _key13 = f"g1:{_efp13}"
-# The pass-head site's durable commit, byte-for-byte shape:
+# The pass-head site's durable commit, byte-for-byte shape. `since` is
+# fresh (the incident shape: the runner died right after the commit) — a
+# stale epoch value would make the boot pass's park-watchdog settle the
+# aged hold as timebox on its first tick, not the wake behaviour on trial.
 (r13 / "gates" / "g1.held.json").write_text(json.dumps(
-    {"since": 1.0, "_def": _efp13, "fp_rule_version": wf.FP_RULE_VERSION}))
+    {"since": time.time(), "_def": _efp13,
+     "fp_rule_version": wf.FP_RULE_VERSION}))
 tid13 = _wake_tid_of(r13, "gate.held", _key13)
 ENTERED13 = threading.Event()
 RELEASE13 = threading.Event()
 DONE13 = threading.Event()
+DELIVERED13 = threading.Event()        # the BOOT PASS's re-announce POSTed
 CALLS13 = {"n": 0}
 class F13:
     SCHEMA = "fake-native/v1"
@@ -1537,13 +1552,18 @@ class F13:
         POSTED.append({"tid": tid, "outcome": "deliver"})
         if CALLS13["n"] == 1:
             DONE13.set()                         # the ghost's POST landed
+        else:
+            DELIVERED13.set()                    # the boot re-announce POSTed
         return {"outcome": "delivered", "admission_id": "adm-fake-13",
                 "status": "queued"}
 wf._native_wake = lambda: F13()
 with redirect_stdout(io.StringIO()):
     wf._notice_drain_request(r13, graph={"nodes": NODES},
                              announce=(_key13, "g1"))
-assert ENTERED13.wait(5)                         # the queued announce reached the transport
+check("13 the pre-kill announce reached the transport within 5 s (the queued "
+      "announce entered the wire — a miss names this leg, it does not crash "
+      "the file)",
+      ENTERED13.wait(5), "the queued announce never entered the fake")
 # KILL: the process dies after the durable commit, send still unsent. The
 # in-process slot is the only home of the pending announce — drop it.
 wf._NOTICE_DRAINS.pop(str(r13), None)
@@ -1562,15 +1582,61 @@ check("13 the kill point is real: the dying attempt left one delivered:false "
       and _kill_rows[0].get("event") == "gate.held"
       and (r13 / "gates" / "g1.held.json").exists(),
       str((_kill_rows, POSTED[-2:])))
-# RESTART: the boot pass reaches the announce site again (process memory
-# empty; held face efp-valid) and re-requests the ONE bounded drain.
-with redirect_stdout(io.StringIO()):
-    if _MUT13 != "lose":
-        wf._notice_drain_request(r13, graph={"nodes": NODES},
-                                 announce=(_key13, "g1"))
-    wf._notice_drain_join(r13, timeout=10)
+# RESTART: drive the REAL boot pass (est-sy342.99 item 3). wf.main boots a
+# fresh scheduler over the same run dir: announce memory empty, held face
+# efp-valid, and the pass-head announce site re-requests the ONE bounded
+# drain — the re-announce is now the product's act, so a boot pass that
+# stopped re-announcing an efp-valid held face reddens this leg. The stop
+# marker ends the drive once the witness is in (a stop close emits no
+# terminal wake — the ledger/tally checks below stay single-instance).
+# `lose` models that product change at the request seam: announce handoffs
+# for this run are ignored for the drive's duration. `double` lets the
+# killed send POST belatedly: its claim covers the (run, tid) step until
+# it settles, so the boot re-announce collapses to a zero-POST settled
+# replay and the row-order/_got legs redden — the ghost outranking the
+# boot pass is exactly the double the law forbids.
+_OUT13 = io.StringIO()
+_MAIN13 = {}
+def _boot13():
+    try:
+        with redirect_stdout(_OUT13):
+            _MAIN13["reason"] = wf.main(r13.name)
+    except BaseException as exc:
+        _MAIN13["error"] = repr(exc)
+_REAL13 = {k: getattr(wf, k) for k in
+           ("_boot_sweep", "_set_subreaper", "_sweep_orphans")}
+wf._boot_sweep = lambda *a, **k: None
+wf._set_subreaper = lambda *a, **k: False
+wf._sweep_orphans = lambda *a, **k: None
+_REAL_DR13 = wf._notice_drain_request
+if _MUT13 == "lose":
+    def _dr13(run, graph=None, announce=None):
+        if announce is not None and Path(run) == r13:
+            return
+        return _REAL_DR13(run, graph=graph, announce=announce)
+    wf._notice_drain_request = _dr13
+t13 = threading.Thread(target=_boot13, daemon=True)
+t13.start()
 if _MUT13 == "double":
     RELEASE13.set()                              # the ghost POSTs only now
+_got13 = DELIVERED13.wait(10)                    # the boot re-announce POSTed
+_end = time.monotonic() + 5                      # sync on its ledger row
+while time.monotonic() < _end and not any(
+        w.get("delivered") is True for w in rows_for(r13, "gate.held")):
+    time.sleep(0.02)
+(r13 / "stop.request").write_text("case-13: boot witness complete")
+t13.join(30)
+for _k13, _v13 in _REAL13.items():
+    setattr(wf, _k13, _v13)
+wf._notice_drain_request = _REAL_DR13
+check("13 the boot pass re-announced: wf.main's pass-head announce site "
+      "re-requested the drain and the re-announce POSTed (RED under a "
+      "product change that stops the boot pass re-announcing an efp-valid "
+      "held face — the WF_SY34290_RESTART=lose model, and under =double "
+      "where the ghost's row settles the instance first)",
+      _got13 and t13.is_alive() is False and "error" not in _MAIN13,
+      _MAIN13.get("error", "the boot re-announce never reached the wire"))
+if _MUT13 == "double":
     DONE13.wait(5)
 check("13 restart delivers the announce EXACTLY ONCE: one POST under the "
       "B3 instance id across the kill (no loss), never a second POST with "
