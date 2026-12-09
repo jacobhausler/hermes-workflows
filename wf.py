@@ -8758,10 +8758,23 @@ def _lane_turn_rows(skey, home=None):
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
-                rows = c.execute(
-                    "select id, title, api_call_count from sessions "
-                    "where ended_at is null and title >= ? and title < ?",
-                    (skey, skey + "#b")).fetchall()
+                # F1 (est-sy342.102): tool_call_count rides the row read — a
+                # turn parked in one long tool call shows no api delta and
+                # must not read quiet. A seat whose state.db predates the
+                # column keeps the api-only observation (None = never seen).
+                try:
+                    rows = c.execute(
+                        "select id, title, api_call_count, tool_call_count,"
+                        " last_activity_at from sessions "
+                        "where ended_at is null and title >= ? and title < ?",
+                        (skey, skey + "#b")).fetchall()
+                except sqlite3.OperationalError as e:
+                    if "no such column" not in str(e).lower():
+                        raise
+                    rows = [tuple(x) + (None, None) for x in c.execute(
+                        "select id, title, api_call_count from sessions "
+                        "where ended_at is null and title >= ? and title < ?",
+                        (skey, skey + "#b")).fetchall()]
             finally:
                 c.close()
             break
@@ -8773,9 +8786,23 @@ def _lane_turn_rows(skey, home=None):
         return None, "unreadable"
     out = [{"session_id": str(r[0]), "title": str(r[1]),
             "api_calls": (r[2] if isinstance(r[2], int) and not isinstance(r[2], bool)
-                          else None)}
+                          else None),
+            "tool_calls": (r[3] if isinstance(r[3], int) and not isinstance(r[3], bool)
+                           else None),
+            "last_activity_at": (float(r[4]) if isinstance(r[4], (int, float))
+                                 and not isinstance(r[4], bool) else None)}
            for r in rows if isinstance(r[0], str) and r[0]]
     return out, "ok"
+
+
+def _turn_last_activity_age(rows):
+    """F4 (est-sy342.102): seconds since the freshest write to any open row —
+    the fossil test that makes the absent-gateway skip sound. None (a row the
+    seat never stamped) reads FRESH: the window is paid, never skipped."""
+    vals = [x.get("last_activity_at") for x in rows]
+    if not vals or any(v is None for v in vals):
+        return None
+    return max(0.0, time.time() - max(vals))
 
 
 def _turn_dial(meta, rows, home):
@@ -8819,6 +8846,15 @@ def _stamp_kill_mirror(meta, reports, why):
 
 def _turn_api_total(rows):
     vals = [x.get("api_calls") for x in rows]
+    if not vals or any(v is None for v in vals):
+        return None
+    return sum(vals)
+
+
+def _turn_tool_total(rows):
+    # F1 (est-sy342.102): the second witness of a live turn — a row parked in
+    # one long tool call moves this counter while api_call_count sits frozen.
+    vals = [x.get("tool_calls") for x in rows]
     if not vals or any(v is None for v in vals):
         return None
     return sum(vals)
@@ -8873,13 +8909,39 @@ def _owner_turn_gate(meta, r):
     proof = _turn_settled_proof(reports)
     if proof:
         return {"pass": True, "proof": proof}
+    if isinstance(reports, dict) and reports.get("endpoint") is False:
+        # F4 (est-sy342.102): the dial PROVED no owner process answers
+        # (wake_native's discover() found nothing — the endpoint: False
+        # shape). But an absent endpoint alone is not a dead turn: est-
+        # sy342.5's own leg E bills its row with no discoverable gateway at
+        # all. The sound skip is absence PLUS staleness — a row last written
+        # further back than the window we would pay could not have been
+        # billing (nobody answers, nothing writes): a fossil, no second-
+        # writer race possible, and the default 60 s bound proves nothing
+        # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
+        age = _turn_last_activity_age(rows)
+        if age is not None and age >= _owner_turn_proof_s(meta):
+            return {"pass": True, "proof": {
+                "proof": "gateway_absent", "waited_s": 0.0,
+                "row_age_s": round(age, 1),
+                "dialed": [x["title"] for x in rows],
+                "sessions": [{"title": s.get("title"), "outcome": s.get("outcome"),
+                              "reason": s.get("reason")}
+                             for s in (reports.get("sessions") or [])]}}
     # The dial could not attest an end — observe the no-delta window.
-    before = {x["title"]: x["api_calls"] for x in rows}
+    # F1 (est-sy342.102): a turn parked INSIDE one long tool call shows no
+    # api delta and read quiet while demonstrably running (hold 7542353791
+    # F1) — the tool counter rides the observation; a moved tool counter is
+    # LIVE, not quiet.
+    before = {x["title"]: (x["api_calls"], x.get("tool_calls")) for x in rows}
     at = _turn_api_total(rows)
+    tools_at = _turn_tool_total(rows)
     t0 = time.monotonic()
     deadline = t0 + _owner_turn_proof_s(meta)
+    stopped = False
     while time.monotonic() < deadline:
         if meta["_stop"].is_set():
+            stopped = True
             break
         time.sleep(0.05)
     waited = round(time.monotonic() - t0, 3)
@@ -8889,9 +8951,13 @@ def _owner_turn_gate(meta, r):
                 "payload": {"refused": "evidence_unreadable", "waited_s": waited,
                             "cancel": reports}}
     after = _turn_api_total(rows2)
+    tools_after = _turn_tool_total(rows2)
     open_now = {x["title"] for x in rows2}
     still_open = [x for x in rows if x["title"] in open_now]
     observed = {"api_calls_at_dial": at, "api_calls_after": after}
+    if tools_at is not None or tools_after is not None:
+        observed["tool_calls_at_dial"] = tools_at
+        observed["tool_calls_after"] = tools_after
     if not still_open:                               # ended during the window
         return {"pass": True, "proof": {"proof": "ended_readback",
                                         "waited_s": waited,
@@ -8899,14 +8965,25 @@ def _owner_turn_gate(meta, r):
                                         "sessions": [{"title": x["title"],
                                                       "outcome": "ended"} for x in rows],
                                         "observed": observed}}
-    grew = any(isinstance(before.get(x["title"]), int)
-               and isinstance(x["api_calls"], int)
-               and x["api_calls"] > before[x["title"]] for x in rows2)
+    grew = any(isinstance(b[0], int) and isinstance(x["api_calls"], int)
+               and x["api_calls"] > b[0]
+               or isinstance(b[1], int) and isinstance(x.get("tool_calls"), int)
+               and x["tool_calls"] > b[1]
+               for x in rows2 for b in [before.get(x["title"], (None, None))])
     if grew:
         return {"pass": False, "refused": "owner_turn_live",
                 "payload": {"refused": "owner_turn_live", "observed": observed,
                             "waited_s": waited, "cancel": reports,
                             "live_sessions": [x["title"] for x in still_open]}}
+    if stopped:
+        # F5 (est-sy342.102): the stop-break truncated the window — the pass
+        # is true for the stop path (everything dies anyway) but the label
+        # must not claim an observation that never completed (hold
+        # 7542353791 F5: stop-break fell through to quiet_window).
+        return {"pass": True, "proof": {"proof": "stopped_before_bound",
+                                        "waited_s": waited,
+                                        "dialed": [x["title"] for x in rows],
+                                        "observed": observed, "cancel": reports}}
     return {"pass": True, "proof": {"proof": "quiet_window", "waited_s": waited,
                                     "dialed": [x["title"] for x in rows],
                                     "observed": observed, "cancel": reports,
@@ -8922,9 +8999,12 @@ def _owner_turn_refusal_text(ot, eclass):
                 "a blind re-drive would put a second writer into the lane "
                 "(owner_turn evidence_unreadable)")
     ob = p.get("observed") or {}
+    tools = ("; tool_call_count {} -> {}".format(ob.get("tool_calls_at_dial"),
+                                                 ob.get("tool_calls_after"))
+             if "tool_calls_at_dial" in ob else "")   # F1 (est-sy342.102)
     return (f"{eclass or 'failed'} re-drive refused: the dead attempt's OWNER-SIDE turn is "
             f"still live in the owner process (api_call_count {ob.get('api_calls_at_dial')}"
-            f" -> {ob.get('api_calls_after')} across the {p.get('waited_s')} s proof "
+            f" -> {ob.get('api_calls_after')}{tools} across the {p.get('waited_s')} s proof "
             "window; the cancel dial's verdict rides the owner_turn payload). A blind "
             "re-drive would put a second writer into the same lane: the turn must end, "
             "or its row go quiet for owner_turn_proof_s, before attempt 2 enters.")

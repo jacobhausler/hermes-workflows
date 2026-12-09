@@ -30,7 +30,7 @@ LIVE turn and bills the next observation):
                                               record, and the row stops accruing
   R2 wall death, turn keeps accruing       -> typed refusal, ZERO respawns, death class
                                               rides, budget untouched, delta recorded
-  R3 quiet un-ended row, dial unreachable  -> proof=quiet_window after the bound
+  R3 quiet un-ended row against a reachable-but-unsettling owner -> proof=quiet_window after the bound
   R4 no open row at all                    -> re-drive exactly as today, NO claim stamped
   R5 no state.db (no canonical authority)  -> re-drive as today (honest absence, the
                                               #102 neighborhood law), no claim
@@ -51,6 +51,21 @@ LIVE turn and bills the next observation):
      (retry.bounded: 0) against a cancel-honouring fake gateway -> the dial
      fires AT THE KILL SITE: node.turn_cancel(why=wall_kill) after
      node.banked and zero accrual past it (the bead's acceptance)
+ est-sy342.102 (the carry row) adds, one leg per open item:
+  R9 transient-ladder proof rides the attempts_log entry AND the record (F3)
+  R6x _end_run_turns range bound: underscore-sibling and case-sibling runs
+      keep their open rows (F6)
+  K4 the boot/revive reaper's wall kill dials at the adopt site (F8)
+  K5 the kill-site verdict mirrors into the re-drive pass: proof ended_at_kill
+      on all three carriers (F7)
+  R10 absent gateway OVER A FOSSIL ROW passes instantly (gateway_absent);
+      absent gateway over a FRESH row still pays the window — leg E survives (F4)
+  R11 a stop-truncated window is labelled stopped_before_bound (F5)
+  R12 a parked tool call (frozen api, advancing tool counter) is LIVE (F1)
+  F9 (in row G): the accrual pin is re-anchored from the floored bank stamp
+      to the row's own end stamp, margin 2.0 s -> 0.5 s (F9)
+  F2 closes on the live probe in the PR receipt (real-gateway runner-exit
+      dial) — no code; F10 is latency-only by the row's own words.
 """
 import importlib.util
 import json
@@ -348,10 +363,14 @@ def row_R2_live_turn(home):
 
 
 def row_R3_quiet(home):
+    # est-sy342.102 F4 reshaped this row: the unreachable-dial case it used
+    # to cover is now proven-absent and passes instantly (row R10), so the
+    # full-window quiet_window claim is reserved for what it honestly tests:
+    # a REACHABLE owner that could not end the turn inside the cancel budget.
     db = make_db(home)
     title = "wf:wt:w:ab12cd34.nonce01#a0"
     put_row(db, title, api=7)
-    owner = FakeOwner(db, title, settle=False, reachable=False)
+    owner = FakeOwner(db, title, settle=False, reachable=True)
     t0 = time.monotonic()
     out, calls, _meta, r = drive_bounded(home, dead_rec(home / "runs" / "runs-r3"), owner,
                                          bump=False, tag="r3")
@@ -557,6 +576,123 @@ def row_R9_transient_proof(home):
           (out.get("owner_turn") or {}).get("proof") == "ended_readback",
           json.dumps({k: out.get(k) for k in ("status", "error_class")}))
     check("R9 the re-drive happened", len(calls) == 1 and out.get("status") == "done")
+
+
+def row_R10_gateway_absent(home):
+    """F4 (carry of hold 7542353791): when the dial PROVES the owner process
+    is not there — wake_native's `endpoint: False`, the discover()-found-
+    nothing shape (wake_native.py:533) — AND the open row is FRESHER-STALE
+    (last written further back than the window we would pay), the row is a
+    fossil and the gate passes without paying owner_turn_proof_s. Absence
+    alone must NOT skip: leg E bills its row with no discoverable endpoint,
+    and that refusal is est-sy342.5's acceptance. origin/main has no skip at
+    all — the default 60 s bound drove the 150 s / 78 s walls (hold F4)."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=5, tools=2)
+    c = sqlite3.connect(str(db))
+    c.execute("update sessions set last_activity_at=? where title=?",
+              (time.time() - 3600, title))       # a full hour old
+    c.commit()
+    c.close()
+    owner = FakeOwner(db, title, settle=False, reachable=False)
+    r = run_dir(home, "runs-r10")
+    meta = meta_for(r)
+    t0 = time.monotonic()
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        out = wf._owner_turn_gate(meta, dead_rec(r))
+    waited = time.monotonic() - t0
+    check("R10 a proven-absent gateway over a fossil row short-circuits the gate"
+          " (red at origin/main)",
+          out.get("pass") is True and (out.get("proof") or {}).get("proof") == "gateway_absent",
+          json.dumps(out))
+    check("R10 the absence pass did not pay the proof window",
+          waited < wf._owner_turn_proof_s(meta_for(r)) * 0.5, f"waited={waited:.2f}")
+    check("R10 the pass names the no-endpoint verdicts it passed on",
+          all(s.get("reason") == "no_endpoint"
+              for s in (out.get("proof") or {}).get("sessions") or [{}]),
+          json.dumps(out.get("proof")))
+    # The soundness half: an ABSENT gateway over a FRESH row is leg E's shape
+    # — someone is writing. The window is paid, and a no-delta window still
+    # passes as quiet_window, never as the absence skip.
+    c = sqlite3.connect(str(db))
+    c.execute("update sessions set last_activity_at=? where title=?",
+              (time.time(), title))
+    c.commit()
+    c.close()
+    r2 = run_dir(home, "runs-r10b")
+    t1 = time.monotonic()
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r2).parent.parent):
+        out2 = wf._owner_turn_gate(meta_for(r2), dead_rec(r2))
+    paid = time.monotonic() - t1
+    check("R10 an absent gateway over a FRESH row still pays the window"
+          " (leg E preserved)",
+          out2.get("pass") is True and (out2.get("proof") or {}).get("proof")
+          == "quiet_window" and paid >= wf._owner_turn_proof_s(meta_for(r2)),
+          json.dumps({"proof": (out2.get("proof") or {}).get("proof"),
+                      "paid": round(paid, 2)}))
+
+
+def row_R11_stop_label(home):
+    """F5 (carry of hold 7542353791): the observation loop's stop-break leaves
+    the window UNOBSERVED, yet the fall-through labelled the pass
+    `quiet_window` — a full-observation claim the run never made. The honest
+    label is `stopped_before_bound`. origin/main ships the lie."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=5)
+    owner = FakeOwner(db, title, settle=False)   # reachable, never settles
+    r = run_dir(home, "runs-r11")
+    meta = meta_for(r)
+    meta["_stop"].set()
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        out = wf._owner_turn_gate(meta, dead_rec(r))
+    check("R11 a stop-truncated window is labelled for what it was (red at origin/main)",
+          out.get("pass") is True and (out.get("proof") or {}).get("proof")
+          == "stopped_before_bound", json.dumps(out))
+
+
+def row_R12_tool_park(home):
+    """F1 (carry of hold 7542353791): the window observed api_call_count
+    ONLY — a turn parked in one long tool call shows no api delta and read
+    quiet while it was demonstrably still RUNNING. The fake parks exactly
+    that way: the api counter frozen, the tool counter advancing mid-window.
+    A row whose tool counter moved is LIVE, not quiet. origin/main passes it
+    as quiet_window and admits the second writer."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=5, tools=3)
+    owner = FakeOwner(db, title, settle=False, bump_on_read=False)
+
+    def park():
+        time.sleep(0.1)                       # inside the observation window
+        c = sqlite3.connect(str(db), timeout=2.0)
+        c.execute("update sessions set tool_call_count=9, last_activity_at=? "
+                  "where title=?", (time.time(), title))
+        c.commit()
+        c.close()
+
+    th = threading.Thread(target=park)
+    th.start()
+    r = run_dir(home, "runs-r12")
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        out = wf._owner_turn_gate(meta_for(r), dead_rec(r))
+    th.join()
+    ob = (out.get("payload") or {}).get("observed") or {}
+    check("R12 a parked tool call is not quiet (red at origin/main: pass + quiet_window)",
+          out.get("pass") is False and out.get("refused") == "owner_turn_live",
+          json.dumps({k: out.get(k) for k in ("pass", "refused")}))
+    check("R12 the refusal names the tool-counter delta it saw",
+          ob.get("tool_calls_at_dial") == 3 and ob.get("tool_calls_after") == 9,
+          json.dumps(ob))
 
 
 def row_K5_kill_mirror(home):
@@ -1030,7 +1166,14 @@ def row_G_wall_kill_no_retry(home):
           json.dumps(cancels[:1]))
     check("G no api accrual after the bank (the bead's acceptance)",
           bool(banked) and row is not None and row[1] is not None
-          and row[2] <= banked[0] + 2.0,
+          # F9 (est-sy342.102): re-pinned from `banked + 2.0`. The bank stamp
+          # is a FLOOR (the dial runs after it and may take the whole cancel
+          # budget) AND second-truncated, so the blunt 2 s margin hid up to
+          # 100 holder writes at the 20 ms step. The honest anchor is the
+          # row's own end stamp: the holder only writes un-ended rows, so the
+          # last accrual must precede the settle the dial attested, by at
+          # most one commit race (0.5 s = 25 steps).
+          and bool(cancels) and row[2] <= row[1] + 0.5,
           json.dumps({"banked_t": banked[:1], "row": row,
                       "run_rc": p.returncode, "out": p.stdout[-200:]}))
     check("G the sibling finished — the runner was alive long after the bank",
@@ -1098,10 +1241,13 @@ def rows_e2e(home):
     evs2 = events(r2, "node.retry")
     check("F the retry's spawn record carries the ended-turn proof",
           len(evs2) == 1 and (evs2[0].get("owner_turn") or {}).get("proof")
-          in ("quiet_window", "ended_readback"), json.dumps(evs2[:1]))
+          in ("quiet_window", "ended_readback", "gateway_absent"), json.dumps(evs2[:1]))
+    # est-sy342.102 F4: with no gateway discoverable and this row last written
+    # a full proof-window ago, the fossil skip is the honest (cheapest) pass —
+    # the label rode the record from the moment the skip shipped.
     check("F the proof rides the committed record",
           (rec2.get("owner_turn") or {}).get("proof")
-          in ("quiet_window", "ended_readback"), json.dumps(rec2)[:300])
+          in ("quiet_window", "ended_readback", "gateway_absent"), json.dumps(rec2)[:300])
     check("F the downstream runs and the run completes",
           json.loads((r2 / "nodes" / "verify2.json").read_text()).get("status") == "done"
           and "WORKFLOW_DONE" in p2.stdout)
@@ -1116,8 +1262,9 @@ def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
                row_R5_no_db, row_R6_unreadable, row_R7_transient,
                row_R8_stale_billing, row_R9_transient_proof, row_R6x_range_bound,
-    row_K1_tree_kill, row_K5_kill_mirror, row_K3_account_tree,
-               row_K4_adopt_wall_kill, row_K2_term_kill):
+               row_K1_tree_kill, row_K5_kill_mirror, row_K3_account_tree,
+               row_K4_adopt_wall_kill, row_K2_term_kill,
+               row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
