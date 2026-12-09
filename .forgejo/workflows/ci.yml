@@ -77,9 +77,6 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - name: Proof fixture (temporary; removed before merge)
-        run: test ! -e PREFLIGHT_FAIL
-
       - name: Image pin equals the CI pin
         run: |
           PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
