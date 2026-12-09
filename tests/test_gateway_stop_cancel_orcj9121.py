@@ -795,6 +795,53 @@ for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
     check(f"T {_verb}: the queued-then-started generation 52 is revival_unattributed, never settled",
           "revival_unattributed" in note and "settled" not in note, note)
 
+# ====== T2: an admission first seen DURING the attributing read expands nothing ===
+# est-sy342.89 item 4 (#874 MERGE review 7528481262, FOLLOW-UPS 4): the reviewed
+# pass removed BOTH post-action expansions of the trusted admission set, and T
+# walks the shape where no re-interrupt ever happens. This is the other shape:
+# the pre-interrupt snapshot DOES carry a queued Q52, so the claim-raced revival
+# to generation 52 is legitimately attributable and gets its re-interrupt (J's
+# control). The SAME read that attributes gen 52 first shows an independent Q53
+# sitting queued — exactly the admission a pass with any live trusted-set would
+# reach for. Post-action reads are readback only: the interrupt sequence stays
+# [51, 52] (a trusted-set expansion would add a third interrupt when Q53 starts
+# as generation 53), prompt.cancel rides Q52 alone (a cancel-side expansion
+# would dial Q53), and the gen-53 start reports revival_unattributed — never
+# settled. T cannot catch the cancel-side expansion (it asserts no
+# prompt.cancel identity and never takes the re-interrupt branch); this pins it
+# separately.
+for _verb, _act in (("stop", lambda i: door.act_stop({"run_id": i})),
+                    ("kill", lambda i: door.act_kill({"run_id": i, "node": "b"}))):
+    rid17, _r17 = make_run("gst53", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                           pid=stub_child(f"wf:{i}:b#a0"))})
+    wipe_sessions(); seed_session(f"wf:{rid17}:b#a0", "sess-b")
+    fake = FakeGateway([snap("sess-b", True, 51, [adm("A51", "started"), adm("Q52", "queued")]),
+                        {"status": "interrupted"},                       # interrupt(51)
+                        cancel_receipt("Q52", "started", gen=51),        # claim race
+                        snap("sess-b", True, 52, [adm("Q52", "started", gen=52),
+                                                  adm("Q53", "queued")]),  # attributing read
+                        {"status": "interrupted"},                       # interrupt(52)
+                        snap("sess-b", True, 53, [adm("Q52", "terminal"),
+                                                  adm("Q53", "started", gen=53)])],
+                       tail=snap("sess-b", True, 53, [adm("Q52", "terminal"),
+                                                      adm("Q53", "started", gen=53)]))
+    with_alive((True,))
+    try:
+        with dialing(fake):
+            outt2 = _act(rid17)
+    finally:
+        restore_alive()
+    note = json.dumps(outt2)
+    ints = [kw.get("execution_generation") for m, kw, _p in fake.calls
+            if m == "session.interrupt"]
+    cancels = [kw.get("admission_id") for m, kw, _p in fake.calls if m == "prompt.cancel"]
+    check(f"T2 {_verb}: the gen-53 start seen beside the attributing read buys no third interrupt",
+          ints == [51, 52], (methods(fake), ints))
+    check(f"T2 {_verb}: the admission first seen on the attributing read is never cancelled",
+          cancels == ["Q52"], (methods(fake), cancels))
+    check(f"T2 {_verb}: gen 53 reports revival_unattributed, never settled",
+          "revival_unattributed" in note and "settled" not in note, note)
+
 for _p in CHILDREN:
     try:
         _p.kill()
