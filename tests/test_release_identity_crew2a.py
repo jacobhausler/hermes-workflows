@@ -331,7 +331,13 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # est-b9s2o (#912): the dispatch door verb is new authoring
                        # and operator surface — new action + param keys => feature
                        # floor. Retires itself when the next cut folds the fragment.
-                       "912": "minor"}
+                       "912": "minor",
+                       # est-orcj9.18.1 (#927): the run.done skip ledger adds two
+                       # author keys (`alternate_validation`, `skip_ok`) to the
+                       # gate|agent closed sets + GRAPH_KEY_MIN_VERSION rows at
+                       # 2.7.0 — new graph keys => feature floor per AGENTS 4d.
+                       # Retires itself when the next cut folds the fragment.
+                       "927": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()
