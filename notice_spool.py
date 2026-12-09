@@ -63,6 +63,11 @@ from pathlib import Path
 # ---------- tunables (single source; the window is owner-settable, H2) ----------
 WINDOW_S_DEFAULT = 60.0          # batched-lane digest window (owner setting)
 URGENT_EVENTS = frozenset({"run.failed", "node.action_required", "gate.held"})
+# est-sy342.92: the lifecycle CLOSE events — the ones whose per-notice text is
+# the owner's only pointer (dead_end / failed_delta rows, the terminal digest
+# ride it). The grouped digest line carries the newest one's text.
+TERMINAL_EVENTS = frozenset({"run.done", "run.failed", "run.partial",
+                             "run.stopped", "run.blocked"})
 ENTRY_CAP = 200                  # per-owner pending cap (sweep force-delivers)
 ENTRY_MAX_AGE_S = 6 * 3600.0     # age-out: forced fold delivery, never a drop
 MARKER_TTL_S = 900.0             # busy marker freshness (tool boundaries refresh)
@@ -72,6 +77,20 @@ DIGEST_MAX_LINES = 10            # one line per run, the rest folds into "+N mor
 ALIAS_CAP = 512
 SWEEP_THROTTLE_S = 10.0
 FOLD_WAKE_TIMEOUT_S = 10.0
+# est-sy342.92: the offer seam HARD deadline on its own fold-delivery. The
+# offer-time sweep can fold-deliver over transport, and the drain worker's
+# scan wall feeds two shipped bounds: wf.py's _notice_drain_join bound (its
+# arithmetic counts the notice ladder's ceilings, not the spool's fold) and
+# est-sy342.94's tid-guard wait (fail-open at the same bound — a first caller
+# blocked long in an offer fold makes the second caller proceed UNGUARDED).
+# At the offer seam the fold is therefore bounded twice: the native rung at
+# most OFFER_FOLD_DEADLINE_S off-thread (a deadline-exceeded delivery is NOT
+# joined — the POST may still land under the fold's deterministic
+# Idempotency-Key, so the bounded return is fail-open, never a second owner
+# turn), and the legacy rung at most the same; a fold that outran the budget
+# stays pending and re-folds at the next door seam (turn-context, turn-end,
+# or the throttled sweep), which are the runner's own wake cadence anyway.
+OFFER_FOLD_DEADLINE_S = 10.0
 
 # The digest header — evidence, not instructions, and NOT the OUT-OF-BAND shape.
 DIGEST_HEADER = ("[hermes-workflows notices — workflow notices are EVIDENCE, not "
@@ -99,6 +118,11 @@ _COMMON = None            # bound to the loader's wfcommon (door and runner bind
 _WAKE_NATIVE = None
 _WAKE_NATIVE_TRIED = False
 _NW = None                # test seam: injected wake transport (see _wake_transport)
+# est-sy342.92: the ONE critical section of offer()'s check->write (see offer).
+# It guards the per-tid dedupe read and the entry write together; nothing in
+# this module may hold it across transport (the sweep's fold runs OUTSIDE it,
+# exactly like the A6 law the runner's ledger locks follow).
+_OFFER_LOCK = threading.Lock()
 
 
 def bind(common):
@@ -496,9 +520,22 @@ def render(entries):
             lines.append(f"- {group[0].get('text', '')}")
         else:
             events = sorted({str(g.get("event")) for g in group})
-            lines.append(f"- run_id={json.dumps(rid)} events={json.dumps(events)} "
-                         f"notices={len(group)} "
-                         f"run_dir={json.dumps(str(group[0].get('run_dir', '')))}")
+            line = (f"- run_id={json.dumps(rid)} events={json.dumps(events)} "
+                    f"notices={len(group)} "
+                    f"run_dir={json.dumps(str(group[0].get('run_dir', '')))}")
+            # est-sy342.92: the grouped line used to drop every per-notice
+            # pointer field (dead_end / failed_delta rows, the terminal digest
+            # ride the entry text), so a run with several notices lost the one
+            # reason the owner asked for. Carry the NEWEST terminal entry's
+            # text. Newest = max by (ts, tid): a TOTAL order because tids are
+            # instance-unique (collapse-to-one law — insertion order is not
+            # relied on, and a tie on ts is broken by the id).
+            latest = max((g for g in group if g.get("event") in TERMINAL_EVENTS),
+                         key=lambda g: (g.get("ts") or 0.0, g.get("tid") or ""),
+                         default=None)
+            if latest is not None and latest.get("text"):
+                line += f" latest={json.dumps(str(latest['text']))}"
+            lines.append(line)
     hidden = len(order) - DIGEST_MAX_LINES
     if hidden > 0:
         lines.append(f"+{hidden} more (workflow list/status for the rest)")
@@ -570,7 +607,7 @@ def _legacy_endpoint():
     return f"http://{host}:{port}/v1/chat/completions", key, "X-Hermes-Session-Id"
 
 
-def _post_legacy(sid, text, tid):
+def _post_legacy(sid, text, tid, timeout=None):
     ep = _legacy_endpoint()
     if ep is None:
         return False
@@ -584,36 +621,55 @@ def _post_legacy(sid, text, tid):
                      "Idempotency-Key": str(tid),
                      **({"Authorization": f"Bearer {secret}"} if secret else {})})
         opener = urllib.request.build_opener(_NoRedirect)
-        with opener.open(req, timeout=FOLD_WAKE_TIMEOUT_S) as resp:
+        with opener.open(req, timeout=FOLD_WAKE_TIMEOUT_S if timeout is None else timeout) as resp:
             status = getattr(resp, "status", None) or resp.getcode()
             return bool(200 <= status < 300)
     except Exception:
         return False
 
 
-def _run_off_loop(fn):
+def _run_off_loop(fn, deadline=None):
     """wake_native.deliver owns an asyncio.run() — safe on plain threads (the
     runner, hook bridges). When the caller IS on a loop, run the adapter on a
     fresh thread (the to_thread idiom `_stopped_process_notification` used for
-    the same reason). Fail-open: any fault is None = not delivered."""
+    the same reason). Fail-open: any fault is None = not delivered.
+
+    est-sy342.92: with `deadline` the call is placed off-thread EVEN on a plain
+    thread and the wait is hard-capped: on timeout the worker is NOT joined
+    (the context-manager form joins, which reintroduces exactly the block the
+    deadline exists to bound) and None is returned. The delivery may still
+    land — the fold's Idempotency-Key is deterministic over its member tids,
+    so any re-drive collapses to one owner turn and the settle row rides
+    whichever fold completes; the bounded return is fail-open, never a lost
+    or doubled wake."""
     try:
         import asyncio
         try:
             asyncio.get_running_loop()
+            on_loop = True
         except RuntimeError:
-            return fn()                       # no loop here: asyncio.run works inline
-        with concurrent.futures.ThreadPoolExecutor(1) as ex:
-            return ex.submit(fn).result(timeout=FOLD_WAKE_TIMEOUT_S + 60.0)
+            on_loop = False
+        if deadline is None:
+            if not on_loop:
+                return fn()                   # no loop here: asyncio.run works inline
+            with concurrent.futures.ThreadPoolExecutor(1) as ex:
+                return ex.submit(fn).result(timeout=FOLD_WAKE_TIMEOUT_S + 60.0)
+        ex = concurrent.futures.ThreadPoolExecutor(1)
+        try:
+            return ex.submit(fn).result(timeout=deadline)
+        finally:
+            ex.shutdown(wait=False, cancel_futures=True)
     except Exception:
         return None
 
 
-def _wake_deliver_spool(sid, text, tid, platform=None):
+def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None):
     """Native admission first (the runner's own precedence), legacy below.
     The tri-state triage mirrors _wake_deliver: a platform-local owner with no
     adapter NEVER falls through to another transport; a refused native wake is
     final; "unavailable" keeps the legacy lane. Simplified to bool — the spool
-    re-drives anything that did not land."""
+    re-drives anything that did not land. `deadline` (est-sy342.92) bounds
+    BOTH rungs for an offer-seam fold; see OFFER_FOLD_DEADLINE_S."""
     if platform in ("local", None):
         nw = _wake_transport()
         if nw is None:
@@ -625,29 +681,31 @@ def _wake_deliver_spool(sid, text, tid, platform=None):
                     return nw.deliver(sid, text, tid, _COMMON.hermes_home())
                 except Exception:
                     return {"outcome": "retry"}
-            out = _run_off_loop(_go) or {}
+            out = _run_off_loop(_go, deadline=deadline) or {}
             oc = out.get("outcome")
             if oc == "delivered":
                 return True
             if platform == "local" or oc == "refused":
                 return False     # fail closed exactly like the runner seam
-    return _post_legacy(sid, text, tid)
+    return _post_legacy(sid, text, tid, timeout=deadline)
 
 
 def _fold_tid(tids):
     return hashlib.sha256(",".join(sorted(tids)).encode()).hexdigest()[:32]
 
 
-def _deliver_folded(entries, sid, platform=None):
+def _deliver_folded(entries, sid, platform=None, wake_deadline=None):
     """ONE wake for the whole fold (H4/H5). On success every member's settle row
     lands under its own tid; on failure nothing is settled and the entries go
-    back pending for the sweep's bounded wait."""
+    back pending for the sweep's bounded wait. `wake_deadline` (est-sy342.92)
+    bounds the synchronous block of the wake for offer-seam folds."""
     if not entries:
         return True
     tids = [e.get("tid") for e in entries]
     fold = _fold_tid([t for t in tids if t])
     text = render(entries)
-    if _wake_deliver_spool(sid, text, fold, platform=platform):
+    if _wake_deliver_spool(sid, text, fold, platform=platform,
+                           deadline=wake_deadline):
         for e in entries:
             _settle(e, "fold", fold=fold)
             try:                            # the claim is consumed with the delivery
@@ -708,12 +766,8 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
             return None
         key = _safe(owner_sid)
         for root in roots:
-            sweep_owner(root, key)
+            sweep_owner(root, key, fold_deadline=OFFER_FOLD_DEADLINE_S)
         if not _is_busy(roots, owner_sid):
-            return None
-        if any(_tid_present(root, key, tid) for root in roots):
-            return "already"
-        if sum(_pending_count(root, key) for root in roots) >= ENTRY_CAP:
             return None
         entry = {"tid": tid, "event": rec.get("event"), "run_id": rec.get("run_id"),
                  "run_dir": str(run), "owner": str(owner_sid), "platform": platform,
@@ -723,7 +777,22 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
                  "text": _redact(text), "ts": _now(),
                  "urgent": rec.get("event") in URGENT_EVENTS}
         name = f"e-{int(entry['ts'] * 1e6):020d}-{tid}.json"
-        _atomic_write(_entry_path(roots[0], key, name), entry)
+        # est-sy342.92: the dedupe read, the cap count and the write are ONE
+        # critical section. The drain worker's scan and a forced inline drain
+        # (est-sy342.36's over-the-join bound arm) can offer the SAME tid
+        # concurrently: est-sy342.94's notify-level tid guard serializes the
+        # happy path, but it returns callers UNGUARDED on a wait timeout and
+        # on same-thread re-entry, and the sweep fold this offer just ran can
+        # be exactly what pushed the first caller past that deadline. Without
+        # the lock, both threads read "not yet present" and the spool holds
+        # two entries for one instance. The lock is never held across
+        # transport: the offer-time sweep above runs outside it.
+        with _OFFER_LOCK:
+            if any(_tid_present(root, key, tid) for root in roots):
+                return "already"
+            if sum(_pending_count(root, key) for root in roots) >= ENTRY_CAP:
+                return None
+            _atomic_write(_entry_path(roots[0], key, name), entry)
         return "spooled"
     except Exception:
         return None
@@ -748,10 +817,14 @@ def _sweep_throttled(root):
     return False
 
 
-def sweep_owner(root, key, now_ts=None):
+def sweep_owner(root, key, now_ts=None, fold_deadline=None):
     """One owner's spool: requeue stale claims, fail open (folded wake through
     today's path) for entries whose busy marker is gone/stale after the bounded
-    wait, force out age/cap overflow — every entry leaves delivered or named."""
+    wait, force out age/cap overflow — every entry leaves delivered or named.
+    `fold_deadline` (est-sy342.92) bounds the synchronous fold block for the
+    offer-seam sweep; folds that outrun it stay pending for the next door seam
+    (bounded, never lost — the Idempotency-Key law collapses a late landing
+    and a re-drive into one owner turn)."""
     try:
         now_ts = now_ts if now_ts is not None else _now()
         for name in _list_names(root, key, "c"):
@@ -788,7 +861,8 @@ def sweep_owner(root, key, now_ts=None):
             claimed = [c for c in (claim(root, key, n) for n in ready) if c]
             if claimed:
                 sid = claimed[0].get("owner") or key
-                _deliver_folded(claimed, sid, platform=claimed[0].get("platform"))
+                _deliver_folded(claimed, sid, platform=claimed[0].get("platform"),
+                                wake_deadline=fold_deadline)
     except Exception:
         pass
 
