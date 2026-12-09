@@ -3525,6 +3525,67 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
     except Exception:
         return [], {}
 
+# est-sy342.94: per-(run, tid) SEND GUARD. The settled check, the send and the
+# attempt-row append are ONE step per (run, tid): since #890 a lane-worker
+# commit (save_node -> _notify_node_failure, handoff=False) opens its cascade
+# record notified=False and sends synchronously, and the run's ONE drain worker
+# can scan that same open record while the send is in flight. An unguarded
+# check-then-send lets both callers read "not settled", both POST, and both
+# append a delivered row — one committed failure waking the owner TWICE (field:
+# CI run 48201372217 at b76c8329, two delivered:true rows under one tid). The
+# guard is its own lock (est-sy342.64 A6: no transport under _NOTICE_CASCADE_-
+# LOCK, _NOTICE_DRAIN_LOCK or any ledger lock; this is the only lock a send
+# runs under), bounded (the wait reuses the transport's existing per-send join
+# ceiling — no new knob; on timeout fall open to today's send, the
+# Idempotency-Key law unchanged), and self-cleaning (the release removes the
+# entry, so the table is bounded by in-flight sends, never by notices sent).
+# Callers for DIFFERENT tids never wait on each other: one entry per id.
+_NOTICE_TID_CLAIMS_LOCK = threading.Lock()   # guards the table only, never transport
+_NOTICE_TID_CLAIMS = {}                      # (run name, tid) -> {"ev", "owner", "key"}
+
+
+def _notice_tid_guard(run, tid):
+    """Claim (run, tid) for one settled-check -> send -> append step, or wait
+    for the caller that beat us here (bounded) and return with the ledger moved
+    under it — the caller's own ledger re-read then answers the settled-
+    instance verdict, or sends because the first attempt ended undelivered
+    (the tri-state retry line stays open). Returns the claim for
+    _notice_tid_unguard, or None when the caller proceeds UNGUARDED: a wait
+    timeout (fail open, today's behaviour) or a same-thread re-entry (no
+    production path today; refuse to self-deadlock)."""
+    k = (run.name, tid)
+    deadline = time.monotonic() + _NOTICE_DRAIN_JOIN_TIMEOUT_S
+    while True:
+        with _NOTICE_TID_CLAIMS_LOCK:
+            ent = _NOTICE_TID_CLAIMS.get(k)
+            if ent is None:
+                ent = {"ev": threading.Event(),
+                       "owner": threading.get_ident(), "key": k}
+                _NOTICE_TID_CLAIMS[k] = ent
+                return ent
+            if ent["owner"] == threading.get_ident():
+                return None
+            ev = ent["ev"]
+        left = deadline - time.monotonic()
+        if left <= 0 or not ev.wait(left):
+            return None                      # fail open: send today's way
+
+
+def _notice_tid_unguard(claim):
+    """Release one claim: remove the entry, then wake every waiter so each
+    re-reads the ledger and the settled-instance answer (or the still-open
+    tri-state row) decides. Fail-raise-free like every notice seam — the
+    never-raises law is unchanged."""
+    if claim is None:
+        return
+    try:
+        with _NOTICE_TID_CLAIMS_LOCK:
+            if _NOTICE_TID_CLAIMS.get(claim["key"]) is claim:
+                del _NOTICE_TID_CLAIMS[claim["key"]]
+        claim["ev"].set()
+    except Exception:
+        pass
+
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
            retry_queued=None, tid_out=None, dead_end=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
@@ -3608,6 +3669,7 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
     mid-turn spool holds it and the settle row lands under the same tid). The
     never-raises law is unchanged."""
 
+    _tid_guard = None                          # est-sy342.94: the (run, tid) send claim
     try:
         if not run.is_dir():
             return
@@ -3649,6 +3711,16 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         tid = _wake_tid(run.name, event, disc)
         trio = _wake_subject_fields(run, key, node=node, graph=graph,
                                     rev=rev)
+        # est-sy342.94 (R1): the settled check -> send -> append for THIS
+        # (run, tid) is ONE step. A second caller for the same tid waits here
+        # (bounded, fail-open) and re-reads the ledger below: a settled first
+        # attempt answers the settled-instance verdict with zero rows and zero
+        # POSTs; an undelivered first attempt leaves the tri-state retry line
+        # open and proceeds exactly as before. Different tids never wait on
+        # each other. A6 (est-sy342.64) holds: this guard is its own lock and
+        # is the ONLY lock ever held across the transport — no cascade, drain
+        # or ledger lock is.
+        _tid_guard = _notice_tid_guard(run, tid)
         _rows, settled = _wake_ledger_read(run)
         # est-sy342.48 pass 2: a delivery already on disk outranks every
         # persisted report — reconcile the marker from the ledger rows this
@@ -3838,6 +3910,13 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         except Exception:
             pass
         return "undelivered"
+    finally:
+        # est-sy342.94: EVERY exit path — settled replay, funnel/gate/
+        # suppression skips, spooled, delivered, undelivered, prep failure —
+        # releases the (run, tid) send claim and wakes any waiter, which then
+        # re-reads the ledger and answers for itself. Unguard is fail-open, so
+        # the never-raises law is untouched.
+        _notice_tid_unguard(_tid_guard)
 
 _LOCK_FD = None  # kept open for process lifetime except a terminal handoff fence
 

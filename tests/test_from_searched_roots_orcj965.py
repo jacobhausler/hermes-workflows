@@ -27,6 +27,11 @@ resolve are DELETED. What remains, pinned here:
   * the plain shadow fact: when the discovery walk read a private file it could
     not use, the reply names that file and the walk's own reason (path + reason,
     no instruction what to run);
+  * the FALLBACK ARM of that fact (est-orcj9.592 item 4): when no quarantine record
+    resolves — a directory stands on the resolved path — the fail-open
+    os.path.exists probe names the path this lookup probed. That arm had no teeth
+    until test_directory_on_the_resolved_path_names_the_probed_file: deleting it
+    left this whole file green.
   * a denied packaged directory still yields the typed reply: the reply path
     performs no packaged stat at all, so nothing can raise on it.
 
@@ -347,6 +352,35 @@ class DoorSearchedRoots965(unittest.TestCase):
         # lookup says the lookup it ran. Neither says what to do next.
         self.assertIn("listing", r_lib.get("error", ""))
         self.assertIn("no library graph named 'general/decision-park'", r_run.get("error", ""))
+
+    def test_directory_on_the_resolved_path_names_the_probed_file(self):
+        # est-orcj9.592 item 4 — THE PIN FOR THE FALLBACK ARM. A directory stands
+        # at the resolved path (absurd input, but it is what a stray `mkdir`
+        # leaves behind). The walk reads it and quarantines it, so the record
+        # matches the ask; but `_lib_entry_path` answers None — a directory is not
+        # a file — so the reply can only name the path THIS lookup probed, through
+        # the fail-open `elif probed_paths and os.path.exists(...)` arm. Before
+        # this case existed, deleting that whole arm left this file green: the
+        # arm's only other route to a report is the `stuck and shelf_file` branch,
+        # which a directory cannot reach.
+        legacy = self._distinct_legacy()
+        standing = door.library_root() / "general" / "decision-park.json"
+        standing.mkdir(parents=True)
+        (standing / "inner.json").write_text(json.dumps(dict(G, name="inner")))
+        (self.packaged / "decision-park.json").write_text(json.dumps(dict(G, name="decision-park")))
+        with patch.object(door._common, "launch_runs_root", return_value=legacy.parent):
+            r = door.act_run({"from": "general/decision-park"})
+        self.assertEqual(r.get("error_class"), "library_not_found", r)
+        err = r.get("error", "")
+        # Named by the probed path itself, and not by the directory's contents —
+        # asserted FIRST so the mutation dies on this claim, not in the parser.
+        self.assertIn(f"; the private {standing} shadowed this lookup", err)
+        self.assertNotIn("inner.json", err)
+        searched, not_searched = _sections(err)
+        self.assertEqual(searched, [f"{door.library_root()} {RESOLVED_LABEL}",
+                                    f"{legacy} {LEGACY_LABEL}"])
+        self.assertEqual(not_searched, [f"{self.packaged} {PACKAGED_LABEL}"])
+        self.assertNoRecoveryCommand(err)
 
     def test_standing_hint_is_pinned_whole(self):
         # Comment 7484085531, live acceptance: "deleting only the `workflow

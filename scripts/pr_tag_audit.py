@@ -24,12 +24,24 @@ FAILS CLOSED:
 
 Exit 0 only when every documented open-PR tag points at a PR that is, in fact,
 still open AND no dispatched action claims unshipped. Usage:
-  python3 scripts/pr_tag_audit.py [--repo owner/name]
+  python3 scripts/pr_tag_audit.py [--repo owner/name] [--forge SERVER_URL]
+
+PR state comes from `gh pr view` by default. With `--forge SERVER_URL` it comes
+from that Forgejo/Gitea server's REST API instead (`GET
+/api/v1/repos/<owner>/<name>/pulls/<n>`), authenticated with the FORGE_TOKEN
+environment variable when set; no gh is needed. A forge CI job passes its own
+server URL, repository and job token, so the audit reads the forge's PRs with
+nothing broader than that job's token. Any HTTP or network failure is an
+unverifiable tag (exit 2), named with the status it got.
 """
 import importlib.util
+import json
+import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,8 +108,41 @@ def resolve_repo(argv_repo: str | None) -> str | None:
     return None
 
 
+def parse_argv(argv: list) -> tuple:
+    """(--repo value, --forge value); each flag takes the next word, any order."""
+    opts = {"--repo": None, "--forge": None}
+    for i, word in enumerate(argv):
+        if word in opts and i + 1 < len(argv):
+            opts[word] = argv[i + 1]
+    return opts["--repo"], opts["--forge"]
+
+
+def forge_state(server: str, repo: str, n: int, token: str | None) -> tuple:
+    """(OPEN|MERGED|CLOSED, None) from a Forgejo/Gitea pulls read, or
+    (None, why) when the state cannot be read: an unread state is never a guess."""
+    url = f"{server.rstrip('/')}/api/v1/repos/{repo}/pulls/{n}"
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"token {token}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+            pr = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        return None, f"forge answered HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return None, f"forge unreadable: {type(exc).__name__}"
+    if not isinstance(pr, dict):
+        return None, "forge reply is not a PR object"
+    if pr.get("merged") is True:
+        return "MERGED", None
+    state = str(pr.get("state", "")).upper()
+    if state in ("OPEN", "CLOSED"):
+        return state, None
+    return None, f"forge reply has no usable state ({pr.get('state')!r})"
+
+
 def main() -> int:
-    argv_repo = sys.argv[2] if len(sys.argv) > 2 and sys.argv[1] == "--repo" else None
+    argv_repo, forge = parse_argv(sys.argv[1:])
     # OFFLINE-decidable phases FIRST (adversary R8 @ bd5ed44): a shipped-row lie
     # and the tag inventory are decidable without repo resolution or gh, so they
     # must run BEFORE resolve_repo — otherwise a bare invocation (no --repo, no
@@ -148,10 +193,18 @@ def main() -> int:
         print_unverifiable("repo unresolved: no --repo and no git remote; pass --repo owner/name")
         return 2
     state_cache: dict[int, str | None] = {}
+    why_cache: dict[int, str] = {}
     gh_missing = False
+    forge_token = os.environ.get("FORGE_TOKEN") or None
 
     def state(n: int) -> str | None:
         nonlocal gh_missing
+        if forge:
+            if n not in state_cache:
+                state_cache[n], why = forge_state(forge, repo, n, forge_token)
+                if why:
+                    why_cache[n] = why
+            return state_cache[n]
         if n not in state_cache:
             if gh_missing:
                 return None
@@ -178,7 +231,8 @@ def main() -> int:
             elif s != "OPEN":
                 problems.append((rel, line_no, n, s))
     for rel, line_no, n in unverifiable:
-        why = ("gh binary not on PATH" if gh_missing
+        why = (why_cache.get(n, "forge unreadable") if forge
+               else "gh binary not on PATH" if gh_missing
                else "gh unavailable/unauthenticated?")
         print(f"{rel}:{line_no}: tag says open, PR #{n} — cannot verify state ({why}) — fail closed")
     for rel, line_no, n, s in problems:

@@ -2189,11 +2189,31 @@ def _lib_read(name, probed=None):
     if not p.exists():
         n = str(name or "").strip().lower()
         if n.startswith(_GENERAL_PREFIX) and LIB_OK.match(n[len(_GENERAL_PREFIX):]):
-            packaged = _packaged_general_root() / f"{n[len(_GENERAL_PREFIX):]}.json"
+            sub = n[len(_GENERAL_PREFIX):]
+            # est-orcj9.592: the SAME launch-root rule the bare spelling below
+            # applies (F1 #14) — the listing walks every private root, so a
+            # qualified ask that skipped the twin was listed with a `run
+            # from=general/<name>` command the lookup then refused. The twin
+            # stat is os.path like the packaged stat below (closing the HOLD on
+            # 2eef5b5): on Python <=3.13 pathlib re-raises EACCES, so a denied
+            # launch-root `library/general/` must fail closed to the packaged
+            # set — precedence for a readable twin is unchanged.
+            for twin in _library_roots()[1:]:
+                legacy = twin / _GENERAL_PREFIX / f"{sub}.json"
+                if probed is not None:
+                    probed.append(legacy)
+                if os.path.exists(str(legacy)):
+                    return legacy
+            packaged = _packaged_general_root() / f"{sub}.json"
             if packaged != p:
                 if probed is not None:
                     probed.append(packaged)
-                if packaged.exists():
+                # est-orcj9.592: os.path, not Path.exists() — on Python
+                # <=3.13 pathlib RE-RAISES EACCES, so a packaged root the
+                # process may not enter used to escape the door as a bare
+                # PermissionError instead of the typed nudge (3.14 only
+                # started suppressing it). os.path fails closed on any user.
+                if os.path.exists(str(packaged)):
                     return packaged
         elif LIB_OK.match(n):
             for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
@@ -2697,15 +2717,25 @@ def _library_rows():
                 continue
             seen.add(name)
             rel = str(p.relative_to(root))
+            unreadable = None
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
+            except OSError as e:
+                # est-orcj9.592: a file the walk could not READ is not a file with
+                # bad CONTENTS. Folding the OSError into `data = None` let
+                # library_entry(None) answer `invalid: not a JSON object` for a
+                # mode-000 override, so the `invalid: unreadable` default below
+                # never fired. Name the real error, and the REAL path: `id` is
+                # root-relative, so a twin-shelf override is otherwise unfindable.
+                data, unreadable = None, f"invalid: unreadable: {e.strerror or e}: {p}"
+            except ValueError:
+                data = None           # bad JSON / wrong shape: the normalizer's own reason
             entry = _common.library_entry(data)
             if "graph" not in entry:
                 skipped.append(rel)
                 quarantined.append({"id": rel, "name": name,
-                                    "reason": entry.get("invalid", "invalid: unreadable")})
+                                    "reason": unreadable
+                                    or entry.get("invalid", "invalid: unreadable")})
                 continue
             graph = entry["graph"]
             # est-2ek.1.828 (owner ruling 16, proposal
@@ -2768,7 +2798,11 @@ def _lib_entry_path(name):
     rel = str(name) + ".json"
     for root in _library_roots():
         p = root / rel
-        if p.is_file():
+        # est-orcj9.592: os.path.isfile, not Path.is_file() — on Python <=3.13
+        # pathlib re-raises EACCES, so a `library/general/` that is listable but
+        # not searchable turned this listing-side probe into a bare
+        # PermissionError out of the door. os.path fails closed on any user.
+        if os.path.isfile(str(p)):
             return p
     return None
 
