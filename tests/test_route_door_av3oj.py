@@ -382,13 +382,28 @@ class RawCatalogProviderPin(unittest.TestCase):
     `yardlocal`. `anthropic` is then a vendor namespace inside the aggregator's ids:
     neither authenticated nor configured. It must NOT pass the door as an explicit
     `provider:` pin (it is not a provider claim until someone authenticates it), while
-    the stock `openrouter` pin (a seat alias prefix here) and an unsplit
-    `anthropic/…` model literal keep passing."""
+    the stock `openrouter` pin and an unsplit `anthropic/…` model literal keep passing.
+
+    HOLD 7538913019 (item 2b): the seat here is the reviewer's OWN seat, not a friendlier
+    one — `providers:` = `yardlocal` only and NO `openrouter/` alias, so an
+    `openrouter` pin can pass on exactly one thing: the authenticated row's own slug.
+    The previous fixture seat carried `worker: openrouter/qwen38-next`, which let the
+    leg pass off the seat-alias prefix and hid the regression. The default row is the
+    shape the installed core actually answers with (46 `vendor/model` ids, one of them
+    `openrouter/pareto-code`, i.e. the aggregator's own slug appears as a vendor
+    namespace of its own row); the second leg drops that model, so nothing in the
+    vendor set can carry the pin either."""
 
     ROWS = [{"slug": "openrouter", "name": "OpenRouter", "source": "built-in",
-             "models": ["anthropic/claude-sonnet-4.5", "meta-llama/llama-3.3-70b-instruct"]}]
-    CFG = {"model": {"default": "seat-default",
-                     "aliases": {"worker": "openrouter/qwen38-next"}},
+             "models": ["anthropic/claude-sonnet-4.5", "meta-llama/llama-3.3-70b-instruct",
+                        "openrouter/pareto-code"]}]
+    # The same authenticated aggregator with no model in its own namespace: `openrouter`
+    # is then in NO vendor set, and only the row's own slug can route the stock pin.
+    ROWS_WITHOUT_SELF_NAMESPACE = [{"slug": "openrouter", "name": "OpenRouter",
+                                    "source": "built-in",
+                                    "models": ["anthropic/claude-sonnet-4.5",
+                                               "meta-llama/llama-3.3-70b-instruct"]}]
+    CFG = {"model": {"default": "seat-default", "aliases": {}},
            "providers": {"yardlocal": {"name": "Yard Local"}}}
 
     def setUp(self):
@@ -401,8 +416,7 @@ class RawCatalogProviderPin(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         (self.home / "config.yaml").write_text(
-            "model:\n  default: seat-default\n  aliases:\n"
-            "    worker: openrouter/qwen38-next\n"
+            "model:\n  default: seat-default\n"
             "providers:\n  yardlocal:\n    name: Yard Local\n")
         (self.home / "workflows").mkdir(exist_ok=True)
         # The core catalog seam is faked at the MODULE level: raw rows ride through
@@ -463,11 +477,42 @@ class RawCatalogProviderPin(unittest.TestCase):
         self.assertIs(True, self.catalog_kw.get("non_blocking_catalogs"))
         self.assertIs(False, self.catalog_kw.get("probe_custom_providers"))
 
-    def test_stock_openrouter_pin_still_passes(self):
+    def _assert_stock_pin_passes(self):
         n = agent_node("a", provider="openrouter", model="qwen38-next")
+        before = len(self.pings)
         out = door.act_run({"graph": {"name": "raw-ok", "nodes": [n]}, "dry_run": True})
-        self.assertIsNone(out.get("error"), out)
-        self.assertEqual("openrouter", n["provider"], n)
+        self.assertIsNone(out.get("error"), out)                  # the door did not refuse
+        self.assertEqual("openrouter", n["provider"], n)          # and did not rewrite the pin
+        self.assertEqual(before + 1, len(self.pings),             # one launch ping, no refusal ping
+                         f"expected one ping for the accepted pin: {self.pings}")
+        return out
+
+    def test_stock_openrouter_pin_still_passes(self):
+        """The reviewer's seat exactly: an OpenRouter credential whose row carries
+        `openrouter/pareto-code` (so `openrouter` sits in the vendor set as a namespace
+        of its OWN row), `providers:` = `yardlocal`, and NO `openrouter/` alias. The pin
+        rides the authenticated row's own slug — origin/main launches this."""
+        self._assert_stock_pin_passes()
+
+    def test_stock_openrouter_pin_passes_with_no_self_namespaced_model(self):
+        """The same seat with the row's `openrouter/…` model removed: nothing in the
+        vendor set can carry the pin, so only the aggregator's OWN slug can. The control
+        that keeps the cure from being "vendors are provider pins after all" —
+        `anthropic` stays refused on the very same seat, listed as a vendor namespace."""
+        self.ROWS = self.ROWS_WITHOUT_SELF_NAMESPACE
+        self._assert_stock_pin_passes()
+        err_stream = io.StringIO()
+        with redirect_stderr(err_stream):
+            refused = door.act_run({"graph": {"name": "raw-vendor", "nodes": [
+                agent_node("b", provider="anthropic", model="claude-x")]},
+                "dry_run": True})
+        self.assertIn("provider_unrouted at submit", refused.get("error") or "", refused)
+        seen = err_stream.getvalue()
+        providers_cat = seen.split("providers:", 1)[1].split("vendor namespaces", 1)[0]
+        vendor_cat = seen.rsplit("vendor namespaces", 1)[1]
+        self.assertIn("openrouter", providers_cat, seen)      # the slug is a PROVIDER
+        self.assertIn("anthropic", vendor_cat, seen)          # the vendor is not
+        self.assertNotIn("openrouter", vendor_cat, seen)      # never both, on this seat
 
     def test_vendor_model_literal_still_passes_unsplit(self):
         self.record = {"provider": "", "model": "anthropic/claude-sonnet-4.5"}

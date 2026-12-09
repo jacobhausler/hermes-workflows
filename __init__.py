@@ -1987,12 +1987,15 @@ def _credentialed_provider_catalog():
     probes) so a degraded provider cannot stall a submit.
 
     A routing AGGREGATOR — a row whose whole catalog is `vendor/model` ids (openrouter
-    class, and this estate's Portal row) — is NOT returned as a provider id:
-    est-2ek.1.46's exclusion says an aggregator's vendor/model namespace is not a provider
-    claim. Its vendor prefixes come back in the second set instead, so the door can PASS an
-    aggregator `vendor/model` literal (the `anthropic/…` class) while estate code keeps
-    refusing to SPLIT it. Both halves are read from the rows — no provider name is pinned
-    in this file.
+    class, and this estate's Portal row) — comes back in BOTH sets: its own slug is a
+    credentialed provider id (the seat holds a credential for the aggregator, so
+    `provider: openrouter` is a provider claim core can route — hold 7538913019 item 2b,
+    a regression from origin/main), while its `vendor/…` prefixes come back in the second
+    set alone, because an aggregator's vendor namespace is not a provider claim
+    (est-2ek.1.46's exclusion). The door therefore PASSES an aggregator `vendor/model`
+    literal (the `anthropic/…` class) and still refuses `provider: anthropic` on an
+    aggregator-only vendor, while estate code keeps refusing to SPLIT either. Both halves
+    are read from the rows — no provider name is pinned in this file.
     """
     as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
@@ -2012,10 +2015,9 @@ def _credentialed_provider_catalog():
         models = [str(mid).strip().lower() for mid in ((row or {}).get("models") or [])
                   if str(mid).strip()]
         compounds = [mid for mid in models if "/" in mid]
+        ids.add(slug)                             # an authenticated row is a credential, any shape
         if models and len(compounds) == len(models):
             vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
-        else:
-            ids.add(slug)
     return ids, vendors, {"source": "core list_authenticated_providers", "as_of": as_of}
 
 def _configured_provider_ids():
