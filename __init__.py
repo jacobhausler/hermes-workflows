@@ -7456,7 +7456,9 @@ def _notice_compaction(session_id=None, old_session_id=None, **_):
 # Python API itself can still erase state), every parse-ambiguous shape fails OPEN,
 # and only the shapes the deletion law forbids are refused: a '..' chain, a
 # wildcard, a shell variable, or a home-relative target, or a target that resolves
-# outside the session's own writable root (lexical containment, no fs truth).
+# outside the session's own writable root (lexical containment, no fs truth). A
+# `background: true` call is refused by the same law: the flag must not launder
+# the incident command past the veto.
 
 _DELETE_FENCE_WRAPPERS = frozenset(("sudo", "doas", "env", "nohup", "time", "command",
                                     "exec", "xargs", "sh", "bash", "zsh", "dash"))
@@ -7728,8 +7730,6 @@ def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
         root = os.path.normpath(root) if root else ""
         cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
                                 or os.getcwd()))
-        if args.get("background"):
-            return None  # backgrounded probes run detached; the same law is prose there
         import shlex
         try:
             toks = shlex.split(command)

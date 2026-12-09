@@ -18,7 +18,8 @@ work dir. The runner's spawn pins (HERMES_WF_RUN_DIR +
 HERMES_WRITE_SAFE_ROOT_EXTRA) ride as a second source for CLI-spawned,
 non-gateway children. An unresolvable session rides: NON-WORKFLOW sessions are
 untouched. The fence is a guard, not a sandbox: text-matching over shell prose,
-fail-open on parse ambiguity.
+fail-open on parse ambiguity. A `background: true` call is refused by the same
+law — the flag must not launder the incident command past the veto.
 
 Run: python3 tests/test_lane_delete_fence_sy342_74.py
 """
@@ -163,6 +164,8 @@ try:
           not refused_s("rm -rf ../../*", "local-orphan"))
     check("S7 the operator's own session is never fenced (plain title, empty env)",
           not refused_s("rm -rf ../../*", "local-op"))
+    check("BG2 served route: background: True refuses too (no background exemption on either gate source)",
+          refused_s("rm -rf ../../*", "local-child", background=True))
     os.environ["HERMES_WF_RUN_DIR"] = str(RUN)
     os.environ["HERMES_WRITE_SAFE_ROOT_EXTRA"] = str(WD)
     os.environ["TERMINAL_CWD"] = str(WD)
@@ -197,6 +200,10 @@ try:
           refused("sh -c 'rm -rf ../../*'"))
     check("B14 refuses `rm -rf \"src/..\"` (quoted dot-dot via naive fallback)",
           refused("rm -rf \"src/.."))
+    check("BG1 refuses the incident shape with background: True (the ruling's command is not laundered by the flag)",
+          refused("rm -rf ../../*", background=True))
+    check("BG3 background: True does not blanket-refuse (literal in-root delete rides)",
+          not refused("rm -rf ./scratch/junk", background=True))
 
     # ---- C: own-scratch deletions still ride ---------------------------------
     check("C1 allows `rm -rf ./scratch/junk` (literal, inside the root)",
