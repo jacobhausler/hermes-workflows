@@ -171,6 +171,17 @@ Legs:
       never closes and trips the read-cap bail with `report` still pending;
       with the cure the face settles `exhausted`, the frozen cone is
       released, `report` runs and the run closes `done`.
+  (q) the same face anchored on the SUPERSEDED commit (B1 of the HOLD at
+      bf5d9dfa): the fixer was `done` when the face anchored, then a sibling
+      carrier's re-drive pruned it to a committed `skipped` — same board
+      meaning as (p), anchor `_h != replaces`. At bf5d9dfa the settle did not
+      fire (it required the anchor to BE the skip), the face fell through to
+      the waiting arm, and the run closed `interrupted / graph stuck` with
+      `report` never run — record for record the hosted leg-K red (run
+      48383010038, shard 7). Operator ruling: a fixing face whose fixer has
+      committed a skip is the same meaning whatever the anchor; settle it.
+      Red at bf5d9dfa (deterministic stuck close), green with the widened
+      settle, inside the same read budget.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -1717,11 +1728,22 @@ SC = [{"id": "A", "type": "agent", "goal": "a-work"},
 _sc_byid = {n["id"]: n for n in SC}
 
 
-def _seed_face(r):
+def _seed_face(r, anchor):
+    """Legs (p)/(q): A done-approve, T a COMMITTED `skipped` (its `when` is
+    false), C2 done-HOLD, and a `fixing` face C2->T. `anchor` picks the
+    commit `replaces` hashes: "match" — the skip itself; "miss" — T's
+    earlier `done`, superseded when the prune landed after the face
+    anchored."""
     wf.save_node(r, _sc_byid["A"], _sc_byid,
                  {"status": "done", "ms": 0,
                   "output": {"verdict": "approve", "must_fix": [],
                              "summary": "", "lines_changed": 0}})
+    _old = None
+    if anchor == "miss":
+        wf.save_node(r, _sc_byid["T"], _sc_byid,
+                     {"status": "done", "ms": 0,
+                      "output": {"verdict": "fixed", "summary": "round-1 fix"}})
+        _old = wf._rework_rec_hash(r, "T")
     wf.save_node(r, _sc_byid["T"], _sc_byid, {"status": "skipped", "ms": 0})
     wf.save_node(r, _sc_byid["C2"], _sc_byid,
                  {"status": "done", "ms": 0,
@@ -1730,7 +1752,7 @@ def _seed_face(r):
     wf._rework_face_save(r, "C2", {
         "to": "T", "max_iters": 3, "round": 2, "phase": "fixing",
         "efp": wf.efp(_sc_byid, _sc_byid["C2"], memo={}),
-        "replaces": wf._rework_rec_hash(r, "T"),
+        "replaces": _old if anchor == "miss" else wf._rework_rec_hash(r, "T"),
         "feedback": {"verdict": "hold", "must_fix": ["m2#r2"], "summary": ""},
         "history": [{"round": 0, "verdict": "hold", "at": 0},
                     {"round": 1, "verdict": "hold", "at": 0}],
@@ -1739,7 +1761,7 @@ def _seed_face(r):
 
 root, runs, perr, preads = drive_bounded("face_skip_anchor_77",
                                          [dict(n) for n in SC], 600,
-                                         pre=_seed_face)
+                                         pre=lambda r: _seed_face(r, "match"))
 o = observe(root, runs, "face_skip_anchor_77")
 rp = runs / "face_skip_anchor_77"
 exit_p = json.loads((rp / "runner_exit.json").read_text()) \
@@ -1769,6 +1791,40 @@ check("legP the settle is the ONLY thing that moved: one exhausted stamp, no "
       not starts_p["T"]
       and len(ev_ix(o["ev"], "agent.skipped", node="T")) == 0,
       (starts_p, len(ev_ix(o["ev"], "agent.skipped", node="T"))))
+shutil.rmtree(root, ignore_errors=True)
+
+root, runs, qerr, qreads = drive_bounded("face_skip_anchor_77_miss",
+                                         [dict(n) for n in SC], 600,
+                                         pre=lambda r: _seed_face(r, "miss"))
+o = observe(root, runs, "face_skip_anchor_77_miss")
+rq = runs / "face_skip_anchor_77_miss"
+exit_q = json.loads((rq / "runner_exit.json").read_text()) \
+    if (rq / "runner_exit.json").exists() else {}
+starts_q = {n: len(ev_ix(o["ev"], "node.started", node=n))
+            for n in ("A", "T", "C2", "report")}
+recs_q = {n["id"]: wf.node_rec(rq, n, _sc_byid)[0] for n in SC}
+check("legQ a `fixing` face anchored on the fixer's SUPERSEDED `done` settles "
+      "on the committed skip just the same: the run closes inside the read "
+      "budget with `report` done and the face settled `exhausted` — red at "
+      "bf5d9dfa (closes `interrupted / graph stuck`, report `pending`: the "
+      f"hosted leg-K red, run 48383010038 shard 7); cap 600, observed "
+      f"{qreads} reads, {starts_q}, {recs_q}",
+      qerr is None and qreads < 600 and o["status"] == "done"
+      and exit_q.get("reason") == "done"
+      and recs_q == {"A": "done", "T": "skipped", "C2": "done",
+                     "report": "done"}
+      and not (rq / "rework" / "C2.json").exists()
+      and (wf.node_rec(rq, _sc_byid["C2"], _sc_byid)[1] or {}
+           ).get("rework", {}).get("settled") == "exhausted"
+      and len(ev_ix(o["ev"], "node.rework_exhausted", node="C2")) == 1
+      and starts_q == {"A": 0, "T": 0, "C2": 0, "report": 1},
+      (qerr, qreads, o["status"], exit_q.get("reason"), recs_q, starts_q))
+check("legQ the settle is the only thing that moved: no re-drive of the "
+      "skipped fixer (`node.started` never names T) and no `agent.skipped` "
+      "storm — the anchor relation decided nothing",
+      not starts_q["T"]
+      and len(ev_ix(o["ev"], "agent.skipped", node="T")) == 0,
+      (starts_q, len(ev_ix(o["ev"], "agent.skipped", node="T"))))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")

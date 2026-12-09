@@ -4625,24 +4625,34 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 log(run, "node.rework_aborted", node=nid, to=tgt,
                     round=face["round"], why="rework target failed")
                 continue
-            if st_t == "skipped" and _h == face.get("replaces"):
-                # est-sy342.77 (B1, HOLD 7561446440): the anchor IS the fixer's
-                # committed skip (a sibling carrier's re-drive flipped the
-                # fixer's `when` while this face sat in fixing). The re-drive
-                # below cannot move that anchor: the unlink lands the same false
-                # `when`, which re-commits a byte-identical skip (no output, efp
-                # unchanged), so the anchor matches again EVERY pass, no round
-                # advances, and the pass ends at the ready arm's `return "pass"`
-                # with nothing launchable — the #804 mf1 bound below the gate
-                # decision is never reached and the pump never closes the run
-                # (16,236 `agent.skipped` rows in one leg K trip; the same cap
-                # trip lands on origin/main's engine, so the face predates this
-                # PR). A standing HOLD whose fixer can no longer run is the
-                # iteration bound in all but name: settle EXHAUSTED (the stamp
-                # is what keeps the durable HOLD from reopening the loop) and
-                # restore the cone the branch froze above, so this pass's ready
-                # pick releases the downstream chain instead of falling through
-                # stuck over a frozen board.
+            if st_t == "skipped" and _h is not None:
+                # est-sy342.77 (B1, HOLDs 7561446440 + 7564106786): the fixer
+                # has COMMITTED a skip — whatever the face's anchor is. The
+                # anchor may sit on the fixer's EARLIER commit (the face
+                # anchored while the fixer was `done`, then a sibling carrier's
+                # re-drive flipped its `when` and the prune landed the skip):
+                # same board meaning, same settle. Neither anchor moves under a
+                # re-drive: the unlink lands the same false `when`, which
+                # re-commits a byte-identical skip (no output, efp unchanged),
+                # so a skip-anchored face matches again EVERY pass, no round
+                # advances, and the pass ends at the ready arm's `return
+                # "pass"` with nothing launchable (16,236 `agent.skipped` rows
+                # in one leg K trip; the same cap trip lands on origin/main's
+                # engine, so the face predates this PR), while a superseded-
+                # anchored face fell through to the waiting arm below and held
+                # the durably skipped fixer `running` forever — the run closed
+                # `graph stuck` and never reached `report` (the hosted leg-K
+                # red, run 48383010038 shard 7; legQ reproduces it). A standing
+                # HOLD whose fixer can no longer run is the iteration bound in
+                # all but name: settle EXHAUSTED (the stamp is what keeps the
+                # durable HOLD from reopening the loop) and restore the cone
+                # the branch froze above, so this pass's ready pick releases
+                # the downstream chain instead of falling through stuck over a
+                # frozen board. `_h is not None` is the COMMITTED guard: a
+                # `skipped` pass state whose record vanished after the pass-
+                # head derivation (a sibling's settle unlinked it this pass)
+                # stays on the waiting path and re-derives to its truth next
+                # pass.
                 face["snapshot"] = {"status": "skipped"}
                 _rework_settle(run, n, rs.byid, face, "exhausted", inter)
                 _rework_unfreeze(run, rs, states, cone, nid)
@@ -4662,10 +4672,12 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 _rework_invalidate(run, states, inter | {nid})
                 _rework_face_save(run, nid, face)
                 continue
-            # Target gone (a sibling carrier's re-drive unlinked it) or skipped:
-            # honest waiting — the unlink already pending re-drives it, and the
-            # next commit re-anchors every fixing face by hash mismatch, so no
-            # per-carrier re-drive race can strand it.
+            # Target gone (a sibling carrier's re-drive or settle unlinked it
+            # after the pass-head derivation) or re-pending: honest waiting —
+            # the unlink already pending re-drives it, and the next commit
+            # re-anchors every fixing face by hash mismatch, so no per-carrier
+            # re-drive race can strand it. A COMMITTED skipped fixer never
+            # reaches here (the settle arm above owns it; `_h is not None`).
             if states.get(tgt) != "pending":
                 states[tgt] = "running"
             states[nid] = "running"
