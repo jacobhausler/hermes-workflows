@@ -73,7 +73,11 @@ class QuorumCauseGuard(unittest.TestCase):
                if not k.startswith(("HERMES_WF_", "HERMES_SESSION_", "HERMES_UI_SESSION_"))}
         env.update(HERMES_HOME=str(self.home), WF_RUNS_ROOT=str(self.home / "runs"),
                    HERMES_WF_HERMES_BIN=str(self.bin), PYTHONDONTWRITEBYTECODE="1",
-                   WORKFLOW_MAX_SEATS="0")
+                   WORKFLOW_MAX_SEATS="0",
+                   # est-40zxg.22 B3: this file pins quorum kill-cause law (a
+                   # RUNNING straggler); the pool-wide spacing legs live in
+                   # tests/test_spawn_spacing_40zxg22.py
+                   WORKFLOW_SPAWN_SPACING_S="0")
         self.env = patch.dict(os.environ, env, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
