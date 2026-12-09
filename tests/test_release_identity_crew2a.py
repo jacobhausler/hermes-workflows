@@ -321,6 +321,13 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # authoring surface in when/inputs — new atom => feature
                        # floor. Retires itself when the next cut folds the fragment.
                        "831": "minor",
+                       # est-av3oj (#889): W3-S1 door unit — the submit door gains a new
+                       # refusal class (`provider_unrouted at submit`) and both
+                       # route-unavailable refusals gain provenance fields. New door
+                       # behaviour, no authoring-grammar change => feature floor, per the
+                       # plan's "ships in the next 2.x minor" row. Retires itself when the
+                       # next cut folds the fragment.
+                       "889": "minor",
                        # est-b9s2o (#912): the dispatch door verb is new authoring
                        # and operator surface — new action + param keys => feature
                        # floor. Retires itself when the next cut folds the fragment.

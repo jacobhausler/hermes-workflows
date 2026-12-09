@@ -42,6 +42,11 @@ the status tally, stdout, and the POSTs the owner's core received):
   * Any other undelivered miss reports the loss exactly as main did:
     notice.drop, marker outcome "dropped", no retry handle, and the
     finalize line carries notice_drop=<real class>.
+  * (est-sy342.90) A runner killed AFTER the durable gate.held commit but
+    BEFORE the queued announce executes loses nothing: the boot pass re-requests
+    the ONE bounded drain and the announce lands under the SAME B3 instance id
+    — exactly one POST, exactly one delivered:true row (no loss, no double).
+    WF_SY34290_RESTART=lose|double inverts the claim for the reversal proof.
 
 Run: cd tests && python3 test_notice_deferred_handoff_sy342.py
 """
@@ -1484,6 +1489,121 @@ check("12 a POST made with an empty script is still counted at the fake's "
       and w12[-1].get("error_class") == "notify_prep"
       and "notify-prep: AssertionError" in w12[-1].get("error", ""),
       f"{v12} {POSTED[-1:]} {w12[-1:]}")
+
+# ---------------- 13. est-sy342.90: restart between the durable gate.held
+# commit and the queued announce: EXACTLY ONCE — no loss, no double. The
+# #890 review's second banked gap: the announce rides the in-process drain
+# slot, so a runner killed after the held face commits but before the queued
+# announce executes must still get the wake out on the boot pass — under the
+# SAME B3 instance id, exactly one POST, exactly one delivered:true row. The
+# held face (byte-shape of the pass-head site's commit) is the durable pending
+# fact; the re-request below is what the boot pass does when the process-local
+# _announced_holds is empty again. WF_SY34290_RESTART=lose|double inverts the
+# claim (no re-drive at restart / a second POST under the same tid) — the
+# acceptance reversal this leg must show.
+import threading
+import time
+_MUT13 = os.environ.get("WF_SY34290_RESTART", "")    # "" | lose | double
+r13 = mk_run("hold-restart-once")
+(r13 / "run.json").write_text(json.dumps(
+    {"owner": {"session_id": "restart-sy342-90", "platform": "local"}}))
+_g13 = NODES[0]
+_efp13 = wf.efp({"g1": _g13}, _g13)
+_key13 = f"g1:{_efp13}"
+# The pass-head site's durable commit, byte-for-byte shape:
+(r13 / "gates" / "g1.held.json").write_text(json.dumps(
+    {"since": 1.0, "_def": _efp13, "fp_rule_version": wf.FP_RULE_VERSION}))
+tid13 = _wake_tid_of(r13, "gate.held", _key13)
+ENTERED13 = threading.Event()
+RELEASE13 = threading.Event()
+DONE13 = threading.Event()
+CALLS13 = {"n": 0}
+class F13:
+    SCHEMA = "fake-native/v1"
+    def deliver(self, sid, text, tid, home):
+        if sid != "restart-sy342-90":            # never reached: r13-scoped
+            act = QUEUE.pop(0) if QUEUE else "retry"
+            POSTED.append({"tid": tid, "outcome": act})
+            if act == "deliver":
+                return {"outcome": "delivered", "admission_id": "adm-fake-13x",
+                        "status": "queued"}
+            return {"outcome": "retry", "reason": "session_busy"}
+        CALLS13["n"] += 1
+        if CALLS13["n"] == 1:                    # the announce the kill eats
+            ENTERED13.set()
+            RELEASE13.wait(8)
+            if _MUT13 != "double":
+                raise ConnectionError("fixture: SIGKILL before the send settled")
+        POSTED.append({"tid": tid, "outcome": "deliver"})
+        if CALLS13["n"] == 1:
+            DONE13.set()                         # the ghost's POST landed
+        return {"outcome": "delivered", "admission_id": "adm-fake-13",
+                "status": "queued"}
+wf._native_wake = lambda: F13()
+with redirect_stdout(io.StringIO()):
+    wf._notice_drain_request(r13, graph={"nodes": NODES},
+                             announce=(_key13, "g1"))
+assert ENTERED13.wait(5)                         # the queued announce reached the transport
+# KILL: the process dies after the durable commit, send still unsent. The
+# in-process slot is the only home of the pending announce — drop it.
+wf._NOTICE_DRAINS.pop(str(r13), None)
+if _MUT13 != "double":
+    RELEASE13.set()                              # wakes the dying send to raise
+    _end = time.monotonic() + 5                  # sync on the fail-open row
+    while not wake_rows(r13) and time.monotonic() < _end:
+        time.sleep(0.02)
+_kill_rows = wake_rows(r13)
+_kill_posts = [p for p in POSTED if p["tid"] == tid13]
+check("13 the kill point is real: the dying attempt left one delivered:false "
+      "row and ZERO POSTs the core observed — only the durable held face "
+      "survived on disk (no loss was sealed by an in-memory promise)",
+      _kill_posts == [] and len(_kill_rows) == 1
+      and _kill_rows[0].get("delivered") is False
+      and _kill_rows[0].get("event") == "gate.held"
+      and (r13 / "gates" / "g1.held.json").exists(),
+      str((_kill_rows, POSTED[-2:])))
+# RESTART: the boot pass reaches the announce site again (process memory
+# empty; held face efp-valid) and re-requests the ONE bounded drain.
+with redirect_stdout(io.StringIO()):
+    if _MUT13 != "lose":
+        wf._notice_drain_request(r13, graph={"nodes": NODES},
+                                 announce=(_key13, "g1"))
+    wf._notice_drain_join(r13, timeout=10)
+if _MUT13 == "double":
+    RELEASE13.set()                              # the ghost POSTs only now
+    DONE13.wait(5)
+check("13 restart delivers the announce EXACTLY ONCE: one POST under the "
+      "B3 instance id across the kill (no loss), never a second POST with "
+      "the same tid (no double)",
+      [p["outcome"] for p in POSTED if p["tid"] == tid13] == ["deliver"],
+      str([p for p in POSTED if p["tid"] == tid13]))
+_rows13 = rows_for(r13, "gate.held")
+check("13 the ledger settles on one delivered row under the original id: "
+      "first row delivered:false (the killed attempt), last row "
+      "delivered:true with id == the pre-restart tid, exactly one true row",
+      len(_rows13) >= 2 and _rows13[0].get("delivered") is False
+      and _rows13[-1].get("delivered") is True
+      and _rows13[-1].get("id") == tid13
+      and sum(1 for w in _rows13 if w.get("delivered") is True) == 1,
+      str([{k: w.get(k) for k in ("id", "delivered")} for w in _rows13]))
+check("13 the delivery leaves no unresolved miss across the restart and the "
+      "tally agrees: no marker row outlives the delivery un-delivered (the "
+      "notify_prep fail-open books no report row at all), the instance "
+      "counted once delivered, no drop suffix on the verdict line",
+      (not marker(r13) or all(m.get("outcome") == "delivered" for m in marker(r13)))
+      and (lambda t: t.get("delivered") == 1 and t.get("missed") == 0
+           and t.get("unsettled") == 0)(wfcommon.wake_tally(r13))
+      and wf._notice_drop_suffix(r13) == "",
+      str((marker(r13), wfcommon.wake_tally(r13))))
+_np13, _nr13 = len(POSTED), len(wake_rows(r13))
+with redirect_stdout(io.StringIO()):
+    v13 = wf.notify(r13, "gate.held", key=_key13, node="g1")
+check("13 a third pass over the settled instance costs ZERO POSTs and zero "
+      "rows (the no-double law is the settled-id dedupe, not timing)",
+      v13 == "delivered" and len(POSTED) == _np13
+      and len(wake_rows(r13)) == _nr13,
+      f"{v13} {POSTED[_np13:]}")
+wf._native_wake = lambda: FakeNative()
 
 shutil.rmtree(HOME, ignore_errors=True)
 print("EXIT " + ("0" if ok else "1"))
