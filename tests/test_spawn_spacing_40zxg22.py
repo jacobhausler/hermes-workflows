@@ -130,6 +130,16 @@ def disarm_stamp():
     STAMP.write_text(f"{time.time() - 10.0:.3f}\n")
 
 
+def use_default_knob():
+    """R2 (est-40zxg.22 closing pass 3): scripts/suite.py now pins
+    WORKFLOW_SPAWN_SPACING_S=0 in every case's env — the suite owns the pacing
+    the tests see. Every leg that asserts the SHIPPED DEFAULT pops the knob
+    itself, before it builds any child env, so no parent value can decide a
+    default leg regardless of leg order. The import-time pop stays; this makes
+    each default leg self-contained."""
+    os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+
+
 def gate(run, wall=60.0, i=0, spawn=1, abort=lambda: False):
     t0 = time.time()
     r = wfmod._door_gate_wait(run, NODE, i, spawn, wall, abort)
@@ -156,6 +166,7 @@ def wait_rows(run):
 
 
 # ---------------- S1 default-on: first passes, second waits, ledger loud ----
+use_default_knob()   # R2: this leg tests the shipped default, not a parent's pin
 run1 = fresh_run("s1")
 use_seats("s1")
 r, dt1, end1 = gate(run1, i=0)
@@ -197,6 +208,7 @@ la, lb = RUNS / "s2a", RUNS / "s2b"
 la.mkdir()
 lb.mkdir()
 use_seats("s2")
+use_default_knob()   # R2: the children must space at the default, not a suite pin
 env = dict(os.environ, HW_BUILD=str(BUILD))
 pa = subprocess.Popen([sys.executable, "-c", CHILD], env=dict(env, HW_RUN=str(la)),
                       stdout=subprocess.PIPE, text=True)
@@ -231,6 +243,7 @@ check("S2e still exactly one new seats-dir file after the cross-process fan",
 # owed-nothing call to 0.657 s and reddened a correct leg. The door records a
 # wait decision (door.spacing / door.park) whenever it makes a spawn wait;
 # no row plus no refusal IS the fail-open.
+use_default_knob()   # R2: S3b/S3c assert the default's reservation — self-contained
 run3 = fresh_run("s3")
 use_seats("s3")
 STAMP.write_text("not-a-float\n\n")
@@ -274,6 +287,9 @@ check("S4c a negative knob is off, not an exception or a wait",
 os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
 
 # ---------------- S5 off hatch and knob parsing ------------------------------
+use_default_knob()   # R2: S5c asserts garbage-reads-as-the-shipped-default —
+# the leg sets its own knob value from here on, so no parent value can ride in
+# and answer for the default.
 os.environ["WORKFLOW_DOOR"] = "off"
 run5 = fresh_run("s5")
 use_seats("s5")
@@ -305,6 +321,7 @@ os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
 # gaps 0.000 s, inside the interval the stamp exists to enforce. The
 # reservation is now the LAST act before admit, so behind the hold the
 # admits still serialize at the interval.
+use_default_knob()   # R2: S6 asserts the default interval against the hold — self-contained
 run6 = RUNS / "s6"
 run6.mkdir()
 use_seats("s6")
