@@ -597,6 +597,36 @@ def row_K3_account_tree(home):
         p.wait()
 
 
+def row_R6x_range_bound(home):
+    """F6 (carry of hold 7542353791): `_end_run_turns` must dial THIS run's
+    open rows only. The old `title LIKE 'wf:<run>:%'` scan let LIKE's `_`
+    match any byte — a sibling run whose segment differs exactly at the
+    underscore position (`aaXbb` under run `aa_bb`) — and LIKE is
+    case-insensitive, so an upper-case sibling matched too. The >= / < prefix
+    range (the shape _lane_turn_rows already used) is exact on both counts."""
+    db = make_db(home)
+    own = "wf:aa_bb:w:11223344.nonce01#a0"
+    sibling_us = "wf:aaXbb:w:55667788.nonce02#a0"    # differs at the `_` slot
+    sibling_uc = "wf:AA_BB:w:99aabbcc.nonce03#a0"    # case-only sibling
+    for t in (own, sibling_us, sibling_uc):
+        put_row(db, t, api=3)
+    r = run_dir(home, "aa_bb")                       # run segment == dir name
+    owner = FakeOwner(db, own, settle=True)
+    meta = meta_for(r)
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        wf._end_run_turns(meta, "test")
+    check("R6x the run-exit dial names only THIS run's open row",
+          owner.dials == ["s-" + own], repr(owner.dials))
+    check("R6x the underscore sibling run keeps its open row",
+          get_row(db, sibling_us)[1] is None and ("s-" + sibling_us) not in owner.dials,
+          repr(owner.dials))
+    check("R6x the case-only sibling run keeps its open row",
+          get_row(db, sibling_uc)[1] is None and ("s-" + sibling_uc) not in owner.dials,
+          repr(owner.dials))
+
+
 def row_K2_term_kill(home):
     """The runner-leaving leg: `_kill_registered_children` SIGKILLs the CLIs; the
     turns those CLIs owned must be ended in the same pass, or they outlive the run."""
@@ -931,7 +961,7 @@ def rows_e2e(home):
 def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
                row_R5_no_db, row_R6_unreadable, row_R7_transient,
-               row_R8_stale_billing, row_K1_tree_kill, row_K3_account_tree,
+               row_R8_stale_billing, row_R6x_range_bound, row_K1_tree_kill, row_K3_account_tree,
                row_K2_term_kill):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:

@@ -8942,8 +8942,11 @@ def _end_run_turns(meta, why="term"):
     """The runner-leaving half (est-sy342.5): every OPEN sessions row titled
     under this run's lanes gets the cancel before the runner goes — a turn
     that outlives `wf.py run` has nobody left to ever end it. The run segment
-    of the title is the join (the same LIKE scan _budget_refusal uses).
-    Best-effort on the term path: never raises."""
+    of the title is the join, as a prefix RANGE: the old `title LIKE
+    'wf:<run>:%'` form let LIKE's `_` match any byte (a sibling run
+    `wf:aaXbb:...` dialled by run `aa_bb`) and ignored case; the >= / <
+    bounds (the exact shape _lane_turn_rows uses; ':' + 1 == ';') admit this
+    prefix and nothing else. Best-effort on the term path: never raises."""
     run = meta.get("_run")
     if run is None:
         return
@@ -8951,13 +8954,15 @@ def _end_run_turns(meta, why="term"):
     if not db.exists():
         return
     import sqlite3
+    lo = f"wf:{Path(run).name}:"
     rows = None
     for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
                 rows = c.execute("select id, title from sessions where ended_at is null "
-                                 "and title like ?", (f"wf:{Path(run).name}:%",)).fetchall()
+                                 "and title >= ? and title < ?",
+                                 (lo, lo[:-1] + ";")).fetchall()
             finally:
                 c.close()
             break
