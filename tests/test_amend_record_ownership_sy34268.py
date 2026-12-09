@@ -23,10 +23,15 @@ weight, never a claim; deleting a writer without re-admitting a colliding id
 is exactly legal (leg E1 — the O-9 amended-away behaviour #835 restored keeps
 working: the amend that removes the live child's node lands).
 
-All pins are door-level (no runner, no hosted CI). RED on origin/main: legs
-A-D and G fail because the door APPLIES the colliding amendment (the stale
-file silently gains a new owner); the benign and #835 legs are green on both
-sides as the over-refusal / do-not-touch controls. Stdlib only.
+All pins are door-level (no runner, no hosted CI). RED on origin/main: the
+old-item-vs-new-aggregate apply legs (A, D) set accept_invalidate:true so the
+main control APPLIES the colliding amendment (the stale file silently gains a
+new owner) instead of stopping at the unrelated collateral-ack guard (verdict
+comment 7527479580 follow-up); the mirror legs (B, C) and G fail on the guard's
+absence; the end-to-end H legs fail because the redrive door archives and
+unlinks the foreign prior-revision aggregate, losing its error detail. The
+benign and #835 legs are green on both sides as the over-refusal / do-not-touch
+controls. Stdlib only.
 """
 import atexit, importlib, json, os, sys, tempfile
 from pathlib import Path
@@ -100,7 +105,8 @@ AGG3 = [stamped(REV1_AGG, "wave.3")]
 # ---------------- A: old ITEM vs new AGGREGATE — refuse, name the stale record ----------------
 fresh(ITEM3)
 before = snap()
-out = submit({"name": "g68", "nodes": [A_ECHO, {"id": "wave.3", "type": "echo", "output": {"y": 2}}]})
+out = submit({"name": "g68", "nodes": [A_ECHO, {"id": "wave.3", "type": "echo", "output": {"y": 2}}]},
+             accept_invalidate=True)
 check("A old item vs new aggregate: the amend door REFUSES the colliding claim",
       refused(out), json.dumps(out)[:400])
 check("A the refusal names the prior writer and the new claimant",
@@ -133,7 +139,8 @@ fresh(ITEM3)
 out = submit({"name": "g68", "nodes": [A_ECHO]})          # the fan-removal amend: lands (E1 law)
 check("D an amend that merely removes the fan lands (dead-weight item ledger is legal)",
       not out.get("error"), json.dumps(out)[:400])
-out = submit({"name": "g68", "nodes": [A_ECHO, {"id": "wave.3", "type": "echo", "output": {"y": 2}}]})
+out = submit({"name": "g68", "nodes": [A_ECHO, {
+    "id": "wave.3", "type": "echo", "output": {"y": 2}}]}, accept_invalidate=True)
 check("D the NEXT revision's colliding claim is refused against the timeline",
       refused(out), json.dumps(out)[:400])
 
