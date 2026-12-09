@@ -7721,7 +7721,10 @@ def _scf_ledger_death(out, rc, ms, tclass, lane_killed):
 # The pass is loud on the run ledger as ONE `door.spacing` event carrying
 # `spacing_ms`, so the knob retunes on data. The reservation is taken as the
 # LAST act before admit (every None return of `_door_gate_wait` routes
-# through it — one gate point): a typed refusal never books the pool a slot,
+# through it — one gate point; the one caller that passes WITHOUT booking is
+# the no-reserve arm `_door_gate_wait(reserve=False)` — a gate that spawns
+# nothing books nothing, est-sy342.109): a typed refusal never books the pool
+# a slot,
 # and a park cannot re-converge spawns that spacing separated; a blind pass
 # on wall pressure or a cancel during the paid wait still costs the pool the
 # reserved interval — conservative, and pressure is exactly when fewer
@@ -7795,7 +7798,7 @@ def _spawn_space_gate(abort, rem):
     return int((time.monotonic() - t0) * 1000), False
 
 
-def _door_gate_wait(run, node, index, spawn_no, wall, abort):
+def _door_gate_wait(run, node, index, spawn_no, wall, abort, reserve=True):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
     dict, or None to let the spawn through. Never raises: a broker that
@@ -7813,7 +7816,16 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     still-live storm keeps the typed refusal; a red that is only the old
     outcomes aging passes the spawn as a spaced PROBE (door.probe) — the park
     could never go green on its own, and terminal-on-ageing-red dead-lettered
-    every retried create whatever the retry budget."""
+    every retried create whatever the retry budget.
+    est-sy342.109: `reserve=False` is the NO-RESERVE arm — for a caller that
+    applies the door's admission laws but spawns nothing itself (the
+    `wf.py dispatch-gate` child: the titled create belongs to the DISPATCHED
+    runner, whose own gate pass books its slot). A no-reserve pass still parks
+    on every door signal (the parks are admission decisions), but it never
+    books the pool a slot and never pays the interval: at 4c90250 three
+    back-to-back parked calls against a green door paid waited_s
+    0.0/0.73/0.67 and logged TWO door.spacing rows for ZERO spawns — a
+    wasted reservation plus up to one interval per parked dispatch."""
     if not _door_enabled():
         return None
     _w0 = time.time()
@@ -7836,7 +7848,11 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
         the same no-double-spend law as the parks below); a cancel during
         the paid wait answers exactly like the other door parks. A typed
         refusal below never books the pool a slot: the gate pays only for
-        spawns that pass."""
+        spawns that pass. est-sy342.109: the no-reserve arm (`reserve=False`)
+        skips ONLY this reservation — the caller spawns nothing, so the
+        titled-create slot belongs to the spawn that will."""
+        if not reserve:
+            return None                    # est-sy342.109: no-reserve arm
         _spacing_ms, _sp_cancel = _spawn_space_gate(
             abort, max(0.25, _rem0 - (time.time() - _w0)))
         if _spacing_ms > 0:
@@ -7866,8 +7882,8 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     sig = view.get("signal")
     if sig not in ("red", "amber"):
         return _admit()                              # green/unknown: spacing at the pass
-    rem = (float(wall) if isinstance(wall, (int, float))
-           and not isinstance(wall, bool) and wall > 0 else 900.0)
+    rem = _rem0     # est-sy342.109: ONE derivation of the admission budget
+    # (this line re-spelled _rem0's expression verbatim since est-40zxg.22).
     # est-sy342.34 review: a create_hold park earlier in THIS gate visit already
     # spent part of the spawn's admission budget — the red/amber parks compute
     # against what is left, so the two parks cannot double-spend the wall.
@@ -18316,7 +18332,10 @@ if __name__ == "__main__":
     # the runner's OWN admission laws VERBATIM — _door_enabled, _seat_pool_cap
     # (seed=None: the recorded cap, never a write), _seat_live_tickets, and
     # _door_gate_wait (the ONE gate point, with its park slice, ledger-vs-itself
-    # re-read and probe-pair spacing) — and prints ONE JSON line
+    # re-read and probe-pair spacing) — with ONE deliberate difference
+    # (est-sy342.109): the gate call is NO-RESERVE, because this process
+    # spawns nothing and the dispatched runner's own gate pass books the
+    # titled-create slot; and prints ONE JSON line
     # {ok, door_enabled, seats:{live,cap}, park:{waited_s,outcome,detail}}, so
     # the batch's per-item verdicts stay the GATE's verdicts rather than a
     # batch-layer copy of them.
@@ -18367,7 +18386,18 @@ if __name__ == "__main__":
             _dg_w0 = time.monotonic()
             _dg_gate = _door_gate_wait(_GateDir(_dg_dir, _dg_name or "dispatch"),
                                        {"id": "dispatch"}, None, 0, _dg_wait,
-                                       lambda: time.monotonic() >= _dg_deadline)
+                                       lambda: time.monotonic() >= _dg_deadline,
+                                       # est-sy342.109: NO-RESERVE arm. This
+                                       # gate spawns nothing — the titled
+                                       # create belongs to the dispatched
+                                       # runner, whose own gate pass books
+                                       # its slot — so a reservation here
+                                       # charged up to one interval per parked
+                                       # dispatch and booked a slot no spawn
+                                       # ever used (main paid 0.0/0.73/0.67 s
+                                       # and two door.spacing rows for three
+                                       # parked calls against a green door).
+                                       reserve=False)
             _dg_park["waited_s"] = round(time.monotonic() - _dg_w0, 2)
             if isinstance(_dg_gate, dict):
                 _dg_park["detail"] = _dg_gate.get("error")
