@@ -8394,12 +8394,29 @@ def _hook_surface():
             ("on_session_finalize", _notice_rotation),
             ("post_compaction", _notice_compaction)) + tuple(_orphan_watch.HOOKS.items())
 
+# The notice hooks whose registration is coupled: the stamper only makes the spool
+# safe to defer, and the drains are what surfaces a deferred notice again. Names
+# here must be in _HOOKS or the pairing silently never fires.
+_NOTICE_STAMP_HOOKS = ("pre_llm_call",)
+_NOTICE_DRAIN_HOOKS = ("transform_tool_result", "post_llm_call")
+
+
 def _hook_allowlist():
     """Hook NAMES this process may register: settings.enabled_hooks when the
     operator set it. UNSET returns the shipped surface unchanged (byte-
     identical); a LIST returns the surface INTERSECTED with it; anything
     malformed returns NOTHING — fail-closed: a broken allow-list never silently
-    widens (or keeps) the hook surface."""
+    widens (or keeps) the hook surface.
+
+    One narrowing applies to the INTERSECTION, not just per hook: a config that
+    keeps the notice stamper (`pre_llm_call`) but excludes every notice drain
+    (`transform_tool_result`, `post_llm_call`) drops the stamper too. The stamper is
+    what makes the spool safe to defer; the drains are what surfaces a deferred
+    notice again, so a marker with no reader strands every notice for that owner
+    until `MARKER_TTL_S` ages it out (#893 FU5). The stamper/drain pairing is
+    already per-unit inside `_hook_surface`, so applying it to the intersection adds
+    no new rule — and dropping the stamper degrades to today's wake path, which
+    never strands."""
     try:
         raw = _common.owner_setting("enabled_hooks")
     except Exception:
@@ -8408,7 +8425,11 @@ def _hook_allowlist():
         return [h for h, _f in _hook_surface()]
     if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw):
         return []
-    return [h for h, _f in _hook_surface() if h in raw]
+    kept = [h for h, _f in _hook_surface() if h in raw]
+    if any(h in kept for h in _NOTICE_STAMP_HOOKS) and \
+            not any(h in kept for h in _NOTICE_DRAIN_HOOKS):
+        kept = [h for h in kept if h not in _NOTICE_STAMP_HOOKS]
+    return kept
 
 def register(ctx):
     # Core v0.21.5 runs import + register() on a deadline worker

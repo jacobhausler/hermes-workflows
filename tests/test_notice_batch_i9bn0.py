@@ -692,6 +692,42 @@ check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S covers 3 attempts x (the native per-cal
       wf._NOTICE_DRAIN_JOIN_TIMEOUT_S >= _join_need,
       f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s needs>={_join_need}s fold={_spool_fold}s")
 
+# 12i. est-sy342.96 item 3 / #893 FU5 — a partial `enabled_hooks` allow-list must
+# not keep the notice STAMPER without a DRAIN. pre_llm_call alone stamps the owner
+# busy and nothing in that process ever reads the spool back, so every notice
+# behind that marker waits the full MARKER_TTL_S (FU1's stranding, widened by
+# config). The rule narrows the surface and never widens it.
+_prev_d_i = getattr(door._common, "_OWNER_SETTING_READER", None)
+
+
+def _mk_hooks_reader(value):
+    def _reader(k):
+        return value if k == "enabled_hooks" else None
+    return _reader
+
+
+try:
+    door._common.set_owner_setting_reader(_mk_hooks_reader(["pre_llm_call"]))
+    check("12i FU5: an allow-list keeping the stamper but no drain hook drops the "
+          "stamper (a busy marker nobody drains strands the spool) — RED on "
+          "origin/main: pre_llm_call registers alone",
+          door._hook_allowlist() == [], json.dumps(door._hook_allowlist()))
+    door._common.set_owner_setting_reader(
+        _mk_hooks_reader(["pre_llm_call", "post_llm_call"]))
+    check("12i FU5: the stamper plus a drain still registers both (the narrowing is "
+          "per-unit, never a new blanket)",
+          sorted(door._hook_allowlist()) == ["post_llm_call", "pre_llm_call"],
+          json.dumps(door._hook_allowlist()))
+    door._common.set_owner_setting_reader(
+        _mk_hooks_reader(["pre_llm_call", "transform_tool_result"]))
+    check("12i FU5: the mid-turn digest counts as a drain (the shipped-subset pin in "
+          "test_sprint101_D-surface keeps its meaning: transform_tool_result alone "
+          "still registers)",
+          sorted(door._hook_allowlist()) == ["pre_llm_call", "transform_tool_result"],
+          json.dumps(door._hook_allowlist()))
+finally:
+    door._common.set_owner_setting_reader(_prev_d_i)
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
 
