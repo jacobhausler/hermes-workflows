@@ -1256,7 +1256,14 @@ AGENT_KEYS = _NODE_SHARED_KEYS | {"goal", "context", "schema", "model", "provide
               # stragglers observation, this gate's own hold); run-terminal wakes
               # never consult it. Enforced in wf._wake_suppression; the law lives in
               # references/grammar.md.
-              "wake_tier"}
+              "wake_tier",
+              # est-orcj9.18.1 (adopted law, enforcement half): the skip ledger's
+              # two author keys. A false `when` pruned on an ancestor of a DONE
+              # node owes a justification at finalize: `alternate_validation` names
+              # the node whose in-run green commit covers the skipped arm, `skip_ok`
+              # is the explicit opt-out. Enforced in wfcommon.skip_ledger at
+              # wf.py run.finalize; shape-checked with `when` below.
+              "alternate_validation", "skip_ok"}
 RETRY_BOUNDS = {"transient": 8, "bounded": 8}   # hw-23c: author ceiling per half
 RETRY_DEFAULTS = {"transient": 2, "bounded": 1}  # today's hardcoded law
 
@@ -1307,7 +1314,9 @@ GATE_KEYS = _NODE_SHARED_KEYS | {"question", "options", "context", "when", "wait
              # WF-GRAFT-1: a gate's own tier governs whether ITS hold wakes the owner
              # (`silent` = the author owns polling it; `quiet` deliberately does NOT
              # silence a hold — a held gate asks for an action, not an observation).
-             "wake_tier"}
+             "wake_tier",
+             # est-orcj9.18.1: the skip ledger's author keys (see AGENT_KEYS).
+             "alternate_validation", "skip_ok"}
 ECHO_KEYS = _NODE_SHARED_KEYS | {"output",
              # est-bwv0h: door-time parameter seam (see GATE_KEYS).
              "where", "by",
@@ -2814,6 +2823,28 @@ def validate_graph_errors(nodes, *, admission=False, defaults=None):
                 E(nid, "on_skip", f"on_skip {osk!r} invalid; allowed: ['pass', 'prune']")
             elif n.get("when") is None:
                 E(nid, "on_skip", "on_skip needs a `when` (nothing else can skip the node)")
+        # est-orcj9.18.1: skip-ledger author keys (gate|agent — the closed key sets
+        # above reject them elsewhere). Both ride a `when`: only a false predicate
+        # can produce the pruned arm they justify. An alternate that names nothing
+        # (or the node itself) can never have run green — refused at the door, not
+        # discovered at finalize.
+        _av = n.get("alternate_validation")
+        if _av is not None and n.get("type") in ("gate", "agent"):
+            if n.get("when") is None:
+                E(nid, "alternate_validation",
+                  "alternate_validation needs a `when` (only a false predicate can skip)")
+            elif not isinstance(_av, str) or _av not in idset:
+                E(nid, "alternate_validation",
+                  f"alternate_validation {_av!r} must name an existing node")
+            elif _av == nid:
+                E(nid, "alternate_validation",
+                  f"alternate_validation {_av!r} cannot name the node itself")
+        if "skip_ok" in n and n.get("type") in ("gate", "agent"):
+            if not isinstance(n["skip_ok"], bool):
+                E(nid, "skip_ok", "skip_ok must be a boolean "
+                                  "(true = explicit opt-out from the skip ledger)")
+            elif n.get("when") is None:
+                E(nid, "skip_ok", "skip_ok needs a `when` (only a false predicate can skip)")
         ofk = n.get("on_fail")   # jam-h23: agent-only (closed key set rejected others);
         if ofk is not None:      # non-'skip' value must name an existing, non-ancestor AGENT
             anc = _ancestor_closure(nid, n.get("after", []), parents, idset)
@@ -3224,6 +3255,16 @@ GRAPH_KEY_MIN_VERSION = {
     # release (never earlier than proven — a 1.3.x door genuinely refuses this
     # key, so the hint a stale door prints stays upgrade-sufficient).
     "wake_tier": "1.4.0",
+    # est-orcj9.18.1: the skip-ledger author keys. They live ON NODES (gate|agent,
+    # beside `when`/`on_skip` — enforced in the door's node validation); the row
+    # exists because the single-table law derives the accepted top-level set FROM
+    # this registry, so a row books the grammar's floor honestly (a 2.6.x door
+    # genuinely refuses both keys at every level — "never earlier than proven"
+    # floors them at the next feature) and costs top-level acceptance, which
+    # stays inert: a top-level `skip_ok`/`alternate_validation` is read by
+    # nobody. Enforcement: wfcommon.skip_ledger at wf.py run.finalize;
+    # references/grammar.md §The when-predicate carries the contract.
+    "alternate_validation": "2.7.0", "skip_ok": "2.7.0",
 }
 
 # THE single structural enumeration (one table, no drift possible): the closed
@@ -6163,6 +6204,84 @@ def dead_end_forks(nodes, states, rec_of=None):
     return [{"pruned": c, "decided_by": sorted(owners)}
             for c, owners in sorted(causes.items())]
 
+# ---------- est-orcj9.18.1: the run.done skip ledger (adopted law, enforcement half) ----
+# Bounded at every scale (owner law): the event line carries at most
+# SKIP_LEDGER_ROW_CAP rows and SKIP_LEDGER_CONSUMER_CAP consumer ids per row; the
+# true counts ride rows_total / consumers_total. The ledger has NO store of its
+# own — it is RECOMPUTED from the committed node records at every finalize and
+# at every cold read, so it can neither grow nor go stale (self-cleaning).
+SKIP_LEDGER_ROW_CAP = 16
+SKIP_LEDGER_CONSUMER_CAP = 8
+
+
+def skip_ledger(nodes, states, rec_of=None, *, row_cap=SKIP_LEDGER_ROW_CAP,
+                consumer_cap=SKIP_LEDGER_CONSUMER_CAP):
+    """The dead_end_forks precedent (one function, runner AND read model, no drift):
+    a when-pruned node — its OWN false-`when` skip committed on the prune arm (the
+    gate {gate:'skipped'} record or the marker-less agent skip; NEVER an
+    all-deps-pruned cascade, NEVER an on_fail catch, since neither evaluated the
+    predicate) — that is an ANCESTOR of any DONE node over after-edges owes a
+    justification: an `alternate_validation` naming a node that committed `done`
+    in this SAME run, or an explicit `skip_ok: true`. Rows list every such
+    ancestor with its green consumers; `ok` says the debt was paid, `alt_missing`
+    names an alternate that never ran green. Sorting is TOTAL (node ids are
+    unique): rows by pruned id, consumers by id — the collapse-to-one law.
+    Returns {"rows": [...capped...], "rows_total": N}. The RUNNER refuses the
+    done over any not-ok row (wf.py run.finalize, error_class skip_unvalidated);
+    the read model mirrors the refusal over the same bytes."""
+    byid = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
+    consumers = {nid: [] for nid in byid}
+    for n in nodes:
+        if n.get("id") not in byid:
+            continue
+        for a in n.get("after") or []:
+            if a in consumers:
+                consumers[a].append(n["id"])
+
+    def rec(nid):
+        return (rec_of(nid) if rec_of else None) or {}
+
+    def when_pruned(nid):
+        n = byid[nid]
+        if n.get("when") is None or states.get(nid) != "skipped":
+            return False
+        r = rec(nid)
+        if r.get("status") != "skipped":
+            return False   # derived-pruned-but-uncommitted: no own skip record
+        out = r.get("output")
+        if isinstance(out, dict) and out.get("skipped") in ("all deps pruned", "on_fail"):
+            return False   # cascade / caught death — the predicate never fired
+        return True
+
+    rows = []
+    for nid in sorted(byid):   # node ids unique — TOTAL order
+        if not when_pruned(nid):
+            continue
+        greens, seen, stack = [], {nid}, [nid]
+        while stack:
+            for c in consumers.get(stack.pop()) or []:
+                if c in seen:
+                    continue
+                seen.add(c)
+                stack.append(c)
+                if states.get(c) == "done":
+                    greens.append(c)
+        if not greens:
+            continue   # the arm's whole subtree died — the prune default, no debt
+        greens.sort()   # node ids unique — TOTAL order
+        n = byid[nid]
+        av = n.get("alternate_validation")
+        alt_ran = isinstance(av, str) and av in byid and states.get(av) == "done"
+        so = n.get("skip_ok") is True
+        row = {"pruned": nid, "consumers": greens[:consumer_cap],
+               "consumers_total": len(greens),
+               "validated_by": av if alt_ran else None, "skip_ok": so,
+               "ok": alt_ran or so}
+        if isinstance(av, str) and not alt_ran:
+            row["alt_missing"] = av
+        rows.append(row)
+    return {"rows": rows[:row_cap], "rows_total": len(rows)}
+
 # ---------- the ONE read model ----------
 
 WAIT_KEYS = {"wait_s", "until_argv", "every_s", "timeout_s", "check_timeout_s"}
@@ -7497,6 +7616,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     status = "running" if live else "interrupted"
     held = None
     _dead_end = []
+    _skip_ledger = []
     if (last or {}).get("event") == "run.stopped":
         status = "stopped"
     elif (last or {}).get("event") == "run.partial":
@@ -7519,7 +7639,14 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
         # rows can name the cause instead of `unknown`.
         _dead_end = dead_end_forks(graph["nodes"], states,
                                    lambda c: recs.get(c) or {})
-        status = "failed" if _dead_end else "done"
+        # est-orcj9.18.1: the same pre-finalize scan for the skip-ledger debt
+        # (a when-pruned ancestor of a done node owing no alternate_validation
+        # / skip_ok) — one truth between runner and reader over the same bytes.
+        _sl = skip_ledger(graph["nodes"], states, lambda c: recs.get(c) or {})
+        _skip_ledger = _sl["rows"]
+        status = ("failed" if (_dead_end
+                               or any(not r["ok"] for r in _skip_ledger))
+                  else "done")
     else:
         # est-1n7gx (collapse-to-one law): declaration-order contract (see wf.py
         # gate pick) — the read model shows the FIRST ready gate in graph.json node
@@ -7692,6 +7819,10 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
            # est-sy342.56: the dead-end cause rows ride the failed close —
            # honest absence: no key unless this run closed dead_end.
            **({"dead_end": _dead_end} if _dead_end else {}),
+           # est-orcj9.18.1: honest absence again — the skip ledger rides the view
+           # only when a when-pruned node has a green descendant (rows carry the
+           # paid debts too, so a reader sees the justification, not just the gap).
+           **({"skip_ledger": _skip_ledger} if _skip_ledger else {}),
            "held_gate": held, "nodes": nodes, "graph": stored_graph,
            # 91b9a3de companion: publish the ONE liveness read this state was
            # derived from — a second runner_alive() call a few microseconds

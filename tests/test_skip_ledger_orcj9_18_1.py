@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""est-orcj9.18.1: the run.done skip ledger (enforcement half of the adopted law
+`skipped-gate-must-prove-alternate-validation`).
+
+At run.finalize, a when-pruned node (a false `when` committed `skipped` on the
+prune arm — never a cascade record, never an on_fail catch) that is an ancestor
+of any green-stamped (done) node must either name an `alternate_validation`
+node that ran in the SAME run (committed done) or carry an explicit
+`skip_ok: true` opt-out. Otherwise the run closes FAILED with the typed reason
+`skip_unvalidated`, naming the pruned head and its green consumers — never a
+silent done over a skipped validation arm.
+
+The prune default is kept: a pruned arm whose whole subtree dies (no green
+descendant) still closes done, byte-identical to the pre-ledger shape. The
+ledger is self-cleaning (owner law): it is RECOMPUTED from committed records at
+each finalize, carried on the single run.done line (or the run.blocked row that
+refuses the done), with per-row and per-run caps — no append file, no unbounded
+comment growth.
+
+Run: python3 tests/test_skip_ledger_orcj9_18_1.py   (exit code is the verdict)
+"""
+import json, os, shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PLUGIN = HERE.parent
+sys.path.insert(0, str(PLUGIN))
+import wfcommon  # noqa: E402
+
+HOME = Path(tempfile.mkdtemp(prefix="wf-orcj9-18-1-"))
+RUNS = HOME / "workflows"
+RUNS.mkdir()
+FAKE = HERE / "fake"
+ENV = {**os.environ, "HERMES_HOME": str(HOME), "WF_RUNS_ROOT": str(RUNS),
+       "WF_HERMES_BIN": str(FAKE),
+       "PATH": f"{FAKE.parent}:{os.environ.get('PATH', '')}"}
+PY = sys.executable
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
+    if not cond:
+        FAILS.append(name)
+
+
+def fresh(run_id, nodes):
+    r = RUNS / run_id
+    shutil.rmtree(r, ignore_errors=True)
+    for d in ("nodes", "gates", "logs"):
+        (r / d).mkdir(parents=True)
+    (r / "graph.json").write_text(json.dumps({"name": "t", "nodes": nodes}))
+    (r / "run.json").write_text(json.dumps({"name": "t", "hermes_bin": str(FAKE),
+                                            "concurrency": 4, "node_timeout": 30,
+                                            "retry_backoff": [0.05, 0.05],
+                                            "started": "2026-12-09T00:00:00+00:00",
+                                            "owner": "test"}))
+    return r
+
+
+def run_runner(r, timeout=120):
+    return subprocess.run([PY, str(PLUGIN / "wf.py"), "run", r.name], env=ENV,
+                          capture_output=True, text=True, timeout=timeout).stdout.strip()
+
+
+def gate(id, after, when, **kw):
+    n = {"id": id, "type": "gate", "after": list(after), "when": when,
+         "on_skip": "prune", "question": "go?", "options": ["yes", "no"]}
+    n.update(kw)
+    n = {k: v for k, v in n.items() if v is not None}
+    return n
+
+
+def echo(id, output, after=()):
+    return {"id": id, "type": "echo", "after": list(after), "output": output}
+
+
+def events(r):
+    p = r / "events.jsonl"
+    if not p.exists():
+        return []
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
+
+
+def rec(r, nid):
+    p = r / "nodes" / f"{nid}.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def status(r):
+    return wfcommon.run_state(r, telemetry=False)
+
+
+def blocked(r):
+    return [e for e in events(r)
+            if e.get("event") == "run.blocked" and e.get("error_class") == "skip_unvalidated"]
+
+
+def done_line(r):
+    return [e for e in events(r) if e.get("event") == "run.done"]
+
+
+def exit_reason(r):
+    p = r / "runner_exit.json"
+    return (json.loads(p.read_text()).get("reason") or "") if p.exists() else ""
+
+
+V = wfcommon.validate_graph
+VE = wfcommon.validate_graph_errors
+
+
+def bad(graph, field, phrase):
+    return any(e.get("field") == field and phrase in e.get("msg", "") for e in VE(graph))
+
+# ---------- 1. red-first: when-pruned ancestor of a green consumer, unjustified ----
+r = fresh("sl-gap", [
+    echo("j", {"verdict": "hold"}),
+    gate("go", ["j"], "out.j.verdict == 'ship'"),
+    echo("alt", {"checked": True}),
+    echo("pub", {"shipped": True}, ["go", "alt"]),
+])
+out = run_runner(r)
+b = blocked(r)
+check("gap: the run FAILS closed (typed skip_unvalidated), never a silent done",
+      out.startswith("WORKFLOW_FAILED") and bool(b), out[-200:] + str(b))
+check("gap: the blocked row names the pruned head and its green consumer",
+      bool(b) and b[0].get("skip_ledger") == [
+          {"pruned": "go", "consumers": ["pub"], "consumers_total": 1,
+           "validated_by": None, "skip_ok": False, "ok": False}],
+      str(b))
+check("gap: the runner_exit reason is typed and names pruned head and green consumer",
+      exit_reason(r).startswith("blocked by skip_unvalidated:")
+      and "go" in exit_reason(r) and "pub" in exit_reason(r), exit_reason(r))
+check("gap: the read model mirrors the runner (status failed over the same dir)",
+      status(r)["status"] == "failed", status(r)["status"])
+check("gap: the go gate committed its own when-skip (not a cascade record)",
+      (rec(r, "go") or {}).get("status") == "skipped"
+      and (rec(r, "go") or {}).get("output", {}).get("gate") == "skipped")
+
+# ---------- 2. alternate_validation that ran in the same run closes done -----------
+r = fresh("sl-alt", [
+    echo("j", {"verdict": "hold"}),
+    gate("go", ["j"], "out.j.verdict == 'ship'", alternate_validation="alt"),
+    echo("alt", {"checked": True}),
+    echo("pub", {"shipped": True}, ["go", "alt"]),
+])
+out = run_runner(r)
+d = done_line(r)
+row = (d[0].get("skip_ledger") or [{}])[0] if d else {}
+check("alternate_validation (ran in-run): the run closes DONE",
+      out.startswith("WORKFLOW_DONE"), out[-200:])
+check("alternate_validation: finalize stamps the ledger on the run.done line",
+      bool(d) and row.get("pruned") == "go" and row.get("validated_by") == "alt"
+      and row.get("ok") is True and row.get("consumers") == ["pub"], str(d))
+check("alternate_validation: status reads done and the view exposes the ledger",
+      status(r)["status"] == "done"
+      and status(r).get("skip_ledger") and status(r)["skip_ledger"][0]["validated_by"] == "alt",
+      str(status(r).get("skip_ledger")))
+
+# ---------- 3. explicit skip_ok opt-out ---------------------------------------------
+r = fresh("sl-ok", [
+    echo("j", {"verdict": "hold"}),
+    gate("go", ["j"], "out.j.verdict == 'ship'", skip_ok=True),
+    echo("alt", {"checked": True}),
+    echo("pub", {"shipped": True}, ["go", "alt"]),
+])
+out = run_runner(r)
+d = done_line(r)
+row = (d[0].get("skip_ledger") or [{}])[0] if d else {}
+check("skip_ok opt-out: the run closes DONE", out.startswith("WORKFLOW_DONE"), out[-200:])
+check("skip_ok: the ledger row records the opt-out",
+      bool(d) and row.get("skip_ok") is True and row.get("ok") is True, str(d))
+
+# ---------- 4. an alternate that never ran green is still a gap ---------------------
+# (A third live consumer under j keeps this out of the dead_end class: the fork
+# has a satisfied edge, the ledger class owns the pruned arms.)
+r = fresh("sl-alt-dead", [
+    echo("j", {"verdict": "hold"}),
+    echo("alive", {"ran": True}, ["j"]),
+    gate("go", ["j"], "out.j.verdict == 'ship'", alternate_validation="no"),
+    gate("no", ["j"], "out.j.verdict == 'nope'"),
+    echo("live", {"ran": True}),
+    echo("pub", {"shipped": True}, ["go", "no", "live"]),
+])
+out = run_runner(r)
+b = blocked(r)
+rows = b[0].get("skip_ledger") if b else None
+byid = {row_.get("pruned"): row_ for row_ in (rows or [])}
+check("named alternate never ran green: still FAILED, both pruned heads listed",
+      out.startswith("WORKFLOW_FAILED") and sorted(byid) == ["go", "no"], out[-200:] + str(rows))
+check("named alternate never ran green: the row names the dead alternate",
+      byid.get("go", {}).get("alt_missing") == "no"
+      and byid["go"].get("ok") is False and byid["go"].get("consumers") == ["pub"], str(rows))
+check("named alternate never ran green: the reason says the alternate never ran",
+      "never ran green" in exit_reason(r), exit_reason(r))
+
+# ---------- 5. prune default kept: a fully-dying arm still closes done --------------
+r = fresh("sl-deadarm", [
+    echo("j", {"verdict": "hold"}),
+    gate("go", ["j"], "out.j.verdict == 'ship'"),
+    echo("arm", {"did": "nothing"}, ["go"]),
+    echo("other", {"ran": True}),
+])
+out = run_runner(r)
+check("prune default: a pruned arm whose subtree dies stays DONE (no ledger row)",
+      out.startswith("WORKFLOW_DONE") and not done_line(r)[0].get("skip_ledger"),
+      out[-200:] + str(done_line(r)))
+
+# ---------- 6. no prunes at all: the run.done line is byte-untouched ----------------
+r = fresh("sl-plain", [echo("j", {"a": 1}), echo("k", {"b": 2}, ["j"])])
+out = run_runner(r)
+d = done_line(r)
+check("no prunes: run.done carries NO skip_ledger key (honest absence)",
+      out.startswith("WORKFLOW_DONE") and d and "skip_ledger" not in d[0], str(d))
+
+# ---------- 7. on_fail:skip catches are not when-prunings ----------------------------
+r = fresh("sl-onfail", [
+    {"id": "a", "type": "agent", "after": [], "timeout": 30, "goal": "FAILME de-caught",
+     "on_fail": "skip"},
+    echo("other", {"ran": True}),
+    echo("merge", {"ok": True}, ["a", "other"]),
+])
+out = run_runner(r)
+check("on_fail:skip catch feeding a green merge is NOT a ledger gap",
+      out.startswith("WORKFLOW_DONE") and not blocked(r), out[-200:] + str(blocked(r)))
+
+# ---------- 8. door grammar: the two new node keys ------------------------------------
+_G1 = [echo("j", {"verdict": "hold"}),
+       gate("go", ["j"], "out.j.verdict == 'ship'", skip_ok=True),
+       echo("alt", {"checked": True}),
+       echo("pub", {"shipped": True}, ["go", "alt"])]
+check("door accepts skip_ok:true alongside when",
+      V(_G1) is None, str(V(_G1)))
+_G2 = [echo("j", {"verdict": "hold"}),
+       gate("go", ["j"], "out.j.verdict == 'ship'", alternate_validation="alt"),
+       echo("alt", {"checked": True}),
+       echo("pub", {"shipped": True}, ["go", "alt"])]
+check("door accepts alternate_validation naming an existing node",
+      V(_G2) is None, str(V(_G2)))
+_G3 = [echo("j", {"verdict": "hold"}),
+       gate("go", ["j"], "out.j.verdict == 'ship'", skip_ok="yes")]
+check("door refuses skip_ok that is not a bool",
+      bad(_G3, "skip_ok", "bool"), str(VE(_G3)))
+_G4 = [echo("j", {"verdict": "hold"}),
+       {"id": "g", "type": "gate", "after": ["j"], "question": "?",
+        "options": ["yes", "no"], "skip_ok": True}]
+check("door refuses skip_ok without a `when`",
+      bad(_G4, "skip_ok", "needs a `when`"), str(VE(_G4)))
+_G5 = [echo("j", {"verdict": "hold"}),
+       gate("go", ["j"], "out.j.verdict == 'ship'", alternate_validation="ghost"),
+       echo("pub", {"x": 1}, ["go"])]
+check("door refuses an alternate that names a node outside the graph",
+      bad(_G5, "alternate_validation", "existing node"), str(VE(_G5)))
+_G6 = [echo("j", {"verdict": "hold"}),
+       gate("go", ["j"], "out.j.verdict == 'ship'", alternate_validation="go")]
+check("door refuses a self-referential alternate",
+      bad(_G6, "alternate_validation", "itself"), str(VE(_G6)))
+check("new keys register on agent AND gate closed sets, never echo",
+      "skip_ok" in wfcommon.AGENT_KEYS and "alternate_validation" in wfcommon.AGENT_KEYS
+      and "skip_ok" in wfcommon.GATE_KEYS
+      and "alternate_validation" in wfcommon.GATE_KEYS
+      and "skip_ok" not in wfcommon.ECHO_KEYS, "")
+
+# ---------- 9. bounded ledger (self-cleaning): per-row consumer cap + row cap --------
+wide = [echo("j", {"verdict": "hold"}),
+        gate("go", ["j"], "out.j.verdict == 'ship'")]
+for i in range(10):
+    wide.append(echo(f"c{i}", {"ran": True}, ["go", "j"]))
+r = fresh("sl-cap-consumers", wide)
+out = run_runner(r)
+b = blocked(r)
+row = b[0]["skip_ledger"][0] if b and b[0].get("skip_ledger") else {}
+check("consumer cap: row carries the sorted cap slice + the true total",
+      out.startswith("WORKFLOW_FAILED") and len(row.get("consumers", [])) <= 8
+      and row.get("consumers") == sorted(row.get("consumers", []))[:8]
+      and row.get("consumers_total") == 10, str(row))
+
+many = [echo("j", {"verdict": "hold"}), echo("anchor", {"ran": True}),
+        echo("alive", {"ran": True}, ["j"])]
+for i in range(20):
+    many.append(gate(f"g{i}", ["j"], "out.j.verdict == 'ship'"))
+for i in range(20):
+    many.append(echo(f"p{i}", {"shipped": True}, [f"g{i}", "anchor"]))
+r = fresh("sl-cap-rows", many)
+out = run_runner(r)
+b = blocked(r)
+check("row cap: blocked row caps rows at 16 and reports the true total",
+      out.startswith("WORKFLOW_FAILED") and len(b[0].get("skip_ledger", [])) == 16
+      and b[0].get("skip_ledger_rows_total") == 20
+      and b[0]["skip_ledger"][0]["pruned"] == "g0", str(b)[:300])
+
+# ---------- 10. the ledger is recomputed, not appended: one line per finalize --------
+check("self-cleaning: a single run writes exactly one run.done line",
+      len(done_line(RUNS / "sl-alt")) == 1, str(len(done_line(RUNS / "sl-alt"))))
+check("self-cleaning: no ledger file is ever created in the run dir",
+      not any(p.name.startswith("skip-ledger") for p in (RUNS / "sl-alt").iterdir()), "")
+
+# ---------- 11. the census is a thin caller of the ledger's own cascade (H1) --------
+CEN = PLUGIN / "scripts" / "skip_ledger_census.py"
+
+
+def census_rows(*args):
+    p = subprocess.run([PY, str(CEN), *args], capture_output=True, text=True, timeout=60)
+    return p.returncode, [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+
+
+# (a) one fixture, two inversions the old hand-rolled check got wrong: `halt`'s only
+# direct child (halt-note) cascade-dies but the GRANDCHILD close survives via `land`
+# (the old direct-children-only check missed it), and the old parents-from-children
+# read only ever REPORTED on_skip:pass arms — the pass arm commits green itself and
+# can never owe.
+cfx = HOME / "census-shape.json"
+cfx.write_text(json.dumps({"nodes": [
+    {"id": "v", "type": "echo", "after": [], "output": {"verdict": "clean"}},
+    {"id": "halt", "type": "gate", "after": ["v"], "when": "out.v.verdict == 'red'",
+     "on_skip": "prune", "question": "?", "options": ["a"]},
+    {"id": "halt-note", "type": "echo", "after": ["halt"], "output": {"h": 1}},
+    {"id": "land", "type": "echo", "after": ["v"], "output": {"l": 1}},
+    {"id": "close", "type": "echo", "after": ["halt-note", "land"], "output": {"c": 1}},
+    {"id": "passage", "type": "gate", "after": ["v"], "when": "out.v.verdict == 'nope'",
+     "on_skip": "pass", "question": "?", "options": ["a"]},
+    {"id": "after-pass", "type": "echo", "after": ["passage", "land"], "output": {"p": 1}},
+]}))
+rc, rows = census_rows("--graph", str(cfx))
+_byid = {r["node"]: r for r in rows if r.get("class") == "AT_RISK"}
+check("census: a cascade child hides the debt — the transitive survivor (grandchild "
+      "close past halt-note) is AT_RISK on halt",
+      rc == 0 and _byid.get("halt", {}).get("consumers") == ["close"], str(rows))
+check("census: an on_skip:pass arm never owes and is never reported",
+      "passage" not in _byid, str(rows))
+
+# (b) the census of the held example bytes (f20d1974) reports the submit-pr debt
+# rows. Stripping the two ledger keys from the shipped graph reproduces those bytes
+# for census purposes — they are the ONLY node-level change the declarations made.
+held = json.loads((PLUGIN / "examples" / "release" / "submit-pr.workflow.json").read_text())
+held["nodes"] = [{k: v for k, v in n.items()
+                  if k not in ("alternate_validation", "skip_ok")}
+                 for n in held["nodes"]]
+hfx = HOME / "census-held-submitpr.json"
+hfx.write_text(json.dumps(held))
+rc, rows = census_rows("--graph", str(hfx))
+_byid = {r["node"]: r for r in rows if r.get("class") == "AT_RISK"}
+check("census: the held example bytes report route-preflight-halt owing closeout+verify-pr",
+      _byid.get("route-preflight-halt", {}).get("consumers") == ["closeout", "verify-pr"],
+      str(rows))
+check("census: the held example bytes report route-validate-red owing closeout+verify-pr",
+      _byid.get("route-validate-red", {}).get("consumers") == ["closeout", "verify-pr"],
+      str(rows))
+
+# (c) the run-dir leg is the engine's own not-ok rows: the sl-gap run above
+# materialises exactly the debt the runner refused at finalize (one truth).
+rc, rows = census_rows("--run-dir", str(RUNS))
+_gap = [r for r in rows if r.get("class") == "MATERIALISED"
+        and "/sl-gap/" in r.get("path", "")]
+check("census: run-dir leg materialises the sl-gap debt through wfcommon.skip_ledger",
+      rc == 0 and len(_gap) == 1 and _gap[0]["node"] == "go"
+      and _gap[0]["consumers"] == ["pub"], str(_gap))
+
+# ---------- 12. a shipped example's happy path reaches WORKFLOW_DONE (H2) ----------
+# Drives examples/release/submit-pr.workflow.json through the REAL runner on the
+# happy path (preflight ok, validate green). Topology, `when`, `on_skip`,
+# `after_partial` and echo outputs stay verbatim; agent goals become fake-child
+# JSON answers and operator gates become 1 s wait gates (the only change, so no
+# release is needed — the ledger reads topology + states only).
+def _submitpr_variant(strip_decls):
+    src = json.loads((PLUGIN / "examples" / "release" / "submit-pr.workflow.json").read_text())
+    ans = {"preflight": {"ok": True}, "validate": {"verdict": "green"}}
+    nodes = []
+    for n in src["nodes"]:
+        m = {k: v for k, v in n.items()
+             if k in ("id", "type", "after", "when", "on_skip", "after_partial",
+                      "order_only", "output", "alternate_validation", "skip_ok")
+             and not (strip_decls and k in ("alternate_validation", "skip_ok"))}
+        if n["type"] == "agent":
+            m["goal"] = "JSON:" + json.dumps(ans.get(n["id"], {"ok": True}))
+            m["timeout"] = 60
+        if n["type"] == "gate":
+            m["wait"] = {"wait_s": 1}
+        nodes.append(m)
+    return nodes
+
+
+r = fresh("sl-example-held", _submitpr_variant(True))
+out = run_runner(r, timeout=180)
+_b = blocked(r)
+_pruned = sorted(x.get("pruned") for x in (_b[0].get("skip_ledger") or [])) if _b else []
+check("example happy path: the PRE-DECLARATION (f20d1974) bytes FAIL the same drive "
+      "— this leg has teeth on the bug H2 fixed",
+      out.startswith("WORKFLOW_FAILED") and _pruned == ["route-preflight-halt",
+                                                        "route-validate-red"],
+      out[-300:] + str(_pruned))
+r = fresh("sl-example-happy", _submitpr_variant(False))
+out = run_runner(r, timeout=180)
+_d = done_line(r)
+_row = {x.get("pruned"): x for x in ((_d[0].get("skip_ledger") or []) if _d else [])}
+check("example happy path: the shipped graph closes WORKFLOW_DONE at the declared bytes",
+      out.startswith("WORKFLOW_DONE"), out[-300:])
+check("example happy path: both halt arms close their debt via the cross-named complements",
+      sorted(_row) == ["route-preflight-halt", "route-validate-red"]
+      and _row["route-preflight-halt"]["validated_by"] == "route-preflight"
+      and _row["route-validate-red"]["validated_by"] == "route-validated"
+      and all(x["ok"] for x in _row.values()), str(_d))
+check("example happy path: the read model agrees (status done over the same dir)",
+      status(r)["status"] == "done", status(r)["status"])
+
+# ---------- 13. after the declarations the census owes nothing in examples/ --------
+rc, rows = census_rows()
+check("census: examples/ reports ZERO owing rows once the shipped graphs are declared",
+      rc == 0 and not [x for x in rows if "class" in x], str(rows)[:400])
+
+print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
+sys.exit(1 if FAILS else 0)
