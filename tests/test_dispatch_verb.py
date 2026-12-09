@@ -25,11 +25,17 @@ Why the tests are shaped this way (laws pinned here):
   runs-root census is asserted unchanged).
 - The default park rides the EXISTING gate (bead acceptance 3): T6d lets
   _door_gate_wait itself do the arithmetic (park slice, ledger-vs-itself
-  re-read, probe-pair spacing under the gate's fixed 1.5 s law): the first
-  red call parks and PROBE-PASSES (in-process first probe), the immediate
-  second call refuses on spacing, and the spacing-widened third admits —
-  all three verdicts are the GATE's, never the batch layer's — the park is
-  ONE per call and its events.jsonl lands under runs_root()/dispatch/.
+  re-read, probe-pair spacing). Since B1 the park and the pressure reads run
+  in a short-lived `wf.py dispatch-gate` child — the door must not import the
+  runner — so the gate's spacing is pinned through the CHILD's env
+  (WORKFLOW_DOOR_PROBE_SPACING_S) rather than a patch on a module object, and
+  the booked probe slot is carried between children on
+  <seats>/.dispatch-probe: T6c's first red call parks and PROBE-PASSES (the
+  slot is booked in that child), the immediate second call refuses on spacing
+  in the NEXT child (the carried slot), and T6e's narrow pin flips the same
+  carried slot to an admit — all three verdicts are the GATE's, never the
+  batch layer's — the park is ONE per call and its events.jsonl lands under
+  runs_root()/dispatch/.
   Seat pressure does not park ("seat-only"): waiting drains the door, the
   runners pace the pool.
 - List order is the contract (collapse-to-one law): every row-list assertion
@@ -322,24 +328,32 @@ class Test6DoorPark(_Env):
 
     def test_c_park_probe_pass_then_spacing_refusal(self):
         _red_ledger(self.seats)
-        with patch.object(door, "_spawn_runner", lambda r: self.spawned.append(r)):
-            first = self.call(items=["solo"], wait_s=0.6)
-            self.assertEqual(first["rows"][0]["state"], "admitted")
-            self.assertEqual(first["park"]["outcome"], "cleared")
-            self.assertGreaterEqual(first["park"]["waited_s"], 0.25)  # the real slice
-            batch = self.runs / "dispatch"
-            dirs = sorted(p for p in batch.iterdir())
-            self.assertEqual(len(dirs), 1)
-            events = [json.loads(l) for l in
-                      (dirs[0] / "events.jsonl").read_text().splitlines()]
-            self.assertEqual([e["event"] for e in events], ["door.park", "door.probe"])
-            self.assertLess(events[0]["park_s"], 0.6)   # ONE park inside the wait
-            second = self.call(items=["solo2"], wait_s=0.6)
-            self.assertEqual(second["park"]["outcome"], "refused")
-            self.assertEqual(second["rows"][0]["reason"], "door-wait")
-            self.assertIn("probe spacing", second["rows"][0]["detail"])
-            self.assertEqual(second["rows"][0]["state"], "held")
-            self.assertEqual(len(self.spawned), 1)      # refusal spawned nothing
+        # Subprocess seam (B1): the probe slot is booked in the park CHILD and
+        # carried to the next child on <seats>/.dispatch-probe, so the gap the
+        # second call owes is measured across process launches (~0.4 s each on
+        # this file). The gate's spacing is therefore pinned through the child
+        # env — the leg tests the GATE's `_fits` arithmetic, and a pin keeps a
+        # loaded runner's process launch from deciding the verdict. test_e is
+        # the same carry with a NARROW pin: the opposite verdict.
+        with patch.dict(os.environ, {"WORKFLOW_DOOR_PROBE_SPACING_S": "3"}):
+            with patch.object(door, "_spawn_runner", lambda r: self.spawned.append(r)):
+                first = self.call(items=["solo"], wait_s=0.6)
+                self.assertEqual(first["rows"][0]["state"], "admitted")
+                self.assertEqual(first["park"]["outcome"], "cleared")
+                self.assertGreaterEqual(first["park"]["waited_s"], 0.25)  # the real slice
+                batch = self.runs / "dispatch"
+                dirs = sorted(p for p in batch.iterdir())
+                self.assertEqual(len(dirs), 1)
+                events = [json.loads(l) for l in
+                          (dirs[0] / "events.jsonl").read_text().splitlines()]
+                self.assertEqual([e["event"] for e in events], ["door.park", "door.probe"])
+                self.assertLess(events[0]["park_s"], 0.6)   # ONE park inside the wait
+                second = self.call(items=["solo2"], wait_s=0.6)
+                self.assertEqual(second["park"]["outcome"], "refused")
+                self.assertEqual(second["rows"][0]["reason"], "door-wait")
+                self.assertIn("probe spacing", second["rows"][0]["detail"])
+                self.assertEqual(second["rows"][0]["state"], "held")
+                self.assertEqual(len(self.spawned), 1)      # refusal spawned nothing
 
     def test_d_batch_dir_sweep(self):
         stale = self.runs / "dispatch" / "d20200101000000-9"
@@ -360,10 +374,21 @@ class Test6DoorPark(_Env):
         # re-read never saw a NEW landing — we are the only spawn). Proves the
         # park is gate-law, not fixture age: same call shape as test_c, the
         # opposite spacing verdict.
+        #
+        # Subprocess seam (B1): the park and the reads happen in a short-lived
+        # `wf.py dispatch-gate` child, so the gate's spacing constant is widened
+        # through the CHILD's env (WORKFLOW_DOOR_PROBE_SPACING_S) instead of a
+        # patch on a module object, and the booked probe slot rides from one
+        # child to the next on <seats>/.dispatch-probe. The warm call below is
+        # what books that slot: without the cross-process carry the second call
+        # would be a first probe again and this leg would prove nothing —
+        # test_c is the same carry seen from the other side (it REFUSES there).
         _red_ledger(self.seats, age_s=1.0)
-        eng = door._runner_engine_module()
-        with patch.object(eng, "_DOOR_PROBE_SPACING_S", 0.05):
+        with patch.dict(os.environ, {"WORKFLOW_DOOR_PROBE_SPACING_S": "0.05"}):
             with patch.object(door, "_spawn_runner", lambda r: self.spawned.append(r)):
+                warm = self.call(items=["w"], wait_s=0.9)
+                self.assertEqual(warm["park"]["outcome"], "cleared")
+                self.assertEqual(warm["rows"][0]["state"], "admitted")
                 out = self.call(items=["z"], wait_s=0.9)
         self.assertEqual(out["park"]["outcome"], "cleared")
         self.assertEqual(out["rows"][0]["state"], "admitted")

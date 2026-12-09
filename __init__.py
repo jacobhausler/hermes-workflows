@@ -6949,34 +6949,54 @@ def act_redrive(args):
 # ordinary run in every read surface, and the batch layer adds exactly two
 # things — {item}/{item.field} template materialization and ONE bounded wait
 # taken inside the engine's existing admission gate (wf._door_gate_wait), never
-# a second scheduler. Seat pressure and the door signal are READ through the
-# runner's own laws (_seat_live_tickets / _seat_pool_cap / door_view); a blocked
-# item reports a typed held row (door-wait vs seat-wait vs dedup) instead of a
+# a second scheduler. Seat pressure, the door knob and that wait are read in a
+# SHORT-LIVED wf.py PROCESS (`wf.py dispatch-gate`), the same shape by which a
+# launch runs `wf.py run`: the door must not import the runner at all (the
+# import-purity contract), so the batch never holds a copy of a runner law —
+# it asks the runner's own code and reports what came back. A blocked item
+# reports a typed held row (door-wait vs seat-wait vs dedup) instead of a
 # doomed run directory.
-_RUNNER_MOD = None
+DISPATCH_GATE_MARGIN_S = 15.0    # spawn + I/O slack on top of the park budget
 
-def _runner_engine_module():
-    """Door-side loader for the sibling runner (wf.py), the _watchdog_module
-    shape: spec-load by path, no sys.path mutation, no host sys.modules
-    entries; honest None on a partial-tree copy. Loaded once per process,
-    lazily, on the first dispatch call that needs a live seat/door read.
-    Dispatch consumes three runner-side laws and only three: _door_gate_wait
-    (the ONE gate point — the park rides it verbatim), _seat_live_tickets and
-    _seat_pool_cap (pool truth, read-only), _seats_dir/_door_enabled (the
-    knob). Anything else is a second scheduler waiting to drift."""
-    global _RUNNER_MOD
-    if _RUNNER_MOD is None:
-        try:
-            spec = importlib.util.spec_from_file_location(
-                "_hermes_workflows_wf", Path(__file__).resolve().parent / "wf.py")
-            if spec is None or spec.loader is None:
-                return None
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-        except Exception:
-            return None
-        _RUNNER_MOD = mod
-    return _RUNNER_MOD
+def _dispatch_gate_child(req):
+    """Ask the runner's own admission code (the `dispatch-gate` arm beside this
+    verb's CLI arm) in a short-lived child. Returns (answer, None) on a
+    well-formed reply, (None, "absent") when no wf.py sits beside this door — a
+    partial-tree copy, where the caller fails open to the plain fan exactly as
+    WORKFLOW_DOOR=off means — and (None, reason) for a child that was missing,
+    crashed, timed out or printed garbage. The two failure kinds are separated
+    on purpose: a dead probe is NEVER reported as an admission, and the door
+    carries no in-process copy of a runner law that could answer instead.
+    The child's env pins the resolution the door already made (HERMES_HOME,
+    WF_RUNS_ROOT), so the child's `_seats_dir()` is the ledger this door reads.
+    Timeout = the park budget plus a margin: a child that outran the gate's own
+    bound is a dead child, not a slow one."""
+    wf = Path(__file__).resolve().parent / "wf.py"
+    if not wf.is_file():
+        return None, "absent"
+    timeout = float(req.get("wait_s") or 0) + DISPATCH_GATE_MARGIN_S
+    try:
+        cp = subprocess.run([sys.executable, str(wf), "dispatch-gate",
+                             json.dumps(req)],
+                            capture_output=True, text=True, timeout=timeout,
+                            cwd=str(HERE),
+                            env={**os.environ,
+                                 "HERMES_HOME": str(_common.hermes_home()),
+                                 "WF_RUNS_ROOT": str(runs_root())})
+    except Exception as exc:            # timeout, OSError, decode fault
+        return None, f"{type(exc).__name__}: {exc}"
+    if cp.returncode != 0:
+        return None, f"exit {cp.returncode}: {(cp.stderr or '').strip()[-200:]}"
+    for line in reversed((cp.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                out = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(out, dict) and out.get("ok"):
+                return out, None
+    return None, f"no JSON answer on stdout: {(cp.stdout or '')[-120:]!r}"
 
 DISPATCH_PARK_DEFAULT_S = 120.0    # _DOOR_PARK_MAX_S: the gate's own red-park ceiling
 DISPATCH_PARK_MAX_S = 600.0        # the documented knob cap
@@ -7050,17 +7070,6 @@ def _dispatch_materialize(tpl, key, item):
     if isinstance(tpl, str):
         return _dispatch_sub_leaf(tpl, key, item)
     return tpl, None
-
-class _DispatchGateDir:
-    """Shim so the batch's park logs through the SAME door.park seam a spawn's
-    gate visit does: _door_gate_wait(run, ...) only needs a directory name
-    (events.jsonl lands in it) and a hold-lookup name (a dispatch batch owns
-    no create-failure hold — its items' runners do)."""
-    def __init__(self, d, name):
-        self._d = str(d)
-        self.name = name
-    def __fspath__(self):
-        return self._d
 
 def _dispatch_batch_dir(batch_id):
     """<runs_root>/dispatch/<batch-id>/ — the park-event scratch home. The
@@ -7141,31 +7150,45 @@ def act_dispatch(args):
         return {"error": "dispatch name must be a non-empty string"}
 
     # -- pressure read: the estate's own numbers, never a private guess ------
-    eng = _runner_engine_module()
+    # One short-lived `wf.py dispatch-gate` child answers the pool and the door
+    # knob with the RUNNER's own code; the door keeps no in-process copy of a
+    # runner law to drift against.
     parked = {"waited_s": 0.0, "outcome": None}
     door_blocked = seat_blocked = False
     door_err = None
     door = _common.door_view(_common.door_ledger_path())
     seats_view = None
-    if eng is not None:
-        seats = eng._seats_dir()
-        cap = eng._seat_pool_cap(seats)              # READ-ONLY: seed=None law
-        live = eng._seat_live_tickets(seats)
-        seats_view = {"live": live, "cap": cap}
-        seat_blocked = bool(cap) and live >= cap
-        door_blocked = eng._door_enabled() and door.get("signal") == "red"
+    probe, probe_why = _dispatch_gate_child({"wait_s": 0.0})
+    if probe is None and probe_why != "absent":
+        # A dead probe is not an empty pool and never an admission: refuse the
+        # whole call, having launched nothing, rather than guess pressure.
+        return {"error": "dispatch could not read the admission gate: the "
+                        f"`wf.py dispatch-gate` probe failed ({probe_why}); "
+                        "nothing was launched — re-dispatch, or bypass the gate "
+                        "read with WORKFLOW_DOOR=off",
+                "error_type": "dispatch_gate"}
+
+    def _seat_state(pr):
+        """Apply one probe answer to the seat view. `pr` None (a probe that died
+        mid-batch) KEEPS the last honest numbers: inventing room would report an
+        admission the pool may not have, and each item's own runner still meters
+        admission through the same gate."""
+        nonlocal seat_blocked, seats_view
+        if pr is None:
+            return
+        seats_view = pr.get("seats")
+        cap = (seats_view or {}).get("cap")
+        seat_blocked = bool(cap) and ((seats_view or {}).get("live") or 0) >= cap
+
+    if probe is not None:
+        _seat_state(probe)
+        door_blocked = bool(probe.get("door_enabled")) and door.get("signal") == "red"
     else:
         # partial-tree copy without the sibling runner: no seat/door truth in
         # reach — fail open to the plain fan (exactly WORKFLOW_DOOR=off's
         # meaning) rather than invent a second read of the ledgers.
         no_park = True
-
-    def _seat_state():
-        nonlocal seat_blocked, seats_view
-        live = eng._seat_live_tickets(eng._seats_dir())
-        cap = eng._seat_pool_cap(eng._seats_dir())
-        seats_view = {"live": live, "cap": cap}
-        seat_blocked = bool(cap) and live >= cap
+    probe_available = probe is not None
 
     if (door_blocked or seat_blocked) and not no_park and wait_s > 0 and door_blocked:
         t0 = time.monotonic()
@@ -7175,22 +7198,26 @@ def act_dispatch(args):
         if gd is None:
             parked["outcome"] = "no-park-dir"
         else:
-            gate = eng._door_gate_wait(_DispatchGateDir(gd, f"dispatch:{batch_id}"),
-                                       {"id": "dispatch"}, None, 0,
-                                       deadline - time.monotonic(),
-                                       lambda: time.monotonic() >= deadline)
+            # The gate's own minimum-wall law floors a park at 0.25 s, so the
+            # budget handed to the child is floored too: an exhausted budget
+            # gets the GATE's refusal, never the arm skipping the call.
+            pr, why = _dispatch_gate_child({
+                "wait_s": max(0.25, deadline - time.monotonic()),
+                "park_dir": str(gd),
+                "park_name": f"dispatch:{batch_id}"})
             parked["waited_s"] = round(time.monotonic() - t0, 2)
-            if isinstance(gate, dict):
-                door_err = gate.get("error")
-                door = _common.door_view(_common.door_ledger_path())
-                _seat_state()                        # the wait may have freed seats
-                parked["outcome"] = "refused" if gate.get("error_class") == "door_wait" \
-                    else str(gate.get("error_class"))
+            door = _common.door_view(_common.door_ledger_path())
+            if pr is None:
+                # The park child died: the batch stays held (nothing was
+                # launched), and the row's detail names the real cause.
+                parked["outcome"] = "probe-failed"
+                door_err = f"dispatch-gate probe failed ({why})"
             else:
-                door = _common.door_view(_common.door_ledger_path())
-                _seat_state()
-                parked["outcome"] = "cleared"
-                door_blocked = False
+                pk = pr.get("park") or {}
+                door_err = pk.get("detail")
+                _seat_state(pr)                    # the wait may have freed seats
+                parked["outcome"] = pk.get("outcome") or "refused"
+                door_blocked = parked["outcome"] != "cleared"
     elif door_blocked or seat_blocked:
         if no_park or wait_s <= 0:
             parked["outcome"] = "skipped"
@@ -7269,8 +7296,9 @@ def act_dispatch(args):
         else:
             row.update(run_id=out.get("run_id"), state="admitted")
             counts["admitted"] += 1
-            if eng is not None:
-                _seat_state()                        # this launch may have filled the pool
+            if probe_available:
+                # this launch may have filled the pool: re-read, in a child
+                _seat_state(_dispatch_gate_child({"wait_s": 0.0})[0])
         rows.append(row)
 
     held_any = counts["held"] > 0

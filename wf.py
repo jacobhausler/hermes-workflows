@@ -17294,6 +17294,91 @@ if __name__ == "__main__":
         if _dp_out.get("error"):
             sys.exit(1)
         sys.exit(0)
+    # est-b9s2o (#692 slice 3) re-review B1: the dispatch park and the seat/door
+    # pressure reads run in a SHORT-LIVED wf.py process — the same shape by
+    # which a launch runs `wf.py run` — because the import-purity contract
+    # forbids the door from importing or spec-loading this file at all
+    # (tests/test_import_purity_133387.py). `wf.py dispatch-gate <json>`: the
+    # JSON is the arm's whole request, {"wait_s": <float>, "park_dir": <path or
+    # null>, "park_name": <str or null>}; `wait_s` <= 0 or a null `park_dir` is
+    # the READ-ONLY shape (no gate call, no probe-slot touch). The arm applies
+    # the runner's OWN admission laws VERBATIM — _door_enabled, _seat_pool_cap
+    # (seed=None: the recorded cap, never a write), _seat_live_tickets, and
+    # _door_gate_wait (the ONE gate point, with its park slice, ledger-vs-itself
+    # re-read and probe-pair spacing) — and prints ONE JSON line
+    # {ok, door_enabled, seats:{live,cap}, park:{waited_s,outcome,detail}}, so
+    # the batch's per-item verdicts stay the GATE's verdicts rather than a
+    # batch-layer copy of them.
+    # Cross-process spacing: the gate books its last probe pass in a PER-PROCESS
+    # MONOTONIC slot, and a short-lived child would forget it. The arm therefore
+    # carries that slot through <seats>/.dispatch-probe — one tiny wall-clock
+    # file, atomic replace, bounded by being overwritten (never appended, so it
+    # cannot grow or need a janitor) — which is what makes "two probes never
+    # share a start second" hold across batch CALLS, not only inside one
+    # process. A wall-clock step may not stretch a park, so a carried stamp that
+    # reads future-facing counts as elapsed 0.
+    # WORKFLOW_DOOR_PROBE_SPACING_S overrides the gate's spacing for THIS PROCESS
+    # only (the batch verb's tests need a deterministic gap; an operator may
+    # widen it too). An empty/invalid value keeps the gate's own constant.
+    if len(sys.argv) == 3 and sys.argv[1] == "dispatch-gate":
+        try:
+            _dg = json.loads(sys.argv[2])
+            if not isinstance(_dg, dict):
+                raise ValueError("spec must be one JSON object")
+            _dg_wait = float(_dg.get("wait_s") or 0)
+            _dg_dir = _dg.get("park_dir")
+            _dg_name = _dg.get("park_name")
+        except (OSError, ValueError) as _dge:
+            print(f"dispatch-gate: spec unreadable: {_dge}")
+            sys.exit(2)
+        _dg_ov = os.environ.get("WORKFLOW_DOOR_PROBE_SPACING_S", "").strip()
+        if _dg_ov:
+            try:
+                _DOOR_PROBE_SPACING_S = float(_dg_ov)
+            except ValueError:
+                pass
+        _dg_seats = _seats_dir()
+        _dg_t0m, _dg_t0w = time.monotonic(), time.time()
+        _dg_slot = _dg_seats / ".dispatch-probe"
+        _dg_park = {"waited_s": 0.0, "outcome": None, "detail": None}
+        if _dg_dir and _dg_wait > 0:
+            class _GateDir:               # _door_gate_wait needs a dir name and
+                def __init__(self, d, nm):   # a hold-lookup name, nothing else
+                    self._d, self.name = str(d), nm
+                def __fspath__(self):
+                    return self._d
+            try:                      # carry the booked slot IN (wall -> monotonic)
+                _dg_wall = float(_dg_slot.read_text().strip())
+                _DOOR_PROBE_PASS_S = (_dg_t0m - max(0.0, _dg_t0w - _dg_wall))
+            except (OSError, ValueError):
+                pass                  # no slot, unreadable slot: first probe ever
+            _dg_deadline = time.monotonic() + _dg_wait
+            _dg_w0 = time.monotonic()
+            _dg_gate = _door_gate_wait(_GateDir(_dg_dir, _dg_name or "dispatch"),
+                                       {"id": "dispatch"}, None, 0, _dg_wait,
+                                       lambda: time.monotonic() >= _dg_deadline)
+            _dg_park["waited_s"] = round(time.monotonic() - _dg_w0, 2)
+            if isinstance(_dg_gate, dict):
+                _dg_park["detail"] = _dg_gate.get("error")
+                _dg_park["outcome"] = ("refused"
+                                       if _dg_gate.get("error_class") == "door_wait"
+                                       else str(_dg_gate.get("error_class")))
+            else:
+                _dg_park["outcome"] = "cleared"
+            if _DOOR_PROBE_PASS_S is not None:      # carry it back OUT
+                try:
+                    _dg_seats.mkdir(parents=True, exist_ok=True)
+                    _dg_tmp = _dg_slot.with_name(_dg_slot.name + ".tmp")
+                    _dg_tmp.write_text(
+                        f"{_dg_t0w + (_DOOR_PROBE_PASS_S - _dg_t0m):.6f}")
+                    os.replace(_dg_tmp, _dg_slot)
+                except OSError:
+                    pass              # an unwritable pool loses the spacing, not the verdict
+        print(json.dumps({"ok": True, "door_enabled": _door_enabled(),
+                          "seats": {"live": _seat_live_tickets(_dg_seats),
+                                    "cap": _seat_pool_cap(_dg_seats, seed=None)},
+                          "park": _dg_park}))
+        sys.exit(0)
     # est-orcj9.305: the ONE bounded gc verb rides the SAME door pipeline as
     # redrive — spec-load the sibling door and call handle({"action": "gc"})
     # verbatim (one door, one mode law, no second janitor). `wf.py gc` reports
@@ -17367,6 +17452,7 @@ if __name__ == "__main__":
         print("usage: wf.py run <run_id> | wf.py validate [--json] <graph.json> "
               "| wf.py release-lock <run_id> | wf.py redrive <run_id> [--mode=<mode>] "
               "| wf.py dispatch <spec.json> "
+              "| wf.py dispatch-gate <json> "
               "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
               "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py tick "
