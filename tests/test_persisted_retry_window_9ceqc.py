@@ -82,17 +82,24 @@ pol = wf._retry_conf_params({})[0]
 check("default schedule is exp base 2s ceiling 30s",
       isinstance(pol, dict) and pol.get("base") == 2.0 and pol.get("ceiling") == 30.0, pol)
 
-# U2 the exponential delay: 2, 4, 8, 16, 30, 30 (attempt i is 0-based)
+# U2 the exponential delay: a jittered ladder centred on 2, 4, 8, 16, 30, 30
+# (attempt i is 0-based). est-40zxg.22: same args never repeat a delay; every
+# draw stays inside the schedule ceiling (the bound the persisted retry-window
+# deadline rides). Bands are det +/- max(det/2, 4.0 s) clamped to [0, 30].
 delays = [wf._retry_sleep(pol, i, "hermes -z: agent failed: Connection error.")
           for i in range(6)]
-check("exp delays 2/4/8/16/30/30", delays == [2.0, 4.0, 8.0, 16.0, 30.0, 30.0], delays)
+BANDS = [(0.0, 6.0), (0.0, 8.0), (4.0, 12.0), (8.0, 24.0), (15.0, 30.0), (15.0, 30.0)]
+check("exp delays jitter around rungs 2/4/8/16/30/30, each inside its band",
+      all(lo <= d <= hi for d, (lo, hi) in zip(delays, BANDS)), delays)
 
-# U3 an explicit fixed tuple keeps the old semantics byte-for-behaviour
+# U3 an explicit fixed tuple keeps its indexed ladder as the CENTRE of the
+# jitter band (est-40zxg.22): rung 5 -> [1, 9], rung 20 -> [10, 20], bound by
+# the schedule max.
 fixed = (5.0, 20.0)
-check("fixed tuple unchanged",
-      wf._retry_sleep(fixed, 0, "Connection error.") == 5.0
-      and wf._retry_sleep(fixed, 1, "Connection error.") == 20.0
-      and wf._retry_sleep(fixed, 7, "Connection error.") == 20.0)
+d0, d1, d7 = (wf._retry_sleep(fixed, i, "Connection error.") for i in (0, 1, 7))
+check("fixed tuple jitters inside the schedule (5 -> [1,9]; 20 -> [10,20])",
+      1.0 <= d0 <= 9.0 and 10.0 <= d1 <= 20.0 and 10.0 <= d7 <= 20.0,
+      (d0, d1, d7))
 
 # U4 malformed exp dicts fall back to the default policy
 bad = wf._retry_conf_params({"retry_backoff": {"base": -1, "ceiling": 30}})[0]
@@ -148,10 +155,15 @@ try:
     finally:
         wf.time = time
     w = snap.get("window", {})
+    # est-40zxg.22: the transient delay now jitters, so the persisted deadline
+    # rides now + DRAWN delay, bounded by the schedule's own rung (0.05 for
+    # [0.05, 0.05] -> draw in [0, 0.05]). The window law is unchanged: the
+    # deadline is inside the persisted window bound and already passed by the
+    # time the re-spawn runs.
     check("window persisted per node during the backoff",
           rec["status"] == "done" and "n" in w
           and w["n"]["attempts"] == 1
-          and abs(w["n"]["deadline"] - (t5 + 0.05)) < 1e-6
+          and t5 <= w["n"]["deadline"] <= t5 + 0.05 + 1e-6
           and snap["t"] >= w["n"]["deadline"], json.dumps(snap))
     check("window cleared once the node settled done",
           not (run5 / "retry-window.json").exists())

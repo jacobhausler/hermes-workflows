@@ -77,6 +77,7 @@ os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
 os.environ["WF_SEATS_DIR"] = str(SEATS_GATE)
 os.environ.pop("WORKFLOW_DOOR", None)
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins probe/park law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 sys.path.insert(0, str(BUILD))
 import wf as wfmod  # noqa: E402
 import wfcommon as wfc  # noqa: E402

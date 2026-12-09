@@ -94,7 +94,10 @@ with tempfile.TemporaryDirectory(prefix="model-law-") as td:
                                                 "node_timeout": 60, "started": "2099-01-01T00:00:00+00:00"}))
         argv = home / (run.name + ".argv")
         env = {**os.environ, "HERMES_HOME": td, "WF_RUNS_ROOT": str(home / "workflows"), "FAKE_LOG": str(home / "fake.log"),  # #71 shelf pin
-               "FAKE_ARGV_LOG": str(argv)}
+               "FAKE_ARGV_LOG": str(argv),
+               # est-40zxg.22 B3: this file pins the forbidden-model law; the
+               # pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
+               "WORKFLOW_SPAWN_SPACING_S": "0"}
         if row:
             env["FAKE_API_CALLS"] = "1"
         p = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", run.name],
