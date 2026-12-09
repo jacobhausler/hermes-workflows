@@ -42,6 +42,20 @@ est-sy342.92 (the #893 re-review follow-ups) rides at the bottom of this file:
     the fold re-drives fail-open and settles exactly once (RED on origin/main:
     offer blocks the whole transport attempt and the entry settles inline).
 
+est-sy342.96 (the #908 follow-ups) rides after it:
+  * 12g — the LATE NATIVE ADMISSION. An offer-seam fold whose deadline expires
+    keeps its claim and settles from the landing's done-callback, so the tid has
+    exactly one delivered row and the next door seam presents the notice NO
+    further time (RED on origin/main: the running future is discarded, the
+    landing settles nothing, the entry stays pending under e/ and re-folds);
+  * 12h — the drain-join bound counts the offer-seam fold budget, so a scan that
+    pays the fold deadline inside each attempt is not join-timed-out mid-fold;
+  * 12i — a partial `enabled_hooks` allow-list cannot keep the notice STAMPER
+    without a drain hook (FU5: a stamp with no drain strands entries).
+  * 12a/12f additionally shed their wall: the interleave releases A as soon as B
+    is seen waiting at the offer lock (was: A waits out its own 5 s timeout), and
+    12f polls for the landing instead of sleeping past it.
+
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
 import importlib.util
@@ -450,15 +464,48 @@ def _quiet(fn, *a, **kw):
         return fn(*a, **kw)
 
 
+class _LockWitness:
+    """est-sy342.96 item 4: a stand-in for `notice_spool._OFFER_LOCK` that lets a
+    leg SEE a second acquirer arrive. `blocked` is set from the waiting thread's
+    own acquire call, before it blocks, so a leg can wait for the interleave to
+    be forced instead of sleeping or timing it out. Delegates everything else."""
+    def __init__(self, inner):
+        self._inner = inner
+        self.blocked = threading.Event()
+
+    def acquire(self, blocking=True, timeout=-1):
+        if blocking and self._inner.locked():
+            self.blocked.set()
+        return self._inner.acquire(blocking, timeout)
+
+    def release(self):
+        return self._inner.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.release()
+        return False
+
+
 # 12a. FORCED worker/forced-drain interleave at the module's own seam. Both
 # offers ride the spool path, so #898's notify-level tid guard does not cover
 # them once it fail-opens (wait timeout / same-thread re-entry) — the race is
 # forced here, deterministically: thread A parks inside its FIRST _tid_present
-# (holding the offer lock under the fix) and only then does B offer the same
-# tid. RED on origin/main: A and B both read "not yet present" -> two entries.
+# (holding the offer lock under the fix); thread B offers the same tid and is
+# then SEEN waiting at that lock, and only then is A released. B's read is
+# therefore forced to happen after A's write. The leg dies the moment the
+# check->write stops being one critical section (the pre-#908 shape): both
+# readers see "not yet present" and the spool holds two entries for one tid.
+# est-sy342.96 item 4: B used to be offered on the MAIN thread, so it blocked on
+# the lock A held and the leg paid out A's whole _release.wait(5.0) bound.
 door._notice_turn_start(session_id=OWNER)
 _gap, _release = threading.Event(), threading.Event()
 _orig_tid_present = sp._tid_present
+_orig_offer_lock = sp._OFFER_LOCK
+_witness = _LockWitness(_orig_offer_lock)
 _spied = []
 
 
@@ -471,24 +518,33 @@ def _spy_tid_present(root, key, tid):
     return r
 
 
-sp._tid_present = _spy_tid_present
-_rA = []
-_tA = threading.Thread(
-    target=lambda: _rA.append(sp.offer(
+def _offer_race_into(out):
+    out.append(sp.offer(
         OWNER, {"event": "node.action_required", "run_id": "i9bn0-offer-race"},
-        "OFFER RACE", "tid-race-92", RUNS / "i9bn0-offer-race")))
+        "OFFER RACE", "tid-race-92", RUNS / "i9bn0-offer-race"))
+
+
+sp._tid_present = _spy_tid_present
+sp._OFFER_LOCK = _witness
+_rA, _rB = [], []
+_tA = threading.Thread(target=_offer_race_into, args=(_rA,), name="offer-A")
+_tB = threading.Thread(target=_offer_race_into, args=(_rB,), name="offer-B")
 _tA.start()
 assert _gap.wait(5.0), "offer thread never reached _tid_present"
-_rB = sp.offer(OWNER, {"event": "node.action_required", "run_id": "i9bn0-offer-race"},
-               "OFFER RACE", "tid-race-92", RUNS / "i9bn0-offer-race")
+_tB.start()
+_seen_blocked = _witness.blocked.wait(5.0)
 _release.set()
 _tA.join(10)
+_tB.join(10)
 sp._tid_present = _orig_tid_present
+sp._OFFER_LOCK = _orig_offer_lock
 _race_ents = [p for p in entries() if p.name.endswith("-tid-race-92.json")]
 check("forced worker/forced-drain interleave: EXACTLY ONE spool entry per tid, "
-      "verdicts one 'spooled' + one 'already' (RED on origin/main: two entries)",
-      len(_race_ents) == 1 and sorted(_rA + [_rB]) == ["already", "spooled"],
-      f"entries={len(_race_ents)} verdicts={sorted(_rA + [_rB])}")
+      "verdicts one 'spooled' + one 'already', B proven to wait at the offer lock "
+      "(dies if the check->write is not one critical section)",
+      len(_race_ents) == 1 and sorted(_rA + _rB) == ["already", "spooled"]
+      and _seen_blocked,
+      f"entries={len(_race_ents)} verdicts={sorted(_rA + _rB)} blocked_at_lock={_seen_blocked}")
 door._notice_turn_end(session_id=OWNER, platform="local")   # fold + clear the race entry
 
 # 12b. Composition seam M1: the drain worker settling a SPOOLED cascade record.
@@ -592,12 +648,27 @@ check("both grouped entries settled under their own tids",
       json.dumps(wake_rows(rM3))[-260:])
 door._notice_turn_end(session_id=OWNER, platform="local")
 
+
+def _wait_until(pred, bound_s, step=0.05):
+    """est-sy342.96 item 4: a bounded poll in place of a fixed sleep — True the
+    instant pred() holds, False once bound_s has passed. A sleep past a known
+    landing costs the file its wall every run and still does not prove the
+    landing happened before it woke."""
+    end = time.monotonic() + bound_s
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(step)
+    return bool(pred())
+
+
 # 12f. The offer-time fold is hard-bounded. Setup mirrors section 10 (aged
 # unclaimed entry + stale marker), but the fold's transport SLEEPS for longer
-# than the offer-seam deadline: under the bound, offer returns inside it with
-# the entry requeued (the late POST still lands exactly once and the settle
-# rides the next door seam — fail-open, never lost); on origin/main offer
-# blocks the whole attempt and the entry is gone (settled inline).
+# than the offer-seam deadline: offer returns inside the bound with the notice
+# neither settled nor dropped — at head the claim is HELD IN FLIGHT and the
+# landing itself writes the settle row (est-sy342.96 item 1); on the pre-#908
+# shape offer blocked the whole attempt and settled inline, and on #908's own
+# shape the entry was requeued and re-presented by the next door seam.
 class _SlowStub:
     SCHEMA = "stub/v0"
 
@@ -616,7 +687,7 @@ check("12f setup: aged-entry notice spools",
       notify_quiet(rSlow, "node.action_required", key="slow") == "spooled"
       and len(entries()) == 1)
 _slow_tid = json.loads(entries()[0].read_text())["tid"]
-_slow = _SlowStub(3.0)
+_slow = _SlowStub(2.0)
 sp._NW = _slow
 age_entry(entries()[0], sp.BOUNDED_WAIT_S + 5)
 marker.write_text(json.dumps({"pid": 999999, "boot": sp._boot_epoch(), "ts": time.time()}))
@@ -629,30 +700,150 @@ rSlow2, gSlow2 = mk_run("i9bn0-foldslow2", OWNER)
 _t0 = time.monotonic()
 vSlow = notify_quiet(rSlow2, "run.done", graph=gSlow2)
 _elapsed = time.monotonic() - _t0
-_pending_after = any(p.name.endswith("-" + _slow_tid + ".json") for p in entries())
+_held_after = [p.name for sub in ("e", "c") for p in entries(sub=sub)
+               if p.name.endswith("-" + _slow_tid + ".json")]
 if _prev_deadline is not None:
     sp.OFFER_FOLD_DEADLINE_S = _prev_deadline
 sp._NW = spool_wake
 check("offer-time fold is bounded: a transport slower than OFFER_FOLD_DEADLINE_S "
       "does not pin offer() (RED on origin/main: offer blocks the whole attempt)",
       _elapsed < 1.5, f"offer wall {_elapsed:.2f}s (bound 0.5s + slack)")
-check("the bounded fold re-drives fail-open: the aged entry is STILL PENDING after "
-      "offer returns, and the new notice took today's path (RED on origin/main: "
-      "the entry settled inline inside the blocked offer)",
-      _pending_after and vSlow == "delivered"
+check("the bounded fold neither settles nor drops: the spool still holds the entry "
+      "(claimed in flight; requeued pending on the pre-item-1 shape) and the new "
+      "notice took today's path (RED on origin/main: it settled inline)",
+      len(_held_after) == 1 and vSlow == "delivered"
       and rSlow2.name in runner_wake.calls[-1]["text"],
-      f"pending={_pending_after} verdict={vSlow}")
-time.sleep(3.4)                                  # let the detached POST land
-door._notice_turn_start(session_id=OWNER)        # leftovers fold into context
-check("the bounded fold settles EXACTLY ONCE (one delivered row, one POST landing, "
-      "spool drained through the door seam)",
-      len([x for x in wake_rows(rSlow)
-           if x.get("delivered") is True and x.get("id") == _slow_tid]) == 1
+      f"held={_held_after} verdict={vSlow}")
+_landed_itself = _wait_until(lambda: any(x.get("delivered") is True and x.get("id") == _slow_tid
+                                         for x in wake_rows(rSlow)), 4.0)
+door._notice_turn_start(session_id=OWNER)        # the seam that must find nothing left
+check("the bounded fold settles EXACTLY ONCE and BY ITSELF (the settle row is there "
+      "before any further seam runs: one delivered row, one POST landing, spool "
+      "drained) — RED on origin/main: the landing settles nothing and only a later "
+      "door seam presents the notice a second time",
+      _landed_itself
+      and len([x for x in wake_rows(rSlow)
+               if x.get("delivered") is True and x.get("id") == _slow_tid]) == 1
       and len(_slow.calls) == 1 and entries() == [],
+      f"settled_by_landing={_landed_itself} "
       f"settled={len([x for x in wake_rows(rSlow) if x.get('delivered') is True])} "
       f"slow_posts={len(_slow.calls)} left={len(entries())}")
 marker.unlink(missing_ok=True)
 door._notice_turn_end(session_id=OWNER, platform="local")
+
+# 12g. est-sy342.96 item 1 — THE LATE NATIVE ADMISSION (acceptance: a leg where
+# the admission lands after the deadline settles exactly once and the notice is
+# presented once). This drives the seam the reviewer's probe drove: one aged
+# entry forced through sweep_owner with a tightened fold deadline, and a native
+# transport that lands at 2x that deadline. On origin/main _run_off_loop
+# DISCARDS the running future, so the landing settles nothing: the entry stays
+# pending under e/ and the next seam renders it again — the owner is told twice
+# about one admission.
+class _LateStub:
+    SCHEMA = "stub/v0"
+
+    def __init__(self, secs):
+        self.secs, self.calls = secs, []
+
+    def deliver(self, sid, text, tid, home):
+        self.calls.append(tid)
+        time.sleep(self.secs)
+        return {"outcome": "delivered", "status": "queued", "admission_id": "late"}
+
+
+door._notice_turn_start(session_id=OWNER)
+rLate, gLate = mk_run("i9bn0-late-admission", OWNER)
+check("12g setup: busy-owner notice spools",
+      notify_quiet(rLate, "gate.held", key="late:hd") == "spooled" and len(entries()) == 1)
+_late_tid = json.loads(entries()[0].read_text())["tid"]
+age_entry(entries()[0], sp.ENTRY_MAX_AGE_S + 5)     # past the forced age-out: fold now
+_late = _LateStub(1.0)                             # lands at 2x the 0.5 s fold deadline
+sp._NW = _late
+_t0 = time.monotonic()
+sp.sweep_owner(sp._roots_for(rLate)[0], sp._safe(OWNER), fold_deadline=0.5)
+_late_sweep_s = time.monotonic() - _t0
+_wait_until(lambda: any(x.get("delivered") is True and x.get("id") == _late_tid
+                        for x in wake_rows(rLate)), 4.0)
+_late_settled = [x for x in wake_rows(rLate)
+                 if x.get("delivered") is True and x.get("id") == _late_tid]
+_held_late = [p.name for sub in ("e", "c") for p in entries(sub=sub)
+              if p.name.endswith("-" + _late_tid + ".json")]
+check("12g: the fold stays bounded AND the late admission settles the entry EXACTLY "
+      "ONCE by itself (one delivered row under the spooled tid, nothing left held) — "
+      "RED on origin/main: the landing settles nothing, 0 rows, the entry stays pending",
+      _late_sweep_s < 1.0 and len(_late.calls) == 1 and len(_late_settled) == 1
+      and not _held_late,
+      f"sweep={_late_sweep_s:.2f}s posts={len(_late.calls)} rows={len(_late_settled)} "
+      f"held={_held_late}")
+_ctx_late = door._notice_tool_result(result="AFTER-LATE", session_id=OWNER,
+                                     conversation_id=OWNER)      # the NEXT seam
+check("12g: the next seam presents the landed notice NO further time (no re-fold, no "
+      "re-presentation) — RED on origin/main: the still-pending entry is claimed and "
+      "rendered into this turn's digest, so the owner is told twice",
+      _ctx_late is None, str(_ctx_late)[:200])
+check("12g: one settle row for the tid survives the extra seam (still exactly once) "
+      "and the spool holds nothing for it",
+      len([x for x in wake_rows(rLate)
+           if x.get("delivered") is True and x.get("id") == _late_tid]) == 1
+      and not [p for sub in ("e", "c") for p in entries(sub=sub)
+               if p.name.endswith("-" + _late_tid + ".json")],
+      json.dumps(wake_rows(rLate))[-200:])
+sp._NW = spool_wake
+door._notice_turn_end(session_id=OWNER, platform="local")
+
+# 12h. est-sy342.96 item 2 — the drain-join bound must COUNT the offer-seam fold.
+# Every ladder attempt goes through offer(), and offer's own owner sweep can pay
+# OFFER_FOLD_DEADLINE_S on BOTH rungs (the native rung, then the legacy rung)
+# before it returns. The bound is attempts x per-attempt ceiling + the in-call
+# delay ladder, so a bound that omits the fold budget joins short of a scan that
+# is legitimately inside a fold, times out fail-open, and forces an inline
+# re-send. Static pin against the spool's own default: the two modules cannot
+# drift silently.
+_spool_fold = float(getattr(sp, "OFFER_FOLD_DEADLINE_S", 0.0))
+_native_attempt = 2.0 + 60.0                    # wake_native DISCOVER + ADMIT ceiling
+_delay_ladder = 0.5 + 2.0 + 5.0                 # the in-call redrive delays
+_join_need = 3 * (_native_attempt + 2 * _spool_fold) + _delay_ladder
+check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S covers 3 attempts x (the native per-call "
+      "ceiling + 2x the offer-seam fold budget) — RED on origin/main: the fold budget "
+      "is absent from the per-attempt ceiling",
+      wf._NOTICE_DRAIN_JOIN_TIMEOUT_S >= _join_need,
+      f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s needs>={_join_need}s fold={_spool_fold}s")
+
+# 12i. est-sy342.96 item 3 / #893 FU5 — a partial `enabled_hooks` allow-list must
+# not keep the notice STAMPER without a DRAIN. pre_llm_call alone stamps the owner
+# busy and nothing in that process ever reads the spool back, so every notice
+# behind that marker waits the full MARKER_TTL_S (FU1's stranding, widened by
+# config). The rule narrows the surface and never widens it.
+_prev_d_i = getattr(door._common, "_OWNER_SETTING_READER", None)
+
+
+def _mk_hooks_reader(value):
+    def _reader(k):
+        return value if k == "enabled_hooks" else None
+    return _reader
+
+
+try:
+    door._common.set_owner_setting_reader(_mk_hooks_reader(["pre_llm_call"]))
+    check("12i FU5: an allow-list keeping the stamper but no drain hook drops the "
+          "stamper (a busy marker nobody drains strands the spool) — RED on "
+          "origin/main: pre_llm_call registers alone",
+          door._hook_allowlist() == [], json.dumps(door._hook_allowlist()))
+    door._common.set_owner_setting_reader(
+        _mk_hooks_reader(["pre_llm_call", "post_llm_call"]))
+    check("12i FU5: the stamper plus a drain still registers both (the narrowing is "
+          "per-unit, never a new blanket)",
+          sorted(door._hook_allowlist()) == ["post_llm_call", "pre_llm_call"],
+          json.dumps(door._hook_allowlist()))
+    door._common.set_owner_setting_reader(
+        _mk_hooks_reader(["pre_llm_call", "transform_tool_result"]))
+    check("12i FU5: the mid-turn digest counts as a drain (the shipped-subset pin in "
+          "test_sprint101_D-surface keeps its meaning: transform_tool_result alone "
+          "still registers)",
+          sorted(door._hook_allowlist()) == ["pre_llm_call", "transform_tool_result"],
+          json.dumps(door._hook_allowlist()))
+finally:
+    door._common.set_owner_setting_reader(_prev_d_i)
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

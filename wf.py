@@ -3063,9 +3063,22 @@ def _notice_last_boundary_drain(run, graph, close_detail=None, close_verdict=Non
 
 _NOTICE_DRAIN_LOCK = threading.Lock()   # guards the slots below (never transport)
 _NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
-_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * 62.0 + 7.5   # the join bound at the shipped
-                                        # defaults: attempts x per-attempt
-                                        # ceiling + the in-call delay ladder
+# The join bound at the shipped defaults: attempts x the per-attempt ceiling + the
+# in-call delay ladder (0.5/2/5 s) + a 5 s render margin. The per-attempt cost is
+# the native wake's own bound (wake_native.DISCOVER_TIMEOUT_S 2.0 +
+# ADMIT_DEADLINE_S 60.0 = 62.0) PLUS 2 x OFFER_FOLD_DEADLINE_S (10.0 each at the
+# shipped default): the seam sweeps the owner's spool inside the same attempt, and
+# one sweep can hold a fold on the native leg AND on the deferred legacy leg, so an
+# attempt legitimately costs 82 s and a scan sitting inside a legitimate fold must
+# not be join-timed-out — that timeout fail-opens into an inline re-send of a notice
+# whose fold may still land (est-sy342.96 item 2; the same double item 1 closes).
+# The literals are the shipped defaults rather than an import: the spool loader
+# (wf._notice_spool) resolves the plugin directory at call time and returns None
+# before that, so a module-level cross-import would put a load-order dependency on
+# the spool's own presence in front of one number. Leg 12h of
+# tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
+# knob you widen without widening this bound turns that leg RED on purpose.
+_NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5
 
 
 def _notice_drain_request(run, graph=None, announce=None):

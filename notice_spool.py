@@ -87,9 +87,12 @@ FOLD_WAKE_TIMEOUT_S = 10.0
 # most OFFER_FOLD_DEADLINE_S off-thread (a deadline-exceeded delivery is NOT
 # joined — the POST may still land under the fold's deterministic
 # Idempotency-Key, so the bounded return is fail-open, never a second owner
-# turn), and the legacy rung at most the same; a fold that outran the budget
-# stays pending and re-folds at the next door seam (turn-context, turn-end,
-# or the throttled sweep), which are the runner's own wake cadence anyway.
+# turn), and the legacy rung at most the same. est-sy342.96 item 1 bounds what
+# the caller may conclude from that timeout: a fold whose deadline expired
+# KEEPS its claim and takes its settle-or-requeue verdict from the landing's
+# done-callback, so a late admission still settles exactly once and the notice
+# is never re-presented at the next seam. Only a fold that never reports back
+# at all (a killed worker) requeues, under the CLAIM_STALE_S crash net.
 OFFER_FOLD_DEADLINE_S = 10.0
 
 # The digest header — evidence, not instructions, and NOT the OUT-OF-BAND shape.
@@ -628,7 +631,22 @@ def _post_legacy(sid, text, tid, timeout=None):
         return False
 
 
-def _run_off_loop(fn, deadline=None):
+# est-sy342.96 item 1: the third verdict a bounded fold can return. The deadline
+# bounded the WAIT, not the DELIVERY: the admission is still running off-thread,
+# so the caller must NOT conclude "not delivered" (requeueing there strands a
+# landed notice pending, and the next seam presents it a second time).
+_INFLIGHT = object()
+
+
+def _future_result(fut):
+    """A done future's value, or None on any fault (an exception, a cancel)."""
+    try:
+        return fut.result(timeout=0)
+    except Exception:
+        return None
+
+
+def _run_off_loop(fn, deadline=None, on_late=None):
     """wake_native.deliver owns an asyncio.run() — safe on plain threads (the
     runner, hook bridges). When the caller IS on a loop, run the adapter on a
     fresh thread (the to_thread idiom `_stopped_process_notification` used for
@@ -641,7 +659,15 @@ def _run_off_loop(fn, deadline=None):
     land — the fold's Idempotency-Key is deterministic over its member tids,
     so any re-drive collapses to one owner turn and the settle row rides
     whichever fold completes; the bounded return is fail-open, never a lost
-    or doubled wake."""
+    or doubled wake.
+
+    est-sy342.96 item 1: `on_late` makes that timeout a DEFERRED verdict instead
+    of a negative one. With it, a deadline expiry returns `_INFLIGHT` and the
+    future's done-callback calls `on_late(fn_result)` when the delivery reports
+    back, so the caller keeps its claim and settles or requeues from the real
+    outcome — exactly once. Without it the shipped fail-open stands (None = not
+    delivered, caller requeues), which is the shape that re-presented a notice
+    whose admission had already landed."""
     try:
         import asyncio
         try:
@@ -656,20 +682,35 @@ def _run_off_loop(fn, deadline=None):
                 return ex.submit(fn).result(timeout=FOLD_WAKE_TIMEOUT_S + 60.0)
         ex = concurrent.futures.ThreadPoolExecutor(1)
         try:
-            return ex.submit(fn).result(timeout=deadline)
+            fut = ex.submit(fn)
+            try:
+                return fut.result(timeout=deadline)
+            except concurrent.futures.TimeoutError:
+                if on_late is None:
+                    raise                    # shipped fail-open: None = not delivered
+                fut.add_done_callback(lambda f, cb=on_late: cb(_future_result(f)))
+                return _INFLIGHT
         finally:
             ex.shutdown(wait=False, cancel_futures=True)
     except Exception:
         return None
 
 
-def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None):
+def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None, on_late=None):
     """Native admission first (the runner's own precedence), legacy below.
     The tri-state triage mirrors _wake_deliver: a platform-local owner with no
     adapter NEVER falls through to another transport; a refused native wake is
     final; "unavailable" keeps the legacy lane. Simplified to bool — the spool
     re-drives anything that did not land. `deadline` (est-sy342.92) bounds
-    BOTH rungs for an offer-seam fold; see OFFER_FOLD_DEADLINE_S."""
+    BOTH rungs for an offer-seam fold; see OFFER_FOLD_DEADLINE_S.
+
+    est-sy342.96 item 1: with `on_late` a native rung whose wait expired returns
+    `_INFLIGHT` rather than a verdict, and `on_late(delivered)` is called from the
+    landing's done-callback with the tri-state resolved EXACTLY as the synchronous
+    path resolves it (delivered = True; a local owner or a refusal = False;
+    otherwise the legacy lane decides). Deferring that legacy rung is also what
+    stops the bounded return from firing a SECOND concurrent admission for one
+    input_id while the abandoned native worker is still admitting it."""
     if platform in ("local", None):
         nw = _wake_transport()
         if nw is None:
@@ -681,7 +722,26 @@ def _wake_deliver_spool(sid, text, tid, platform=None, deadline=None):
                     return nw.deliver(sid, text, tid, _COMMON.hermes_home())
                 except Exception:
                     return {"outcome": "retry"}
-            out = _run_off_loop(_go, deadline=deadline) or {}
+
+            def _late(res, cb=on_late, plat=platform):
+                try:
+                    if cb is None:
+                        return
+                    oc = (res if isinstance(res, dict) else {}).get("outcome")
+                    if oc == "delivered":
+                        cb(True)
+                    elif plat == "local" or oc == "refused":
+                        cb(False)     # fail closed exactly like the runner seam
+                    else:
+                        cb(bool(_post_legacy(sid, text, tid)))
+                except Exception:
+                    pass
+
+            out = _run_off_loop(_go, deadline=deadline,
+                                on_late=(_late if on_late is not None else None))
+            if out is _INFLIGHT:
+                return _INFLIGHT
+            out = out or {}
             oc = out.get("outcome")
             if oc == "delivered":
                 return True
@@ -694,32 +754,53 @@ def _fold_tid(tids):
     return hashlib.sha256(",".join(sorted(tids)).encode()).hexdigest()[:32]
 
 
+def _consume_claims(entries, route, fold, delivered):
+    """Close out one fold's claims: settle + consume the claim on delivery,
+    requeue otherwise. ONE settle shape, shared by the synchronous verdict and
+    by the late done-callback (est-sy342.96 item 1) so whichever path reports
+    back writes the same row under the same tid — exactly once."""
+    for e in entries:
+        if delivered:
+            _settle(e, route, fold=fold)
+            try:                            # the claim is consumed with the delivery
+                Path(e.get("_claimed_path", "")).unlink()
+            except (OSError, ValueError):
+                continue
+        else:
+            try:
+                root, key = e["_root_key"]
+                requeue(Path(root), key, os.path.basename(e.get("_claimed_path", "")))
+            except Exception:
+                continue
+
+
 def _deliver_folded(entries, sid, platform=None, wake_deadline=None):
     """ONE wake for the whole fold (H4/H5). On success every member's settle row
     lands under its own tid; on failure nothing is settled and the entries go
     back pending for the sweep's bounded wait. `wake_deadline` (est-sy342.92)
-    bounds the synchronous block of the wake for offer-seam folds."""
+    bounds the synchronous block of the wake for offer-seam folds.
+
+    est-sy342.96 item 1: an offer-seam fold that returns past its deadline is
+    IN FLIGHT, not failed — the claims stay held and `_consume_claims` runs from
+    the landing's done-callback, so a late admission settles (or requeues) once
+    and the entry is never left pending behind a delivered notice."""
     if not entries:
         return True
     tids = [e.get("tid") for e in entries]
     fold = _fold_tid([t for t in tids if t])
     text = render(entries)
-    if _wake_deliver_spool(sid, text, fold, platform=platform,
-                           deadline=wake_deadline):
-        for e in entries:
-            _settle(e, "fold", fold=fold)
-            try:                            # the claim is consumed with the delivery
-                Path(e.get("_claimed_path", "")).unlink()
-            except (OSError, ValueError):
-                continue
-        return True
-    for e in entries:
-        try:
-            root, key = e["_root_key"]
-            requeue(Path(root), key, os.path.basename(e.get("_claimed_path", "")))
-        except Exception:
-            continue
-    return False
+
+    def _late(delivered, _es=entries, _fold=fold):
+        _consume_claims(_es, "fold", _fold, bool(delivered))
+
+    out = _wake_deliver_spool(sid, text, fold, platform=platform,
+                              deadline=wake_deadline,
+                              on_late=(_late if wake_deadline is not None else None))
+    if out is _INFLIGHT:
+        return True                          # the claim is held; the callback decides
+    delivered = bool(out)
+    _consume_claims(entries, "fold", fold, delivered)
+    return delivered
 
 
 def _settle_all(entries, route):
@@ -822,9 +903,14 @@ def sweep_owner(root, key, now_ts=None, fold_deadline=None):
     today's path) for entries whose busy marker is gone/stale after the bounded
     wait, force out age/cap overflow — every entry leaves delivered or named.
     `fold_deadline` (est-sy342.92) bounds the synchronous fold block for the
-    offer-seam sweep; folds that outrun it stay pending for the next door seam
-    (bounded, never lost — the Idempotency-Key law collapses a late landing
-    and a re-drive into one owner turn)."""
+    offer-seam sweep. A fold that outruns it stays CLAIMED, not pending, and its
+    settle-or-requeue verdict arrives from the landing's done-callback
+    (est-sy342.96 item 1) — so a late admission settles exactly once instead of
+    leaving the entry pending for a second presentation. The stale-claim requeue
+    above remains the crash net for a fold that never reports back at all, and it
+    stays sound: the transport's own per-call ceiling (wake_native DISCOVER 2 s
+    + ADMIT 60 s, or FOLD_WAKE_TIMEOUT_S on the legacy lane) is below
+    CLAIM_STALE_S, so a live worker is never requeued out from under its landing."""
     try:
         now_ts = now_ts if now_ts is not None else _now()
         for name in _list_names(root, key, "c"):
