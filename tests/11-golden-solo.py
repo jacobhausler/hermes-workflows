@@ -180,6 +180,18 @@ def normalize(value, paths):
                                         # the UNMARKED-launch absence law (a plain run keeps the golden
                                         # key set) and the stamped-launch law are proven by
                                         # tests/test_wake_test_scratch_xfcps.py T7, not by the golden.
+                 'depth',               # est-sy342.110 (#447) sanctioned delta: the nesting level
+                                        # every run.json/status row now carries (run.json ALWAYS,
+                                        # status when stamped). The frozen v1.0.15 baseline predates
+                                        # the knob; presence, stamping law and the refusal class are
+                                        # proven by tests/test_nested_depth_knob_sy342110.py, not by
+                                        # the golden.
+                 'parent_run_id',       # est-sy342.110: the parent stamp beside it — honest absence
+                                        # for a top-level run, same sanctioned-delta law as 'depth'.
+                 'knobs',               # est-sy342.110: the status/doctor knob report; the suite pins
+                                        # WORKFLOW_MAX_DEPTH, so a baseline launched without the knob
+                                        # could never carry it — value is a harness choice, presence
+                                        # is a contract (test_nested_depth_knob_sy342110).
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
         return [normalize(v, paths) for v in value]
@@ -345,7 +357,8 @@ def capture(root, after_save=None):
                     'spawn_argv_env_keys':spawns,
                     'verdict':verdict,
                     'run_json_keys':[k for k in sorted(files['run.json'])
-                                     if k != 'plugin_version'],     # est-ciin: same sanctioned delta —
+                                     if k not in ('plugin_version', 'depth',
+                                                  'parent_run_id')],  # est-ciin: same sanctioned delta —
                                                                      # the frozen baseline predates the
                                                                      # unconditional stamp; presence is
                                                                      # proven by the coarse test

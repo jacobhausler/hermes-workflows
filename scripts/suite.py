@@ -503,11 +503,18 @@ _NO_TEST_SCRATCH = {'WF_TEST_SCRATCH', 'WF_TEST_SUITE'}
 # lane-identity-key law as HERMES_SESSION_* above. Tests that want an env-carrying
 # seat set it in their own child env (the tool-bridge probes do).
 _NO_LAUNCHER_IDENTITY = {'HERMES_PROFILE'}
+# est-sy342.110 (#447): the nesting pins are per-launch identity — an ambient
+# WF_RUN_DEPTH/WF_RUN_ID in a lane shell would decide every door that reads a
+# pin (and a lane spawned BY a workflow would inherit its launcher's level).
+# Same determinism law as HERMES_SESSION_* above; tests that want a level set
+# it in their own env (the focused depth test).
+_NO_NESTING_PIN = {'WF_RUN_DEPTH', 'WF_RUN_ID'}
 _base_env = {k: v for k, v in os.environ.items()
              if (not k.startswith('HERMES_WF_') or k in _KEEP_WF_ENV)
              and k not in _NO_SESSION_IDENTITY
              and k not in _NO_TEST_SCRATCH
              and k not in _NO_LAUNCHER_IDENTITY
+             and k not in _NO_NESTING_PIN
              # sys-1w0hoy (ask 1, via #580): strip ambient PYTHONPATH so an
              # agent-terminal/cron leak can never decide suite outcomes.
              and k != 'PYTHONPATH'}
@@ -529,7 +536,14 @@ for argv in cases:
         with log.open('w') as fh:
             result = subprocess.run(argv, cwd=root, env={**_base_env, 'HERMES_HOME': str(root / 'tests' / '.suite-home'),
                                                          'WF_RUNS_ROOT': str(_suite_runs_root),
-                                                         'WORKFLOW_SPAWN_SPACING_S': '0'},
+                                                         'WORKFLOW_SPAWN_SPACING_S': '0',
+                                                         # est-sy342.110: the suite owns the cap the
+                                                         # tests see — 64 is effectively unbounded for
+                                                         # every fixture (max fixture nesting is 3), and
+                                                         # tests that assert the knob set it in their own
+                                                         # env. An ambient WORKFLOW_MAX_DEPTH=1 in a lane
+                                                         # shell must never redden unrelated cases.
+                                                         'WORKFLOW_MAX_DEPTH': '64'},
                                     stdout=fh, stderr=subprocess.STDOUT, timeout=_per_file_timeout)
         rc = result.returncode
     except subprocess.TimeoutExpired:
