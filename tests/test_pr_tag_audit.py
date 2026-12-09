@@ -18,9 +18,10 @@ Numbered checks map to the reconcile findings (est-4vnq):
 
 The script resolves ROOT from its own file location, so every scenario copies
 the minimum file set into a scratch dir and mutates THAT — the tree is never
-touched. Stdlib only; no network; gh is only ever the fixture or genuinely
-absent (PATH=).
+touched. Stdlib only; no network beyond a loopback fake forge (section F);
+gh is only ever the fixture or genuinely absent (PATH=).
 """
+import json
 import os
 import re
 import shutil
@@ -250,6 +251,75 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
           r.returncode == 2 and bool(expected2) and all(e in diag2 for e in expected2)
           and "Traceback" not in r.stderr,
           f"exit={r.returncode} expected={expected2} out={r.stdout[:300]!r} err={r.stderr[:300]!r}")
+
+    # ---- F: --forge reads PR state from a Forgejo/Gitea REST API instead of gh
+    # (est-mwm7b: the forge CI job audits with its own job token, no GitHub
+    # credential). A local fake server answers GET /api/v1/repos/<repo>/pulls/<n>;
+    # PATH= so gh genuinely cannot be the source. Red on the gh-only script: it
+    # ignored --forge and exited 2 (gh missing) on every leg.
+    import http.server
+    import threading
+    forge_states: dict = {}
+    seen_auth: list = []
+
+    class _FakeForge(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 — stdlib handler name
+            seen_auth.append(self.headers.get("Authorization"))
+            m = re.fullmatch(rf"/api/v1/repos/{re.escape(REPO)}/pulls/(\d+)", self.path)
+            spec = forge_states.get(int(m.group(1))) if m else None
+            if spec is None or isinstance(spec, int):
+                self.send_response(spec or 404)
+                self.end_headers()
+                return
+            body = json.dumps({"number": int(m.group(1)), "merged": spec == "MERGED",
+                               "state": "open" if spec == "OPEN" else "closed"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeForge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    forge_url = f"http://127.0.0.1:{srv.server_address[1]}"
+    fenv = {k: v for k, v in NO_GH.items() if "proxy" not in k.lower()}
+    fenv["FORGE_TOKEN"] = "fixture-token"
+    fargv = ["--repo", REPO, "--forge", forge_url]
+    try:
+        tree = make_tree(tdp / "f", add_doc_only_tag)
+        forge_states.update(states_all_open)
+        r = run_audit(tree, fenv, fargv)
+        check("F1 --forge: every tag OPEN on the forge exits 0 with no gh on PATH",
+              r.returncode == 0 and "OK" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+        check("F2 --forge authenticates with FORGE_TOKEN as a token header",
+              bool(seen_auth) and set(seen_auth) == {"token fixture-token"}, seen_auth)
+        forge_states[a_num] = "MERGED"
+        r = run_audit(tree, fenv, fargv)
+        check(f"F3 --forge: merged PR #{a_num} -> exit 1 with the shipped-in rewrite owed",
+              r.returncode == 1 and f"#{a_num} is MERGED" in r.stdout and "shipped in" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r}")
+        forge_states[a_num] = "CLOSED"
+        r = run_audit(tree, fenv, fargv)
+        check(f"F4 --forge: closed-unmerged PR #{a_num} -> exit 1 with remove guidance",
+              r.returncode == 1 and f"#{a_num} is CLOSED" in r.stdout and "closed without merge" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r}")
+        forge_states[a_num] = 403
+        r = run_audit(tree, fenv, fargv)
+        check("F5 --forge: an unreadable PR fails closed (exit 2) naming the HTTP status",
+              r.returncode == 2 and "HTTP 403" in r.stdout and "Traceback" not in r.stderr,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:300]!r}")
+        forge_states[a_num] = "OPEN"
+        r = run_audit(tree, fenv, ["--forge", forge_url, "--repo", REPO])
+        check("F6 --forge and --repo parse in either order",
+              r.returncode == 0 and "OK" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 print(f"TOTAL {count_pass} PASS {count_fail} FAIL")
 sys.exit(0 if ok else 1)
