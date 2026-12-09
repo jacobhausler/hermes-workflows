@@ -3821,7 +3821,11 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
         # run_dir rides the partial close too: its body points at the budget
         # ledger, which lives under the run dir (the #501 omission law is
         # unchanged — str(run) is always resolvable here, the dir exists).
-        run_dir = str(run) if event in ("run.failed", "run.done", "run.partial") else None
+        # est-iftr3 (issue #763 ask b): node.action_required carries it like its
+        # run-terminal twins — a woken seat answers "foreign-run vs reaped-run"
+        # in one read instead of hunting every reachable runs root.
+        run_dir = str(run) if event in ("run.failed", "run.done", "run.partial",
+                                        "node.action_required") else None
         failed_logs = (_wake_failed_node_logs(run, graph)
                        if event == "run.failed" else None)
         text = _wake_owner_text(run.name, event, run_dir=run_dir,
