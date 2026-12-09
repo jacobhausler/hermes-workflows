@@ -6,9 +6,10 @@
 # ephemeral runner for exactly that job, and dispatches the Nomad job
 # forgejo-job, which runs `forgejo-runner one-job` in host mode inside the
 # digest-pinned hw-ci image (.forgejo/image/). Nomad places it — saidin first,
-# failback haus-ubuntu then rhuidean — and reserves its CPU/memory (1.5 saidin
-# cores, 4 GiB, at most 16 at once). So a job's steps run directly in the image
-# as uid 1000: no job container, no docker socket.
+# failback haus-ubuntu then rhuidean — and reserves its CPU/memory (one saidin
+# core, 2 GiB, at most 20 at once — sized to the measured pass of 2026-12-09:
+# lanes realize 0.11-0.26 cores mean, est-mwm7b.6). So a job's steps run
+# directly in the image as uid 1000: no job container, no docker socket.
 #
 # What differs from the GitHub file, and why:
 # - 16 shard lanes, not 8. The suite is serial within a lane and the lanes are
