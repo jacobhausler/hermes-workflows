@@ -8766,10 +8766,16 @@ def _lane_turn_rows(skey, home=None):
     `--continue <title>`, so the title equals skey itself (one row per spawn)
     or carries the nested `<skey>#a<N>` attempt suffix (the attempt ladder
     under one skey) — the exact fold range child_metrics uses, and a NESTED
-    suffix match, never a prefix assumption across nodes."""
+    suffix match, never a prefix assumption across nodes. est-sy342.102 H2: a
+    skey ENDING IN ':' is the node-level FAMILY form (a prefix from
+    wfcommon.skey_node_prefixes, with the index segment for a fan-out item) —
+    the range then spans the whole family on the exact ':'+1==';' bound law
+    _end_run_turns uses (F6): every spawn key under that prefix and nothing
+    else, both for re-drive fronts and for any fold that wants the family."""
     import sqlite3
     if not (isinstance(skey, str) and skey):
         return [], "ok"
+    hi = skey[:-1] + ";" if skey.endswith(":") else skey + "#b"
     home = Path(home) if home else hermes_home()
     db = Path(home) / "state.db"
     if not db.exists():
@@ -8798,14 +8804,14 @@ def _lane_turn_rows(skey, home=None):
                         "select id, title, api_call_count, tool_call_count,"
                         " last_activity_at from sessions "
                         "where ended_at is null and title >= ? and title < ?",
-                        (skey, skey + "#b")).fetchall()
+                        (skey, hi)).fetchall()
                 except sqlite3.OperationalError as e:
                     if "no such column" not in str(e).lower():
                         raise
                     rows = [tuple(x) + (None, None) for x in c.execute(
                         "select id, title, api_call_count from sessions "
                         "where ended_at is null and title >= ? and title < ?",
-                        (skey, skey + "#b")).fetchall()]
+                        (skey, hi)).fetchall()]
             finally:
                 c.close()
             break
@@ -14093,12 +14099,67 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
     return r
 
 
+def _redrive_front_gate(meta, kind, ident, node):
+    """H2 (est-sy342.102, hold 7560026941): boot, wait and amend re-drives all
+    enter the ladder chain through the plain spawn() at the head of
+    _drive_retry_ladders — the owner-turn gate inside the two ladders fences
+    only a LADDER's own respawn, so a re-drive's FIRST spawn entered the lane
+    ungated beside a still-billing owner-side turn from a PRIOR attempt (the
+    reviewer's f2_probe: one spawn, gate_calls [], cancel dials []). Before
+    the first spawn, probe the node's session-row family on BOTH skey bases
+    (the reader law: a re-drive's new spawn mints a fresh nonce, so the prior
+    attempt's rows sit on a DIFFERENT base under the same node prefix; a
+    fan-out re-drive spans bases) and take the SAME gate before the spawn.
+    An in-run re-drive is untouched: its kill-site dial already ended (or
+    mirrored) the prior row, so the probe finds nothing open and the chain
+    proceeds exactly as today. No prior open row, or no authority at all:
+    the spawn proceeds as today, no claim stamped (the R4/R5 law). A turn that cannot be proven ended refuses typed as
+    `precondition` (the hw-sq1 never-spawned shape: attempts 0, never
+    retried) with node.retry_refused and the owner_turn payload; the retry
+    budget is never drawn. Returns the refusal record, or None to let the
+    ladder chain proceed."""
+    nid = (ident or {}).get("node")
+    if not (isinstance(nid, str) and nid):
+        return None
+    run = meta["_run"]
+    index = (ident or {}).get("index")
+    home = Path(_node_route_home(node))
+    for prefix in wfcommon.skey_node_prefixes(Path(run).name, nid):
+        fam = prefix + (f"{index}:" if index is not None else "")
+        rows, state = _lane_turn_rows(fam, home)
+        if state == "absent":
+            return None                        # honest absence: today's path
+        if state != "ok" or rows:
+            ot = _owner_turn_gate(meta, {"skey": fam, "profile_home": str(home)})
+            if not ot["pass"]:
+                entry = _owner_turn_entry({"error_class": "precondition"}, ot)
+                log(run, kind + ".retry_refused", error_class="precondition",
+                    reason=_owner_turn_refusal_text(ot, "precondition"),
+                    owner_turn=dict(ot.get("payload") or {}, refused=ot["refused"]),
+                    **(ident or {}))
+                return {"status": "failed", "error_class": "precondition",
+                        "error": _owner_turn_refusal_text(ot, "precondition"),
+                        "retry_refused": ot["refused"],
+                        "owner_turn": dict(ot.get("payload") or {}),
+                        "attempts_log": [entry], "attempts": 0, "ms": 0}
+            log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
+                **(ident or {}))      # the fence ran and passed — evidence,
+            # not a silent spawn (R8's law for the in-ladder gate)
+    return None
+
+
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
     bounded, #61 quiesce): the fan-out item worker and the solo branch
     hand-inlined identical copies. `ident` is every rung's ev_kw (read-only
     there) and feeds the bounded ladder's index (absent on a solo node);
-    `cancel` (wf159c finding 3) rides park/transient."""
+    `cancel` (wf159c finding 3) rides park/transient. est-sy342.102 H2: the
+    chain FRONT-gates the first spawn when the node's session-row family
+    still carries an OPEN row of a prior attempt — a re-drive is exactly as
+    fenced as a ladder respawn."""
+    refusal = _redrive_front_gate(meta, kind, ident, node)
+    if refusal is not None:
+        return refusal
     r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
     r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
     r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))

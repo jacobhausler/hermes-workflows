@@ -67,6 +67,10 @@ LIVE turn and bills the next observation):
       counters frozen, last_activity_at beating) — is LIVE; and the unset-knob
       proof window is max(2x core heartbeat cadence + 15, 135) s, explicit
       knob honoured un-floored (F1, hold 7560026941)
+  F2 the re-drive's FIRST spawn is gated: the real _drive_retry_ladders driven
+      with the prior attempt's row open (the reviewer's f2_probe shape) takes
+      the gate before spawn() — a quiet prior row admits, a billing prior row
+      refuses typed with ZERO spawns (F2 re-drive half, hold 7560026941)
   F9 (in row G): the accrual pin is re-anchored from the floored bank stamp
       to the row's own end stamp, margin 2.0 s -> 0.5 s (F9)
   F10 is latency-only by the row's own words; the runner-exit dial keeps its
@@ -758,6 +762,98 @@ def row_R13_heartbeat_park(home):
           wf._owner_turn_proof_s({"owner_turn_proof_s": 0.4}) == 0.4)
 
 
+def row_F2_redrive_front(home):
+    """H2 (est-sy342.102, hold 7560026941): boot, wait and amend re-drives all
+    enter _drive_retry_ladders, which called spawn() BEFORE any ladder — the
+    gate inside the ladders fences only a LADDER respawn, so a re-drive's FIRST
+    spawn entered the lane ungated beside the prior attempt's still-open
+    owner-side row (the reviewer's f2_probe: one spawn, gate_calls [], cancel
+    dials []). These rows drive the REAL _drive_retry_ladders with the prior
+    attempt's row open: a quiet prior row admits the spawn WITH the gate
+    consulted and the row dialled; a prior row that bills across the window
+    refuses typed with ZERO spawns and no budget drawn."""
+    db = make_db(home)
+    r = run_dir(home, "rv2")                  # run name feeds the skey family
+    meta = meta_for(r)
+    sk = "wf:rv2:n:feedf00d.rv2"              # the prior attempt's spawn key
+    title = sk + "#a0"                        # the launch wrote --continue <sk>
+    put_row(db, title, api=40, tools=30)
+    owner = FakeOwner(db, title, settle=False, bump_on_read=False)
+    gate_calls, spawns = [], []
+    orig_gate = wf._owner_turn_gate
+
+    def spy(m, rec):
+        gate_calls.append(rec.get("skey"))
+        return orig_gate(m, rec)
+
+    def spawn(**kw):
+        spawns.append(kw)
+        return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                "skey": sk, "attempts": 2}
+
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent), \
+         patch.object(wf, "_owner_turn_gate", spy), \
+         patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr):
+        out = wf._drive_retry_ladders(meta, spawn, "node", {"node": "n"}, {"id": "n"})
+    check("F2 the re-drive's first spawn passes the owner-turn gate "
+          "(red at c703c8ad: gate_calls [], zero dials)",
+          len(gate_calls) == 1 and gate_calls[0] == "wf:rv2:n:", repr(gate_calls))
+    check("F2 the gate dialled the prior attempt's open row",
+          owner.dials == ["s-" + title], repr(owner.dials))
+    check("F2 a quiet prior row still admits the re-drive",
+          len(spawns) == 1 and out.get("status") == "done")
+
+    # The billing half: the prior row accrues across the window (the bead's
+    # spawn-0-in-a-suite shape) -> typed refusal, the spawn NEVER happens,
+    # the rung was never taken.
+    r3 = run_dir(home, "rv3")
+    meta3 = meta_for(r3)
+    sk3 = "wf:rv3:n:cafe0001.rv3"
+    title3 = sk3 + "#a0"
+    put_row(db, title3, api=40, tools=30)
+    owner3 = FakeOwner(db, title3, settle=False)      # bills the next look
+    gate_calls3, spawns3 = [], []
+    orig_rows = wf._lane_turn_rows
+
+    def spawn3(**kw):
+        spawns3.append(kw)
+        return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                "skey": sk3, "attempts": 2}
+
+    def spy3(m, rec):
+        gate_calls3.append(rec.get("skey"))
+        return orig_gate(m, rec)
+
+    with patch.object(wf, "_WAKE_NATIVE", owner3), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r3).parent.parent), \
+         patch.object(wf, "_lane_turn_rows", bumping(orig_rows, owner3, True)), \
+         patch.object(wf, "_owner_turn_gate", spy3), \
+         patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr):
+        out3 = wf._drive_retry_ladders(meta3, spawn3, "node", {"node": "n"}, {"id": "n"})
+    check("F2 a prior row that bills across the window admits NO spawn",
+          spawns3 == [] and gate_calls3 == ["wf:rv3:n:"], repr(gate_calls3))
+    check("F2 the refusal is typed: class precondition, refusal owner_turn_live, "
+          "payload on record",
+          out3.get("status") == "failed" and out3.get("error_class") == "precondition"
+          and out3.get("retry_refused") == "owner_turn_live"
+          and (out3.get("owner_turn") or {}).get("refused") == "owner_turn_live",
+          json.dumps(out3)[:300])
+    check("F2 the refusal happens BEFORE any budget draw",
+          meta3["_retries_left"] == 5, repr(meta3.get("_retries_left")))
+    evs = events(r3, "node.retry_refused")
+    check("F2 node.retry_refused logged with the observed delta",
+          len(evs) == 1 and (evs[0].get("owner_turn") or {}).get("refused")
+          == "owner_turn_live", json.dumps(evs[:1]))
+    entry = (out3.get("attempts_log") or [{}])[0]
+    check("F2 the refusal ledger entry carries the owner_turn payload",
+          entry.get("retry_refused") == "owner_turn_live"
+          and (entry.get("owner_turn") or {}).get("refused") == "owner_turn_live",
+          json.dumps(out3.get("attempts_log")))
+
+
 def row_K5_kill_mirror(home):
     """F7 (carry of hold 7542353791): when the KILL SITE's dial has already
     ended the row, the re-drive gate finds no open row and passed
@@ -1329,7 +1425,7 @@ def main():
                row_K1_tree_kill, row_K5_kill_mirror, row_K3_account_tree,
                row_K4_adopt_wall_kill, row_K2_term_kill,
                row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park,
-               row_R13_heartbeat_park):
+               row_R13_heartbeat_park, row_F2_redrive_front):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
