@@ -54,6 +54,12 @@ door._CTX = None
 door._seat_model_cfg = lambda: {"default": "seat-default", "aliases": {}}
 door._seat_aliases = lambda: []
 door._seat_default = lambda: "seat-default"
+# Same stub as test_route_bake_cron_45b038: force the sibling-interpreter ping so
+# the fake core on PYTHONPATH answers even on a runner where the pinned core is
+# installed and already imported (the setdefault fake is a no-op in that state,
+# and the real call_llm never proves 'vendor-a' alive — the hosted-CI red, run
+# 48230339824).
+door._import_call_llm = lambda: (_ for _ in ()).throw(ModuleNotFoundError("agent"))
 _spawned = []
 door._spawn_runner = lambda r: _spawned.append(r.name)
 
