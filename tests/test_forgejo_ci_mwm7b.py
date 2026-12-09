@@ -123,6 +123,64 @@ check("ci_plan fails open (no probes is not a reason to skip)", not _skip)
 _skip, _why = ci_plan.decide("workflow_dispatch", _SHA, push_files=[])
 check("ci_plan never skips a hand dispatch", not _skip)
 
+import os as _os
+
+_os.environ["GITHUB_EVENT_PATH"] = "/nonexistent/payload.json"
+check("ci_plan.event_files answers None without a payload (fail-open)",
+      ci_plan.event_files(_SHA) is None)
+import json as _json
+import tempfile as _tf
+_pl = _tf.NamedTemporaryFile("w", suffix=".json", delete=False)
+_json.dump({"pull_request": {"base": {"sha": _SHA}, "number": 9}}, _pl)
+_pl.close()
+_os.environ["GITHUB_EVENT_PATH"] = _pl.name
+check("ci_plan.event_files refuses to classify when base equals the tested sha",
+      ci_plan.event_files(_SHA) is None)
+_run_orig = ci_plan.subprocess.run
+_calls2 = []
+
+
+def _fake_run(cmd, **kw):
+    _calls2.append(list(cmd))
+
+    class _R:
+        returncode = 0
+        stdout = "wf.py\n"
+    return _R()
+
+
+ci_plan.subprocess.run = _fake_run
+_files = ci_plan.event_files("b" * 40)
+Path(_pl.name).unlink()
+_os.environ.pop("GITHUB_EVENT_PATH")
+check("ci_plan.event_files fetches the base tip and names the diff files",
+      _files == ["wf.py"] and _calls2[0][:4] == ["git", "fetch", "-q", "--depth=1"]
+      and _calls2[1][:3] == ["git", "diff", "--name-only"])
+
+
+def _fake_ls(cmd, **kw):
+    assert any(str(c).startswith("http.extraHeader=Authorization: Basic ") for c in cmd), cmd
+
+    class _R:
+        returncode = 0
+        stdout = "d" * 40 + "\trefs/pull/9/head\n"
+    return _R()
+
+
+ci_plan.subprocess.run = _fake_ls
+check("ci_plan.ls_remote_sha reads the tip out of the ref line",
+      ci_plan.ls_remote_sha("http://h", "o/r", "t", "refs/pull/9/head") == "d" * 40)
+
+
+def _ls_boom(cmd, **kw):
+    raise OSError("no auth")
+
+
+ci_plan.subprocess.run = _ls_boom
+check("ci_plan.ls_remote_sha fails open",
+      ci_plan.ls_remote_sha("http://h", "o/r", "t", "refs/pull/9/head") is None)
+ci_plan.subprocess.run = _run_orig
+
 # The HTTP layer must never red a run: a tuple/list concat once crashed exactly
 # this path in a live preflight. Every probe failure means "cannot prove the
 # tree doomed", which is fan-out, never a red job.
