@@ -181,15 +181,10 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
           f"expected={expected} out={r.stdout[:300]!r} err={r.stderr[:300]!r}")
 
     # ---- C: state machine with fake gh on the FIXTURE-TAGGED tree
-    # (the tree carries the fixture's doc-only #47 row, not whatever the live
-    # docs age to over time)
-    states_all_open = {47: "OPEN", 84: "OPEN", 121: "OPEN"}
+    # (the tree carries the fixture's doc-only #47 row plus whatever open-PR
+    # tags the live docs carry at this commit; the fake answers OPEN for every
+    # number the tree names, so a real live tag never reads as unverifiable)
     tree = make_tree(tdp / "c", add_doc_only_tag)
-    bindir = make_fake_gh(tdp / "c", states_all_open)
-    r = run_audit(tree, {**NO_GH, "PATH": str(bindir)})
-    check("C1 every tag pointing at an OPEN PR exits 0", r.returncode == 0,
-          f"exit={r.returncode} out={r.stdout!r} err={r.stderr!r}")
-    # find which PR numbers the tree actually references, to aim the C2/C3 mutations
     nums = set()
     tree_files = list((tree / "references").glob("*.md")) + [tree / f for f in
                     ("README.md", "SKILL.md", "AGENTS.md", "CONTRIBUTING.md", "INSTALL.md", "CHANGELOG.md")]
@@ -199,11 +194,16 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
             for m in tag_re.finditer(f.read_text(encoding="utf-8")):
                 nums.update(int(n) for n in re.findall(r"#(\d+)", m.group(1)))
     check("C0 the audit target tree carries real open-PR tags to audit", bool(nums), nums)
+    states_all_open = {n: "OPEN" for n in nums | {47}}
+    bindir = make_fake_gh(tdp / "c", states_all_open)
+    r = run_audit(tree, {**NO_GH, "PATH": str(bindir)})
+    check("C1 every tag pointing at an OPEN PR exits 0", r.returncode == 0,
+          f"exit={r.returncode} out={r.stdout!r} err={r.stderr!r}")
     a_num = sorted(nums)[0]
     bindir = make_fake_gh(tdp / "c", {**states_all_open, a_num: "MERGED"})
     r = run_audit(tree, {**NO_GH, "PATH": str(bindir)})
     check(f"C2 merged PR #{a_num} -> exit 1 naming file:line and the rewrite owed",
-          r.returncode == 1 and re.search(rf"README\.md:\d+.*#{a_num}|: {a_num}\b", r.stdout, re.M) is not None
+          r.returncode == 1 and re.search(rf"^\S+\.md:\d+:.*#{a_num}\b", r.stdout, re.M) is not None
           and "shipped in" in r.stdout,
           f"exit={r.returncode} out={r.stdout!r}")
     bindir = make_fake_gh(tdp / "c", {**states_all_open, a_num: "CLOSED"})
