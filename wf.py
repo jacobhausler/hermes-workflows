@@ -16663,6 +16663,36 @@ def main(run_id):
                 return _v
             finalize(run, rs.graph, "done")
             return "done"
+        # est-sy342.57: the complementary stale-window on the terminal-verdict
+        # side. A lane live at its own sample can retire AFTER this pass's
+        # ready/re-pass check (the retirement the est-sy342.29 re-pass guard
+        # could not see: the lane was still live when it ran) and BEFORE the
+        # terminal liveness read closed the "nothing lives" proof. The pass
+        # then holds a stale unsettled read of a lane whose final record is
+        # already durable, and the naive fall-through closes `graph stuck`
+        # over a committed done. Before the stuck verdict, re-read the
+        # durable done ledger ONCE by the unsettled id (the same node_rec
+        # law the pass head applies — a lane absent from the live ledger at
+        # this point retired, so the pop-before-read makes the record FINAL,
+        # est-sy342.29's cycle-2 rule). Only a re-read that SETTLES re-passes:
+        # the re-pass consumes the retirement exactly like the launch-head
+        # re-pass does — the id cannot re-enter `_live_ids` inside this pass
+        # (launches are behind it), so the next pass's unpinned read sees the
+        # durable final and the re-pass runs at most once per lane
+        # retirement. A retired lane whose re-read is STILL unsettled never
+        # committed (a crash-retire) and falls through to the ordinary stuck
+        # verdict, exactly as before.
+        _stuck_re = False
+        for n in rs.nodes:
+            if states[n["id"]] not in ("pending", "running") \
+                    or _live_ids.get(n["id"]):
+                continue
+            if node_rec(run, n, rs.byid, memo=fp_memo)[0] \
+                    in ("done", "partial", "failed", "skipped"):
+                _stuck_re = True
+                break
+        if _stuck_re:
+            continue
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
         if _v is _REPASS: continue
