@@ -17261,6 +17261,39 @@ if __name__ == "__main__":
               + ("; scheduled redrive.request consumed"
                  if _rd_out.get("scheduled_redrive") else ""))
         sys.exit(0)
+    # #692 slice 3: the engine dispatch verb rides the SAME door pipeline as
+    # redrive and gc — spec-load the sibling door and call
+    # handle({"action": "dispatch", ...}) verbatim (one door, one admission
+    # path, no second launcher). `wf.py dispatch <spec.json>`: the spec file
+    # is the dispatch args object MINUS `action` (graph|graph_path|from,
+    # items, run_context_template, lane_key_template, wait_s, no_park, team,
+    # name). The CLI invents no defaults of its own — omitted knobs are the
+    # door's documented defaults — and prints the door's full JSON answer,
+    # so a cron driver can consume the per-item rows directly. Exit 0 on a
+    # well-formed call (held/refused rows are DATA, the scheduler decides);
+    # 1 on a typed door refusal; 2 on CLI misuse.
+    if len(sys.argv) == 3 and sys.argv[1] == "dispatch":
+        try:
+            _dp_spec_obj = json.loads(Path(sys.argv[2]).read_text(encoding="utf-8"))
+            if not isinstance(_dp_spec_obj, dict):
+                raise ValueError("spec must be one JSON object (the dispatch args)")
+        except (OSError, ValueError) as _dpe:
+            print(f"dispatch: spec file unreadable: {_dpe}")
+            sys.exit(2)
+        _dp = dict(_dp_spec_obj, action="dispatch")
+        _dp_spec = importlib.util.spec_from_file_location(
+            _DOOR_MOD_NAME, Path(__file__).resolve().parent / "__init__.py")
+        if _dp_spec is None or _dp_spec.loader is None:
+            print("dispatch: no door module beside this runner (install the plugin dir, "
+                  "not a lone wf.py copy)")
+            sys.exit(2)
+        _dp_door = importlib.util.module_from_spec(_dp_spec)
+        _dp_spec.loader.exec_module(_dp_door)
+        _dp_out = json.loads(_dp_door.handle(_dp))
+        print(json.dumps(_dp_out, ensure_ascii=False, default=str))
+        if _dp_out.get("error"):
+            sys.exit(1)
+        sys.exit(0)
     # est-orcj9.305: the ONE bounded gc verb rides the SAME door pipeline as
     # redrive — spec-load the sibling door and call handle({"action": "gc"})
     # verbatim (one door, one mode law, no second janitor). `wf.py gc` reports
@@ -17333,6 +17366,7 @@ if __name__ == "__main__":
     if len(sys.argv) < 3 or sys.argv[1] != "run":
         print("usage: wf.py run <run_id> | wf.py validate [--json] <graph.json> "
               "| wf.py release-lock <run_id> | wf.py redrive <run_id> [--mode=<mode>] "
+              "| wf.py dispatch <spec.json> "
               "| wf.py gc [--apply] [--grace-days=N] [--age-days=N] [--cap-bytes=N] "
               "[--runs-root=PATH]... [--protect=NAME]... [--json] "
               "| wf.py recover <run_id> | wf.py tick "
