@@ -53,6 +53,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -476,6 +477,192 @@ class Test8RunE2E(_Env):
                               run_context_template={"profile": "pr-{item}"})
             self.assertEqual(again["rows"][0]["state"], "admitted")
             # a DONE incumbent frees the lane for a fresh admission (run law)
+
+
+class Test9GateHonesty(_Env):
+    """est-sy342.108 (follow-ups from #912): the honesty mapping around the
+    `wf.py dispatch-gate` probe child had NO test, so the review's mutants
+    M1/M2/M6 (dead probe reported as an admission, refusal that launched,
+    absent-vs-dead collapsed) all survived. These legs pin the mapping the
+    docstring promises: a DEAD probe refuses the whole call, an ABSENT wf.py
+    fails open to the plain fan, the refusal never advises a knob that does
+    not bypass this read, and park.waited_s is the GATE's own measurement
+    carried out of the child rather than the door-side span."""
+
+    def test_a_dead_probe_refuses_whole_call(self):
+        # (None, reason!=absent) -> typed whole-call refusal, nothing
+        # launched, and NO WORKFLOW_DOOR=off advice: the probe child spawns
+        # unconditionally whenever dispatch runs, so the knob changes what
+        # the child REPORTS, never whether the read happens.
+        with patch.object(door, "_dispatch_gate_child",
+                          lambda req: (None, "crashed: boom")), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)):
+            out = self.call(items=["a", "b"])
+        self.assertEqual(out.get("error_type"), "dispatch_gate")
+        self.assertNotIn("rows", out)
+        self.assertIn("crashed: boom", out["error"])   # the real cause rides
+        self.assertNotIn("WORKFLOW_DOOR", out["error"])  # no misleading knob
+        self.assertEqual(self.spawned, [])
+        self.assertFalse(self.runs.exists() and any(self.runs.iterdir()))
+
+    def test_b_absent_runner_child_fans_open(self):
+        # The two failure kinds stay separated. A partial-tree copy with no
+        # wf.py beside the door reports "absent" (detected before any spawn),
+        # and act_dispatch fails open to the plain fan — the exact
+        # WORKFLOW_DOOR=off meaning — admitting every item with no park.
+        empty = self.root / "partial"
+        empty.mkdir()
+        (empty / "__init__.py").write_text("")   # location only; the probe
+        # just stats its sibling, so an empty file stands in for the door
+        with patch.object(door, "__file__", str(empty / "__init__.py")):
+            probe, why = door._dispatch_gate_child({"wait_s": 0.0})
+        self.assertIsNone(probe)
+        self.assertEqual(why, "absent")
+        with patch.object(door, "_dispatch_gate_child",
+                          lambda req: (None, "absent")), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)):
+            out = self.call(items=["a", "b"], wait_s=0.6)
+        self.expect_row_shape(out, 2)
+        self.assertEqual([r["state"] for r in out["rows"]],
+                         ["admitted", "admitted"])
+        self.assertEqual(out["park"], {"waited_s": 0.0, "outcome": None})
+        self.assertEqual(len(self.spawned), 2)
+
+    def test_c_park_waited_s_is_the_child_report(self):
+        # park.waited_s must be the GATE's number carried out of the child.
+        # The door-side monotonic span around the child call folds the child
+        # LAUNCH into the waited figure (a ~0.4 s lie per park on this file,
+        # test_c of Test6 names the launch cost); the child's own report
+        # measures only the admission wait inside the gate. A distinct
+        # sentinel value is asserted exactly, so neither the span (which a
+        # fake child answers near 0.0) nor a copy of another field passes.
+        _red_ledger(self.seats)
+        calls = []
+
+        def fake(req):
+            calls.append(req)
+            if len(calls) == 1:
+                return ({"ok": True, "door_enabled": True,
+                         "seats": {"live": 0, "cap": 4}, "park": {}}, None)
+            return ({"ok": True, "door_enabled": True,
+                     "seats": {"live": 0, "cap": 4},
+                     "park": {"waited_s": 0.27, "outcome": "cleared",
+                              "detail": None}}, None)
+
+        with patch.object(door, "_dispatch_gate_child", fake), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)):
+            out = self.call(items=["solo"], wait_s=0.6)
+        self.assertEqual(out["park"]["outcome"], "cleared")
+        self.assertEqual(out["park"]["waited_s"], 0.27)
+        self.assertEqual(len(calls), 2)     # initial read + ONE park child;
+        # the admission's post-fan view is still fresh (cadence, not per-item)
+        self.assertIn("park_dir", calls[1])
+        self.assertTrue(calls[1]["park_name"].startswith("dispatch:d"))
+        self.assertGreater(calls[1]["wait_s"], 0.5)   # the full budget rides
+
+    def test_d_seat_reread_cadence_bounds_the_probe_children(self):
+        # One probe child PER ADMITTED ITEM was an unbounded subprocess tax
+        # on the fan (N launches for one pressure picture). The view is now
+        # refreshed on a bounded cadence instead: a fast fan of admissions
+        # re-reads at most once past the initial probe.
+        calls = []
+
+        def fake(req):
+            calls.append(req)
+            return ({"ok": True, "door_enabled": False,
+                     "seats": {"live": 0, "cap": 4}, "park": {}}, None)
+
+        with patch.object(door, "_dispatch_gate_child", fake), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)):
+            out = self.call(items=["i1", "i2", "i3", "i4"])
+        self.assertEqual([r["state"] for r in out["rows"]], ["admitted"] * 4)
+        self.assertLessEqual(len(calls), 2)   # origin/main: 5 (one per item)
+
+    def test_e_cadence_zero_refreshes_after_every_admission(self):
+        # The cadence knob is real: at zero the re-read runs after every
+        # admission, and a pool that filled behind the first item turns the
+        # rest into typed seat-wait rows (the old per-item probe's useful
+        # half survives as the cadence floor, not as an unbounded rate).
+        calls = []
+
+        def fake(req):
+            calls.append(req)
+            live = 4 if len(calls) >= 2 else 0
+            return ({"ok": True, "door_enabled": False,
+                     "seats": {"live": live, "cap": 4}, "park": {}}, None)
+
+        with patch.object(door, "_dispatch_gate_child", fake), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)), \
+             patch.object(door, "DISPATCH_SEAT_REFRESH_S", 0.0):
+            out = self.call(items=["i1", "i2", "i3"])
+        self.assertEqual([r["state"] for r in out["rows"]],
+                         ["admitted", "held", "held"])
+        self.assertEqual([r["reason"] for r in out["rows"][1:]],
+                         ["seat-wait"] * 2)
+        self.assertEqual(len(calls), 2)      # initial + ONE refresh; the
+        # held items never re-probe (only admissions used to)
+
+
+class Test10DirectDispatchGateLeg(_Env):
+    """est-sy342.108 F1: the future-stamp clamp and the child's spacing env,
+    proven by spawning `wf.py dispatch-gate` DIRECTLY. The indirect legs
+    (Test6) measure their margins across TWO process launches, so their
+    verdicts ride launch latency; this arm pre-books <seats>/.dispatch-probe
+    30 s in the future and asserts the outcome inside ONE child, where the
+    margin depends only on the gate's own arithmetic."""
+
+    def _spawn_arm(self, spacing_env):
+        park_dir = self.root / "park"
+        park_dir.mkdir()
+        spec = {"wait_s": 0.6, "park_dir": str(park_dir),
+                "park_name": "dispatch:f1"}
+        env = {**os.environ,
+               "WF_RUNS_ROOT": str(self.runs),
+               "WF_SEATS_DIR": str(self.seats),
+               "HERMES_HOME": str(self.root / "home"),
+               "WORKFLOW_DOOR_PROBE_SPACING_S": spacing_env}
+        env.pop("WORKFLOW_DOOR", None)
+        cp = subprocess.run([sys.executable, str(ROOT / "wf.py"),
+                             "dispatch-gate", json.dumps(spec)],
+                            capture_output=True, text=True, timeout=60,
+                            env=env, cwd=str(ROOT))
+        self.assertEqual(cp.returncode, 0, cp.stderr)
+        return json.loads(cp.stdout.strip().splitlines()[-1])
+
+    def test_a_future_stamp_reads_zero_elapsed(self):
+        # A wall-clock step may not stretch a park: the carried stamp is
+        # clamped at 0 s elapsed, so with the 0.05 s pin the probe passes
+        # inside the 0.6 s budget — cleared with launch latency fully out
+        # of the picture. Without the clamp the same stamp owes ~30 s and
+        # the leg refuses (the receipt's mutation proves the reversal).
+        _red_ledger(self.seats)
+        (self.seats / ".dispatch-probe").write_text(f"{time.time() + 30:.6f}")
+        out = self._spawn_arm("0.05")
+        self.assertEqual(out["park"]["outcome"], "cleared")
+        self.assertLess(out["park"]["waited_s"], 0.6)   # inside the budget:
+        # the number is the CHILD's park, not a door-side span
+        self.assertEqual(out["door_enabled"], True)
+        carried = float((self.seats / ".dispatch-probe").read_text().strip())
+        self.assertLessEqual(carried, time.time() + 1.0)   # the future stamp
+        # was OVERWRITTEN by the carry-back — the slot stays bounded
+
+    def test_b_spacing_env_is_honoured_by_the_child(self):
+        # The same request with the override blanked runs the gate's OWN
+        # default spacing (1.5 s): the future stamp still reads 0 s elapsed,
+        # but after the ~0.3 s park the probe owes ~1.2 s against the 0.6 s
+        # budget — refused on spacing. That refusal is proof the env was
+        # READ (mutant M4 collapsed both halves); the cleared half above is
+        # the proof it was honoured. The margin lives inside ONE child.
+        _red_ledger(self.seats)
+        (self.seats / ".dispatch-probe").write_text(f"{time.time() + 30:.6f}")
+        out = self._spawn_arm("")
+        self.assertEqual(out["park"]["outcome"], "refused")
+        self.assertIn("probe spacing", out["park"]["detail"])
 
 
 if __name__ == "__main__":
