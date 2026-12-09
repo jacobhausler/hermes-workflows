@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Decide whether this run's 16-lane fan-out is worth paying for (est-mwm7b.8).
 
-This build's Forgejo has no cancel API, so `cancel-in-progress` is inert and
-every superseded amend pays a full pass (16 lanes + plugin-contract + gates).
-The preflight job runs this script BEFORE the matrix is dispatched; the
-matrix and plugin-contract are `needs`-gated on the preflight, so a
+This build's Forgejo honours `cancel-in-progress` only for CONCURRENT runs
+(user-facing POST .../cancel answers 404), and every measured duplicate pass
+here arrived 7-33 minutes after its twin — long after the 3.8-minute pass
+finished — so supersession had nothing to cancel and each doomed or already
+verified tree paid a full 18-alloc pass anyway (est-mwm7b.8 census). The
+preflight job runs this script BEFORE the matrix is dispatched; the matrix
+and plugin-contract are `needs`-gated on the preflight, so a
 `skip_lanes=true` verdict costs this one alloc instead of the fan-out.
 
 Skip the fan-out when it verifies nothing or verifies the wrong tree:
@@ -56,6 +59,15 @@ def decide(event, sha, pr_files=None, push_files=None, pr_head=None,
 
 _SCHEMES = ("token", "basic", "bearer")
 
+
+def dig(obj, *keys):
+    """Nested dict walk that tolerates any wrong-shaped reply (fail-open)."""
+    for k in keys:
+        if not isinstance(obj, dict):
+            return None
+        obj = obj.get(k)
+    return obj if isinstance(obj, str) else None
+
 def _fetch(api, repo, path, token, scheme):
     auth = (f"token {token}" if scheme == "token"
             else f"Bearer {token}" if scheme == "bearer"
@@ -65,14 +77,20 @@ def _fetch(api, repo, path, token, scheme):
         return json.load(r)
 
 
+_STATE = {"scheme": "token"}
+
+
 def get_json(api, repo, path, token):
-    """Try the auth shapes a job token may need; remember the one that works."""
-    tried = _SCHEMES[_SCHEMES.index(get_json.scheme):] + [s for s in _SCHEMES if s != get_json.scheme]
+    """Try the auth shapes a job token may need; remember the one that works.
+    Never raises: a failed probe means 'we cannot prove this SHA doomed'."""
+    cur = _STATE["scheme"]
+    start = _SCHEMES.index(cur) if cur in _SCHEMES else 0
+    tried = list(_SCHEMES[start:]) + list(_SCHEMES[:start])
     last = None
     for scheme in tried:
         try:
             out = _fetch(api, repo, path, token, scheme)
-            get_json.scheme = scheme
+            _STATE["scheme"] = scheme
             return out
         except Exception as e:                                   # fail-open
             last = e
@@ -80,15 +98,12 @@ def get_json(api, repo, path, token):
     return None
 
 
-get_json.scheme = "token"
-
-
 def pr_files(api, repo, n, token):
     names, page = [], 1
     while page <= 20:
         rows = get_json(api, repo, f"/pulls/{n}/files?limit=50&page={page}", token)
-        if rows is None:
-            return None
+        if not isinstance(rows, list) or any(not isinstance(r, dict) for r in rows):
+            return None                                          # wrong shape = cannot classify
         names += [r.get("filename", "\x00") for r in rows]
         if len(rows) < 50:
             return names
@@ -98,7 +113,8 @@ def pr_files(api, repo, n, token):
 
 def push_files(api, repo, before, sha, token):
     d = get_json(api, repo, f"/compare/{before}...{sha}", token)
-    if not d or d.get("files") is None:
+    if not isinstance(d, dict) or not isinstance(d.get("files"), list) \
+            or any(not isinstance(r, dict) for r in d["files"]):
         return None
     return [r.get("filename", "\x00") for r in d["files"]]
 
@@ -116,12 +132,12 @@ def main(argv):
 
     pf = pr_files(api, repo, pr, token) if event == "pull_request" and pr else None
     uf = push_files(api, repo, before, sha, token) if event == "push" and before else None
-    head = (pr and event == "pull_request"
-            and (get_json(api, repo, f"/pulls/{pr}", token) or {}).get("head", {}).get("sha"))
-    tip = (branch and event == "push"
-           and (get_json(api, repo, f"/branches/{branch}", token) or {}).get("commit", {}).get("id"))
-    comb = (event == "push"
-            and (get_json(api, repo, f"/commits/{sha}/status", token) or {}).get("status"))
+    head = dig(get_json(api, repo, f"/pulls/{pr}", token), "head", "sha") \
+        if pr and event == "pull_request" else None
+    tip = dig(get_json(api, repo, f"/branches/{branch}", token), "commit", "id") \
+        if branch and event == "push" else None
+    comb = dig(get_json(api, repo, f"/commits/{sha}/status", token), "status") \
+        if event == "push" else None
 
     skip, reason = decide(event, sha, pr_files=pf, push_files=uf,
                           pr_head=head, branch_tip=tip, combined=comb)

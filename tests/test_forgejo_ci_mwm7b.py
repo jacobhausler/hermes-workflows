@@ -114,6 +114,44 @@ check("ci_plan fails open (no probes is not a reason to skip)", not _skip)
 _skip, _why = ci_plan.decide("workflow_dispatch", _SHA, push_files=[])
 check("ci_plan never skips a hand dispatch", not _skip)
 
+# The HTTP layer must never red a run: a tuple/list concat once crashed exactly
+# this path in a live preflight. Every probe failure means "cannot prove the
+# tree doomed", which is fan-out, never a red job.
+def _boom(api, repo, path, token, scheme):
+    raise OSError("net down")
+
+
+ci_plan._fetch = _boom
+check("ci_plan.get_json returns None instead of raising when the forge is unreachable",
+      ci_plan.get_json("http://x", "r", "/pulls/1", "t") is None)
+
+_calls = []
+
+
+def _flaky(api, repo, path, token, scheme):
+    _calls.append(scheme)
+    if scheme != "basic":
+        raise OSError("404-ish")
+    return {"ok": True}
+
+
+ci_plan._fetch = _flaky
+ci_plan._STATE["scheme"] = "token"
+check("ci_plan.get_json falls through to a working auth shape and remembers it",
+      ci_plan.get_json("http://x", "r", "/pulls/1", "t") == {"ok": True}
+      and ci_plan._STATE["scheme"] == "basic" and _calls == ["token", "basic"])
+
+import tempfile
+_out = tempfile.NamedTemporaryFile("w+", suffix=".txt", delete=False)
+_out.close()
+_rc = ci_plan.main(["ci_plan", "--event", "pull_request", "--sha", _SHA,
+                    "--api", "http://127.0.0.1:9", "--repo", "haus/x",
+                    "--token", "t", "--pr", "1", "--output", _out.name])
+_verdict = Path(_out.name).read_text(encoding="utf-8")
+Path(_out.name).unlink()
+check("ci_plan.main exits 0 with fan-out against an unreachable API (fail-open)",
+      _rc == 0 and "skip_lanes=false" in _verdict)
+
 # Every step of a job can read whatever that job holds (host mode: one uid, one
 # container, steps in sequence), so the forge workflows name only narrow
 # secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
