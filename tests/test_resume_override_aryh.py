@@ -34,6 +34,21 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
   T6  an UNPINNED re-drive: byte-identical argv (nothing to drop), and NO
       resume_override_strip event — zero-drop is the law; the event names a
       real drop only.
+  T7  (est-orcj9.596) the resume face FAILS CLOSED on unreadable evidence: a
+      dispatch that has resolved to a resume (skey set, pair in argv) whose
+      probed state.db is PRESENT but UNREADABLE (field shape: a lock-read of a
+      multi-GB db, est-rxa0z — run 20261208-060751-zap-burn-w58 died rc=2 3/3
+      attempts on exactly this face) ships WITHOUT the creation pair and types
+      the skipped evidence gate (dispatch.warn kind=resume_override_strip_skipped
+      reason=probe-unavailable) beside the drop. RED on the fail-open base:
+      the pair rides and the wall is deterministic.
+  T8  the evidence fold's three-state precedence across the candidate
+      state.dbs (the estate spawn-provenance law: child session rows live in
+      the profile home or the runner home — wfcommon.node_child_home): a row
+      at ANY readable home is True; a MISSING db is definitive absence at that
+      home, never uncertainty (first creation keeps the pair, T1 intact); only
+      "no readable db answers" is None — and one present-but-unreadable db on a
+      resume face is None (T7), even when another home answered no-row.
 
 Harness: in-process run_child + a recording seat stub that ENFORCES the freeze
 against a real sqlite sessions table (test_spawn_expressibility_483 shape).
@@ -83,13 +98,12 @@ STUB.write_text(
     "    sys.exit(2)\n"
     "else:\n"
     "    kind = 'resume-bare'\n"
-    "with open(os.environ['ARYH_LEDGER'], 'a') as f:\n"
+    "with open(os.path.join(os.environ['HERMES_HOME'], 'spawns.ledger'), 'a') as f:\n"
     "    f.write(kind + '|' + title + '|' + p + '/' + m + '\\n')\n"
     "print('```json\\n{\"result\": \"ok\"}\\n```')\n"
 )
 STUB.chmod(0o755)
 LEDGER = HOME / "spawns.ledger"
-os.environ["ARYH_LEDGER"] = str(LEDGER)
 LEDGER.write_text("")
 
 def mkrun(name):
@@ -197,6 +211,45 @@ res6 = wf.run_child(META(r6), n6, {"plain": n6}, "do the work", "", None,
                     skey="wf:aryh-unpinned:plain")
 check("T6 unpinned re-entry runs and logs NO resume_override_strip",
       res6.get("status") == "done" and not warns(r6), (res6, warns(r6)))
+
+# ---- T7: the fail-closed face (est-orcj9.596) ----------------------------------
+# The bead's incident shape: a resume dispatch whose row evidence cannot be read
+# — the probed state.db is PRESENT but UNREADABLE (field: a locked read of a
+# multi-GB db, est-rxa0z) — must NOT let the pair ride into the deterministic
+# rc=2 wall (run 20261208-060751-zap-burn-w58: 3/3 identical attempts). The face
+# fails CLOSED: drop the pair anyway, type the skipped evidence gate. The ghost
+# profile's corrupt db is the unreadable home; the runner home's live db answers
+# no-row for the exact title, which alone must NOT rescue the pair (T8 law).
+ph = HOME / "profiles" / "aryhghost"; ph.mkdir(parents=True)
+(ph / "config.yaml").write_text("model:\n  default: example-model-7\n")   # the 'profile gone' guard
+(ph / "state.db").write_bytes(b"not a sqlite database at all")
+r7 = mkrun("aryh-fail-closed")
+n7 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
+res7 = wf.run_child(META(r7), n7, {"pinned": n7}, "do the work", "", None,
+                    skey="wf:aryh-fail-closed:pinned")
+l7 = LEDGER.read_text().splitlines()[-1]
+check("T7 unreadable evidence ships WITHOUT the pair — fail CLOSED (red on base: pair rides)",
+      res7.get("status") == "done" and l7 == "create|wf:aryh-fail-closed:pinned#a0|/",
+      (res7, l7))
+skip7 = [e for e in events(r7)
+         if e.get("event") == "dispatch.warn" and e.get("kind") == "resume_override_strip_skipped"]
+check("T7 the death is typed: kind=resume_override_strip_skipped reason=probe-unavailable",
+      bool(skip7) and skip7[0].get("reason") == "probe-unavailable"
+      and skip7[0].get("title") == "wf:aryh-fail-closed:pinned#a0", skip7)
+w7 = warns(r7)
+check("T7 the real drop stays observable with its dropped flags",
+      bool(w7) and w7[0].get("dropped") == ["--provider", "-m"]
+      and w7[0].get("reason") == "probe-unavailable", w7)
+
+# ---- T8: the evidence fold's precedence is its own contract ----------------------
+check("T8 fold: unreadable-at-every-candidate-home -> None (the strip face)",
+      wf._resume_face_strip_evidence("wf:x:never#a0", bad) is None)
+check("T8 fold: missing db is definitive absence, NOT uncertainty (first creation rides)",
+      wf._resume_face_strip_evidence("wf:x:never#a0", ghost) is False)
+check("T8 fold: a row at ANY readable home is True (re-entry strips)",
+      wf._resume_face_strip_evidence("wf:aryh-resume:pinned#a0", ghost) is True)
+check("T8 fold: an unreadable home on a resume face outranks another home's no-row answer",
+      wf._resume_face_strip_evidence("wf:x:never#a0", bad, runner_home=HOME) is None)
 
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)

@@ -6743,8 +6743,10 @@ def _titled_session_row_exists(title, home=None):
     unreadable db, query failure). A zero-message row COUNTS: the titled-create
     convoy lands server-side after the client gave up (core branch
     fix/titled-create-convoy-retry field data), and that is exactly the row the
-    next spawn re-enters. Honest absence: None leaves the creation pairs in
-    place (fail open) — the strip is evidence-driven, never a guess."""
+    next spawn re-enters. Three-state on purpose: the DECISION is the fold's, not
+    this probe's — _resume_face_strip_evidence reads every candidate home and
+    interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
+    unreadable one is unknown, and the resume face FAILS CLOSED on unknown."""
     if not title:
         return None
     import sqlite3
@@ -6761,6 +6763,59 @@ def _titled_session_row_exists(title, home=None):
             c.close()
     except Exception:
         return None
+
+
+# est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
+# shape is a momentary lock on a multi-GB state.db under WAL pressure
+# (est-rxa0z: 2.6 GB db, 158 MB WAL), not a durable condition — and the resume
+# face cannot let one unlucky read ride the pair into a deterministic rc=2.
+_RESUME_PROBE_RETRY_S = 0.2
+
+
+def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
+    """est-orcj9.596: the resume-face strip's evidence FOLD over every candidate
+    state.db. The single-home probe turned a transient read failure into a wall:
+    a lock-read answered None, the fail-open face rode the creation pair onto a
+    re-entry whose route was already frozen, and the policy refusal burned all
+    three attempts identically (run 20261208-060751-zap-burn-w58). Estate
+    spawn-provenance law reads BOTH homes — a profile-routed node's rows live in
+    the target profile's db, an unpinned node's in the runner's own, a
+    delegation-route child's in the root db (wfcommon.node_child_home) — so every
+    DISTINCT home is a candidate and each unreadable one gets one bounded retry.
+    Precedence names which error the fold prefers: riding the pair is only safe
+    when the row provably does not exist (the pair DEFINES the route on a real
+    first creation), while on a real re-entry it carries no information and is
+    exactly the rc=2 landmine —
+      True  — the exact title has a sessions row at a readable home;
+      None  — some candidate db is present but unreadable after the retry and no
+              home proved the row: the caller FAILS CLOSED (strip + typed cause);
+      False — every candidate answered (readable no-row, or the db is MISSING —
+              a missing db cannot hold a row): the create face keeps the pair.
+    `runner_home` is a test seam; production resolves hermes_home()/hermes_root()."""
+    if not title:
+        return None
+    rh = Path(runner_home) if runner_home else hermes_home()
+    homes, seen = [], set()
+    for h in (profile_home, rh, hermes_root(rh)):
+        if h is None:
+            continue
+        s = str(Path(h))
+        if s not in seen:
+            seen.add(s)
+            homes.append(Path(h))
+    unknown = False
+    for h in homes:
+        if not (h / "state.db").exists():
+            continue                        # definitive absence at this home
+        r = _titled_session_row_exists(title, h)
+        if r is None:
+            time.sleep(_RESUME_PROBE_RETRY_S)
+            r = _titled_session_row_exists(title, h)   # the lock is momentary
+        if r is True:
+            return True                     # re-entry proven: strip
+        if r is None:
+            unknown = True                  # present-but-unreadable: the face is closed below
+    return None if unknown else False
 
 
 def _drop_resume_creation_flags(cmd, flags):
@@ -11103,17 +11158,38 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # model_requested, and zero-message landed rows all surface as 'differs
     # from this session's launch', and no retry ladder can beat a
     # deterministic refusal. On re-entry the session already froze the route;
-    # the pair carries no information there, only the landmine. Absent
-    # evidence fails OPEN: the pair rides, argv byte-identical to today.
+    # the pair carries no information there, only the landmine. est-orcj9.596
+    # flips the absent-evidence face: the evidence FOLD reads every candidate
+    # state.db (profile, runner, root) with one bounded retry, and when none can
+    # answer the face FAILS CLOSED — the pair is dropped anyway and the skipped
+    # evidence gate is typed (resume_override_strip_skipped), because a momentary
+    # db lock must not burn three identical attempts on the rc=2 landmine (field:
+    # run 20261208-060751-zap-burn-w58). A MISSING db stays definitive absence:
+    # the first creation keeps the pair, argv byte-identical to today.
     if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
         _rt = f"{skey}#a{attempt}"
-        if _titled_session_row_exists(_rt,
-                                      _profile_evidence(node).get("profile_home")) is True:
+        _ev = _resume_face_strip_evidence(_rt,
+                                          _profile_evidence(node).get("profile_home"))
+        if _ev is not False:
             cmd, _dropped = _drop_resume_creation_flags(cmd, _RESUME_STRIPPED_FLAGS)
+            if _ev is True:
+                _why = "row-exists"
+                _det = ("titled session row exists: the creation overrides ride "
+                        "the session's frozen route, not the resume argv")
+            else:
+                _why = "probe-unavailable"
+                log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
+                    kind="resume_override_strip_skipped", title=_rt, reason=_why,
+                    detail="sessions evidence unreadable at every candidate state.db: "
+                           "the evidence-gated strip is skipped and the resume face "
+                           "fails CLOSED (est-orcj9.596) — the drop below is without "
+                           "row evidence, never a guess about the row")
+                _det = ("creation overrides dropped WITHOUT row evidence (fail "
+                        "CLOSED): on a resume dispatch the pair carries no "
+                        "information there, only the rc=2 landmine")
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="resume_override_strip", dropped=_dropped, title=_rt,
-                detail="titled session row exists: the creation overrides ride "
-                       "the session's frozen route, not the resume argv")
+                reason=_why, detail=_det)
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
     if (node.get("display_title") and meta.get("_dt_capable") is False
