@@ -272,6 +272,32 @@ The create death itself is transient-under-ladder (see death-table.md: the
 #787 terminal contract is reversed; est-sy342.2's deleted re-drive rung is NOT
 resurrected — the class rides the EXISTING transient ladder).
 
+Preventive spacing rides the same gate point, as its LAST act
+(est-40zxg.22, knob `WORKFLOW_SPAWN_SPACING_S`): every spawn that
+carries a titled create reserves its start through one monotonic stamp file,
+`<seats>/spawn-stamp.txt` (flock'd, shared across runner processes, the ONE
+file the mechanism adds to the pool), so no two titled-create spawns START
+closer than the interval apart, pool-wide. The knob is the one tunable:
+default 1.0 s (a floor sized from the measured healthy-create pressure —
+median 3.6 s, p90 4.5 s post-restart), `0` or negative restores the pre-change
+blind pass verbatim, garbage reads as the default (never a silent disable),
+and `WORKFLOW_DOOR=off` bypasses it with the rest of the broker. The pass is
+loud on the run ledger as ONE `door.spacing` event carrying `spacing_ms` (the
+wait actually paid, ms), `node`, `index`, `spawn`, and `interval_s` (the knob
+in force at the pass) — so the spacing census of a run is
+`grep '"door.spacing"' <run>/events.jsonl` and the knob retunes on data.
+Because the reservation is the last act before admit, a typed refusal never
+books the pool a slot and a park on the run's create hold cannot re-converge
+spawns spacing separated; the arm fails OPEN (a missing, corrupt, empty,
+far-future or unlockable stamp, or a wait the node wall cannot afford — the
+same 15 % respawn reserve as every other door park, counted against what the
+parks already spent — costs a blind pass, never a blocked spawn). The one
+caller that passes WITHOUT booking is the no-reserve arm
+`_door_gate_wait(reserve=False)`, taken by `wf.py dispatch-gate`
+(est-sy342.109): a gate that spawns nothing books nothing, because the titled
+create it would reserve belongs to the DISPATCHED runner, whose own gate pass
+pays the interval.
+
 Self-cleaning is load-bearing: age (1200 s) / count (2000) / size (128 KB)
 caps — any one trips a rename-only trim by the stamping writer itself (never
 truncate-in-place: that strands concurrent appenders on a dying inode and
