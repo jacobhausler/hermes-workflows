@@ -4658,6 +4658,38 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 log(run, "node.rework_aborted", node=nid, to=tgt,
                     round=face["round"], why="rework target failed")
                 continue
+            if st_t == "skipped" and _h is not None:
+                # est-sy342.77 (B1, HOLDs 7561446440 + 7564106786): the fixer
+                # has COMMITTED a skip — whatever the face's anchor is. The
+                # anchor may sit on the fixer's EARLIER commit (the face
+                # anchored while the fixer was `done`, then a sibling carrier's
+                # re-drive flipped its `when` and the prune landed the skip):
+                # same board meaning, same settle. Neither anchor moves under a
+                # re-drive: the unlink lands the same false `when`, which
+                # re-commits a byte-identical skip (no output, efp unchanged),
+                # so a skip-anchored face matches again EVERY pass, no round
+                # advances, and the pass ends at the ready arm's `return
+                # "pass"` with nothing launchable (16,236 `agent.skipped` rows
+                # in one leg K trip; the same cap trip lands on origin/main's
+                # engine, so the face predates this PR), while a superseded-
+                # anchored face fell through to the waiting arm below and held
+                # the durably skipped fixer `running` forever — the run closed
+                # `graph stuck` and never reached `report` (the hosted leg-K
+                # red, run 48383010038 shard 7; legQ reproduces it). A standing
+                # HOLD whose fixer can no longer run is the iteration bound in
+                # all but name: settle EXHAUSTED (the stamp is what keeps the
+                # durable HOLD from reopening the loop) and restore the cone
+                # the branch froze above, so this pass's ready pick releases
+                # the downstream chain instead of falling through stuck over a
+                # frozen board. `_h is not None` is the COMMITTED guard: a
+                # `skipped` pass state whose record vanished after the pass-
+                # head derivation (a sibling's settle unlinked it this pass)
+                # stays on the waiting path and re-derives to its truth next
+                # pass.
+                face["snapshot"] = {"status": "skipped"}
+                _rework_settle(run, n, rs.byid, face, "exhausted", inter)
+                _rework_unfreeze(run, rs, states, cone, nid)
+                continue
             if _h == face.get("replaces"):   # the anchored commit is still the live
                 _rework_invalidate(run, states, {tgt})   # one: re-drive the fixer by
                 states[nid] = "running"      # unlinking (pending alone dies with
@@ -4673,10 +4705,12 @@ def _rework_pass(run, rs, states, outputs, live_ids):
                 _rework_invalidate(run, states, inter | {nid})
                 _rework_face_save(run, nid, face)
                 continue
-            # Target gone (a sibling carrier's re-drive unlinked it) or skipped:
-            # honest waiting — the unlink already pending re-drives it, and the
-            # next commit re-anchors every fixing face by hash mismatch, so no
-            # per-carrier re-drive race can strand it.
+            # Target gone (a sibling carrier's re-drive or settle unlinked it
+            # after the pass-head derivation) or re-pending: honest waiting —
+            # the unlink already pending re-drives it, and the next commit
+            # re-anchors every fixing face by hash mismatch, so no per-carrier
+            # re-drive race can strand it. A COMMITTED skipped fixer never
+            # reaches here (the settle arm above owns it; `_h is not None`).
             if states.get(tgt) != "pending":
                 states[tgt] = "running"
             states[nid] = "running"
@@ -17997,6 +18031,76 @@ def main(run_id):
         m = consume_markers()
         if m == "stopped": return "stopped"
         if m == "reloaded": continue
+        # est-sy342.57 + est-sy342.106 + est-sy342.77: a DEFERRED hold
+        # re-enters its park point at the TOP of the gate decision — ahead of
+        # any gate PICK, and ahead of this pass's terminal verdicts.
+        # est-sy342.77 (leg-G family): with the re-entry sitting at the
+        # terminal edge, a pass whose pick found a machine gate parked that
+        # gate SYNCHRONOUSLY — its pump predicate was empty because the
+        # deferred hold itself starves the only successor — and the deferred
+        # hold's deadline burned inside the park: `gate.wait_timeout` fired
+        # for the machine gate and the by-check release never came (hosted
+        # red 47966466657 @716815a5 and PR #901 run 48233120662 @40c64e10,
+        # shard 6). est-sy342.106 item 1: the same re-entry on a STALE pass
+        # parked over a retirement the fresh ledger shows runnable — the
+        # staleness gate leads the re-entry here exactly as the row named it
+        # (the bound argument is unchanged: every re-pass consumes a real
+        # retirement, est-sy342.29 cycle-2). The park keeps the SAME laws as
+        # the inline arm: an answer that landed meanwhile commits like any
+        # release; the efp-seeded held marker carries the dwell clock; the
+        # owner wake folds on its dedup key. (Machine gates never defer: they
+        # park inline with the pump.) The deferral predicate is the pick's own
+        # `_maybe` — "can work still move" — so a hold never parks ahead of
+        # siblings it must not bind (oaro ruling 3), and a pump pass keeps
+        # the hold deferred exactly as the inline arm defers it inside a pump
+        # (the pick's hold branch re-marks it every pass).
+        if _retired_after_sample():
+            continue
+        if _deferred_holds and not pump_mode:
+            _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
+                          and states[n["id"]] == "pending"
+                          and not _live_ids.get(n["id"])
+                          and not n.get("consolidate")
+                          and deps_ok(n) and deps_res(n)]
+            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+                        and states.get(n["id"]) == "pending"), None)
+            # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
+            # the pick ONLY where leading is owed. A ready non-deferred gate is
+            # pick-actionable without the operator — it releases on an answer,
+            # skips and prunes on a false `when`, or parks in its own arm — so
+            # parking the hold over it binds a SIBLING, which the shipped
+            # contract forbids (references/grammar.md, Continuous scheduling,
+            # bd_2026-11-13-oaro ruling 3: "a gate holds its DESCENDANTS, never
+            # its siblings … the runner returns the `held` verdict only when
+            # the rest of the graph can no longer progress"). Handing the pass
+            # to the pick costs the deferred hold one pass per sibling gate:
+            # the sibling leaves `pending` on that pass (answer, skip, or
+            # park), so the hold is never starved. The exception is a hold that
+            # resolves WITHOUT the operator — `hold_timeout` AND
+            # `default_option` — because its dwell clock is already burning and
+            # letting a machine gate park first is the exact starvation
+            # est-sy342.77 cures: the hold's own auto-release is what makes the
+            # sibling gate's pump predicate live (legG/legN).
+            _selfserve = (_dh is not None and _dh.get("hold_timeout")
+                          and _dh.get("default_option"))
+            _pick_gate = next((n for n in rs.nodes
+                               if kind(n).spawns is False
+                               and states[n["id"]] == "pending"
+                               and deps_ok(n)
+                               and (not n.get("requires") or deps_res(n))
+                               and n["id"] not in _deferred_holds), None)
+            if _dh is not None and not _live() and not _pre_maybe \
+                    and (_selfserve or _pick_gate is None):
+                _deferred_holds.discard(_dh["id"])
+                _ans = gate_answer_valid(run, _dh, rs.byid)
+                if _ans is not None:
+                    _gate_release_commit(run, _dh, rs.byid, _ans)
+                    continue
+                _r = park_gate(run, _dh, rs.byid, consume_markers,
+                               kind="hold")
+                if _r == "stopped": return "stopped"
+                if _r == "held": return f"held at {_dh['id']}"
+                continue
 
         # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
         # when several gates are simultaneously ready (branch twins), the pick is the
@@ -18281,25 +18385,6 @@ def main(run_id):
             # unwinds. Finalizing here would fail a run whose only live node
             # is a gate polling inside its own park.
             return "pass"
-        if _deferred_holds:
-            # A hold that deferred for live lanes re-enters its park point the
-            # moment the run goes quiescent — SAME park, SAME laws: an answer
-            # that landed meanwhile commits like any release; the efp-seeded
-            # held marker carries the dwell clock; the owner wake folds on its
-            # dedup key. (Machine gates never defer: they park inline with the
-            # pump.)
-            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
-                        and states.get(n["id"]) == "pending"), None)
-            if _dh is not None:
-                _deferred_holds.discard(_dh["id"])
-                _ans = gate_answer_valid(run, _dh, rs.byid)
-                if _ans is not None:
-                    _gate_release_commit(run, _dh, rs.byid, _ans)
-                    continue
-                _r = park_gate(run, _dh, rs.byid, consume_markers, kind="hold")
-                if _r == "stopped": return "stopped"
-                if _r == "held": return f"held at {_dh['id']}"
-                continue
         # est-sy342.57: the complementary stale-window on the terminal-verdict
         # side. A lane live at its own sample can retire AFTER this pass's
         # ready/re-pass check (the retirement the est-sy342.29 re-pass guard
@@ -18322,7 +18407,9 @@ def main(run_id):
         # bound — B1 at c2842edf. A crash-retire that never committed IS
         # was-live on the pass where it retires and re-passes once; on the
         # next pass it is no longer was-live and falls through to the
-        # ordinary verdict, exactly as before.
+        # ordinary verdict, exactly as before. (est-sy342.106/est-sy342.77:
+        # the deferred-hold re-entry, once a resident of this edge, now leads
+        # the gate decision above the pick with its own copy of this gate.)
         if _retired_after_sample():
             continue
         _ab = _abort_flag(run)
