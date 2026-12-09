@@ -484,6 +484,12 @@ check("G the pre-Popen reply is byte-identical to the no-child reply (est-sy342.
 #: reads changelog.d/874.md when it exists and the ONE folded ## 2.5.1
 #: CHANGELOG.md bullet otherwise — it fails only on the wording of whichever
 #: source it read, so no future fold can lose the correction silently.
+#: est-sy342.105 item 3 closes the residue of that design: reading ONLY the
+#: fragment left a correct fragment beside an old-wording folded bullet green
+#: (D6), reachable whenever a fragment is re-added after a fold. The claim is
+#: now applied to EVERY 874 source that exists. Pre-fold the fragment is the
+#: only source (the fold is what writes the bullet), so the legs still cannot
+#: false-red a pending fragment; post-fold the bullet is; a re-add means both.
 _FRAG874 = ROOT / "changelog.d" / "874.md"
 
 def _folded_874_norm():
@@ -504,17 +510,23 @@ def _folded_874_norm():
             _cap.append(_ln)
     return " ".join(" ".join(_cap).split()) if _cap else ""
 
+def _docs874_claim(_norm):
+    return (_norm != ""
+            and "no dial and no added explanation" in _norm
+            and "or a pre-Popen marker dial nothing and say so" not in _norm
+            and "a pre-Popen marker still proves no process and dials nothing" not in _norm)
+
+_DOCS874 = []
 if _FRAG874.exists():
-    _DOCS874_SRC = str(_FRAG874)
-    _FRAG_NORM = " ".join(_FRAG874.read_text(encoding="utf-8").split())
-else:
-    _DOCS874_SRC = "CHANGELOG.md ## 2.5.1 stop/kill entry"
-    _FRAG_NORM = _folded_874_norm()
-check("DOCS 874 pre-Popen wording matches the byte-identical no-child reply (est-sy342.89 item 2)",
-      _FRAG_NORM != "" and "no dial and no added explanation" in _FRAG_NORM
-      and "or a pre-Popen marker dial nothing and say so" not in _FRAG_NORM
-      and "a pre-Popen marker still proves no process and dials nothing" not in _FRAG_NORM,
-      _DOCS874_SRC)
+    _DOCS874.append(("changelog.d/874.md",
+                     " ".join(_FRAG874.read_text(encoding="utf-8").split())))
+_folded = _folded_874_norm()
+if _folded:
+    _DOCS874.append(("CHANGELOG.md ## 2.5.1 stop/kill entry", _folded))
+check("DOCS 874 pre-Popen wording matches the byte-identical no-child reply in every source that exists (est-sy342.89 item 2, est-sy342.105 item 3)",
+      bool(_DOCS874) and all(_docs874_claim(_t) for _s, _t in _DOCS874),
+      [(s, _docs874_claim(t)) for s, t in _DOCS874]
+      or "no 874 source: changelog.d/874.md absent and no ## 2.5.1 stop/kill bullet matched")
 
 # H: a recycled attempt counter must not steer the dial — the LAUNCHED title rules
 rid6, r6 = make_run("gsh", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0", attempt=5,
