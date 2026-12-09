@@ -5700,7 +5700,13 @@ def act_steer(args):
             # est-sy342.81 item 3: the event already records why a TRIED push
             # did not deliver; the reply must carry it too, so the caller sees
             # why the live path was not taken without opening events.jsonl.
-            delivery += f" — push tried, not delivered; push_reason: {pushed['reason']}"
+            # B1 (verdict 7540452481): a TIMED-OUT push may also have landed
+            # (steer_push's contract, the R4 comment above, and this PR's
+            # item-1 note) — the reply must not claim the line vanished.
+            delivery += (" — push timed out — it may have reached the live child "
+                         "(a repeated line is harmless); push_reason: "
+                         if pushed.get("timed_out")
+                         else " — push tried, not delivered; push_reason: ") + pushed["reason"]
         if node["id"] not in byid:
             # bd_2026-11-13-oaro (O-9): an amended-away node has no scheduled
             # next spawn — the live child's pull is the only channel, and the

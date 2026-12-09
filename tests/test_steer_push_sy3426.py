@@ -495,6 +495,17 @@ check("b/real timeout: steer.queued says so (push_timed_out) and the reply keeps
           and e.get("push_timed_out") is True for e in steer_events(r2))
       and out.get("ok") is True and out.get("delivery", "").startswith("queued"),
       json.dumps([out, steer_events(r2)]))
+# est-sy342.81 B1 (verdict 7540452481): the appended reply text on a TIMED-OUT
+# push must not claim the line vanished — wake_native.steer_push's contract
+# (wake_native.py:268), act_steer's R4 comment, and this PR's own item-1 note
+# all say a timeout may also have landed. "push tried, not delivered" is false
+# here; the timeout wording names the may-have-landed possibility instead.
+check("b/real timeout: the reply names 'may have reached the live child' and never says "
+      "'not delivered' (steer_push timeout contract)",
+      "may have reached the live child" in out.get("delivery", "")
+      and "push tried, not delivered" not in out.get("delivery", "")
+      and " not delivered" not in out.get("delivery", ""),
+      json.dumps(out))
 
 # ================= (c) every refusal: seam zero calls, nothing written =================
 CALLED = []
