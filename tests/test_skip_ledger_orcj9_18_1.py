@@ -295,5 +295,66 @@ check("self-cleaning: a single run writes exactly one run.done line",
 check("self-cleaning: no ledger file is ever created in the run dir",
       not any(p.name.startswith("skip-ledger") for p in (RUNS / "sl-alt").iterdir()), "")
 
+# ---------- 11. the census is a thin caller of the ledger's own cascade (H1) --------
+CEN = PLUGIN / "scripts" / "skip_ledger_census.py"
+
+
+def census_rows(*args):
+    p = subprocess.run([PY, str(CEN), *args], capture_output=True, text=True, timeout=60)
+    return p.returncode, [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+
+
+# (a) one fixture, two inversions the old hand-rolled check got wrong: `halt`'s only
+# direct child (halt-note) cascade-dies but the GRANDCHILD close survives via `land`
+# (the old direct-children-only check missed it), and the old parents-from-children
+# read only ever REPORTED on_skip:pass arms — the pass arm commits green itself and
+# can never owe.
+cfx = HOME / "census-shape.json"
+cfx.write_text(json.dumps({"nodes": [
+    {"id": "v", "type": "echo", "after": [], "output": {"verdict": "clean"}},
+    {"id": "halt", "type": "gate", "after": ["v"], "when": "out.v.verdict == 'red'",
+     "on_skip": "prune", "question": "?", "options": ["a"]},
+    {"id": "halt-note", "type": "echo", "after": ["halt"], "output": {"h": 1}},
+    {"id": "land", "type": "echo", "after": ["v"], "output": {"l": 1}},
+    {"id": "close", "type": "echo", "after": ["halt-note", "land"], "output": {"c": 1}},
+    {"id": "passage", "type": "gate", "after": ["v"], "when": "out.v.verdict == 'nope'",
+     "on_skip": "pass", "question": "?", "options": ["a"]},
+    {"id": "after-pass", "type": "echo", "after": ["passage", "land"], "output": {"p": 1}},
+]}))
+rc, rows = census_rows("--graph", str(cfx))
+_byid = {r["node"]: r for r in rows if r.get("class") == "AT_RISK"}
+check("census: a cascade child hides the debt — the transitive survivor (grandchild "
+      "close past halt-note) is AT_RISK on halt",
+      rc == 0 and _byid.get("halt", {}).get("consumers") == ["close"], str(rows))
+check("census: an on_skip:pass arm never owes and is never reported",
+      "passage" not in _byid, str(rows))
+
+# (b) the census of the held example bytes (f20d1974) reports the submit-pr debt
+# rows. Stripping the two ledger keys from the shipped graph reproduces those bytes
+# for census purposes — they are the ONLY node-level change the declarations made.
+held = json.loads((PLUGIN / "examples" / "release" / "submit-pr.workflow.json").read_text())
+held["nodes"] = [{k: v for k, v in n.items()
+                  if k not in ("alternate_validation", "skip_ok")}
+                 for n in held["nodes"]]
+hfx = HOME / "census-held-submitpr.json"
+hfx.write_text(json.dumps(held))
+rc, rows = census_rows("--graph", str(hfx))
+_byid = {r["node"]: r for r in rows if r.get("class") == "AT_RISK"}
+check("census: the held example bytes report route-preflight-halt owing closeout+verify-pr",
+      _byid.get("route-preflight-halt", {}).get("consumers") == ["closeout", "verify-pr"],
+      str(rows))
+check("census: the held example bytes report route-validate-red owing closeout+verify-pr",
+      _byid.get("route-validate-red", {}).get("consumers") == ["closeout", "verify-pr"],
+      str(rows))
+
+# (c) the run-dir leg is the engine's own not-ok rows: the sl-gap run above
+# materialises exactly the debt the runner refused at finalize (one truth).
+rc, rows = census_rows("--run-dir", str(RUNS))
+_gap = [r for r in rows if r.get("class") == "MATERIALISED"
+        and "/sl-gap/" in r.get("path", "")]
+check("census: run-dir leg materialises the sl-gap debt through wfcommon.skip_ledger",
+      rc == 0 and len(_gap) == 1 and _gap[0]["node"] == "go"
+      and _gap[0]["consumers"] == ["pub"], str(_gap))
+
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
