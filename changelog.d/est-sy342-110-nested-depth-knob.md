@@ -19,7 +19,8 @@ for a caller with no kwarg to pass — a CLI verb (`wf.py dispatch`) or a direct
 `act_*` call in a gateway-SERVED node's shell, which carries `HERMES_SESSION_ID`
 and none of the pins — from the turn/process env, the same read the launcher
 stamp uses; a served node is therefore bounded with no seat configuration at
-all, and the pin pair is belt-braces for a caller no session can name. A launch past the cap answers ONE typed error
+all, and the pin pair is belt-braces for a caller no session can name.
+A launch past the cap answers ONE typed error
 (`error_type: workflow_depth_exceeded`) naming the knob, the would-be depth
 and the cap, and creates NOTHING — no run dir, no lane entry, no runner; a
 proven workflow child whose own run record cannot be read FAILS CLOSED
