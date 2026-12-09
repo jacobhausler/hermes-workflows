@@ -674,6 +674,24 @@ check("the bounded fold settles EXACTLY ONCE and BY ITSELF (the settle row is th
 marker.unlink(missing_ok=True)
 door._notice_turn_end(session_id=OWNER, platform="local")
 
+# 12h. est-sy342.96 item 2 — the drain-join bound must COUNT the offer-seam fold.
+# Every ladder attempt goes through offer(), and offer's own owner sweep can pay
+# OFFER_FOLD_DEADLINE_S on BOTH rungs (the native rung, then the legacy rung)
+# before it returns. The bound is attempts x per-attempt ceiling + the in-call
+# delay ladder, so a bound that omits the fold budget joins short of a scan that
+# is legitimately inside a fold, times out fail-open, and forces an inline
+# re-send. Static pin against the spool's own default: the two modules cannot
+# drift silently.
+_spool_fold = float(getattr(sp, "OFFER_FOLD_DEADLINE_S", 0.0))
+_native_attempt = 2.0 + 60.0                    # wake_native DISCOVER + ADMIT ceiling
+_delay_ladder = 0.5 + 2.0 + 5.0                 # the in-call redrive delays
+_join_need = 3 * (_native_attempt + 2 * _spool_fold) + _delay_ladder
+check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S covers 3 attempts x (the native per-call "
+      "ceiling + 2x the offer-seam fold budget) — RED on origin/main: the fold budget "
+      "is absent from the per-attempt ceiling",
+      wf._NOTICE_DRAIN_JOIN_TIMEOUT_S >= _join_need,
+      f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s needs>={_join_need}s fold={_spool_fold}s")
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
 
