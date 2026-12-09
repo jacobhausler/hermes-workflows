@@ -19,8 +19,15 @@ if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
 
 HOME = BUILD / "home-c3"
 RUNS = HOME / "workflows"
+# est-40zxg.22 B4: this file's quorum legs assume an un-spaced spawn order — the
+# flushed straggler must RACE to be harvest-at-cancel'd while RUNNING, not be cut
+# at the door un-started by the shipped default spacing. Pin spacing off in the
+# env every `wf.py run` here receives (the suite also pins 0 for the hosted
+# shards; this pin makes a direct single-file run deterministic too). No
+# assertion changes.
 env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS), FAKE_LOG=str(BUILD / "fake-c3.log"),
-           FAKE_PROMPT_LOG=str(BUILD / "prompt-c3.log"))
+           FAKE_PROMPT_LOG=str(BUILD / "prompt-c3.log"),
+           WORKFLOW_SPAWN_SPACING_S="0")
 FAKE = str(BUILD / "fake-c3")
 sys.path.insert(0, str(BUILD.parent))
 import wfcommon  # noqa: E402
