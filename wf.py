@@ -17152,6 +17152,31 @@ def main(run_id):
                 if _r == "stopped": return "stopped"
                 if _r == "held": return f"held at {_dh['id']}"
                 continue
+        # est-sy342.57: the complementary stale-window on the terminal-verdict
+        # side. A lane live at its own sample can retire AFTER this pass's
+        # ready/re-pass check (the retirement the est-sy342.29 re-pass guard
+        # could not see: the lane was still live when it ran) and BEFORE the
+        # terminal liveness read closed the "nothing lives" proof. The pass
+        # then holds a stale unsettled read of a lane whose final record is
+        # already durable, and ANY terminal verdict drawn on that read —
+        # abort, `blocked by failed`, the face pump, `done`, or the stuck
+        # fall-through — can close the run over a committed done or pump a
+        # face on stale states (H1, HOLD 7543967638). Re-pass ahead of EVERY
+        # terminal verdict, on the pass's ONE staleness predicate
+        # (est-sy342.29 cycle-2): only an id live at its own pass-head sample
+        # can have retired unseen here, and the re-pass consumes the
+        # retirement — a retired id is not was-live on the next pass, so at
+        # most one re-pass per retirement and B1 cannot return. A settled
+        # record re-read would not do: the rework pass deliberately writes
+        # `running` over NOT-live ids while a face is open (cone freeze,
+        # fixing-phase target holds), and on an un-advanceable face
+        # re-passing on those reads hot-spins the pump past the #804 mf1
+        # bound — B1 at c2842edf. A crash-retire that never committed IS
+        # was-live on the pass where it retires and re-passes once; on the
+        # next pass it is no longer was-live and falls through to the
+        # ordinary verdict, exactly as before.
+        if _retired_after_sample():
+            continue
         _ab = _abort_flag(run)
         if _ab:
             # WF-GRAFT-4: the persisted abort flag is checked FIRST at this
