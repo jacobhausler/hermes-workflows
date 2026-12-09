@@ -1,0 +1,64 @@
+# ci-image — build and push the hw-ci image (.forgejo/image/Dockerfile) to the
+# forge container registry (est-mwm7b). Runs on the repo's image-build runner
+# (label hwci-build) inside the docker CLI image, talking to that host's daemon
+# through the socket (docker-outside-of-docker). CI jobs on `hwci` never get a
+# docker socket: each is a Nomad batch alloc OF this image.
+# The pin comes from .github/workflows/ci.yml, the one place it is written.
+# After a push, the printed digest is the image the ops dispatcher pins
+# (ops/nomad/jobs/forgejo-dispatch.nomad.hcl, profile hwci); every CI job asserts the image's
+# baked pin still equals ci.yml's HERMES_PIN.
+name: ci-image
+
+on:
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths:
+      - .forgejo/image/**
+      - .forgejo/workflows/ci-image.yml
+
+jobs:
+  build-push:
+    runs-on: hwci-build
+    timeout-minutes: 30
+    container:
+      image: docker@sha256:2357639ad1ea7d0194134bf3292622fd4e562483966ed674e5d7c945b5f3b28d
+      options: --volume=/var/run/docker.sock:/var/run/docker.sock
+    env:
+      REGISTRY_TOKEN: ${{ secrets.FJ_PACKAGES_TOKEN }}
+      REGISTRY_USER: hwci-publish
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - name: Checkout (exact sha, no actions)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraHeader="Authorization: Basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Build and push
+        run: |
+          set -eu
+          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
+          test -n "$PIN"
+          # The registry answers on the instance's public name (caddy, https);
+          # GITHUB_SERVER_URL is the runner's LAN connection URL (plain http),
+          # which the docker daemon refuses for a registry.
+          HOST=git.hausler.cc
+          REF="$HOST/${GITHUB_REPOSITORY%%/*}/hw-ci"
+          TAG=$(printf '%s' "$PIN" | cut -c1-12)-$(printf '%s' "$GITHUB_SHA" | cut -c1-12)
+          printf '%s' "$REGISTRY_TOKEN" | docker login "$HOST" -u "$REGISTRY_USER" --password-stdin
+          docker build --build-arg HERMES_PIN="$PIN" --build-arg VCS_REF="$GITHUB_SHA" \
+            -t "$REF:$TAG" .forgejo/image
+          docker push "$REF:$TAG"
+          DIG=$(docker buildx imagetools inspect "$REF:$TAG" | awk '/^Digest:/{print $2}')
+          test -n "$DIG"
+          echo "PUSHED $REF@$DIG tag=$TAG pin=$PIN"

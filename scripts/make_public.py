@@ -4,6 +4,8 @@
 Copies every tracked file (via `git -C <repo> ls-files`) EXCEPT:
   - docs/PUBLISH-SCRUB.md            (the audit itself quotes private strings)
   - .git/  __pycache__  tests/home*  *.log
+  - .forgejo/                        (the estate forge's own CI lane: runner
+                                      label, registry host, image pins; est-mwm7b)
 (.github/, .gitignore, examples/ and scripts/.scrub-guards ship: CI runs this
 same audit in the public repo and needs the allow-list.)
 Then audits the staged copy with the scrub pattern; any hit not allow-listed
@@ -72,6 +74,7 @@ def load_scrub_list(repo: Path) -> re.Pattern:
 # cover every component position the old EXCLUDE_DIRS component check caught for
 # ".git" and "__pycache__", so the pattern set is exactly its semantics.
 EXCLUDE_PATTERNS = ["docs/PUBLISH-SCRUB.md",
+                    ".forgejo", ".forgejo/*",
                     "__pycache__", "__pycache__/*", "*/__pycache__", "*/__pycache__/*",
                     "tests/home*", "*.log",
                     ".git", ".git/*", "*/.git", "*/.git/*"]
@@ -91,22 +94,21 @@ def excluded(rel: str) -> bool:
     return any(fnmatch.fnmatch(rel, pat) for pat in EXCLUDE_PATTERNS)
 
 
-def is_text_file(path: Path) -> bool:
+def is_text_file(raw: bytes) -> bool:
     """Text = no NUL byte in the first 8 KiB (git's own binary sniff).
 
     The copy-audit loop calls this for every copied file whose suffix is
-    OUTSIDE AUDIT_SUFFIXES: such a file is audited as text unless the sniff
-    says binary (est-sy342.65 — the loop used to skip by suffix, so shipped
-    .sh/.css/.html/.jsonl and any other unlisted text shape left the tree
-    unaudited while docs/PUBLISH-SCRUB.md promised every text file is
-    audited). A suffix INSIDE AUDIT_SUFFIXES never consults this: it is
-    audited whatever its first bytes say (committee wf166 A1). Unreadable is
-    not text: the file is skipped, exactly as a binary is."""
-    try:
-        with path.open("rb") as fh:
-            return b"\0" not in fh.read(8192)
-    except OSError:
-        return False
+    OUTSIDE AUDIT_SUFFIXES, against the bytes the loop already read — one
+    read per file, no re-open (est-sy342.76): such a file is audited as text
+    unless the sniff says binary (est-sy342.65 — the loop used to skip by
+    suffix, so shipped .sh/.css/.html/.jsonl and any other unlisted text
+    shape left the tree unaudited while docs/PUBLISH-SCRUB.md promised every
+    text file is audited). A suffix INSIDE AUDIT_SUFFIXES never consults
+    this: it is audited whatever its first bytes say (committee wf166 A1).
+    Unreadable is not text: the publish loop drops such a file before the
+    audit, exactly as a binary is audit-skipped (pinned by
+    tests/test_packaging.py)."""
+    return b"\0" not in raw[:8192]
 
 
 def load_guards(repo: Path) -> tuple[set[str], set[str], list[re.Pattern]]:
@@ -137,7 +139,22 @@ def main() -> int:
 
     listed = subprocess.run(["git", "-C", str(repo), "ls-files"],
                             capture_output=True, text=True, check=True).stdout.splitlines()
-    copied = [rel for rel in listed if not excluded(rel)]
+    # Unreadable is not text: a listed file whose bytes cannot be read is
+    # dropped here — before the audit AND before the copy — exactly as a
+    # binary is audit-skipped (est-sy342.76: the docstring claimed it, but
+    # the old loop called read_bytes before the sniff, so an unreadable file
+    # died with a traceback instead). The bytes read once here drive the
+    # sniff and the audit; the copy below still copies from disk (copy2
+    # metadata law unchanged).
+    copied: list[tuple[str, bytes]] = []
+    for rel in listed:
+        if excluded(rel):
+            continue
+        try:
+            raw = (repo / rel).read_bytes()
+        except OSError:
+            continue
+        copied.append((rel, raw))
 
     # Audit BEFORE copying: a non-guard hit in any copied file is fatal.
     # The audit pattern is the built-in PATTERN MERGED with the committed
@@ -145,10 +162,8 @@ def main() -> int:
     audit = load_scrub_list(repo)
     guard_files, guard_lines, guard_regexes = load_guards(repo)
     offences: list[str] = []
-    for rel in copied:
-        p = repo / rel
-        raw = p.read_bytes()
-        if p.suffix not in AUDIT_SUFFIXES and not is_text_file(p):
+    for rel, raw in copied:
+        if Path(rel).suffix not in AUDIT_SUFFIXES and not is_text_file(raw):
             continue          # unlisted shape and the NUL sniff says binary
         # Committee wf166 A1 (P1): a known-text suffix must NEVER earn
         # immunity from the null-byte sniff. Prepending one NUL to
@@ -184,7 +199,7 @@ def main() -> int:
         return 1
 
     target.mkdir(parents=True, exist_ok=True)
-    for rel in copied:
+    for rel, _raw in copied:
         dst = target / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(repo / rel, dst)

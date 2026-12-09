@@ -124,7 +124,12 @@ TRANSIENT_REFUSALS = frozenset({
 #: text yields "" from _reason and buckets honestly as transport_error:
 #: retryable, never echoed, never persisted verbatim into wake.jsonl.
 RPC_REASON_CODES = (REFUSAL_REASONS | TRANSIENT_REFUSALS
-                    | frozenset({"request_failed", "unknown_method"}))
+                    | frozenset({"request_failed", "unknown_method",
+                                 # session_authority raises this named floor on
+                                 # ANY control verb carrying a stale generation
+                                 # — the cancel pass must be able to echo it
+                                 # (est-orcj9.121).
+                                 "stale_generation"}))
 
 
 def _reason(exc):
@@ -291,3 +296,249 @@ def steer_push(session_id, text, execution_generation, home, timeout=STEER_TIMEO
     s = str(status or "missing")
     return {"delivered": False,
             "reason": f"ack_{s}" if _BOUNDED_CODE.match(s) else "unknown_ack"}
+
+
+#: est-orcj9.121: the gateway-cancellation seam for a stopped/killed lane.
+#: A child PID disappearing is not a stopped gateway TURN — the turn lives in
+#: the gateway, which keeps running it after its CLI died (field shape
+#: 2026-12-08: CLI died, gateway turn ran on past stop). One pass per verb:
+#: ONE event loop, ONE total wall budget across every session (the caller
+#: passes its own cap), per-RPC timeout bounded by the remaining budget, and
+#: NEVER a raise — every failure is a bounded reason on the report, so the
+#: door's reply stays truthful even against a wedged gateway. Reports cover
+#: ONLY admissions this pass explicitly observed; hold_queue is a temporary
+#: shield (the repro revived on a queued automation prompt), so nothing here
+#: claims anything about future arrivals.
+CANCEL_BUDGET_S = 12.0
+CANCEL_RPC_TIMEOUT_S = 5.0
+CANCEL_POLL_S = 0.25
+CANCEL_SCHEMA = "wake-native-cancel/v1"
+
+
+def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
+    """Interrupt + drain the canonical sessions of stopped workflow lanes.
+
+    ``entries``: [{"session_id": ..., "title": ...}] — the session_id half of
+    the custody was read from gateway authority by the caller (state.db, ONE
+    open row under the SPAWNED title; never a guessed or recycled one). Per
+    session the generation is read from the gateway's OWN ``session.resume``
+    snapshot, never trusted from the caller. A running turn is interrupted
+    with ``hold_queue=True`` (temporary shielding only); every queued
+    admission the pass observes is explicitly cancelled — the field revival
+    rode one — and accounted BY ITS RECEIPT, BOTH FIELDS: the installed
+    gateway tallies a real cancellation as the pair status ``terminal`` +
+    outcome ``cancelled`` (there is no status ``cancelled`` on this wire);
+    terminal with any other outcome = already terminal, started = claim race
+    ruled by the started-row readback, refusal or a missing status =
+    unresolved; the handler returns the current admission receipt for the
+    already-terminal and claim-race cases too). Settled requires affirmative
+    idle readback — ``running`` explicitly false AND ``pending`` explicitly
+    present — plus a drained post-action queue and no lost cancel evidence;
+    every re-read is terminal authority. A later generation may be
+    interrupted a second time ONLY when independently attributable to this
+    same attempt: the admission running under it was in the admission snapshot
+    taken BEFORE the first interrupt. Post-action reads are readback only —
+    they never expand that snapshot. Anything else about a later generation is
+    reported ``revival_unattributed`` and left alone. Outcomes per session:
+    ``settled`` (idle readback),
+    ``revived_settled`` (attributable revival, re-interrupted, idle readback),
+    ``stale`` (the gateway named our generation stale: the turn had already
+    moved — we touched nothing past the fence), ``unresolved`` (with the
+    bounded reason: identity_mismatch, no_generation, no_endpoint,
+    revival_unattributed, queue_not_drained, settlement_unproven,
+    cancel_failed, cancel_unverified, budget_exhausted, a named
+    refusal, or transport_error). The return is the whole truth the door may
+    report:
+    ``{"schema", "endpoint": bool, "sessions": [reports...]}``."""
+    reports = [{"title": e.get("title"), "session_id": e.get("session_id"),
+                "outcome": "unresolved", "reason": "not_dialled",
+                "cancelled_admissions": [], "interrupted_generations": []}
+               for e in entries]
+    by_sid = {r["session_id"]: r for r in reports}
+
+    async def _cancel_one(client, entry, deadline):
+        rep = by_sid[entry["session_id"]]
+        loop = asyncio.get_running_loop()
+
+        async def _rpc(method, **kw):
+            left = deadline - loop.time()
+            if left <= 0.05:
+                raise NativeAdmissionError("budget_exhausted")
+            return await client.rpc(method, _timeout=min(CANCEL_RPC_TIMEOUT_S, left), **kw)
+
+        def _rows(s):
+            return {row["admission_id"]: row.get("status")
+                    for row in (s.get("pending") or [])
+                    if isinstance(row, dict) and isinstance(row.get("admission_id"), str)
+                    and row["admission_id"]}
+
+        sid = entry["session_id"]
+        #: The admission snapshot taken BEFORE the first interrupt — the ONLY set
+        #: trusted for re-interruption. A post-action read is readback only (HOLD
+        #: 7526403707 item 1): an admission first seen on a read after that
+        #: interrupt is not this attempt's work, so no later read may expand it.
+        pre_interrupt = set()
+        acted = set()   # queued admissions this pass has already sent prompt.cancel for
+
+        def _bucket(key, aid):
+            rep[key] = (rep.get(key) or []) + [aid]
+
+        async def _cancel_queued(rows):
+            # Explicitly cancel every queued admission this pass has observed and
+            # has not yet attempted — the field revival rode one. BOOKKEEPING
+            # RIDES THE RECEIPT, not the transport ok: the canonical handler
+            # returns the current admission receipt (already-terminal and
+            # claim-race cases included), and the installed gateway's real
+            # cancelled-queued-admission receipt is the field PAIR status
+            # "terminal" + outcome "cancelled" — asdict(AdmissionReceipt) has
+            # no status "cancelled" at all (gateway/session_contract.py,
+            # session_authority::_receipt, persistence/authority/admissions.py
+            # outcome vocabulary). So BOTH fields are read: terminal +
+            # cancelled = this pass cancelled it; terminal + anything else
+            # (completed, interrupted, absent) = already terminal, nothing
+            # cancelled by us; started = claim race, ruled by the started-row
+            # readback, never tallied as cancelled; any other or missing status
+            # is missing evidence. A refusal, missing evidence or budget
+            # exhaustion never becomes success.
+            for aid in sorted(a for a, st in rows.items()
+                              if st == "queued" and a not in acted):
+                acted.add(aid)
+                pre_interrupt.add(aid)
+                try:
+                    rcpt = await _rpc("prompt.cancel", session_id=sid, admission_id=aid)
+                except NativeAdmissionError:
+                    raise
+                except Exception:
+                    _bucket("cancel_failed", aid)
+                    continue
+                rs = rcpt.get("status") if isinstance(rcpt, dict) else None
+                oc = rcpt.get("outcome") if isinstance(rcpt, dict) else None
+                if rs == "terminal" and oc == "cancelled":
+                    rep["cancelled_admissions"].append(aid)
+                elif rs == "terminal":
+                    _bucket("already_terminal_admissions", aid)
+                elif rs == "started":
+                    _bucket("cancel_raced", aid)
+                else:
+                    _bucket("cancel_unverified", aid)
+
+        try:
+            snap = await _rpc("session.resume", session_id=sid)
+            if not _same_session(snap, sid):
+                rep.update(outcome="unresolved", reason="identity_mismatch")
+                return
+            pre_interrupt |= set(_rows(snap))
+            rep["generation_seen"] = snap.get("execution_generation")
+            if snap.get("running"):
+                gen = snap.get("execution_generation")
+                if not isinstance(gen, int) or isinstance(gen, bool):
+                    rep.update(outcome="unresolved", reason="no_generation")
+                    return
+                try:
+                    await _rpc("session.interrupt", session_id=sid,
+                               execution_generation=gen, hold_queue=True)
+                except Exception as exc:
+                    if _reason(exc) == "stale_generation":
+                        # The turn had ALREADY moved past the generation this
+                        # custody named: we own no right to interrupt what we
+                        # did not observe. Report, touch nothing further.
+                        rep.update(outcome="stale", reason="stale_generation")
+                        return
+                    raise
+                rep["interrupted_generations"].append(gen)
+            await _cancel_queued(_rows(snap))
+            while True:
+                snap = await _rpc("session.resume", session_id=sid)
+                if not _same_session(snap, sid):
+                    rep.update(outcome="unresolved", reason="identity_mismatch")
+                    return
+                rep["queue_held_final"] = snap.get("queue_held")
+                rows = _rows(snap)
+                g2 = snap.get("execution_generation")
+                if snap.get("running"):
+                    if (rep["interrupted_generations"] and isinstance(g2, int)
+                            and g2 not in rep["interrupted_generations"]):
+                        started = {a for a, st in rows.items() if st == "started"}
+                        if started and started <= pre_interrupt:
+                            try:
+                                await _rpc("session.interrupt", session_id=sid,
+                                           execution_generation=g2, hold_queue=True)
+                            except Exception as exc:
+                                if _reason(exc) == "stale_generation":
+                                    rep.update(outcome="stale", reason="stale_generation")
+                                    return
+                                raise
+                            rep["interrupted_generations"].append(g2)
+                            continue
+                        rep.update(outcome="unresolved", reason="revival_unattributed",
+                                   revival_generation=g2)
+                        return
+                    left = deadline - loop.time()
+                    if left <= CANCEL_POLL_S * 2:
+                        raise NativeAdmissionError("budget_exhausted")
+                    await asyncio.sleep(min(CANCEL_POLL_S, left))
+                    continue
+                # IDLE IS NOT QUEUE DRAIN, AND AN ABSENT FIELD IS NOT PROOF
+                # (HOLD 7524578894 blocker 3): settled requires AFFIRMATIVE
+                # authority evidence — running explicitly false AND pending
+                # explicitly present. The post-action read only ASSESSES: an
+                # admission first seen after the interrupt is read to assess
+                # settlement but never cancelled (no attempt attribution), and
+                # a refused or unverified cancel survives into the reply as
+                # unresolved instead of vanishing behind an idle-looking
+                # queue — never report settled over a live queue or over
+                # missing evidence.
+                if snap.get("running") is not False or not isinstance(snap.get("pending"), list):
+                    rep.update(outcome="unresolved", reason="settlement_unproven")
+                    return
+                stuck = sorted(a for a, st in rows.items()
+                               if st != "terminal" and st != "cancelled")
+                if stuck:
+                    rep.update(outcome="unresolved", reason="queue_not_drained")
+                    return
+                gap = "+".join(k for k in ("cancel_failed", "cancel_unverified")
+                               if rep.get(k))
+                if gap:
+                    rep.update(outcome="unresolved", reason=gap)
+                    return
+                rep.update(outcome=("revived_settled"
+                                    if len(rep["interrupted_generations"]) > 1
+                                    else "settled"),
+                           reason="readback_idle")
+                return
+        except NativeAdmissionError as exc:
+            rep.update(outcome="unresolved", reason=exc.reason)
+            return
+        except Exception as exc:
+            code = _reason(exc)
+            if code == "not_found":
+                # The authority does not know this session: no canonical turn
+                # can live under an authority that never heard of it.
+                rep.update(outcome="settled", reason="unknown_to_gateway")
+                return
+            rep.update(outcome="unresolved", reason=code or "transport_error")
+            return
+
+    async def _pass(endpoint):
+        async with _connect(endpoint) as client:
+            deadline = asyncio.get_running_loop().time() + budget_s
+            for e in entries:
+                await _cancel_one(client, e, deadline)
+
+    try:
+        endpoint = discover(home)
+        if endpoint is None:
+            for rep in reports:
+                rep.update(outcome="unresolved", reason="no_endpoint")
+            return {"schema": CANCEL_SCHEMA, "endpoint": False, "sessions": reports}
+        asyncio.run(asyncio.wait_for(_pass(endpoint), timeout=budget_s + 1.0))
+    except (asyncio.TimeoutError, TimeoutError):
+        for rep in reports:
+            if rep.get("reason") == "not_dialled":
+                rep["reason"] = "budget_exhausted"
+    except Exception as exc:
+        code = _reason(exc) or "transport_error"
+        for rep in reports:
+            if rep.get("reason") == "not_dialled":
+                rep["reason"] = code
+    return {"schema": CANCEL_SCHEMA, "endpoint": True, "sessions": reports}

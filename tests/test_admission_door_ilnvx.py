@@ -55,6 +55,7 @@ FAKE = str(HERE / "fake")
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
 os.environ["WF_SEATS_DIR"] = str(SEATS)
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins door-internal law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 sys.path.insert(0, str(BUILD))
 import wf as wfmod  # noqa: E402
 wfc = wfmod.wfcommon

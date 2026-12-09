@@ -1,6 +1,6 @@
 # Hermes Workflows
 
-![Version](https://img.shields.io/badge/version-2.5.0-blue)
+![Version](https://img.shields.io/badge/version-2.5.1-blue)
 
 **Agent-owned workflow graphs for [Hermes Agent](https://github.com/NousResearch/hermes-agent).**
 Your agent describes a job as a small JSON graph — tasks for agent sessions, what
@@ -68,6 +68,7 @@ matter:
 | `stop` | Stop at the next boundary; in-flight children are killed. Stop is not failure: cancelled work re-drives on resume and the lane key frees for the next dispatch. |
 | `kill` | Kill one lane (`run_id` + `node`): SIGKILLs that node's children and finishes the node `failed` (`error_class=killed`) while siblings and the run keep going. The kill is permanent for that lane. |
 | `redrive` | Retry a failed run without redoing finished work: drops the failed lanes' records, relaunches the runner, and reuses the committed results. Omitting `mode` resumes lanes whose definitions are unchanged; `mode:"new-fingerprint-rerun"` re-drives lanes whose definitions moved, and a drifted receipt under the default mode refuses with the node names instead of spending tokens. CLI: `wf.py redrive <run_id> [--mode=<mode>]`. |
+| `dispatch` | The engine's batch launch (#692 slice 3): the same graph `run` takes plus an `items` list (admitted IN LIST ORDER) and an optional `run_context_template` whose `{item}`/`{item.field}` placeholders materialize each item's run_context — every item admitted through the SAME admission path `run` uses (door ledger, seat pool, lane dedup, durability proof, detached spawn), so a consumed admission is indistinguishable from a run-created one in every read surface. Answers one typed row per item `{item, run_id?, state: admitted\|held\|refused, reason?}`; held names `door-wait` vs `seat-wait` vs `dedup` (with the incumbent), so pressure is data, never a doomed batch. By default parks ONCE inside the existing admission gate (`wait_s`, default 120 s, capped 600 s — the gate's own park/re-read/probe laws, never a second scheduler); `no_park:true` is the fan-and-report shape for external schedulers. The per-item lane key derives as `<team>/dispatch-<graph-slug>-<sha12-of-item-key>` (a re-dispatch of an unfinished item dedupes); `lane_key_template` overrides, `""` disables dedup. CLI: `wf.py dispatch <spec.json>`. |
 | `list` | Full counts and totals across every run, with up to 50 run rows (resolved root first, then the legacy root; run-dir names descending within each) and, when any run carries the dispatch stamp, a top-level `provenance:{dispatched_by_set, total}` tally. |
 | `save` | Shelve a graph in the library under a name (overwriting = making it the current best). `description` and 1–10 `tags` (flat or `facet:value`; reuse `library`'s live vocabulary) make it findable; optional `source` attribution records provenance, never access control. |
 | `submit` | Quarantine a hand-rolled graph that the library didn't cover, for operator-gated study — requires a `why_not_library` reason of at least 80 characters; it never joins the library. |
@@ -107,13 +108,17 @@ never silently ignored. The smallest useful graph:
 ```
 
 ```
-workflow { "action": "run",  "graph": <the object above> }   → run_id — then end your turn
+workflow { "action": "run",  "graph": <the object above> }   → run_id — keep working
 workflow { "action": "wait", "run_id": "<run_id>" }          → optional, not the loop
 ```
 
-`run` does not need a poll loop: the lifecycle wakes (`gate.held`, `run.done`,
-`run.failed`, `run.partial`) return you to the run's state. `wait` is the verb
-that revives an idle runner with work pending and blocks to the next boundary.
+`run` does not need a poll loop and no longer costs a turn per notice: while
+your session is mid-turn the lifecycle transitions (`gate.held`, `run.done`,
+`run.failed`, `run.partial`) arrive batched in your next tool result under the
+`[hermes-workflows notices …]` evidence marker; leftovers fold into the next
+turn's context after an interrupt, or ride ONE coalesced wake when your turn
+ends (est-i9bn0). `wait` remains the verb that revives an idle runner with
+work pending and blocks to the next boundary.
 
 Fan-out with `quorum`, gates with `when`/`on_skip`/`wait`, output
 preconditions (`requires`), input selection (`inputs`), answer-schema bounds,
@@ -146,7 +151,7 @@ caller's process tree. Run states (`pending`, `running`, `held`, `interrupted`,
 
 ```sh
 hermes plugins install hermes-workflows      # from the catalog (pinned SHA)
-hermes plugins install <git-url>@v2.5.0      # fallback until the catalog entry merges (see INSTALL.md for the zip)
+hermes plugins install <git-url>@v2.5.1      # fallback until the catalog entry merges (see INSTALL.md for the zip)
 hermes plugins enable hermes-workflows
 ```
 

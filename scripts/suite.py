@@ -511,6 +511,16 @@ _base_env = {k: v for k, v in os.environ.items()
              # sys-1w0hoy (ask 1, via #580): strip ambient PYTHONPATH so an
              # agent-terminal/cron leak can never decide suite outcomes.
              and k != 'PYTHONPATH'}
+# est-40zxg.22 (closing pass 3): the suite owns the pacing the tests see. Spawn
+# spacing ships default-on and reddens timing-premised files under CI load;
+# which file surfaces is a load lottery (eight, then two, then C3's flush legs),
+# so a per-file pin cannot prove the class gone. The knob joins the env law
+# _base_env already enforces: every case is handed WORKFLOW_SPAWN_SPACING_S=0
+# in the env below (it rides after **_base_env, exactly like HERMES_HOME and
+# WF_RUNS_ROOT, so an ambient value never decides a suite outcome). A test that
+# WANTS spacing sets the knob in its own child env
+# (tests/test_spawn_spacing_40zxg22.py S7); a test that asserts the shipped
+# default pops it there (same file, S1–S6).
 for argv in cases:
     name = Path(argv[-1]).name
     log = out / (name + '.log')
@@ -518,7 +528,8 @@ for argv in cases:
     try:
         with log.open('w') as fh:
             result = subprocess.run(argv, cwd=root, env={**_base_env, 'HERMES_HOME': str(root / 'tests' / '.suite-home'),
-                                                         'WF_RUNS_ROOT': str(_suite_runs_root)},
+                                                         'WF_RUNS_ROOT': str(_suite_runs_root),
+                                                         'WORKFLOW_SPAWN_SPACING_S': '0'},
                                     stdout=fh, stderr=subprocess.STDOUT, timeout=_per_file_timeout)
         rc = result.returncode
     except subprocess.TimeoutExpired:

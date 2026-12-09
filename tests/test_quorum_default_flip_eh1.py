@@ -32,6 +32,7 @@ HOME.mkdir()
 RUNS = HOME / "workflows"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins quorum law; the spacing-park twin of leg C lives in tests/test_spawn_spacing_40zxg22.py S7
 
 sys.path.insert(0, str(ROOT))
 import wfcommon  # noqa: E402

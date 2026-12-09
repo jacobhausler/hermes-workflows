@@ -20,6 +20,7 @@ _spec.loader.exec_module(_common)
 run_state = _common.run_state
 validate_graph_errors = _common.validate_graph_errors
 admission_ledger_errors = _common.admission_ledger_errors   # #85: the artifact-admission guard
+amend_record_ownership_errors = _common.amend_record_ownership_errors   # est-sy342.68: cross-revision record owner
 efp = _common.efp
 jload = _common.jload
 amend_preview = _common.amend_preview
@@ -42,6 +43,16 @@ assert _ow_spec is not None and _ow_spec.loader is not None
 _orphan_watch = importlib.util.module_from_spec(_ow_spec)
 _ow_spec.loader.exec_module(_orphan_watch)
 _orphan_watch.bind(_common)
+# est-i9bn0 H: the mid-turn notice spool — runner notices reach a BUSY owner
+# inside the turn (tool-result digest, once per window), and turn-end leftovers
+# fold into ONE wake. Door-owned module bound by path like its siblings; every
+# handler below is fail-open (a fault returns None, never damages a tool call).
+_ns_spec = importlib.util.spec_from_file_location("_hermes_workflows_notice_spool",
+                                                  Path(__file__).resolve().parent / "notice_spool.py")
+assert _ns_spec is not None and _ns_spec.loader is not None
+_notice_spool = importlib.util.module_from_spec(_ns_spec)
+_ns_spec.loader.exec_module(_notice_spool)
+_notice_spool.bind(_common)
 
 
 def _coerce_graph(graph):
@@ -359,6 +370,12 @@ def _validation_error(graph, run_dir=None):
     # measure them in (amend, and validate given run_id); the 1:1 structural law
     # always runs.
     errs.extend(admission_ledger_errors(graph, run_dir=run_dir))
+    # est-sy342.68: the cross-revision record-ownership guard composes HERE too —
+    # it needs the run dir (the committed graph, the amends timeline, the record
+    # files) and therefore bites exactly the paths that pass a run_dir: amend
+    # and validate-with-run_id. Run/submit/save pass run_dir=None and are never
+    # gated by a history they do not have.
+    errs.extend(amend_record_ownership_errors(graph, run_dir=run_dir))
     if not errs:
         return None
     # z79: every rejection row carries `example` (structured accepting fragment
@@ -843,8 +860,8 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
-        "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "dispatch", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); dispatch=batch; list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "run_id": {"type": "string", "description": "Run id (required for every action except run/start/dispatch/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
         "from": {"type": "string", "description": "run: library graph name to replay (instead of graph or graph_path)."},
@@ -899,6 +916,11 @@ WORKFLOW_PARAMS = {
         "runs_roots": {"type": "array", "items": {"type": "string"}, "description": "gc (optional): explicit run roots to scan; omit = the pair list() reads (resolved runs_root + legacy launch root). Only dirs matching the run-id shape ^\\d{8}-\\d{6}- are ever deleted — every other entry (library, dot-state, dash-date residue) is reported, never touched."},
         "cold_store": {"type": "string", "description": "gc (optional, default <runs_root>/gc-archive): where metadata tars land (one <run-id>.tar.gz + .sha256 sidecar per sealed run, hash verified by re-read BEFORE any deletion). The dir itself is never a scan candidate."},
         "protect": {"type": "array", "items": {"type": "string"}, "description": "gc (optional): run-dir names to skip whole (the folded pin law); a .owner-held / OWNER_HELD marker inside any run dir protects it with no argument at all."},
+        "items": {"type": "array", "description": "dispatch (required): the batch — a non-empty list, admitted IN LIST ORDER (insertion order is the contract, collapse-to-one law). Each element is a string (its own key) or an object: `key` names it (else the canonical JSON of the whole object does), `run_context` merges OVER the materialized run_context_template for that item, `name` overrides the run name, and any other field is readable to a {item.field} placeholder. Scalars take their canonical JSON as the key. Answer: one typed row per item (`{item, run_id, state: admitted|held|refused, reason}`; held reasons door-wait / seat-wait / dedup) — a batch with held rows is still `ok:true`, and admitted items are ordinary runs; full shape incl. the one park, `no_park` and the CLI: references/grammar.md §Dispatch."},
+        "run_context_template": {"type": "object", "description": "dispatch (optional): the per-item run_context template. String leaves may embed `{item}` (the item key) or `{item.field}` (one field of an object item; non-strings ride as canonical JSON text); an unknown or malformed field ask refuses THAT item typed (`dispatch_item_template`), never the batch. Containers recurse for placeholder purposes, but run's own law stays whole: the run_context map admits only non-empty string VALUES, so a template carrying a dict/int/list leaf refuses that ONE item with run's own typed message (propagated verbatim, never softened) — the portable template is a map of string leaves. The materialized dict then binds exactly what `run` binds — graph `params` contracts and {run.KEY} placeholders included; dispatch adds no second binder."},
+        "lane_key_template": {"type": "string", "description": "dispatch (optional): per-item lane key; may embed `{item}`/`{item.field}` like the context template. DEFAULT derives `<team>/dispatch-<slug>-<sha12-of-item-key>` (or no team prefix) so a re-dispatch of an unfinished item dedupes to one held-dedup row naming the incumbent — run's lane law verbatim. Pass the EMPTY STRING to disable dedup (every dispatch spawns)."},
+        "wait_s": {"type": "number", "description": "dispatch (optional, default 120 — the gate's own red-park ceiling — capped at 600): the ONE batch park's budget, shared across the whole call and taken INSIDE the existing admission gate (_door_gate_wait: its own park slice, re-read, and probe law, never a second scheduler). It bounds the door-wait only; seat-wait and dedup rows report immediately (the seat pool's own pacing lives in the runners). 0 is the no-park shape."},
+        "no_park": {"type": "boolean", "description": "dispatch (optional, default false): true = fan-and-report for scheduler callers — read the door/seat truth once per item, admit what passes NOW, report the rest as held rows; the call never sleeps. Re-invoke to retry: the derived lane key makes the retry dedupe-safe."},
     },
     "required": ["action"],
 }
@@ -1756,6 +1778,43 @@ def _confidence_substitute(n, ent, reason_note):
         return stamp
     return None
 
+def _refusal_provenance(evidence, tiers=None, seat=None, as_of=None):
+    """est-av3oj W3-S1 (a): a route-unavailable refusal states WHERE its evidence came
+    from, WHEN that evidence was taken, and WHICH providers the seat configures, so the
+    refusal is auditable without re-running the door (plan §6b's consumer law: the
+    catalog answers, the receipt records). Additive copy — the #25/#24 remedy text it
+    rides along with is unchanged — and read fresh at refusal time: the catalog re-reads
+    the seat rather than trusting a cached answer. Never raises: a seat this door cannot
+    read says so, which is itself the provenance.
+
+    refix 3: `as_of` is the EVIDENCE's own moment. The quota refusal passes the cached
+    stamp's retained observation time (`at`, rendered UTC); a legacy stamp without one
+    says `unknown` rather than laundering the submit clock into an evidence time. The
+    ping refusal — whose evidence IS this submit — leaves it unset and gets now."""
+    ids = sorted(_seat_provider_ids(model_tiers() if tiers is None else tiers,
+                                    _seat_model_cfg() if seat is None else seat))
+    if as_of is None:
+        try:
+            as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        except Exception:
+            as_of = "unknown"
+    catalog = ", ".join(ids) or "(none: no providers: keys, no provider-prefixed alias or tier target)"
+    return f" [evidence {evidence}; as-of {as_of}; configured providers: {catalog}]"
+
+
+def _quota_stamp_as_of(at):
+    """The quota refusal's evidence time: the cached stamp's OWN observation time in UTC
+    (the runner retains `at` at stamp time — wf.py _quota_note), so the operator sees how
+    old the exhaustion evidence is. A legacy stamp without `at` (written before the field
+    existed) is honest `unknown`, never the submit clock (AGENTS.md 4c rule 8)."""
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        try:
+            return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
+        except (OverflowError, OSError, ValueError):
+            pass
+    return "unknown (legacy quota stamp: no observation time recorded)"
+
+
 def _route_enforcement(graph, routes, skip=(), models=None):
     """#25: a node that pins an explicit route and did NOT opt into the
     fallback ladder refuses to launch when the submit ping AFFIRMATIVELY proves the
@@ -1808,7 +1867,10 @@ def _route_enforcement(graph, routes, skip=(), models=None):
             rp = res_now.get("provider") or n.get("provider") or p
             rm = res_now.get("model") or n.get("model") or m
             n["route_verified"] = f"{rp}/{rm}"
-    return ("route_unavailable at submit — " + "; ".join(bad)) if bad else None
+    # (a): the refusal names its evidence, when the evidence was taken, and what the
+    # seat configures — once for the whole refusal, beside the per-node remedy copy.
+    return (("route_unavailable at submit — " + "; ".join(bad)
+             + _refusal_provenance("submit-time preflight ping")) if bad else None)
 
 def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
     """#24 (c): refuse a launch whose node pins a model the seat KNOWS is
@@ -1881,7 +1943,12 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
             return (f"route_unavailable at submit — node {nid!r} pins {key!r}, marked "
                     f"quota-exhausted (resets {eta}Z, per the provider's own horizon). "
                     f"Amend the node to a live model, or the route recovers after the "
-                    f"reset and the cache entry expires on its own.")
+                    f"reset and the cache entry expires on its own."
+                    # (a): the horizon alone is not provenance — say which cache answered
+                    # and when, and what the seat configures beside it. refix 3: the
+                    # "when" is the stamp's own observation time, not this submit's clock.
+                    + _refusal_provenance(f"runner quota cache {pth}",
+                                          as_of=_quota_stamp_as_of(hit.get("at"))))
     return None
 
 def _seat_model_cfg():
@@ -1925,26 +1992,188 @@ def _seat_model_cfg():
         pass
     return out
 
-def _seat_provider_ids(tiers=None, seat=None):
+_CRED_CATALOG_UNAVAILABLE = "core list_authenticated_providers unavailable (not importable, or the read raised)"
+
+def _credentialed_provider_catalog():
+    """(provider_ids, aggregator_vendor_ids, provenance) — the credential half of the
+    door's provider catalog (est-av3oj W3-S1 c′). Core owns credential detection, so the
+    door ASKS instead of keeping a second list (plan §5: the provider registry plus the
+    credential set is the one place; no second place ever defines a name).
+
+    Lazy (imported at call time, never at plugin import) and guarded: a stdlib-only host,
+    a core that raises, or a read that cannot answer yields ``_CRED_CATALOG_UNAVAILABLE``
+    provenance and the caller keeps today's prefix-only law — absence of evidence never
+    blocks, the same fail-open contract the #25 liveness gate runs on. Re-read per submit,
+    never cached: a credential that appears at 14:00 must be visible to the 14:01 launch.
+    The read is the picker's non-blocking form (curated/cached catalogs, no live endpoint
+    probes) so a degraded provider cannot stall a submit.
+
+    A routing AGGREGATOR — a row whose whole catalog is `vendor/model` ids (openrouter
+    class, and this estate's Portal row) — comes back in BOTH sets: its own slug is a
+    credentialed provider id (the seat holds a credential for the aggregator, so
+    `provider: openrouter` is a provider claim core can route — hold 7538913019 item 2b,
+    a regression from origin/main), while its `vendor/…` prefixes come back in the second
+    set alone, because an aggregator's vendor namespace is not a provider claim
+    (est-2ek.1.46's exclusion). The door therefore PASSES an aggregator `vendor/model`
+    literal (the `anthropic/…` class) and still refuses `provider: anthropic` on an
+    aggregator-only vendor, while estate code keeps refusing to SPLIT either. Both halves
+    are read from the rows — no provider name is pinned in this file.
+    """
+    as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        from hermes_cli.config import load_config_readonly
+        from hermes_cli.model_switch_providers import list_authenticated_providers
+        rows = list_authenticated_providers(
+            user_providers=(load_config_readonly() or {}).get("providers") or {},
+            probe_custom_providers=False, non_blocking_catalogs=True)
+    except Exception:
+        return set(), set(), {"source": _CRED_CATALOG_UNAVAILABLE, "as_of": as_of}
+    ids: set[str] = set()
+    vendors: set[str] = set()
+    for row in rows or []:
+        slug = str((row or {}).get("slug") or "").strip().lower()
+        if not slug:
+            continue
+        models = [str(mid).strip().lower() for mid in ((row or {}).get("models") or [])
+                  if str(mid).strip()]
+        compounds = [mid for mid in models if "/" in mid]
+        ids.add(slug)                             # an authenticated row is a credential, any shape
+        if models and len(compounds) == len(models):
+            vendors |= {mid.partition("/")[0] for mid in compounds}   # routing aggregator
+    return ids, vendors, {"source": "core list_authenticated_providers", "as_of": as_of}
+
+def _configured_provider_ids():
+    """The seat's own `providers:` table keys, lowercase-free (hermes_cli read, empty on
+    a stdlib-only host or a seat with no table). est-av3oj W3-S1 (e) uses it alone: an
+    explicit `provider:` pin is a claim about what the seat DECLARED it serves, so that
+    half of the door refusal needs a table to be unknown against — a seat that names
+    providers only inside alias targets has declared no provider surface of its own."""
+    try:
+        from hermes_cli.config import load_config_readonly
+        return {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
+    except Exception:
+        return set()
+
+def _seat_provider_ids(tiers=None, seat=None, credentialed=None):
     """Provider ids the SEAT itself routes through: the 'provider/' prefix of every seat
     alias and tier target, plus the configured `providers:` keys when hermes_cli is
     importable (stdlib-only hosts fall back to the alias/tier prefixes). Deliberately not
     the core's whole provider catalogue: an aggregator route's 'vendor/model' namespace
     must not be mistaken for a provider claim (est-2ek.1.46). `seat` rides the caller's
     hoisted _seat_model_cfg() read (w2-012) instead of re-reading the config here; the
-    providers: keys stay a fresh hermes_cli read (it owns that half)."""
+    providers: keys stay a fresh hermes_cli read (it owns that half).
+
+    est-av3oj W3-S1 (c′): `credentialed` = the (provider ids, aggregator vendor ids) pair
+    from _credentialed_provider_catalog() unions the credential half in, so one function
+    answers both catalog questions. Left None (every existing caller, including the
+    est-2ek.1.46 split site) the answer is exactly the seat-scoped set it always was — the
+    credential half is for the door's REFUSAL, never for a truncated split.
+    """
     out = set()
     aliases = (seat if seat is not None else _seat_model_cfg())["aliases"]
     for target in [*aliases.values(), *(tiers or {}).values()]:
         p, sep, rest = str(target).partition("/")
         if sep and p.strip() and rest.strip():
             out.add(p.strip())
-    try:
-        from hermes_cli.config import load_config_readonly
-        out |= {str(k) for k in ((load_config_readonly() or {}).get("providers") or {})}
-    except Exception:
-        pass
+    out |= _configured_provider_ids()
+    if credentialed:
+        out |= {str(x) for x in (credentialed[0] or set())} | {str(x) for x in (credentialed[1] or set())}
     return out
+
+def _provider_door_refusal(graph, routes=None):
+    """est-av3oj W3-S1 (c′) + the still-real door half of (e): a node that names a
+    provider this seat cannot route is refused at the submit door — before the ping, the
+    run dir and the first Popen — instead of passing through unsplit and dying in the
+    child on core's Unknown-provider banner (the HTTP-400 class est-2ek.1.46 records, and
+    the typo class plan v8 §6 S1 (e) asks typed for).
+
+    Two claim forms are checked, because an author writes both, and they are measured
+    against DIFFERENT sets: the `provider/` prefix of a literal the door did NOT split
+    (a seat-routed prefix splits and is the seat's own word, never a claim under review
+    here) is a claim about a NAME the seat could route, so it passes on credentialed ∪
+    configured ∪ the vendor namespaces inside a routing aggregator's own ids; an
+    explicit `provider:` field claims a PROVIDER, so it is measured against the
+    provider ids alone — credentialed ∪ configured ∪ seat-prefixed — never the vendor
+    namespaces (refix 2, hold finding 2: an aggregator-only vendor like `anthropic`
+    under an OpenRouter credential must not pass as a pin and get pinged). Net effect:
+    the `astra/…`, `litellm/…` and `opnaic-codex/…` classes and a vendor-namespace pin
+    refuse, while an aggregator `anthropic/…` literal passes whole and UNsplit (the
+    pinned est-2ek.1.46 exclusion, read from data rather than from a list of provider
+    names this repo would have to keep current).
+
+    Fail-open law (#25): each claim class is measured against the surface that defines it,
+    and a class with no surface to be unknown against stays today's prefix-only rule. The
+    compound prefix needs a seat that names providers at all (a `providers:` key or a
+    provider-prefixed alias/tier target); the explicit `provider:` pin needs the seat's OWN
+    `providers:` table, because that pin contradicts a declaration rather than a hint. Both
+    need the credential read to answer: a host where core cannot be asked, or a seat with no
+    provider surface, keeps today's rule and launches — the same "missing evidence never
+    blocks" the liveness gate runs on, and the clause that keeps a stdlib-only door host
+    unchanged.
+    The catalog also rides stderr (delta (e)); a closed or hostile stderr cannot lose the
+    refusal, which is in the returned text. Returns the error string or None.
+    """
+    tiers, seat = model_tiers(), _seat_model_cfg()
+    configured = _seat_provider_ids(tiers, seat)
+    if not configured:
+        return None                                   # no provider surface: today's rule
+    declared = _configured_provider_ids()             # the (e) half's own surface
+    cred, vendors, prov = _credentialed_provider_catalog()
+    if prov.get("source") == _CRED_CATALOG_UNAVAILABLE:
+        return None                                   # core cannot answer: today's rule
+    accept = _seat_provider_ids(tiers, seat, credentialed=(cred, vendors))
+    lowered = {str(a).strip().lower() for a in accept}
+    # refix 2 (hold finding 2): the two claim forms do NOT share one accepted set. An
+    # explicit `provider:` pin claims a PROVIDER, so it is measured against credentialed
+    # ∪ configured ∪ seat-prefixed ids — an aggregator's vendor namespace is not a
+    # provider (est-2ek.1.46) and may not slip through as a pin. A `provider/` prefix on
+    # a model literal is the weaker claim and still passes on the vendor half, so the
+    # aggregator `anthropic/…` literal rides unsplit exactly as before.
+    pin_accept = _seat_provider_ids(tiers, seat, credentialed=(cred, ()))
+    pin_lowered = {str(a).strip().lower() for a in pin_accept}
+    vendor_only = {str(v).strip().lower() for v in (vendors or set())} - pin_lowered
+    bad = []
+    for n in graph["nodes"]:
+        if n.get("type") != "agent" or not n.get("model"):
+            continue                                   # unpinnable: nothing to hold
+        nid = n.get("id")
+        ent = (routes or {}).get(nid) or {}
+        written = (ent.get("requested") or {}).get("model") or n.get("model")
+        pin = n.get("provider")
+        if pin:
+            if not declared:
+                continue             # (e) needs the seat's own providers: table to contradict
+            claim, form = str(pin), "provider pin"
+            if claim.strip().lower() in pin_lowered:
+                continue
+        else:
+            pre, sep, rest = str(written).partition("/")
+            if not sep or not pre.strip() or not rest.strip():
+                continue                               # bare slug: rides the seat default
+            claim, form = pre.strip(), "model prefix"
+            if claim.strip().lower() in lowered:
+                continue
+        bad.append(f"node {nid!r} claims provider {claim!r} via its {form} "
+                   f"on model {str(n.get('model'))!r}")
+    if not bad:
+        return None
+    # The remedy proposes replacement provider pins, so the provider list carries no
+    # vendor namespaces; they are named separately as model-literal prefixes only.
+    p_cat = ", ".join(sorted(pin_lowered, key=str.lower))
+    v_cat = ", ".join(sorted(vendor_only, key=str.lower)) or "(none)"
+    try:
+        print(f"provider_unrouted: this seat routes providers: {p_cat}; vendor namespaces "
+              f"(model-literal prefixes, never provider pins): {v_cat} "
+              f"(evidence {prov['source']}; as-of {prov['as_of']})", file=sys.stderr)
+    except Exception:
+        pass                                           # a closed stream never loses the refusal
+    return ("provider_unrouted at submit — " + "; ".join(bad)
+            + f" — neither credentialed nor configured on this seat (providers: {p_cat}; "
+              f"vendor namespaces ride model literals but are never provider pins: {v_cat}; "
+              f"evidence {prov['source']}; as-of {prov['as_of']}) — repoint the node to one "
+              f"of those providers, or write a bare model id and let the seat default route "
+              f"it: this door never substitutes a provider for a name it cannot route.")
+
 
 # (w2-012 merge) _seat_aliases()/_seat_default() deleted: thin wrappers re-invoking a
 # FULL config read per call; every resolution pass now hoists one
@@ -2179,11 +2408,31 @@ def _lib_read(name, probed=None):
     if not p.exists():
         n = str(name or "").strip().lower()
         if n.startswith(_GENERAL_PREFIX) and LIB_OK.match(n[len(_GENERAL_PREFIX):]):
-            packaged = _packaged_general_root() / f"{n[len(_GENERAL_PREFIX):]}.json"
+            sub = n[len(_GENERAL_PREFIX):]
+            # est-orcj9.592: the SAME launch-root rule the bare spelling below
+            # applies (F1 #14) — the listing walks every private root, so a
+            # qualified ask that skipped the twin was listed with a `run
+            # from=general/<name>` command the lookup then refused. The twin
+            # stat is os.path like the packaged stat below (closing the HOLD on
+            # 2eef5b5): on Python <=3.13 pathlib re-raises EACCES, so a denied
+            # launch-root `library/general/` must fail closed to the packaged
+            # set — precedence for a readable twin is unchanged.
+            for twin in _library_roots()[1:]:
+                legacy = twin / _GENERAL_PREFIX / f"{sub}.json"
+                if probed is not None:
+                    probed.append(legacy)
+                if os.path.exists(str(legacy)):
+                    return legacy
+            packaged = _packaged_general_root() / f"{sub}.json"
             if packaged != p:
                 if probed is not None:
                     probed.append(packaged)
-                if packaged.exists():
+                # est-orcj9.592: os.path, not Path.exists() — on Python
+                # <=3.13 pathlib RE-RAISES EACCES, so a packaged root the
+                # process may not enter used to escape the door as a bare
+                # PermissionError instead of the typed nudge (3.14 only
+                # started suppressing it). os.path fails closed on any user.
+                if os.path.exists(str(packaged)):
                     return packaged
         elif LIB_OK.match(n):
             for twin in _library_roots()[1:]:   # the launch-root twin only (F1 #14)
@@ -2687,15 +2936,25 @@ def _library_rows():
                 continue
             seen.add(name)
             rel = str(p.relative_to(root))
+            unreadable = None
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                data = None
+            except OSError as e:
+                # est-orcj9.592: a file the walk could not READ is not a file with
+                # bad CONTENTS. Folding the OSError into `data = None` let
+                # library_entry(None) answer `invalid: not a JSON object` for a
+                # mode-000 override, so the `invalid: unreadable` default below
+                # never fired. Name the real error, and the REAL path: `id` is
+                # root-relative, so a twin-shelf override is otherwise unfindable.
+                data, unreadable = None, f"invalid: unreadable: {e.strerror or e}: {p}"
+            except ValueError:
+                data = None           # bad JSON / wrong shape: the normalizer's own reason
             entry = _common.library_entry(data)
             if "graph" not in entry:
                 skipped.append(rel)
                 quarantined.append({"id": rel, "name": name,
-                                    "reason": entry.get("invalid", "invalid: unreadable")})
+                                    "reason": unreadable
+                                    or entry.get("invalid", "invalid: unreadable")})
                 continue
             graph = entry["graph"]
             # est-2ek.1.828 (owner ruling 16, proposal
@@ -2758,7 +3017,11 @@ def _lib_entry_path(name):
     rel = str(name) + ".json"
     for root in _library_roots():
         p = root / rel
-        if p.is_file():
+        # est-orcj9.592: os.path.isfile, not Path.is_file() — on Python <=3.13
+        # pathlib re-raises EACCES, so a `library/general/` that is listable but
+        # not searchable turned this listing-side probe into a bare
+        # PermissionError out of the door. os.path fails closed on any user.
+        if os.path.isfile(str(p)):
             return p
     return None
 
@@ -3914,6 +4177,14 @@ def act_run(args):
     if err:
         return {"error": err}
     assert models is not None and routes is not None
+    # est-av3oj W3-S1 (c′)+(e door): a provider claim the seat cannot route refuses the
+    # launch HERE — before the ping, the lane registry, the run dir and the first Popen —
+    # rather than launching a child that dies on core's Unknown-provider banner. Ahead of
+    # the ping on purpose: a refused name is never pinged, so a typo cannot spend a retry
+    # ladder at the door either (plan §12: the typed-error path refuses once).
+    _pd = _provider_door_refusal(graph, routes)
+    if _pd:
+        return {"error": _pd, "routes": _routes_echo(routes)}
     # FEEDBACK #152be7f7: warn-and-surface liveness ping (annotates `routes` in place;
     # never blocks — every failure path yields liveness='unknown' and the launch).
     _liveness_notes = _route_liveness_ping(routes)
@@ -4220,8 +4491,10 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     _raise_if_run_dir_vanished(r)
     out = {"run_id": rid, "models": _models_echo(models),
            "routes": _routes_echo(routes), "hint":
-            'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
-            'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
+            'Run accepted \u2014 the runner is a separate process: the run finishes without you. '
+            'Notices reach this session INSIDE its turn: gate.held / run.done / run.failed / run.partial '
+            'batch into the next tool result while you work; turn-end leftovers ride ONE wake '
+            '(wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'
             + _liveness_hint_suffix(_liveness_notes),
             "card": _card(rid), "lifecycle_notice": _lifecycle_notice(rid)}
@@ -4786,8 +5059,8 @@ def act_status(args, _derived=None):
                                f"({_rc}) — wake delivery unproven: watch with status/wait "
                                f"instead of ending your turn")
             else:
-                row["wake"] = ("owner session is stamped: the next transition arrives as a "
-                               "wake turn — end your turn, do not poll")
+                row["wake"] = ("owner session is stamped: notices reach this session inside its own turn "
+                               "(batched tool-result digest while busy; leftovers fold into one wake) — do not poll")
         # est-sy342.21 ask 3: on a clean-lane refusal the `next` row names the BANK
         # command, not a bare `wait` — the blocker is the fact; the wait is what
         # follows the banking. Same bytes as out["lane_wreckage"]/explain (A3).
@@ -4804,6 +5077,16 @@ def act_status(args, _derived=None):
                  (out["nodes"][nid].get("node_facts")
                   or _common.node_facts(r, nid) or {}).get("error_class", "unknown")}
                 for nid, v in st["nodes"].items() if v["status"] == "failed"]
+        if not rows and st.get("dead_end"):
+            # est-sy342.56: a dead_end close fails with NOTHING failed — the
+            # row names the pruned node and, under decided_by, the node whose
+            # committed output decided the prune (never an order_only
+            # predecessor), and error_class reads dead_end, not the unknown
+            # fall-through. The run still reads failed per est-f1w4u.
+            rows = [{"action": "amend", "node": d.get("pruned"),
+                     "error_class": "dead_end",
+                     "decided_by": d.get("decided_by") or []}
+                    for d in st["dead_end"]]
         # failed with no failed node visible (e.g. a recorded crashed runner): amend the run.
         out["next"] = rows or [{"action": "amend", "node": None, "error_class": "unknown"}]
     elif s in ("done", "partial", "stopped"):
@@ -5321,6 +5604,196 @@ def _steer_session_row(title):
         return None, "session row carries no runtime_generation (never steer without it)"
     return (sid, gen), None
 
+# ---------- est-orcj9.121: canonical gateway cancellation on stop / lane kill ----------
+#: A child PID disappearing is NOT a stopped gateway turn: each child CLI's
+#: conversation is a canonical session the GATEWAY owns and keeps running
+#: after the CLI died (field shape 2026-12-08). `stop` and `kill` therefore
+#: also dial the canonical control path (wake_native.cancel_attempts): the
+#: exact session_id read from gateway authority (the open state.db row under
+#: the title the LIVE child ACTUALLY carries — never guessed, never
+#: re-derived from the recycled attempt counter) and the exact
+#: execution_generation read from the gateway's own session.resume snapshot.
+#: A CLI that exited and was reaped leaves LAUNCH EVIDENCE only (stamped pid
+#: + argv title): the launch proves a process existed, not which session owns
+#: the turn, and no durable attempt-to-canonical-session-ID link exists on
+#: main, so those lanes keep the OS handoff, report the gateway turn
+#: unresolved, and dial zero RPCs (HOLD 7524578894). The OS-side cleanup the
+#: runner performs (killpg + orphan sweep) and the marker/event ordering are
+#: untouched: this pass only adds the gateway half, rides ONE total budget,
+#: and reports — never claims — what actually settled, went stale, revived,
+#: or remained unresolved. Unrelated sessions (an operator seat turn, a
+#: detached native rollback guardian) are never dialed: custody is captured
+#: per VERIFIED live spawn record of THIS run, so nothing pattern-matched
+#: ever enters the dial list.
+GATEWAY_CANCEL_BUDGET_S = 12.0
+
+def _stop_custody(r, node=None):
+    """The gateway-cancel custody list, captured at the stop/kill seam BEFORE
+    the marker is written (a live runner can consume the marker and finalize
+    every record inside the handoff window — the custody must be this verb's
+    own past-tense snapshot, not a re-read of bytes a runner replaced).
+    Returns [{"node","title","pid"}] over the live-child half —
+    spawn_record_live's process-proven verification (pid alive, carrying the
+    launched title in argv) — plus [{"node","pid","dead_cli": True}] for
+    every status=running record whose stamped pid the live half did NOT
+    claim (blocker 1, re-ruled by HOLD 7524578894): a reaped (or pid-
+    recycled) CLI leaves LAUNCH EVIDENCE only — the stamp proves a process
+    existed, not which canonical session owns the turn — and main carries no
+    durable attempt-to-canonical-session-ID link, so those lanes are
+    reported UNRESOLVED and never dialled (a pre-Popen marker, pid
+    un-stamped, proves no process at all and adds no claim either).
+    `node=None` covers the whole run INCLUDING lanes an amendment dropped
+    from the graph while its child stayed live (O-9's lesson, read at the
+    records seam): every nodes/*.json stem is resolved through the record
+    bytes, so a stem can never launder an unverified process into custody.
+    """
+    if node is not None:
+        nids = [node]
+    else:
+        nids = [n.get("id") for n in (_common.jload(Path(r) / "graph.json", {}) or {}).get("nodes") or []
+                if isinstance(n.get("id"), str) and n["id"]]
+        try:
+            nids += [p.stem for p in (Path(r) / "nodes").glob("*.json")]
+        except OSError:
+            pass
+    out, seen = [], set()
+    live_pids, dead, dead_seen = set(), [], set()
+    for nid in dict.fromkeys(nids):
+        try:
+            live = _common.spawn_record_live(r, nid)
+        except Exception:
+            live = []
+        for it in live:
+            pid, title = it.get("pid"), it.get("skey")
+            if not (isinstance(pid, int) and pid > 0 and isinstance(title, str) and title):
+                continue
+            if (title, pid) in seen:
+                continue
+            seen.add((title, pid))
+            live_pids.add(pid)
+            out.append({"node": nid, "title": title, "pid": pid})
+        try:
+            paths = [Path(r) / "nodes" / f"{nid}.json",
+                     *[p for _i, p in _common.fan_item_record_paths(r, nid)]]
+        except Exception:
+            paths = []
+        for p in paths:
+            rec = _common.jload(p)
+            if not isinstance(rec, dict) or rec.get("status") != "running":
+                continue
+            pid = rec.get("pid")
+            # est-orcj9.121 blocker 1 (HOLD 7524578894): the stamped pid is
+            # LAUNCH evidence. A pid the live half process-proved is already
+            # carried; a stamped pid WITHOUT that proof is an exited/reaped
+            # (or pid-recycled) CLI — no title lookup, no pin, no dial, just
+            # the honest UNRESOLVED report. A pre-Popen marker (pid
+            # un-stamped) proves no process ever existed and says nothing.
+            if not (isinstance(pid, int) and pid > 0) or pid in live_pids:
+                continue
+            if pid in dead_seen:
+                continue
+            dead_seen.add(pid)
+            dead.append({"node": nid, "pid": pid, "dead_cli": True})
+    # est-orcj9.121 blocker 2 (HOLD 7522212882): resolve and PIN the canonical
+    # session NOW, at the custody snapshot — a title looked up after the marker
+    # can name a replacement session opened under the same title inside the
+    # handoff window (the witness interrupted the replacement and reported the
+    # original untouched). A lookup that refuses here is custody refused at the
+    # seam, recorded, not dropped. The dial still re-reads the gateway's own
+    # resume snapshot for the exact execution_generation — the pin fixes the
+    # session identity, the fence still comes from the authority being dialled.
+    for e in out:
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            e["refuse"] = why
+        else:
+            e["session_id"] = ident[0]
+    return out + dead
+
+def _gateway_cancel_suffix(custody):
+    """Dial the canonical cancel for captured custody and compose the truthful
+    reply-note suffix (empty string = nothing to say: no launch-proven
+    children). Absent/ambiguous custody refuses the DIAL for that lane and is
+    reported as refused — the verb stays ok; an honest non-cancel always beats
+    a claimed one. Custody carries the session PINNED at the snapshot (blocker
+    2, HOLD 7522212882): one open title match at dial time proves no
+    continuity — a replacement opened under the same title inside the handoff
+    window is a different canonical session and is left alone; the pinned
+    session must still be the open row under its title to be dialled. NEVER
+    raises: wake_native.cancel_attempts is built the same way (every failure
+    is a bounded reason on its report)."""
+    if not custody:
+        return ""
+    entries, refused, dead = [], [], []
+    for e in custody:
+        if e.get("dead_cli"):
+            dead.append(e)
+            continue
+        if e.get("refuse"):
+            refused.append(e["refuse"])
+            continue
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            refused.append(why)
+            continue
+        if ident[0] != e["session_id"]:
+            refused.append("custody changed: another open session row under the launched title")
+            continue
+        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"]})
+    reports = None
+    if entries:
+        wn = _wake_native()
+        cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
+        if cancel is None:
+            refused.append("wake_native unavailable")
+        else:
+            reports = cancel(entries, _common.hermes_home(),
+                             budget_s=GATEWAY_CANCEL_BUDGET_S) or {}
+    parts = []
+    reports = reports or {}
+    sess = reports.get("sessions") or []
+    if sess and reports.get("endpoint"):
+        settled = [s for s in sess if s.get("outcome") == "settled"]
+        revived = [s for s in sess if s.get("outcome") == "revived_settled"]
+        stale = [s for s in sess if s.get("outcome") == "stale"]
+        unres = [s for s in sess
+                 if s.get("outcome") not in ("settled", "revived_settled", "stale")]
+        seg = []
+        if settled:
+            seg.append(f"{len(settled)} settled")
+        if revived:
+            seg.append(f"{len(revived)} revived then settled (attributable admission, "
+                       "re-interrupted, idle readback)")
+        if stale:
+            seg.append(f"{len(stale)} stale-generation (the turn had already moved)")
+        if unres:
+            reasons = "; ".join(sorted({str(s.get("reason") or "unknown") for s in unres}))
+            seg.append(f"{len(unres)} unresolved ({reasons})")
+        cancelled = sum(len(s.get("cancelled_admissions") or []) for s in sess)
+        if cancelled:
+            seg.append(f"{cancelled} observed queued admission(s) cancelled")
+        term = sum(len(s.get("already_terminal_admissions") or []) for s in sess)
+        if term:
+            seg.append(f"{term} observed queued admission(s) already terminal (not cancelled)")
+        parts.append("canonical gateway cancel: " + "; ".join(seg)
+                     + " — hold_queue is a temporary shield, nothing claimed about "
+                     "future arrivals")
+    elif sess:
+        parts.append(f"canonical gateway cancel: gateway not discoverable — {len(sess)} "
+                     "canonical turn(s) NOT cancelled (honest unknown, not stopped)")
+    if dead:
+        parts.append(f"{len(dead)} gateway turn(s) unresolved (CLI exited and reaped: "
+                     "launch evidence, not session custody — no durable session link, "
+                     "nothing dialled)")
+    if refused:
+        uniq = sorted(set(refused))
+        shown = "; ".join(u[:90] for u in uniq[:3]) + ("; ..." if len(uniq) > 3 else "")
+        parts.append(f"{len(refused)} lane(s) never dialled ({shown}) — refused, "
+                     "never guessed")
+    if not parts:
+        return ""
+    return "; " + "; ".join(parts)
+
 def _steer_push(r, node_id, text):
     """est-sy342.6: the steer-push DELIVERY — one helper doing the lookup, the
     fence and the RPC; the single seam a test replaces. A push is attempted
@@ -5451,6 +5924,19 @@ def act_steer(args):
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:
+            if pushed is not None:
+                # est-sy342.81 item 1: an amend moved the head while the push
+                # was in flight. The CAS law still refuses the write — nothing
+                # lands — but the bare refusal hid the one inference the caller
+                # needs: a timed-out push may already have reached the live
+                # child, and the line was NOT queued. Say exactly what the
+                # caller may (and may not) conclude.
+                _stale["note"] = (
+                    "a steer push was tried before this refusal and the line "
+                    "was NOT queued; "
+                    + ("the timed-out push may have reached the live child"
+                       if pushed.get("timed_out")
+                       else "the push did not deliver"))
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
@@ -5471,6 +5957,17 @@ def act_steer(args):
         delivery = (f"queued; the running child will pull it at its next inbox call "
                     f"— no delivery guarantee; anything it does not pull is baked "
                     f"into the next spawn of {node['id']}")
+        if pushed is not None and pushed.get("reason"):
+            # est-sy342.81 item 3: the event already records why a TRIED push
+            # did not deliver; the reply must carry it too, so the caller sees
+            # why the live path was not taken without opening events.jsonl.
+            # B1 (verdict 7540452481): a TIMED-OUT push may also have landed
+            # (steer_push's contract, the R4 comment above, and this PR's
+            # item-1 note) — the reply must not claim the line vanished.
+            delivery += (" — push timed out — it may have reached the live child "
+                         "(a repeated line is harmless); push_reason: "
+                         if pushed.get("timed_out")
+                         else " — push tried, not delivered; push_reason: ") + pushed["reason"]
         if node["id"] not in byid:
             # bd_2026-11-13-oaro (O-9): an amended-away node has no scheduled
             # next spawn — the live child's pull is the only channel, and the
@@ -6146,12 +6643,21 @@ def act_stop(args):
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
+    # est-orcj9.121: capture gateway custody at the stop seam, BEFORE the
+    # marker — inside the handoff window a live runner can consume the marker
+    # and finalize every record, and the dial must name this run's own past.
+    custody = _stop_custody(r)
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "stop", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
         pass
     mode = _resume_after_action(r, consumed=lambda: not (r / "stop.request").exists())
+    # The gateway half rides AFTER the OS-cleanup dispatch: whatever the
+    # runner/respawned runner does to the child processes, the canonical turns
+    # belong to the gateway and only this dial stops them (the 12-08 field
+    # shape: CLI dead, turn alive, stop replied ok).
+    cancel = _gateway_cancel_suffix(custody)
     # est-gexk5 (sibling sweep of #518; #518 R8 adversary review): promise only
     # observed effect — recheck the marker itself rather than trust the mode
     # string. The est-3acn branch answers "consumed" for a run that closed
@@ -6159,16 +6665,16 @@ def act_stop(args):
     # that marker is then residue this verb's terminal guard reports past as
     # `already` on any re-submit.
     if mode == "respawned":
-        return {"ok": True, "note": "runner spawned to consume the stop marker"}
+        return {"ok": True, "note": "runner spawned to consume the stop marker" + cancel}
     if mode == "consumed" and not (r / "stop.request").exists():
-        return {"ok": True, "note": "stop committed: the runner consumed the marker at its boundary"}
+        return {"ok": True, "note": "stop committed: the runner consumed the marker at its boundary" + cancel}
     if mode == "live":
         return {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
                 "observed inside the handoff window: verify at the next status read; if the run "
-                "stalls, re-drive by resubmitting the stop once the run reads interrupted"}
+                "stalls, re-drive by resubmitting the stop once the run reads interrupted" + cancel}
     return {"ok": True, "note": "stop recorded; the run is terminal — no runner will consume the "
             "marker and nothing will: the stop is inert for this run, no re-drive exists "
-            "(the marker stays as residue)"}
+            "(the marker stays as residue)" + cancel}
 
 def act_kill(args):
     """est-cl7t: node-targeted lane kill (action=kill). SIGKILLs the
@@ -6197,6 +6703,7 @@ def act_kill(args):
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
+    custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
     marker = kd / f"{nid}.json"
@@ -6204,7 +6711,10 @@ def act_kill(args):
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "
-                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."}
+                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."
+                    # est-orcj9.121: and the KILLED lane's canonical gateway turn is dialled to
+                    # a stop — one lane's custody only; the sibling lanes keep their turns.
+                    + _gateway_cancel_suffix(custody)}
 
 _REDRIVE_MODES = ("same-fingerprint-resume", "new-fingerprint-rerun")
 
@@ -6432,6 +6942,380 @@ def act_redrive(args):
             "grant_ledger_reset": grants or None,
             "hint": "runner relaunched detached; completed receipts stand and the run resumes from "
                     "them — watch with status/wait; transitions wake the owner session on their own"}
+
+# ---------- #692 slice 3: dispatch — the engine's batch launch ----------
+# ONE door call admits N item runs through act_run's OWN pipeline (every gate,
+# lane dedup, durability proof, detached spawn): a consumed admission is an
+# ordinary run in every read surface, and the batch layer adds exactly two
+# things — {item}/{item.field} template materialization and ONE bounded wait
+# taken inside the engine's existing admission gate (wf._door_gate_wait), never
+# a second scheduler. Seat pressure, the door knob and that wait are read in a
+# SHORT-LIVED wf.py PROCESS (`wf.py dispatch-gate`), the same shape by which a
+# launch runs `wf.py run`: the door must not import the runner at all (the
+# import-purity contract), so the batch never holds a copy of a runner law —
+# it asks the runner's own code and reports what came back. A blocked item
+# reports a typed held row (door-wait vs seat-wait vs dedup) instead of a
+# doomed run directory.
+DISPATCH_GATE_MARGIN_S = 15.0    # spawn + I/O slack on top of the park budget
+
+def _dispatch_gate_child(req):
+    """Ask the runner's own admission code (the `dispatch-gate` arm beside this
+    verb's CLI arm) in a short-lived child. Returns (answer, None) on a
+    well-formed reply, (None, "absent") when no wf.py sits beside this door — a
+    partial-tree copy, where the caller fails open to the plain fan exactly as
+    WORKFLOW_DOOR=off means — and (None, reason) for a child that was missing,
+    crashed, timed out or printed garbage. The two failure kinds are separated
+    on purpose: a dead probe is NEVER reported as an admission, and the door
+    carries no in-process copy of a runner law that could answer instead.
+    The child's env pins the resolution the door already made (HERMES_HOME,
+    WF_RUNS_ROOT), so the child's `_seats_dir()` is the ledger this door reads.
+    Timeout = the park budget plus a margin: a child that outran the gate's own
+    bound is a dead child, not a slow one."""
+    wf = Path(__file__).resolve().parent / "wf.py"
+    if not wf.is_file():
+        return None, "absent"
+    timeout = float(req.get("wait_s") or 0) + DISPATCH_GATE_MARGIN_S
+    try:
+        cp = subprocess.run([sys.executable, str(wf), "dispatch-gate",
+                             json.dumps(req)],
+                            capture_output=True, text=True, timeout=timeout,
+                            cwd=str(HERE),
+                            env={**os.environ,
+                                 "HERMES_HOME": str(_common.hermes_home()),
+                                 "WF_RUNS_ROOT": str(runs_root())})
+    except Exception as exc:            # timeout, OSError, decode fault
+        return None, f"{type(exc).__name__}: {exc}"
+    if cp.returncode != 0:
+        return None, f"exit {cp.returncode}: {(cp.stderr or '').strip()[-200:]}"
+    for line in reversed((cp.stdout or "").splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                out = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(out, dict) and out.get("ok"):
+                return out, None
+    return None, f"no JSON answer on stdout: {(cp.stdout or '')[-120:]!r}"
+
+DISPATCH_PARK_DEFAULT_S = 120.0    # _DOOR_PARK_MAX_S: the gate's own red-park ceiling
+DISPATCH_PARK_MAX_S = 600.0        # the documented knob cap
+DISPATCH_BATCH_TTL_S = 86400       # park-event scratch dirs are one-day, self-reaping
+_DISPATCH_TPL_FIELD = re.compile(r"\{item(?:\.([^{}]*))?\}")
+
+def _dispatch_field_name(fld):
+    """A field ask is a simple name ([A-Za-z0-9_-]+); anything else inside
+    {item.…} is a typo, and the honest answer to a typo is the typed refusal,
+    never silent literal text (4c.8)."""
+    return fld is not None and re.fullmatch(r"[A-Za-z0-9_-]+", fld) is not None
+
+def _dispatch_key(value):
+    """The item's dedup key: a string item IS its key; an object with a
+    non-empty string `key` takes it; every other JSON scalar and every object
+    without an explicit key take their canonical JSON (the one spelling two
+    processes always agree on)."""
+    if isinstance(value, str):
+        return value
+    if (isinstance(value, dict) and isinstance(value.get("key"), str)
+            and value["key"].strip()):
+        return value["key"]
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+def _dispatch_sub_leaf(text, key, item):
+    """Substitute {item} / {item.field} inside one template string leaf. A
+    dict item's {item} rides the KEY (explicit or canonical), {item.field}
+    reads the item's own field verbatim when a string, canonical JSON when
+    not; an unknown field or a field ask on a scalar item names THAT item —
+    never a silent empty string (4c.8: honest refusal over fabricated text).
+    Returns (text, None) or (None, reason)."""
+    bad = [None]
+    def _one(m):
+        fld = m.group(1)
+        if fld is None:
+            return key
+        if not _dispatch_field_name(fld):
+            bad[0] = f"unknown item field {fld!r}"
+            return m.group(0)
+        if not isinstance(item, dict) or fld not in item:
+            bad[0] = f"unknown item field {fld!r}"
+            return m.group(0)
+        v = item[fld]
+        return v if isinstance(v, str) else json.dumps(
+            v, sort_keys=True, separators=(",", ":"))
+    out = _DISPATCH_TPL_FIELD.sub(_one, text)
+    if bad[0]:
+        return None, bad[0]
+    return out, None
+
+def _dispatch_materialize(tpl, key, item):
+    """Deep-copy the template with every string leaf substituted. Containers
+    recurse; non-string leaves ride unchanged (exactly what `run` binds for a
+    literal run_context). Returns (value, None) or (None, reason)."""
+    if isinstance(tpl, dict):
+        out = {}
+        for k, v in tpl.items():
+            mv, err = _dispatch_materialize(v, key, item)
+            if err:
+                return None, err
+            out[k] = mv
+        return out, None
+    if isinstance(tpl, list):
+        out = []
+        for v in tpl:
+            mv, err = _dispatch_materialize(v, key, item)
+            if err:
+                return None, err
+            out.append(mv)
+        return out, None
+    if isinstance(tpl, str):
+        return _dispatch_sub_leaf(tpl, key, item)
+    return tpl, None
+
+def _dispatch_batch_dir(batch_id):
+    """<runs_root>/dispatch/<batch-id>/ — the park-event scratch home. The
+    dir never matches the run-id shape, so the gc census reports it, never
+    treats it as a run; every dispatch call sweeps siblings past their TTL
+    (name-shaped ^d\\d{14}-<pid>$, one day old, only ever holding
+    events.jsonl), which is what keeps the surface bounded. Fail-open in
+    every direction: no dir, no park, plain fan."""
+    root = runs_root() / "dispatch"
+    now = time.time()
+    try:
+        for p in root.iterdir() if root.is_dir() else []:
+            try:
+                if (p.is_dir() and re.fullmatch(r"d\d{14}-\d+", p.name)
+                        and now - p.stat().st_mtime > DISPATCH_BATCH_TTL_S):
+                    shutil.rmtree(p, ignore_errors=True)
+            except OSError:
+                continue
+    except OSError:
+        pass
+    d = root / batch_id
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return d
+
+def act_dispatch(args):
+    """#692 slice 3: batch launch with metered admission. graph (| graph_path |
+    from) + items + optional run_context_template / lane_key_template; every
+    item is admitted by calling act_run itself, so the whole run admission
+    pipeline applies VERBATIM (validate-style single pipeline: includes,
+    defaults bake, params contract, policy, route resolve/enforcement, lane
+    dedup, durability proof, detached spawn, watchdog arm). Pressure is read
+    once per call from the estate's own ledgers; the default-mode wait is ONE
+    park inside the existing gate, so the engine still has exactly one
+    scheduler. no_park (or wait_s:0) is the fan-and-report shape for cron
+    drivers: read once, admit what passes NOW, report the rest as held rows."""
+    items = args.get("items")
+    if not isinstance(items, list) or not items:
+        return {"error": "dispatch needs a non-empty `items` list "
+                         "(strings, JSON scalars, or objects; admitted IN LIST ORDER)",
+                "error_type": "dispatch_items",
+                "example": {"action": "dispatch", "graph": {"name": "audit", "nodes": [
+                                {"id": "a", "type": "agent", "goal": "audit {item}"}]},
+                            "items": ["alpha", {"key": "beta", "path": "srv/beta"}]}}
+    tpl = args.get("run_context_template")
+    if tpl is not None and not isinstance(tpl, dict):
+        return {"error": "dispatch run_context_template must be an object",
+                "error_type": "dispatch_template"}
+    lkt = args.get("lane_key_template")
+    if lkt is not None and not isinstance(lkt, str):
+        return {"error": "dispatch lane_key_template must be a string "
+                         "(\"\" disables dedup)", "error_type": "dispatch_template"}
+    wait_s = args.get("wait_s", DISPATCH_PARK_DEFAULT_S)
+    if isinstance(wait_s, bool) or not isinstance(wait_s, (int, float)) or wait_s < 0:
+        return {"error": f"dispatch wait_s must be a number 0..{int(DISPATCH_PARK_MAX_S)}",
+                "error_type": "dispatch_wait"}
+    wait_s = min(float(wait_s), DISPATCH_PARK_MAX_S)
+    no_park = args.get("no_park")
+    if no_park is not None and not isinstance(no_park, bool):
+        return {"error": "dispatch no_park must be a boolean", "error_type": "dispatch_flags"}
+    team = args.get("team")
+    bad = _team_args_error({"team": team}) if team is not None else None
+    if bad:
+        return bad
+    graph, bad = _input_graph(args, library=True)
+    if bad:
+        return bad
+    if graph is None:
+        return {"error": "dispatch needs graph, graph_path or from=<library name>"}
+    src = {k: args[k] for k in ("graph_path", "from") if args.get(k) is not None} \
+        or {"graph": args.get("graph")}
+    # The graph name feeds the derived lane keys — read it the way act_run will
+    # (args name overrides graph.name overrides "workflow"), without baking.
+    gname = args.get("name") or graph.get("name") or "workflow"
+    if not isinstance(gname, str) or not gname.strip():
+        return {"error": "dispatch name must be a non-empty string"}
+
+    # -- pressure read: the estate's own numbers, never a private guess ------
+    # One short-lived `wf.py dispatch-gate` child answers the pool and the door
+    # knob with the RUNNER's own code; the door keeps no in-process copy of a
+    # runner law to drift against.
+    parked = {"waited_s": 0.0, "outcome": None}
+    door_blocked = seat_blocked = False
+    door_err = None
+    door = _common.door_view(_common.door_ledger_path())
+    seats_view = None
+    probe, probe_why = _dispatch_gate_child({"wait_s": 0.0})
+    if probe is None and probe_why != "absent":
+        # A dead probe is not an empty pool and never an admission: refuse the
+        # whole call, having launched nothing, rather than guess pressure.
+        return {"error": "dispatch could not read the admission gate: the "
+                        f"`wf.py dispatch-gate` probe failed ({probe_why}); "
+                        "nothing was launched — re-dispatch, or bypass the gate "
+                        "read with WORKFLOW_DOOR=off",
+                "error_type": "dispatch_gate"}
+
+    def _seat_state(pr):
+        """Apply one probe answer to the seat view. `pr` None (a probe that died
+        mid-batch) KEEPS the last honest numbers: inventing room would report an
+        admission the pool may not have, and each item's own runner still meters
+        admission through the same gate."""
+        nonlocal seat_blocked, seats_view
+        if pr is None:
+            return
+        seats_view = pr.get("seats")
+        cap = (seats_view or {}).get("cap")
+        seat_blocked = bool(cap) and ((seats_view or {}).get("live") or 0) >= cap
+
+    if probe is not None:
+        _seat_state(probe)
+        door_blocked = bool(probe.get("door_enabled")) and door.get("signal") == "red"
+    else:
+        # partial-tree copy without the sibling runner: no seat/door truth in
+        # reach — fail open to the plain fan (exactly WORKFLOW_DOOR=off's
+        # meaning) rather than invent a second read of the ledgers.
+        no_park = True
+    probe_available = probe is not None
+
+    if (door_blocked or seat_blocked) and not no_park and wait_s > 0 and door_blocked:
+        t0 = time.monotonic()
+        deadline = t0 + wait_s
+        batch_id = f"d{time.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
+        gd = _dispatch_batch_dir(batch_id)
+        if gd is None:
+            parked["outcome"] = "no-park-dir"
+        else:
+            # The gate's own minimum-wall law floors a park at 0.25 s, so the
+            # budget handed to the child is floored too: an exhausted budget
+            # gets the GATE's refusal, never the arm skipping the call.
+            pr, why = _dispatch_gate_child({
+                "wait_s": max(0.25, deadline - time.monotonic()),
+                "park_dir": str(gd),
+                "park_name": f"dispatch:{batch_id}"})
+            parked["waited_s"] = round(time.monotonic() - t0, 2)
+            door = _common.door_view(_common.door_ledger_path())
+            if pr is None:
+                # The park child died: the batch stays held (nothing was
+                # launched), and the row's detail names the real cause.
+                parked["outcome"] = "probe-failed"
+                door_err = f"dispatch-gate probe failed ({why})"
+            else:
+                pk = pr.get("park") or {}
+                door_err = pk.get("detail")
+                _seat_state(pr)                    # the wait may have freed seats
+                parked["outcome"] = pk.get("outcome") or "refused"
+                door_blocked = parked["outcome"] != "cleared"
+    elif door_blocked or seat_blocked:
+        if no_park or wait_s <= 0:
+            parked["outcome"] = "skipped"
+        else:
+            parked["outcome"] = "seat-only"   # pressure sat in the pool, which the
+                                              # park cannot drain (the runners pace it)
+
+    # -- the fan: one act_run call per item, IN LIST ORDER (collapse-to-one:  -
+    # list order is the contract, pinned by test_dispatch_verb.py T5) --------
+    rows = []
+    counts = {"admitted": 0, "held": 0, "refused": 0}
+    for item in items:
+        key = _dispatch_key(item)
+        row = {"item": key}
+        if lkt is None:
+            lane_key = (f"{team}/" if team else "") + \
+                f"dispatch-{_slug(gname)}-{hashlib.sha256(key.encode('utf-8')).hexdigest()[:12]}"
+        elif lkt == "":
+            lane_key = None
+        else:
+            lane_key, err = _dispatch_sub_leaf(lkt, key, item)
+            if err:
+                row.update(state="refused",
+                           reason=f"dispatch_item_template: lane_key_template: {err}")
+                counts["refused"] += 1
+                rows.append(row)
+                continue
+        ctx = None
+        item_ctx = item.get("run_context") if isinstance(item, dict) else None
+        if isinstance(item, dict) and "run_context" in item and not isinstance(item_ctx, dict):
+            row.update(state="refused",
+                       reason="dispatch_item: run_context must be an object")
+            counts["refused"] += 1
+            rows.append(row)
+            continue
+        if tpl is not None or item_ctx:
+            ctx, err = _dispatch_materialize(tpl or {}, key, item)
+            if err:
+                row.update(state="refused", reason=f"dispatch_item_template: {err}")
+                counts["refused"] += 1
+                rows.append(row)
+                continue
+            ctx = dict(ctx, **(item_ctx or {}))
+        if door_blocked:
+            row.update(state="held", reason="door-wait",
+                       **({"detail": door_err} if door_err else {}),
+                       hint="re-dispatch when the door cools; the derived lane key makes the retry dedup-safe")
+            counts["held"] += 1
+            rows.append(row)
+            continue
+        if seat_blocked:
+            row.update(state="held", reason="seat-wait",
+                       seats=seats_view,
+                       hint="re-dispatch later; the derived lane key makes the retry dedup-safe")
+            counts["held"] += 1
+            rows.append(row)
+            continue
+        run_args = dict(src)
+        run_args["lane_key"] = lane_key
+        if team is not None:
+            run_args["team"] = team
+        if ctx is not None:
+            run_args["run_context"] = ctx
+        if isinstance(item, dict) and item.get("name") is not None:
+            run_args["name"] = item["name"]
+        out = act_run(run_args)
+        if out.get("deduped"):
+            row.update(run_id=out.get("run_id"), state="held", reason="dedup",
+                       incumbent=out.get("run_id"),
+                       incumbent_state=out.get("state"),
+                       hint=out.get("hint"))
+            counts["held"] += 1
+        elif out.get("error"):
+            row.update(state="refused", reason=str(out["error"]))
+            counts["refused"] += 1
+        else:
+            row.update(run_id=out.get("run_id"), state="admitted")
+            counts["admitted"] += 1
+            if probe_available:
+                # this launch may have filled the pool: re-read, in a child
+                _seat_state(_dispatch_gate_child({"wait_s": 0.0})[0])
+        rows.append(row)
+
+    held_any = counts["held"] > 0
+    return {"ok": True, "action": "dispatch",
+            "dispatched": len(items),
+            **counts, "rows": rows,
+            "park": parked,
+            "door": {"signal": door.get("signal"),
+                     "convoy_recent": door.get("convoy_recent"),
+                     "create_recent": door.get("create_recent"),
+                     "ewma_per_min": door.get("ewma_per_min")},
+            "seats": seats_view,
+            "hint": ("admitted items are ordinary runs — watch each with "
+                     "workflow{action:\"status\", run_id}; held rows re-dispatch "
+                     "dedup-safe" if held_any else
+                     "admitted items are ordinary runs — watch each with status/wait")}
+
 
 def act_list(_args):
     def _row(r, lock_state):
@@ -7033,7 +7917,7 @@ def act_gc(args):
 
 ACTIONS = {"run": act_run, "start": act_start, "status": act_status, "wait": act_wait, "release": act_release,
            "release_lock": act_release_lock,
-           "steer": act_steer, "inbox": act_inbox, "amend": act_amend, "diff": act_diff, "stop": act_stop, "kill": act_kill, "redrive": act_redrive, "list": act_list,
+           "steer": act_steer, "inbox": act_inbox, "amend": act_amend, "diff": act_diff, "stop": act_stop, "kill": act_kill, "redrive": act_redrive, "dispatch": act_dispatch, "list": act_list,
            "save": act_save, "submit": act_submit, "library": act_library,
            "doctor_version": act_doctor_version, "validate": act_validate, "gc": act_gc}
 
@@ -7121,16 +8005,394 @@ def _wf_command(raw_args):
             + "}`"
             + "; then `wait` and answer held gates as the run's operator. Cards are optional.")
 
-async def _stopped_process_notification(*, session_title):
-    return await asyncio.to_thread(_common.stopped_process_notification, session_title=session_title)
+# ---------- est-i9bn0 H: the notice-batch hook surface ----------
+# Busy marker, mid-turn digest, turn-end fold, rotation alias. Sync handlers,
+# all I/O at hook time, every entry fail-open: None means "leave the payload
+# byte-identical" (core keeps the original result/context when a hook returns
+# no string). These carry notices, so a notice can never impersonate the user:
+# the digest marker names them EVIDENCE (H1) — deliberately not core's
+# OUT-OF-BAND USER MESSAGE wrapper, which carries full user authority.
+
+def _notice_turn_start(session_id=None, **_):
+    try:
+        return _notice_spool.turn_start(session_id)
+    except Exception:
+        return None
+
+
+def _notice_turn_end(session_id=None, platform=None, **_):
+    try:
+        return _notice_spool.turn_end(session_id, platform=platform)
+    except Exception:
+        return None
+
+
+def _notice_tool_result(result=None, session_id=None, conversation_id=None, **_):
+    try:
+        return _notice_spool.tool_boundary(result, session_id, conversation_id)
+    except Exception:
+        return None
+
+
+def _notice_rotation(session_id=None, old_session_id=None, new_session_id=None, **_):
+    """`on_session_finalize` (H6 lineage): the core pair is session_id /
+    old_session_id = the DYING session, `new_session_id` = the successor when
+    the boundary is a rotation (/new, gateway/slash_commands_session.py). No
+    successor = nothing to alias (shutdown, viewer close). Moves a live busy
+    marker with the session, so rotation never fakes idle."""
+    try:
+        _notice_spool.note_rotation(old_session_id or session_id, new_session_id)
+    except Exception:
+        pass
+    return None
+
+
+def _notice_compaction(session_id=None, old_session_id=None, **_):
+    """`post_compaction` (H6 lineage — the compression case the bead names):
+    core fires it once per committed compaction with the LIVE pair —
+    session_id = the successor, old_session_id = the predecessor when the
+    commit rotated ids (agent/compaction_events.py). The alias lets the spool
+    keep matching the owner stamp through the rotation, and moves the busy
+    marker mid-conversation so a compression cannot downgrade a busy owner to
+    idle."""
+    try:
+        if old_session_id:
+            _notice_spool.note_rotation(old_session_id, session_id)
+    except Exception:
+        pass
+    return None
+
+
+# ---------- est-sy342.74: lane delete-fence (core pre_tool_call veto) ----------
+# 2026-12-08 incident: a lane child ran `rm -rf <worktree>/../../*` and erased the
+# operator's state; the prose deletion law refused nothing, so this hook does.
+# Workflow-sourced sessions ONLY. The gate is the SESSION, not the process env:
+# on the gateway-served route every lane child's tool calls execute inside the
+# one gateway process, whose env carries no HERMES_WF_* pins (core
+# agent/session_client_env.py binds client env per session and drops HERMES_*
+# names), so the hook resolves the session_id core hands it through the same
+# title join the metrics path uses — the sessions row titled
+# `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` — to the run dir and the node's
+# own work dir (the writable root). The runner's spawn pins ride as a SECOND
+# SOURCE (HERMES_WF_RUN_DIR + HERMES_WRITE_SAFE_ROOT_EXTRA) for CLI-spawned,
+# non-gateway children. Anything unresolvable rides: the operator's own session
+# is never fenced. IT IS A GUARD, NOT A SANDBOX:
+# text-matching over shell prose (subshell-built paths, dynamic dispatch and the
+# Python API itself can still erase state), every parse-ambiguous shape fails OPEN,
+# and only the shapes the deletion law forbids are refused: a '..' chain, a
+# wildcard, a shell variable, or a home-relative target, or a target that resolves
+# outside the session's own writable root (lexical containment, no fs truth). A
+# `background: true` call is refused by the same law: the flag must not launder
+# the incident command past the veto.
+
+_DELETE_FENCE_WRAPPERS = frozenset(("sudo", "doas", "env", "nohup", "time", "command",
+                                    "exec", "xargs", "sh", "bash", "zsh", "dash"))
+_DELETE_FENCE_SEPS = frozenset(("&&", "||", ";", "|", "(", ")", "&"))
+
+
+def _fence_target_offense(tok, cwd, root):
+    """The named shapes per target, then lexical containment. Reason string or None."""
+    bare = tok.strip("\"'")
+    if re.search(r"(^|/)\.\.(/|$)", bare):
+        return "'..' chain in target"
+    if any(c in tok for c in "*?") or re.search(r"\[[^]]*\]", tok):
+        return "wildcard in target"
+    if any(c in tok for c in "$`"):
+        return "shell variable in target"
+    if bare == "~" or bare.startswith("~/"):
+        return "home-relative target"
+    if root:
+        resolved = os.path.normpath(bare if bare.startswith("/") else os.path.join(cwd, bare))
+        try:
+            if os.path.commonpath((resolved, root)) != root:
+                return "target resolves outside the lane's own writable root"
+        except ValueError:
+            return "target resolves outside the lane's own writable root"
+    return None
+
+
+def _fence_rm_offense(rest, cwd, root):
+    past_dd = False
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            return None
+        if t == "--":
+            past_dd = True
+            continue
+        if not past_dd and t.startswith("-") and t != "-":
+            continue
+        off = _fence_target_offense(t, cwd, root)
+        if off:
+            return f"{off}: {t}"
+    return None
+
+
+def _fence_find_offense(rest, cwd, root):
+    # Only the traversal ROOTS are checked (the positional operands before the
+    # first expression flag): -name patterns scope the delete from inside, and
+    # their glob chars are not the incident shape.
+    paths, has_delete, in_paths = [], False, True
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        if t.startswith("-"):
+            in_paths = False
+            has_delete = has_delete or t == "-delete"
+        elif in_paths:
+            paths.append(t)
+    if not has_delete:
+        return None
+    for p in paths or ["."]:
+        off = _fence_target_offense(p, cwd, root)
+        if off:
+            return f"{off}: {p}"
+    return None
+
+
+def _fence_repo_top(cwd):
+    try:
+        p = Path(cwd)
+        for cand in (p, *p.parents):
+            if (cand / ".git").exists():
+                return os.path.normpath(str(cand))
+    except Exception:
+        pass
+    return None
+
+
+def _fence_git_clean_offense(rest, cwd, root):
+    seg = []
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        seg.append(t)
+    if "clean" not in seg:
+        return None
+    vals, k, after = [], 0, False
+    while k < len(seg):
+        t = seg[k]
+        if t == "clean":
+            after = True
+        elif t in ("-C", "--git-dir", "--work-tree"):
+            if k + 1 < len(seg):
+                vals.append(seg[k + 1])
+            k += 1
+        elif t.startswith("-C") and len(t) > 2:
+            vals.append(t[2:])
+        elif t.startswith(("--work-tree=", "--git-dir=")):
+            vals.append(t.split("=", 1)[1])
+        elif after and not t.startswith("-"):
+            vals.append(t)  # pathspec
+        k += 1
+    for v in vals:
+        off = _fence_target_offense(v, cwd, root)
+        if off:
+            return f"{off}: {v}"
+    if not vals and root:
+        top = _fence_repo_top(cwd)  # a bare `git clean` sweeps the WHOLE repo worktree
+        if top is not None and os.path.commonpath((top, root)) != root:
+            return ("target resolves outside the lane's own writable root: "
+                    f"git clean sweeps the repo at {top}")
+    return None
+
+
+def _fence_rmtree_offense(t, cwd, root):
+    m = re.search(r"""rmtree\(\s*['"]?([^'"(),]+)""", t)
+    if not m:
+        return f"unparseable shutil.rmtree target: {t}"
+    v = m.group(1).strip().strip("\"'")
+    if "{" in v or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", v):
+        return f"variable target: {v}"
+    off = _fence_target_offense(v, cwd, root)
+    return f"{off}: {v}" if off else None
+
+
+def _fence_scan(toks, cwd, root, depth):
+    import shlex
+    pos, in_wr = True, False
+    for i, t in enumerate(toks):
+        if "rmtree(" in t:  # distinctive enough to check at any position (python payloads)
+            off = _fence_rmtree_offense(t, cwd, root)
+            if off:
+                return off
+        if t in _DELETE_FENCE_SEPS:
+            pos, in_wr = True, False
+            continue
+        if not pos:
+            continue
+        base = os.path.basename(t)
+        if base == "rm":
+            off = _fence_rm_offense(toks[i + 1:], cwd, root)
+        elif base == "find":
+            off = _fence_find_offense(toks[i + 1:], cwd, root)
+        elif base == "git":
+            off = _fence_git_clean_offense(toks[i + 1:], cwd, root)
+        elif depth > 0 and (" " in t or ";" in t or "\t" in t):
+            try:  # compound payload (`sh -c '…'`, `python3 -c '…'`): one level in
+                inner = shlex.split(t)
+            except ValueError:
+                inner = t.split()
+            off = _fence_scan(inner, cwd, root, depth - 1) if inner else None
+        else:
+            off = None
+        if off:
+            return off
+        if base in _DELETE_FENCE_WRAPPERS:
+            in_wr, pos = True, True
+        elif in_wr and t.startswith("-") and t != "-":
+            pos = True  # a flag riding the wrapper chain keeps the next verb a candidate
+        else:
+            pos, in_wr = False, False
+    return None
+
+
+# session_id -> resolved writable root ("" = workflow session, shape-only gating)
+# | False = rides (a cached non-workflow / unresolvable identity). Every pre_tool_
+# call in EVERY session of a long-lived gateway reaches this dict, so misses are
+# cached too and the table is BOUNDED: the oldest entry is dropped past the cap.
+# A stale positive is only possible for a session renamed to a wf: title mid-life
+# (a workflow child's title is minted at spawn; a rotation mints a fresh id the
+# hook resolves again) — the worst case rides, never a false refuse.
+_FENCE_SESSION_ROOTS = {}
+_FENCE_SESSION_CACHE_CAP = 256
+_FENCE_SAFE_SEG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _fence_node_work_root(run, skey, node_seg):
+    """The node's own writable dir inside a run dir. THE source is the committed
+    node record whose `skey` equals the title's skey (the same join the metrics
+    path keys on): the record's file name stem IS the work-dir name, `<node>[.<i>]`
+    (wf.py child_work_dir), so fan-out items and title-budget aliases resolve. The
+    literal node segment whose work dir exists is the fallback for a run dir whose
+    records are torn. '' = run found, root not derived (shape-only gating)."""
+    try:
+        for p in sorted((run / "nodes").glob("*.json")):
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if isinstance(rec, dict) and rec.get("skey") == skey:
+                stem = p.name[:-len(".json")]
+                if _FENCE_SAFE_SEG_RE.fullmatch(stem):
+                    d = run / "work" / stem
+                    if d.is_dir():
+                        return str(d)
+                return ""
+    except Exception:
+        pass
+    if _FENCE_SAFE_SEG_RE.fullmatch(node_seg or ""):
+        d = run / "work" / node_seg
+        if d.is_dir():
+            return str(d)
+    return ""
+
+
+def _fence_session_root(session_id):
+    """The served-route gate (operator ruling 2026-12-09): resolve the hook's
+    session_id to the workflow child's writable root — the sessions row's title
+    `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` (the metrics title join) -> run
+    dir via find_run (run.json must exist) -> node work dir via _fence_node_work_
+    root. Returns the root ('' = shape-only gating) or None to RIDE: no/bad id,
+    no db, no row, non-wf title, unknown run id, no run dir — the operator's own
+    session is never fenced, and transient db doubt is NOT cached (probed again
+    on the next call)."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    if session_id in _FENCE_SESSION_ROOTS:
+        v = _FENCE_SESSION_ROOTS[session_id]
+        return None if v is False else v
+    v = False          # False = rides (cached); None = transient doubt (not cached)
+    try:
+        import sqlite3
+        db = _common.hermes_home() / "state.db"
+        if db.exists():
+            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            try:
+                cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+                row = (c.execute("select title from sessions where id=?",
+                                 (session_id,)).fetchone()
+                       if {"id", "title"} <= cols else None)
+            finally:
+                c.close()
+            title = row[0] if row else None
+            if isinstance(title, str) and title.startswith("wf:"):
+                skey = title.split("#a", 1)[0]   # metrics' own key split
+                parts = skey.split(":")
+                if len(parts) >= 4:              # wf, run, node, at least one tail segment
+                    try:
+                        run = _common.find_run(_valid_run_id(parts[1]))
+                        v = (_fence_node_work_root(run, skey, parts[2])
+                             if (run / "run.json").is_file() else False)
+                    except ValueError:           # a title segment no run id can be
+                        v = False
+            else:
+                v = False
+    except Exception:
+        v = None
+    if v is None:
+        return None
+    if len(_FENCE_SESSION_ROOTS) >= _FENCE_SESSION_CACHE_CAP:
+        _FENCE_SESSION_ROOTS.pop(next(iter(_FENCE_SESSION_ROOTS)), None)
+    _FENCE_SESSION_ROOTS[session_id] = v
+    return None if v is False else v
+
+
+def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
+    else, incl. None, lets the call ride — core's contract). See the section
+    comment: workflow children only, guard not sandbox, fail-open on any doubt."""
+    try:
+        root = _fence_session_root(session_id)
+        if root is None:
+            if not os.environ.get("HERMES_WF_RUN_DIR"):
+                return None      # second source: a CLI-spawned (non-gateway) child
+            root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
+        if tool_name != "terminal" or not isinstance(args, dict):
+            return None
+        command = args.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return None
+        root = os.path.normpath(root) if root else ""
+        cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
+                                or os.getcwd()))
+        import shlex
+        try:
+            toks = shlex.split(command)
+        except ValueError:
+            toks = command.split()  # unbalanced quotes: naive split still shape-checks
+        offense = _fence_scan(toks, cwd, root, 1)
+        if not offense:
+            return None
+        return {"action": "block",
+                "message": ("lane delete-fence: refused — " + offense
+                            + ". A workflow child may delete only literal paths inside its own "
+                              "writable root"
+                            + (" (" + root + ")" if root else " (no root pinned: shape checks only)")
+                            + " — no '..' chains, wildcards, shell variables, or home-relative "
+                              "targets; rm, git clean, find -delete and shutil.rmtree are all "
+                              "checked. List the directory first, then delete exact paths. "
+                              "This is a text-matching guard, not a sandbox.")}
+    except Exception:
+        return None
 
 
 def _hook_surface():
     """THE plugin's hook surface: (name, handler) pairs. One source for both the
     register() gate below and the structural test's expected count
     (tests/test_sprint101_D-surface.py) — the count law says count from config,
-    never a literal."""
-    return (("pre_process_notification", _stopped_process_notification),) + tuple(_orphan_watch.HOOKS.items())
+    never a literal. `on_session_finalize` appears twice ON PURPOSE (orphan
+    observers + notice rotation alias): core keeps callbacks per hook, and the
+    allow-list intersection is name-based, so both ride the same gate. The
+    `pre_tool_call` pair is the est-sy342.74 lane delete-fence: it self-gates on
+    the session's workflow identity (the state.db title join; the runner's spawn
+    pins ride as a second source), so non-workflow processes pay one cached dict
+    read."""
+    return (("pre_tool_call", _lane_delete_fence),
+            ("transform_tool_result", _notice_tool_result),
+            ("pre_llm_call", _notice_turn_start),
+            ("post_llm_call", _notice_turn_end),
+            ("on_session_finalize", _notice_rotation),
+            ("post_compaction", _notice_compaction)) + tuple(_orphan_watch.HOOKS.items())
 
 def _hook_allowlist():
     """Hook NAMES this process may register: settings.enabled_hooks when the
@@ -7174,7 +8436,9 @@ def register(ctx):
     _hooks = _hook_allowlist()
     # PR-4 orphan-held observers (default-on advisory, owner setting
     # `orphan_watch: false` disables; all I/O at hook time, fail-open) and the
-    # stopped-process notification ride here: a core without the hook just ignores.
+    # est-i9bn0 notice-batch surface (busy marker, mid-turn digest, turn-end
+    # fold, lineage aliases via post_compaction + on_session_finalize —
+    # notice_spool.py) ride here: a core without the hook just ignores.
     # Folded under the allow-list law at the P1 rebase: ONE variable-named loop over
     # the surface ON PURPOSE — the plugin still runs on the requires_hermes
     # floor core (v2026.9.21), which predates some of these hook names, so a quoted

@@ -137,7 +137,7 @@ Rules that bite:
 
 
 - **Shared settings go in `defaults`, once.** `defaults:{schema, timeout, max_turns,
-  reasoning, provider, model, context, retry, require_route}` at graph level; `shape:recon|build|review|publish`
+  reasoning, provider, model, context, retry, require_route, after_partial}` at graph level; `shape:recon|build|review|publish`
   sizes budgets from measured presets. A `schema` makes the runner write the reply
   contract itself — no contract prose in goals.
 - **Leave budgets unset and name a `shape`; see [references/budgets.md](references/budgets.md).**
@@ -157,7 +157,7 @@ Rules that bite:
 ```
 
 <!-- @gate-operations -->
-A human gate holds until `release`; `next` names the first ready gate and its
+An operator gate holds until `release`; `next` names the first ready gate and its
 options. An answer is durable and one-shot; an answer never lands on a stopped
 run. `hold_timeout` + `default_option` auto-releases (`gate.auto_released`);
 `hold_timeout` alone logs `gate.expired` once, keeps holding, and rides the
@@ -181,7 +181,7 @@ See [grammar](references/grammar.md#terminal-postmortem-optional) for validation
 publication guards, and crash recovery.
 
 - `node.failed` events carry `error_class` from the closed set defined in code
-  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|session_create_failed|spawn|stale_graph|submit_outcome_unknown|timeout|transport|transport_exhausted|unresolved_model`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
+  (`wf.py ERROR_CLASSES`) — `answer_schema_invalid|bead_close|budget_exhausted|cancelled|cap_exhausted|ceiling_exceeded|config_input|crashed|declared_failure|door_wait|early_death|effect_receipt|fanout_empty|fatal_quota|forbidden_model|incomplete_work|inputs|item_record|killed|lane_wreckage|lease_busy|left_live_descendants|malformed_turn|not_sent|precondition|provider_400|quorum|quota_exhausted|ratelimit|route_inexpressible|route_substitution_denied|route_unavailable|schema|seat_cap|seat_unsupported|seat_wait|session_create_failed|spawn|stale_graph|submit_outcome_unknown|timeout|transport|transport_exhausted|unresolved_model|viewer_disconnect`, plus `unknown` (the harvest-time default) — plus `attempts`. Read the
   class, not the prose; the exit-0-is-not-success settle law (`declared_failure`, transient
   sentinels) is in references/operations.md. `cancelled` (a `stop`, or a fan-out
   straggler at quorum) is never a failure: the run reads `stopped`, and a `wait` re-drives it.
@@ -243,14 +243,20 @@ publication guards, and crash recovery.
   (dirty-tree RED ban, pre-cap WIP commit); `scripts/lane_recover.py` replays a
   lost lane's journaled tool calls. Folded for the hint cap:
   [references/example-tour.md](references/example-tour.md) §Lane hygiene.
-- Steering: `steer` queues text; a running child pulls it via `inbox` at its next
-  seam. It does not interrupt a child mid-turn.
+- Steering: `steer` DELIVERS to a verified live child through the gateway's
+  `session.steer` RPC — the gateway accepts the text for that session's running
+  turn and it joins the turn at its next tool-result boundary, and the
+  run logs `steer.delivered` with the gateway's `ack`; everything else queues
+  (`steer.queued`, with the push's reason when a push was tried and did not
+  deliver) and a running child pulls it via `inbox` at its next seam. It does
+  not interrupt a child mid-turn.
 - Unhandled node failures wake before sibling drain. Live-run steer and amend timing (continuous scheduler, bd_2026-11-13-oaro): [operations](references/operations.md).
 
 ### 3e. Reporting a finished run
 
 Quote the read model's vanity numbers: `tokens in ▸ out | api_calls | tool_calls`,
-per node and run total (they are in every `status`/`wait` payload). Do not lead with
+per node and run total (they ride the `status`/`wait` metrics block when the run has metrics;
+`api_calls` is absent, never zero, when a child fold lacks the evidence). Do not lead with
 `cost_usd` — it is a price-table estimate (the state.db column is
 `estimated_cost_usd`) and reads as spend on subscription routes.
 

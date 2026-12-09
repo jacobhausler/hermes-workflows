@@ -639,5 +639,104 @@ if rowsP:
           "(delete `sha=rs.sha` from wf.py and this leg reddens)",
           _rowP.get("sha") == _sha16, json.dumps(_rowP))
 
+# ---- T14: NO journal at entry, REAL producer — the combination T11/T13 miss ---
+# T11 proves the no-journal entry transition with the simulated consumer (the
+# _at_apply seam); T13 proves the real producer with a journal PRESENT at
+# entry. Only the reviewer's replay of the #840 verdict ran both together.
+# This leg commits that combination (est-sy342.70 item 2): the real `wf.py
+# run` subprocess is live, events.jsonl is unlinked BEFORE the real door's
+# act_amend, and the applied-amend reply must report the reload OBSERVED —
+# the journal is created by this apply's own graph.amended row and the real
+# restart branch's graph.reloaded names the consumed pair, which the
+# from-byte-zero scan credits. The bound is widened for this leg only (the
+# real consume is the field's <=1 s shape; 0.6 s could truncate the leg).
+_PROD2 = RUNS / "prod-nojournal-sy34270"
+shutil.rmtree(_PROD2, ignore_errors=True)
+(_PROD2 / "nodes").mkdir(parents=True); (_PROD2 / "gates").mkdir()
+(_PROD2 / "graph.json").write_text(json.dumps(
+    {"name": "probe50nojournal", "nodes": [{"id": "slow", "type": "agent",
+                                           "goal": "QSLEEP 4", "timeout": 20}]}))
+(_PROD2 / "run.json").write_text(json.dumps(
+    {"hermes_bin": str(HERE / "fake"), "concurrency": 4, "node_timeout": 30}))
+_prod2_env = dict(os.environ, WF_SEATS_DIR=str(HOME / "seats-prod2"),
+                  WORKFLOW_MAX_SEATS="4",
+                  FAKE_LOG=str(HOME / "fake-prod2.log"),
+                  FAKE_PROMPT_LOG=str(HOME / "prompts-prod2.log"))
+_prod2_out = []
+def _prod2_run():
+    try:
+        _prod2_out.append(subprocess.run(
+            [sys.executable, str(BUILD / "wf.py"), "run", _PROD2.name],
+            env=_prod2_env, capture_output=True, text=True, timeout=120).stdout)
+    except subprocess.TimeoutExpired:
+        _prod2_out.append("TIMEOUT")
+_t2 = threading.Thread(target=_prod2_run, daemon=True); _t2.start()
+_live2 = False
+_t = time.time() + 30
+while time.time() < _t and not _live2:
+    # the same spawn-ledger witness as T13: the child row is the live signal
+    try:
+        _live2 = '"role": "child"' in (_PROD2 / "spawn-ledger.jsonl").read_text()
+    except OSError:
+        pass
+    if not _live2:
+        time.sleep(0.05)
+check("T14 setup: the real runner launched its fake worker", _live2)
+(_PROD2 / "events.jsonl").unlink(missing_ok=True)   # NO journal at entry
+os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "5"
+try:
+    outQ = door.act_amend({"run_id": _PROD2.name, "graph": {"nodes": [
+        {"id": "slow", "type": "agent", "goal": "QSLEEP 1", "timeout": 20},
+        # est-sy342.91: an amend-ONLY node — the tightening below asserts its
+        # committed result, so a run that completed under the ORIGINAL
+        # one-node graph goes RED where bare WORKFLOW_DONE stayed green.
+        {"id": "t14mark", "type": "agent", "after": ["slow"],
+         "goal": 'JSON:{"t14": "amended"}', "timeout": 20}]}})
+finally:
+    os.environ["WORKFLOW_AMEND_RELOAD_WAIT_S"] = "0.6"
+check("T14 real producer + no journal at entry = OBSERVED (the combination "
+      "T11's simulated consumer and T13's present journal each miss; the "
+      "held head answers NOT observed over this same force)",
+      outQ.get("ok") is True and "observed" in outQ.get("applies", "").lower()
+      and "not observed" not in outQ.get("applies", "").lower(),
+      json.dumps(outQ)[:300])
+_evsQ = _evs(_PROD2)
+_qrel = [e for e in _evsQ if e.get("event") == "graph.reloaded"]
+check("T14 the journal was CREATED BY THIS APPLY: its first row is the door's "
+      "own graph.amended and the producer's graph.reloaded follows it",
+      bool(_evsQ) and _evsQ[0].get("event") == "graph.amended"
+      and any(e.get("event") == "graph.amended" for e in _evsQ)
+      and len(_qrel) >= 1, str(_evsQ[:3])[:300])
+_qsha = hashlib.sha256((_PROD2 / "graph.json").read_bytes()).hexdigest()[:16]
+_qseq = sum(1 for line in (_PROD2 / "amends.jsonl").open("r", encoding="utf-8")
+            if line.strip())
+check("T14 the reply quotes the real graph.reloaded timestamp, and that row "
+      "names the consumed pair recomputed from artifacts (seq:sha16 + sha of "
+      "the bytes on disk)",
+      bool(_qrel) and _qrel[-1].get("ts") in outQ.get("applies", "")
+      and _qrel[-1].get("amend") == f"{_qseq}:{_qsha}"
+      and _qrel[-1].get("sha") == _qsha, json.dumps(_qrel[-1:])[:300])
+check("T14 restart.request was consumed by the real runner (marker not left "
+      "dangling)", not (_PROD2 / "restart.request").exists())
+_t2.join(120)
+# est-sy342.91 (from the #891 review): WORKFLOW_DONE alone does not
+# distinguish execution of the CHANGED graph from completion of the ORIGINAL
+# one — it would have closed green over a lost amend. Assert the amend-only
+# node's committed result: the marker exists only in the replacement graph,
+# so a run that completed under the original definition goes RED here.
+_t14mark = {}
+try:
+    _t14mark = json.loads((_PROD2 / "nodes" / "t14mark.json").read_text())
+except (OSError, ValueError):
+    pass
+check("T14 the real run completed under the amended definition: the amend-only "
+      "node committed its result (WORKFLOW_DONE alone would close green over "
+      "the original graph)",
+      bool(_prod2_out) and "WORKFLOW_DONE" in _prod2_out[0]
+      and _t14mark.get("status") == "done"
+      and _t14mark.get("output") == {"t14": "amended"},
+      str(_prod2_out)[:120] + " t14mark=" + json.dumps(
+          {"status": _t14mark.get("status"), "output": _t14mark.get("output")})[:160])
+
 print(f"\n{'ALL PASS' if not FAILS else str(len(FAILS)) + ' FAIL'}")
 sys.exit(1 if FAILS else 0)

@@ -35,6 +35,7 @@ BUILD = HERE.parent
 home = Path(tempfile.mkdtemp(prefix="wf-home-oaro-")).resolve()
 os.environ["HERMES_HOME"] = str(home)
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins scheduler/gate law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 (home / "config.yaml").write_text("model:\n  default: seat-default\n")
 sys.path.insert(0, str(BUILD))
 sys.path.insert(0, str(HERE))

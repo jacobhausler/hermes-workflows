@@ -42,15 +42,19 @@ check("fingerprint: stamped m/M/99/'1'; unstamped 1-ok 0-None-closed",
       and not W.fingerprint_valid("aaa", A, 99) and not W.fingerprint_valid("aaa", A, "1")
       and W.fingerprint_valid("bbb", A, None) and not W.fingerprint_valid("zzz", A, None)
       and not W.fingerprint_valid(None, A, None))
-# dead_end_forks: a done/partial node with >=2 consumers is dead only when EVERY edge ends
-# terminal-skipped; an on_fail skip record means the edge WAS taken; a lone consumer never forks.
-N = [{"id": "f"}, {"id": "c1", "after": ["f"]}, {"id": "c2", "after": ["f"]}]; S = {"f": "done", "c1": "skipped", "c2": "skipped"}
-check("forks: all-skipped named; live/on_fail/lone-tail saved; other value/None dead",
-      W.dead_end_forks(N, S) == ["f"] == W.dead_end_forks(N, dict(S, f="partial"))
+# dead_end_forks (est-sy342.56 report shape): a done/partial node with >=2 consumers is dead only when
+# EVERY edge ends terminal-skipped; an on_fail skip record means the edge WAS taken; a lone consumer
+# never forks. Rows name the PRUNED consumers plus decided_by — with no when and no cascade record the
+# node itself is the honest owner — and never the fork id.
+N = [{"id": "f"}, {"id": "c1", "after": ["f"]}, {"id": "c2", "after": ["f"]}]
+S = {"f": "done", "c1": "skipped", "c2": "skipped"}
+D = [{"pruned": "c1", "decided_by": ["c1"]}, {"pruned": "c2", "decided_by": ["c2"]}]
+check("forks: all-skipped name pruned+self-owners; live/on_fail/lone-tail saved; other value/None dead",
+      W.dead_end_forks(N, S) == D == W.dead_end_forks(N, dict(S, f="partial"))
       and W.dead_end_forks(N, dict(S, c2="done")) == []
       and W.dead_end_forks(N, S, lambda i: {"output": {"skipped": "on_fail"}} if i == "c1" else {}) == []
-      and W.dead_end_forks(N, S, lambda i: {"output": {"skipped": "gate_hold"}}) == ["f"]
+      and W.dead_end_forks(N, S, lambda i: {"output": {"skipped": "gate_hold"}}) == D
       and W.dead_end_forks(N[:2], {"f": "done", "c1": "skipped"}) == []
-      and W.dead_end_forks(N, S, lambda i: None) == ["f"])
+      and W.dead_end_forks(N, S, lambda i: None) == D)
 print(f"{'FAILED' if fails else 'OK'}: {fails} failure(s)")
 sys.exit(1 if fails else 0)

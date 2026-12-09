@@ -1,5 +1,5 @@
 name: hermes-workflows
-version: 2.5.0
+version: 2.5.1
 description: Agent-owned workflow graphs — nodes, fan-outs, gates, fingerprint-resume, desktop DAG view
 description_long: |
   Adds a `workflow` tool: the spawning agent owns a JSON graph of agent nodes and
@@ -22,9 +22,13 @@ provides_hooks:
   # NousResearch/hermes-agent#141665 point 3: hooks registered behind a flag
   # still have to be declared, the validator only sees them when on.
   - post_tool_call         # gated: HERMES_WF_TELEMETRY spawn env (node_telemetry.py, same lane as post_api_request)
-  - pre_process_notification # optional on core versions that expose the producer admission hook
+  - pre_tool_call          # est-sy342.74 lane delete-fence: refuses delete-verb targets (.., wildcard, variable, outside the node's own root) for workflow children only — gated on the session's workflow identity (state.db title join; HERMES_WF_RUN_DIR pins as second source), a guard not a sandbox (__init__.py)
+  - transform_tool_result  # est-i9bn0 H1: mid-turn notice digest — evidence, not instructions (notice_spool.py)
+  - pre_llm_call           # est-i9bn0 H3/H4: busy marker + interrupted-turn fold (notice_spool.py)
+  - post_llm_call          # est-i9bn0 H4: turn-end leftovers fold into ONE wake (notice_spool.py)
   - on_session_end
-  - on_session_finalize
+  - on_session_finalize    # two registrations on purpose: orphan observers + est-i9bn0 H6 /new-rotation lineage pair
+  - post_compaction        # est-i9bn0 H6: compression rotation pair (successor + predecessor) — session lineage for the spool
   - agent_loop_stopped
   - on_session_delete
   - post_api_request         # gated: HERMES_WF_TELEMETRY spawn env (runner pins it for workflow children; node_telemetry.py)

@@ -28,11 +28,6 @@ PHRASES = [
 # (path, phrase, reason) — tokens kept because every reader does not move in
 # this commit; retire a row the moment its token renames.
 ALLOW = [
-    ("AGENTS.md", "human gate",
-     "front-door gate-operations line: workers cannot edit AGENTS.md (the "
-     "exact replacement line 'An operator gate holds until `release`; `next` "
-     "names the first ready gate and its' is filed for the seat's own write); "
-     "retire this row the moment the line lands"),
     ("receipts/gated-publish/peer-clean-run-austin.json", "human gate",
      "published run-evidence receipt: narrates a lap that ran under the old "
      "text; rewriting evidence misstates history (same law as CHANGELOG.md)"),

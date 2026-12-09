@@ -42,10 +42,10 @@ tests/test_route_efforts_b3c98b2a.py
 # est-2ek.1.699: ONLY the fixture block — stock core folds '.'->'-' solely for
 # claude prefixed ids, so the dotted/hyphenated pair and its controls must carry
 # that prefix (neutral model names; every other line of the test is scrub-clean).
-tests/test_route_identity_699.py:54
-tests/test_route_identity_699.py:55
-tests/test_route_identity_699.py:56
-tests/test_route_identity_699.py:57
+# est-orcj9.290 re-anchor: the four file:LINE rows rotted the moment the header
+# grew. Re-anchored by FEATURE TOKEN per the est-867 lesson — the fixture block's
+# own assignments (every claude- token in this file lives in that block).
+regex:^(DOT, HY|OTHER|UNDER|BEDROCK_DOT, BEDROCK_HY) = 
 # Policy identity fixture: the prefix is required by stock Anthropic normalization.
 tests/test_forbidden_route_identity_e0yqy.py:26
 # Quota identity fixture: Anthropic '.'->'-' folding is only exercised by a claude-prefixed id (neutral model name; every other line is scrub-clean).
@@ -232,3 +232,11 @@ regex:"fixture": "[^"]*ui2/synthesis/fixtures-real/
 tests/proof-harness/fixtures/cli-identity/help.txt:49
 tests/proof-harness/fixtures/cli-identity/help.txt:130
 tests/proof-harness/fixtures/cli-identity/help.txt:214
+# est-av3oj W3-S1: the route-door fixture — the plan's §9 test-12 vectors and the seat
+# alias/target tokens ARE the asserted data (the door refuses `astra/gpt-6-astra`,
+# `litellm/foo`, `opnaic-codex/gpt-6.2-sol` verbatim and passes an aggregator
+# `anthropic/claude-…` id unsplit). Same GUARD class as
+# tests/test_literal_provider_prefix_46.py above: neutralizing the vocabulary would test
+# nothing. File-scoped (not line-anchored) per the est-867 lesson — this file is meant to
+# be extended as the door gains legs.
+tests/test_route_door_av3oj.py

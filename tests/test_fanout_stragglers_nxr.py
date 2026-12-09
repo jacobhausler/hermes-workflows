@@ -62,6 +62,7 @@ def check(name, ok, detail=""):
         fails += 1
 
 _scratch = Path(tempfile.mkdtemp(prefix="wfnxr-"))
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins stragglers-event law; the pool-wide spacing legs live in tests/test_spawn_spacing_40zxg22.py
 BASE_ENV = {k: v for k, v in os.environ.items()
             if not k.startswith(("WF_", "FAKE_", "HERMES_WF_")) and k != "HERMES_HOME"}
 BASE_ENV["HERMES_HOME"] = str(_scratch / "home")

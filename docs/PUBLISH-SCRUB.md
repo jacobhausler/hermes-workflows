@@ -54,7 +54,9 @@ all 14 lines. Allow-listed via the `exhaust` guard pattern.
 
 Current set (verified against `EXCLUDE_PATTERNS` in
 `scripts/make_public.py`, not the 2026-09-24 pass-time state):
-`docs/PUBLISH-SCRUB.md`, `.git/`, `__pycache__`, `tests/home*`, `*.log`.
+`docs/PUBLISH-SCRUB.md`, `.forgejo/`, `.git/`, `__pycache__`, `tests/home*`, `*.log`.
+`.forgejo/` is the estate forge's own CI lane (runner label, registry host,
+image pins; est-mwm7b), never part of the published plugin.
 `.github/`, `.gitignore` and `examples/**` now SHIP (the pass-time
 `examples/**` exclusion was later lifted), plus `scripts/.scrub-guards`
 self-exemption from the refusal audit (the allow-list necessarily quotes
