@@ -11340,6 +11340,15 @@ def _gateway_turn_settle(title, home):
         try:
             found = _title_rows()
             break
+        except sqlite3.OperationalError as exc:
+            # UNOPENABLE store (no such file, no such table): a PERMANENT shape,
+            # not a transient one — and a store that cannot be read cannot hold
+            # the row, so retrying only burns spawn-time seconds (the (a) hook
+            # rides on a hot path). est-sy342.113: test_fan_storm_recovery_scf34
+            # phase B(ii) pinned exactly this stall on a hermetic home with no
+            # state.db.
+            out["phase"] = f"store_unopenable:{exc}"[:160]
+            return out
         except Exception as exc:
             out["phase"] = f"read_failed:{type(exc).__name__}"
             time.sleep(0.15)
