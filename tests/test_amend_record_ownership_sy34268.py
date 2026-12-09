@@ -320,5 +320,44 @@ check("R3 the refusal leaves nodes/map.3.json byte-identical and wrote nothing "
       (R / "nodes" / "map.3.json").read_bytes() == _foreign_before and snap() == _before
       and _rqnow == _rqb)
 
+# ---------------- S: a shrunk fan's own out-of-roster FAILED leg is the fan's row ----------------
+# The behaviour delta the second review's FOLLOW-UPS named, settled by the third
+# review's revert law (comment 7539021716 item 2): admission now gives a static
+# fan every decimal index of its ledger name, so the replay delete-set must
+# cover the SAME scope. bcd77557's roster bound there was a per-consumer patch:
+# it left the fan's OWN stale failed leg standing as dead weight while every
+# other failed row is archived. Red at the held head and at the admission
+# commit (the bound survives both): the leg is unlinked and archived under the
+# fan's own stem, exactly as origin/main does it.
+REV4 = {"name": "g68", "nodes": [A_ECHO, wave_fan(4)]}
+import shutil as _sh2
+_sh2.rmtree(R, ignore_errors=True)
+for _d in ("nodes", "gates", "logs"):
+    (R / _d).mkdir(parents=True)
+(R / "graph.json").write_text(json.dumps(REV4))
+(R / "amends.jsonl").write_text("")
+_b4 = {n["id"]: n for n in REV4["nodes"]}
+(R / "nodes" / "a.json").write_text(json.dumps(
+    {"status": "done", "efp": wfcommon.efp(_b4, _b4["a"]), "output": {"x": 1}}))
+out = submit({"name": "g68", "nodes": [A_ECHO, wave_fan(2)]})   # 4->2: same owner lands
+check("S1 the roster-shrink amend lands (the fan keeps its own out-of-roster ledger)",
+      not out.get("error"), json.dumps(out)[:400])
+_b2 = {n["id"]: n for n in [A_ECHO, wave_fan(2)]}               # the FAN FAILED under the
+(R / "nodes" / "wave.json").write_text(json.dumps(             # CURRENT def (an out-of-
+    {"status": "failed", "efp": wfcommon.efp(_b2, _b2["wave"]), # date efp would read
+     "error": "fan died"}))                                     # pending, not failed
+(R / "nodes" / "wave.3.json").write_text(json.dumps(           # its OWN stale row from
+    {"status": "failed", "efp": wfcommon.efp(_b4, _b4["wave"]), # before the shrink
+     "error": "item 3 died"}))
+out = door.act_redrive({"run_id": "r68"})
+check("S2 redrive consumes the fan's own OUT-OF-ROSTER failed leg exactly as main does: "
+      "unlinked and archived under the fan's own stem (admission scope == delete-set scope)",
+      out.get("ok")
+      and not (R / "nodes" / "wave.json").exists()
+      and not (R / "nodes" / "wave.3.json").exists()
+      and (R / "nodes" / "wave.redrive-history.jsonl").exists()
+      and (R / "nodes" / "wave.3.redrive-history.jsonl").exists(),
+      json.dumps(out)[:400])
+
 print(f"\n{'ALL PASS' if not fails else 'FAILED (' + str(fails) + ')'}")
 sys.exit(1 if fails else 0)
