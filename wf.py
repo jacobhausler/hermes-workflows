@@ -5492,7 +5492,18 @@ _RETRYABLE_CLASSES = ("transport", "unknown",
                       # whose state.db row BILLED work still breaks the ladder
                       # (positive evidence outranks the structural claim) and
                       # commits terminal at attempt 1, exactly the #787 shape.
-                      "session_create_failed")
+                      "session_create_failed",
+                      # est-orcj9.129: NOT_SENT's own words prove the refusal
+                      # PRECEDED the socket — nothing was sent, so a re-drive
+                      # replays nothing. It is the one disconnect sibling
+                      # allowed in the ladder; the Q4 join still demands the
+                      # affirmative api_calls == 0 (a NO-row miss stays
+                      # fail-closed: the marker's claim is unproven, and
+                      # #874 pins structural-zero to session_create_failed
+                      # alone). DISCONNECTED's "do not resend the work"
+                      # stays OUTSIDE this set: the turn is live at the
+                      # gateway and only _gateway_turn_settle mediates it.
+                      "not_sent")
 # est-sy342.34: classes whose death PROVES zero tool calls by construction —
 # the child could not attach to (or create) its session, so no turn of work
 # ever ran and no side effect can replay. The state.db join cannot carry this
@@ -5972,6 +5983,18 @@ ERROR_CLASSES = frozenset(("provider_400", "unresolved_model", "cap_exhausted",
                            # est-2ek.1.541: rc!=0 death whose reply IS serialized
                            # tool-call markup rendered as text — typed, not generic unknown.
                            "malformed_turn",
+                           # est-orcj9.129: the core gateway's disconnect PAIR
+                           # (hermes_cli/gateway_client.py DISCONNECTED/NOT_SENT)
+                           # are lifecycle facts, never `unknown`. NOT_SENT proves
+                           # the refusal PRECEDED the socket (nothing ran, so the
+                           # transient ladder may re-drive it behind its own zero
+                           # evidence); DISCONNECTED proves a turn is IN FLIGHT AT
+                           # THE GATEWAY while the viewer died, so the class is
+                           # terminal at the first attempt and the death record
+                           # carries gateway_settlement: the session resolved
+                           # through the spawn-title join plus the channel dialled
+                           # to settle it (see _gateway_turn_settle).
+                           "not_sent", "viewer_disconnect",
                            # est-g2xx: the global agent-seat semaphore stayed full
                            # past the node wall — typed, never a blind spawn.
                            "seat_wait",
@@ -6293,6 +6316,24 @@ def _classify_rc_output(out):
     m = re.search(r"(?:error code:|http)\s*(\d{3})", low)
     if m and int(m.group(1)) in _TRANSPORT_STATUS:
         return "transport", marker
+    # est-orcj9.129: the core gateway's disconnect PAIR, typed by the fact each
+    # marker PROVES (verbatim core hermes_cli/gateway_client.py:65-69:
+    # DISCONNECTED "…turn outcome is unknown … do not resend the work" and
+    # NOT_SENT "…before the request was sent; nothing was sent"). NOT_SENT means
+    # the refusal PRECEDED the socket — nothing ran, so the transient ladder may
+    # re-drive it (the Q4 join still demands its affirmative api_calls == 0).
+    # DISCONNECTED means a turn is IN FLIGHT AT THE GATEWAY, so re-driving
+    # replays it: the class is terminal at the first attempt and the runner
+    # settles that session (see _gateway_turn_settle). Typed off the marker, not
+    # off a state.db join — the join is only ever a PROXY for these words, and
+    # the #787 field incident proves titled creates can land minutes late, so
+    # at the decision instant the row can read anything. Placed LAST: no
+    # existing rung matches either sentence (the durable fixture's U legs
+    # measured both landing "unknown" at origin/main), so no precedence moved.
+    if "gateway disconnected" in low and "nothing was sent" in low:
+        return "not_sent", marker
+    if "gateway disconnected" in low and "do not resend the work" in low:
+        return "viewer_disconnect", marker
     return "unknown", marker
 
 # ---------- est-tmuu: deterministic config/typo deaths are never respawned ----------
@@ -10132,6 +10173,183 @@ def _isolate_prior(meta, r, ev, ev_kw):
     r["tree_proof"] = "dead"
     return None
 
+#: est-orcj9.129 (b): how long a `viewer_disconnect` death waits, AFTER
+#: dialling the session-level cancel, for the gateway's own row to read
+#: terminal. The canonical #874 receipt settles with no wait at all; this
+#: bound covers ONLY the readback path (the reaped-viewer shape). It is
+#: deliberately generous: the terminal stamp is the gateway's LAST commit
+#: after its turn drains, and the banked fixture measures real commit drift
+#: past 15 s under load (pump end stamped at +18.5 s and +25.8 s on the two
+#: P-case runs while a 12 s window expired mid-drain). A bound shorter than
+#: the gateway's own commit lag manufactures `settled:false` out of a
+#: settlement that was in flight — the failure shape this whole leg exists
+#: to replace. Bounded regardless: the death always commits on the runner's
+#: clock, and an unsettled verdict rides the record as settled:false — the
+#: honest state a re-drive must read before trusting the lane (rule 8:
+#: `unknown`, never a fabricated settlement).
+_GATEWAY_SETTLE_WAIT_S = 30.0
+#: The join is a read of a DB every gateway writer is live on: a mode=ro
+#: reader can face `database is locked` INSTANTLY (a ro reader cannot clear
+#: a hot journal), so the FIRST read gets the same bounded retries
+#: wfcommon.child_metrics learned to need (bd_2026-11-25-cj2). Later reads
+#: are the settle poll itself — a failed tick is just a tick.
+_GATEWAY_SETTLE_READ_TRIES = 3
+
+
+def _gateway_turn_settle(title, home):
+    """est-orcj9.129 (b)+(c): mediate the gateway-side turn whose viewer died.
+
+    The core's DISCONNECTED marker (`gateway_client.py:52-55`) proves a turn
+    is IN FLIGHT AT THE GATEWAY while the CLI viewer's socket is gone. The
+    #61 quarantine walks only the reaped viewer's PROCESS TREE, and core's
+    ws-orphan reaper ends only its own admission row ("never as a close that
+    stops delegations") — neither touches that turn, so the runner holds the
+    only remaining duty: settle it before the death commits. The leg:
+
+      * RESOLVES the exact session this spawn admitted — ONE open-or-closed
+        row under the SPAWNED title in state.db. The title join is the ONE
+        link that outlives the viewer (the durable attempt->session-ID link
+        #874 names as unbuilt), and one row under the exact title is the
+        same custody authority #874's door-side snapshot demands;
+      * already TERMINAL -> nothing to mediate (`already_terminal`);
+      * else DIALS the session-level cancel, canonical channel FIRST:
+        #874's `wake_native.cancel_attempts` (generation read from the
+        gateway's own `session.resume` snapshot, `session.interrupt` with
+        hold_queue, explicit queued-admission cancels, accounted by the
+        receipt PAIR, settlement by affirmative idle readback). Its receipt
+        is terminal authority, so a settled/revived_settled/stale outcome
+        ends the leg with no further dial and no wait;
+      * only when that channel cannot be used at all — the adapter or its
+        endpoint is undiscoverable, the reaped-viewer shape — falls back to
+        the control socket itself (the seat's `HERMES_WF_GATEWAY_SOCK`
+        override, else core's own `home/gateway.sock`, else the row's banked
+        fixture seam `STUB_GW_SOCK`), dialling core's OWN control envelope
+        (`{"protocol":1,"verb":"session.interrupt",…}`). The ack is RECORD,
+        never proof: today's control socket has no session verbs at all and
+        answers `unknown verb`, so settlement is verified ONLY by the row
+        readback below, and the ack rides the record honestly;
+      * WAITS `_GATEWAY_SETTLE_WAIT_S`, bounded, for the row to read terminal
+        (ended_at non-null, or the row gone = archived = terminal). A re-drive
+        of the node therefore never races an unsettled turn.
+
+    Returns {session_id, settled, phase, …} and NEVER raises: every failure
+    mode is a bounded phase/reason on the record, so a broken settle is a
+    second honest fact about the death, not a new death. Stdlib + the already
+    lazy wake adapter only (rule 7).
+    """
+    home = Path(str(home)) if home else hermes_home()
+    out = {"session_id": None, "settled": False, "phase": "unresolved"}
+    if not title:
+        out["phase"] = "no_title"
+        return out
+
+    def _title_rows():
+        import sqlite3
+        # DEFAULT busy timeout (5 s) on purpose: every writer here is the
+        # gateway itself, and a settle poll that blocks briefly IS the
+        # wait. A short timeout turns every contended tick into a lost
+        # tick — measured on the banked fixture, where a 0.5 s poll let
+        # the leg give up while the pump was merely mid-commit.
+        con = sqlite3.connect(f"file:{home / 'state.db'}?mode=ro", uri=True)
+        try:
+            return con.execute(
+                "select id, ended_at from sessions where title = ?",
+                (title,)).fetchall()
+        finally:
+            con.close()
+
+    found = None
+    for _i in range(_GATEWAY_SETTLE_READ_TRIES):
+        try:
+            found = _title_rows()
+            break
+        except Exception as exc:
+            out["phase"] = f"read_failed:{type(exc).__name__}"
+            time.sleep(0.15)
+    if found is None:
+        return out
+    if not found:
+        # NO row under the title: the create may never have committed (the
+        # #787 late-create shape), so nothing proves this death admitted a
+        # turn. Unresolved is the honest answer — and the class keeps the
+        # death out of every ladder regardless, so an unproven settlement
+        # can never become a double-spawn.
+        out["phase"] = "no_row"
+        return out
+    if len(found) > 1:
+        out["phase"] = "ambiguous_rows"     # custody law: >1 row under the
+        return out                          # title cannot prove WHICH one
+                                            # THIS attempt admitted (#874's
+                                            # pinned-snapshot rule, runner side)
+    sid, ended = found[0]
+    out["session_id"] = sid
+    if ended is not None:
+        out["phase"], out["settled"] = "already_terminal", True
+        return out
+    wn = _native_wake()                     # the canonical #874 channel first
+    if wn is not None:
+        try:
+            rep = wn.cancel_attempts([{"session_id": sid, "title": title}],
+                                     str(home)) or {}
+            s = next((x for x in (rep.get("sessions") or [])
+                      if isinstance(x, dict) and x.get("session_id") == sid), {})
+            oc = s.get("outcome")
+            if oc in ("settled", "revived_settled", "stale"):
+                # The verb's own receipt pair is terminal settlement — the
+                # dialling authority says the turn is done and the queue
+                # drained. Nothing further to dial, nothing to wait for.
+                out["phase"], out["settled"] = f"cancel_{oc}", True
+                return out
+            if s.get("reason"):
+                out["cancel_reason"] = str(s["reason"])[:200]
+        except Exception as exc:
+            out["cancel_reason"] = f"{type(exc).__name__}"[:200]
+    sock = None                             # fallback: the control socket itself
+    for cand in (os.environ.get("HERMES_WF_GATEWAY_SOCK"),
+                 str(home / "gateway.sock"),
+                 os.environ.get("STUB_GW_SOCK")):
+        if cand and os.path.lexists(cand):
+            sock = cand
+            break
+    if sock is None:
+        out["phase"] = "no_channel"         # no canonical receipt, no socket:
+        return out                          # the record says so, settled:false
+    try:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.settimeout(2.0)
+        c.connect(sock)
+        c.sendall(json.dumps({"protocol": 1, "verb": "session.interrupt",
+                              "cmd": "session.cancel",
+                              "id": 1, "params": {"session_id": sid}})
+                  .encode("utf-8") + b"\n")
+        try:
+            ack = json.loads(c.recv(4096).decode("utf-8", "replace")
+                             .split("\n", 1)[0])
+            if isinstance(ack, dict) and not ack.get("ok", True):
+                out["ack"] = str(ack.get("error") or "refused")[:200]
+        except Exception:
+            pass                            # no legible ack: the readback
+        finally:                            # below is the authority anyway
+            c.close()
+    except Exception as exc:
+        out["phase"] = f"cancel_dial_failed:{type(exc).__name__}"
+        return out
+    out["phase"] = "cancel_dialled"
+    deadline = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        try:
+            rows = {r[0]: r[1] for r in _title_rows()}
+        except Exception:
+            continue                        # a locked tick is a lost tick
+        if sid not in rows or rows[sid] is not None:
+            out["phase"], out["settled"] = "settled_after_cancel", True
+            return out
+    return out                              # settled:false, phase
+                                            # cancel_dialled (+ `ack`,
+                                            # `cancel_reason`) — the record
+                                            # carries what a re-drive must read
+
 def _final_quiesce(meta, r, ev, ev_kw):
     """#61 quarantine law at the COMMIT edge: after both retry ladders are
     spent, the LAST attempt's tree must be proven dead too — an abandoned
@@ -12144,6 +12362,33 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                "error_class": eclass, "raw": (out or "")[-2000:], "ms": ms, "final": final_reply, **sk, **evd}
         if eclass == "ratelimit":   # est-t0vz: keep the verbatim banner for the park's
             rec["ratelimit_banner"] = marker   # give-up text + model extraction
+        if eclass == "viewer_disconnect":
+            # est-orcj9.129 (b)+(c): the marker says a turn is in flight at
+            # the gateway while its viewer died. Resolve that exact session
+            # through the title join, dial the session-level cancel (the
+            # canonical #874 channel, or the direct control-socket dial for
+            # the reaped-viewer shape), and wait bounded for terminal
+            # settlement BEFORE this death commits — the record's
+            # gateway_settlement then carries the truth a re-drive must
+            # read, and `do not resend the work` is honoured by the class
+            # itself: viewer_disconnect sits outside every retry ladder.
+            # The join key is the SPAWN title — the SAME expression the argv
+            # builder above passes to `--continue` (`<skey>#a<attempt>`), not
+            # the bare skey: attempt N+1's row must not be settled under
+            # attempt N's name (the #596 titled-row law). The DB is the
+            # attempt's OWN resolved profile home (same authority as the
+            # `_attempt_api_calls` join beside it), never the runner's env.
+            _spawn_title = (f"{skey}#a{attempt}" if skey else None)
+            rec["gateway_settlement"] = _gateway_turn_settle(
+                _spawn_title, (route or {}).get("profile_home"))
+            rec["error"] = (f"{rec['error']} | gateway session "
+                            f"{_spawn_title}: "
+                            f"{rec['gateway_settlement']['phase']}"
+                            + (", settlement verified"
+                               if rec["gateway_settlement"]["settled"]
+                               else " — settlement NOT verified; re-drive only "
+                                    "after the named session reads terminal")
+                            + f" (est-orcj9.129)")
         return rec
     detached = _poll_registered_job(meta, node, byid) if rc == 0 and index is None else None
     parsed, perr = extract_json(out)
