@@ -356,5 +356,57 @@ check("census: run-dir leg materialises the sl-gap debt through wfcommon.skip_le
       rc == 0 and len(_gap) == 1 and _gap[0]["node"] == "go"
       and _gap[0]["consumers"] == ["pub"], str(_gap))
 
+# ---------- 12. a shipped example's happy path reaches WORKFLOW_DONE (H2) ----------
+# Drives examples/release/submit-pr.workflow.json through the REAL runner on the
+# happy path (preflight ok, validate green). Topology, `when`, `on_skip`,
+# `after_partial` and echo outputs stay verbatim; agent goals become fake-child
+# JSON answers and operator gates become 1 s wait gates (the only change, so no
+# release is needed — the ledger reads topology + states only).
+def _submitpr_variant(strip_decls):
+    src = json.loads((PLUGIN / "examples" / "release" / "submit-pr.workflow.json").read_text())
+    ans = {"preflight": {"ok": True}, "validate": {"verdict": "green"}}
+    nodes = []
+    for n in src["nodes"]:
+        m = {k: v for k, v in n.items()
+             if k in ("id", "type", "after", "when", "on_skip", "after_partial",
+                      "order_only", "output", "alternate_validation", "skip_ok")
+             and not (strip_decls and k in ("alternate_validation", "skip_ok"))}
+        if n["type"] == "agent":
+            m["goal"] = "JSON:" + json.dumps(ans.get(n["id"], {"ok": True}))
+            m["timeout"] = 60
+        if n["type"] == "gate":
+            m["wait"] = {"wait_s": 1}
+        nodes.append(m)
+    return nodes
+
+
+r = fresh("sl-example-held", _submitpr_variant(True))
+out = run_runner(r, timeout=180)
+_b = blocked(r)
+_pruned = sorted(x.get("pruned") for x in (_b[0].get("skip_ledger") or [])) if _b else []
+check("example happy path: the PRE-DECLARATION (f20d1974) bytes FAIL the same drive "
+      "— this leg has teeth on the bug H2 fixed",
+      out.startswith("WORKFLOW_FAILED") and _pruned == ["route-preflight-halt",
+                                                        "route-validate-red"],
+      out[-300:] + str(_pruned))
+r = fresh("sl-example-happy", _submitpr_variant(False))
+out = run_runner(r, timeout=180)
+_d = done_line(r)
+_row = {x.get("pruned"): x for x in ((_d[0].get("skip_ledger") or []) if _d else [])}
+check("example happy path: the shipped graph closes WORKFLOW_DONE at the declared bytes",
+      out.startswith("WORKFLOW_DONE"), out[-300:])
+check("example happy path: both halt arms close their debt via the cross-named complements",
+      sorted(_row) == ["route-preflight-halt", "route-validate-red"]
+      and _row["route-preflight-halt"]["validated_by"] == "route-preflight"
+      and _row["route-validate-red"]["validated_by"] == "route-validated"
+      and all(x["ok"] for x in _row.values()), str(_d))
+check("example happy path: the read model agrees (status done over the same dir)",
+      status(r)["status"] == "done", status(r)["status"])
+
+# ---------- 13. after the declarations the census owes nothing in examples/ --------
+rc, rows = census_rows()
+check("census: examples/ reports ZERO owing rows once the shipped graphs are declared",
+      rc == 0 and not [x for x in rows if "class" in x], str(rows)[:400])
+
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
