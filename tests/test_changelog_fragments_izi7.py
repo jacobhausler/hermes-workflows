@@ -94,6 +94,54 @@ check("check() refuses two fragments rendering to one entry",
       any("identical entry" in line for line in v), v)
 shutil.rmtree(d)
 
+# --- 3b. the misplaced bump header (est-sy342.97) ------------------------------
+# The leak class, three times over: nine title-first fragments folded a literal
+# `bump: patch` into the v2.5.1 bullet, 880/884/891 did it again toward #906, and the
+# v2.6.0 release commit had to hand-move FOUR fragments (899, 905, 906,
+# est-sy342-107-rework-hold-freeze) to line 1 before folding. `split_bump` reads only
+# line 1, so a header under the title was prose to the renderer and patch to the
+# decider. `check` now refuses the exact header shape on any later line, and `fold`
+# inherits the refusal — while prose that merely MENTIONS a bump stays green, because
+# an entry may legitimately talk about bumps.
+_MISPLACED = "feat: title first\n\nbump: patch\n\nbody prose\n"
+d = tree({"520.md": _MISPLACED}, CHANGELOG)
+v = clg.violations(d / "changelog.d")
+check("check() refuses a bump header that is not on line 1 (names file and line)",
+      any("bump header on line 3" in line and "520.md" in line for line in v), v)
+_r = subprocess.run([sys.executable, str(SCRIPT), "check", "--dir", str(d / "changelog.d")],
+                    capture_output=True, text=True)
+check("CLI check exits red on the misplaced header, naming the file",
+      _r.returncode != 0 and "520.md" in _r.stdout, f"rc={_r.returncode} {_r.stdout[:200]}")
+check("the refused shape is the leak itself: entry() would fold the literal line as prose",
+      "bump: patch" in clg.entry(_MISPLACED), repr(clg.entry(_MISPLACED)))
+shutil.rmtree(d)
+
+d = tree({"521.md": "feat: title first\n\nthe bump: patch class is the default here\n\nbody\n"},
+         CHANGELOG)
+v = clg.violations(d / "changelog.d")
+check("check() keeps prose that merely mentions a bump on a later line", v == [], v)
+shutil.rmtree(d)
+
+d = tree({"522.md": "feat: folded title\n\nbump: minor\n"}, CHANGELOG)
+try:
+    clg.fold(d / "changelog.d", d / "CHANGELOG.md")
+    refused = False
+except clg.Violation as exc:
+    refused = "bump header on line 3" in str(exc)
+check("fold refuses a misplaced bump header instead of leaking it into the bullet", refused)
+check("that refusal wrote nothing and consumed nothing",
+      (d / "CHANGELOG.md").read_text() == CHANGELOG
+      and (d / "changelog.d" / "522.md").is_file(), (d / "CHANGELOG.md").read_text()[:200])
+shutil.rmtree(d)
+
+d = tree({"523.md": "bump: minor\n\nfeat: header on the first line\n"}, CHANGELOG)
+check("check() passes the same fragment with the header on line 1 (the fix is placement)",
+      clg.violations(d / "changelog.d") == [], clg.violations(d / "changelog.d"))
+check("pending_bumps reads the class from line 1",
+      clg.pending_bumps(d / "changelog.d") == {"523": "minor"},
+      clg.pending_bumps(d / "changelog.d"))
+shutil.rmtree(d)
+
 # --- 4. fold: keep-both, region-scoped, consuming --------------------------------
 d = tree({"501.md": "feat: first\n  detail line\n", "502.md": "fix: second\n"}, CHANGELOG)
 consumed = clg.fold(d / "changelog.d", d / "CHANGELOG.md")
