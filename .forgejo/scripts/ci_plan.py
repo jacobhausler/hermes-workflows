@@ -23,6 +23,7 @@ Reads only the job's own token and the forge's REST API; stdlib only.
 `decide()` is pure so tests/test_forgejo_ci_mwm7b.py can pin the verdict
 table without a server.
 """
+import base64
 import json
 import sys
 import urllib.request
@@ -53,16 +54,33 @@ def decide(event, sha, pr_files=None, push_files=None, pr_head=None,
     return False, "fan out"
 
 
+_SCHEMES = ("token", "basic", "bearer")
+
+def _fetch(api, repo, path, token, scheme):
+    auth = (f"token {token}" if scheme == "token"
+            else f"Bearer {token}" if scheme == "bearer"
+            else "Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode())
+    req = urllib.request.Request(f"{api}/repos/{repo}{path}", headers={"Authorization": auth})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
 def get_json(api, repo, path, token):
-    req = urllib.request.Request(
-        f"{api}/repos/{repo}{path}",
-        headers={"Authorization": f"token {token}"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as r:
-            return json.load(r)
-    except Exception as e:                                   # fail-open
-        print(f"ci_plan: GET {path} failed: {e}")
-        return None
+    """Try the auth shapes a job token may need; remember the one that works."""
+    tried = _SCHEMES[_SCHEMES.index(get_json.scheme):] + [s for s in _SCHEMES if s != get_json.scheme]
+    last = None
+    for scheme in tried:
+        try:
+            out = _fetch(api, repo, path, token, scheme)
+            get_json.scheme = scheme
+            return out
+        except Exception as e:                                   # fail-open
+            last = e
+    print(f"ci_plan: GET {path} failed: {last}")
+    return None
+
+
+get_json.scheme = "token"
 
 
 def pr_files(api, repo, n, token):

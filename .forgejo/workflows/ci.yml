@@ -64,9 +64,6 @@ jobs:
       skip_lanes: ${{ steps.plan.outputs.skip_lanes }}
       reason: ${{ steps.plan.outputs.reason }}
     steps:
-      - name: Proof fixture (temporary; removed before merge)
-        run: test ! -e PREFLIGHT_FAIL
-
       - name: Checkout (exact sha, no actions)
         env:
           TOKEN: ${{ github.token }}
@@ -79,6 +76,9 @@ jobs:
           git -c http.extraHeader="Authorization: Basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Proof fixture (temporary; removed before merge)
+        run: test ! -e PREFLIGHT_FAIL
 
       - name: Image pin equals the CI pin
         run: |
