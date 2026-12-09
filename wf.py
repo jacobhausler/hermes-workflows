@@ -792,6 +792,9 @@ def emit(line):
 
 # ---------- #8 (P0, remaining half): the spawn-ledger (issue item 1's legibility half) ----------
 # <run>/spawn-ledger.jsonl rows {ts,pid,role,node,index,skey,purpose:'workflow-runner'}
+# (a `child` row also carries `attempt`: the dispatched title is
+# '{skey}#a{attempt}' and the est-orcj9.596 resume-strip gate vouches per
+# EXACT TITLE — skey AND attempt).
 # make the runner's spawn tree LEGIBLE to an EXTERNAL reaper (core's
 # process_registry lives outside this repo — the plugin cannot change core; it
 # can only publish the exemption hint). SOLE-OWNER law: the ADMITTED runner
@@ -801,11 +804,14 @@ def emit(line):
 # gateway-log match).
 SPAWN_LEDGER_PURPOSE = "workflow-runner"
 
-def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None):
+def ledger_row(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None,
+               attempt=None):
     run = meta_or_run.get("_run") if isinstance(meta_or_run, dict) else meta_or_run
     row = {"ts": now(), "pid": pid, "role": role,
            "node": node, "index": index, "skey": skey,
            "purpose": SPAWN_LEDGER_PURPOSE}
+    if attempt is not None:
+        row["attempt"] = attempt   # est-orcj9.596 hold-2: which title this row vouches for
     if started_ns is not None:
         row["started_ns"] = started_ns
     try:
@@ -6790,8 +6796,9 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
       True  — the exact title has a sessions row at a readable home;
       None  — some candidate db is present but unreadable after the retry and no
               home proved the row: the caller fails CLOSED (strip + typed cause)
-              only beside a prior `child` row for the skey in its spawn-ledger
-              (est-orcj9.596 cure (a)); with no prior dispatch this is a first
+              only beside a prior `child` row for this EXACT title (skey AND
+              attempt) in its spawn-ledger (est-orcj9.596 cure (a)); with no
+              prior dispatch this is a first
               creation and the pair rides, as origin/main keeps it;
       False — every candidate answered (readable no-row, or the db is MISSING —
               a missing db cannot hold a row): the create face keeps the pair.
@@ -11167,13 +11174,18 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # state.db (profile, runner, root) with one bounded retry; when none can
     # answer, the face fails CLOSED — the pair is dropped and the skipped gate
     # is typed (resume_override_strip_skipped) — but ONLY where the runner's own
-    # spawn-ledger proves it already dispatched this skey (cure (a): re-drive,
-    # runner restart, redrive and the client-gave-up convoy all leave a child
-    # row; a momentary db lock must not burn three identical attempts on the
+    # spawn-ledger proves it already dispatched this EXACT title (hold-2 cure:
+    # the argv title is '{skey}#a{attempt}', so the vouch matches the child
+    # row's skey AND attempt — a '#a0' row cannot vouch for the schema-correction
+    # or fresh-skey re-drive of '#a1', which is a NEW first creation, and a row
+    # without the attempt field proves nothing; re-drive, runner restart, redrive
+    # and the client-gave-up convoy all leave a row for their own title; a
+    # momentary db lock must not burn three identical attempts on the
     # rc=2 landmine, field run 20261208-060751-zap-burn-w58). With NO prior
-    # dispatch this is a first creation: the unreadable db cannot prove the row
-    # absent and the pair DEFINES the route, so it rides exactly as origin/main
-    # keeps it — absent evidence never silently re-routes a create. A MISSING
+    # dispatch of the exact title this is a first creation: the unreadable db
+    # cannot prove the row absent and the pair DEFINES the route, so it rides
+    # exactly as origin/main keeps it — absent evidence never silently
+    # re-routes a create. A MISSING
     # db stays definitive absence, and an unreadable ledger proves nothing and
     # takes the same open face.
     if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
@@ -11189,7 +11201,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                             _row = json.loads(_ln)
                         except ValueError:
                             continue
-                        if _row.get("role") == "child" and _row.get("skey") == skey:
+                        if (_row.get("role") == "child" and _row.get("skey") == skey
+                                and _row.get("attempt") == attempt):
                             _prior = True
                             break
             except Exception:
@@ -11697,7 +11710,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         except Exception as e:
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
-        ledger_row(meta, "child", proc.pid, node=node["id"], index=index, skey=skey, started_ns=started_ns)
+        ledger_row(meta, "child", proc.pid, node=node["id"], index=index, skey=skey, started_ns=started_ns,
+                   attempt=attempt)
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
                "spawn": spawn_no, **route}

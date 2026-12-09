@@ -415,7 +415,8 @@ def _custody_selfprobe():
         "sys.modules['wf_gate_probe'] = wf\n"
         "spec.loader.exec_module(wf)\n"
         "_real = wf.ledger_row\n"
-        "def _gated(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None):\n"
+        "def _gated(meta_or_run, role, pid, node=None, index=None, skey=None, started_ns=None,\n"
+        "           attempt=None):\n"
         "    if role == 'child':                 # a runner-role row has no child yet\n"
         "        _end = time.time() + 5.0        # ONE deadline for the gated append\n"
         "        seen, _lm = False, None\n"
@@ -441,7 +442,7 @@ def _custody_selfprobe():
         "            return None    # missing latch = explicit failed witness: the child-row\n"
         "                           # append is never attempted, so no child-role error can exist\n"
         "    return _real(meta_or_run, role, pid, node=node, index=index, skey=skey,\n"
-        "                 started_ns=started_ns)\n"
+        "                 started_ns=started_ns, attempt=attempt)\n"
         "wf.ledger_row = _gated\n"
         "wf.main(sys.argv[2])\n")
     envp = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS),

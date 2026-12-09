@@ -53,11 +53,26 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
       the probe window: dispatch 1 (readable evidence) rode the pair and left a
       genuine ledger `child` row; dispatch 2 therefore fails CLOSED — pair
       dropped, event typed, the seat sees a bare re-entry of the same title.
+      Dispatch 3 (hold-2 probe D): attempt=1 under a fresh lock. The dispatched
+      title is '{skey}#a{attempt}', so the `child` row RECORDS the attempt and
+      the vouch is per EXACT TITLE: a '#a0' row proves nothing about a '#a1'
+      first creation — the pair RIDES and '#a1' freezes authored. A row without
+      an attempt field proves nothing either, and the pair rides.
   T11 the bounded retry has teeth (item 2): a real EXCLUSIVE lock SHORTER than
       the probe's retry budget (0.8 s > one 0.5 s read timeout, released before
       the re-read's own expires) must not answer None — the fold returns True
       (row present) / False (no row) from the db. RED under mutation M3
       (retry replaced by pass): both legs answer None.
+  T12 (hold-2 probe C) the schema-correction re-drive INSIDE run_child under a
+      corrupt profile db: '#a0' answers schema-invalid and attempt=1 re-drives
+      the same skey under a NEW title; the '#a0' child row must not vouch for
+      it, so '#a1' keeps the pin and freezes on the authored route. RED at the
+      skey-keyed gate: '#a1' ships flag-free and freezes on the seat default.
+  T13 a ledger line that parses as JSON but is not an object (e.g. '[]') ends
+      the prior-dispatch scan on an AttributeError today, so later valid rows
+      are never read — the scan guards with isinstance(_row, dict). RED at the
+      unguarded head: the scan aborts at the malformed line and the pair rides
+      a proven same-title re-dispatch.
   T8  the evidence fold's three-state precedence across the candidate
       state.dbs (the estate spawn-provenance law: child session rows live in
       the profile home or the runner home — wfcommon.node_child_home): a row
@@ -116,6 +131,12 @@ STUB.write_text(
     "    kind = 'resume-bare'\n"
     "with open(os.path.join(os.environ['HERMES_HOME'], 'spawns.ledger'), 'a') as f:\n"
     "    f.write(kind + '|' + title + '|' + p + '/' + m + '\\n')\n"
+    "if title.endswith(':aryh-schema-correct:pinned#a0'):\n"
+    "    print('no fence here: prose answer, the schema-correction re-drive owns it')\n"
+    "    sys.exit(0)\n"
+    "if title.endswith(':aryh-schema-correct:pinned#a1'):\n"
+    "    print('```json\\n{\"verdict\": \"ok\"}\\n```')\n"
+    "    sys.exit(0)\n"
     "print('```json\\n{\"result\": \"ok\"}\\n```')\n"
 )
 STUB.chmod(0o755)
@@ -243,11 +264,14 @@ check("T6 unpinned re-entry runs and logs NO resume_override_strip",
 ph = HOME / "profiles" / "aryhghost"; ph.mkdir(parents=True)
 (ph / "config.yaml").write_text("model:\n  default: example-model-7\n")   # the 'profile gone' guard
 (ph / "state.db").write_bytes(b"not a sqlite database at all")
+# (est-orcj9.596 hold-2: the row records the dispatched `attempt` — the vouch
+# is per EXACT TITLE '{skey}#a{attempt}', and a row without the field proves
+# nothing.)
 r7 = mkrun("aryh-fail-closed")
 (r7 / "spawn-ledger.jsonl").write_text(json.dumps(
     {"ts": "2026-12-09T00:00:00+00:00", "pid": 4242, "role": "child",
      "node": "pinned", "index": None, "skey": "wf:aryh-fail-closed:pinned",
-     "purpose": "workflow-runner", "started_ns": 1}) + "\n")
+     "purpose": "workflow-runner", "attempt": 0, "started_ns": 1}) + "\n")
 n7 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
 res7 = wf.run_child(META(r7), n7, {"pinned": n7}, "do the work", "", None,
                     skey="wf:aryh-fail-closed:pinned")
@@ -355,6 +379,26 @@ _skip10 = [e for e in events(r10) if e.get("event") == "dispatch.warn"
 check("T10 the re-dispatch drop is typed reason=probe-unavailable",
       bool(_skip10) and _skip10[0].get("reason") == "probe-unavailable"
       and _skip10[0].get("title") == "wf:aryh-redispatch:pinned#a0", _skip10)
+# Dispatch 3 (hold-2 probe D): attempt=1 under a fresh EXCLUSIVE lock. The
+# dispatched title is a NEW string, '{skey}#a1'; the ledger carries only
+# '#a0' child rows (attempt 0), so a first creation of '#a1' must KEEP the
+# pair and freeze on the authored route — exactly where origin/main keeps it.
+# RED at the skey-keyed gate: the '#a0' row vouches, '#a1' ships flag-free.
+_lk2 = _hold_exclusive(HOME, 2.0)
+res10c = wf.run_child(META(r10), n10, {"pinned": n10}, "do the work", "", None,
+                      skey="wf:aryh-redispatch:pinned", attempt=1)
+_lk2.wait(timeout=30)
+l10c = LEDGER.read_text().splitlines()[-1]
+check("T10 attempt=1 under an unreadable face KEEPS the pair (red at the skey-keyed gate: probe D strips #a1)",
+      res10c.get("status") == "done"
+      and l10c == "create|wf:aryh-redispatch:pinned#a1|" + PROV + "/" + MODEL,
+      (res10c, l10c))
+_c10 = sqlite3.connect(str(HOME / "state.db"))
+_f10 = _c10.execute("select model, provider from sessions where title=?",
+                    ("wf:aryh-redispatch:pinned#a1",)).fetchone()
+_c10.close()
+check("T10 the '#a1' row froze on the AUTHORED route, not the seat default",
+      _f10 == (MODEL, PROV), _f10)
 
 # ---- T11: the bounded retry has teeth (est-orcj9.596 item 2; mutation M3) -----
 # A lock SHORTER than the retry budget must be survived: 0.8 s exceeds one
@@ -375,6 +419,35 @@ _ev11b = wf._resume_face_strip_evidence("wf:x:neverlocked#a0", None, runner_home
 _t11b.wait(timeout=30)
 check("T11 the same lock on a no-row title answers False, not None",
       _ev11b is False, _ev11b)
+
+# ---- T12 (hold-2 probe C): the schema-correction re-drive inside run_child ----
+# Pinned node on the corrupt-profile db; '#a0' answers without a parseable
+# schema (the stub prints plain prose), so run_child re-drives itself at
+# attempt=1 — a NEW title on the SAME skey. The '#a0' child row the first
+# dispatch left proves the '#a0' dispatch and nothing else: fold-None on
+# '#a1' must read as a first creation and the pair rides (origin/main's face).
+# RED at the skey-keyed gate: '#a1' ships flag-free and freezes ('', '').
+r12 = mkrun("aryh-schema-correct")
+n12 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
+res12 = wf.run_child(META(r12), n12, {"pinned": n12}, "do the work", "",
+                     {"type": "object", "required": ["verdict"]},
+                     skey="wf:aryh-schema-correct:pinned")
+l12 = [x for x in LEDGER.read_text().splitlines() if ":aryh-schema-correct:" in x]
+check("T12 the schema-correction re-drive: '#a0' kept the pair (no ledger row at dispatch 1)",
+      res12.get("status") == "done"
+      and l12[:1] == ["create|wf:aryh-schema-correct:pinned#a0|" + PROV + "/" + MODEL],
+      (res12, l12))
+check("T12 '#a1' KEEPS the pair — a '#a0' row cannot vouch for a different title (red at the skey-keyed gate)",
+      l12[1:] == ["create|wf:aryh-schema-correct:pinned#a1|" + PROV + "/" + MODEL], l12)
+_c12 = sqlite3.connect(str(HOME / "state.db"))
+_f12 = _c12.execute("select model, provider from sessions where title=?",
+                    ("wf:aryh-schema-correct:pinned#a1",)).fetchone()
+_c12.close()
+check("T12 the '#a1' row froze on the AUTHORED route", _f12 == (MODEL, PROV), _f12)
+check("T12 no strip and no skipped-gate event on a first creation",
+      not warns(r12) and not [e for e in events(r12)
+                              if e.get("kind") == "resume_override_strip_skipped"],
+      warns(r12))
 
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)
