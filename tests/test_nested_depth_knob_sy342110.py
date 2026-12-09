@@ -278,6 +278,13 @@ check(out_disp.get("error_type") == "workflow_depth_exceeded" and "rows" not in 
       "S5 the served-route dispatch refuses the batch WHOLE")
 check(sorted(p.name for p in RUNS.iterdir()) == n_before,
       "S5 the served-route refusals created nothing")
+# The gateway seam itself: core hands session_id as a KWARG (tools/registry.py
+# signature inspection) — handle() must inject it and the join must refuse.
+out_h = json.loads(door.handle({"action": "run", "graph": one_graph("s5h")},
+                               session_id="sess-deep3"))
+check(out_h.get("error_type") == "workflow_depth_exceeded"
+      and out_h.get("depth") == 4 and out_h.get("max_depth") == 3,
+      "S5 handle(args, session_id=…) — the real registry kwarg — refuses the 4th level")
 
 # ---------- S6: dispatch refuses a past-cap batch WHOLE ----------
 env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=3)
