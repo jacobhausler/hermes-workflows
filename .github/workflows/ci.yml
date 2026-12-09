@@ -23,8 +23,13 @@
 # extended from the suite to its lanes), and reports each lane's measured
 # case-time and skew, so drift in the split is a number on the join log rather
 # than a mystery; refreshing the manifest is the generator's job (it carries the
-# law that a weight rises only against a cited run):
-#   python3 scripts/timing_observe.py --run-id <id> --cite-run <id>
+# law that a weight rises only against a cited run). The trunk's lane is the
+# forge, so the DEFAULT source is that run's ledger package (per-case seconds
+# exactly as the join banner counts them), with the forge task logs as the
+# after-green fallback (a green pass deletes its ledgers); this file's own log
+# parse is the demoted fallback — pass --source github:
+#   python3 scripts/timing_observe.py --cite-run <id>                          # forge
+#   python3 scripts/timing_observe.py --run-id <id> --cite-run <id> --source github
 # The check named `gates` is what the merge lane reads; shard lanes are
 # informational.
 #

@@ -406,6 +406,9 @@ EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
                     "wf.py"}
 # Checkout-only tests stay in repository CI, not the release's test glob.
 SOURCE_ONLY_TESTS = {
+    # est-mwm7b.5: drives the source-only timing generator over a loopback
+    # fake forge; the script does not exist at an unpacked root.
+    "tests/test_timing_observe_forge_mwm7b5.py": "executes source-only scripts/timing_observe.py",
     # est-mwm7b: checks the source-only .forgejo/ CI tree and executes
     # source-only scripts/make_public.py; neither exists at an unpacked root.
     "tests/test_forgejo_ci_mwm7b.py": "checks source-only .forgejo/ and imports scripts/make_public.py",
