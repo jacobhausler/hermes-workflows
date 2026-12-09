@@ -34,14 +34,25 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
   T6  an UNPINNED re-drive: byte-identical argv (nothing to drop), and NO
       resume_override_strip event — zero-drop is the law; the event names a
       real drop only.
-  T7  (est-orcj9.596) the resume face FAILS CLOSED on unreadable evidence: a
-      dispatch that has resolved to a resume (skey set, pair in argv) whose
-      probed state.db is PRESENT but UNREADABLE (field shape: a lock-read of a
-      multi-GB db, est-rxa0z — run 20261208-060751-zap-burn-w58 died rc=2 3/3
-      attempts on exactly this face) ships WITHOUT the creation pair and types
-      the skipped evidence gate (dispatch.warn kind=resume_override_strip_skipped
-      reason=probe-unavailable) beside the drop. RED on the fail-open base:
-      the pair rides and the wall is deterministic.
+  T7  (est-orcj9.596 cure (a)) the FAIL-CLOSED face needs runner-side proof of
+      a prior dispatch: a dispatch carrying skey + pair whose probed state.db is
+      PRESENT but UNREADABLE (field shape: a lock-read of a multi-GB db,
+      est-rxa0z — run 20261208-060751-zap-burn-w58 died rc=2 3/3 attempts on
+      exactly this face), with a prior `child` row for that skey in the run's
+      spawn-ledger (a proven re-dispatch), ships WITHOUT the creation pair and
+      types the skipped evidence gate (dispatch.warn
+      kind=resume_override_strip_skipped reason=probe-unavailable) beside the
+      drop. RED on the fail-open base: the pair rides and the wall is
+      deterministic.
+  T9  (cure (a), the reviewer's probe C) unreadable evidence with NO prior
+      dispatch anywhere is a FIRST CREATION: the authored pair rides
+      byte-identical to origin/main, the row freezes on the authored route,
+      and neither strip event fires. RED at the ungated fail-closed head: the
+      create ships flag-free and freezes on the seat default.
+  T10 the same title re-dispatched under a real EXCLUSIVE db lock longer than
+      the probe window: dispatch 1 (readable evidence) rode the pair and left a
+      genuine ledger `child` row; dispatch 2 therefore fails CLOSED — pair
+      dropped, event typed, the seat sees a bare re-entry of the same title.
   T8  the evidence fold's three-state precedence across the candidate
       state.dbs (the estate spawn-provenance law: child session rows live in
       the profile home or the runner home — wfcommon.node_child_home): a row
@@ -54,7 +65,7 @@ Harness: in-process run_child + a recording seat stub that ENFORCES the freeze
 against a real sqlite sessions table (test_spawn_expressibility_483 shape).
 Stdlib only, no network, no wide sweep.
 """
-import json, os, sys, sqlite3, tempfile, threading
+import json, os, subprocess, sys, sqlite3, tempfile, threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -212,18 +223,26 @@ res6 = wf.run_child(META(r6), n6, {"plain": n6}, "do the work", "", None,
 check("T6 unpinned re-entry runs and logs NO resume_override_strip",
       res6.get("status") == "done" and not warns(r6), (res6, warns(r6)))
 
-# ---- T7: the fail-closed face (est-orcj9.596) ----------------------------------
-# The bead's incident shape: a resume dispatch whose row evidence cannot be read
+# ---- T7: the fail-closed face, gated on runner-side prior dispatch -----------
+# The bead's incident shape: a re-dispatch whose row evidence cannot be read
 # — the probed state.db is PRESENT but UNREADABLE (field: a locked read of a
 # multi-GB db, est-rxa0z) — must NOT let the pair ride into the deterministic
-# rc=2 wall (run 20261208-060751-zap-burn-w58: 3/3 identical attempts). The face
-# fails CLOSED: drop the pair anyway, type the skipped evidence gate. The ghost
-# profile's corrupt db is the unreadable home; the runner home's live db answers
-# no-row for the exact title, which alone must NOT rescue the pair (T8 law).
+# rc=2 wall (run 20261208-060751-zap-burn-w58: 3/3 identical attempts). Under
+# cure (a) the face closes on the RUNNER'S OWN proof it already dispatched this
+# skey: a prior `child` row in the run's spawn-ledger — the exact shape a
+# re-drive, runner restart, redrive or the client-gave-up convoy leaves behind
+# (T10 builds one from a real first spawn; here the row is the fixture). The
+# ghost profile's corrupt db is the unreadable home; the runner home's live db
+# answers no-row for the exact title, which alone must NOT rescue the pair
+# (T8 law).
 ph = HOME / "profiles" / "aryhghost"; ph.mkdir(parents=True)
 (ph / "config.yaml").write_text("model:\n  default: example-model-7\n")   # the 'profile gone' guard
 (ph / "state.db").write_bytes(b"not a sqlite database at all")
 r7 = mkrun("aryh-fail-closed")
+(r7 / "spawn-ledger.jsonl").write_text(json.dumps(
+    {"ts": "2026-12-09T00:00:00+00:00", "pid": 4242, "role": "child",
+     "node": "pinned", "index": None, "skey": "wf:aryh-fail-closed:pinned",
+     "purpose": "workflow-runner", "started_ns": 1}) + "\n")
 n7 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
 res7 = wf.run_child(META(r7), n7, {"pinned": n7}, "do the work", "", None,
                     skey="wf:aryh-fail-closed:pinned")
@@ -250,6 +269,87 @@ check("T8 fold: a row at ANY readable home is True (re-entry strips)",
       wf._resume_face_strip_evidence("wf:aryh-resume:pinned#a0", ghost) is True)
 check("T8 fold: an unreadable home on a resume face outranks another home's no-row answer",
       wf._resume_face_strip_evidence("wf:x:never#a0", bad, runner_home=HOME) is None)
+
+# ---- T9/T10: cure (a) — the closed face is gated on a prior dispatch ----------
+def _hold_exclusive(home, hold_s):
+    """A REAL transient EXCLUSIVE writer (the est-rxa0z field shape, shrunk): a
+    SEPARATE PROCESS holds BEGIN EXCLUSIVE on this home's state.db for hold_s
+    wall seconds, then rolls back. Cross-process is mandatory: an in-process
+    writer answers immediate SQLITE_LOCKED without ever spending the probe's
+    0.5 s busy timeout — that is not the field's lock-wait. Blocks until the
+    lock is verifiably held. Returns the Popen; wait() it to join the release."""
+    proc = subprocess.Popen(
+        [sys.executable, "-c",
+         "import sqlite3,sys,time\n"
+         "c = sqlite3.connect(sys.argv[1], timeout=60, isolation_level=None)\n"
+         "c.execute('begin exclusive')\n"
+         "print('LOCKED', flush=True)\n"
+         "time.sleep(float(sys.argv[2]))\n"
+         "c.execute('rollback')\n"
+         "c.close()\n",
+         str(Path(home) / "state.db"), str(hold_s)],
+        stdout=subprocess.PIPE, text=True)
+    if proc.stdout is None or proc.stdout.readline().strip() != "LOCKED":   # held before the caller probes
+        raise RuntimeError("lock-holder subprocess died")
+    return proc
+
+# T9: the reviewer's probe C — a FIRST CREATION whose probed db is unreadable
+# must keep the authored pair (origin/main's face). Unreadable here = the
+# ghost profile's corrupt db (T8 law: it outranks the runner home's no-row
+# answer); no spawn-ledger row exists because this run never dispatched.
+r9 = mkrun("aryh-create-unreadable")
+n9 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
+res9 = wf.run_child(META(r9), n9, {"pinned": n9}, "do the work", "", None,
+                    skey="wf:aryh-create-unreadable:pinned")
+l9 = LEDGER.read_text().splitlines()[-1]
+check("T9 first creation under unreadable evidence KEEPS the pair (red at the ungated head: flag-free create)",
+      res9.get("status") == "done"
+      and l9 == "create|wf:aryh-create-unreadable:pinned#a0|" + PROV + "/" + MODEL,
+      (res9, l9))
+_c9 = sqlite3.connect(str(HOME / "state.db"))
+_f9 = _c9.execute("select model, provider from sessions where title=?",
+                  ("wf:aryh-create-unreadable:pinned#a0",)).fetchone()
+_c9.close()
+check("T9 the created row froze on the AUTHORED route, not the seat default",
+      _f9 == (MODEL, PROV), _f9)
+check("T9 a first creation logs no strip and no skipped-gate event",
+      not warns(r9) and not [e for e in events(r9)
+                             if e.get("kind") == "resume_override_strip_skipped"],
+      warns(r9))
+
+# T10: the ruling's second case with a GENUINE prior dispatch. Dispatch 1 is a
+# first creation on readable evidence: the pair rides and the production
+# ledger_row() call leaves the `child` row. Dispatch 2 hits the same title with
+# the runner db under a real EXCLUSIVE lock LONGER than the fold's whole probe
+# window (2.0 s): the fold cannot answer, the ledger's child row proves the
+# prior dispatch, the face fails CLOSED, and the seat sees a bare re-entry of
+# the row dispatch 1 created.
+r10 = mkrun("aryh-redispatch")
+n10 = node("pinned", provider=PROV, model=MODEL)
+res10a = wf.run_child(META(r10), n10, {"pinned": n10}, "do the work", "", None,
+                      skey="wf:aryh-redispatch:pinned")
+l10a = LEDGER.read_text().splitlines()[-1]
+check("T10 dispatch 1 (first creation, readable evidence) rides the pair and leaves a real child row",
+      res10a.get("status") == "done"
+      and l10a == "create|wf:aryh-redispatch:pinned#a0|" + PROV + "/" + MODEL
+      and any(json.loads(x).get("role") == "child"
+              and json.loads(x).get("skey") == "wf:aryh-redispatch:pinned"
+              for x in (r10 / "spawn-ledger.jsonl").read_text().splitlines()),
+      (res10a, l10a))
+_lk = _hold_exclusive(HOME, 2.0)
+res10b = wf.run_child(META(r10), n10, {"pinned": n10}, "do the work", "", None,
+                      skey="wf:aryh-redispatch:pinned")
+_lk.wait(timeout=30)
+l10b = LEDGER.read_text().splitlines()[-1]
+check("T10 re-dispatch of the same title under unreadable evidence drops the pair (bare re-entry, no rc=2)",
+      res10b.get("status") == "done"
+      and l10b == "resume-bare|wf:aryh-redispatch:pinned#a0|/",
+      (res10b, l10b))
+_skip10 = [e for e in events(r10) if e.get("event") == "dispatch.warn"
+           and e.get("kind") == "resume_override_strip_skipped"]
+check("T10 the re-dispatch drop is typed reason=probe-unavailable",
+      bool(_skip10) and _skip10[0].get("reason") == "probe-unavailable"
+      and _skip10[0].get("title") == "wf:aryh-redispatch:pinned#a0", _skip10)
 
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)
