@@ -607,6 +607,38 @@ class Test9GateHonesty(_Env):
         self.assertEqual(len(calls), 2)      # initial + ONE refresh; the
         # held items never re-probe (only admissions used to)
 
+    def test_f_park_child_death_holds_batch_probe_failed(self):
+        # The row's M2 (teeth_mut.sh M2-parkdeath-cleared: probe-failed ->
+        # cleared + unblocked): a park child that DIES was read as a
+        # cleared wait and the fan launched off a door the death proved
+        # nothing about. Red ledger, first answer ok with door_enabled
+        # true, the PARK call (None, "TimeoutExpired: ..."): the batch
+        # stays held (park.outcome probe-failed), every row names the real
+        # cause, and nothing launched — the runs root holds only the park
+        # scratch, no run dir.
+        _red_ledger(self.seats)
+        calls = []
+
+        def fake(req):
+            calls.append(req)
+            if len(calls) == 1:
+                return ({"ok": True, "door_enabled": True,
+                         "seats": {"live": 0, "cap": 4}, "park": {}}, None)
+            return (None, "TimeoutExpired: Command timed out after 15.0 s")
+
+        with patch.object(door, "_dispatch_gate_child", fake), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)):
+            out = self.call(items=["a", "b"], wait_s=0.6)
+        self.assertEqual(out["park"]["outcome"], "probe-failed")
+        self.assertEqual([r["state"] for r in out["rows"]], ["held", "held"])
+        self.assertEqual([r["reason"] for r in out["rows"]], ["door-wait"] * 2)
+        for r in out["rows"]:
+            self.assertIn("TimeoutExpired", r["detail"])   # the cause rides
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(sorted(p.name for p in self.runs.iterdir()),
+                         ["dispatch"])          # no run dir was ever made
+
 
 class Test10DirectDispatchGateLeg(_Env):
     """est-sy342.108 F1: the future-stamp clamp and the child's spacing env,
