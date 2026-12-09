@@ -20,6 +20,7 @@ _spec.loader.exec_module(_common)
 run_state = _common.run_state
 validate_graph_errors = _common.validate_graph_errors
 admission_ledger_errors = _common.admission_ledger_errors   # #85: the artifact-admission guard
+amend_record_ownership_errors = _common.amend_record_ownership_errors   # est-sy342.68: cross-revision record owner
 efp = _common.efp
 jload = _common.jload
 amend_preview = _common.amend_preview
@@ -369,6 +370,12 @@ def _validation_error(graph, run_dir=None):
     # measure them in (amend, and validate given run_id); the 1:1 structural law
     # always runs.
     errs.extend(admission_ledger_errors(graph, run_dir=run_dir))
+    # est-sy342.68: the cross-revision record-ownership guard composes HERE too —
+    # it needs the run dir (the committed graph, the amends timeline, the record
+    # files) and therefore bites exactly the paths that pass a run_dir: amend
+    # and validate-with-run_id. Run/submit/save pass run_dir=None and are never
+    # gated by a history they do not have.
+    errs.extend(amend_record_ownership_errors(graph, run_dir=run_dir))
     if not errs:
         return None
     # z79: every rejection row carries `example` (structured accepting fragment
