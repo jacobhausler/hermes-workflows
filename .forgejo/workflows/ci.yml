@@ -107,7 +107,8 @@ jobs:
           FORGE_TOKEN: ${{ github.token }}
         run: |
           python3 .forgejo/scripts/ci_plan.py --event "$GITHUB_EVENT_NAME" \
-            --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --api "$GITHUB_SERVER_URL" \
+            --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --api "$GITHUB_SERVER_URL/api/v1" --server "$GITHUB_SERVER_URL" \
             --token "$FORGE_TOKEN" --ref "$GITHUB_REF" \
             --pr "${{ github.event.pull_request.number }}" \
             --before "${{ github.event.before }}" \
