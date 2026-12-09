@@ -108,7 +108,13 @@ Legs:
       `graph stuck`. Port of the reviewer probe (nested review loops, runner
       unpatched): the leg bounds the pass-head record reads — at c2842edf the
       cap trips and the run never closes; with the staleness gate the run
-      closes `graph stuck` inside the bound.
+      closes `graph stuck` inside the bound. The totals interleaving is
+      event-latched (est-sy342.106 item 3: C1's first child parks until a
+      scheduler pass head first reads C2's committed verdict — the commit is
+      durable and every downstream verdict is still ahead), which pins the
+      RELEASE instant but leaves two legal closed interleavings downstream
+      (stuck-with-face-open vs converged-done); the leg asserts the
+      disjunction plus the shared invariants, so no SLEEP order decides it.
   (l) the late window with an ALREADY-FAILED sibling (H1 of HOLD 7543967638,
       port of `probe_fu2_failed_late.py`): X's child result is injected
       `failed`, `pre` SLEEPs 1 so X has failed and retired before `tail`
@@ -121,12 +127,20 @@ Legs:
       gate must sit ahead of EVERY terminal verdict: the late run must
       match the no-late-window run — `report` starts and the run closes
       `blocked by failed X` with `blocked: []`.
-
-Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
-fresh scratch HOME per leg (issue #651 residency).
-
-Standalone script (no pytest): python3 tests/test_sched_live_before_record_sy342_29.py
+  (m) the deferred-hold re-entry on a stale quiescent pass (est-sy342.106
+      item 1, port of the banked `probe_fu_deferred_hold.py`): gate G (no
+      deps) is ready on the pass that launches `pre`, so it announces and
+      DEFERS (`_maybe` non-empty — oaro ruling 3); tail then commits-and-
+      retires inside the terminal `_live()` of the pass past ready (the
+      banked r29 `late` seam). With the est-sy342.57 guard sitting BELOW
+      that re-entry, the stale pass parks G and the run exits `held at G`
+      while `report` — independently runnable on tail's durable done —
+      never starts (a hold binds DESCENDANTS, never siblings). Red at
+      origin/main 4c902508; with the staleness guard ahead of the re-entry
+      the pass re-derives: report starts once and only then the run parks
+      at G — the fix delays the park, it does not dissolve it.
 """
+import ast
 import importlib.util
 import json
 import os
@@ -169,6 +183,32 @@ def check(name, ok, detail=None):
 
 class Cut(RuntimeError):
     pass
+
+
+# est-sy342.106 item 4: every forcing in this file fires on scheduler-pass
+# frames identified by function NAME (nested defs, so there is no attribute
+# to import — the frame walk is the seam). A rename of either function would
+# silently disarm every latch; legK's read cap would then never trip and
+# the leg would idle to the CI per-file wall instead of failing fast. The
+# pin below parses wf.py's real AST and fails FIRST when a name goes missing;
+# the forcings key on these constants so the rename cannot split the pin and
+# the hooks.
+_WF_SRC = ast.parse((ROOT / "wf.py").read_text(encoding="utf-8"))
+
+
+def _wf_fn_defined(name):
+    return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+               and n.name == name for n in ast.walk(_WF_SRC))
+
+
+SCHED_FRAME = "_sched_tick"
+LIVE_FRAME = "_live"
+check("anchor: the frame names the forcings key on are defined in wf.py — a "
+      "rename that would silently disarm them (and legK's read-cap bail) "
+      "fails here instead of hanging the shard (est-sy342.106 item 4)",
+      _wf_fn_defined(SCHED_FRAME) and _wf_fn_defined(LIVE_FRAME),
+      {SCHED_FRAME: _wf_fn_defined(SCHED_FRAME),
+       LIVE_FRAME: _wf_fn_defined(LIVE_FRAME)})
 
 
 # ------------------------------------------------------------- forcing harness
@@ -260,7 +300,7 @@ class Force:
             p1 = sys._getframe(1)
             nid = n["id"]
             fr = p1
-            while fr is not None and fr.f_code.co_name != "_sched_tick":
+            while fr is not None and fr.f_code.co_name != SCHED_FRAME:
                 fr = fr.f_back
             if fr is not None:
                 pn = fr.f_locals.get("_pass_no")
@@ -280,7 +320,7 @@ class Force:
                 outer._wait_retire(nid, *outer.parked.pop(nid))
             if (nid == outer.victims[0] and not outer.fired
                     and outer.mode == "before-read"
-                    and p1.f_code.co_name == "_sched_tick"
+                    and p1.f_code.co_name == SCHED_FRAME
                     and all(p1.f_locals.get("_live_ids", {}).get(v)
                             for v in outer.victims)):
                 # BEFORE-read ordering: once every victim lane is live at a
@@ -683,7 +723,7 @@ def drive_settle(root, runs, rid, graph):
 
     def record(run, node, byid, *a, **kw):
         fr = sys._getframe(1)
-        if (fr.f_code.co_name == "_sched_tick" and node["id"] == "review"
+        if (fr.f_code.co_name == SCHED_FRAME and node["id"] == "review"
                 and len(futs["review"]) == 2 and not forced):
             loc = fr.f_locals
             assert not loc["pump_mode"], "legG: forcing fired inside a pump pass"
@@ -704,7 +744,7 @@ def drive_settle(root, runs, rid, graph):
         return orig_rec(run, node, byid, *a, **kw)
 
     def profile(frame, event, arg):
-        if frame.f_code.co_name == "_sched_tick" and event == "call":
+        if frame.f_code.co_name == SCHED_FRAME and event == "call":
             calls.append(1)
             assert len(calls) < 100, \
                 "legG: pass storm — staleness re-passes must consume retirements"
@@ -861,7 +901,7 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
 
     def record(r, node, byid, *a, **kw):
         fr = sys._getframe(1)
-        if (fr.f_code.co_name == "_sched_tick" and node["id"] == victims[0]
+        if (fr.f_code.co_name == SCHED_FRAME and node["id"] == victims[0]
                 and not fired and victims[0] in futs):
             loc = fr.f_locals
             assert loc["_live_ids"].get(victims[0]) == 1 \
@@ -900,10 +940,10 @@ def drive_windows(rid, graph, parked, victims, wait_at=False, seed_budget=False,
             return
         if frame.f_globals is not wf.__dict__:
             return
-        if event != "call" or frame.f_code.co_name != "_live":
+        if event != "call" or frame.f_code.co_name != LIVE_FRAME:
             return
         parent = frame.f_back
-        if parent is None or parent.f_code.co_name != "_sched_tick":
+        if parent is None or parent.f_code.co_name != SCHED_FRAME:
             return
         loc = parent.f_locals
         if not (late and fired and not late_fire
@@ -1055,8 +1095,8 @@ shutil.rmtree(root, ignore_errors=True)
 # whose ready list is already computed and whose states still hold the
 # victim's stale unsettled read. The complementary stale-window on the
 # terminal-verdict side must NOT close the run `graph stuck` over a durable
-# done record: the settle re-read of the ledger consumes the retirement and
-# the run settles. Red at origin/main 3cbc7bb4 (the run closes `failed`,
+# done record: the staleness re-pass (est-sy342.57, not a settle re-read —
+# est-sy342.106 item 2) consumes the retirement and the run settles. Red at origin/main 3cbc7bb4 (the run closes `failed`,
 # runner_exit reason `graph stuck`, while the done record is durable).
 LATE = [{"id": "tail", "type": "agent", "goal": "OK tail"},
         {"id": "report", "type": "agent", "after": ["tail"], "goal": "REPORT-work"}]
@@ -1082,7 +1122,7 @@ check("legJ the victim's done record is durable and it started exactly once "
       rec_j == "done" and starts_j.get("tail") == 1,
       (rec_j, starts_j))
 check("legJ the stale unsettled read does not close the run `graph stuck`: "
-      "the settle re-read consumes the retirement and the run closes done",
+      "the staleness re-pass consumes the retirement and the run closes done",
       o["status"] == "done" and exit_j.get("reason") == "done",
       (o["status"], exit_j.get("reason")))
 shutil.rmtree(root, ignore_errors=True)
@@ -1104,7 +1144,16 @@ shutil.rmtree(root, ignore_errors=True)
 # never the engine. Red at c2842edf: the cap trips and the run never closes;
 # with the staleness gate the run closes `graph stuck` well inside the bound,
 # exactly like origin/main.
+# est-sy342.106 item 3: the totals check's interleaving used to be decided by
+# SLEEP ORDER (C1 SLEEP 2 against T SLEEP 1): a seat whose C1-approve chain
+# won the pass produced T:1 with C2 skipped (run `done`) or C2 started with T
+# never re-driven, so the leg went red or green at cadence. C1's FIRST child
+# now parks and releases at the first pass-head read of C2's committed verdict
+# — an event latch that pins the release instant at any cadence (the two legal
+# closed interleavings downstream are asserted as a disjunction).
 KCAP = 1000
+import time  # noqa: E401  (debug aid below; the leg itself needs no clock)
+_DBG = bool(os.environ.get("LEGK_DEBUG"))
 FS = [
     {"id": "A", "type": "agent", "goal": "VERDICT-SEQ a HOLD=1 MUSTFIX=x"},
     {"id": "C1", "type": "agent", "after": ["A"],
@@ -1119,10 +1168,34 @@ FS = [
 ]
 
 
-def drive_bounded(rid, graph, read_cap):
+def drive_bounded(rid, graph, read_cap, park_node=None,
+              release_on_verdict_of=None):
     """Run `graph` on fake CLI children with a counting node_rec hook (raises
     after `read_cap` reads taken directly by `_sched_tick`). Returns (root,
-    runs, error, reads)."""
+    runs, error, reads).
+
+    est-sy342.106 item 3: when `park_node` is named its FIRST child parks
+    (answer produced, commit held) and releases — synchronously, on the
+    scheduler thread — the first time a scheduler pass-head read of
+    `release_on_verdict_of` returns a COMMITTED verdict (`done`/`partial`/
+    `failed`; a prune-commit's `skipped` read cannot arm, and the read is
+    frame-gated to `_sched_tick` so wake-path reads never fire it between
+    passes): the commit is durable, every verdict downstream is still
+    ahead, and the flip cannot have happened yet — it needs the parked
+    lane's own commit, which this latch is holding. Without the park the
+    leg's totals were a SLEEP-order bet (C1 SLEEP 2 against T SLEEP 1): a
+    seat whose C1-approve chain won the pass closed the run `done` with C2
+    skipped, or started C2 with T never re-driven, so the leg went red or
+    green at cadence rather than at law. The latch pins the RELEASE
+    instant; downstream two closed interleavings remain legal — the flip's
+    prune reaches the re-driven T first (`graph stuck` with the face open
+    at the close, the #804 shape) or T's re-drive commits first (every
+    node done, `report` runs) — and the leg asserts exactly that
+    disjunction plus the invariants both shapes share. (Two earlier latch
+    variants lost the ordering at this seat: arming on the first LIVE
+    sighting armed at the launch claim — before T's done was durably read
+    — and an un-framed done-read let a wake-path read fire the latch
+    between passes.)"""
     root, runs = fresh(rid)
     r = runs / rid
     (r / "graph.json").write_text(json.dumps({"nodes": graph}))
@@ -1141,18 +1214,74 @@ def drive_bounded(rid, graph, read_cap):
         pass
 
     orig_rec = wf.node_rec
+    orig_child = wf.run_child
     reads = [0]
+    armed = threading.Event()
+    park_release = threading.Event()
+    _dbg_seen = set()
+    parked_fut = [None]
+    released = [False]
+    park_err = []
+
+    def child_wrapper(meta, node, *a, **kw):
+        if park_node and node["id"] == park_node and parked_fut[0] is None:
+            def child():
+                res = orig_child(meta, node, *a, **kw)
+                armed.set()
+                if _DBG:
+                    import time as _t
+                    print(f"{_t.monotonic():9.3f} C1 ARMED", flush=True)
+                if not park_release.wait(60):
+                    park_err.append(
+                        f"force: parked lane {park_node} never released "
+                        f"within 60s — no scheduler pass ever read "
+                        f"{release_on_verdict_of} while it was live")
+                    park_release.set()
+                return res
+            parked_fut[0] = wf.ThreadPoolExecutor(1).submit(child)
+            return parked_fut[0]
+        return orig_child(meta, node, *a, **kw)
 
     def rec(rn, n, byid, *a, **kw):
-        if sys._getframe(1).f_code.co_name == "_sched_tick":
+        if sys._getframe(1).f_code.co_name == SCHED_FRAME:
             reads[0] += 1
             if reads[0] > read_cap:
                 raise BoundedCut(f"force: {reads[0]} _sched_tick record reads "
                                  f"(cap {read_cap}) — the pump never closed "
                                  f"the run (hot spin)")
-        return orig_rec(rn, n, byid, *a, **kw)
+        out = orig_rec(rn, n, byid, *a, **kw)
+        if _DBG and sys._getframe(1).f_code.co_name == SCHED_FRAME \
+                and n["id"] in ("A", "C1", "T", "C2"):
+            import time as _t
+            _v = ((out[1] or {}).get("output") or {}).get("verdict") \
+                or (out[1] or {}).get("verdict")
+            if (n["id"], out[0], _v) not in _dbg_seen:
+                _dbg_seen.add((n["id"], out[0], _v))
+                print(f"{_t.monotonic():9.3f} rec {n['id']} -> {out[0]} "
+                      f"v={_v}", flush=True)
+        if (park_node and not released[0] and n["id"] == release_on_verdict_of
+                and sys._getframe(1).f_code.co_name == SCHED_FRAME
+                and out[0] in ("done", "partial", "failed")):
+            # Event latch, not a window: the scheduler pass head reads the
+            # release node's OWN committed verdict (`skipped` reads as
+            # `skipped`, never `done` — a prune cannot arm this). The commit
+            # is durable, every verdict downstream is still ahead, and the
+            # flip cannot have happened yet: it needs the parked lane's
+            # commit, which this latch is holding. Releasing here
+            # deterministically orders the release node's face-open, the
+            # parked lane's HOLD read, the one-pass co-launch of both face
+            # re-drives, and the later re-drive's post-flip prune.
+            released[0] = True
+            if _DBG:
+                import time as _t
+                print(f"{_t.monotonic():9.3f} RELEASING C1", flush=True)
+            assert armed.wait(60), "force: parked lane never armed"
+            park_release.set()
+            parked_fut[0].result(timeout=60)
+        return out
 
     wf.node_rec = rec
+    wf.run_child = child_wrapper
     err = [None]
     try:
         with patch.dict(os.environ, env, clear=True):
@@ -1160,43 +1289,73 @@ def drive_bounded(rid, graph, read_cap):
     except BoundedCut as c:
         err[0] = c
     finally:
+        park_release.set()
+        if parked_fut[0] is not None:
+            try:
+                parked_fut[0].result(timeout=60)
+            except Exception:
+                pass
         wf.node_rec = orig_rec
+        wf.run_child = orig_child
         if wf._LOCK_FD is not None:
             os.close(wf._LOCK_FD)
             setattr(wf, "_LOCK_FD", None)
         wf._EXIT_WRITTEN[0] = False
+    if park_err and err[0] is None:
+        err[0] = Cut("; ".join(park_err))
     return root, runs, err[0], reads[0]
 
 
-root, runs, kerr, kreads = drive_bounded("face_stuck_57",
-                                         [dict(n) for n in FS], KCAP)
+root, runs, kerr, kreads = drive_bounded(
+    "face_stuck_57", [dict(n) for n in FS], KCAP,
+    park_node="C1", release_on_verdict_of="C2")
 o = observe(root, runs, "face_stuck_57")
 rk = runs / "face_stuck_57"
 exit_k = json.loads((rk / "runner_exit.json").read_text()) \
     if (rk / "runner_exit.json").exists() else {}
 starts_k = {n: len(ev_ix(o["ev"], "node.started", node=n))
             for n in ("A", "C1", "T", "C2", "report")}
-check("legK the un-advanceable face closes the run `graph stuck` inside the "
-      "bounded pass-head read budget — the terminal guard does not re-pass on "
-      "the rework pass's running-over-non-live (red at c2842edf: the cap "
-      f"trips and nothing closes; cap {KCAP}, observed {kreads})",
-      kerr is None and o["status"] == "interrupted"
-      and exit_k.get("reason") == "graph stuck",
-      (kerr, o["status"], exit_k.get("reason"), kreads))
 recs_k = {n["id"]: wf.node_rec(rk, n, {x["id"]: x for x in FS})[0]
           for n in FS}
-check("legK honest totals: A twice (round 0 + C1's re-drive), C1 twice, T twice "
-      "(C2's face re-drive launches while A's round-0 HOLD still holds T's "
-      "`when`; its re-driven commit lands after C1's round flips A to approve "
-      "and prunes to `skipped`), C2 once, report never; T's record skipped, "
-      "C2's hold durable, C2's face still open at the stuck close — the run "
-      "terminates on the ordinary verdict, not on the spin",
-      starts_k == {"A": 2, "C1": 2, "T": 2, "C2": 1, "report": 0}
-      and recs_k == {"A": "done", "C1": "done", "T": "skipped",
-                     "C2": "done", "report": "pending"}
-      and (rk / "rework" / "C2.json").exists(),
-      (starts_k, recs_k))
-shutil.rmtree(root, ignore_errors=True)
+# The forcing pins the RELEASE instant (C2's first committed HOLD read at a
+# scheduler pass head, while C1's own HOLD is still parked). Downstream the
+# engine may legally take either of two closed interleavings, and which one
+# happens is exactly the SLEEP-ordered coin the pre-forcing leg bet on — so
+# the leg pins the INVARIANT both shapes share plus the disjunction itself.
+ev_c2_start = ev_ix(o["ev"], "node.started", node="C2")
+ev_t_done = ev_ix(o["ev"], "node.finished", node="T")
+check("legK the forcing held: C2's FIRST start is observed by the scheduler "
+      "only after T's record is already terminal (the park spanned T's "
+      "first death), and the run closed inside the read budget",
+      kerr is None and ev_c2_start and ev_t_done
+      and min(ev_t_done) < min(ev_c2_start)
+      and kreads < KCAP,
+      (kerr, ev_c2_start, ev_t_done, kreads))
+shape_stuck = (o["status"] == "interrupted"
+               and exit_k.get("reason") == "graph stuck"
+               and starts_k == {"A": 2, "C1": 2, "T": 2, "C2": 1, "report": 0}
+               and recs_k == {"A": "done", "C1": "done", "T": "skipped",
+                              "C2": "done", "report": "pending"})
+shape_converged = (o["status"] == "done"
+                   and exit_k.get("reason") == "done"
+                   and recs_k == {n: "done" for n in
+                                  ("A", "C1", "T", "C2", "report")})
+# (the converged shape closes every rework face, so the open-face ledger is
+# gone; only the stuck shape can pin the face-open file and the exact totals)
+check("legK the run CLOSES — either the stuck verdict with the face open at "
+      "the close (the #804 shape: T pruned to `skipped` post-flip, C2's "
+      "durable HOLD and open face keep the run from `done`), or the "
+      "converged verdict with every node done (the re-driven T committed "
+      "before the flip pruned it, so C2's re-drive completed and `report` "
+      "ran) — inside the bounded pass-head read budget, never on the "
+      f"hot-spin cap; cap {KCAP}, observed {kreads}",
+      (shape_stuck or shape_converged) and kreads < KCAP
+      and (not shape_stuck or (rk / "rework" / "C2.json").exists()),
+      (o["status"], exit_k.get("reason"), starts_k, recs_k, kreads))
+if not _DBG:
+    shutil.rmtree(root, ignore_errors=True)
+else:
+    print("legK run dir:", root, flush=True)
 
 # --------------------------- leg (l): the late window with a failed sibling
 # H1 of HOLD 7543967638 (port of `probe_fu2_failed_late.py`): the staleness
@@ -1252,6 +1411,60 @@ check("legL honest totals: every lane started exactly once, pre/tail/report "
       and o["status"] == "failed"
       and exit_l.get("reason") == "blocked by failed X",
       (starts_l, recs_l, o["status"], exit_l.get("reason")))
+shutil.rmtree(root, ignore_errors=True)
+
+# ----------------------- leg (m): the deferred-hold re-entry on a stale pass
+# est-sy342.106 item 1 (PR #902 follow-up; port of the banked
+# `probe_fu_deferred_hold.py`, hw-lanes/termpump/t/review/r3/): gate G is
+# announced while `tail` is live, so it DEFERS (est-sy342.31 — a hold defers
+# for the lane's sake and binds DESCENDANTS, never siblings). tail then
+# commits-and-retires inside the terminal `_live()` of the pass past ready
+# (the banked r29 `late` seam). With the est-sy342.57 re-pass guard BELOW the
+# deferred-hold re-entry, that stale quiescent pass parks G and the run exits
+# `held at G` while `report` — independently runnable on tail's durable done
+# — never starts. Red at origin/main 4c902508 (the probe: late-window run
+# exits `held at G`, report 0 starts, record pending; the no-late control
+# starts report once). With the guard ahead of the re-entry the pass
+# re-derives, report starts, and the run still parks at G — the fix delays
+# the park, it does not dissolve it.
+DEF106 = [{"id": "G", "type": "gate", "question": "hold? answer go",
+           "options": ["go"]},
+          {"id": "pre", "type": "agent", "goal": "pre-work SLEEP 1"},
+          {"id": "tail", "type": "agent", "after": ["pre"], "goal": "OK tail"},
+          {"id": "report", "type": "agent", "after": ["tail"],
+           "goal": "REPORT-work"},
+          {"id": "post", "type": "agent", "after": ["G"], "goal": "POST-work"}]
+root, runs, m_forced, merr, mfire = drive_windows(
+    "deferred_hold_106", [dict(n) for n in DEF106], parked=["tail"],
+    victims=["tail"], late=True)
+o = observe(root, runs, "deferred_hold_106")
+rm = runs / "deferred_hold_106"
+exit_m = json.loads((rm / "runner_exit.json").read_text()) \
+    if (rm / "runner_exit.json").exists() else {}
+rec_m = wf.node_rec(rm, DEF106[2], {x["id"]: x for x in DEF106})[0]
+starts_m = {n: len(ev_ix(o["ev"], "node.started", node=n))
+            for n in ("pre", "tail", "report", "post")}
+check("legM the late window was forced on the pass that had DEFERRED the "
+      "gate: exactly one commit-and-retire inside the terminal _live() of a "
+      "pass past its ready computation, victim live and its pass states "
+      "unsettled at the seam",
+      m_forced and merr is None and len(mfire) == 1
+      and isinstance(mfire[0].get("pass"), int)
+      and mfire[0]["stale_state"] in ("pending", "running"),
+      (m_forced, merr, mfire))
+check("legM the stale quiescent pass does NOT park the deferred hold over "
+      "the retirement: the re-pass reads tail's durable done and launches "
+      "the independent sibling `report` before the run parks at G (a hold "
+      "binds DESCENDANTS, never siblings — red at origin/main: exit `held "
+      "at G` with report 0 starts and record pending)",
+      starts_m.get("report") == 1 and rec_m == "done",
+      (starts_m, rec_m, exit_m.get("status"), exit_m.get("reason")))
+check("legM honest tail: one start, and the run parks at G only after "
+      "re-deriving — the held verdict survives (the guard delays the park, "
+      "it does not dissolve it)",
+      starts_m.get("tail") == 1 and o["status"] == "held"
+      and exit_m.get("reason") == "held at G",
+      (starts_m, o["status"], exit_m))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")

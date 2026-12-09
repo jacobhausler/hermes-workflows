@@ -17599,25 +17599,6 @@ def main(run_id):
             # unwinds. Finalizing here would fail a run whose only live node
             # is a gate polling inside its own park.
             return "pass"
-        if _deferred_holds:
-            # A hold that deferred for live lanes re-enters its park point the
-            # moment the run goes quiescent — SAME park, SAME laws: an answer
-            # that landed meanwhile commits like any release; the efp-seeded
-            # held marker carries the dwell clock; the owner wake folds on its
-            # dedup key. (Machine gates never defer: they park inline with the
-            # pump.)
-            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
-                        and states.get(n["id"]) == "pending"), None)
-            if _dh is not None:
-                _deferred_holds.discard(_dh["id"])
-                _ans = gate_answer_valid(run, _dh, rs.byid)
-                if _ans is not None:
-                    _gate_release_commit(run, _dh, rs.byid, _ans)
-                    continue
-                _r = park_gate(run, _dh, rs.byid, consume_markers, kind="hold")
-                if _r == "stopped": return "stopped"
-                if _r == "held": return f"held at {_dh['id']}"
-                continue
         # est-sy342.57: the complementary stale-window on the terminal-verdict
         # side. A lane live at its own sample can retire AFTER this pass's
         # ready/re-pass check (the retirement the est-sy342.29 re-pass guard
@@ -17641,8 +17622,34 @@ def main(run_id):
         # was-live on the pass where it retires and re-passes once; on the
         # next pass it is no longer was-live and falls through to the
         # ordinary verdict, exactly as before.
+        # est-sy342.106: "EVERY terminal verdict" includes the deferred-hold
+        # re-entry below — that park is itself a terminal decision, and a
+        # stale quiescent pass that takes it exits `held at <gate>` while
+        # independent siblings the fresh ledger shows runnable never start
+        # (a hold binds DESCENDANTS, never siblings — the oaro ruling that
+        # block cites). The bound argument is unchanged: every re-pass
+        # consumes a real retirement.
         if _retired_after_sample():
             continue
+        if _deferred_holds:
+            # A hold that deferred for live lanes re-enters its park point the
+            # moment the run goes quiescent — SAME park, SAME laws: an answer
+            # that landed meanwhile commits like any release; the efp-seeded
+            # held marker carries the dwell clock; the owner wake folds on its
+            # dedup key. (Machine gates never defer: they park inline with the
+            # pump.)
+            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+                        and states.get(n["id"]) == "pending"), None)
+            if _dh is not None:
+                _deferred_holds.discard(_dh["id"])
+                _ans = gate_answer_valid(run, _dh, rs.byid)
+                if _ans is not None:
+                    _gate_release_commit(run, _dh, rs.byid, _ans)
+                    continue
+                _r = park_gate(run, _dh, rs.byid, consume_markers, kind="hold")
+                if _r == "stopped": return "stopped"
+                if _r == "held": return f"held at {_dh['id']}"
+                continue
         _ab = _abort_flag(run)
         if _ab:
             # WF-GRAFT-4: the persisted abort flag is checked FIRST at this
