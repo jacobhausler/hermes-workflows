@@ -2,7 +2,8 @@
 """Forgejo CI lane contract (est-mwm7b): .forgejo/workflows/ci.yml mirrors the
 GitHub gates on the estate runner without any hosted action.
 
-Pins: every CI job names the SAME digest-pinned hw-ci image; the shard matrix
+Pins: jobs run host-mode in the dispatched hw-ci image and assert its baked
+pin; ledgers travel through the forge registry, not a host bind; the shard matrix
 is exactly range(SHARDS) and the lane names agree; the build job reads the core
 pin from .github/workflows/ci.yml with the same expression every CI job uses to
 assert it; `gates` merges every lane, demands plugin-contract by name; no `uses:`
@@ -30,11 +31,11 @@ ci = CI.read_text(encoding="utf-8")
 img = IMG.read_text(encoding="utf-8")
 gh = GH.read_text(encoding="utf-8")
 
-images = re.findall(r"^\s+image: (\S+)$", ci, re.M)
-check("three CI jobs name an image", len(images) == 3, repr(images))
-check("one image across all CI jobs", len(set(images)) == 1, repr(set(images)))
-check("image is digest-pinned", all(re.fullmatch(r"\S+/hw-ci@sha256:[0-9a-f]{64}", i) for i in images),
-      repr(images))
+# Host mode: forgejo-dispatch (haus/ops) runs each job as one Nomad alloc of
+# the digest-pinned hw-ci image, so no job here names a container; the baked
+# pin assertion below is what ties the run to the right image.
+check("no job container (jobs run in the dispatched image)", re.search(r"^\s+container:", ci, re.M) is None)
+check("no host bind for ledgers (jobs can land on different hosts)", "/runs" not in ci)
 
 shards = int(re.search(r'^\s+SHARDS: "(\d+)"$', ci, re.M).group(1))
 matrix = re.search(r"shard: \[([0-9, ]+)\]", ci).group(1)
@@ -42,7 +43,9 @@ check("matrix is exactly range(SHARDS)", [int(x) for x in matrix.split(",")] == 
       matrix)
 check("lane name carries SHARDS", f"/{shards})" in ci)
 check("shard runs suite.py --shard I/SHARDS",
-      "scripts/suite.py . \"$OUT\" --shard ${{ matrix.shard }}/$SHARDS" in ci)
+      'scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS' in ci)
+check("every lane publishes its ledger, pass or fail, and gates fetches each",
+      ci.count("api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID") == 2 and "Publish the shard ledger (pass or fail)" in ci)
 check("gates merges every lane", "seq 0 $((SHARDS - 1))" in ci and "--merge $dirs" in ci)
 check("gates needs both legs and demands plugin-contract",
       "needs: [gates-shard, plugin-contract]" in ci
@@ -50,7 +53,7 @@ check("gates needs both legs and demands plugin-contract",
 check("the required check is still named gates", re.search(r"^  gates:\n    name: gates$", ci, re.M) is not None)
 
 pin_expr = r"sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml"
-check("every CI job asserts the image pin", ci.count(pin_expr) == 2 and ci.count("HWCI_HERMES_PIN") >= 2)
+check("every CI job asserts the image pin", ci.count(pin_expr) == 2 and ci.count("$(cat /etc/hwci-hermes-pin)") == 2)
 check("image build reads the same pin", pin_expr in img)
 m = re.search(r"^  HERMES_PIN: ([0-9a-f]{40})", gh, re.M)
 check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it", m is not None)
@@ -63,6 +66,17 @@ for path in sorted((ROOT / ".forgejo" / "workflows").glob("*.yml")):
     want = {"hwci-build"} if path == IMG else {"hwci"}
     check(f"{path.name}: runs on {sorted(want)} only",
           set(re.findall(r"runs-on: (\S+)", text)) == want)
+
+import datetime as _dt  # noqa: E402
+sys.path.insert(0, str(ROOT / ".forgejo" / "scripts"))
+import ledger_sweep  # noqa: E402
+_now = _dt.datetime(2026, 12, 9, tzinfo=_dt.timezone.utc)
+_rows = [{"name": "hw-ci-ledgers", "version": "800", "created_at": "2026-12-07T00:00:00Z"},
+         {"name": "hw-ci-ledgers", "version": "801", "created_at": "2026-12-08T12:00:00Z"},
+         {"name": "other", "version": "1", "created_at": "2026-01-01T00:00:00Z"}]
+check("ledger sweep picks only this package's day-old versions",
+      ledger_sweep.stale(_rows, "hw-ci-ledgers", _now) == ["800"] and ledger_sweep.stale(None, "x", _now) == [])
+check("gates sweeps with the forge-only helper", "python3 .forgejo/scripts/ledger_sweep.py" in ci)
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402

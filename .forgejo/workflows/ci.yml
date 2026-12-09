@@ -1,20 +1,27 @@
 # Forgejo CI for hermes-workflows (est-mwm7b): the same gates as
-# .github/workflows/ci.yml, on the estate's own runner (label `hwci`: saidin
-# first, failing back to haus-ubuntu or rhuidean; 16 slots, each job container
-# capped at 1.5 CPUs / 4 GB by the runner).
+# .github/workflows/ci.yml, on estate compute.
+#
+# Where it runs: every job here is ONE Nomad batch allocation. The
+# forgejo-dispatch service (haus/ops) sees the waiting job, registers an
+# ephemeral runner for exactly that job, and dispatches the Nomad job
+# forgejo-job, which runs `forgejo-runner one-job` in host mode inside the
+# digest-pinned hw-ci image (.forgejo/image/). Nomad places it — saidin first,
+# failback haus-ubuntu then rhuidean — and reserves its CPU/memory (1.5 saidin
+# cores, 4 GiB, at most 16 at once). So a job's steps run directly in the image
+# as uid 1000: no job container, no docker socket.
 #
 # What differs from the GitHub file, and why:
 # - 16 shard lanes, not 8. The suite is serial within a lane and the lanes are
-#   its only parallelism (suite.py header), so wall clock ~ setup + suite/N;
-#   GitHub's free plan caps a repo at 20 concurrent jobs, this runner at 16.
-# - No setup-* or clone/install steps: the hw-ci image (.forgejo/image/) bakes
-#   python 3.14, node 22, uv, gh and the pinned core, so a lane starts at the
-#   checkout. Every job asserts the image's HWCI_HERMES_PIN equals the
-#   HERMES_PIN in .github/workflows/ci.yml, so a re-pin without a rebuild is red.
-# - No GitHub-hosted actions at all: checkout is a plain exact-sha git fetch,
-#   and the shard ledgers travel through the runner host's /runs bind (one
-#   runner daemon, so a whole run is on one host) instead of artifact actions.
-#   `gates` deletes its run's dir on success; dirs older than a day are swept.
+#   its only parallelism (suite.py header), so wall clock ~ setup + suite/N.
+# - No setup-* or clone/install steps: hw-ci bakes python 3.14, node 22, uv, gh
+#   and the pinned core. Every job asserts the image's baked pin
+#   (/etc/hwci-hermes-pin) equals the HERMES_PIN in .github/workflows/ci.yml, so
+#   a re-pin without a rebuild is red instead of testing a stale core.
+# - No hosted actions at all: checkout is a plain exact-sha git fetch, and the
+#   shard ledgers travel through the forge's own generic package registry
+#   (hw-ci-ledgers/<run id>/shard-N.tgz), because a run's jobs can land on
+#   different hosts. `gates` deletes its run's ledgers when green and sweeps
+#   any older than a day, so the store stays bounded.
 # - The once-per-run legs (plugin validate, desktop ESM parse, scrub audit)
 #   run once in `plugin-contract` instead of once per lane.
 # The check named `gates` stays the required check; shard lanes are
@@ -34,17 +41,13 @@ concurrency:
 
 env:
   SHARDS: "16"
+  LEDGERS: hw-ci-ledgers
 
 jobs:
   gates-shard:
     name: gates-shard (${{ matrix.shard }}/16)
     runs-on: hwci
     timeout-minutes: 20
-    container:
-      image: git.hausler.cc/haus/hw-ci@sha256:6012ddd78983c0f74b03879ed95cc6f8f6e4f218ca762c8adfc1a087e4ce4c2e
-      credentials:
-        username: forge_api_bot
-        password: ${{ secrets.FJ_ESTATE_TOKEN }}
     strategy:
       fail-fast: false
       matrix:
@@ -66,26 +69,32 @@ jobs:
       - name: Image pin equals the CI pin
         run: |
           PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
-          echo "image HWCI_HERMES_PIN=$HWCI_HERMES_PIN  ci.yml HERMES_PIN=$PIN"
-          test -n "$PIN" && test "$HWCI_HERMES_PIN" = "$PIN"
+          IMG=$(cat /etc/hwci-hermes-pin)
+          echo "image pin=$IMG  ci.yml HERMES_PIN=$PIN  host=$(uname -n) uid=$(id -u)"
+          test -n "$PIN" && test "$IMG" = "$PIN"
 
       - name: Suite shard
+        run: python3 scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS
+
+      - name: Publish the shard ledger (pass or fail)
+        if: always()
+        env:
+          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
         run: |
           set -eu
-          OUT="/runs/$GITHUB_RUN_ID/ci-out-shard-${{ matrix.shard }}"
-          rm -rf "$OUT"
-          mkdir -p "/runs/$GITHUB_RUN_ID"
-          python3 scripts/suite.py . "$OUT" --shard ${{ matrix.shard }}/$SHARDS
+          D="ci-out-shard-${{ matrix.shard }}"
+          test -d "$D" || { echo "no ledger dir (suite never started)"; exit 0; }
+          tar czf "$D.tgz" "$D"
+          URL="$GITHUB_SERVER_URL/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID/shard-${{ matrix.shard }}.tgz"
+          # a re-run of this lane replaces its own file (the registry refuses a duplicate)
+          curl -s -o /dev/null -X DELETE -H "Authorization: token $FJ" "$URL" || true
+          curl -fsS -X PUT -H "Authorization: token $FJ" --upload-file "$D.tgz" "$URL"
+          echo "published $(wc -c < "$D.tgz") bytes"
 
   plugin-contract:
     name: plugin-contract
     runs-on: hwci
     timeout-minutes: 10
-    container:
-      image: git.hausler.cc/haus/hw-ci@sha256:6012ddd78983c0f74b03879ed95cc6f8f6e4f218ca762c8adfc1a087e4ce4c2e
-      credentials:
-        username: forge_api_bot
-        password: ${{ secrets.FJ_ESTATE_TOKEN }}
     steps:
       - name: Checkout (exact sha, no actions)
         env:
@@ -103,16 +112,18 @@ jobs:
       - name: Image pin equals the CI pin
         run: |
           PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
-          test -n "$PIN" && test "$HWCI_HERMES_PIN" = "$PIN"
+          test -n "$PIN" && test "$(cat /etc/hwci-hermes-pin)" = "$PIN"
 
       - name: Validate plugin against pinned hermes
         run: hermes plugins validate .
 
       - name: Desktop half parses (ESM)
-        run: cp desktop/plugin.js /tmp/plugin.check.mjs && node --check /tmp/plugin.check.mjs
+        run: |
+          T=$(mktemp -d)
+          cp desktop/plugin.js "$T/plugin.check.mjs" && node --check "$T/plugin.check.mjs"
 
       - name: Scrub audit (private strings)
-        run: python3 scripts/make_public.py /tmp/public-tree
+        run: python3 scripts/make_public.py "$(mktemp -d)/public-tree"
 
   gates:
     name: gates
@@ -120,11 +131,6 @@ jobs:
     if: always()
     runs-on: hwci
     timeout-minutes: 10
-    container:
-      image: git.hausler.cc/haus/hw-ci@sha256:6012ddd78983c0f74b03879ed95cc6f8f6e4f218ca762c8adfc1a087e4ce4c2e
-      credentials:
-        username: forge_api_bot
-        password: ${{ secrets.FJ_ESTATE_TOKEN }}
     steps:
       - name: Checkout (exact sha, no actions)
         env:
@@ -139,21 +145,37 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
+      - name: Fetch every shard ledger
+        # A lane that never published leaves no dir, which the merge reports
+        # as missing — the fan-in still refuses a partial run.
+        env:
+          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
+        run: |
+          set -eu
+          BASE="$GITHUB_SERVER_URL/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
+          for i in $(seq 0 $((SHARDS - 1))); do
+            if curl -fsS -H "Authorization: token $FJ" -o "shard-$i.tgz" "$BASE/shard-$i.tgz"; then
+              tar xzf "shard-$i.tgz"
+            else
+              echo "shard $i: no ledger published"
+            fi
+          done
+
       - name: Merge shard ledgers (full-contract fan-in)
         # Refuses: missing lane, incomplete done.json marker, empty ledger,
-        # duplicate rows (suite.py --merge). A lane that never ran leaves no
-        # dir, which the merge reports as missing.
+        # duplicate rows (suite.py --merge).
         run: |
           dirs=""
           for i in $(seq 0 $((SHARDS - 1))); do
-            dirs="$dirs /runs/$GITHUB_RUN_ID/ci-out-shard-$i"
+            dirs="$dirs ci-out-shard-$i"
           done
           python3 scripts/suite.py . ci-out --merge $dirs
 
       - name: Release ZIP provenance (pack + ZIP-vs-blob at the stamped rev)
         run: |
-          python3 scripts/pack.py --output /tmp/release-ship.zip
-          python3 scripts/pack.py --verify /tmp/release-ship.zip
+          Z="$(mktemp -d)/release-ship.zip"
+          python3 scripts/pack.py --output "$Z"
+          python3 scripts/pack.py --verify "$Z"
 
       - name: Demand the plugin-contract leg
         if: always()
@@ -167,8 +189,24 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_READ_TOKEN }}
         run: python3 scripts/pr_tag_audit.py --repo jacobhausler/hermes-workflows
 
-      - name: Drop this run's ledgers (green only) and sweep day-old runs
-        if: always()
+      - name: Drop this run's ledgers (green only)
+        if: success()
+        env:
+          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
         run: |
-          if [ "${{ job.status }}" = "success" ]; then rm -rf "/runs/$GITHUB_RUN_ID"; fi
-          find /runs -mindepth 1 -maxdepth 1 -type d -mtime +0 -exec rm -rf {} +
+          curl -s -o /dev/null -w "drop $GITHUB_RUN_ID: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" \
+            "$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
+
+      - name: Sweep ledgers older than a day
+        if: always()
+        env:
+          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
+        run: |
+          set -u
+          API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
+          curl -fsS -H "Authorization: token $FJ" "$API?type=generic&q=$LEDGERS&limit=50" > pkgs.json || exit 0
+          python3 .forgejo/scripts/ledger_sweep.py pkgs.json "$LEDGERS" \
+            | while read -r v; do
+                curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
+              done
+          exit 0

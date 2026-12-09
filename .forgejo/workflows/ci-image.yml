@@ -4,8 +4,8 @@
 # through the socket (docker-outside-of-docker). CI jobs on `hwci` never get a
 # docker socket: each is a Nomad batch alloc OF this image.
 # The pin comes from .github/workflows/ci.yml, the one place it is written.
-# After a push, the printed digest is the image the ops job hwci-runner pins
-# (ops/nomad/jobs/hwci-runner.nomad.hcl); every CI job asserts the image's
+# After a push, the printed digest is the image the ops dispatcher pins
+# (ops/forgejo-dispatch/config.json, profile hwci); every CI job asserts the image's
 # baked pin still equals ci.yml's HERMES_PIN.
 name: ci-image
 

@@ -30,7 +30,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /usr/local/bin/python3 /usr/bin/python3
 
-# One CI job = one Nomad batch alloc of this image (ops job hwci-runner,
+# One CI job = one Nomad batch alloc of this image (ops job forgejo-job,
 # est-mwm7b): the alloc registers an ephemeral runner and runs
 # `forgejo-runner one-job --handle` in host mode, so the job's steps execute
 # HERE, inside Nomad-reserved CPU/memory, as the unprivileged `runner` user
