@@ -47,11 +47,22 @@ This test pins, deterministically:
      daemon poller (no fake clock): the fake log shows all EIGHT fan launches
      before anything else (est-sy342.24: the leg may not pass on a runner that
      never spawned its fan); inside an aligned all-cooking window the
-     runner opens state.db <= 2x per second (pre-fix: ~8/s,
-     width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
-     stops multiplying), the fan still settles done, and /proc table probes
-     are REPORTED, not bounded — the ride-less watch walks once per spawn per
-     tick on purpose; leg D pins that floor.
+     runner's state.db connects stay under the FOLD LAW CEILING (est-sy342.95
+     replaced the old rate bet "<= 2/s", which sat BELOW the production retry
+     ceiling and flaked at 3.0-4.0/s on loaded CI hosts — five observed
+     hosted reds, two on main, green on rerun): at most 3 connects per fold
+     cycle (the bounded retry ladder leg C pins exactly) times
+     floor(window/BUDGET_CUE_POLL_S)+1 cycles that can start in any window,
+     printed with its measured margin. The leg carries a deterministic
+     in-process slow-host knob, POLL_STORM_SQLITE_FAIL=N: every state.db
+     connect in the runner raises 'database is locked' unless its attempt
+     index is a multiple of N (N=1: every fold burns the full ladder — the
+     observed CI shape), and the bound holds at every N while the
+     width-proportional fold storm (pre-fix ~8/s; h2: 24,451 -> 10,039 read
+     syscalls/s once the fold stops multiplying) breaks it. The fan still
+     settles done, and /proc table probes are REPORTED, not bounded — the
+     ride-less watch walks once per spawn per tick on purpose; leg D pins
+     that floor.
   C  SQLite-contention regression at the REAL seam (review #777 round 4): a
      REAL exclusive rollback-journal writer holds the fixture state.db while
      monitor-path cue polls open ZERO connections (the must_fix: the poll
@@ -231,24 +242,33 @@ try:
                     nowt - i, pad, nowt, nowt - i, 0) for i in range(12000)])
     c.commit(); c.close()
 
-    # probe: count state.db connects + /proc table probes inside the runner only
+    # probe: count state.db connects + /proc table probes inside the runner only.
+    # est-sy342.95: POLL_STORM_SQLITE_FAIL=N turns the runner's own connects into a
+    # DETERMINISTIC slow host — every state.db connect raises OperationalError
+    # unless its attempt index is a multiple of N (N=1: every connect fails, so
+    # every fold burns child_metrics' full 3-attempt ladder). No CPU burners, no
+    # host stress: the perturbation is in-process and countable.
     probe = tmp / "probe"
     probe.mkdir()
     (probe / "sitecustomize.py").write_text(
         "import sqlite3, os, time, json, atexit\n"
         "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]\n"
+        "_K=int(os.environ.get('POLL_STORM_SQLITE_FAIL') or 0)\n"
         "def _fl():\n"
         "    try:\n"
         "        with open(_F,'a') as f:\n"
         "            [f.write(json.dumps(e)+chr(10)) for e in _B]\n"
         "        _B.clear()\n"
         "    except OSError: pass\n"
-        "_c=sqlite3.connect\n"
+        "_c=sqlite3.connect\n_n=[0]\n"
         "def _conn(*a,**k):\n"
         "    t=str(a[0]) if a else str(k.get('database',''))\n"
         "    if 'state.db' in t:\n"
         "        _B.append({'t':time.time(),'pid':os.getpid(),'kind':'sqlite'})\n"
         "        if len(_B)>=200: _fl()\n"
+        "        if _K>0:\n"
+        "            _n[0]+=1\n"
+        "            if _K==1 or _n[0]%_K: raise sqlite3.OperationalError('database is locked')\n"
         "    return _c(*a,**k)\n"
         "sqlite3.connect=_conn\n"
         "_l=os.listdir\n"
@@ -316,12 +336,35 @@ try:
     win = [json.loads(x) for x in ev.read_text().splitlines() if x.strip()] \
         if ev.exists() else []
     win = [e for e in win if t_a <= e["t"] <= t_b and e["pid"] == p.pid]
-    opens_s = sum(1 for e in win if e["kind"] == "sqlite") / dt
+    n_opens = sum(1 for e in win if e["kind"] == "sqlite")
+    opens_s = n_opens / dt
     walks_s = sum(1 for e in win if e["kind"] == "procwalk") / dt
     print(f"  measured: syscr/s={syscr_s:.0f} state.db_opens/s={opens_s:.1f} "
           f"proc_table_probes/s={walks_s:.1f} (window {dt:.1f}s, width {n_items})")
-    check("B1 state.db opens stay <= 2/s at width 8 (pre-fix: ~8/s, width-proportional)",
-          opens_s <= 2.0, f"{opens_s:.1f}/s")
+    # est-sy342.95: B1 is a LAW CEILING, not a rate estimate. The old bet
+    # ("opens <= 2/s") sat BELOW the production retry ceiling — child_metrics
+    # folds take at most 3 connects per cycle (the bounded ladder leg C pins
+    # exactly), so ANY CI contention that made folds retry measured 3.0-4.0/s
+    # and reddened this leg five times on unrelated heads, green on rerun.
+    # A slow host moves a rate; it cannot move the ceiling: the poller sleeps
+    # BUDGET_CUE_POLL_S between folds, so at most floor(dt/POLL_S)+1 cycles
+    # can reach a window of length dt, each contributing at most the retry
+    # ladder's 3 connects. The width-proportional storm breaks this bound at
+    # ANY window length (8 monitor-path folds/cycle at width 8); the
+    # injected slow host (POLL_STORM_SQLITE_FAIL, every level) cannot.
+    _cycles = int(dt // wf.BUDGET_CUE_POLL_S) + 1     # +1: the boundary cycle
+    _b1_bound = 3 * _cycles                           # 3: the retry ladder (leg C)
+    print(f"  B1: connects={n_opens} over {dt:.2f}s = {opens_s:.1f}/s; law bound="
+          f"{_b1_bound} (cycles<={_cycles} x retry-ceil 3); margin={_b1_bound - n_opens} "
+          f"connects ({(_b1_bound - n_opens) / _b1_bound * 100:.0f}% of bound); "
+          f"injected slow host POLL_STORM_SQLITE_FAIL="
+          f"{os.environ.get('POLL_STORM_SQLITE_FAIL') or '0 (none)'}")
+    check("B1 state.db opens stay within the fold law at width 8: <= 3 connects per "
+          "fold cycle (+1 boundary cycle) over the window — the width-proportional "
+          "storm (~8/s pre-fix, one fold per capped monitor) breaks it; a slow host's "
+          "bounded retry grind cannot (est-sy342.95: replaced the <= 2/s rate bet that "
+          "flaked under CI contention)",
+          n_opens <= _b1_bound, f"connects={n_opens} bound={_b1_bound} ({opens_s:.1f}/s)")
     check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 8: 24451/s, "
           "width 20: 41650/s — the fold leg; the walk leg h2-measured ~10k/s width-flat)",
           syscr_s <= 15000, f"{syscr_s:.0f}/s")
