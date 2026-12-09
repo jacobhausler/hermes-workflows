@@ -7720,11 +7720,10 @@ def _scf_ledger_death(out, rc, ms, tclass, lane_killed):
 # other door park keeps) spawns blind rather than manufacturing a timeout.
 # The pass is loud on the run ledger as ONE `door.spacing` event carrying
 # `spacing_ms`, so the knob retunes on data. The reservation is taken as the
-# LAST act before admit (every None return of `_door_gate_wait` routes
-# through it — one gate point; the one caller that passes WITHOUT booking is
-# the no-reserve arm `_door_gate_wait(reserve=False)` — a gate that spawns
-# nothing books nothing, est-sy342.109): a typed refusal never books the pool
-# a slot,
+# LAST act before admit (every None return of `_door_gate_wait` routes through
+# it — one gate point; the ONE caller that passes without booking is the
+# no-reserve arm `_door_gate_wait(reserve=False)`: a gate that spawns nothing
+# books nothing, est-sy342.109). A typed refusal never books the pool a slot,
 # and a park cannot re-converge spawns that spacing separated; a blind pass
 # on wall pressure or a cancel during the paid wait still costs the pool the
 # reserved interval — conservative, and pressure is exactly when fewer
@@ -18332,10 +18331,10 @@ if __name__ == "__main__":
     # the runner's OWN admission laws VERBATIM — _door_enabled, _seat_pool_cap
     # (seed=None: the recorded cap, never a write), _seat_live_tickets, and
     # _door_gate_wait (the ONE gate point, with its park slice, ledger-vs-itself
-    # re-read and probe-pair spacing) — with ONE deliberate difference
-    # (est-sy342.109): the gate call is NO-RESERVE, because this process
-    # spawns nothing and the dispatched runner's own gate pass books the
-    # titled-create slot; and prints ONE JSON line
+    # re-read and probe-pair spacing). ONE deliberate difference (est-sy342.109):
+    # the gate call is NO-RESERVE, because this process spawns nothing and the
+    # dispatched runner's own gate pass books the titled-create slot. It prints
+    # ONE JSON line
     # {ok, door_enabled, seats:{live,cap}, park:{waited_s,outcome,detail}}, so
     # the batch's per-item verdicts stay the GATE's verdicts rather than a
     # batch-layer copy of them.
