@@ -92,6 +92,14 @@ ALLOW_LIST = {
     ("__init__.py", "hermes_cli.models.cached_provider_model_ids"):
         "_provider_listing and the ping child's catalog leg: except Exception -> "
         "None -> _alive_after_echo degrades to liveness: unknown, never dead/block",
+    # --- est-av3oj W3-S1 (c′): the door ASKS core for the credential half instead of
+    # keeping a second list (plan §5: the provider registry is the one place). No
+    # public plugin surface covers the picker's authenticated list.
+    ("__init__.py", "hermes_cli.model_switch_providers.list_authenticated_providers"):
+        "_credentialed_provider_catalog: except Exception -> _CRED_CATALOG_UNAVAILABLE "
+        "provenance -> _provider_door_refusal returns None (fail-open: the seat keeps "
+        "today's prefix-only rule and launches), pinned by "
+        "test_route_door_av3oj.test_unavailable_core_module_pins_the_fallback",
     # --- hermes_cli.process_identity: the Darwin-side identity probe for the
     # bd_2026-11-13-kwb core-registry handoff (process_birth: the kernel start
     # psutil reports identically in every process, #140580). No public surface
