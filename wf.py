@@ -13543,7 +13543,10 @@ def _route_hold(result, node=None, final_served=None):
     route alive at submit (`route_verified`, door-baked — absent = never proved = no
     hold, every legacy run behaves byte-identically), a KNOWN served_model that is
     neither the verified route, an alias of it, nor the node's own resolved model
-    means the child billed someone else: failed, error_class=route_unavailable.
+    means the child billed someone else. The contradiction's family name is
+    `route_unavailable`; since est-orcj9.290 (below) its post-completion face is a
+    NOTE — `route_challenge` on the committed done/partial record — never a
+    terminalization.
     Unknown served (no state.db row) is NOT a mismatch — the runner never invents
     'known' from absence (R2 law).
     route-hold escalation (w56): the opt-out this hold's OWN error text advertises
@@ -13598,9 +13601,9 @@ def _route_hold(result, node=None, final_served=None):
     result["route_challenge"] = (
         f"route_unavailable: {lead} but the door proved "
         f"{verified!r} alive at submit — core answered from another route. "
-        f"The completed work is COMMITTED with this note; to make a re-drive die "
-        f"on the route again, delete the node record first, or amend to a route "
-        f"you accept falling back on (require_route: false).")
+        f"The completed work is COMMITTED with this note; the alive-proof stays "
+        f"on the def, so a re-drive re-fires the same note. If you accept "
+        f"falling back on this route, amend the node to require_route: false.")
     # est-orcj9.290 B2: the def is NOT popped — a fan-out commits every item
     # through ONE shared def (wf.py 14028), so popping it at the first challenge
     # voided the proof for all siblings (their contradictions committed silent).

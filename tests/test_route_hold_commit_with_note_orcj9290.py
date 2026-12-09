@@ -315,6 +315,22 @@ check("F1 the door accepts a when: on meta.<node>.route_challenge (no unserved-k
       wfcommon.validate_graph_errors({"nodes": [dict(n) for n in _f1_nodes]}) == [],
       wfcommon.validate_graph_errors({"nodes": [dict(n) for n in _f1_nodes]}))
 
+# ---- C7 (est-sy342.104 F2/F3): the hold's own text names the commit-with-note era ----
+# #907 replaced the post-completion terminalization; the hold's docstring first
+# paragraph still promised "failed, error_class=route_unavailable" and the note's
+# remedy clause still advertised the pre-#907 delete-the-record trick (under
+# commit-with-note a re-drive re-fires the note, so the remedy never dies).
+_note7 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
+                        pinned())["route_challenge"]
+check("C7 F3: the note names the re-fire posture, not the delete-the-record remedy",
+      "delete the node record first" not in _note7
+      and "re-drive re-fires the same note" in _note7
+      and "require_route: false" in _note7, _note7)
+_doc7 = wf._route_hold.__doc__ or ""
+check("C7 F2: the docstring first paragraph no longer promises a terminalization",
+      "means the child billed someone else: failed" not in _doc7
+      and "route_challenge" in _doc7, _doc7[:400])
+
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
                                                      "provider": "vendor-a", "model": "other-model"}, 5)
