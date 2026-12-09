@@ -50,6 +50,11 @@ SEATS = HOME / "seats"
 os.environ["HERMES_HOME"] = str(HOME)
 os.environ["WF_RUNS_ROOT"] = str(RUNS)
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
+# A lane shell may itself be gateway-served (it then carries HERMES_SESSION_ID, and the
+# depth gate's session join would read the ESTATE db instead of this scratch one). The
+# suite strips HERMES_SESSION_* for every case (scripts/suite.py `_NO_SESSION_IDENTITY`);
+# a solo run of this file must see the same law.
+os.environ.pop("HERMES_SESSION_ID", None)
 os.environ["HERMES_WF_HERMES_BIN"] = str(HERE / "fake")   # door-resolved hermes bin
 os.environ["WF_SEATS_DIR"] = str(SEATS)
 sys.path.insert(0, str(BUILD))
@@ -364,5 +369,77 @@ lines2 = s8_boot("20990101-000002-legacy", {}, s8_home / "dump2.txt")
 check(lines2 and lines2[0].split() == ["1", "20990101-000002-legacy"],
       f"S8 a pre-knob run.json (no depth key) exports level 1, not zero, not absent "
       f"(child saw: {lines2!r})")
+
+# ---------- S9: THE SERVED SHELL — the caller names itself by session alone ----------
+# HOLD 7555933012 B1, ported from the reviewer's t8 legs (bank/depthknob-t8-88abd4f0 is
+# reference only). A gateway-SERVED node's shell carries HERMES_SESSION_ID and NO
+# HERMES_WF_*/WF_RUN_* pins: core's client-env filter (agent/session_client_env.py
+# `_travels`) drops every HERMES_* name, and the non-HERMES nesting pair travels only
+# when the seat lists it under `terminal.client_env_passthrough` — seat config the door
+# cannot assume. The CLI verbs (`wf.py dispatch`) call handle() with NO kwargs, and so
+# does any direct act_* caller in that shell, so a gate that trusted only the session
+# ARGUMENT bounded nothing on the route every served node actually launches from. The
+# cure is one seam: fall back to `_session_env`, the read `_owner_stamp` already uses.
+# The trust order is unchanged, so an operator shell stays safe: a non-wf title proves
+# no child (depth 1) whatever the ambient env claims.
+_srv = RUNS / "20990101-000004-srv"
+_srv.mkdir()
+(_srv / "run.json").write_text(json.dumps({"name": "srv2", "depth": 2}))
+c = sqlite3.connect(db)
+c.execute("insert into sessions values ('sess-srv2',?,'cli', null, 1.0)",
+          ("wf:20990101-000004-srv:a:0#a1",))
+c.commit()
+c.close()
+env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None)
+_nlog9 = HOME / "s9-nesting.txt"
+env(HERMES_SESSION_ID="sess-srv2", FAKE_NESTING_LOG=str(_nlog9))
+try:
+    out, _ = capture_launch({"graph": one_graph("s9c")})       # NO session argument
+    _rid9 = out.get("run_id") or ""
+    check(out.get("depth") == 3 and out.get("parent_run_id") == _srv.name,
+          "S9 HERMES_SESSION_ID in the PROCESS ENV (a served shell: no pins, no session "
+          f"argument) joins the caller — the launch is depth 3 with the served parent "
+          f"(got {json.dumps(out)[:180]})")
+    _j9 = (json.loads((RUNS / _rid9 / "run.json").read_text()) if _rid9 else {})
+    check(_j9.get("depth") == 3 and _j9.get("parent_run_id") == _srv.name,
+          "S9 the served-shell launch STAMPS depth 3 + the served parent in run.json")
+    _t9 = time.time()
+    while not _nlog9.exists() and time.time() - _t9 < 60:
+        time.sleep(0.1)
+    _rows9 = ([r for r in _nlog9.read_text().splitlines() if r.strip()]
+              if _nlog9.exists() else [])
+    check(_rows9 == [f"3 {_rid9}"],
+          "S9 the served-shell parent's runner exports the JOINED level to its child "
+          f"(child saw: {_rows9!r})")
+    kill_run(_rid9)
+finally:
+    env(FAKE_NESTING_LOG=None)
+
+# The REAL CLI verb in a served shell's env — the leg the review turned on. `wf.py
+# dispatch <spec>` exec's the sibling door and calls handle(spec) with no kwargs.
+# wait_s:-1 is the DISCRIMINATOR: the depth gate is the first check in act_dispatch, so
+# a gate that PASSED answers 'dispatch wait_s must be…' instead of the refusal.
+_spec9 = HOME / "s9-dispatch.json"
+_spec9.write_text(json.dumps({"graph": one_graph("s9d"), "items": ["one", "two"],
+                              "wait_s": -1}))
+_cli9 = {k: v for k, v in os.environ.items()
+         if not k.startswith(("HERMES_WF_", "WF_RUN_"))}
+_cli9.update(HERMES_SESSION_ID="sess-deep3",       # a node of the DEPTH-3 run
+             WORKFLOW_MAX_DEPTH="3")
+_n9 = sorted(p.name for p in RUNS.iterdir())
+_p9 = subprocess.run([sys.executable, str(BUILD / "wf.py"), "dispatch", str(_spec9)],
+                     env=_cli9, capture_output=True, text=True, timeout=120,
+                     cwd=str(BUILD))
+try:
+    _o9 = json.loads(_p9.stdout.strip().splitlines()[-1])
+except Exception:
+    _o9 = {"raw": _p9.stdout[-300:], "stderr": _p9.stderr[-300:]}
+check(_p9.returncode == 1 and _o9.get("error_type") == "workflow_depth_exceeded"
+      and _o9.get("current_depth") == 3 and _o9.get("max_depth") == 3,
+      "S9 a real `wf.py dispatch` from a served shell (HERMES_SESSION_ID only, no pins) "
+      f"is REFUSED the 4th level (rc={_p9.returncode} out={json.dumps(_o9)[:200]})")
+check(sorted(p.name for p in RUNS.iterdir()) == _n9,
+      "S9 the served-CLI refusal created nothing")
+env(HERMES_SESSION_ID=None)
 
 print(f"\nALL {ok} CHECKS PASSED")

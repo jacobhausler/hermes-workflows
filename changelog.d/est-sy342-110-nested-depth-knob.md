@@ -14,7 +14,12 @@ The caller's depth resolves first from its SESSION row — the same read-only
 exports (`WF_RUN_DEPTH`/`WF_RUN_ID`, deliberately non-`HERMES_` names so
 `terminal.client_env_passthrough` can carry them, since core's client-env
 filter drops every `HERMES_*` name before a session's tool env), else the
-caller is no child. A launch past the cap answers ONE typed error
+caller is no child. The session id itself arrives as the registry kwarg OR,
+for a caller with no kwarg to pass — a CLI verb (`wf.py dispatch`) or a direct
+`act_*` call in a gateway-SERVED node's shell, which carries `HERMES_SESSION_ID`
+and none of the pins — from the turn/process env, the same read the launcher
+stamp uses; a served node is therefore bounded with no seat configuration at
+all, and the pin pair is belt-braces for a caller no session can name. A launch past the cap answers ONE typed error
 (`error_type: workflow_depth_exceeded`) naming the knob, the would-be depth
 and the cap, and creates NOTHING — no run dir, no lane entry, no runner; a
 proven workflow child whose own run record cannot be read FAILS CLOSED

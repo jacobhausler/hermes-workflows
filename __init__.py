@@ -4135,7 +4135,16 @@ def _depth_gate(args):
     first Popen — a refusal writes nothing (acceptance #4)."""
     cap, invalid_raw = _common.workflow_max_depth()
     caller_depth, parent = 0, None
-    sid = args.get("_session_id")
+    # The registry kwarg is the trust path, but it is NOT the only caller: the CLI
+    # verbs (`wf.py dispatch`, `wf.py run`) exec the door and call handle() with NO
+    # kwargs, and a gateway-SERVED node's shell carries HERMES_SESSION_ID with no
+    # HERMES_WF_*/WF_RUN_* pins (core's client-env filter drops every HERMES_* name;
+    # the nesting pair travels only under a seat's terminal.client_env_passthrough,
+    # which the door cannot assume). Fall back to the same session read `_owner_stamp`
+    # uses. The TRUST ORDER is unchanged — a served operator shell's own title proves
+    # it is no workflow child ('not-child' → depth 1), so the fallback cannot
+    # manufacture nesting that the session row does not show. (HOLD 7555933012 B1)
+    sid = args.get("_session_id") or _session_env("HERMES_SESSION_ID")
     run_dir, why = (_depth_session_join(sid)
                     if isinstance(sid, str) and sid else (None, "unknown"))
     if run_dir is not None:
