@@ -28,6 +28,11 @@ carries no must_fix); deleting the settle-time cone unlink reddens leg 5
   5  a sibling of the carrier inside the target's cone is FROZEN during the
      loop (no early release) and RE-DRIVEN at settle (record unlinked):
      the cone's in-loop commits do not stand against the loop's outputs.
+  6  the commit->pop window FORCED OPEN (est-sy342.107): the carrier's done
+     record is observed while its lane still sits between the commit and the
+     live-ledger pop; downstream must stay frozen through that torn pass.
+     Legs 1 and 5 also read the engine's own node.started ledger: an early
+     release fails the ordering law regardless of stub-line retries.
 
 Standalone script (no pytest): python3 tests/test_rework_loop_459.py
 """
@@ -36,6 +41,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -112,6 +118,20 @@ def counts(lines, **subs):
 def ev_named(ev, name):
     return [e for e in ev if e.get("event") == name]
 
+def started_of(ev, nid):
+    """Indices (event order) of every `node.started` for one node. The engine's
+    own spawn ledger — a stub line doubled by a transient retry of an ALREADY
+    released node must not read as a second release, and a release the engine
+    never logged cannot hide behind a missing line (est-sy342.107)."""
+    return [i for i, e in enumerate(ev)
+            if e.get("event") == "node.started" and e.get("node") == nid]
+
+def ev_idx(ev, name, node=None):
+    for i, e in enumerate(ev):
+        if e.get("event") == name and (node is None or e.get("node") == node):
+            return i
+    return -1
+
 
 def fix(goal="FIXIT-work"):
     return {"id": "fix", "type": "agent", "goal": goal}
@@ -150,6 +170,12 @@ check("leg1 run closes done", st["status"] == "done", st["status"])
 check("leg1 fixer re-driven exactly twice", c["fix"] == 2, c)
 check("leg1 reviewer re-reviewed exactly twice", c["review"] == 2, c)
 check("leg1 downstream runs once (frozen during the loop)", c["report"] == 1, c)
+_sr1 = started_of(ev, "report")
+check("leg1 engine ledger: one report start, after the settle",
+      len(_sr1) == 1 and ev_idx(ev, "node.rework_settled", "review") != -1
+      and _sr1[0] > ev_idx(ev, "node.rework_settled", "review"),
+      {"spawn_lines": c, "report_starts": _sr1,
+       "settled_at": ev_idx(ev, "node.rework_settled", "review")})
 check("leg1 must_fix reached the fixer prompt",
       fix_prompts_with(prompts, "mf#r1") == 1 and
       fix_prompts_with(prompts, "REWORK round") == 1)
@@ -238,8 +264,46 @@ check("leg5 run closes done", st["status"] == "done", st["status"])
 check("leg5 in-cone sibling re-driven at settle (spawns twice)", c["check"] == 2, c)
 check("leg5 downstream of the carrier runs once, after the re-drive",
       c["report"] == 1, c)
+_sr5 = started_of(ev, "report")
+check("leg5 engine ledger: one report start, after the settle",
+      len(_sr5) == 1 and ev_idx(ev, "node.rework_settled", "review") != -1
+      and _sr5[0] > ev_idx(ev, "node.rework_settled", "review"),
+      {"spawn_lines": c, "report_starts": _sr5,
+       "settled_at": ev_idx(ev, "node.rework_settled", "review")})
 _rs = rec_of(runs, "loop_redrive", "review")
 check("leg5 settled approved", (_rs.get("rework") or {}).get("settled") == "approved")
+
+# ---------------------------------------------------------------- leg 6
+# est-sy342.107 (main CI 48269812388, legs 1+5 red on a loaded runner): the
+# commit->pop WINDOW, forced open. `_drive` pops the live ledger AFTER
+# run_agent_node commits, so a pass whose liveness sample lands in that gap
+# reads the carrier's record DONE-with-HOLD while its lane still reads live —
+# the face cannot be stamped under that guard, and a freeze that only rides
+# the face lets this pass's ready pick release downstream onto the
+# provisional verdict (production reading: a consumer acting on a HOLD'd
+# review). The wrapper below parks the review lane inside the gap past three
+# scheduler polls (_POLL_S=0.25), so the torn pass is deterministic, not
+# load-luck. Deleting the guard-trip cone freeze in `_rework_pass` reddens
+# exactly this leg.
+_root6, _runs6 = fresh("loop_window", [fix(), review("r6", 1), report()])
+_ran = wf.run_agent_node
+def _hold_pop(*a, **k):
+    _ran(*a, **k)
+    _n6 = a[3] if len(a) > 3 else k.get("node")
+    if isinstance(_n6, dict) and _n6.get("id") == "review":
+        time.sleep(1.0)
+with patch.object(wf, "run_agent_node", _hold_pop):
+    drive(_root6, _runs6, "loop_window")
+st, lines, ev, prompts = observe(_runs6, "loop_window")
+c = counts(lines, fix="FIXIT-work", review="REVIEW r6", report="REPORT-work")
+check("leg6 run closes done", st["status"] == "done", st["status"])
+check("leg6 downstream stays frozen through the forced window",
+      c["report"] == 1, c)
+_sr6 = started_of(ev, "report")
+_set6 = ev_idx(ev, "node.rework_settled", "review")
+check("leg6 report starts once, after the settle",
+      len(_sr6) == 1 and _set6 != -1 and _sr6[0] > _set6,
+      {"spawn_lines": c, "report_starts": _sr6, "settled_at": _set6})
 
 print(f"\n{total - fails}/{total} checks passed")
 sys.exit(1 if fails else 0)

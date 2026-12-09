@@ -4562,8 +4562,26 @@ def _rework_pass(run, rs, states, outputs, live_ids):
             _rec = (jload(run / "nodes" / f"{nid}.json", {}) or {}) \
                 if states.get(nid) == "done" else {}
             if (states.get(nid) == "done" and _rework_hold(_rec)
-                    and not isinstance(_rec.get("rework_exhausted"), dict)
-                    and not live_ids.get(nid) and not live_ids.get(tgt)):
+                    and not isinstance(_rec.get("rework_exhausted"), dict)):
+                if live_ids.get(nid) or live_ids.get(tgt):
+                    # est-sy342.107 (main CI 48269812388 shard3, legs 1+5): the
+                    # commit->pop window. `_drive` pops the live ledger AFTER
+                    # run_agent_node commits, so a pass that samples liveness
+                    # inside that gap reads the carrier DONE-with-HOLD while
+                    # its lane still reads live. The face cannot be stamped
+                    # under the pop guard — but the on-disk commit is already
+                    # provisional round work, so the cone freezes HERE, at the
+                    # guard trip, not only at the face: this pass's ready pick
+                    # may not release downstream onto a HOLD'd review.
+                    # Self-healing by construction: `states` re-derives every
+                    # pass; the pop lands, the next pass stamps the face and
+                    # the ordinary face-branch freeze takes over; a standing
+                    # HOLD (exhausted stamp) never freezes, and an approved
+                    # commit never enters this branch.
+                    for cid in _rework_freeze_ids(rs.byid, n):
+                        if states.get(cid) in ("done", "partial", "skipped", "pending"):
+                            states[cid] = "running"
+                    continue
                 face = {"to": tgt,
                         "max_iters": rw.get("max_iters", wfcommon.REWORK_DEFAULT_ITERS),
                         "round": 1, "phase": "fixing",
