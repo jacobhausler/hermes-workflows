@@ -262,6 +262,45 @@ check("C5 ONE event per challenged item, each carrying its own index",
       and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
               and e.get("error") == item_recs[0]["route_challenge"] for e in chal_c), chal_c)
 
+# ---- C6 (est-sy342.104 F7/F8): the fan-out leg through the REAL runner --------------
+# The same contradiction as a two-item fan-out driven end-to-end: every item must
+# commit the challenge NOTE on its canonical record (nodes/a.<i>.json — the #907
+# whitelist silently dropped it, so the item files read clean done while the note
+# only reached the aggregate's output.all_results), and every node.route_challenge
+# event must carry its item index FROM THE COMMIT SITE: C5 above pins the
+# threading only by calling _stamp_served directly, so deleting index=i at the
+# fan-out commit site (wf.py) stayed green — this leg reddens that mutation.
+os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "vendor-a", "model": "model-pinned"})
+answer_f = door.act_run({"graph": {"name": "rh290f", "nodes": [
+    pinned(fanout={"items": ["x0", "x1"]})]}})
+run_f = HOME / "runs" / answer_f.get("run_id")
+run_json_f = json.loads((run_f / "run.json").read_text())
+run_json_f["hermes_bin"] = str(fake); run_json_f["node_timeout"] = 60
+(run_f / "run.json").write_text(json.dumps(run_json_f))
+pr_f = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", str(run_f)],
+                      env=dict(os.environ, HERMES_HOME=str(HOME), WF_TEST_SCRATCH="1",
+                               WF_FAKE_ROUTE="", FAKE_API_CALLS="2",
+                               WORKFLOW_SPAWN_SPACING_S="0"),
+                      capture_output=True, text=True, timeout=180)
+ev_f = [json.loads(l) for l in (run_f / "events.jsonl").read_text().splitlines()]
+item0 = json.loads((run_f / "nodes" / "a.0.json").read_text())
+item1 = json.loads((run_f / "nodes" / "a.1.json").read_text())
+check("C6 the real-runner fan-out finishes DONE (the note is never a death)",
+      "WORKFLOW_DONE" in pr_f.stdout
+      and item0.get("status") == "done" and item1.get("status") == "done"
+      and not [e for e in ev_f if e.get("event") == "node.failed"],
+      f"stdout={pr_f.stdout[-300:]} i0={ {k: item0.get(k) for k in ('status', 'error_class')} }")
+check("C6 F7: both canonical item records carry the challenge note verbatim",
+      isinstance(item0.get("route_challenge"), str)
+      and "route_unavailable: node billed 'fake'" in item0["route_challenge"]
+      and item0.get("route_challenge") == item1.get("route_challenge"),
+      {"a.0": item0.get("route_challenge"), "a.1": item1.get("route_challenge")})
+chal_f = [e for e in ev_f if e.get("event") == "node.route_challenge"]
+check("C6 F8: ONE event per item, index (0, 1) threaded through the fan-out commit site",
+      len(chal_f) == 2 and {e.get("index") for e in chal_f} == {0, 1}
+      and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
+              and e.get("error") == item0.get("route_challenge") for e in chal_f), chal_f)
+
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
                                                      "provider": "vendor-a", "model": "other-model"}, 5)
