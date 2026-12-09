@@ -9254,6 +9254,112 @@ def _end_run_turns(meta, why="term"):
     _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     log(run, "runner.turn_cancel", why=why,
         dialed=[x["title"] for x in rows], cancel=reports)
+    # est-sy342.113 (cure b): the exit dial above REPORTS, it does not VERIFY,
+    # and it has no fallback channel — a row it fails to settle stays open
+    # with its gateway turn and its pending queue, and while the run is
+    # terminal nothing else ever touches it again: any boot can revive it and
+    # the stale notices replay as ownerless writers (the 2026-12-09 wave1
+    # zombies). Push every row once through the ONE settle path (canonical
+    # #874 cancel, control-socket fallback, row readback as the only
+    # settlement proof; an already-terminal row short-circuits at zero dial
+    # cost). Fail-open by law: the pass records and never blocks the terminal
+    # transition.
+    try:
+        _settle_session_titles(run, [db.parent],
+                               [x["title"] for x in rows if x.get("title")],
+                               why=f"terminal:{why}")
+    except Exception:
+        pass
+
+
+def _settle_session_titles(run, homes, titles, why):
+    """est-sy342.113: the ONE settle pass both cures share. Every title goes
+    through `_gateway_turn_settle`: the canonical #874 cancel first, the
+    control-socket fallback second, and the row readback as the only
+    settlement proof; a row already terminal costs zero dials (`already_
+    terminal`), and a title this home's store never knew (`no_row`) is retried
+    against the next candidate home at most once per remaining home. A
+    SETTLED row has no running turn and no live queue row: wake_native reports
+    `settled` only on an affirmative idle readback whose post-action queue
+    holds no row outside terminal/cancelled (wake_native.py:492-509), so the
+    boot finds nothing to revive and nothing to replay. Never raises: each
+    failure mode is a bounded phase on the row, and the rows ride ONE
+    session.settle event — a settle that cannot prove itself is a recorded
+    fact, never a blocked terminal transition or spawn. Returns the rows."""
+    out = []
+    for t in titles:
+        rec = {"settled": False, "phase": "no_home"}
+        for i, home in enumerate(homes):
+            try:
+                rec = _gateway_turn_settle(t, home) or rec
+            except Exception as exc:    # belt: the settle path is
+                rec = {"settled": False,        # never-raises by contract and
+                       "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
+            if rec.get("phase") != "no_row" or i + 1 >= len(homes):
+                break
+        out.append({"title": t, "settled": bool(rec.get("settled")),
+                    "phase": str(rec.get("phase"))})
+    if run is not None and out:
+        try:
+            log(run, "session.settle", why=why, rows=out)
+        except Exception:
+            pass
+    return out
+
+
+def _settle_superseded_spawns(run, node, index, skey, attempt, route):
+    """est-sy342.113 (cure a): at EVERY attempt spawn, settle the prior
+    attempts of THIS (node,index) before the new writer enters the lane. The
+    evidence is the run's own spawn-ledger: a `child` row vouches for the
+    launched title `{skey}#a{attempt}` it recorded (the est-orcj9.596 exact-
+    title law; a row without the attempt field proves nothing, and a missing
+    or unreadable ledger proves nothing), so a first spawn never opens the
+    session store. Concurrent siblings (any other node or item index) are
+    never named, and the CURRENT title is excluded by the same expression the
+    argv builder used (the ledger's child row for it lands after Popen, but
+    the equality is the belt): a live run's current attempt survives this
+    pass, because the operator's post-restart `workflow wait` revive depends
+    on that session keeping its pending notice (bead hard limit 1). The DB is
+    the attempt's OWN resolved profile home with the runner's home as the
+    second base — a prior attempt may have spawned under the other one
+    (`no_row` retries once per remaining home, bounded). Fail-open by law:
+    this pass records, never blocks the spawn, and runs OUTSIDE
+    `_procs_lock` so a slow settle never holds the stop watcher out of the
+    lock."""
+    try:
+        ledger = (Path(run) / "spawn-ledger.jsonl").read_text(encoding="utf-8")
+    except Exception:
+        return []
+    cur = f"{skey}#a{attempt}"
+    titles, seen = [], set()
+    for line in ledger.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (not isinstance(row, dict) or row.get("role") != "child"
+                or row.get("node") != node.get("id")
+                or row.get("index") != index):
+            continue
+        r_skey, r_attempt = row.get("skey"), row.get("attempt")
+        if not isinstance(r_skey, str) or not r_skey or r_attempt is None:
+            continue
+        t = f"{r_skey}#a{r_attempt}"
+        if t == cur or t in seen:
+            continue
+        seen.add(t)
+        titles.append(t)
+    if not titles:
+        return []
+    homes, seen_h = [], set()
+    for h in ((route or {}).get("profile_home"), str(hermes_home())):
+        if h and str(h) not in seen_h:
+            seen_h.add(str(h))
+            homes.append(Path(str(h)))
+    return _settle_session_titles(
+        run, homes, titles,
+        why="superseded node={} index={} attempt={}".format(
+            node.get("id"), index, attempt))
 
 
 def _kill_registered_children(meta, reason):
@@ -12691,6 +12797,15 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         _seat_release(seat)
         return _spawn_denial(spawn_no, f"spawn capture could not open ({lp}): {e}", route)
     log_created = time.time()   # the file's own creation stamp: never counts as activity
+    # est-sy342.113 (cure a): settle this (node,index)'s PRIOR attempts (the
+    # spawn-ledger's vouched titles) before the new writer enters the lane.
+    # First spawn = no ledger rows = no store open; fail-open, bounded, and
+    # deliberately OUTSIDE _procs_lock so a slow settle never holds the stop
+    # watcher out of the check->Popen->register section.
+    try:
+        _settle_superseded_spawns(run, node, index, skey, attempt, route)
+    except Exception:
+        pass
     try:
         try:
             with meta["_procs_lock"]:
