@@ -7441,11 +7441,17 @@ def _notice_compaction(session_id=None, old_session_id=None, **_):
 # ---------- est-sy342.74: lane delete-fence (core pre_tool_call veto) ----------
 # 2026-12-08 incident: a lane child ran `rm -rf <worktree>/../../*` and erased the
 # operator's state; the prose deletion law refused nothing, so this hook does.
-# Workflow-sourced sessions ONLY: the gate is the spawn-env pins the runner stamps
-# on every child (HERMES_WF_RUN_DIR; the node's own writable root is already
-# granted as HERMES_WRITE_SAFE_ROOT_EXTRA — the write jail's companion, so no new
-# node/run key is introduced). A non-workflow process carries neither pin and is
-# untouched, exactly like the telemetry lane's gate. IT IS A GUARD, NOT A SANDBOX:
+# Workflow-sourced sessions ONLY. The gate is the SESSION, not the process env:
+# on the gateway-served route every lane child's tool calls execute inside the
+# one gateway process, whose env carries no HERMES_WF_* pins (core
+# agent/session_client_env.py binds client env per session and drops HERMES_*
+# names), so the hook resolves the session_id core hands it through the same
+# title join the metrics path uses — the sessions row titled
+# `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` — to the run dir and the node's
+# own work dir (the writable root). The runner's spawn pins ride as a SECOND
+# SOURCE (HERMES_WF_RUN_DIR + HERMES_WRITE_SAFE_ROOT_EXTRA) for CLI-spawned,
+# non-gateway children. Anything unresolvable rides: the operator's own session
+# is never fenced. IT IS A GUARD, NOT A SANDBOX:
 # text-matching over shell prose (subshell-built paths, dynamic dispatch and the
 # Python API itself can still erase state), every parse-ambiguous shape fails OPEN,
 # and only the shapes the deletion law forbids are refused: a '..' chain, a
@@ -7613,19 +7619,112 @@ def _fence_scan(toks, cwd, root, depth):
     return None
 
 
-def _lane_delete_fence(tool_name=None, args=None, **_):
+# session_id -> resolved writable root ("" = workflow session, shape-only gating)
+# | False = rides (a cached non-workflow / unresolvable identity). Every pre_tool_
+# call in EVERY session of a long-lived gateway reaches this dict, so misses are
+# cached too and the table is BOUNDED: the oldest entry is dropped past the cap.
+# A stale positive is only possible for a session renamed to a wf: title mid-life
+# (a workflow child's title is minted at spawn; a rotation mints a fresh id the
+# hook resolves again) — the worst case rides, never a false refuse.
+_FENCE_SESSION_ROOTS = {}
+_FENCE_SESSION_CACHE_CAP = 256
+_FENCE_SAFE_SEG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _fence_node_work_root(run, skey, node_seg):
+    """The node's own writable dir inside a run dir. THE source is the committed
+    node record whose `skey` equals the title's skey (the same join the metrics
+    path keys on): the record's file name stem IS the work-dir name, `<node>[.<i>]`
+    (wf.py child_work_dir), so fan-out items and title-budget aliases resolve. The
+    literal node segment whose work dir exists is the fallback for a run dir whose
+    records are torn. '' = run found, root not derived (shape-only gating)."""
+    try:
+        for p in sorted((run / "nodes").glob("*.json")):
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if isinstance(rec, dict) and rec.get("skey") == skey:
+                stem = p.name[:-len(".json")]
+                if _FENCE_SAFE_SEG_RE.fullmatch(stem):
+                    d = run / "work" / stem
+                    if d.is_dir():
+                        return str(d)
+                return ""
+    except Exception:
+        pass
+    if _FENCE_SAFE_SEG_RE.fullmatch(node_seg or ""):
+        d = run / "work" / node_seg
+        if d.is_dir():
+            return str(d)
+    return ""
+
+
+def _fence_session_root(session_id):
+    """The served-route gate (operator ruling 2026-12-09): resolve the hook's
+    session_id to the workflow child's writable root — the sessions row's title
+    `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` (the metrics title join) -> run
+    dir via find_run (run.json must exist) -> node work dir via _fence_node_work_
+    root. Returns the root ('' = shape-only gating) or None to RIDE: no/bad id,
+    no db, no row, non-wf title, unknown run id, no run dir — the operator's own
+    session is never fenced, and transient db doubt is NOT cached (probed again
+    on the next call)."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    if session_id in _FENCE_SESSION_ROOTS:
+        v = _FENCE_SESSION_ROOTS[session_id]
+        return None if v is False else v
+    v = False          # False = rides (cached); None = transient doubt (not cached)
+    try:
+        import sqlite3
+        db = _common.hermes_home() / "state.db"
+        if db.exists():
+            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            try:
+                cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+                row = (c.execute("select title from sessions where id=?",
+                                 (session_id,)).fetchone()
+                       if {"id", "title"} <= cols else None)
+            finally:
+                c.close()
+            title = row[0] if row else None
+            if isinstance(title, str) and title.startswith("wf:"):
+                skey = title.split("#a", 1)[0]   # metrics' own key split
+                parts = skey.split(":")
+                if len(parts) >= 4:              # wf, run, node, at least one tail segment
+                    try:
+                        run = _common.find_run(_valid_run_id(parts[1]))
+                        v = (_fence_node_work_root(run, skey, parts[2])
+                             if (run / "run.json").is_file() else False)
+                    except ValueError:           # a title segment no run id can be
+                        v = False
+            else:
+                v = False
+    except Exception:
+        v = None
+    if v is None:
+        return None
+    if len(_FENCE_SESSION_ROOTS) >= _FENCE_SESSION_CACHE_CAP:
+        _FENCE_SESSION_ROOTS.pop(next(iter(_FENCE_SESSION_ROOTS)), None)
+    _FENCE_SESSION_ROOTS[session_id] = v
+    return None if v is False else v
+
+
+def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
     """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
     else, incl. None, lets the call ride — core's contract). See the section
     comment: workflow children only, guard not sandbox, fail-open on any doubt."""
     try:
-        if not os.environ.get("HERMES_WF_RUN_DIR"):
-            return None
+        root = _fence_session_root(session_id)
+        if root is None:
+            if not os.environ.get("HERMES_WF_RUN_DIR"):
+                return None      # second source: a CLI-spawned (non-gateway) child
+            root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
         if tool_name != "terminal" or not isinstance(args, dict):
             return None
         command = args.get("command")
         if not isinstance(command, str) or not command.strip():
             return None
-        root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
         root = os.path.normpath(root) if root else ""
         cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
                                 or os.getcwd()))
@@ -7660,7 +7759,9 @@ def _hook_surface():
     observers + notice rotation alias): core keeps callbacks per hook, and the
     allow-list intersection is name-based, so both ride the same gate. The
     `pre_tool_call` pair is the est-sy342.74 lane delete-fence: it self-gates on
-    the runner's spawn pins, so non-workflow processes pay one env read."""
+    the session's workflow identity (the state.db title join; the runner's spawn
+    pins ride as a second source), so non-workflow processes pay one cached dict
+    read."""
     return (("pre_tool_call", _lane_delete_fence),
             ("transform_tool_result", _notice_tool_result),
             ("pre_llm_call", _notice_turn_start),

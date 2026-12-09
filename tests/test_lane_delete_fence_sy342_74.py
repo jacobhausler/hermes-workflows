@@ -5,17 +5,24 @@ child's `rm -rf <worktree>/../../*` (the 2026-12-08 incident shape) passed
 through and erased operator state.
 
 The cure (owner ruling, option (a)): register pre_tool_call and, for
-workflow-sourced sessions only (the runner pins HERMES_WF_RUN_DIR on every
-child and grants the node's own writable root as HERMES_WRITE_SAFE_ROOT_EXTRA),
-refuse a delete verb (rm, git clean, find -delete, shutil.rmtree) whose target
-carries a '..' chain, a wildcard, a shell variable, is home-relative, or
-resolves outside that root. NON-WORKFLOW sessions are untouched. The fence is
-a guard, not a sandbox: text-matching over shell prose, fail-open on parse
-ambiguity.
+workflow-sourced sessions only, refuse a delete verb (rm, git clean,
+find -delete, shutil.rmtree) whose target carries a '..' chain, a wildcard, a
+shell variable, is home-relative, or resolves outside the node's own writable
+root. The workflow gate is the SESSION, not the process env: on the
+gateway-served route the hook runs inside the one gateway process, whose env
+carries no HERMES_WF_* pins (core agent/session_client_env.py drops HERMES_*
+names), so the hook resolves its session_id through the same title join the
+metrics path uses — the sessions row titled
+`wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` — to the run dir and the node's
+work dir. The runner's spawn pins (HERMES_WF_RUN_DIR +
+HERMES_WRITE_SAFE_ROOT_EXTRA) ride as a second source for CLI-spawned,
+non-gateway children. An unresolvable session rides: NON-WORKFLOW sessions are
+untouched. The fence is a guard, not a sandbox: text-matching over shell prose,
+fail-open on parse ambiguity.
 
 Run: python3 tests/test_lane_delete_fence_sy342_74.py
 """
-import importlib.util, os, re, shutil, sys
+import importlib.util, json, os, re, shutil, sqlite3, sys
 from pathlib import Path
 
 BUILD = Path(os.environ.get("WF_TEST_BUILD") or Path(__file__).parent)
@@ -50,6 +57,32 @@ OP = HOME / "operator-state"             # operator tree OUTSIDE the run dir
 (OP / "repo" / ".git").mkdir(parents=True)
 OP.joinpath("squad_door.py").write_text("# operator state\n")
 
+# ---- served-route fixture: a gateway-served lane child (the 2026-12-09 ruling) --
+# The gateway process carries NO HERMES_WF_* pins; the child is identified only by
+# its sessions row title — the same title join the metrics path uses — and by its
+# committed node records under a findable run dir.
+RUNID = "r-sy34274"
+SRUN = HOME / "workflows" / RUNID           # WF_RUNS_ROOT names this root
+SWD = SRUN / "work" / "node"                # the SESSION-derived writable root
+(SWD / "scratch").mkdir(parents=True)
+(SRUN / "work" / "aliasnode").mkdir(parents=True)
+(SRUN / "run.json").write_text("{}\n")
+(SRUN / "nodes").mkdir(parents=True, exist_ok=True)
+CHILD_SKEY = "wf:%s:node:abcdef01.234567" % RUNID
+ALIAS_SKEY = "wf:%s:~f0e1d2c3b4a5968778695a4b3c2d1e0f1029384756abcdef:0123456.789abc" % RUNID
+(SRUN / "nodes" / "node.json").write_text(json.dumps({"id": "node", "skey": CHILD_SKEY}) + "\n")
+(SRUN / "nodes" / "aliasnode.json").write_text(json.dumps({"id": "aliasnode", "skey": ALIAS_SKEY}) + "\n")
+_sdb = sqlite3.connect(HOME / "state.db")
+_sdb.execute("create table sessions (id text primary key, title text)")
+_sdb.executemany("insert into sessions (id, title) values (?, ?)", [
+    ("local-child", CHILD_SKEY + "#a0"),
+    ("local-alias", ALIAS_SKEY + "#a1"),
+    ("local-orphan", "wf:r-missing:node:abcdef01.234567#a0"),
+    ("local-op", "operator console"),
+])
+_sdb.commit()
+_sdb.close()
+
 _SAVED = {k: os.environ.get(k) for k in ("HERMES_WF_RUN_DIR", "HERMES_WRITE_SAFE_ROOT_EXTRA", "TERMINAL_CWD")}
 os.environ["HERMES_WF_RUN_DIR"] = str(RUN)
 os.environ["HERMES_WRITE_SAFE_ROOT_EXTRA"] = str(WD)
@@ -63,6 +96,18 @@ def fence(command, **extra):
 
 def refused(command, **extra):
     r = fence(command, **extra)
+    return isinstance(r, dict) and r.get("action") == "block" and bool(r.get("message"))
+
+def fence_s(command, sid, **extra):
+    """The served-route call: the hook driven with a session_id and NO HERMES_WF_*
+    env — the real shape of a gateway-served lane child's tool call."""
+    f = getattr(door, "_lane_delete_fence", None)
+    if f is None:
+        return None
+    return f(tool_name="terminal", args={"command": command, **extra}, session_id=sid)
+
+def refused_s(command, sid, **extra):
+    r = fence_s(command, sid, **extra)
     return isinstance(r, dict) and r.get("action") == "block" and bool(r.get("message"))
 
 try:
@@ -89,6 +134,40 @@ try:
               and _c.hooks == [h for h, _f in door._hook_surface()])
     finally:
         door._CTX = _prev
+
+    # ---- S: the served route — session identity, EMPTY HERMES_WF_* env -------
+    # Blocker 1 (operator ruling 2026-12-09): on the gateway-served route the
+    # hook's process is the one gateway and carries none of the runner's pins,
+    # so the fence must open on the SESSION the hook names, not on os.environ.
+    for _k in ("HERMES_WF_RUN_DIR", "HERMES_WRITE_SAFE_ROOT_EXTRA", "TERMINAL_CWD"):
+        os.environ.pop(_k, None)
+    m_s = fence_s("rm -rf ../../*", "local-child") or {}
+    m_s_text = m_s.get("message", "") if isinstance(m_s, dict) else ""
+    check("S1 served route: session_id resolves the workflow child — refuses the incident shape",
+          refused_s("rm -rf ../../*", "local-child"))
+    check("S1b the served-route refusal names the SESSION-DERIVED node work dir",
+          str(SWD) in m_s_text, m_s_text[:160])
+    check("S2 served route: refuses `rm -rf <operator-root>/*` (absolute, outside the derived root)",
+          refused_s("rm -rf " + str(OP) + "/*", "local-child"))
+    check("S3 served route: own-scratch delete still rides (absolute, inside the derived root)",
+          not refused_s("rm -rf " + str(SWD / "scratch"), "local-child"))
+    check("S4 served route: '..' refused regardless of cwd (no TERMINAL_CWD, no workdir — do not guess the gateway's)",
+          refused_s("rm -rf ../../*", "local-child") and refused_s("rm -rf ..", "local-child"))
+    check("S4b served route: '..' refused even when the target resolves back inside the root",
+          refused_s("rm -rf ../node", "local-child", workdir=str(SWD)))
+    m_a = fence_s("rm -rf ../../*", "local-alias") or {}
+    check("S5 alias node segment resolves through the committed node record (same title join)",
+          isinstance(m_a, dict) and m_a.get("action") == "block"
+          and str(SRUN / "work" / "aliasnode") in m_a.get("message", ""), str(m_a)[:160])
+    check("S6 unresolvable workflow session rides (fail-open): wf: title, no run dir",
+          not refused_s("rm -rf ../../*", "local-orphan"))
+    check("S7 the operator's own session is never fenced (plain title, empty env)",
+          not refused_s("rm -rf ../../*", "local-op"))
+    os.environ["HERMES_WF_RUN_DIR"] = str(RUN)
+    os.environ["HERMES_WRITE_SAFE_ROOT_EXTRA"] = str(WD)
+    os.environ["TERMINAL_CWD"] = str(WD)
+    check("S8 env pins remain a second source: pins in force fence a child whose session row says non-workflow",
+          refused_s("rm -rf ../../*", "local-op"))
 
     # ---- B: the incident shapes are refused (pins in force) ------------------
     msg = fence("rm -rf ../../*") or {}
