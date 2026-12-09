@@ -796,67 +796,6 @@ def launch_runs_root():
     return Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")) / "workflows"
 
 
-def _notification_rows(path):
-    try:
-        with path.open(encoding="utf-8", errors="replace") as file:
-            for line in file:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue  # concurrent append or torn record is not ownership proof
-                if isinstance(row, dict):
-                    yield row
-    except OSError:
-        return
-
-
-def _notification_epoch(stamp):
-    try:
-        when = datetime.fromisoformat(stamp)
-        return when.timestamp() if when.tzinfo is not None else None
-    except (TypeError, ValueError, OverflowError):
-        return None
-
-
-def stopped_process_notification(*, session_title):
-    """Drop producer wakes to a worker dispatched before its workflow's stop.
-
-    Titles are editable: the run's own spawn ledger must corroborate the full
-    worker key. Stop history survives runner replacement; a fresh dispatch after
-    an explicit resume gets a new key. Human input does not pass this hook.
-    """
-    match = re.fullmatch(r"(wf:([A-Za-z0-9_-][A-Za-z0-9_.-]*):[^:]+(?::\d+)?:[0-9a-f]{8}\.[0-9a-f]{6})#a\d+",
-                         session_title)
-    if not match:
-        return None
-    skey, run_id = match.groups()
-    roots = (runs_root(), launch_runs_root(), hermes_root() / "workflows")
-    for root in dict.fromkeys(roots):
-        run = root / run_id
-        dispatch = next((row for row in _notification_rows(run / "spawn-ledger.jsonl")
-                         if row.get("purpose") == "workflow-runner" and row.get("role") == "child"
-                         and row.get("skey") == skey), None)
-        if dispatch is None:
-            continue
-        if (run / "stop.request").exists():
-            return {"action": "drop"}
-        launched = _notification_epoch(dispatch.get("ts"))
-        launched_ns = dispatch.get("started_ns")
-        for row in _notification_rows(run / "events.jsonl"):
-            if row.get("event") != "run.stopped":
-                continue
-            stopped_ns = row.get("stopped_ns")
-            if type(launched_ns) is int and type(stopped_ns) is int:
-                if stopped_ns >= launched_ns:
-                    return {"action": "drop"}
-                continue
-            stopped = _notification_epoch(row.get("ts"))
-            if stopped is not None and (launched is None or stopped >= launched):
-                return {"action": "drop"}
-        return None
-    return None
-
-
 def find_run(rid):
     """Locate a run dir by id: resolved runs_root() first; the launch root
     second (on a shared host it carries the default seat's CURRENT runs and the
@@ -3994,10 +3933,11 @@ def _run_ref_scan(graph, safe_nodes):
 #   * deterministic namespacing: id -> `<alias>__<inner-id>` (double underscore,
 #     never a dot — ids double as nodes/<id>.json basenames and `out.<id>` syntax),
 #     length-checked against ID_OK's 64-char cap: on overflow REFUSE, never truncate.
-#   * five id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
+#   * six id-ref surfaces rewritten in lockstep inside the subtree: after, inputs
 #     heads, requires keys, fanout.items_from head AND its after entry (the
-#     items_from head must remain a direct after parent, :914-920), and `when`
-#     out.<id>. paths. `when` heads are NOT existence-checked by the validator
+#     items_from head must remain a direct after parent, :914-920), fanout.ledger
+#     source heads (#85, rewritten by _ledger_ref_rewrite in both passes), and
+#     `when` out.<id>. paths. `when` heads are NOT existence-checked by the validator
 #     (:1298-1309 parses structure only), so this pass validates them against the
 #     namespace-local id set itself — a missed rewrite is a silent gate-fire failure.
 #   * seed contract: include `seeds` render {run.KEY} INSIDE the included subtree
@@ -4192,7 +4132,8 @@ def _ledger_ref_rewrite(row, map_head):
     source HEAD through `map_head` (string rows and {source, artifact?} rows; any
     other shape passes through untouched — row shape is the guard's named defect).
     Used by BOTH include passes so shelf refs and parent refs namespace in
-    lockstep with after/inputs/items_from (the five-surface law, grammar.md)."""
+    lockstep with after/inputs/items_from (the six-surface law, grammar.md
+    §Composite graphs)."""
     def _r(ref):
         head, sep, rest = ref.partition(".")
         return map_head(head) + (sep + rest if sep else "")
@@ -4285,7 +4226,7 @@ def _include_when_heads(expr):
 
 def _include_namespace_child(child, alias, library_name):
     """Step 3+4 of the design pass: namespace every id of the (already recursively
-    expanded) child graph and rewrite the FIVE ref surfaces inside it in lockstep.
+    expanded) child graph and rewrite the SIX ref surfaces inside it in lockstep.
     Returns (nodes, nsset). Raises ValueError (named) on dot/overflow, dangling
     items_from lockstep, or a dangling `when` head."""
     cids = [n["id"] for n in child["nodes"]]
@@ -4703,7 +4644,7 @@ def expand_includes(graph, library_reader):
 
     Expand a graph's top-level `include` annotation into a plain, include-STRIPPED
     wf/1 graph: every included library graph is recursively expanded inner-first,
-    namespaced (`alias__<inner-id>`), rewritten across the five id-ref surfaces,
+    namespaced (`alias__<inner-id>`), rewritten across the six id-ref surfaces,
     seed-rendered on {run.KEY} INSIDE its subtree only, then spliced; the parent's
     refs to the include must use exported names or literal alias__id (bare inner
     ids are refused). Every guard is a ValueError with a named single-string
@@ -6138,14 +6079,26 @@ def run_abort_flag(r):
     return ab if isinstance(ab, dict) and ab.get("node") else None
 
 def dead_end_forks(nodes, states, rec_of=None):
-    """Fork ids whose every edge is UNTAKEN: a node settled done/partial with
-    >=2 direct consumers (after-edges) where EVERY consumer sits terminal-skipped
-    on an untaken edge — a false `when`, the all-deps-pruned cascade, a gate
-    skip. The skip-record discriminator: a consumer output {skipped:'on_fail'}
-    means the edge WAS TAKEN (the flow reached the arm, the death was caught,
-    the author tolerated it) and disqualifies the fork; an on_skip:'pass' arm
-    commits `done` and disqualifies it too. A single-consumer conditional tail
-    stays legitimate — never a fork. Returns [] when no router is fully dead."""
+    """WF-GRAFT-4 detection + est-sy342.56 report shape. Detection is unchanged:
+    a node settled done/partial with >=2 direct consumers (after-edges) where
+    EVERY consumer sits terminal-skipped on an untaken edge — a false `when`,
+    the all-deps-pruned cascade, a gate skip. The skip-record discriminator: a
+    consumer output {skipped:'on_fail'} means the edge WAS TAKEN (the flow
+    reached the arm, the death was caught, the author tolerated it) and
+    disqualifies the fork; an on_skip:'pass' arm commits `done` and
+    disqualifies it too. A single-consumer conditional tail stays legitimate —
+    never a fork. The REPORT is the fix: a fork id is a routing survivor, not
+    a cause (the incident row blamed a DONE merge node that the prunes merely
+    listed as an order_only predecessor). Each returned row names a PRUNED
+    node and, under `decided_by`, the node whose committed output decided the
+    prune: a false `when` answers with its own out./meta. operand owners (the
+    heads are parsed from the WHEN_TOKEN lex — a quoted string literal that
+    looks like a ref is a value, never an owner, and a whole-output
+    `out.<id>` comparison names its node); an
+    all-deps-pruned record traces through its skipped deps (a failed dep
+    answers directly); no on-disk decider answers with the node itself. Rows
+    dedupe by pruned node, sorted by pruned id, owners sorted; [] when no
+    router is fully dead."""
     byid = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
     consumers = {nid: [] for nid in byid}
     for n in nodes:
@@ -6154,7 +6107,42 @@ def dead_end_forks(nodes, states, rec_of=None):
         for a in n.get("after") or []:
             if a in consumers:
                 consumers[a].append(n["id"])
-    forks = []
+    def rec(nid):
+        return (rec_of(nid) if rec_of else None) or {}
+    def decided_by(nid, seen):
+        # The node whose COMMITTED output decided this prune — traced through
+        # the all-deps-pruned cascade, cycle-safe (a revisit stops the walk).
+        if nid in seen or nid not in byid:
+            return set()
+        seen = seen | {nid}
+        n = byid[nid]
+        out = rec(nid).get("output")
+        mark = out.get("skipped") if isinstance(out, dict) else None
+        if mark == "all deps pruned":
+            owners = set()
+            for a in n.get("after") or []:
+                if states.get(a) == "failed":
+                    owners.add(a)
+                elif states.get(a) == "skipped":
+                    owners |= decided_by(a, seen)
+            if owners:
+                return owners
+        expr = n.get("when")
+        if expr is not None:
+            # est-sy342.56 hold 2 (review 7525653016): read PARSED operand
+            # heads, not raw predicate text. A quoted string literal that
+            # merely looks like a ref ('out.done_node.ok') is a VALUE, never
+            # a reference, and must not add its node to decided_by; conversely
+            # a whole-output comparison (`out.judge == None`) references
+            # judge and must not fall back to self-blame. _include_when_heads
+            # is the WHEN_TOKEN tokenizer's head extractor — the same lex the
+            # include pass existence-checks, so the two id-ref surfaces stay
+            # in lockstep.
+            owners = {m for m in _include_when_heads(str(expr)) if m in byid}
+            if owners:
+                return owners
+        return {nid}
+    causes = {}
     for n in nodes:
         nid = n.get("id")
         if not isinstance(nid, str) or states.get(nid) not in ("done", "partial"):
@@ -6167,13 +6155,15 @@ def dead_end_forks(nodes, states, rec_of=None):
             if states.get(c) != "skipped":
                 every_edge_dead = False
                 break
-            out = ((rec_of(c) if rec_of else None) or {}).get("output")
+            out = rec(c).get("output")
             if isinstance(out, dict) and out.get("skipped") == "on_fail":
                 every_edge_dead = False   # edge taken; the death was caught on purpose
                 break
         if every_edge_dead:
-            forks.append(nid)
-    return forks
+            for c in cs:
+                causes.setdefault(c, set()).update(decided_by(c, frozenset()))
+    return [{"pruned": c, "decided_by": sorted(owners)}
+            for c, owners in sorted(causes.items())]
 
 # ---------- the ONE read model ----------
 
@@ -7502,6 +7492,7 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             last = event
     status = "running" if live else "interrupted"
     held = None
+    _dead_end = []
     if (last or {}).get("event") == "run.stopped":
         status = "stopped"
     elif (last or {}).get("event") == "run.partial":
@@ -7518,8 +7509,13 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
             and not open_rework_faces(r, graph["nodes"]):   # MF3a (#790 review): an open face is unfinished work
         # WF-GRAFT-4: all-settled over a dead-end router is a FAILED close,
         # never a silent idle — the same scan the runner applies pre-finalize.
-        status = "failed" if dead_end_forks(graph["nodes"], states,
-                                            lambda c: recs.get(c) or {}) else "done"
+        # est-sy342.56: the scan returns the pruned nodes plus the committed
+        # outputs that decided each prune; the view publishes them (honest
+        # absence, est-3acn verbatim-key-set law) so the failed-status `next`
+        # rows can name the cause instead of `unknown`.
+        _dead_end = dead_end_forks(graph["nodes"], states,
+                                   lambda c: recs.get(c) or {})
+        status = "failed" if _dead_end else "done"
     else:
         # est-1n7gx (collapse-to-one law): declaration-order contract (see wf.py
         # gate pick) — the read model shows the FIRST ready gate in graph.json node
@@ -7689,6 +7685,9 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
     _run_meta = jload(r / "run.json", {}) or {}
     out = {"run_id": r.name, "name": graph.get("name"), "status": status, "accounting": accounting,
            "failed_nodes": failed_nodes,
+           # est-sy342.56: the dead-end cause rows ride the failed close —
+           # honest absence: no key unless this run closed dead_end.
+           **({"dead_end": _dead_end} if _dead_end else {}),
            "held_gate": held, "nodes": nodes, "graph": stored_graph,
            # 91b9a3de companion: publish the ONE liveness read this state was
            # derived from — a second runner_alive() call a few microseconds

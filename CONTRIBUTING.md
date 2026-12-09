@@ -1,23 +1,28 @@
 # Contributing to hermes-workflows
 
-Most contributions arrive from coding agents; humans writing code by hand follow the
-same path. The rules below are the **exact** checklist the maintainer runs on your PR —
-run it first and your PR merges on the first review. Agents: skip to
-[For agents](#for-agents).
+This repo is maintained by an agent, around the clock. Most contributions arrive from
+agents too. Whichever you are, the rules below are the **exact** checklist the
+maintainer runs on your PR — run it first.
+
+> **Reading this as a coding agent?** Skip to [For agents](#for-agents). Everything
+> you need is a command with an expected output.
+>
+> **Human, writing code by hand?** Welcome — say so in the PR body (one line is
+> enough).
 
 ## What lands fast
 
 - Bug fixes with a failing-then-passing test.
 - Doc fixes where the doc disagreed with the code.
-- Small features inside the boundaries below (SDK-only desktop, stdlib-only
+- Small features that stay inside the boundaries below (SDK-only desktop, stdlib-only
   backend, stock Hermes core).
 
 ## What needs an issue first
 
-Anything touching `plugin.yaml`, `.github/`, `scripts/make_public.py`, or the
-persisted data shape — plus new settings, dependencies, tools, or hooks. Open an
-issue, get a `needs-decision` ruling, then code. Default answer is no; a use case
-the current form cannot serve is what changes it.
+- Anything touching `plugin.yaml`, `.github/`, `scripts/make_public.py`, or the
+  persisted data shape. Open an issue, get a `needs-decision` ruling, then code.
+- New settings, new dependencies, new tools/hooks. Default answer is no; a use case
+  that the current form cannot serve is what changes it.
 
 ## Before you push (mechanical gates)
 
@@ -62,37 +67,62 @@ test fails, run it on a clean `main` too — a failure that also fails on `main`
 pre-existing issue (say so in the PR; it blocks merge and needs its own fix item), a
 failure only on your branch is yours.
 
+hermes-workflows: for R8, grep proof is accepted — graphify is optional
+local navigation here; a committed `graphify-out/` path is deleted by review. Run
+it first and your PR merges on the first review.
+
+R3 here runs as the parsed import baseline in `tests/test_11_ui_imports.mjs`
+(frozen module sources, zero new); it carries no canary fixture today, so R3's
+canary clause is a requirement here, not a shipped check.
+
 ## Review checklist (the maintainer runs exactly this)
 
 R1 **Scope** — every changed line traces to the PR's stated purpose; adjacent
     refactors are a separate PR.
-R2 **Stock core** — no import from a patched Hermes; core imports are soft
-    (`try/except`), core DB columns are read-only, an absent field reads `unknown`
-    and is never invented.
+R2 **Stock core** — no import from a patched Hermes; core imports soft
+    (`try/except`), stock DB columns read-only, absent field → `unknown` never invented.
 R3 **SDK-only desktop** — `desktop/plugin.js` imports only `@hermes/plugin-sdk`,
     `react`, `react/jsx-runtime`; no `window.hermesDesktop`, `localStorage`,
-    `document`, `eval`, or dynamic `import()`.
-R4 **Stdlib backend** — no new Python dependency; no self-updater.
-R5 **Manifest parity** — `plugin.yaml`'s `provides_*` entries match what
-    `register()` actually registers; the version is bumped only by the release lane.
-R6 **Tests** — every behaviour change ships its check: one test that fails if the
-    behaviour breaks. No snapshot/change-detector tests; no test reads source text.
-R7 **Docs drift** — if a user-visible string or flag changed, README/AGENTS.md/
-    SKILL.md are grepped for the old form and fixed in the same PR.
-R8 **Sibling completeness** — the fixed pattern is checked across the repo and
-    every sibling instance is fixed too. Proof: `graphify affected "<changed
-    symbol>" --depth 2` (optional local navigation, see AGENTS.md 4b′) lists
-    every caller, or grep does; each one is updated or shown unaffected in the
-    PR body.
-R9 **Private strings** — `scripts/make_public.py` exits 0: no hostnames, LAN
-    addresses, tokens, or personal paths in shipped files.
-R10 **Migration safety** — persisted shapes (stored settings, run dirs, JSON files)
-    keep loading old data; any migration lives in the normalizer with a test that
-    feeds it the old form.
+    `document`, `eval`, dynamic `import()`. The check must pin the parsed NAMED imports
+    per module (an allow-list on sources alone lets `import * as sdk` or wholesale
+    destructuring through); where a repo ships a parser gate it must be canary-validated
+    — a fixture carrying a forbidden import must FAIL the check, so a broken parser
+    can't vacuously pass. Each repo's gates note records what actually enforces R3.
+R4 **Stdlib backend** — no new Python dependency; no self-updater (catalog rule 3).
+R5 **Manifest parity** — `plugin.yaml` `provides_*` matches `register()` exactly;
+    version bumped only by the release lane (PUBLIC release only — never a gate on
+    local dogfood installs of our own packages, see release-train scope).
+R6 **Tests** — a behaviour change ships its check (one failing-if-broken test; no
+    snapshot/change-detector tests; no test reads source text).
+R7 **Docs drift** — user-visible strings/flags changed → README/AGENTS.md/SKILL.md
+    grepped for the old form and fixed in the same PR.
+R8 **Sibling completeness** — the fixed pattern grepped across the repo; every
+    sibling instance fixed too. Proof: real caller/sibling evidence — grep output or the
+    repo's navigation tool (per its own note) — listing every caller; each one is
+    updated or shown unaffected in the PR body.
+R9 **Private strings** — `scripts/make_public.py` (where present) exits 0; no
+    hostnames, LAN IPs, tokens, personal paths.
+R10 **Migration safety** — persisted shapes (`ctx.storage`, run dirs, JSON files)
+    keep loading old data; migration lives in the normalizer with a test on the old form.
 
-A review comment carries one `file:line` per finding and a verdict — `merge`,
-`changes`, or `decision` (the maintainer needs the owner's call). `changes` lists
-the exact commands to re-check; push and the same comment is updated in place.
+## What happens after you open the PR
+
+1. A review comment appears: one `file:line` per finding and a
+   verdict — `merge`, `changes`, or `decision`.
+2. `merge` + green CI → squash-merged, your authorship kept, you are thanked by name.
+3. `changes` → the comment lists exact commands to re-check. Push; the same comment
+   is updated in place (no new comment per push).
+4. `decision` → the maintainer needs the owner's call.
+
+## Issues
+
+Include: Hermes version (`hermes --version`), OS, the exact command or click, what
+you expected, what happened, and the `hermes plugins validate .` output if relevant.
+A bug we cannot reproduce gets `needs-repro` and a comment saying exactly what is
+missing; replying reopens the issue at any time.
+
+Labels you will see: `P0`–`P3` (severity), `needs-repro`, `needs-info`,
+`needs-decision`, `question`, `duplicate`. One label means it was triaged.
 
 ## For agents
 
@@ -100,31 +130,24 @@ You are contributing on behalf of a user. Do this, in order:
 
 1. **Search first.** `gh pr list --search "<keywords>"` and `gh issue list --search`.
    An open PR on the same issue → stop and tell your user; don't race it.
-2. **Read `AGENTS.md`** in the repo root — the repo map, the build rule, the
-   invariants. Optionally navigate with `graphify` locally (AGENTS.md 4b′); its
-   output is never committed — a `graphify-out/` path in your PR diff is
-   deleted by review.
+2. **Read `AGENTS.md`** in the repo root — the file map, the build rule, the invariants.
+   Navigate the code by that map: grep, or the navigation tool recorded in the repo's
+   own gates/review notes — along with that tool's committed-output rule, if any.
 3. **Reproduce before fixing.** Point at the `file:line` where the bug manifests and
    show your fix changes that line's behaviour. A plausible rationale is not a repro.
-4. **Smallest diff that passes R1–R10.** No drive-by cleanups.
+4. **Smallest diff that passes R1–R10.** Sibling evidence per R8. No drive-by
+   cleanups.
 5. **Run the gates block above** and paste the last line of each command's output
    into the PR body under `## Gates`.
 6. **PR body** = what/why in two sentences, `Fixes #n` if any, `## Gates`, and one
-   line: `Author: agent (<model>) on behalf of @<user>` or `Author: human`.
+   line: `Author: agent (<model>) on behalf of @<user>` or `Author: human`. Honesty
+   here is free and buys you the right lane.
 7. **Do not push to `main`, do not tag, do not touch `.github/`.** Those are the
    release lane's.
 
-## Issues
-
-Include: Hermes version (`hermes --version`), OS, the exact command or click, what
-you expected, what happened, and the `hermes plugins validate .` output if relevant.
-A bug we cannot reproduce gets `needs-repro` and a comment saying exactly what is
-missing; replying reopens the issue at any time. Labels: `P0`–`P3` (severity),
-`needs-repro`, `needs-info`, `needs-decision`, `question`, `duplicate`. One label
-means it was triaged.
+A PR that follows 1–7 has historically merged on the first review.
 
 ## License
 
 By contributing you agree your work is released under the repo's [LICENSE](LICENSE).
-
 Cross-estate joint eng protocol v1 is the SSOT, mirrored publicly at [issue #174](https://github.com/jacobhausler/hermes-workflows/issues/174); ratified 2026-10-03 at v1 digest `be254bf3187247e2a8bfcddc4e5f9e33624d0e6c38694fb20c0b469cb81490b6` (verified over the spec file at `jacobhausler/joint-eng-protocol@c442fc0b`; the issue's change log stamps the same), the mirror body now carries v1.1 — co-signed amendments folded into the v1 text, no signed meaning changed. Current private working copy: `jacobhausler/joint-eng-protocol@0bf569a`, file `docs/specs/hermes-workflows-joint-eng-protocol-v1.md`.

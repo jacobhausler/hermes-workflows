@@ -107,13 +107,17 @@ never silently ignored. The smallest useful graph:
 ```
 
 ```
-workflow { "action": "run",  "graph": <the object above> }   → run_id — then end your turn
+workflow { "action": "run",  "graph": <the object above> }   → run_id — keep working
 workflow { "action": "wait", "run_id": "<run_id>" }          → optional, not the loop
 ```
 
-`run` does not need a poll loop: the lifecycle wakes (`gate.held`, `run.done`,
-`run.failed`, `run.partial`) return you to the run's state. `wait` is the verb
-that revives an idle runner with work pending and blocks to the next boundary.
+`run` does not need a poll loop and no longer costs a turn per notice: while
+your session is mid-turn the lifecycle transitions (`gate.held`, `run.done`,
+`run.failed`, `run.partial`) arrive batched in your next tool result under the
+`[hermes-workflows notices …]` evidence marker; leftovers fold into the next
+turn's context after an interrupt, or ride ONE coalesced wake when your turn
+ends (est-i9bn0). `wait` remains the verb that revives an idle runner with
+work pending and blocks to the next boundary.
 
 Fan-out with `quorum`, gates with `when`/`on_skip`/`wait`, output
 preconditions (`requires`), input selection (`inputs`), answer-schema bounds,

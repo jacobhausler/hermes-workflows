@@ -248,6 +248,11 @@ INCLUDE_FILES = (
     "orphan_watch.py",  # PR-4: imported by __init__.py at bind time — a packaged plugin without it dies at import
     "wfstart.py",  # bd_2026-11-13-9i1 (start verb): imported by __init__.py at bind time — same law, same fate if omitted
     "wake_native.py",
+    # est-i9bn0 H (notice batch): __init__.py spec-loads it at bind time (the
+    # digest/busy-marker handlers) and wf.py._notice_spool spec-loads it at the
+    # wake seam — both guarded, so a ZIP without it is a SILENT no-op machine;
+    # the RUNTIME-PACK probe below saw the edges. Stdlib-only.
+    "notice_spool.py",
     # #566 debt (est-hf4wq): wf.py imports this at runtime (_park_watch_mod —
     # guarded import, degrades to None by design when absent) — absent from the
     # ZIP, the parked-hold watchdog #566 just shipped is a SILENT NO-OP on every
@@ -401,6 +406,9 @@ EXECUTABLE_FILES = {"scripts/pack.py", "tests/fake", "tests/fake-b1",
                     "wf.py"}
 # Checkout-only tests stay in repository CI, not the release's test glob.
 SOURCE_ONLY_TESTS = {
+    # est-mwm7b: checks the source-only .forgejo/ CI tree and executes
+    # source-only scripts/make_public.py; neither exists at an unpacked root.
+    "tests/test_forgejo_ci_mwm7b.py": "checks source-only .forgejo/ and imports scripts/make_public.py",
     "tests/test_diagram_law.py": "needs diagrams/README.md and the source-only renderer",
     "tests/test_example_census_fanout.py": "imports source-only scripts/make_public.py",
     # #704: the example-shape pin spec-loads the source-only publish auditor to reuse

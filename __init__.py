@@ -43,6 +43,16 @@ assert _ow_spec is not None and _ow_spec.loader is not None
 _orphan_watch = importlib.util.module_from_spec(_ow_spec)
 _ow_spec.loader.exec_module(_orphan_watch)
 _orphan_watch.bind(_common)
+# est-i9bn0 H: the mid-turn notice spool — runner notices reach a BUSY owner
+# inside the turn (tool-result digest, once per window), and turn-end leftovers
+# fold into ONE wake. Door-owned module bound by path like its siblings; every
+# handler below is fail-open (a fault returns None, never damages a tool call).
+_ns_spec = importlib.util.spec_from_file_location("_hermes_workflows_notice_spool",
+                                                  Path(__file__).resolve().parent / "notice_spool.py")
+assert _ns_spec is not None and _ns_spec.loader is not None
+_notice_spool = importlib.util.module_from_spec(_ns_spec)
+_ns_spec.loader.exec_module(_notice_spool)
+_notice_spool.bind(_common)
 
 
 def _coerce_graph(graph):
@@ -850,7 +860,7 @@ def _spawn_runner_legacy(argv, env, log):
 WORKFLOW_PARAMS = {
     "type": "object",
     "properties": {
-        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions wake the owner session on their own — end your turn after run; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
+        "action": {"type": "string", "enum": ["run", "start", "status", "wait", "release", "release_lock", "steer", "inbox", "amend", "diff", "stop", "kill", "redrive", "list", "save", "submit", "library", "doctor_version", "validate", "gc"], "description": "run=launch a graph (exactly one of graph | graph_path | from); start=one plain-language goal string OR a five-line yaml spec in, the smallest synthesized graph out (door-validated, smart defaults, the derived lane key dedupes a double-start while unfinished; returns run_id + the one watch command; misuse refusals carry the accepting example); wait=OPTIONAL blocking observation, reviving an idle runner with work pending (lifecycle transitions reach the owner session inside its own turn — batched tool-result digests while busy, one folded wake at turn end; a lock PROVEN wedged is healed first, the #44 escape hatch); status=read-model of a run; release=answer a held operator gate (run_id, gate_id, answer); release_lock=operator hatch for a wedged runner.lock (#44; refuses unless zero live holders are proven); steer=a verified live child gets the text through the gateway, joining its turn at the next tool-result boundary — otherwise it is queued and baked into the next spawn (cmd=kill = node-targeted lane kill); inbox=child-side, cooperative: pull the steering baked for THIS spawn — call once at a natural seam (kind=submissions lists study items instead); amend=replace the graph or pass patch to edit a few node fields (invalidates changed nodes + all downstream by fingerprint; a committed receipt whose def the amendment itself edits is auto-acked — the documented re-run of a done node needs no token; defaults-only amends gate on nothing; COLLATERAL invalidation of other committed receipts refuses until accept_invalidate names them); diff=the amend door with dry_run FORCED: preview + graph_diff, touches nothing; stop=request stop; kill=node-targeted lane kill (node required; siblings and the run keep going); redrive=retry-failed-run (#692): drop the failed lanes' committed records, relaunch, resume from the preserved receipts (mode omitted = same-fingerprint-resume, the refusing safe side; new-fingerprint-rerun re-drives drifted lanes); list=all runs; save=shelve a graph in the library under a name; library=list shelved graphs (check:true = the shelf-vs-author drift verb); submit=quarantine a hand-rolled graph for study (why_not_library >=80 chars; never joins the library); validate=dry-run the door's validation pipeline — no ping, no writes, every refusal row carries `example`; doctor_version=read-only version truth for THIS install in ONE read — file truth (live_version, newest_packaged, source_commit, source_repo, drift: the bytes plugin.yaml/install.json hold NOW under plugin_dir, read at call time) beside process truth (door_version = the CODE_VERSION constant THIS served process holds in memory, reload_note = the boundary note derived from the SAME manifest read that produced live_version (fires only when both versions are known and split, silent when either is unknown, and when plugin_dir names a directory other than this install's the note names that directory and the restart advice applies only if it is the serving install, and a version past the integer-string cap orders as divergent — the note never erases the reply, est-sy342.43 round 4), door_matches_disk = live_version==door_version, true/false only when BOTH versions are known and null when the selected manifest carries no version, est-sy342.43 — equal version strings do not prove equal code: a same-version dev-tree edit is invisible to this verb); gc=the ONE bounded reap-or-commit pass over sealed run dirs: default dry-run (apply:true cuts), deletion gated to the run-id shape + runner_exit.json presence (reason recorded, never matched) + grace window, metadata tarred with a verified sha256 before any cut, and a lane pass that prunes only MERGED-and-clean linked worktrees (everything else reported, never touched; supersedes the unwired scripts/retention.py). Param rules ride the param entries; node grammar: references/grammar.md in the `workflow` skill."},
         "run_id": {"type": "string", "description": "Run id (required for every action except run/start/list/inbox/submit/save/library/validate/doctor_version/gc — inbox is child-side and reads its spawn identity from the bake env, never from run_id; status accepts lane_key in its place, save may instead take graph/graph_path as its source)."},
         "goal": {"type": "string", "description": "start only: the ONE input — a plain-language goal string (synthesizes a single agent node riding the seat's own route) OR a five-line yaml spec {name?, goal | nodes:[{id, goal, items_from?, after?, shape?}], shape?} (fixed fan-out: a node with items_from gets fanout:{items_from} verbatim). Refusals return {error, example}. Optional alongside: team (lane-key prefix <team>/start-<slug>), lane_key (explicit override of the derived key), name (overrides the spec/goal-derived run name), dry_run (door gates, nothing written)."},
         "name": {"type": "string", "description": "run: overrides graph.name (default workflow); save: library name overrides graph.name (lowercase alnum with [-_.], <=64); library: return one entry with refs-derived required params and an instantiate command. amend: set graph.name in the replacement graph; omitting it retains the run name."},
@@ -4227,8 +4237,10 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
     _raise_if_run_dir_vanished(r)
     out = {"run_id": rid, "models": _models_echo(models),
            "routes": _routes_echo(routes), "hint":
-            'Run accepted \u2014 the runner is a separate process: end your turn, the run still finishes. '
-            'This session gets a wake turn at gate.held / run.done / run.failed / run.partial (wake.jsonl is the ledger). '
+            'Run accepted \u2014 the runner is a separate process: the run finishes without you. '
+            'Notices reach this session INSIDE its turn: gate.held / run.done / run.failed / run.partial '
+            'batch into the next tool result while you work; turn-end leftovers ride ONE wake '
+            '(wake.jsonl is the ledger). '
             'Use wait only to block to a boundary or revive an interrupted run; desktop cards are optional.'
             + _liveness_hint_suffix(_liveness_notes),
             "card": _card(rid), "lifecycle_notice": _lifecycle_notice(rid)}
@@ -4793,8 +4805,8 @@ def act_status(args, _derived=None):
                                f"({_rc}) — wake delivery unproven: watch with status/wait "
                                f"instead of ending your turn")
             else:
-                row["wake"] = ("owner session is stamped: the next transition arrives as a "
-                               "wake turn — end your turn, do not poll")
+                row["wake"] = ("owner session is stamped: notices reach this session inside its own turn "
+                               "(batched tool-result digest while busy; leftovers fold into one wake) — do not poll")
         # est-sy342.21 ask 3: on a clean-lane refusal the `next` row names the BANK
         # command, not a bare `wait` — the blocker is the fact; the wait is what
         # follows the banking. Same bytes as out["lane_wreckage"]/explain (A3).
@@ -4811,6 +4823,16 @@ def act_status(args, _derived=None):
                  (out["nodes"][nid].get("node_facts")
                   or _common.node_facts(r, nid) or {}).get("error_class", "unknown")}
                 for nid, v in st["nodes"].items() if v["status"] == "failed"]
+        if not rows and st.get("dead_end"):
+            # est-sy342.56: a dead_end close fails with NOTHING failed — the
+            # row names the pruned node and, under decided_by, the node whose
+            # committed output decided the prune (never an order_only
+            # predecessor), and error_class reads dead_end, not the unknown
+            # fall-through. The run still reads failed per est-f1w4u.
+            rows = [{"action": "amend", "node": d.get("pruned"),
+                     "error_class": "dead_end",
+                     "decided_by": d.get("decided_by") or []}
+                    for d in st["dead_end"]]
         # failed with no failed node visible (e.g. a recorded crashed runner): amend the run.
         out["next"] = rows or [{"action": "amend", "node": None, "error_class": "unknown"}]
     elif s in ("done", "partial", "stopped"):
@@ -5327,6 +5349,196 @@ def _steer_session_row(title):
     if not isinstance(gen, int) or isinstance(gen, bool):
         return None, "session row carries no runtime_generation (never steer without it)"
     return (sid, gen), None
+
+# ---------- est-orcj9.121: canonical gateway cancellation on stop / lane kill ----------
+#: A child PID disappearing is NOT a stopped gateway turn: each child CLI's
+#: conversation is a canonical session the GATEWAY owns and keeps running
+#: after the CLI died (field shape 2026-12-08). `stop` and `kill` therefore
+#: also dial the canonical control path (wake_native.cancel_attempts): the
+#: exact session_id read from gateway authority (the open state.db row under
+#: the title the LIVE child ACTUALLY carries — never guessed, never
+#: re-derived from the recycled attempt counter) and the exact
+#: execution_generation read from the gateway's own session.resume snapshot.
+#: A CLI that exited and was reaped leaves LAUNCH EVIDENCE only (stamped pid
+#: + argv title): the launch proves a process existed, not which session owns
+#: the turn, and no durable attempt-to-canonical-session-ID link exists on
+#: main, so those lanes keep the OS handoff, report the gateway turn
+#: unresolved, and dial zero RPCs (HOLD 7524578894). The OS-side cleanup the
+#: runner performs (killpg + orphan sweep) and the marker/event ordering are
+#: untouched: this pass only adds the gateway half, rides ONE total budget,
+#: and reports — never claims — what actually settled, went stale, revived,
+#: or remained unresolved. Unrelated sessions (an operator seat turn, a
+#: detached native rollback guardian) are never dialed: custody is captured
+#: per VERIFIED live spawn record of THIS run, so nothing pattern-matched
+#: ever enters the dial list.
+GATEWAY_CANCEL_BUDGET_S = 12.0
+
+def _stop_custody(r, node=None):
+    """The gateway-cancel custody list, captured at the stop/kill seam BEFORE
+    the marker is written (a live runner can consume the marker and finalize
+    every record inside the handoff window — the custody must be this verb's
+    own past-tense snapshot, not a re-read of bytes a runner replaced).
+    Returns [{"node","title","pid"}] over the live-child half —
+    spawn_record_live's process-proven verification (pid alive, carrying the
+    launched title in argv) — plus [{"node","pid","dead_cli": True}] for
+    every status=running record whose stamped pid the live half did NOT
+    claim (blocker 1, re-ruled by HOLD 7524578894): a reaped (or pid-
+    recycled) CLI leaves LAUNCH EVIDENCE only — the stamp proves a process
+    existed, not which canonical session owns the turn — and main carries no
+    durable attempt-to-canonical-session-ID link, so those lanes are
+    reported UNRESOLVED and never dialled (a pre-Popen marker, pid
+    un-stamped, proves no process at all and adds no claim either).
+    `node=None` covers the whole run INCLUDING lanes an amendment dropped
+    from the graph while its child stayed live (O-9's lesson, read at the
+    records seam): every nodes/*.json stem is resolved through the record
+    bytes, so a stem can never launder an unverified process into custody.
+    """
+    if node is not None:
+        nids = [node]
+    else:
+        nids = [n.get("id") for n in (_common.jload(Path(r) / "graph.json", {}) or {}).get("nodes") or []
+                if isinstance(n.get("id"), str) and n["id"]]
+        try:
+            nids += [p.stem for p in (Path(r) / "nodes").glob("*.json")]
+        except OSError:
+            pass
+    out, seen = [], set()
+    live_pids, dead, dead_seen = set(), [], set()
+    for nid in dict.fromkeys(nids):
+        try:
+            live = _common.spawn_record_live(r, nid)
+        except Exception:
+            live = []
+        for it in live:
+            pid, title = it.get("pid"), it.get("skey")
+            if not (isinstance(pid, int) and pid > 0 and isinstance(title, str) and title):
+                continue
+            if (title, pid) in seen:
+                continue
+            seen.add((title, pid))
+            live_pids.add(pid)
+            out.append({"node": nid, "title": title, "pid": pid})
+        try:
+            paths = [Path(r) / "nodes" / f"{nid}.json",
+                     *[p for _i, p in _common.fan_item_record_paths(r, nid)]]
+        except Exception:
+            paths = []
+        for p in paths:
+            rec = _common.jload(p)
+            if not isinstance(rec, dict) or rec.get("status") != "running":
+                continue
+            pid = rec.get("pid")
+            # est-orcj9.121 blocker 1 (HOLD 7524578894): the stamped pid is
+            # LAUNCH evidence. A pid the live half process-proved is already
+            # carried; a stamped pid WITHOUT that proof is an exited/reaped
+            # (or pid-recycled) CLI — no title lookup, no pin, no dial, just
+            # the honest UNRESOLVED report. A pre-Popen marker (pid
+            # un-stamped) proves no process ever existed and says nothing.
+            if not (isinstance(pid, int) and pid > 0) or pid in live_pids:
+                continue
+            if pid in dead_seen:
+                continue
+            dead_seen.add(pid)
+            dead.append({"node": nid, "pid": pid, "dead_cli": True})
+    # est-orcj9.121 blocker 2 (HOLD 7522212882): resolve and PIN the canonical
+    # session NOW, at the custody snapshot — a title looked up after the marker
+    # can name a replacement session opened under the same title inside the
+    # handoff window (the witness interrupted the replacement and reported the
+    # original untouched). A lookup that refuses here is custody refused at the
+    # seam, recorded, not dropped. The dial still re-reads the gateway's own
+    # resume snapshot for the exact execution_generation — the pin fixes the
+    # session identity, the fence still comes from the authority being dialled.
+    for e in out:
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            e["refuse"] = why
+        else:
+            e["session_id"] = ident[0]
+    return out + dead
+
+def _gateway_cancel_suffix(custody):
+    """Dial the canonical cancel for captured custody and compose the truthful
+    reply-note suffix (empty string = nothing to say: no launch-proven
+    children). Absent/ambiguous custody refuses the DIAL for that lane and is
+    reported as refused — the verb stays ok; an honest non-cancel always beats
+    a claimed one. Custody carries the session PINNED at the snapshot (blocker
+    2, HOLD 7522212882): one open title match at dial time proves no
+    continuity — a replacement opened under the same title inside the handoff
+    window is a different canonical session and is left alone; the pinned
+    session must still be the open row under its title to be dialled. NEVER
+    raises: wake_native.cancel_attempts is built the same way (every failure
+    is a bounded reason on its report)."""
+    if not custody:
+        return ""
+    entries, refused, dead = [], [], []
+    for e in custody:
+        if e.get("dead_cli"):
+            dead.append(e)
+            continue
+        if e.get("refuse"):
+            refused.append(e["refuse"])
+            continue
+        ident, why = _steer_session_row(e["title"])
+        if ident is None:
+            refused.append(why)
+            continue
+        if ident[0] != e["session_id"]:
+            refused.append("custody changed: another open session row under the launched title")
+            continue
+        entries.append({"session_id": e["session_id"], "title": e["title"], "node": e["node"]})
+    reports = None
+    if entries:
+        wn = _wake_native()
+        cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
+        if cancel is None:
+            refused.append("wake_native unavailable")
+        else:
+            reports = cancel(entries, _common.hermes_home(),
+                             budget_s=GATEWAY_CANCEL_BUDGET_S) or {}
+    parts = []
+    reports = reports or {}
+    sess = reports.get("sessions") or []
+    if sess and reports.get("endpoint"):
+        settled = [s for s in sess if s.get("outcome") == "settled"]
+        revived = [s for s in sess if s.get("outcome") == "revived_settled"]
+        stale = [s for s in sess if s.get("outcome") == "stale"]
+        unres = [s for s in sess
+                 if s.get("outcome") not in ("settled", "revived_settled", "stale")]
+        seg = []
+        if settled:
+            seg.append(f"{len(settled)} settled")
+        if revived:
+            seg.append(f"{len(revived)} revived then settled (attributable admission, "
+                       "re-interrupted, idle readback)")
+        if stale:
+            seg.append(f"{len(stale)} stale-generation (the turn had already moved)")
+        if unres:
+            reasons = "; ".join(sorted({str(s.get("reason") or "unknown") for s in unres}))
+            seg.append(f"{len(unres)} unresolved ({reasons})")
+        cancelled = sum(len(s.get("cancelled_admissions") or []) for s in sess)
+        if cancelled:
+            seg.append(f"{cancelled} observed queued admission(s) cancelled")
+        term = sum(len(s.get("already_terminal_admissions") or []) for s in sess)
+        if term:
+            seg.append(f"{term} observed queued admission(s) already terminal (not cancelled)")
+        parts.append("canonical gateway cancel: " + "; ".join(seg)
+                     + " — hold_queue is a temporary shield, nothing claimed about "
+                     "future arrivals")
+    elif sess:
+        parts.append(f"canonical gateway cancel: gateway not discoverable — {len(sess)} "
+                     "canonical turn(s) NOT cancelled (honest unknown, not stopped)")
+    if dead:
+        parts.append(f"{len(dead)} gateway turn(s) unresolved (CLI exited and reaped: "
+                     "launch evidence, not session custody — no durable session link, "
+                     "nothing dialled)")
+    if refused:
+        uniq = sorted(set(refused))
+        shown = "; ".join(u[:90] for u in uniq[:3]) + ("; ..." if len(uniq) > 3 else "")
+        parts.append(f"{len(refused)} lane(s) never dialled ({shown}) — refused, "
+                     "never guessed")
+    if not parts:
+        return ""
+    return "; " + "; ".join(parts)
 
 def _steer_push(r, node_id, text):
     """est-sy342.6: the steer-push DELIVERY — one helper doing the lookup, the
@@ -6153,12 +6365,21 @@ def act_stop(args):
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
+    # est-orcj9.121: capture gateway custody at the stop seam, BEFORE the
+    # marker — inside the handoff window a live runner can consume the marker
+    # and finalize every record, and the dial must name this run's own past.
+    custody = _stop_custody(r)
     (r / "stop.request").write_text(datetime.now(timezone.utc).isoformat(timespec="seconds"))
     try:   # PR-4: a stopped run is no longer orphan-held (advisory, fail-open)
         _orphan_watch.revoke_run(r.name, "stop", by=_session_env("HERMES_SESSION_ID") or None)
     except Exception:
         pass
     mode = _resume_after_action(r, consumed=lambda: not (r / "stop.request").exists())
+    # The gateway half rides AFTER the OS-cleanup dispatch: whatever the
+    # runner/respawned runner does to the child processes, the canonical turns
+    # belong to the gateway and only this dial stops them (the 12-08 field
+    # shape: CLI dead, turn alive, stop replied ok).
+    cancel = _gateway_cancel_suffix(custody)
     # est-gexk5 (sibling sweep of #518; #518 R8 adversary review): promise only
     # observed effect — recheck the marker itself rather than trust the mode
     # string. The est-3acn branch answers "consumed" for a run that closed
@@ -6166,16 +6387,16 @@ def act_stop(args):
     # that marker is then residue this verb's terminal guard reports past as
     # `already` on any re-submit.
     if mode == "respawned":
-        return {"ok": True, "note": "runner spawned to consume the stop marker"}
+        return {"ok": True, "note": "runner spawned to consume the stop marker" + cancel}
     if mode == "consumed" and not (r / "stop.request").exists():
-        return {"ok": True, "note": "stop committed: the runner consumed the marker at its boundary"}
+        return {"ok": True, "note": "stop committed: the runner consumed the marker at its boundary" + cancel}
     if mode == "live":
         return {"ok": True, "note": "stop durable; the live-runner consume is expected but NOT "
                 "observed inside the handoff window: verify at the next status read; if the run "
-                "stalls, re-drive by resubmitting the stop once the run reads interrupted"}
+                "stalls, re-drive by resubmitting the stop once the run reads interrupted" + cancel}
     return {"ok": True, "note": "stop recorded; the run is terminal — no runner will consume the "
             "marker and nothing will: the stop is inert for this run, no re-drive exists "
-            "(the marker stays as residue)"}
+            "(the marker stays as residue)" + cancel}
 
 def act_kill(args):
     """est-cl7t: node-targeted lane kill (action=kill). SIGKILLs the
@@ -6204,6 +6425,7 @@ def act_kill(args):
     st = run_state(r)
     if st and _common.run_is_terminal(st["status"]):
         return {"ok": True, "already": st["status"]}
+    custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"
     kd.mkdir(exist_ok=True)
     marker = kd / f"{nid}.json"
@@ -6211,7 +6433,10 @@ def act_kill(args):
     return {"ok": True, "node": nid,
             "note": "lane kill recorded; the live runner SIGKILLs this node's in-flight children "
                     "within ~2s and the node finishes failed with error_class=killed; sibling nodes "
-                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."}
+                    "and the run continue. The kill marker stays for this run: a killed lane stays killed."
+                    # est-orcj9.121: and the KILLED lane's canonical gateway turn is dialled to
+                    # a stop — one lane's custody only; the sibling lanes keep their turns.
+                    + _gateway_cancel_suffix(custody)}
 
 _REDRIVE_MODES = ("same-fingerprint-resume", "new-fingerprint-rerun")
 
@@ -7128,16 +7353,76 @@ def _wf_command(raw_args):
             + "}`"
             + "; then `wait` and answer held gates as the run's operator. Cards are optional.")
 
-async def _stopped_process_notification(*, session_title):
-    return await asyncio.to_thread(_common.stopped_process_notification, session_title=session_title)
+# ---------- est-i9bn0 H: the notice-batch hook surface ----------
+# Busy marker, mid-turn digest, turn-end fold, rotation alias. Sync handlers,
+# all I/O at hook time, every entry fail-open: None means "leave the payload
+# byte-identical" (core keeps the original result/context when a hook returns
+# no string). These carry notices, so a notice can never impersonate the user:
+# the digest marker names them EVIDENCE (H1) — deliberately not core's
+# OUT-OF-BAND USER MESSAGE wrapper, which carries full user authority.
+
+def _notice_turn_start(session_id=None, **_):
+    try:
+        return _notice_spool.turn_start(session_id)
+    except Exception:
+        return None
+
+
+def _notice_turn_end(session_id=None, platform=None, **_):
+    try:
+        return _notice_spool.turn_end(session_id, platform=platform)
+    except Exception:
+        return None
+
+
+def _notice_tool_result(result=None, session_id=None, conversation_id=None, **_):
+    try:
+        return _notice_spool.tool_boundary(result, session_id, conversation_id)
+    except Exception:
+        return None
+
+
+def _notice_rotation(session_id=None, old_session_id=None, new_session_id=None, **_):
+    """`on_session_finalize` (H6 lineage): the core pair is session_id /
+    old_session_id = the DYING session, `new_session_id` = the successor when
+    the boundary is a rotation (/new, gateway/slash_commands_session.py). No
+    successor = nothing to alias (shutdown, viewer close). Moves a live busy
+    marker with the session, so rotation never fakes idle."""
+    try:
+        _notice_spool.note_rotation(old_session_id or session_id, new_session_id)
+    except Exception:
+        pass
+    return None
+
+
+def _notice_compaction(session_id=None, old_session_id=None, **_):
+    """`post_compaction` (H6 lineage — the compression case the bead names):
+    core fires it once per committed compaction with the LIVE pair —
+    session_id = the successor, old_session_id = the predecessor when the
+    commit rotated ids (agent/compaction_events.py). The alias lets the spool
+    keep matching the owner stamp through the rotation, and moves the busy
+    marker mid-conversation so a compression cannot downgrade a busy owner to
+    idle."""
+    try:
+        if old_session_id:
+            _notice_spool.note_rotation(old_session_id, session_id)
+    except Exception:
+        pass
+    return None
 
 
 def _hook_surface():
     """THE plugin's hook surface: (name, handler) pairs. One source for both the
     register() gate below and the structural test's expected count
     (tests/test_sprint101_D-surface.py) — the count law says count from config,
-    never a literal."""
-    return (("pre_process_notification", _stopped_process_notification),) + tuple(_orphan_watch.HOOKS.items())
+    never a literal. `on_session_finalize` appears twice ON PURPOSE (orphan
+    observers + notice rotation alias): core keeps callbacks per hook, and the
+    allow-list intersection is name-based, so both ride the same gate."""
+    return (("transform_tool_result", _notice_tool_result),
+            ("pre_llm_call", _notice_turn_start),
+            ("post_llm_call", _notice_turn_end),
+            ("on_session_finalize", _notice_rotation),
+            ("post_compaction", _notice_compaction)) + tuple(_orphan_watch.HOOKS.items())
 
 def _hook_allowlist():
     """Hook NAMES this process may register: settings.enabled_hooks when the
@@ -7181,7 +7466,9 @@ def register(ctx):
     _hooks = _hook_allowlist()
     # PR-4 orphan-held observers (default-on advisory, owner setting
     # `orphan_watch: false` disables; all I/O at hook time, fail-open) and the
-    # stopped-process notification ride here: a core without the hook just ignores.
+    # est-i9bn0 notice-batch surface (busy marker, mid-turn digest, turn-end
+    # fold, lineage aliases via post_compaction + on_session_finalize —
+    # notice_spool.py) ride here: a core without the hook just ignores.
     # Folded under the allow-list law at the P1 rebase: ONE variable-named loop over
     # the surface ON PURPOSE — the plugin still runs on the requires_hermes
     # floor core (v2026.9.21), which predates some of these hook names, so a quoted
