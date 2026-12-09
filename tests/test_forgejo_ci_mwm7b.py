@@ -7,7 +7,8 @@ pin; ledgers travel through the forge registry, not a host bind; the shard matri
 is exactly range(SHARDS) and the lane names agree; the build job reads the core
 pin from .github/workflows/ci.yml with the same expression every CI job uses to
 assert it; `gates` merges every lane, demands plugin-contract by name; no `uses:`
-anywhere under .forgejo/workflows; the publish tree never ships .forgejo/.
+anywhere under .forgejo/workflows; the workflows name only narrow secrets
+(no site-admin token); the publish tree never ships .forgejo/.
 Stdlib only; prints PASS/FAIL lines, exit 0 = green.
 """
 import re
@@ -77,6 +78,19 @@ _rows = [{"name": "hw-ci-ledgers", "version": "800", "created_at": "2026-12-07T0
 check("ledger sweep picks only this package's day-old versions",
       ledger_sweep.stale(_rows, "hw-ci-ledgers", _now) == ["800"] and ledger_sweep.stale(None, "x", _now) == [])
 check("gates sweeps with the forge-only helper", "python3 .forgejo/scripts/ledger_sweep.py" in ci)
+
+# Every step of a job can read whatever that job holds (host mode: one uid, one
+# container, steps in sequence), so the forge workflows name only narrow
+# secrets: FJ_PACKAGES_TOKEN is user hwci-publish, write:package and nothing
+# else; GH_READ_TOKEN reads GitHub. A site-admin token here is readable by
+# every test the suite runs.
+ALLOWED_SECRETS = {"FJ_PACKAGES_TOKEN", "GH_READ_TOKEN"}
+for path, text in ((CI, ci), (IMG, img)):
+    named = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", text))
+    check(f"{path.name}: only narrow secrets ({sorted(ALLOWED_SECRETS)})", named <= ALLOWED_SECRETS,
+          f"names {sorted(named - ALLOWED_SECRETS)}")
+check("the image push logs in as the token's own user",
+      re.search(r"^\s+REGISTRY_USER: hwci-publish$", img, re.M) is not None and "forge_api_bot" not in img + ci)
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402

@@ -25,8 +25,8 @@ jobs:
       image: docker@sha256:2357639ad1ea7d0194134bf3292622fd4e562483966ed674e5d7c945b5f3b28d
       options: --volume=/var/run/docker.sock:/var/run/docker.sock
     env:
-      REGISTRY_TOKEN: ${{ secrets.FJ_ESTATE_TOKEN }}
-      REGISTRY_USER: forge_api_bot
+      REGISTRY_TOKEN: ${{ secrets.FJ_PACKAGES_TOKEN }}
+      REGISTRY_USER: hwci-publish
     defaults:
       run:
         shell: sh
