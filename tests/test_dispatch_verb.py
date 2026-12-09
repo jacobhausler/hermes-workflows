@@ -697,5 +697,101 @@ class Test10DirectDispatchGateLeg(_Env):
         self.assertIn("probe spacing", out["park"]["detail"])
 
 
+class Test11ProbeSeam(_Env):
+    """est-sy342.108 N1 seam legs: the malformed-answer mapping is tested AT
+    THE REAL SEAM — door.subprocess.run is patched, not _dispatch_gate_child
+    — so the parsing and error mapping INSIDE the function are under test
+    (the Test9 stubs replace it wholesale, which is how the battery's M6,
+    M6-no-child-timeout `timeout=timeout,` -> `timeout=None,`, survived).
+    Every malformed answer must refuse the whole call with a typed
+    dispatch_gate error and 0 run dirs, and the park budget must reach the
+    child as its bound: the seam receives
+    timeout == wait_s + DISPATCH_GATE_MARGIN_S, tied per call to the
+    wait_s riding the same argv — no timing bet anywhere."""
+
+    def _seam(self, impl, **call_kw):
+        """One dispatch call with door.subprocess.run replaced by impl for
+        dispatch-gate argv (anything else falls through to the real run,
+        so the admitted fan behaves normally). Returns (out, calls): the
+        payload and the recorded (argv, kwargs) of every probe-child
+        launch, in call order."""
+        calls = []
+        real = subprocess.run
+
+        def fake_run(argv, **kw):
+            if isinstance(argv, (list, tuple)) and len(argv) > 2 \
+                    and argv[2] == "dispatch-gate":
+                calls.append((list(argv), kw))
+                return impl(argv, kw)
+            return real(argv, **kw)
+
+        with patch.object(door.subprocess, "run", fake_run), \
+             patch.object(door, "_spawn_runner",
+                          lambda r: self.spawned.append(r)):
+            out = self.call(items=["a", "b"], **call_kw)
+        return out, calls
+
+    def _assert_whole_call_refusal(self, out, calls):
+        self.assertEqual(out.get("error_type"), "dispatch_gate")
+        self.assertNotIn("rows", out)
+        self.assertEqual(len(calls), 1)          # refused at the first read
+        self.assertEqual(self.spawned, [])
+        self.assertFalse(self.runs.exists() and any(self.runs.iterdir()))
+
+    def test_a_garbage_stdout_refuses(self):
+        out, calls = self._seam(
+            lambda argv, kw: subprocess.CompletedProcess(
+                argv, 0, "not json at all", ""))
+        self._assert_whole_call_refusal(out, calls)
+        self.assertIn("no JSON answer", out["error"])
+
+    def test_b_nonzero_rc_refuses(self):
+        out, calls = self._seam(
+            lambda argv, kw: subprocess.CompletedProcess(
+                argv, 3, "", "child-boom"))
+        self._assert_whole_call_refusal(out, calls)
+        self.assertIn("exit 3", out["error"])
+        self.assertIn("child-boom", out["error"])
+
+    def test_c_oserror_refuses(self):
+        def boom(argv, kw):
+            raise OSError("seam-boom")
+        out, calls = self._seam(boom)
+        self._assert_whole_call_refusal(out, calls)
+        self.assertIn("OSError: seam-boom", out["error"])
+
+    def test_d_timeout_refuses(self):
+        def boom(argv, kw):
+            raise subprocess.TimeoutExpired(cmd=argv[1], timeout=kw["timeout"])
+        out, calls = self._seam(boom)
+        self._assert_whole_call_refusal(out, calls)
+        self.assertIn("TimeoutExpired", out["error"])
+
+    def test_e_bound_reaches_the_child(self):
+        # Red ledger + a well-formed ok answer: the initial read AND the
+        # park child both cross the seam, and EACH carries the bound. M6
+        # (timeout=None) reddens here while every other leg stays green —
+        # the bound is production-internal and no stub can see it.
+        _red_ledger(self.seats)
+
+        def ok(argv, kw):
+            return subprocess.CompletedProcess(
+                argv, 0, json.dumps({"ok": True, "door_enabled": True,
+                                     "seats": {"live": 0, "cap": 4},
+                                     "park": {"waited_s": 0.1,
+                                              "outcome": "cleared"}}), "")
+
+        out, calls = self._seam(ok, wait_s=0.6)
+        self.assertGreaterEqual(len(calls), 2)   # initial + ONE park child
+        for argv, kw in calls:
+            req = json.loads(argv[3])
+            self.assertEqual(
+                kw["timeout"],
+                float(req.get("wait_s") or 0) + door.DISPATCH_GATE_MARGIN_S)
+        self.assertEqual(out["park"]["outcome"], "cleared")
+        self.assertEqual([r["state"] for r in out["rows"]],
+                         ["admitted", "admitted"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
