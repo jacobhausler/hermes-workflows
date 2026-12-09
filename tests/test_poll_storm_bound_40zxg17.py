@@ -49,9 +49,15 @@ This test pins, deterministically:
      never spawned its fan); inside an aligned all-cooking window the
      runner opens state.db <= 2x per second (pre-fix: ~8/s,
      width-proportional; h2: 24,451 -> 10,039 read syscalls/s once the fold
-     stops multiplying), the fan still settles done, and /proc table probes
-     are REPORTED, not bounded — the ride-less watch walks once per spawn per
-     tick on purpose; leg D pins that floor.
+     stops multiplying), printed with its measured value and margin; the fan
+     still settles done, and /proc table probes are REPORTED, not bounded —
+     the ride-less watch walks once per spawn per tick on purpose; leg D pins
+     that floor. (est-sy342.95: the hosted 3.0-4.0/s reds that flaked this
+     leg — five on unrelated heads, two on main, green on rerun — were the
+     probe's own buffered flush DUPLICATING ROWS when a slow host widened
+     its write-then-clear window, not extra connects; the flush is now
+     atomic, so the rate bet rides the real count again.
+     PROBE_FLUSH_DELAY / PROBE_ATOMIC=0 re-run both shapes on demand.)
   C  SQLite-contention regression at the REAL seam (review #777 round 4): a
      REAL exclusive rollback-journal writer holds the fixture state.db while
      monitor-path cue polls open ZERO connections (the must_fix: the poll
@@ -231,18 +237,39 @@ try:
                     nowt - i, pad, nowt, nowt - i, 0) for i in range(12000)])
     c.commit(); c.close()
 
-    # probe: count state.db connects + /proc table probes inside the runner only
+    # probe: count state.db connects + /proc table probes inside the runner only.
+    # est-sy342.95 (review HOLD 7552877831): the flush must write each event
+    # EXACTLY ONCE — snapshot+remove the buffer under a lock, write outside it.
+    # The pre-fix flush wrote the whole buffer and cleared only after; open and
+    # write release the GIL, so on a slow host every concurrent flusher (8
+    # monitor threads + the poller) rewrote the same events — the hosted
+    # 3.0-4.0/s reds were DUPLICATED ROWS (opens 1.0/2.0/3.0/4.0 per s tracked
+    # probes 29/57/81/114 per s: the same integer k on both kinds).
+    # Proof seams, inert by default: PROBE_FLUSH_DELAY=SECONDS sleeps inside
+    # the flush (between the write and the buffer removal in the old shape);
+    # PROBE_ATOMIC=0 selects that pre-fix write-then-clear shape.
     probe = tmp / "probe"
     probe.mkdir()
     (probe / "sitecustomize.py").write_text(
-        "import sqlite3, os, time, json, atexit\n"
-        "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]\n"
-        "def _fl():\n"
+        "import sqlite3, os, time, json, atexit, threading\n"
+        "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]; _LK=threading.Lock()\n"
+        "_D=float(os.environ.get('PROBE_FLUSH_DELAY') or 0)\n"
+        "def _fl0():\n"
         "    try:\n"
         "        with open(_F,'a') as f:\n"
         "            [f.write(json.dumps(e)+chr(10)) for e in _B]\n"
+        "        if _D: time.sleep(_D)\n"
         "        _B.clear()\n"
         "    except OSError: pass\n"
+        "def _fl():\n"
+        "    with _LK:\n"
+        "        b=_B[:]; del _B[:len(b)]\n"
+        "    try:\n"
+        "        with open(_F,'a') as f:\n"
+        "            [f.write(json.dumps(e)+chr(10)) for e in b]\n"
+        "        if _D: time.sleep(_D)\n"
+        "    except OSError: pass\n"
+        "if os.environ.get('PROBE_ATOMIC','1')=='0': _fl=_fl0\n"
         "_c=sqlite3.connect\n"
         "def _conn(*a,**k):\n"
         "    t=str(a[0]) if a else str(k.get('database',''))\n"
@@ -316,10 +343,27 @@ try:
     win = [json.loads(x) for x in ev.read_text().splitlines() if x.strip()] \
         if ev.exists() else []
     win = [e for e in win if t_a <= e["t"] <= t_b and e["pid"] == p.pid]
-    opens_s = sum(1 for e in win if e["kind"] == "sqlite") / dt
+    n_opens = sum(1 for e in win if e["kind"] == "sqlite")
+    opens_s = n_opens / dt
     walks_s = sum(1 for e in win if e["kind"] == "procwalk") / dt
     print(f"  measured: syscr/s={syscr_s:.0f} state.db_opens/s={opens_s:.1f} "
           f"proc_table_probes/s={walks_s:.1f} (window {dt:.1f}s, width {n_items})")
+    # est-sy342.95 (review HOLD 7552877831): main's <= 2/s rate bet, restored
+    # exactly. The hosted 3.0-4.0/s reds were never extra connects — the
+    # probe's non-atomic flush rewrote the whole buffer k times whenever a
+    # slow host widened the write-then-clear window, so opens AND /proc
+    # probes scaled by the SAME integer (hosted artifacts: opens
+    # 1.0/2.0/3.0/4.0 per s tracked probes 29/57/81/114 per s). The atomic
+    # flush removes that multiplier; a slow host can no longer move this leg.
+    # The bound-15 "fold law ceiling" the first pass shipped with defended a
+    # retry-ladder failure this leg never sees (the fan children run QSLEEP 8
+    # and never write state.db, so child_metrics' ladder cannot fire here) —
+    # dropped, knob and all. PROBE_FLUSH_DELAY/PROBE_ATOMIC=0 re-run the
+    # duplicating shape on demand: old flush RED below the restored bound,
+    # fixed flush GREEN strictly above the failing delay.
+    _b1_bound = 2.0 * dt                      # <= 2/s == 8 connects in a 4 s window
+    print(f"  B1: connects={n_opens} over {dt:.2f}s = {opens_s:.1f}/s; bound=2.0/s "
+          f"({_b1_bound:.0f} connects in window); margin={_b1_bound - n_opens:.1f} connects")
     check("B1 state.db opens stay <= 2/s at width 8 (pre-fix: ~8/s, width-proportional)",
           opens_s <= 2.0, f"{opens_s:.1f}/s")
     check("B2 read syscalls stay flat vs width: <= 15000/s (pre-fix width 8: 24451/s, "

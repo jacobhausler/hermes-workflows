@@ -3236,7 +3236,7 @@ STRUCTURAL_GRAPH_KEYS = set(GRAPH_KEY_MIN_VERSION)
 # (newer files, older process) and the door must not silently pass file-truth
 # off as its own. Re-pinned at release in the SAME commit as plugin.yaml
 # (AGENTS 4d; a test gate compares them at HEAD).
-CODE_VERSION = "2.5.1"
+CODE_VERSION = "2.6.0"
 
 def _padded_eq_len(a, b):
     if a is None or b is None:
@@ -7448,6 +7448,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                           "disposition": disposition_of("running" if active else st,
                                                         (rec or {}).get("error_class")),
                           "stale_of_amend": bool(rec) and st == "pending" and rec.get("status") in ("done", "partial", "failed", "skipped") or None}
+        _rc = (rec or {}).get("route_challenge")
+        if st in ("done", "partial", "failed") and isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: the commit-with-note challenge rides the operator's
+            # node row — present only when the record is a current verdict (a stale
+            # record reads pending, never a fact; no key = byte-identical to main).
+            nodes[n["id"]]["route_challenge"] = _rc
         if st in ("done", "partial"):
             receipts = external_effect_receipts(n, rec)
             if receipts:

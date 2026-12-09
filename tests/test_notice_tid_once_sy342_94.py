@@ -13,25 +13,45 @@ repetition cannot prove it: the proof here is a FORCED interleave — the fake
 transport blocks the first POST on an Event while the drain is driven for the
 same open record from another thread, and NOTHING synchronises on a sleep.
 
-Synchronisation shape (why the legs are deterministic, not lucky): the second
-caller's thread is JOINED BEFORE the blocked first send is released. On the
-unguarded code the second caller finishes (POST + row) while the first send is
-still blocked — a small timed join returns True and the double-POST is visible
-by construction, not by timing luck. Under the per-tid guard the second caller
-cannot finish at all until the first releases (the timed join returns False),
-which is itself the guard holding; the release then settles the pair.
+Synchronisation shape (why the legs are deterministic, not lucky — rewritten
+by est-sy342.95 #3): caller-b signals PROGRESS instead of being timed. Its
+Event fires the moment caller-b has provably PARKED on a held claim (observed
+from the guard wrapper, before the blocking wait) or FINISHED its own send
+(the body's finally). The blocked first send is released only after that
+signal, so on the guarded world caller-b has demonstrably reached the wait
+(park), and on a guard-stripped world it has demonstrably completed the whole
+double send (finish) — the RED needs no wall-clock assumption either way. The
+old tb.join(5) waited a fixed 5 idle seconds instead: the unguarded RED held
+only while caller-b finished inside them, and a slow host pushed its ledger
+read past the forced release, so it saw the settled row and the leg
+false-greened — the teeth rode the clock. Every timed join left below is a
+dead-man cap, never a decision. TID_CALLER_B_DELAY=SECONDS is the witness
+knob: it delays caller-b past the old 5 s window to re-run that exact shape.
 
 Legs:
-  1  THE DEFECT (RED on origin/main: two POSTs, two delivered rows): while
-     the synchronous send is blocked, a second caller for the SAME tid waits,
-     re-reads the ledger, and answers the settled-instance verdict — exactly
-     ONE POST and ONE delivered row, and the cascade record ends notified=True.
+  1  THE DEFECT (RED on a guard-stripped tree: two POSTs, two delivered rows;
+     the guard shipped in #898, so the red is re-witnessed by removing it —
+     and it stays red at TID_CALLER_B_DELAY=7, the false-green the old
+     tb.join(5) had on a slow host): while the synchronous send is blocked, a
+     second caller for the SAME tid waits, re-reads the ledger, and answers
+     the settled-instance verdict — exactly ONE POST and ONE delivered row,
+     and the cascade record ends notified=True.
   2  control (green on main and at head): two DIFFERENT tids in flight at
      once both POST without waiting on each other — the second POST lands
      while the first send is still blocked.
   3  control (green on main and at head): the first attempt ends UNDELIVERED
      (the tri-state retry line stays open), and the waiting second caller
      then sends and settles the id — two POSTs, one false row, one true row.
+     Same park-or-finish Event as leg 1 (est-sy342.95 #3).
+  4  fail-open (est-sy342.95 #2): wf._NOTICE_DRAIN_JOIN_TIMEOUT_S is shrunk
+     around the leg; the waiter PARKS on the held claim, its bounded wait
+     expires, and it then POSTS while the first send is still blocked — two
+     delivered rows under one idempotency key, and the cascade record still
+     settles. On a guard-stripped tree the waiter never parked (the direct
+     send has no claim), which is what separates this leg from leg 1's red.
+  R3 pin (est-sy342.95 #2): after EVERY leg, len(wf._NOTICE_TID_CLAIMS) == 0 —
+     the claim table is self-cleaning, bounded by in-flight sends, never by
+     notices sent.
 
 Run: cd tests && python3 test_notice_tid_once_sy342_94.py
 """
@@ -40,6 +60,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -66,6 +87,53 @@ os.environ["WF_WAKE_NATIVE_ATTEMPTS"] = "1"    # one in-call attempt: the
 os.environ["WF_WAKE_TERMINAL_DELAYS"] = "0,0"  # second caller is the other thread, not the ladder.
 
 POSTS = []               # ordered: the tid of every wire send the core saw
+
+
+# ---- est-sy342.95 #3: park-or-finish signal --------------------------------
+# The wrapper observes the ONE production seam where a second caller blocks:
+# _notice_tid_guard parks on the claim entry's Event AFTER this wrapper has
+# seen the table hold a foreign owner for this (run, tid). The entry cannot
+# vanish between the check and the wait without the owner releasing — the
+# owner's send is Latch-blocked until the test releases it — so "foreign
+# entry at entry" means "this call parks". A guard-stripped tree never
+# populates the table: no park exists, and caller-b's own finish carries the
+# signal instead. LEG_SIG carries the current leg's pair; legs run serially.
+_guard_real = wf._notice_tid_guard
+LEG_SIG = {"sig": None, "parked": None}
+
+
+def _guard_spy(run, tid):
+    ent = wf._NOTICE_TID_CLAIMS.get((run.name, tid))
+    sig, parked = LEG_SIG["sig"], LEG_SIG["parked"]
+    if (ent is not None and ent["owner"] != threading.get_ident()
+            and sig is not None and parked is not None):
+        parked.set()
+        sig.set()
+    return _guard_real(run, tid)
+
+
+wf._notice_tid_guard = _guard_spy
+
+
+def _caller_b(target, sig):
+    """caller-b body: optional witness delay, then the call, then FINISH."""
+    delay = float(os.environ.get("TID_CALLER_B_DELAY") or 0)
+
+    def _run():
+        if delay:
+            time.sleep(delay)
+        try:
+            target()
+        finally:
+            sig.set()
+    return _run
+
+
+def _r3_drained(label):
+    check(label + " R3: the per-tid claim table is EMPTY after the leg "
+          "(self-cleaning — bounded by in-flight sends, never by notices "
+          "sent; est-sy342.95 #2)",
+          len(wf._NOTICE_TID_CLAIMS) == 0, repr(wf._NOTICE_TID_CLAIMS))
 
 
 class Latch:
@@ -156,14 +224,26 @@ try:
         v=wf._notify_node_failure(r1, "x")), name="caller-a", daemon=True)
     ta.start()
     assert fake1.entered_first.wait(30), "caller-a never entered the transport"
-    tb = threading.Thread(target=lambda: box1.update(
-        d=wf._cascade_drain(r1, graph={"nodes": nodes_of(r1)})), name="caller-b", daemon=True)
+    sig1, parked1 = threading.Event(), threading.Event()
+    LEG_SIG.update(sig=sig1, parked=parked1)
+    tb = threading.Thread(target=_caller_b(lambda: box1.update(
+        d=wf._cascade_drain(r1, graph={"nodes": nodes_of(r1)})), sig1),
+        name="caller-b", daemon=True)
     tb.start()
-    caller_b_finished_early = tb.join(5)      # unguarded: True while caller-a is
-    # still blocked (the double send completes); guarded: False (caller-b waits).
+    # est-sy342.95 #3 (replaces tb.join(5)): sig1 fires when caller-b has
+    # PARKED on caller-a's claim (guarded world — the guard holding) or has
+    # FINISHED its own send (guard-stripped world — the double send already
+    # on the wire and the ledger). The release is decided by that signal, so
+    # leg 1's RED on a guard-stripped tree no longer depends on caller-b
+    # finishing inside 5 idle seconds: TID_CALLER_B_DELAY=7 keeps it red.
+    assert sig1.wait(30), "caller-b neither parked nor finished (dead-man cap)"
     rel1.set()                               # caller-a's send completes
     tb.join(30)
     ta.join(30)
+    LEG_SIG.update(sig=None, parked=None)
+    print("  info: leg1 caller-b signal carried by "
+          + ("PARK on caller-a's claim (guard holding)" if parked1.is_set()
+             else "FINISH of an unguarded send (guard-stripped world)"))
     nar1 = [w for w in wake_rows(r1) if w.get("event") == "node.action_required"]
     tids1 = {w.get("id") for w in nar1}
     tid1 = POSTS[0] if POSTS else None
@@ -184,6 +264,7 @@ try:
           cascade(r1).get("x", {}).get("notified") is True, str(cascade(r1)))
     check("LEG 1: the synchronous caller still reports its own delivery",
           box1.get("v") == "delivered", str(box1))
+    _r3_drained("LEG 1")
 except Exception as exc:
     check("LEG 1 forced-interleave witness runs", False, repr(exc))
 
@@ -228,6 +309,7 @@ try:
     check("LEG 2: both cascade records end notified=True",
           all(cascade(r2).get(n, {}).get("notified") is True for n in ("a1", "b2")),
           str(cascade(r2)))
+    _r3_drained("LEG 2")
 except Exception as exc:
     check("LEG 2 different-tid control runs", False, repr(exc))
 
@@ -247,14 +329,24 @@ try:
         a=wf._notify_node_failure(r3, "x")), name="caller-a", daemon=True)
     ta.start()
     assert fake3.entered_first.wait(30), "caller-a never entered the transport"
-    tb = threading.Thread(target=lambda: box3.update(b=wf.notify(
+    sig3, parked3 = threading.Event(), threading.Event()
+    LEG_SIG.update(sig=sig3, parked=parked3)
+    tb = threading.Thread(target=_caller_b(lambda: box3.update(b=wf.notify(
         r3, "node.action_required", key=key3, node="x",
-        graph={"nodes": nodes_of(r3)})), name="caller-b", daemon=True)
+        graph={"nodes": nodes_of(r3)})), sig3), name="caller-b", daemon=True)
     tb.start()
-    tb.join(5)              # unguarded: caller-b completes here; guarded: it waits
+    # est-sy342.95 #3 (replaces tb.join(5)): guarded, caller-b parks behind
+    # caller-a's still-blocked send; guard-stripped, it finishes its own
+    # delivered send first. The signal decides the release in both worlds;
+    # no verdict here waits on a fixed idle window.
+    assert sig3.wait(30), "caller-b neither parked nor finished (dead-man cap)"
     rel3.set()              # caller-a's send fails try-later
     tb.join(30)
     ta.join(30)
+    LEG_SIG.update(sig=None, parked=None)
+    print("  info: leg3 caller-b signal carried by "
+          + ("PARK on caller-a's claim (guard holding)" if parked3.is_set()
+             else "FINISH of an unguarded send (guard-stripped world)"))
     nar3 = [w for w in wake_rows(r3) if w.get("event") == "node.action_required"]
     tids3 = {w.get("id") for w in nar3}
     tid3 = POSTS[0] if POSTS else None
@@ -269,8 +361,78 @@ try:
           tid3 is not None
           and sorted(w.get("delivered") for w in nar3) == [False, True],
           str([(w.get("id"), w.get("delivered")) for w in nar3]))
+    _r3_drained("LEG 3")
 except Exception as exc:
     check("LEG 3 undelivered-retry control runs", False, repr(exc))
+
+POSTS.clear()
+
+# ---------------------------------------- LEG 4 (est-sy342.95 #2): fail-open.
+# Shrink wf._NOTICE_DRAIN_JOIN_TIMEOUT_S (the guard reads it at call time)
+# and the waiter's park EXPIRES: it then POSTS while the first send is still
+# blocked — the wait is bounded by the shipped ceiling, never forever, and
+# the collapse to one owner turn is the Idempotency-Key law's job, not this
+# leg's. The PARKED-first assertion is what separates the guard's own
+# timeout path from a guard-stripped direct send (RED on a guard-stripped
+# tree: no claim table, so no park). The shipped default is restored in a
+# finally so no later leg inherits the shrunken bound.
+_old_join_s = wf._NOTICE_DRAIN_JOIN_TIMEOUT_S
+try:
+    r4 = seed("tid-failopen", X)
+    commit_failed(r4, "x")
+    key4 = commit_key(r4, "x")
+    rel4 = threading.Event()
+    fake4 = Latch(rel4)
+    wf._native_wake = lambda: fake4
+    box4 = {}
+    sig4, parked4 = threading.Event(), threading.Event()
+    LEG_SIG.update(sig=sig4, parked=parked4)
+    wf._NOTICE_DRAIN_JOIN_TIMEOUT_S = 0.5
+    ta = threading.Thread(target=lambda: box4.update(
+        a=wf._notify_node_failure(r4, "x")), name="caller-a", daemon=True)
+    ta.start()
+    assert fake4.entered_first.wait(30), "caller-a never entered the transport"
+    tb = threading.Thread(target=_caller_b(lambda: box4.update(b=wf.notify(
+        r4, "node.action_required", key=key4, node="x",
+        graph={"nodes": nodes_of(r4)})), sig4), name="caller-b", daemon=True)
+    tb.start()
+    assert sig4.wait(30), "caller-b neither parked nor finished (dead-man cap)"
+    t_end4 = time.time() + 30
+    while len(POSTS) < 2 and time.time() < t_end4:
+        time.sleep(0.02)
+    posted_mid4 = list(POSTS)                # sampled BEFORE any release
+    still_blocked4 = not rel4.is_set()       # the test never set rel4 yet
+    rel4.set()
+    tb.join(30)
+    ta.join(30)
+    nar4 = [w for w in wake_rows(r4) if w.get("event") == "node.action_required"]
+    tid4 = POSTS[0] if POSTS else None
+    check("LEG 4 premise: the waiter reached the claim wait (PARKED) before "
+          "it sent — the fail-open is the guard's bounded-park timeout, not "
+          "an unguarded direct send (RED on a guard-stripped tree: no park "
+          "exists)",
+          parked4.is_set() and tid4 is not None and len(set(posted_mid4)) == 1,
+          f"parked={parked4.is_set()} mid={posted_mid4}")
+    check("LEG 4 fail-open: the waiter POSTED while the first send was still "
+          "blocked (shrunken _NOTICE_DRAIN_JOIN_TIMEOUT_S expired its park)",
+          len(posted_mid4) == 2 and still_blocked4,
+          f"mid={posted_mid4} blocked={still_blocked4}")
+    check("LEG 4: the fail-open pair settles as TWO delivered rows under the "
+          "ONE id (the Idempotency-Key law owns the owner-side collapse) "
+          "and the cascade record still ends notified=True",
+          tid4 is not None and len(nar4) == 2
+          and all(w.get("delivered") is True and w.get("id") == tid4
+                  for w in nar4)
+          and cascade(r4).get("x", {}).get("notified") is True
+          and box4.get("a") == "delivered" and box4.get("b") == "delivered",
+          f"{[(w.get('id'), w.get('delivered')) for w in nar4]} box={box4}")
+    _r3_drained("LEG 4")
+except Exception as exc:
+    check("LEG 4 fail-open leg runs", False, repr(exc))
+finally:
+    wf._NOTICE_DRAIN_JOIN_TIMEOUT_S = _old_join_s
+    LEG_SIG.update(sig=None, parked=None)
+    POSTS.clear()
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

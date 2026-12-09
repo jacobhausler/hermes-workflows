@@ -1,5 +1,414 @@
 # Changelog
 
+## 2.6.0 — 2026-12-09
+
+- examples: the operator atom is named for the operator, and decision-park retags
+  The operator-vocabulary law (no human gates, only operator gates) now covers the
+  last two artifacts that still spoke the old name. `examples/basics/human-atom.json`
+  and its cards sidecar are `operator-atom.json` / `operator-atom.cards.json`, the
+  starter's echo text says the gate waits for the operator rather than for a person,
+  and every reference moved with it: the examples map (the `operator gate` primitive
+  row and the `basics/` row), the starter's twin-pointer in
+  `library/general/decision-park.json`, and the bundle test's path, gap-grep term and
+  map leg. The diagram moved too, by the derived route: `graph_diagram.py --all`
+  re-derived the candidate (only `meta.title`/`meta.output` change), the vendored
+  archify renderer plus chrome-headless-shell 158.0.8127.107 re-shot the PNG — the
+  raster's title follows the graph's `name`, so a rename-only png would have shipped
+  a diagram labelled with the dead name — and `qa/operator-atom.qa.json` records the
+  lap with the geometry measured on the committed bytes, which the derived table then
+  re-hashes.
+  `library/general/decision-park.json` retags `human-gate` -> `operator-gate` and
+  `domain:human-loop` -> `domain:operator-loop`, and its ALLOW row in
+  `tests/test_operator_vocabulary.py` retires in the same commit: that row existed
+  only for those tokens, and the test refuses a stale row as loudly as a banned
+  phrase (6 allow-listed tokens remain; the AGENTS.md row retired when its
+  replacement line landed on main in #887, which this branch now carries).
+  Published CHANGELOG entries and run-evidence receipts keep the
+  old wording — history is never rewritten.
+  Installed-shelf migration for the operator: the shelf carries no `human-gate` /
+  `domain:human-loop` tag and no `general/decision-park` shadow, so nothing there is
+  rewritten; the stale copy is the installed plugin dir, which refreshes on the next
+  seat install and then needs its two orphaned old-name example files (and the old
+  diagram pair plus its qa receipt) deleted so the dead starter name cannot launch
+  from a stale deploy. No production code changes.
+
+- door: a record file cannot change owner across amend revisions — the amend door refuses the colliding claim, one admission rule covering every ledger consumer
+  Follow-up of the #835 close. #835 refuses node `X.3` beside fan `X` inside ONE revision;
+  across revisions the pair never coexists, so the cross-revision shape reached the runner:
+  revision 1 commits fan item `nodes/X.3.json`, an amend removes the fan, and a later revision
+  admits node `X.3` (mirror direction: admits the fan over a committed aggregate) — the new
+  claimant read or overwrote a record it did not write. The amend door now weighs every
+  existing `nodes/*.json` claim against the identity the file's newest committing revision
+  attributes it to (the run's own amends timeline, head last) and refuses a different owner
+  with one clear error naming the stale record, before any write. Same-owner claims (a fan
+  keeping its item ledger, a node re-running under its own def edit) and orphan files land
+  unconditionally; run/submit/save pass no run dir and are never gated by a history they do
+  not have; `validate` given a `run_id` reports the identical refusal. The claim follows the
+  LEDGER NAME, not the roster: a fan claims every decimal index of `nodes/<id>.<n>.json`,
+  static and dynamic rosters alike (verdict 7539021716 — a roster bound on static claims
+  made a prior revision's record dead weight beside a short or shrunk roster, and every
+  consuming door then needed its own patch: redrive got one, a rework round's
+  whole-ledger unlink still ate the record). Amending a fan in beside any committed
+  `map.<N>.json` therefore refuses, while a fan keeping its own ledger — including after
+  its roster shrinks — is the same owner and still lands. Consumption shares the admission
+  scope by construction: redrive archives-and-unlinks every failed row of a fan's ledger,
+  including the fan's own out-of-roster leg left behind by a roster-shrink amend, and a
+  rework round's unlink can only ever touch records the fan itself owns. (est-sy342.68)
+
+- feat(routing): **the route door names its evidence and refuses a provider the seat
+  cannot route.** A route-unavailable refusal now states its evidence source, the moment
+  that evidence was taken — for a quota refusal the cached stamp's own observation time,
+  or an explicit `unknown` for a legacy stamp that carries none — and the providers this
+  seat configures, so a refusal is
+  auditable without re-running the door; the `require_route` remedy copy and the quota
+  horizon note it rides with are unchanged. A node whose model literal carries a
+  `provider/` prefix the seat does not route, or whose explicit `provider:` field names a
+  provider it neither holds a credential for nor configures, is refused at submit — before
+  the ping, before the run dir, before the first child — with that provider catalog on
+  stderr, instead of launching a child that dies on core's unknown-provider banner. The
+  credential half is asked from the core picker at resolve time (lazy, guarded,
+  non-blocking, never cached) rather than kept as a second list here. For a routing
+  aggregator — an authenticated row whose whole catalog is `vendor/model` ids — its
+  **own slug** is a credentialed provider, so the stock `provider: openrouter` pin keeps
+  launching, while its vendor namespaces pass the door **unsplit** as model literals
+  only, so a `vendor/model` id is still never treated as a provider claim; the converse
+  also holds — a vendor namespace is
+  a model-literal prefix only, never accepted as an explicit `provider:` pin, and the
+  remedy lists provider names and vendor namespaces separately. Fail-open law holds: a
+  seat that declares no provider surface, or a host where core cannot be asked, keeps the
+  historical prefix-only
+  rule and launches. A 429 / `Retry-After` is untouched and stays on the warn-and-launch
+  branch, and a refused name is never pinged.
+
+- test: the #890 drain gains its both-pins negative control and a restart-between-commit-and-announce exactly-once leg
+  Two witness legs close the test-pin gaps the independent #890 review
+  banked (est-sy342.90), with zero production hunks.
+  `tests/test_notice_drain_sy34236.py` T6 drives the REAL scheduler
+  (`wf.main`) on BOTH pass-head notice seams — the failure observation and
+  the gate.held announce — with the first wake send held on a test-owned
+  gate, and asserts pass progress while the transport is still blocked:
+  the shipped scheduler spawns the ready sibling mid-block with
+  wake.jsonl still empty; the pre-#890 pin, reached by monkeypatching the
+  two scheduler seams on the wf module to the verbatim pre-squash
+  call-site behaviour (`_notify_node_failure` synchronous with handoff
+  ignored, the gate.held announce `notify` inline, the synchronous
+  pass-head drain pair), stalls the product pass — no spawn, no row —
+  until the gate releases, with the same delivery truth after. The
+  one-tick witness uses the same bound for both and MEASURES its own
+  teeth — red on the old scheduler, green on the new —
+  `WF_SY34290_PIN=pre|post` forces both pins through one shape,
+  inverting the witness red in each direction, and restoring the two
+  scheduler call sites in `wf.py` to their pre-#890 shape reddens the
+  shipped legs with no switch at all.
+  `tests/test_notice_deferred_handoff_sy342.py` case 13 kills the runner
+  after the durable `gates/<id>.held.json` face commits but before the
+  queued announce reaches the wire, and pins the restart law: the boot
+  re-request lands the announce under the SAME B3 instance id — exactly
+  one POST, exactly one delivered:true row, and a third pass over the
+  settled instance costs zero POSTs (the no-double law is the settled-id
+  dedupe, not timing). `WF_SY34290_RESTART=lose|double` inverts the
+  claim. Zero production hunks.
+
+- A re-drive of a titled session drops the node's `-m`/`--provider` creation pair
+  from the resume argv, because the resumed session already froze its route and a
+  re-sent pair dies rc=2 deterministically. The strip's evidence gate used to read
+  ONE state.db and fail OPEN when that read could not answer — a momentary lock of
+  a multi-GB db therefore turned into a deterministic resume-policy wall that
+  burned every attempt identically. The evidence now folds over every candidate
+  home (profile, runner, root) with one bounded retry of an unreadable db. When no
+  home can answer, the face fails CLOSED — the pair is dropped and the skipped
+  gate is typed as `dispatch.warn`
+  `kind=resume_override_strip_skipped reason=probe-unavailable` beside the drop —
+  but ONLY where the runner's own spawn-ledger proves it already dispatched that
+  EXACT title: the `child` row records the `attempt` and the gate matches `skey`
+  AND `attempt`, because the dispatched title is `{skey}#a{attempt}` — a `#a0`
+  row never vouches for the `#a1` a schema-correction re-drive creates, and a
+  row without the field proves nothing; a re-drive, a runner restart, or the
+  convoy of a titled create landing after the client gave up all leave a row for
+  their own title.
+  With no such row this is a first creation and the pair rides the authored argv
+  byte-identical: an unreadable or missing db — definitive absence — never
+  silently re-routes a create. Closes est-orcj9.596.
+
+- Steer refusals and reasons reach the caller, not only the ledger (est-sy342.81).
+  (1) When an amend moves the graph revision while a steer push is in flight, the
+  `graph_revision_stale` refusal now carries a `note` naming the one inference the
+  caller needs: a push was tried and the line was NOT queued, and a timed-out push
+  MAY already have reached the live child (the CAS refusal itself is unchanged —
+  nothing lands). (2) When a push is tried on a running child and does not deliver,
+  the queued reply appends `push tried, not delivered; push_reason: <reason>` — the
+  reason previously rode only `events.jsonl`. On a TIMED-OUT push the reply instead
+  says `push timed out — it may have reached the live child (a repeated line is
+  harmless)`: a timeout is the one outcome that may also have landed, so the reply
+  must not claim the line vanished. (3) A gateway stale-generation refusal
+  (`session_authority`'s named floor, allowlisted for the cancel pass by #874) is now
+  pinned to arrive on the steer face as the named `stale_generation` reason instead
+  of the generic `transport_error`, and an RPC refusal carrying an UNLISTED code is
+  pinned to stay `transport_error` — membership, not shape. (4) The accepted-path
+  test now asserts the outgoing steering text verbatim at the wire: the RPC carried
+  method, target, generation and bound, but a push that dropped the text stayed green.
+
+- The scheduler pass's terminal-verdict leg re-passes on the pass's staleness
+  predicate ahead of EVERY terminal verdict (est-sy342.57). A worker that
+  retired after the scheduler pass's ready/re-pass check but before the
+  terminal liveness read left the pass holding a stale unsettled read of a
+  lane whose final record was already durable, and any verdict drawn on it —
+  abort, `blocked by failed`, the face pump, `done`, or the `graph stuck`
+  fall-through — could close the run over a committed done; the
+  complementary stale-window on the terminal-verdict side of the #827
+  launch-window fix. The re-pass uses the pass's ONE staleness predicate: an
+  id live at its own pass-head sample that is no longer live while its read
+  stands unsettled. Re-passing on any absent id whose record re-reads
+  settled would not do — the rework pass deliberately writes `running` over
+  not-live settled ids while a face is open, and on an un-advanceable face
+  that predicate hot-spun the pump past the #804 mf1 bound. A crash-retire
+  that never committed re-passes once on the pass where it retires and falls
+  through to the ordinary verdict on the next, and each retirement consumes
+  at most one re-pass.
+
+- test+docs: hardening batch 3 — the scripts-dependency gate knows guards, the dead-end pins pair exactly and retry once, the amend walk is told from its estimate, and the proctree fan-out has a real-process witness
+  - `tests/test_package_source_only_756.py` replaces the SCRIPT_REF spelling
+  scan with a dependency check that parses each shipped test and resolves a
+  `scripts/` join only where the reference is reachable at runtime: a join
+  inside a `.git`-checkout-only branch is no longer claimed as a dependency
+  (the #884 false positive), while an unguarded reference to a missing
+  script fails whatever the parentheses. The in-file pins carry the #884
+  spelling verbatim — the inner wrap `(ROOT / "scripts") / "x"`, which the
+  old scan cannot match — so reverting this check to the spelling scan turns
+  the gate red on the case that discriminates, not only on one main already
+  flagged. Both directions are pinned in-file.
+  - The dead-end wake witness now pins the exact (pruned, decided_by) pairing
+  on the `run.blocked` payload (`tests/test_fail_closed_f1w4u.py`), and
+  `tests/test_dead_end_names_pruned_sy342_56.py` gained a
+  first-miss/second-success leg: when the sink rejects the first POST, the
+  terminal grace re-drives the SAME Idempotency-Key and the identical
+  dead_end pointer, asserted on both recorded requests.
+  - A new native Linux regression, `tests/test_proctree_nonleader_40zxg24.py`,
+  walks a real process tree: a helper spawns its child from a NON-leader
+  thread and the /proc subtree walk must find it — the fan-out over every
+  tid that every one-tid fake walk test could silently drop. Hosts without
+  `/proc/<pid>/task/<tid>/children` skip.
+  - `docs/measurements/amend-journal-scan-latency.md` labels its pass counts
+  as estimates derived from the measured median pass time (the watch checks
+  its deadline only after a complete pass and can start one final pass
+  after the poll sleep), keeping the recorded no-cursor decision; T14 now
+  asserts the amended graph's committed RESULT (an amend-only node) instead
+  of bare `WORKFLOW_DONE`, which would have closed green over a lost amend;
+  and the standalone shelf-isolation audit names the missing YAML parser in
+  its S4 failure detail when the positive control falls to the scratch root.
+  Zero production hunks: wf.py, wfcommon.py, __init__.py, wake_native.py and
+  notice_spool.py are byte-identical to origin/main on this branch.
+  (est-sy342.87, est-sy342.88, est-sy342.91, est-40zxg.24, #903)
+
+- Lane delete-fence: workflow children can no longer delete operator state with a relative path
+  The plugin registers the core `pre_tool_call` hook and, for workflow-sourced
+  sessions only, refuses a terminal command whose delete verb (`rm`, `git clean`,
+  `find -delete`, `shutil.rmtree`) carries a `..` chain, a wildcard, a shell
+  variable, or a home-relative target, or resolves outside the node's own writable
+  root. The gate is the SESSION, not the process env: on the gateway-served route
+  the hook runs inside the one gateway process, whose env carries no
+  `HERMES_WF_*` pins, so it resolves the hook's `session_id` through the same
+  title join the metrics path uses (the sessions row titled
+  `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>`) to the run dir and the node's
+  work dir; the runner's spawn pins (`HERMES_WF_RUN_DIR`,
+  `HERMES_WRITE_SAFE_ROOT_EXTRA`) ride as a second source for CLI-spawned,
+  non-gateway children. An unresolvable session rides, so the operator's own
+  session is never fenced, and a `background: true` call is refused by the same
+  law. The refusal names the writable root and the offending target so the child
+  self-corrects. The gate is a text-matching guard over shell prose, not a
+  sandbox: parse-ambiguous shapes fail open. Closes est-sy342.74.
+
+- test(fanout): the quorum-slack leg forces its interleaving instead of racing for one
+  `tests/test_papercuts_0922b.py`'s `quorum: 1` wave ran two fake children with
+  the same model latency, so which lane settled first was a coin flip: crash-first
+  books `failed_items=1` (the intent), success-first fires the explicit-quorum
+  drain-0 SIGKILL and the not-yet-crashed child is by law a cancelled lane
+  (sprint101 #7), so the same `done` node reads `failed_items=0` and the leg goes
+  RED. That is the twice-recorded hosted flake — forge ledger 708/shard-13 on this
+  file, and forge run 686/shard-12 on `tests/test_fanout_ui.mjs`, which
+  regenerates this producer with `stdio: 'inherit'` and normalises the cancelled
+  row away from `failed`. The leg now forces each interleaving — crash-first by
+  serial admission (`item_concurrency: 1`, structural, no clock involved),
+  success-first by a crash dwell bounded 17x beyond the worst success-leg wall
+  measured under a 9-to-1-core rig — plus a negative control that authors
+  `quorum_drain_s` so the in-flight crash LANDS as a failure and the cancel arm
+  cannot pass for the wrong reason, and a census stating the schedule-invariant law
+  the single bet was aiming at: a quorum-slack wave commits `done`, keeps every
+  row, and books exactly one loss. Production is untouched: forcing the
+  intent-shaped schedule on the unmodified assertion turns `main` green, so the
+  scheduler is coherent under both interleavings and the timing bet was the test's
+  own. (est-sy342.93, #906)
+
+- A pinned route that contradicts its own alive-proof AFTER the node completed
+  no longer throws the work away: the `done`/`partial` record rides on with the
+  challenge stamped verbatim as `route_challenge`. The void is PER RECORD, the
+  note: the def's `route_verified` proof stays (a fan-out commits every item
+  through one shared def), so a re-drive re-fires the same note and every
+  contradicted item gets its own `node.route_challenge` event, fan-out items
+  each tagged with their `index`, carrying `error_class=route_unavailable` so
+  the stale-receipt sweep still sees the route family. `billed_models` still
+  lands on a challenged record. The pre-spawn face — a dead pin or
+  fallback-ladder answer refused at submit, the post-admission substitution
+  refusal, the expressibility refusal — stays fail-closed and byte-identical,
+  and `require_route: false` is untouched. (est-orcj9.290, #907)
+
+- The notice spool's offer check->write (busy scan, dedupe read, cap count,
+  entry write) is now one critical section, so a drain worker and a forced
+  inline drain offering the same tid can no longer leave two spool entries
+  for one instance. The offer-time sweep's fold wake is hard-bounded
+  (OFFER_FOLD_DEADLINE_S, default 10 s): a fold that outruns the bound stays
+  pending and re-drives at the next door seam instead of pinning the drain
+  worker past its join bound, and the deterministic fold Idempotency-Key
+  collapses the late landing with the re-drive into one owner turn. A grouped
+  digest line (2+ notices from one run) now carries the newest terminal
+  notice's text, so dead_end/failed_delta pointers survive grouping. The
+  batch suite gains the composition legs the #893 re-review demanded (drain
+  settles a spooled cascade record, hold-entry strike ignores `spooled`,
+  terminal ladder exempts the spooled carried tid — mutations M1/M2/M3 die
+  on exactly these legs), a forced worker/forced-drain interleave proving
+  one entry per tid, and a bounded-fold leg proving the aged entry re-drives
+  fail-open and settles exactly once. (est-sy342.92)
+
+- docs(changelog): carry the corrected pre-Popen stop/kill wording into the folded 2.5.1 entry
+  The v2.5.1 fold (#904) consumed `changelog.d/874.md` before this PR's pre-Popen
+  wording correction (est-sy342.89 item 2) landed, so the folded `## 2.5.1` entry
+  still lumped that lane into the refusal list that reports "dial nothing and say
+  so". The shipped reply for a pre-Popen marker is the byte-identical no-child
+  note: no dial and no added explanation. This PR merges main forward, accepts
+  the fold's deletion of the fragment, corrects those two phrases in the folded
+  entry — a factual docs fix to the shipped note, no other CHANGELOG hunks — and
+  re-pins the DOCS witness to read `changelog.d/874.md` when it exists and that
+  one folded bullet otherwise, so a release fold can never silently lose the
+  wording again. Test and docs only; zero production hunks.
+
+- Workflow spawns are now preventively spaced and the transient retry ladder
+  jitters (est-40zxg.22). At the ONE gate point (`_door_gate_wait`, before
+  Popen and before the seat acquire), every spawn that carries a titled
+  create reserves its start through one monotonic stamp file in the existing
+  seats dir, flock'd and shared across runner processes: no two titled-create
+  spawns START closer than `WORKFLOW_SPAWN_SPACING_S` (default 1.0 s, sized
+  from the measured healthy create; 0 or negative restores the blind pass
+  verbatim; `WORKFLOW_DOOR=off` bypasses with the rest of the broker). The
+  reservation is taken as the LAST act before admit — every pass route of the
+  gate (the green/unknown blind pass included) pays it, so a park on the
+  run-wide create hold cannot re-converge spawns spacing separated and a
+  spawn the door refuses never books the pool a slot.
+  The gate never holds a seat and fail-opens on any error — corrupt, missing,
+  far-future or unlockable stamp costs a blind pass, never a blocked spawn —
+  and a wait the node wall cannot afford (same 15 % respawn reserve as every
+  other door park, counted from what is left when the parks are done) spawns
+  blind. The paid wait rides the run ledger as one
+  `door.spacing` event with `spacing_ms`, so the knob retunes on data.
+  A quorum cancel that lands while a lane is parked at the door now carries
+  the same quorum-moment evidence a killed running child carries (the door
+  relabel records the never-launched snapshot rather than cancelling silently).
+  In `_retry_sleep`, both transient (non-rate-limited) branches — the default
+  exponential policy and an explicit fixed schedule — now draw uniform around
+  their rung with band half-width at least one titled-create duration (floor
+  4.0 s; measured create p90 4.5 s), so same-attempt-number sibling retries
+  never share a delay and cannot re-converge on the gateway's create lock;
+  every draw stays inside the schedule's own bound, so the persisted
+  retry-window deadline (est-9ceqc) keeps its promise. The rate-limited
+  jitter is untouched. One knob, one new file in the seats dir, no second
+  gate point (910).
+
+- A wall-killed attempt no longer leaves its OWNER-SIDE turn running. The
+  runner's kill sites — the wall-timeout branch (at the bank), the tree-kill
+  legs of the #61 audit and the term-kill pass that fires before the first
+  signal — now dial the merged `wake_native.cancel_attempts` for the dead
+  attempt's canonical session (attribution by the spawn record's own `skey`,
+  and every open row of the run on the term leg), so a gateway turn cannot
+  outlive the CLI that delivered it or the runner that spawned it. Both retry
+  ladders gate the next attempt's spawn on PROOF the turn ended — an idle
+  readback from the dial (the dial's `stale` verdict is about the fence, not
+  this row, and never buys the gate), or no `api_call_count` delta across the
+  bound (default 60 s, run knob `owner_turn_proof_s`) — and the proof rides
+  the retry's spawn record (`node.retry` event, the `attempts_log` entry, and
+  the merged record). A
+  turn whose end cannot be proven REFUSES the re-drive typed
+  (`retry_refused: owner_turn_live` / `evidence_unreadable`, the
+  lane_wreckage shape): the original death class rides, the retry budget
+  stays unspent, and no second writer ever enters the lane. Honest absence
+  (no state.db, no open row) re-drives exactly as before, stamping no
+  claim. Regression: `tests/test_wallkill_owner_turn_sy3425.py` — eleven
+  in-process rows plus three subprocess rows whose fake child holds the turn
+  open past its CLI's death behind a double-forked holder (G runs the
+  no-re-drive wall death against a cancel-honouring fake gateway).
+
+- #692 slice 3: the engine gains its batch launch as a door verb — `dispatch`
+  sits beside run/kill/steer/redrive and admits an `items` list through the
+  SAME admission path `run` uses (validation, params contract, route
+  enforcement, lane dedup under the lane flock, durability proof, detached
+  spawn): a consumed admission is an ordinary run in every read surface, and
+  the batch layer adds only template materialization and one bounded wait.
+  Each item materializes its run_context from `run_context_template`
+  (`{item}`/`{item.field}` placeholders; an impossible ask refuses THAT item
+  typed, never the batch) and answers one typed row —
+  `admitted` / `held` (`door-wait` vs `seat-wait` vs `dedup`, with the
+  incumbent) / `refused` — so pressure is data, never a doomed batch. By
+  default a red door parks ONCE inside the existing admission gate
+  (`_door_gate_wait`, bounded by `wait_s`, default 120 s, capped 600 s — its
+  own park/re-read/probe laws, never a second scheduler; the park and the
+  pressure reads run in a short-lived `wf.py dispatch-gate` child, so the door
+  never imports the runner and a dead probe is a typed refusal, never an
+  invented `admitted`); `no_park:true` is the fan-and-report shape for external
+  schedulers. Per-item lane keys derive
+  as `<team>/dispatch-<graph-slug>-<sha12-of-item-key>` so a re-dispatch of
+  unfinished work dedupes to the incumbent; `lane_key_template` overrides and
+  the empty string opts out. Parked batches leave a one-day-TTL events dir
+  under `<runs_root>/dispatch/`, swept by every call. CLI:
+  `wf.py dispatch <spec.json>`.
+
+- A gateway disconnect on the death of a workflow child is now a typed
+  lifecycle fact instead of `unknown`. The core's two markers split into two
+  classes: `not_sent` ("nothing was sent" — the refusal preceded the socket,
+  so the transient ladder may re-drive it under the unchanged affirmative
+  `api_calls == 0` join) and `viewer_disconnect` ("do not resend the work" —
+  a turn is in flight AT the gateway while the viewer died, so the death is
+  terminal at the first attempt and sits outside both retry ladders). Before
+  a `viewer_disconnect` death commits, the runner settles that exact session:
+  it resolves the gateway row through the spawn-title join, dials #874's
+  canonical session-cancel (`wake_native.cancel_attempts`; its receipt pair
+  is terminal settlement), falls back to a control-socket session interrupt
+  when the endpoint died with its viewer, and waits a bounded readback for
+  the row to read terminal. The outcome rides the node record as
+  `gateway_settlement` (`session_id`, `phase`, `settled`, bounded reason),
+  so a re-drive reads the settlement truth the word "unknown" used to erase.
+  Both classes type off the sentence itself, wherever it sits in the merged
+  capture — including the installed core's real death print, the
+  `Error: <message>` line its oneshot failure path writes (an `Error:` line is
+  never a machine marker line, and the `hermes -z: agent failed:` prefix it
+  would have to ride does not exist in the shipped core). (est-orcj9.129).
+
+- Adds tests/test_agent_goal_placeholder_warnings.py — direct behavioral pins
+  (R6) for `agent_goal_placeholder_warnings`, the non-fan-out goal lint that at
+  tip `21c21a16` had zero direct references under `tests/` and coverage only
+  end-to-end through the door (`tests/test_goal_placeholder_door_warn.py`). The
+  scan now answers for its own contract: one advisory `{node, field, msg}` row
+  per offending plain-agent goal (untyped nodes included, the implicit-agent
+  default) with the token run deduped in first-seen order, the engine handles
+  `{item}`/`{index}` flagged because `fanout=False` has no `fmt_goal` pass in
+  front of the text, prose braces and the `{run.KEY}` binder surface kept
+  silent, fan-out and non-spawning nodes skipped, graph-object and node-list
+  inputs agreeing, and a never-raises tolerance over non-list, non-dict and
+  non-str-goal inputs. Stdlib-only, serial, auto-discovered by the suite; zero
+  production lines touched (est-7o1pw).
+  Tests: tests/test_agent_goal_placeholder_warnings.py (12 checks, exit 0).
+
+- Rework loop: a downstream node no longer escapes the freeze while the carrier's HOLD commit sits unstamped (est-sy342.107)
+  `_rework_pass` opened the loop face — and with it the cone freeze — only once the
+  carrier's lane had left the live ledger (`not live_ids.get(nid)`). `_drive` commits
+  the record and pops the ledger after, so a scheduler pass whose liveness sample
+  lands in that gap reads the review DONE-with-HOLD while its lane still reads live:
+  no face, no freeze, and the same pass's ready pick releases the target's cone onto
+  the provisional verdict (main CI 48269812388 red exactly this way: a downstream
+  spawned once during the loop and again at settle). The freeze now applies at the
+  guard trip, before the face exists. It is self-healing by construction: `states`
+  re-derives every pass, the face opens when the pop lands, and a standing HOLD
+  (exhausted stamp) never freezes. `test_rework_loop_459` gains leg 6, which parks
+  the review lane inside the gap past three scheduler polls — red on the window,
+  green with the freeze — and legs 1/5 now read the engine's own `node.started`
+  ledger, so an early release attributes itself on any runner. Closes est-sy342.107.
 ## 2.5.1 — 2026-12-09
 
 - ci(speed): CI lanes split by measured cost; the join job stops re-running the shards

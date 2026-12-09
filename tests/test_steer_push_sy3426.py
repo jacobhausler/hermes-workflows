@@ -399,6 +399,17 @@ for key, label, ack, reason in (
           out.get("ok") is True and out.get("delivery", "").startswith("queued")
           and f"push_reason: {reason}" in out.get("delivery", ""),
           json.dumps(out))
+    # est-sy342.98 F3 (surviving mutation): the NON-timeout queued wording was
+    # never pinned — routing every tried miss through the timeout branch left
+    # this file ALL PASS (74/74 at the #901 squash, 80/80 even with the F1/F2
+    # legs). These acks are refusals, not timeouts: the reply must say the push
+    # was tried and not delivered, and must not carry the may-have-landed
+    # hedge a timeout alone earns.
+    check(f"ack/{label}: the queued reply says 'push tried, not delivered' and carries "
+          f"no 'may have reached' hedge (est-sy342.98 F3)",
+          "push tried, not delivered" in out.get("delivery", "")
+          and "may have reached" not in out.get("delivery", ""),
+          json.dumps(out))
 
 # ===== (b) the row fence and the transport's failure modes, below the wire =====
 out, gw, r2 = under_gateway("sy3426-norows", [],
@@ -504,7 +515,12 @@ check("b/real timeout: the reply names 'may have reached the live child' and nev
       "'not delivered' (steer_push timeout contract)",
       "may have reached the live child" in out.get("delivery", "")
       and "push tried, not delivered" not in out.get("delivery", "")
-      and " not delivered" not in out.get("delivery", ""),
+      and " not delivered" not in out.get("delivery", "")
+      # est-sy342.98 F4 (surviving mutation): the timeout reply's push_reason
+      # was unpinned — dropping it left this file ALL PASS (87/87, measured).
+      # The bounded code is part of the timeout contract: the caller must be
+      # able to tell 'push timed out' from any other tried-miss reason.
+      and "push_reason: push timed out" in out.get("delivery", ""),
       json.dumps(out))
 
 # ================= (c) every refusal: seam zero calls, nothing written =================
@@ -586,12 +602,44 @@ check("c3: refused graph_revision_stale with the CAS fields intact, and the repl
       out.get("error") == "graph_revision_stale" and "yours" in out and "head" in out
       and "may have reached the live child" in json.dumps(out)
       and "not queued" in json.dumps(out).lower(), json.dumps(out))
+check("c3: the refusal dict carries the bounded push_reason as a field, not only "
+      "in the note's prose (est-sy342.98 F2)",
+      out.get("push_reason") == "push timed out", json.dumps(out))
 check("c3: the push did fire exactly one RPC before the refusal",
       len(gw.calls) == 1 and gw.calls[0]["method"] == "session.steer",
       json.dumps(gw.calls))
 check("c3: the refusal writes no inbox line and no steer event",
       inbox_lines(rT) == [] and steer_events(rT) == [],
       json.dumps([inbox_lines(rT), steer_events(rT)]))
+
+# ===== (c3 twin) est-sy342.98 F1/F2: the NON-timeout branch of the same
+# interleaving. F1 (carried from hold 7540452481): item 1's non-timeout branch
+# ("... the push did not deliver") is never forced — the leg above drives only
+# the timed-out push. Here the fake RPC amends the run mid-call and then
+# refuses with a NAMED transient code (session_busy): the note must name the
+# non-delivery and must NOT carry the may-have-landed hedge, which only a
+# timeout earns. F2: the refusal dict itself carries the bounded push_reason
+# the note paraphrases — pinned on both legs.
+out, gw, rT2 = under_gateway("sy3426-stale-midpush-busy",
+                             [("sess-sy3426-smp2", 77, None)],
+                             GatewayRPCError("session_busy"),
+                             revision="auto", on_call=_amend_c)
+check("c3-twin/amend: the mid-push amend itself landed",
+      "error" not in AMENDED[-1] and (rT2 / "amends.jsonl").exists(),
+      json.dumps(AMENDED[-1]))
+check("c3-twin: refused graph_revision_stale; the note names a non-delivery and "
+      "the refusal carries no 'may have reached' hedge (est-sy342.98 F1)",
+      out.get("error") == "graph_revision_stale" and "yours" in out and "head" in out
+      and "the push did not deliver" in out.get("note", "")
+      and "may have reached" not in json.dumps(out), json.dumps(out))
+check("c3-twin: the refusal dict carries the bounded push_reason as a field "
+      "(est-sy342.98 F2)", out.get("push_reason") == "session_busy", json.dumps(out))
+check("c3-twin: the push did fire exactly one RPC before the refusal",
+      len(gw.calls) == 1 and gw.calls[0]["method"] == "session.steer",
+      json.dumps(gw.calls))
+check("c3-twin: the refusal writes no inbox line and no steer event",
+      inbox_lines(rT2) == [] and steer_events(rT2) == [],
+      json.dumps([inbox_lines(rT2), steer_events(rT2)]))
 
 # ================= (d) pending node: queues without the seam =================
 p1, p2 = RUNNING_PAIR()

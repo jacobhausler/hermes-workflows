@@ -1989,7 +1989,9 @@ def _terminal_digest(run, graph=None):
     node disposition plus the failed/partial node ids with their error_class
     — the harvest death cause a repair/amend decision needs (counts carry
     the exact dispositions; `failed` names the nodes that are not done and
-    why).
+    why) — plus, when committed records carry a `route_challenge` note, the
+    challenged node ids under `route_challenged` (est-sy342.104 F1: the same
+    presence the `status` node row publishes).
 
     PARITY LAW (review M1/M2): the digest must never disagree with what
     `status` reports for the same final state — an agent acting on the wake
@@ -2029,7 +2031,7 @@ def _terminal_digest(run, graph=None):
             states[n["id"]] = st
             recs[n["id"]] = rec
         prune_states(verdict, states)   # the read model's derived view, shared
-        counts, failed = {}, []
+        counts, failed, challenged = {}, [], []
         for nid, st in states.items():
             counts[st] = counts.get(st, 0) + 1
             if st in ("failed", "partial"):
@@ -2038,14 +2040,28 @@ def _terminal_digest(run, graph=None):
                 if isinstance(ec, str) and ec:
                     ent["error_class"] = ec
                 failed.append(ent)
+            rc = (recs.get(nid) or {}).get("route_challenge")
+            if st in ("done", "partial", "failed") and isinstance(rc, str) and rc:
+                # est-sy342.104 F1: the commit-with-note challenge — the same
+                # presence the `status` node row publishes (PARITY LAW). Insertion
+                # order = graph declaration order, the same contract `failed` rides.
+                challenged.append(nid)
         digest = {"counts": counts}
         if failed:
             digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
+        _chal_rows = challenged[:_TERMINAL_DIGEST_MAX_FAILED]
+        if challenged:
+            digest["route_challenged"] = _chal_rows
         while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
                and digest.get("failed")):
             digest["failed"].pop()
         if failed and len(digest.get("failed") or []) < len(failed):
             digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
+        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
+               and _chal_rows):
+            _chal_rows.pop()
+        if challenged and len(_chal_rows) < len(challenged):
+            digest["route_challenged_more"] = len(challenged) - len(_chal_rows)
         return digest
     except Exception:
         return None
@@ -5362,7 +5378,11 @@ def commit_item_record(run, node, byid, index, result):
     # evidence instead of widening the historical record format.
     for k in ("output", "error", "error_class", "ms", "attempts", "attempts_log",
               "skey", "log_path", "prompt_path", "pid", "started", "started_ns", "spawn",
-              "served_model", "served_billing_provider", "billed_models", "adopted",
+              "served_model", "served_billing_provider", "billed_models",
+              "route_challenge",   # est-sy342.104 F7: the commit-with-note challenge
+                                   # rides the canonical item record, not only the
+                                   # aggregate's output.all_results
+              "adopted",
               "tree_descendants", "tree_pids", "tree_proof",   # est-2lcp8: the kill-seam
                                                                  # descendant proof rides the
                                                                  # canonical item record
@@ -8655,7 +8675,7 @@ def _lane_kill_endtree(meta, node_id, pid=None, seen=None, group=None):
     proof, stuck = _tree_quiesce(known, group if group else -1, 0.0,
                                 _proctree_kill_proof_s(meta))
     ev = {"tree_descendants": sorted(known),
-          "tree_proof": ("dead" if proof in ("dead", "") else
+          "tree_proof": ("dead" if proof in ("dead", "", "settled") else       # est-sy342.19: 'settled' is dead-without-kill
                          "stuck" if proof == "stuck" else "unknown")}
     if stuck:
         ev["tree_pids"] = sorted(stuck)
@@ -9308,6 +9328,25 @@ def _tree_verdict_error(node_id, spawn_no, pid, live, out):
             f"prose. Re-run the work in the foreground and return the fenced json verdict; "
             f"the prior tree was killed and proven dead first (#61). Last words: {tail}")
 
+def _proc_cmdline(pid):
+    """est-sy342.19: argv of a pid from /proc/<pid>/cmdline, capped like the
+    hw-32b killer_cmd field; '<exited>' when unreadable or empty (a reaped or
+    reaping pid's cmdline reads empty). The tree_kill attribution channel: the
+    20261206 door-canary incident carried seven bare numbers and could not say
+    whether they were the CLI's own exit helpers or leaked work."""
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except Exception:                                   # never fatal: a
+        return "<exited>"                               # diagnostic channel,
+                                                        # not a verdict path —
+                                                        # real /proc raises
+                                                        # OSError, test fakes
+                                                        # KeyError
+    parts = [p for p in raw.split(b"\0") if p]
+    if not parts:
+        return "<exited>"
+    return " ".join(p.decode("utf-8", "replace") for p in parts)[:200]
+
 def _left_live_record(pid, stuck, note, r=None):
     """The typed fail-closed record: the tree could not be PROVEN dead, so the
     node fails instead of committing (or re-spawning into) a contaminated tree.
@@ -9374,12 +9413,25 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     tracked |= known
     if not any(_proc_alive(p) for p in known):
         return None                              # dead-or-empty: verdict untouched
+    # est-sy342.19: name the ghosts BEFORE quiesce — /proc/<pid>/cmdline reads
+    # empty once a pid is reaping. The field incident's seven pids stayed
+    # unattributable because the event carried numbers only.
+    argv = {p: _proc_cmdline(p) for p in sorted(known)}
     proof, stuck = _tree_quiesce(known | {pid}, pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
+    if proof == "settled":
+        # est-sy342.19: the tree drained on its own inside the hold window — no
+        # signal was ever sent. Same no-judgment contract as the mid-check '':
+        # the exit-0 verdict stands (a tool-free answer is not demoted by its
+        # CLI's own exit helpers), but the drain gets its diagnostic event.
+        log(run, ("item." if index is not None else "node.") + "tree_kill",
+            **{"node": node["id"], "spawn": spawn_no, "pid": pid,
+               "index": index, "pids": sorted(known), "proof": proof, "argv": argv})
+        return None
     if proof == "":
         return None                              # drained naturally mid-check
     ev = {"node": node["id"], "spawn": spawn_no, "pid": pid,
-          "index": index, "pids": sorted(known), "proof": proof}
+          "index": index, "pids": sorted(known), "proof": proof, "argv": argv}
     if proof != "dead":
         log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
         # est-sy342.5: the process kill is only half — dial this attempt's
@@ -10598,12 +10650,18 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     spawn); known pids are killed INDIVIDUALLY because setsid detach escapees
     sit OUTSIDE the group (the 06f57ea9 shape). Returns (proof, still_live):
     ('', []) when there was nothing to account for — the dead-or-empty case the
-    healthy retry path must not touch; ('dead', []) once PROVEN; ('stuck', pids)
+    healthy retry path must not touch; ('settled', []) when every pid exited on
+    its own inside the hold window and NO signal was ever sent — the same
+    natural-drain contract as '', distinct only so the exit-0 gate can still
+    log the diagnostic (est-sy342.19: a tool-free answer's CLI exit helpers
+    drain there; judging that 'dead' demoted a correct answer to partial);
+    ('dead', []) once PROVEN over a signaled tree; ('stuck', pids)
     when the proof budget ran out (fail closed upstream, never blind-respawn);
     ('unknown', known_pids) when the table became unreadable (#61b B2). Known
     PIDs are attribution evidence, not proof they are still live: unreadability
     can never produce 'dead' or a readable still-live verdict."""
     known = set(known)
+    sent = False                      # est-sy342.19: any signal sent toward the tree?
     def _live():
         s = {p for p in known if _proc_alive(p)}
         members = _proc_pids_by_pgid(pgid)
@@ -10630,6 +10688,7 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
     if live:
         # SIGTERM first (B3 quarantine law): a polite exit gets a chance to
         # flush; the SIGKILL below is the fallback, not the opener. ESRCH fine.
+        sent = True
         for p in live:
             try: os.kill(p, signal.SIGTERM)
             except OSError: pass
@@ -10656,12 +10715,16 @@ def _tree_quiesce(known, pgid, hold_s, proof_s, term_grace_s=None):
         if live is None:
             return "unknown", sorted(known)           # unreadable: never claim dead
         if not live:
-            return "dead", []
+            # est-sy342.19: drained without any signal from us — the hold window
+            # settled the tree (the CLI exit-helper shape). Same no-judgment
+            # contract as the entry dead-or-empty '', under a distinct label so
+            # the diagnostic still rides the event.
+            return ("settled" if not sent else "dead"), []
         if time.time() >= deadline:
             # #448: the stuck verdict rides a bounded reap settle — a pid caught
             # mid-reap (exited, wait() not yet landed) is reaped-class, not live.
             if not _reap_settle(live):
-                return "dead", []
+                return ("settled" if not sent else "dead"), []
             return "stuck", live
         time.sleep(0.1)
 
@@ -10730,8 +10793,8 @@ def _isolate_prior(meta, r, ev, ev_kw):
         return None
     proof, stuck = _tree_quiesce(known | set(live), pid,
                                  _proctree_hold_s(meta), _proctree_kill_proof_s(meta))
-    if proof == "":
-        return None                              # drained naturally mid-check
+    if proof in ("", "settled"):
+        return None                    # drained naturally (mid-check or in-hold)
     kw = dict(ev_kw); kw["pids"] = live; kw["proof"] = proof
     log(run, f"{ev}.tree_kill", **kw)
     _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -10986,14 +11049,17 @@ def _final_quiesce(meta, r, ev, ev_kw):
         _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
                         f"{ev}.unprovable", live, "unreadable")
         return _proc_unreadable_record(pid, ev_kw.get("node"), r.get("spawn"), r)
-    if proof == "":
+    if proof in ("", "settled"):
         # #448: the tree drained between this guard's liveness sample and the
         # quiesce's first pass — REAPED, not live (the same dead-or-empty
         # contract _account_tree and _isolate_prior already honor). The record
         # keeps its own verdict: a banked-complete node commits through the
         # existing harvest-on-death law instead of dead-lettering under a
         # manufactured left_live_descendants (the #427 nightly shape, where
-        # the guard itself quoted the live tree as []).
+        # the guard itself quoted the live tree as []). est-sy342.19: 'settled'
+        # — drained inside the hold window with no signal sent — is the same
+        # natural-drain contract at a wider window: nothing was killed, so
+        # #61b B4 has nothing to demote over.
         return r
     if proof != "dead":
         _quarantine_row(run, ev_kw.get("node"), ev_kw.get("index"),
@@ -13539,7 +13605,10 @@ def _route_hold(result, node=None, final_served=None):
     route alive at submit (`route_verified`, door-baked — absent = never proved = no
     hold, every legacy run behaves byte-identically), a KNOWN served_model that is
     neither the verified route, an alias of it, nor the node's own resolved model
-    means the child billed someone else: failed, error_class=route_unavailable.
+    means the child billed someone else. The contradiction's family name is
+    `route_unavailable`; since est-orcj9.290 (below) its post-completion face is a
+    NOTE — `route_challenge` on the committed done/partial record — never a
+    terminalization.
     Unknown served (no state.db row) is NOT a mismatch — the runner never invents
     'known' from absence (R2 law).
     route-hold escalation (w56): the opt-out this hold's OWN error text advertises
@@ -13594,9 +13663,9 @@ def _route_hold(result, node=None, final_served=None):
     result["route_challenge"] = (
         f"route_unavailable: {lead} but the door proved "
         f"{verified!r} alive at submit — core answered from another route. "
-        f"The completed work is COMMITTED with this note; to make a re-drive die "
-        f"on the route again, delete the node record first, or amend to a route "
-        f"you accept falling back on (require_route: false).")
+        f"The completed work is COMMITTED with this note; the alive-proof stays "
+        f"on the def, so a re-drive re-fires the same note. If you accept "
+        f"falling back on this route, amend the node to require_route: false.")
     # est-orcj9.290 B2: the def is NOT popped — a fan-out commits every item
     # through ONE shared def (wf.py 14028), so popping it at the first challenge
     # voided the proof for all siblings (their contradictions committed silent).
@@ -17893,7 +17962,14 @@ def finalize(run, graph, status):
     # the node outputs are here. #4: harvested partial output stays in.
     for n in nodes:
         rec = jload(run / "nodes" / f"{n['id']}.json") or {}
-        lines.append(f"\n## {n['id']} — {rec.get('status') or 'no record'}")
+        _line = f"\n## {n['id']} — {rec.get('status') or 'no record'}"
+        _rc = rec.get("route_challenge")
+        if isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: a done that billed another route carries the
+            # commit-with-note challenge — name it on the status line, never a
+            # bare `done` (an unchallenged line stays main's bytes).
+            _line += " (route_challenge)"
+        lines.append(_line)
         if rec.get("output") is not None:
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)

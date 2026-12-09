@@ -4883,6 +4883,10 @@ def act_status(args, _derived=None):
             out["nodes"][nid]["parked"] = v["parked"]
         if v.get("seat_wait"):   # est-2ek.1.833: global seat back-pressure, derive-only
             out["nodes"][nid]["seat_wait"] = v["seat_wait"]
+        if v.get("route_challenge"):
+            # est-sy342.104 F1: the commit-with-note challenge rides BOTH payload
+            # shapes (honest absence: no key on an unchallenged run).
+            out["nodes"][nid]["route_challenge"] = v["route_challenge"]
         sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
         if sm:
             out["nodes"][nid]["steer"] = sm
@@ -5937,6 +5941,10 @@ def act_steer(args):
                     + ("the timed-out push may have reached the live child"
                        if pushed.get("timed_out")
                        else "the push did not deliver"))
+                # est-sy342.98 F2: the queued reply and the steer.queued event
+                # carry a tried push's bounded code as a field; the mid-push-
+                # amend refusal said it in prose only — ride the field too.
+                _stale["push_reason"] = pushed.get("reason")
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
