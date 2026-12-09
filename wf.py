@@ -737,6 +737,13 @@ def _stamp_served(meta, result, node=None):
                       error_class="forbidden_model")
         return result
     if node:   # #25: the committed node def, never stored in a child record.
+        # est-orcj9.290: a post-completion challenge now VOIDs the contradicted
+        # proof the moment it stamps its note (the opt-out's own posture), so
+        # capture the proof BEFORE the call: the billing-evidence leg below must
+        # still run for a challenged node (est-2ek.1.774's billed_models rides the
+        # record) and the mid-session probe must still get its turn when the FINAL
+        # row matched the pin.
+        _proof = node.get("route_verified")
         result = _route_hold(result, node)
         # #116: the substituted node's served substrate is the engine's declared
         # fallback, not a false mismatch: the hold passed above because route_verified
@@ -746,7 +753,7 @@ def _stamp_served(meta, result, node=None):
             result["substrate_substituted"] = stamp
             if not result.get(SUBSTRATE_DISCLOSURE_KEY):
                 result[SUBSTRATE_DISCLOSURE_KEY] = substrate_disclosure_text(stamp)
-        if node.get("route_verified") and result.get("status") in ("done", "partial") and skey:
+        if _proof and result.get("status") in ("done", "partial") and skey:
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
             # back to the pin. Auxiliary tasks are not this node's served route.
@@ -764,13 +771,24 @@ def _stamp_served(meta, result, node=None):
                 rows = []                 # older core / offline DB: existing law
             if rows:   # est-2ek.1.774: the record names every main-loop model billed
                 result["billed_models"] = [str(m) for (m,) in rows if m]
-            for (observed,) in rows:
-                probe = _route_hold(dict(result, served_model=observed), node,
-                                    final_served=result.get("served_model"))
-                if probe.get("error_class") == "route_unavailable":
-                    result.update(status="failed", error_class="route_unavailable",
-                                  error=probe["error"])
-                    break
+            if not result.get("route_challenge"):
+                for (observed,) in rows:
+                    probe = _route_hold(dict(result, served_model=observed), node,
+                                        final_served=result.get("served_model"))
+                    # est-orcj9.290: the mid-session face takes the SAME posture as
+                    # the final-row one — a NOTE on the committed record, never a
+                    # terminalization of work that already billed.
+                    if probe.get("route_challenge"):
+                        result["route_challenge"] = probe["route_challenge"]
+                        break
+        # est-orcj9.290: the challenge is loud exactly ONCE per node — one event per
+        # challenge, whatever the number of billed rows. The event carries error_class
+        # verbatim so the w56 stale-receipt sweep treats a challenged re-drive exactly
+        # like the old route death; the owner's own notice rides the run's ONE terminal
+        # lifecycle wake, because the record says DONE with the note on it.
+        if result.get("route_challenge") and node.get("id"):
+            log(meta["_run"], "node.route_challenge", node=node["id"],
+                error_class="route_unavailable", error=result["route_challenge"])
     return result
 
 
@@ -12612,7 +12630,17 @@ def _route_hold(result, node=None, final_served=None):
     ONE precedence, wfcommon.require_route_effective). A node whose author
     accepts fallback commits its completed output instead of losing it to
     route_unavailable, and the contradicted proof is dropped from the def so no
-    later probe re-fires against it. Without the key: #25 behavior byte-identical."""
+    later probe re-fires against it.
+    est-orcj9.290 (replacing the plain-#25 terminalization): WITHOUT the key a
+    POST-COMPLETION contradiction no longer discards artifact-backed completed
+    work — the done/partial status and the harvest ride on, the node record
+    carries the challenge verbatim as `route_challenge`, and the contradicted
+    proof drops exactly as the opt-out drops it (one `_route_hold`, so the
+    re-drive probe cannot re-fire). The pre-spawn face — submit refusal, the
+    #641 re-drive refusal, the #483 expressibility refusal — stays fail-closed
+    byte-identically: a death the author can still avoid costs nothing, while a
+    post-completion hold that terminalizes has already billed the work. The
+    settle seam logs the challenge once per node as `node.route_challenge`."""
     node = node or {}
     verified = node.get("route_verified")
     if not verified or result.get("status") not in ("done", "partial"):
@@ -12640,11 +12668,18 @@ def _route_hold(result, node=None, final_served=None):
         return result                          # est-2ek.1.699: route-identity contract (wfcommon)
     lead = (f"final served_model {final_served!r}; a mid-session call billed {served!r}"
             if final_served and final_served != served else f"node billed {served!r}")
-    result.update(status="failed", error_class="route_unavailable",
-                  error=f"route_unavailable: {lead} but the door proved "
-                        f"{verified!r} alive at submit — core answered from another route. "
-                        f"Delete the node record and wait to re-drive, or amend to a route "
-                        f"you accept falling back on (require_route: false).")
+    # est-orcj9.290: the challenge is a NOTE on the completed record, never a
+    # terminalization — the work already ran and billed; discarding a
+    # artifact-backed done/partial harvest at recheck time lost whole verified
+    # nodes to run.failed (incident: full VERIFIED output, terminalized anyway).
+    result["route_challenge"] = (
+        f"route_unavailable: {lead} but the door proved "
+        f"{verified!r} alive at submit — core answered from another route. "
+        f"The completed work is COMMITTED with this note; to make a re-drive die "
+        f"on the route again, delete the node record first, or amend to a route "
+        f"you accept falling back on (require_route: false).")
+    node.pop("route_verified", None)      # est-orcj9.290: like the opt-out, the contradicted
+                                          # proof is void going forward — no re-fire on re-drive
     return result
 
 def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):

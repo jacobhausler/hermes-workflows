@@ -19,8 +19,10 @@ Pinned law (wf.py):
       away), and the contradicted proof is dropped from the node def.
   H2  the opt-out also resolves through graph `defaults.require_route:false`
       (same law as the door — wfcommon.require_route_effective precedence).
-  H3  NO opt-out: the #25 hold behavior is byte-identical (mismatch fails
-      typed route_unavailable; matching / unknown served still passes).
+  H3  NO opt-out: a mismatch CHALLENGES the committed record instead of
+      terminalizing it (est-orcj9.290: status rides, `route_challenge` carries
+      the route_unavailable text, the contradicted proof is voided); matching /
+      unknown served still passes. The PRE-SPAWN refusals are byte-identical.
   R1  first spawn is NEVER released from the receipt hold (substitution still
       refused before submit — the est-2ek.1.641 contract is untouched).
   R2  a re-drive (spawn_no > 1) whose run ALREADY died on the route family for
@@ -90,11 +92,15 @@ r2b = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
 check("H2 graph defaults.require_route:false also skips the hold",
       r2b.get("status") == "done", r2b)
 
-# ---- H3: no opt-out -> #25 byte-identical
-r3 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
-                    dict(BASE_NODE))
-check("H3 no opt-out: mismatch still fails typed route_unavailable",
-      r3.get("status") == "failed" and r3.get("error_class") == "route_unavailable", r3)
+# ---- H3: no opt-out -> commit WITH the note (est-orcj9.290)
+_h3def = dict(BASE_NODE)
+r3 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"}, _h3def)
+check("H3 no opt-out: mismatch challenges the committed record, keeps it DONE",
+      r3.get("status") == "done"
+      and "route_unavailable: node billed 'model-elsewhere'" in (r3.get("route_challenge") or "")
+      and "error_class" not in r3, r3)
+check("H3 the challenge voids the contradicted proof on the def (the opt-out's own posture)",
+      "route_verified" not in _h3def, _h3def)
 r4 = wf._route_hold({"status": "done", "served_model": PIN}, dict(BASE_NODE))
 r5 = wf._route_hold({"status": "done", "served_model": None}, dict(BASE_NODE))
 check("H3 matching served passes; unknown (None) still never counted",

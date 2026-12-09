@@ -200,17 +200,22 @@ if rid:
         check("author-forged route_verified resubmit still accepted (launches)", False, out_f)
     set_ping({})
 
-# ---- 9. the runner commit hold: served mismatch fails, match/unknown pass -----------
+# ---- 9. the runner commit hold: served mismatch CHALLENGES the committed record ------
 import wf as wfmod
 class Meta(dict): pass
 meta = Meta({"_run": Path(tmp_dir.name)})
 PROOF = {"model": "gpt-6-sol-900k", "provider": "openai-codex",
          "route_verified": "openai-codex/gpt-6-sol-900k"}
-# mismatch: door proved openai/m-1, row says the fallback served it
+# mismatch: door proved openai/m-1, row says the fallback served it. est-orcj9.290:
+# the post-completion challenge keeps the completed record DONE and stamps the note
+# (the old terminalization threw artifact-backed work away); the contradicted proof
+# is voided, so the leg drives a copy and the legs below keep their teeth.
 r = {"status": "done", "served_model": "qwen38-next"}
-out2 = wfmod._route_hold(dict(r), PROOF)
-check("commit hold: fallback served despite alive-proof -> route_unavailable",
-      out2.get("status") == "failed" and out2.get("error_class") == "route_unavailable", out2)
+out2 = wfmod._route_hold(dict(r), dict(PROOF))
+check("commit hold: fallback served despite alive-proof -> challenged, record kept DONE",
+      out2.get("status") == "done"
+      and "route_unavailable: node billed 'qwen38-next'" in (out2.get("route_challenge") or "")
+      and "error_class" not in out2, out2)
 check("commit hold: the record NEVER carries node_def (golden-solo leak guard)",
       "node_def" not in out2, out2)
 # match (literal)

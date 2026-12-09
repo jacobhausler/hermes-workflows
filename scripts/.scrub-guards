@@ -42,10 +42,10 @@ tests/test_route_efforts_b3c98b2a.py
 # est-2ek.1.699: ONLY the fixture block — stock core folds '.'->'-' solely for
 # claude prefixed ids, so the dotted/hyphenated pair and its controls must carry
 # that prefix (neutral model names; every other line of the test is scrub-clean).
-tests/test_route_identity_699.py:54
-tests/test_route_identity_699.py:55
-tests/test_route_identity_699.py:56
-tests/test_route_identity_699.py:57
+# est-orcj9.290 re-anchor: the four file:LINE rows rotted the moment the header
+# grew. Re-anchored by FEATURE TOKEN per the est-867 lesson — the fixture block's
+# own assignments (every claude- token in this file lives in that block).
+regex:^(DOT, HY|OTHER|UNDER|BEDROCK_DOT, BEDROCK_HY) = 
 # Policy identity fixture: the prefix is required by stock Anthropic normalization.
 tests/test_forbidden_route_identity_e0yqy.py:26
 # Quota identity fixture: Anthropic '.'->'-' folding is only exercised by a claude-prefixed id (neutral model name; every other line is scrub-clean).

@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""est-orcj9.290: a POST-COMPLETION route-door challenge must not terminalize
+artifact-backed completed work (the incident: a policy-verify node completed
+with full VERIFIED output — independent.json, logs, a 415-case suite — and the
+runner re-wrote it to failed/route_unavailable -> run.failed, discarding the
+harvest; est-91sn6 was re-verified by hand anyway).
+
+Law pinned (operator ruling recorded on the row):
+  C1  _route_hold with `route_verified` baked, a contradictory billed
+      served_model, and NO require_route key: the completed status rides, the
+      record carries the challenge note verbatim as `route_challenge`, and the
+      contradicted proof is dropped from the def exactly like the opt-out drops
+      it (a re-drive cannot re-fire the challenge).
+  C2  a `partial` harvest takes the same commit-with-note (the harvest and its
+      death cause ride untouched beside the note).
+  C3  the incident shape end-to-end through the REAL runner: the child bills
+      another route, the node commits DONE with the note, exactly ONE
+      `node.route_challenge` event carries error_class verbatim (the w56
+      stale-receipt sweep still sees the route family), and no node.failed.
+  C3b at the settle seam the same posture holds over the billing tables: the
+      final row on the pin plus an off-route mid-session call commits DONE with
+      a note naming BOTH (est-2ek.1.774's billed_models untouched), the settled
+      record and its ONE event land together, and a child with NO skey stays
+      never-counted (R2 law).
+  C4  the pre-completion face is untouched and fail-closed byte-identically: the
+      submit refusal (fallback-ladder surprise), the #641 post-admission re-drive
+      refusal and the #483 expressibility refusal all still refuse BEFORE the
+      child runs; the require_route:false opt-out still simply passes the hold
+      and voids the proof, WITHOUT a note.
+Stdlib only; fake launcher + fake core; no network, no live seat.
+"""
+import copy, importlib, json, os, sqlite3, subprocess, sys, tempfile, types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+tmp = tempfile.TemporaryDirectory(prefix=".tmp-rh290-", dir=ROOT / "tests")
+import atexit; atexit.register(tmp.cleanup)
+HOME = Path(tmp.name)
+os.environ["HERMES_HOME"] = str(HOME)
+os.environ["WF_RUNS_ROOT"] = str(HOME / "runs")
+
+_fake_agent = types.ModuleType("agent"); _fake_agent.__path__ = []
+_fake_ru = types.ModuleType("agent.retry_utils")
+_fake_ru.parse_retry_after_seconds = lambda x: None
+sys.modules.setdefault("agent", _fake_agent)
+sys.modules.setdefault("agent.retry_utils", _fake_ru)
+
+door = importlib.import_module("__init__")
+import wf_test_isolation; wf_test_isolation.install(door)
+door._CTX = None
+door._seat_model_cfg = lambda: {"default": "seat-default", "aliases": {}}
+door._seat_aliases = lambda: []
+door._seat_default = lambda: "seat-default"
+_spawned = []
+door._spawn_runner = lambda r: _spawned.append(r.name)
+
+import wf
+
+fails = 0
+def check(label, cond, detail=""):
+    global fails
+    print(("PASS " if cond else "FAIL ") + label + (f"  {str(detail)[:300]}" if detail and not cond else ""))
+    fails += 0 if cond else 1
+
+PROOF = "vendor-a/model-pinned"
+def pinned(**extra):
+    n = {"id": "a", "type": "agent", "goal": "x", "provider": "vendor-a",
+         "model": "model-pinned", "route_verified": PROOF}
+    n.update(extra)
+    return n
+
+# ---- C1: commit-time challenge on a done node -> commit WITH the note --------------
+node = pinned()
+r = wf._route_hold({"status": "done", "output": {"k": "v"}, "served_model": "model-elsewhere"}, node)
+check("C1 done harvest survives the challenge (status, artifacts)",
+      r.get("status") == "done" and r.get("output") == {"k": "v"}, r)
+check("C1 no terminalization fields invented",
+      "error_class" not in r and r.get("error") in (None, ""), r)
+check("C1 the note carries the #25 challenge text verbatim",
+      isinstance(r.get("route_challenge"), str)
+      and "route_unavailable: node billed 'model-elsewhere'" in r["route_challenge"]
+      and PROOF in r["route_challenge"], r)
+check("C1 the contradicted proof is dropped from the def (opt-out posture)",
+      "route_verified" not in node, node)
+r2 = wf._route_hold(dict(r), node)
+check("C1 idempotent: a second hold on the dropped proof adds nothing",
+      r2 == r and r2["status"] == "done", r2)
+
+# ---- C2: partial harvest rides too, death cause untouched ---------------------------
+node_p = pinned()
+rp = wf._route_hold({"status": "partial", "harvest": {"answer": 1}, "error_class": "timeout",
+                     "served_model": "model-elsewhere"}, node_p)
+check("C2 partial harvest keeps status, harvest and death class, gains the note",
+      rp.get("status") == "partial" and rp.get("harvest") == {"answer": 1}
+      and rp.get("error_class") == "timeout" and rp.get("route_challenge"), rp)
+
+# ---- C4a: the opt-out is untouched: passes WITHOUT a note, proof voided ------------
+node_o = pinned(require_route=False)
+ro = wf._route_hold({"status": "done", "served_model": "model-elsewhere"}, node_o)
+check("C4a require_route:false opt-out unchanged: silent pass, proof voided",
+      ro.get("status") == "done" and "route_challenge" not in ro and "route_verified" not in node_o,
+      (ro, node_o))
+
+# ---- C3: the incident shape through the REAL runner ----------------------------------
+# Fake core (door ping lane) + fake launcher, same harness shape as
+# test_route_bake_cron_45b038: the ping child records the explicit-route call and
+# answers with the served route the test asks it to. FAKE_API_CALLS makes the
+# fake child register its own --continue session row in state.db (model 'fake'),
+# so the billing join — not a hand-seeded title — carries the contradiction: the
+# minted skey carries a uuid nonce no test can predict.
+bindir = HOME / "venv" / "bin"; bindir.mkdir(parents=True)
+(bindir / "python").symlink_to(sys.executable)
+launcher = bindir / "hermes"
+launcher.write_text("#!/bin/sh\nexit 0\n")
+launcher.chmod(0o755)
+os.environ["HERMES_WF_HERMES_BIN"] = str(launcher)
+core = HOME / "fake-core"
+(core / "agent").mkdir(parents=True); (core / "agent" / "__init__.py").write_text("")
+(core / "hermes_cli").mkdir(); (core / "hermes_cli" / "__init__.py").write_text("")
+(core / "hermes_cli" / "models.py").write_text(
+    'import json, os\n\n'
+    'def cached_provider_model_ids(provider, **kw):\n'
+    '    return json.loads(os.environ.get("WF_FAKE_CATALOG") or \'["model-pinned"]\')\n')
+(core / "agent" / "auxiliary_client.py").write_text(
+    'import json, os\n\n'
+    'def call_llm(*, task, provider, model, messages, max_tokens, timeout, route_info):\n'
+    '    route_info.update(json.loads(os.environ.get("WF_FAKE_ROUTE") or\n'
+    '                                 json.dumps(dict(provider=provider, model=model))))\n'
+    '    return "pong"\n')
+os.environ["PYTHONPATH"] = str(core) + os.pathsep + os.environ.get("PYTHONPATH", "")
+os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "vendor-a", "model": "model-pinned"})
+
+answer = door.act_run({"graph": {"name": "rh290", "nodes": [pinned()]}})
+rid = answer.get("run_id")
+check("C3 alive pin launches through the door", bool(rid), answer)
+run = HOME / "runs" / rid
+baked = json.loads((run / "graph.json").read_text())["nodes"][0]
+check("C3 the door baked the alive proof", baked.get("route_verified") == PROOF, baked)
+fake = HOME / "fake-hermes"
+import shutil; shutil.copy(ROOT / "tests" / "fake_hermes.py", fake); fake.chmod(0o755)
+run_json = json.loads((run / "run.json").read_text())
+run_json["hermes_bin"] = str(fake); run_json["node_timeout"] = 60
+(run / "run.json").write_text(json.dumps(run_json))
+pr = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", str(run)],
+                    env=dict(os.environ, HERMES_HOME=str(HOME), WF_TEST_SCRATCH="1",
+                             WF_FAKE_ROUTE="", FAKE_API_CALLS="2"),
+                    capture_output=True, text=True, timeout=180)
+rec = json.loads((run / "nodes" / "a.json").read_text())
+events = [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()]
+check("C3 the real runner finishes DONE, not FAILED (the incident shape)",
+      "WORKFLOW_DONE" in pr.stdout and rec.get("status") == "done",
+      f"stdout={pr.stdout[-300:]} rec={ {k: rec.get(k) for k in ('status', 'error_class', 'error')} }")
+check("C3 the served contradiction is still the truth of the record",
+      rec.get("served_model") == "fake", rec)
+check("C3 the committed node record carries the challenge note",
+      isinstance(rec.get("route_challenge"), str)
+      and "route_unavailable: node billed 'fake'" in rec["route_challenge"], rec)
+chal = [e for e in events if e.get("event") == "node.route_challenge"]
+check("C3 the challenge is loud ONCE with the route-family error_class verbatim",
+      len(chal) == 1 and chal[0].get("node") == "a"
+      and chal[0].get("error_class") == "route_unavailable"
+      and chal[0].get("error") == rec.get("route_challenge"), chal)
+check("C3 the challenged node never produced a node.failed",
+      not [e for e in events if e.get("event") == "node.failed"], events[-4:])
+
+# ---- C3b: the settle seam over seeded billing tables (the mid-session face) --------
+# The minted skey is unpredictable, so this leg drives the seam with its own
+# known title, exactly like test_route_bake_cron_45b038.
+answer_b = door.act_run({"graph": {"name": "rh290b", "nodes": [pinned()]}})
+rid_b = answer_b.get("run_id")
+run_b = HOME / "runs" / rid_b
+baked_b = json.loads((run_b / "graph.json").read_text())["nodes"][0]
+SESSIONS_DDL = ("create table if not exists sessions (id text primary key, title text, model text, "
+                "billing_provider text, input_tokens int, output_tokens int, cache_read_tokens int, "
+                "reasoning_tokens int, api_call_count int, tool_call_count int, estimated_cost_usd real, "
+                "last_activity_at real, last_activity_description text, ended_at real, started_at real)")
+USAGE_DDL = ("create table if not exists session_model_usage (session_id text, model text, "
+             "billing_provider text, task text, api_call_count int)")
+title_b = f"wf:{rid_b}:a:abc12345#a1"
+skey_b = title_b.split("#a", 1)[0]
+db = sqlite3.connect(HOME / "state.db")
+db.execute(SESSIONS_DDL); db.execute(USAGE_DDL)
+db.execute("insert into sessions (id,title,model,billing_provider,api_call_count,started_at) "
+           "values (?,?,?,?,?,?)", ("seedb", title_b, "model-pinned", "vendor-x", 2, 1.0))
+db.executemany("insert into session_model_usage values (?,?,?,?,?)", [
+    ("seedb", "aux-fallback", "vendor-y", "", 1),
+    ("seedb", "model-pinned", "vendor-a", "", 1),
+    ("seedb", "aux-model", "vendor-y", "aux-task", 1)])
+db.commit(); db.close()
+# the R2 neighbour: NO billing evidence at all is never a contradiction.
+res_noskey = wf._stamp_served({"_run": run_b}, {"status": "done", "skey": None,
+                                                "output": {"v": 1}}, copy.deepcopy(baked_b))
+check("C3b no skey: unknown served stays never-counted (R2 law untouched)",
+      res_noskey.get("status") == "done" and "route_challenge" not in res_noskey
+      and "billed_models" not in res_noskey, res_noskey)
+node_b = copy.deepcopy(baked_b)
+res_b = wf._stamp_served({"_run": run_b}, {"status": "done", "skey": skey_b,
+                                           "output": {"v": 1}}, node_b)
+check("C3b mid-session contradiction: done, never terminalized",
+      res_b.get("status") == "done" and "error_class" not in res_b, res_b)
+check("C3b billed_models still ride a challenged record (aux task excluded)",
+      sorted(res_b.get("billed_models") or []) == ["aux-fallback", "model-pinned"],
+      res_b.get("billed_models"))
+check("C3b the note names BOTH the final and the off-route mid-session model",
+      "final served_model 'model-pinned'" in res_b.get("route_challenge", "")
+      and "mid-session call billed 'aux-fallback'" in res_b.get("route_challenge", ""),
+      res_b.get("route_challenge"))
+check("C3b the challenge voids the proof (no re-fire on the next observed row)",
+      "route_verified" not in node_b, node_b)
+chal_b = [json.loads(l) for l in (run_b / "events.jsonl").read_text().splitlines()
+          if json.loads(l).get("event") == "node.route_challenge"]
+check("C3b the settle seam logs ONE event carrying the verbatim note",
+      len(chal_b) == 1 and chal_b[0].get("node") == "a"
+      and chal_b[0].get("error_class") == "route_unavailable"
+      and chal_b[0].get("error") == res_b["route_challenge"], chal_b)
+
+# ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
+ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
+                                                     "provider": "vendor-a", "model": "other-model"}, 5)
+check("C4b #641 post-admission re-drive refusal still typed route_substitution_denied",
+      isinstance(ref, dict) and ref.get("error_class") == "route_substitution_denied", ref)
+bare = wf._spawn_expressibility_refusal({"_run": run},
+                                        {"id": "a", "type": "agent", "goal": "x",
+                                         "provider": "vendor-a", "model": "model-pinned",
+                                         "route_verified": PROOF},
+                                        ["/bin/hermes", "chat"], 1)
+check("C4b #483 pre-Popen expressibility refusal still typed route_inexpressible",
+      bare is not None and bare.get("error_class") == "route_inexpressible", bare)
+os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "ladder", "model": "surprise"})
+_n_before = len(_spawned)
+out_dead = door.act_run({"graph": {"name": "rh290-dead", "nodes": [
+    {"id": "a", "type": "agent", "goal": "x", "provider": "vendor-a", "model": "model-pinned"}]}})
+check("C4b fallback-ladder surprise on an enforced pin still refuses AT SUBMIT, nothing spawned",
+      "error" in out_dead and "FALLBACK LADDER" in out_dead.get("error", "").upper()
+      and len(_spawned) == _n_before, out_dead)
+
+print("ALL PASS" if fails == 0 else f"FAILURES: {fails}")
+sys.exit(0 if fails == 0 else 1)
