@@ -1,0 +1,691 @@
+#!/usr/bin/env python3
+"""est-sy342.5 — a wall-killed attempt must not leave its OWNER-SIDE TURN running.
+
+The defect (measured 2026-12-05 on the estate, twice; re-probed 2026-12-08 at
+origin/main 2f99f46a): the runner kills the child CLI, banks the corpse, and the
+bounded auto-retry spawns attempt 2 into the SAME lane. The dead attempt's turn
+lives in the always-on owner (gateway) process, not in the CLI, so it keeps
+running: its sessions row stays un-ended, its `api_call_count` keeps climbing,
+and it keeps issuing terminal commands in the lane checkout. Two writers, one
+checkout, neither aware of the other — both ledgers unusable.
+
+The shipped halves this row consumes: `wake_native.cancel_attempts` (est-orcj9.121,
+#874) ends a turn by canonical session id with an idle readback, and the door's
+stop path already dials it. What was missing is the RUNNER's own kill sites and
+the gate in front of the next attempt:
+
+  * every kill site dials the cancel for the dead attempt's canonical session;
+  * the retry's spawn is gated on PROOF the owner-side turn ended — an idle
+    readback, or no activity delta across the bound (the bead's 60 s, knob-
+    shortenable via run.json `owner_turn_proof_s`);
+  * the proof rides the retry's spawn record (`node.retry` event + the
+    attempts_log entry + the merged record);
+  * an unprovable turn REFUSES the re-drive typed instead of putting a second
+    writer in the lane (the `lane_wreckage` shape for a dirty tree).
+
+Rows (the fake gateway models the bead's shape: an un-ended sessions row is a
+LIVE turn and bills the next observation):
+  R1 wall death, dial settles the turn     -> proof=ended_readback, re-drive happens,
+                                              proof rides node.retry + attempts_log +
+                                              record, and the row stops accruing
+  R2 wall death, turn keeps accruing       -> typed refusal, ZERO respawns, death class
+                                              rides, budget untouched, delta recorded
+  R3 quiet un-ended row, dial unreachable  -> proof=quiet_window after the bound
+  R4 no open row at all                    -> re-drive exactly as today, NO claim stamped
+  R5 no state.db (no canonical authority)  -> re-drive as today (honest absence, the
+                                              #102 neighborhood law), no claim
+  R6 db present but unreadable             -> typed refusal naming the evidence gap
+  R7 the transient ladder takes the same gate (accruing row refuses; absent row re-drives)
+  K1 a tree_kill dialls this lane's open turn and nothing else (both skey forms)
+  K2 the runner's term kill dials every open turn of the run before it leaves
+  E  subprocess e2e: a fake child whose CLI dies at the wall while a detached
+     holder keeps the turn billing -> ONE child spawn only, typed refusal, and the
+     row is still climbing at the end (the second writer never entered the lane)
+  F  subprocess e2e: the same wall death against a quiet turn -> the re-drive happens
+     and its node.retry event carries the proof
+"""
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE / "fixtures"))
+import wf  # noqa: E402
+from wf_spawn_isolation_762 import launch_env  # noqa: E402
+
+FAILS = []
+
+
+def check(name, cond, detail=""):
+    print(("PASS" if cond else "FAIL"), name, detail)
+    if not cond:
+        FAILS.append(name)
+
+
+# ------------------------------------------------------------------ fake state.db
+DDL = ("create table if not exists sessions (id text primary key,"
+       " title text, model text, billing_provider text,"
+       " input_tokens int, output_tokens int, cache_read_tokens int,"
+       " reasoning_tokens int, api_call_count int, tool_call_count int,"
+       " estimated_cost_usd real, last_activity_at real,"
+       " last_activity_description text, ended_at real, started_at real,"
+       " runtime_generation int, expired_at real)")
+
+
+def make_db(home):
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(home / "state.db"))
+    c.execute(DDL)
+    c.commit()
+    c.close()
+    return home / "state.db"
+
+
+def put_row(db, title, api=1, tools=1, ended=None, sid=None):
+    c = sqlite3.connect(str(db))
+    c.execute("insert or replace into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+              (sid or "s-" + title, title, "fake", "fake", 0, 0, 0, 0, api, tools, 0.0,
+               time.time(), "", ended, time.time() - 5, 1, None))
+    c.commit()
+    c.close()
+
+
+def get_row(db, title):
+    c = sqlite3.connect(str(db))
+    try:
+        r = c.execute("select api_call_count, ended_at, last_activity_at from sessions "
+                      "where title=?", (title,)).fetchone()
+    finally:
+        c.close()
+    return r
+
+
+class FakeOwner:
+    """The always-on owner process, as the bead describes it: an UN-ENDED sessions
+    row is a live turn, and a live turn bills the next observation. `bump_on_read`
+    is the deterministic clock — one api call between two looks at the DB — and
+    `reachable` decides whether the cancel RPC gets through at all."""
+
+    SCHEMA = "wake-native-admission/v1"
+    CANCEL_SCHEMA = "wake-native-cancel/v1"
+
+    def __init__(self, db, title, settle=True, reachable=True, bump_on_read=True):
+        self.db, self.title = Path(db), title
+        self.settle, self.reachable = settle, reachable
+        self.bump_on_read = bump_on_read
+        self.dials, self.budgets = [], []
+
+    # a fake native wake needs SCHEMA + deliver() as well as the cancel seam
+    def deliver(self, sid, text, tid, home):
+        return {"outcome": "unavailable"}
+
+    def _end(self):
+        c = sqlite3.connect(str(self.db))
+        c.execute("update sessions set ended_at=? where title=? and ended_at is null",
+                  (time.time(), self.title))
+        c.commit()
+        c.close()
+
+    def bump(self):
+        c = sqlite3.connect(str(self.db))
+        c.execute("update sessions set api_call_count=api_call_count+1, last_activity_at=? "
+                  "where title=? and ended_at is null", (time.time(), self.title))
+        c.commit()
+        c.close()
+
+    def cancel_attempts(self, entries, home, budget_s=None):
+        self.budgets.append(budget_s)
+        sess = []
+        for e in entries:
+            self.dials.append(e.get("session_id"))
+            if not self.reachable:
+                sess.append({"session_id": e.get("session_id"), "title": e.get("title"),
+                             "outcome": "unresolved", "reason": "no_endpoint",
+                             "cancelled_admissions": []})
+                continue
+            if self.settle:
+                self._end()
+                sess.append({"session_id": e.get("session_id"), "title": e.get("title"),
+                             "outcome": "settled", "reason": "readback_idle",
+                             "cancelled_admissions": []})
+            else:
+                sess.append({"session_id": e.get("session_id"), "title": e.get("title"),
+                             "outcome": "unresolved", "reason": "budget_exhausted",
+                             "cancelled_admissions": []})
+        return {"schema": self.CANCEL_SCHEMA, "endpoint": self.reachable, "sessions": sess}
+
+
+def bumping(orig, owner, on):
+    """Wrap the row read: an un-ended turn bills the next observation."""
+    def wrapped(*a, **kw):
+        rows, state = orig(*a, **kw)
+        if on:
+            owner.bump()
+        return rows, state
+    return wrapped
+
+
+# ------------------------------------------------------------------ in-process rows
+def run_dir(home, name, meta_over=None):
+    r = Path(home) / "runs" / name
+    (r / "nodes").mkdir(parents=True, exist_ok=True)
+    (r / "gates").mkdir(exist_ok=True)
+    (r / "graph.json").write_text(json.dumps({"name": name, "nodes": []}))
+    base = {"concurrency": 1, "node_timeout": 30,
+            "owner_turn_proof_s": 0.4, "owner_turn_cancel_s": 0.3}
+    base.update(meta_over or {})
+    (r / "run.json").write_text(json.dumps(base))
+    return r
+
+
+def meta_for(r, meta_over=None):
+    m = json.loads((r / "run.json").read_text())
+    m.update({"_run": r, "_stop": threading.Event(), "_procs_lock": threading.Lock(),
+              "_retries_left": 5, "_procs": {}})
+    m.update(meta_over or {})
+    return m
+
+
+def dead_rec(r, **over):
+    rec = {"status": "failed", "error_class": "timeout", "error": "timeout after 2s",
+           "raw": "wall", "log_path": "logs/w.a0.log", "spawn": 0,
+           "skey": "wf:wt:w:ab12cd34.nonce01", "attempts": 1,
+           "profile_home": str(Path(r).parent.parent),
+           "banked": str(Path(r) / "nodes" / "w.corpus")}
+    rec.update(over)
+    return rec
+
+
+def events(r, kind):
+    p = Path(r) / "events.jsonl"
+    if not p.exists():
+        return []
+    return [json.loads(l) for l in p.read_text().splitlines() if l.strip()
+            and json.loads(l)["event"] == kind]
+
+
+def drive_bounded(home, rec, owner, node=None, bump=True, meta_over=None, tag="bounded"):
+    """One pass of the bounded ladder with every OTHER guard pinned open, so the
+    owner-turn gate is the only variable (the est-orcj9.383 probe shape)."""
+    r = run_dir(home, f"runs-{tag}", meta_over)
+    calls = []
+
+    def respawn(**kw):
+        calls.append(kw)
+        return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                "skey": rec.get("skey"), "attempts": 2}
+
+    meta = meta_for(r)
+    orig = wf._lane_turn_rows
+    with patch.object(wf, "_tool_progress", return_value=True), \
+         patch.object(wf, "_BOUNDED_RETRY_BACKOFF", 0), \
+         patch.object(wf, "_isolate_prior", return_value=None), \
+         patch.object(wf, "_attempt_counts", return_value={}), \
+         patch.object(wf, "_lane_turn_rows", bumping(orig, owner, bump)), \
+         patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        out = wf._bounded_retry(meta, rec, respawn, "node",
+                                {"node": "w", "index": None}, node=node or {"id": "w"})
+    return out, calls, meta, r
+
+
+def row_R1_settled(home):
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=7)
+    owner = FakeOwner(db, title, settle=True, bump_on_read=True)
+    t0 = time.monotonic()
+    out, calls, meta, r = drive_bounded(home, dead_rec(home / "runs" / "runs-r1"), owner, tag="r1")
+    waited = time.monotonic() - t0
+    check("R1 the dead attempt's turn was dialled through the merged cancel",
+          owner.dials == ["s-" + title], repr(owner.dials))
+    check("R1 the dial stayed inside the cancel bound",
+          all(isinstance(b, (int, float)) and b <= 0.3 for b in owner.budgets),
+          repr(owner.budgets))
+    check("R1 the settled readback cost no patience window", waited < 1.0, f"{waited:.2f}s")
+    check("R1 the re-drive still happens", len(calls) == 1 and out.get("status") == "done")
+    evs = events(r, "node.retry")
+    proof = (evs[0].get("owner_turn") or {}) if evs else {}
+    check("R1 the retry's spawn record carries the ended-turn proof",
+          len(evs) == 1 and proof.get("proof") == "ended_readback", json.dumps(evs[:1]))
+    check("R1 the proof names the session it fenced",
+          [s.get("title") for s in proof.get("sessions") or []] == [title],
+          json.dumps(proof))
+    check("R1 the attempts_log entry carries the same proof",
+          ((out.get("attempts_log") or [{}])[0].get("owner_turn") or {}).get("proof")
+          == "ended_readback", json.dumps(out.get("attempts_log")))
+    check("R1 the merged record carries it too",
+          (out.get("owner_turn") or {}).get("proof") == "ended_readback")
+    row = get_row(db, title)
+    check("R1 no api_call_count increase after the bank (the bead's acceptance)",
+          row[0] == 8 and row[1] is not None, repr(row))
+    check("R1 the ended turn accrues nothing across a second look",
+          get_row(db, title) == row, repr(get_row(db, title)))
+
+
+def row_R2_live_turn(home):
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=7)
+    owner = FakeOwner(db, title, settle=False)
+    out, calls, meta, r = drive_bounded(home, dead_rec(home / "runs" / "runs-r2"), owner, tag="r2")
+    check("R2 a live owner-side turn admits NO second writer", calls == [], repr(calls))
+    check("R2 the refusal keeps the wall death's class",
+          out.get("error_class") == "timeout" and out.get("status") == "failed")
+    check("R2 the refusal is typed and names the live turn",
+          out.get("retry_refused") == "owner_turn_live"
+          and "owner" in out.get("error", "").lower(), json.dumps(out)[:300])
+    entry = (out.get("attempts_log") or [{}])[-1]
+    check("R2 the ledger carries the typed refusal",
+          entry.get("retry_refused") == "owner_turn_live" and entry.get("error_class")
+          == "timeout", json.dumps(out.get("attempts_log")))
+    check("R2 the corpse pointer still rides the refusal",
+          entry.get("banked") == out.get("banked"))
+    evs = events(r, "node.retry_refused")
+    check("R2 node.retry_refused logged with the observed delta",
+          len(evs) == 1 and (evs[0].get("owner_turn") or {}).get("refused")
+          == "owner_turn_live", json.dumps(evs[:1]))
+    check("R2 the refusal happens BEFORE the budget draw", meta["_retries_left"] == 5)
+    check("R2 no re-drive event (the rung was never taken)", events(r, "node.retry") == [])
+    row = get_row(db, title)
+    check("R2 the turn is still un-ended and still billing",
+          row[0] > 7 and row[1] is None, repr(row))
+
+
+def row_R3_quiet(home):
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=7)
+    owner = FakeOwner(db, title, settle=False, reachable=False)
+    t0 = time.monotonic()
+    out, calls, _meta, r = drive_bounded(home, dead_rec(home / "runs" / "runs-r3"), owner,
+                                         bump=False, tag="r3")
+    waited = time.monotonic() - t0
+    check("R3 a quiet un-ended row still re-drives", len(calls) == 1
+          and out.get("status") == "done")
+    evs = events(r, "node.retry")
+    proof = (evs[0].get("owner_turn") or {}) if evs else {}
+    check("R3 the proof is the no-delta window", proof.get("proof") == "quiet_window",
+          json.dumps(evs[:1]))
+    check("R3 the window is the bound, and bounded",
+          0.4 <= proof.get("waited_s", 0) <= 3.0, repr(proof.get("waited_s")))
+    check("R3 the wall paid the window once", waited < 5.0, f"{waited:.2f}s")
+
+
+def row_R4_no_open_row(home):
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=7, ended=time.time() - 1)
+    owner = FakeOwner(db, title)
+    out, calls, _meta, r = drive_bounded(home, dead_rec(home / "runs" / "runs-r4"), owner, tag="r4")
+    check("R4 an already-ended turn re-drives untouched", len(calls) == 1
+          and out.get("status") == "done")
+    check("R4 nothing was dialled (no open turn to fence)", owner.dials == [])
+    evs = events(r, "node.retry")
+    check("R4 no proof claim is stamped where there was nothing to prove",
+          len(evs) == 1 and "owner_turn" not in evs[0], json.dumps(evs[:1]))
+
+
+def row_R5_no_db(home):
+    home = Path(home) / "nodefault"
+    make_db(home / "sibling")           # a DB elsewhere proves the read is home-scoped
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    owner = FakeOwner(home / "state.db", title)
+    rec = dead_rec(home / "runs" / "runs-r5")
+    rec["profile_home"] = str(home)
+    out, calls, _meta, r = drive_bounded(home, rec, owner, bump=False, tag="r5")
+    check("R5 no state.db = no canonical authority: the re-drive rides today's path",
+          len(calls) == 1 and out.get("status") == "done")
+    check("R5 no dial was attempted against an absent authority", owner.dials == [])
+    evs = events(r, "node.retry")
+    check("R5 honest absence stamps no claim",
+          len(evs) == 1 and "owner_turn" not in evs[0])
+
+
+def row_R6_unreadable(home):
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=7)
+    owner = FakeOwner(db, title, settle=False)
+    orig = wf._lane_turn_rows
+
+    def broken(*a, **kw):
+        return None, "unreadable"
+
+    r = run_dir(home, "runs-r6")
+    calls = []
+
+    def respawn(**kw):
+        calls.append(kw)
+        return {"status": "done", "output": {}, "spawn": 1}
+
+    meta = meta_for(r)
+    with patch.object(wf, "_tool_progress", return_value=True), \
+         patch.object(wf, "_BOUNDED_RETRY_BACKOFF", 0), \
+         patch.object(wf, "_isolate_prior", return_value=None), \
+         patch.object(wf, "_attempt_counts", return_value={}), \
+         patch.object(wf, "_lane_turn_rows", broken), \
+         patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        out = wf._bounded_retry(meta, dead_rec(r), respawn, "node", {"node": "w"},
+                                node={"id": "w"})
+    check("R6 an unreadable authority never buys a second writer", calls == [])
+    check("R6 the refusal names the evidence gap",
+          out.get("retry_refused") == "evidence_unreadable", json.dumps(out)[:300])
+    check("R6 no dial was claimed as a proof",
+          (events(r, "node.retry_refused")[0].get("owner_turn") or {}).get("refused")
+          == "evidence_unreadable", json.dumps(events(r, "node.retry_refused")))
+    del orig
+
+
+def row_R7_transient(home):
+    """The transient ladder takes the SAME gate: a wall of transport deaths whose
+    session row is still billing must not put attempt 2 into the lane."""
+    def drive(rec, owner, bump):
+        r = run_dir(home, f"runs-r7-{tag}")
+        calls = []
+
+        def respawn(**kw):
+            calls.append(kw)
+            return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                    "skey": rec.get("skey"), "attempts": 2}
+
+        meta = meta_for(r)
+        orig = wf._lane_turn_rows
+        with patch.object(wf, "_attempt_api_calls", return_value=0), \
+             patch.object(wf, "_retry_sleep", lambda *a, **kw: 0), \
+             patch.object(wf, "_isolate_prior", return_value=None), \
+             patch.object(wf, "_attempt_counts", return_value={}), \
+             patch.object(wf, "_lane_turn_rows", bumping(orig, owner, bump)), \
+             patch.object(wf, "_WAKE_NATIVE", owner), \
+             patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+            out = wf._transient_retry(meta, rec, respawn, "node", {"node": "w"},
+                                      node={"id": "w", "retry": {"transient": 2}})
+        return out, calls, r
+
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=0, tools=0)
+    owner = FakeOwner(db, title, settle=False)
+    rec = dead_rec(home / "runs" / "runs-r7a", error_class="transport", raw="")
+    tag = "live"
+    out, calls, r = drive(rec, owner, True)
+    check("R7 the transient ladder refuses onto a live owner-side turn", calls == [])
+    check("R7 the refusal keeps the transport death (no demotion invented)",
+          out.get("error_class") == "transport"
+          and (out.get("attempts_log") or [{}])[-1].get("retry_refused")
+          == "owner_turn_live", json.dumps(out)[:400])
+    check("R7 the cancel was still dialled — the turn is ended, not ignored",
+          owner.dials == ["s-" + title], repr(owner.dials))
+    check("R7 the refusal event is pinned", bool(events(r, "node.retry_refused")))
+
+    put_row(db, title, api=0, tools=0, ended=time.time())
+    owner2 = FakeOwner(db, title)
+    tag = "ended"
+    out2, calls2, r2 = drive(dead_rec(home / "runs" / "runs-r7b", error_class="transport", raw=""),
+                             owner2, False)
+    check("R7 an ended turn re-drives byte-identically (no claim stamped)",
+          len(calls2) == 1 and "owner_turn" not in (events(r2, "node.retrying") or [{}])[0],
+          json.dumps(events(r2, "node.retrying")))
+    check("R7 no dial for a turn the authority already ended", owner2.dials == [])
+
+
+def row_K1_tree_kill(home):
+    """The tree-kill leg: a spawn whose process tree outlived its turn gets the
+    OWNER-SIDE half too, and only for its own lane."""
+    db = make_db(home)
+    r = run_dir(home, "runs-k1")
+    meta = meta_for(r)
+    mine = "wf:wt:w:ab12cd34.nonce01#a0"
+    sibling = "wf:wt:w:99aa11bb.nonce02#a0"
+    other = "wf:wt:other:ab12cd34.nonce03#a0"
+    for t, e in ((mine, None), (sibling, None), (other, None)):
+        put_row(db, t, api=3, ended=e)
+    put_row(db, "wf:wt:done:ab12cd34.nonce04#a0", api=3, ended=time.time())
+    owner = FakeOwner(db, mine)
+    meta["_run"] = r
+    rec = r / "nodes" / "w.json"
+    rec.write_text(json.dumps({"status": "running", "skey": mine.rsplit("#a", 1)[0]}))
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        out = wf._end_lane_turns(meta, node={"id": "w"}, index=None, why="tree_kill")
+    check("K1 the tree kill dials the dead attempt's canonical session",
+          owner.dials == ["s-" + mine], repr(owner.dials))
+    check("K1 the dial is bounded by the configured cancel budget",
+          owner.budgets and max(owner.budgets) <= 0.3, repr(owner.budgets))
+    check("K1 the kill-site dial reports what it fenced",
+          isinstance(out, dict) and out.get("dialed") == [mine], json.dumps(out))
+    evs = events(r, "node.turn_cancel")
+    check("K1 the dial is on the record", len(evs) == 1
+          and evs[0].get("why") == "tree_kill", json.dumps(evs[:1]))
+    check("K1 a sibling lane's open turn is untouched (attribution by the spawn record)",
+          get_row(db, sibling)[1] is None and sibling not in (out or {}).get("dialed", []))
+    check("K1 another node's open turn is untouched", get_row(db, other)[1] is None)
+    check("K1 an ended turn is never dialled",
+          "s-wf:wt:done:ab12cd34.nonce04#a0" not in owner.dials)
+
+
+def row_K2_term_kill(home):
+    """The runner-leaving leg: `_kill_registered_children` SIGKILLs the CLIs; the
+    turns those CLIs owned must be ended in the same pass, or they outlive the run."""
+    db = make_db(home)
+    r = run_dir(home, "wt")                       # run segment of the titles == run id
+    a = "wf:wt:w:ab12cd34.nonce01#a0"
+    b = "wf:wt:item:ab12cd34.nonce02#a1"
+    c = "wf:elsewhere:w:ab12cd34.nonce09#a0"      # another run's live lane
+    for t in (a, b, c):
+        put_row(db, t, api=3)
+    owner = FakeOwner(db, a)
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                            start_new_session=True)
+    meta = meta_for(r)
+    meta["_procs"] = {"w:0": proc}
+    with patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        wf._kill_registered_children(meta, "test")
+    alive = proc.poll() is None
+    check("K2 the registered child was killed", not alive)
+    check("K2 every open turn of the run was dialled before the runner left",
+          sorted(owner.dials) == sorted(["s-" + a, "s-" + b]), repr(owner.dials))
+    check("K2 another run's open lane was not touched",
+          get_row(db, c)[1] is None and ("s-" + c) not in owner.dials, repr(owner.dials))
+
+
+# ------------------------------------------------------------------ subprocess e2e
+HOLD = r'''
+import os, sqlite3, sys, time
+db, title, hold_s, step_s, ready = (sys.argv[1], sys.argv[2], float(sys.argv[3]),
+                                    float(sys.argv[4]), sys.argv[5])
+DDL = ("create table if not exists sessions (id text primary key, title text, model text,"
+       " billing_provider text, input_tokens int, output_tokens int, cache_read_tokens int,"
+       " reasoning_tokens int, api_call_count int, tool_call_count int,"
+       " estimated_cost_usd real, last_activity_at real, last_activity_description text,"
+       " ended_at real, started_at real, runtime_generation int, expired_at real)")
+for _ in range(80):
+    try:
+        c = sqlite3.connect(db, timeout=0.25)
+        c.execute(DDL)
+        c.execute("insert or replace into sessions values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                  ("s-" + title, title, "fake", "fake", 0, 0, 0, 0, 1, 1, 0.0,
+                   time.time(), "", None, time.time() - 5, 1, None))
+        c.commit(); c.close()
+        break
+    except sqlite3.OperationalError:
+        time.sleep(0.05)
+open(ready, "w").write("ready")
+t0 = time.time()
+while time.time() - t0 < hold_s:
+    try:
+        c = sqlite3.connect(db, timeout=0.25)
+        c.execute("update sessions set api_call_count=api_call_count+1, last_activity_at=?"
+                  " where title=? and ended_at is null", (time.time(), title))
+        c.commit(); c.close()
+    except sqlite3.OperationalError:
+        pass
+    time.sleep(step_s)
+'''
+
+STUB = r'''
+import json, os, subprocess, sys, time
+a = sys.argv[1:]
+q = open(a[a.index("--query-file") + 1]).read()
+home = os.environ["HERMES_HOME"]
+title = a[a.index("--continue") + 1] if "--continue" in a else None
+cnt_dir = os.environ["FAKE_CNT"]
+os.makedirs(cnt_dir, exist_ok=True)
+p = os.path.join(cnt_dir, "attempts")
+n = int(open(p).read()) if os.path.exists(p) else 0
+open(p, "w").write(str(n + 1))
+if n == 0 and title:
+    holder = os.path.join(home, "holder.py")
+    ready = os.path.join(cnt_dir, "holder.ready")
+    hold = float(os.environ.get("FAKE_HOLD_S", "12"))
+    step = float(os.environ.get("FAKE_STEP_S", "0.02"))
+    env = {"PATH": os.environ.get("PATH", ""), "HERMES_HOME": home}
+    kw = {"env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+          "stderr": subprocess.DEVNULL, "start_new_session": True}
+    if os.environ.get("FAKE_DETACH") == "1":
+        # double-fork so the holder's parent dies before any watch sample: the
+        # fake owner-side turn is NOT this spawn's descendant (a real gateway
+        # turn is not either — that is the whole defect).
+        code = ("import os,sys;pid=os.fork()\n"
+                "if pid==0:\n"
+                "    os.setsid();pid2=os.fork()\n"
+                "    if pid2>0: os._exit(0)\n"
+                "    os.execv(sys.executable,[sys.executable]+sys.argv[1:])\n"
+                "os._exit(0)\n")
+        subprocess.run([sys.executable, "-c", code, holder, os.environ["WF_DB"], title,
+                        str(hold), str(step), ready], check=True, **kw)
+    else:
+        subprocess.Popen([sys.executable, holder, os.environ["WF_DB"], title,
+                          str(hold), str(step), ready], **kw)
+    for _ in range(200):
+        if os.path.exists(ready):
+            break
+        time.sleep(0.02)
+    print("TURN-HELD past my CLI's death", flush=True)
+    time.sleep(60)                       # the wall lands while the turn keeps billing
+print("```json\n" + json.dumps({"result": "answered after the wall-death"}) + "\n```")
+'''
+
+
+def stub_run(home, runs_root, run_id, nodes, cnt, env_extra):
+    (runs_root / run_id / "nodes").mkdir(parents=True)
+    (runs_root / run_id / "gates").mkdir()
+    (runs_root / run_id / "graph.json").write_text(json.dumps({"name": run_id,
+                                                               "nodes": nodes}))
+    (runs_root / run_id / "run.json").write_text(json.dumps({
+        "hermes_bin": str(home / "stub_sy3425.py"),
+        "concurrency": 1, "node_timeout": 30,
+        "owner_turn_proof_s": 2.0, "owner_turn_cancel_s": 1.0,
+        "retry": {"bounded": 1}}))
+    env = launch_env(home, runs_root, extra=dict({"FAKE_CNT": str(cnt)}, **env_extra))
+    return subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", run_id],
+                          env=env, capture_output=True, text=True, timeout=240,
+                          cwd=str(ROOT))
+
+
+def rows_e2e(home):
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    runs = home / "runs"
+    runs.mkdir(exist_ok=True)
+    (home / "holder.py").write_text(HOLD)
+    (home / "stub_sy3425.py").write_text("#!" + sys.executable + "\n" + STUB)
+    (home / "stub_sy3425.py").chmod(0o755)
+    make_db(home)
+
+    # E: a wall death whose owner-side turn keeps billing -> no second writer
+    r = runs / "sy3425-live"
+    p = stub_run(home, runs, "sy3425-live", [
+        {"id": "w", "type": "agent", "goal": "wall-die here",
+         "timeout": 3, "retry": {"transient": 3, "bounded": 1}},
+        {"id": "verify", "type": "agent", "after": ["w"], "goal": "must never run"}],
+        home / "cntE", {"WF_DB": str(home / "state.db"), "FAKE_DETACH": "1",
+                  "FAKE_HOLD_S": "20"})
+    logs = sorted(x.name for x in (r / "logs").glob("w.a*.log"))
+    rec = json.loads((r / "nodes" / "w.json").read_text())
+    title = (rec.get("skey") or "") + "#a0"
+    check("E exactly ONE child spawn — the retry never entered a lane with a live writer",
+          logs == ["w.a0.log"], repr(logs))
+    check("E the node fails typed on the live turn",
+          rec.get("retry_refused") == "owner_turn_live" and rec.get("status") == "failed",
+          json.dumps({k: rec.get(k) for k in ("error_class", "retry_refused", "status")}))
+    ent = (rec.get("attempts_log") or [{}])[-1]
+    check("E the ledger carries the refusal and the observed delta",
+          ent.get("retry_refused") == "owner_turn_live"
+          and (ent.get("owner_turn") or {}).get("observed", {}).get("api_calls_after", 0)
+          > (ent.get("owner_turn") or {}).get("observed", {}).get("api_calls_at_dial", 99),
+          json.dumps(ent))
+    evs = [e for e in events(r, "node.retry_refused")]
+    check("E the refusal event names the dial verdict",
+          len(evs) == 1 and evs[0].get("owner_turn", {}).get("cancel", {}).get("sessions"),
+          json.dumps(evs[:1]))
+    check("E no re-drive event", events(r, "node.retry") == [])
+    row = get_row(home / "state.db", title)
+    check("E the dead attempt's turn was STILL BILLING when the run finished",
+          row is not None and row[0] > 1, repr(row))
+    check("E the run verdict is failed", "WORKFLOW_FAILED" in p.stdout,
+          p.stdout[-400:] + p.stderr[-400:])
+
+    # F: the same wall death against a turn that stops on its own -> the re-drive
+    #    happens and its spawn record carries the no-delta proof
+    (home / "cntF").mkdir(exist_ok=True)
+    r2 = runs / "sy3425-quiet"
+    p2 = stub_run(home, runs, "sy3425-quiet", [
+        {"id": "l", "type": "agent", "goal": "wall-die here",
+         "timeout": 3, "retry": {"transient": 3, "bounded": 1}},
+        {"id": "verify2", "type": "agent", "after": ["l"], "goal": "verify"}],
+        home / "cntF",
+        {"WF_DB": str(home / "state.db"), "FAKE_HOLD_S": "0.1", "FAKE_STEP_S": "0.02"})
+    logs2 = sorted(x.name for x in (r2 / "logs").glob("l.a*.log"))
+    rec2 = json.loads((r2 / "nodes" / "l.json").read_text())
+    check("F a turn that stopped by itself still gets its one re-drive",
+          logs2 == ["l.a0.log", "l.a1.log"] and rec2.get("status") == "done",
+          repr(logs2) + " " + p2.stdout[-300:])
+    evs2 = events(r2, "node.retry")
+    check("F the retry's spawn record carries the ended-turn proof",
+          len(evs2) == 1 and (evs2[0].get("owner_turn") or {}).get("proof")
+          in ("quiet_window", "ended_readback"), json.dumps(evs2[:1]))
+    check("F the proof rides the committed record",
+          (rec2.get("owner_turn") or {}).get("proof")
+          in ("quiet_window", "ended_readback"), json.dumps(rec2)[:300])
+    check("F the downstream runs and the run completes",
+          json.loads((r2 / "nodes" / "verify2.json").read_text()).get("status") == "done"
+          and "WORKFLOW_DONE" in p2.stdout)
+
+
+def main():
+    for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
+               row_R5_no_db, row_R6_unreadable, row_R7_transient, row_K1_tree_kill,
+               row_K2_term_kill):
+        home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
+        try:
+            fn(home / "seat")
+        finally:
+            shutil.rmtree(home, ignore_errors=True)
+    home = Path(tempfile.mkdtemp(prefix="wf-sy3425-e2e-"))
+    try:
+        rows_e2e(home / "seat")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    print("\n" + ("FAILURES: " + ", ".join(FAILS) if FAILS else
+                  "est-sy342.5: all rows green"))
+    sys.exit(1 if FAILS else 0)
+
+
+if __name__ == "__main__":
+    main()
