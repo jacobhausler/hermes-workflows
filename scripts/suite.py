@@ -42,7 +42,11 @@ discovers no cases is not a pass — the run writes exits.json == [] and
 admission.json green:false + zero_discovery:true and exits nonzero, so a
 suite that ran nothing can never report green. An invalid root (missing
 root or missing tests directory) fails closed as exit 2 BEFORE any out-dir
-side effects, leaving no ledger or admission behind.
+side effects, leaving no ledger or admission behind. A dash-token in the
+out-dir slot (est-sy342.116 — `suite.py . --list`) is likewise refused as
+exit 2 before any side effect: the resolved out-dir basename must not start
+with '-', so a forgotten flag can never mint a dash-named dir that gets
+committed and shipped.
 
 Agent-terminal hermeticity (sys-1w0hoy ask 1): the suite OWNS its child
 environment. An ambient PYTHONPATH (agent terminals, cron, hooks — anything
@@ -241,6 +245,17 @@ def admission(base_reds, reds, baseline_path=None, *, present):
 def parse_args(argv):
     root = Path(argv[1]).resolve()
     out = Path(argv[2]).resolve()
+    # est-sy342.116: a dash-token in the out-dir slot is a forgotten flag, not a
+    # directory. argv[2] is taken unconditionally, so `suite.py . --list` once
+    # resolved the literal token to a NEW dir `--list/` at the repo root and
+    # shipped exits.json into it; the stray got committed on main and rode into
+    # every install. Any resolved basename starting with '-' is refused here —
+    # before any out-dir side effect, matching the #112 validate-first law.
+    if out.name.startswith('-'):
+        print(f'suite: dash-named out-dir {out} is a flag token in the out-dir slot; '
+              'pass suite.py ROOT OUTDIR [flags] — refusing to create a dash-named dir',
+              flush=True)
+        raise SystemExit(2)
     baseline = None
     shard = None            # (i, n) for --shard i/n
     merge_dirs = None       # list of shard out-dirs for --merge
