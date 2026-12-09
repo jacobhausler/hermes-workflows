@@ -232,3 +232,11 @@ regex:"fixture": "[^"]*ui2/synthesis/fixtures-real/
 tests/proof-harness/fixtures/cli-identity/help.txt:49
 tests/proof-harness/fixtures/cli-identity/help.txt:130
 tests/proof-harness/fixtures/cli-identity/help.txt:214
+# est-av3oj W3-S1: the route-door fixture — the plan's §9 test-12 vectors and the seat
+# alias/target tokens ARE the asserted data (the door refuses `astra/gpt-6-astra`,
+# `litellm/foo`, `opnaic-codex/gpt-6.2-sol` verbatim and passes an aggregator
+# `anthropic/claude-…` id unsplit). Same GUARD class as
+# tests/test_literal_provider_prefix_46.py above: neutralizing the vocabulary would test
+# nothing. File-scoped (not line-anchored) per the est-867 lesson — this file is meant to
+# be extended as the door gains legs.
+tests/test_route_door_av3oj.py

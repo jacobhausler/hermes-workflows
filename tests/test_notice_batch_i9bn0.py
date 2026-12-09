@@ -27,6 +27,21 @@ handlers the door registers:
     new surface. The digest marker says EVIDENCE and never imitates core's
     OUT-OF-BAND USER MESSAGE wrapper (H1).
 
+est-sy342.92 (the #893 re-review follow-ups) rides at the bottom of this file:
+  * a FORCED worker/forced-drain offer interleave asserts exactly one spool
+    entry per tid (offer's check->write is one critical section; RED on
+    origin/main: two entries);
+  * the composition seams the reviewer's mutations M1/M2/M3 must die on: the
+    drain settles a spooled cascade record, the hold-entry strike ignores a
+    spooled verdict, the terminal ladder exempts the spooled carried tid;
+  * a grouped digest line (2+ notices from one run) carries the newest
+    terminal notice's text, so dead_end/failed_delta pointers survive the
+    grouping (RED on origin/main: the grouped line drops them);
+  * the offer-time sweep's fold-delivery is hard-bounded (OFFER_FOLD_DEADLINE_S),
+    so a slow transport cannot pin the drain worker past its join bound —
+    the fold re-drives fail-open and settles exactly once (RED on origin/main:
+    offer blocks the whole transport attempt and the entry settles inline).
+
 Run: python3 tests/test_notice_batch_i9bn0.py
 """
 import importlib.util
@@ -426,6 +441,218 @@ check("H7: README dropped 'then end your turn' and states the batched delivery",
       "then end your turn" not in readme and "batched in your next tool result" in readme)
 check("H7: AGENTS.md was left untouched (brief law)",
       "END YOUR TURN" in (BUILD / "AGENTS.md").read_text())
+
+# ---- 12. est-sy342.92: offer race, drain-seam composition, fold bound, ------
+# ----      grouped digest pointers                                            ----
+
+def _quiet(fn, *a, **kw):
+    with io.StringIO() as b, redirect_stdout(b):
+        return fn(*a, **kw)
+
+
+# 12a. FORCED worker/forced-drain interleave at the module's own seam. Both
+# offers ride the spool path, so #898's notify-level tid guard does not cover
+# them once it fail-opens (wait timeout / same-thread re-entry) — the race is
+# forced here, deterministically: thread A parks inside its FIRST _tid_present
+# (holding the offer lock under the fix) and only then does B offer the same
+# tid. RED on origin/main: A and B both read "not yet present" -> two entries.
+door._notice_turn_start(session_id=OWNER)
+_gap, _release = threading.Event(), threading.Event()
+_orig_tid_present = sp._tid_present
+_spied = []
+
+
+def _spy_tid_present(root, key, tid):
+    r = _orig_tid_present(root, key, tid)
+    _spied.append(tid)
+    if len(_spied) == 1:
+        _gap.set()
+        _release.wait(5.0)
+    return r
+
+
+sp._tid_present = _spy_tid_present
+_rA = []
+_tA = threading.Thread(
+    target=lambda: _rA.append(sp.offer(
+        OWNER, {"event": "node.action_required", "run_id": "i9bn0-offer-race"},
+        "OFFER RACE", "tid-race-92", RUNS / "i9bn0-offer-race")))
+_tA.start()
+assert _gap.wait(5.0), "offer thread never reached _tid_present"
+_rB = sp.offer(OWNER, {"event": "node.action_required", "run_id": "i9bn0-offer-race"},
+               "OFFER RACE", "tid-race-92", RUNS / "i9bn0-offer-race")
+_release.set()
+_tA.join(10)
+sp._tid_present = _orig_tid_present
+_race_ents = [p for p in entries() if p.name.endswith("-tid-race-92.json")]
+check("forced worker/forced-drain interleave: EXACTLY ONE spool entry per tid, "
+      "verdicts one 'spooled' + one 'already' (RED on origin/main: two entries)",
+      len(_race_ents) == 1 and sorted(_rA + [_rB]) == ["already", "spooled"],
+      f"entries={len(_race_ents)} verdicts={sorted(_rA + [_rB])}")
+door._notice_turn_end(session_id=OWNER, platform="local")   # fold + clear the race entry
+
+# 12b. Composition seam M1: the drain worker settling a SPOOLED cascade record.
+# Under mutation M1 (drain treats "spooled" as undelivered) the record stays
+# open and every boundary re-offers it — the first leg goes RED on the record
+# flag alone.
+rM1, gM1 = mk_run("i9bn0-m1-drain", OWNER)
+door._notice_turn_start(session_id=OWNER)
+_casc_key = json.dumps({"node": "a", "efp": "e1", "skey": "s1", "attempts": 1,
+                        "graph": "gfp", "rev": 0},
+                       sort_keys=True, separators=(",", ":"))
+(rM1 / "notices").mkdir()
+(rM1 / "notices" / "cascade.json").write_text(json.dumps(
+    {"a": {"root": "a", "error_class": "crashed", "first_at": time.time(),
+           "members": [], "notified": False, "key": _casc_key}}))
+_w0, _s0 = len(runner_wake.calls), len(spool_wake.calls)
+wf._notice_drain_request(rM1, graph=gM1)
+wf._notice_drain_join(rM1)
+_casc = json.loads((rM1 / "notices" / "cascade.json").read_text())["a"]
+_m1_ents = entries()
+check("M1 seam: the drain worker settles a SPOOLED cascade record (notified=true, "
+      "one entry, zero wakes spent) — RED under M1 (spooled-as-undelivered keeps "
+      "the record open and re-offering forever)",
+      _casc.get("notified") is True and len(_m1_ents) == 1
+      and len(runner_wake.calls) == _w0 and len(spool_wake.calls) == _s0,
+      f"notified={_casc.get('notified')} entries={len(_m1_ents)} "
+      f"wakes={len(runner_wake.calls) - _w0}/{len(spool_wake.calls) - _s0}")
+_m1_tid = json.loads(_m1_ents[0].read_text())["tid"] if _m1_ents else ""
+door._notice_turn_end(session_id=OWNER, platform="local")
+_m1_settled = [x for x in wake_rows(rM1) if x.get("delivered") is True]
+check("M1 seam: the spooled cascade instance settles exactly once under its tid",
+      len(_m1_settled) == 1 and _m1_settled[0].get("id") == _m1_tid,
+      json.dumps(_m1_settled)[:200])
+
+# 12c. Composition seam M2: the hold-entry strike clock. A spooled verdict is
+# NOT a dispatcher failure (est-i9bn0 law, mirrored in the strike-feed line).
+# Under mutation M2 (strike counts "spooled") three busy-owner hold entries
+# settle the park — legs RED on strikes, the settle event and the held result.
+rM2 = RUNS / "i9bn0-m2-hold"
+(rM2 / "nodes").mkdir(parents=True)
+(rM2 / "gates").mkdir()
+_gM2 = {"name": rM2.name, "nodes": [{"id": "approve", "type": "gate",
+                                     "question": "ship?", "options": ["yes", "no"]}]}
+(rM2 / "graph.json").write_text(json.dumps(_gM2))
+(rM2 / "run.json").write_text(json.dumps(
+    {"name": rM2.name, "hermes_bin": "/bin/true",
+     "owner": {"session_id": OWNER, "platform": "local"}}))
+(rM2 / "wake_protocol").write_text("runner-authored/v1")
+door._notice_turn_start(session_id=OWNER)
+_w0 = len(runner_wake.calls)
+_res = [_quiet(wf.main, rM2.name) for _ in range(3)]
+_hm = json.loads((rM2 / "gates" / "approve.held.json").read_text())
+_we = ([ln for ln in (rM2 / "events.jsonl").read_text().splitlines()
+        if '"gate.watchdog_settled"' in ln] if (rM2 / "events.jsonl").is_file() else [])
+check("M2 seam: three hold entries under a BUSY owner accrue ZERO park-watchdog "
+      "strikes (spooled is not a dispatch failure; the hold stays a legitimate "
+      "park) — RED under M2 (the 3rd entry settles the park)",
+      all("held at approve" in str(x) for x in _res)
+      and int(_hm.get("watch", {}).get("strikes", -1)) == 0 and not _we,
+      f"res={[str(x)[:28] for x in _res]} strikes={_hm.get('watch', {}).get('strikes')} "
+      f"settled_evs={len(_we)}")
+_gh = sorted({x["id"] for x in wake_rows(rM2)
+              if x.get("event") == "gate.held" and x.get("spool")})
+check("M2 seam: announce + three hold entries of one instance = ONE spool entry, "
+      "zero runner wakes spent",
+      len(_gh) == 1
+      and len([p for p in entries() if p.name.endswith("-" + _gh[0] + ".json")]) == 1
+      and len(runner_wake.calls) == _w0, f"tids={_gh}")
+door._notice_turn_end(session_id=OWNER, platform="local")
+
+# 12d/12e. Composition seam M3 + the grouped digest pointer. A busy owner's
+# terminal ladder returns "spooled" and must EXEMPT the carried instance: no
+# retry_exhausted tombstone (the spool holds the notice; the settle row will
+# land under that same tid). Under mutation M3 the ladder closes it anyway —
+# the first leg is RED on exactly that row.
+rM3, gM3 = mk_run("i9bn0-m3-terminal", OWNER)
+door._notice_turn_start(session_id=OWNER)
+_w0 = len(runner_wake.calls)
+_DE = [{"pruned": ["b"], "decided_by": ["a"]}]
+_out = _quiet(wf._notify_terminal, rM3, "run.failed", graph=gM3, dead_end=_DE)
+_rows = wake_rows(rM3)
+check("M3 seam: busy-owner terminal ladder returns 'spooled', spends no wake, and "
+      "exempts the spooled carried tid (no retry_exhausted close) — RED under M3",
+      _out == "spooled"
+      and not any(x.get("error_class") == "retry_exhausted" for x in _rows)
+      and len(runner_wake.calls) == _w0,
+      f"out={_out} rows={[(x.get('delivered'), x.get('error_class')) for x in _rows]}")
+_ents3 = [json.loads(p.read_text()) for p in entries()]
+check("M3 seam: the spooled terminal entry carries the dead_end rows in its text",
+      len(_ents3) == 1 and "dead_end" in _ents3[0].get("text", ""),
+      json.dumps(_ents3)[:220])
+notify_quiet(rM3, "gate.held", key="m3g:hd")           # second notice, same run
+_outD = door._notice_tool_result(result="M3D", session_id=OWNER, conversation_id=OWNER)
+check("grouped digest line (notices=2 for one run) carries the newest TERMINAL "
+      "notice's text — the dead_end pointer survives the grouping (RED on "
+      "origin/main: the grouped line drops every per-notice field)",
+      isinstance(_outD, str) and "notices=2" in _outD and "latest=" in _outD
+      and "dead_end" in _outD, str(_outD)[:300])
+check("both grouped entries settled under their own tids",
+      len([x for x in wake_rows(rM3) if x.get("delivered") is True]) == 2,
+      json.dumps(wake_rows(rM3))[-260:])
+door._notice_turn_end(session_id=OWNER, platform="local")
+
+# 12f. The offer-time fold is hard-bounded. Setup mirrors section 10 (aged
+# unclaimed entry + stale marker), but the fold's transport SLEEPS for longer
+# than the offer-seam deadline: under the bound, offer returns inside it with
+# the entry requeued (the late POST still lands exactly once and the settle
+# rides the next door seam — fail-open, never lost); on origin/main offer
+# blocks the whole attempt and the entry is gone (settled inline).
+class _SlowStub:
+    SCHEMA = "stub/v0"
+
+    def __init__(self, secs):
+        self.secs, self.calls = secs, []
+
+    def deliver(self, sid, text, tid, home):
+        self.calls.append(tid)
+        time.sleep(self.secs)
+        return {"outcome": "delivered", "status": "queued", "admission_id": "slow"}
+
+
+door._notice_turn_start(session_id=OWNER)
+rSlow, gSlow = mk_run("i9bn0-foldslow", OWNER)
+check("12f setup: aged-entry notice spools",
+      notify_quiet(rSlow, "node.action_required", key="slow") == "spooled"
+      and len(entries()) == 1)
+_slow_tid = json.loads(entries()[0].read_text())["tid"]
+_slow = _SlowStub(3.0)
+sp._NW = _slow
+age_entry(entries()[0], sp.BOUNDED_WAIT_S + 5)
+marker.write_text(json.dumps({"pid": 999999, "boot": sp._boot_epoch(), "ts": time.time()}))
+_prev_deadline = getattr(sp, "OFFER_FOLD_DEADLINE_S", None)
+try:
+    sp.OFFER_FOLD_DEADLINE_S = 0.5
+except Exception:
+    pass                                        # origin/main: knob absent
+rSlow2, gSlow2 = mk_run("i9bn0-foldslow2", OWNER)
+_t0 = time.monotonic()
+vSlow = notify_quiet(rSlow2, "run.done", graph=gSlow2)
+_elapsed = time.monotonic() - _t0
+_pending_after = any(p.name.endswith("-" + _slow_tid + ".json") for p in entries())
+if _prev_deadline is not None:
+    sp.OFFER_FOLD_DEADLINE_S = _prev_deadline
+sp._NW = spool_wake
+check("offer-time fold is bounded: a transport slower than OFFER_FOLD_DEADLINE_S "
+      "does not pin offer() (RED on origin/main: offer blocks the whole attempt)",
+      _elapsed < 1.5, f"offer wall {_elapsed:.2f}s (bound 0.5s + slack)")
+check("the bounded fold re-drives fail-open: the aged entry is STILL PENDING after "
+      "offer returns, and the new notice took today's path (RED on origin/main: "
+      "the entry settled inline inside the blocked offer)",
+      _pending_after and vSlow == "delivered"
+      and rSlow2.name in runner_wake.calls[-1]["text"],
+      f"pending={_pending_after} verdict={vSlow}")
+time.sleep(3.4)                                  # let the detached POST land
+door._notice_turn_start(session_id=OWNER)        # leftovers fold into context
+check("the bounded fold settles EXACTLY ONCE (one delivered row, one POST landing, "
+      "spool drained through the door seam)",
+      len([x for x in wake_rows(rSlow)
+           if x.get("delivered") is True and x.get("id") == _slow_tid]) == 1
+      and len(_slow.calls) == 1 and entries() == [],
+      f"settled={len([x for x in wake_rows(rSlow) if x.get('delivered') is True])} "
+      f"slow_posts={len(_slow.calls)} left={len(entries())}")
+marker.unlink(missing_ok=True)
+door._notice_turn_end(session_id=OWNER, platform="local")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
