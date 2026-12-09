@@ -11592,9 +11592,26 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # harvest-adopted partial) — the orphan's turn is in flight at the
         # gateway whatever the spawner's fate, and rc-unobservable is grounds
         # for humility, not for owing no settlement. The join rides the
-        # ADOPTED CHILD's own spawn title (the record's skey base + its own
-        # attempt index) and its own profile home, never the runner's env.
-        _stamp_disconnect_settlement(rec, skey_base, child.get("attempt") or 0,
+        # ADOPTED CHILD's own spawn title and its own profile home, never the
+        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
+        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
+        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
+        # per-(node,index) spawn counter, while the title carries run_child's
+        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
+        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
+        # joins a title the live process never carried: the row never resolves,
+        # the turn is never dialled, and the error sends the operator to watch a
+        # session that will never settle. The active_child identity carries the
+        # launched title verbatim in `skey`; a raw node record (the on_exit
+        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
+        # both, and only the pre-argv legacy shape falls back to the rebuild.
+        # Split back into base + attempt for the shared join key, on the LAST
+        # `#a` (a node id may itself carry one — the wfcommon convention).
+        _title = wfcommon._launched_title(child) if child.get("skey") else ""
+        _head, _sep, _tail = _title.rpartition("#a")
+        if not (_sep and _tail.isdigit()):
+            _head, _tail = _title, "0"        # no attempt suffix to split
+        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
                                      _profile_evidence(node))
     return rec
 

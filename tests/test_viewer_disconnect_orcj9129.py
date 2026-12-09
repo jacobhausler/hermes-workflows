@@ -43,10 +43,13 @@ core sentence is prose), a death line printed AFTER a machine marker outranks
 that marker (N4 — the later line is the later fact), and the settlement leg
 runs on EVERY face that commits the class — the generic rc≠0 death (E/E2), the
 harvest-adopted partial (N2) and the adopted-death record (N2b, the #934
-re-review's B1: the orphan re-adopted after a runner respawn, joined on its
-own spawn title and profile home); the empty-log twin documents why it owes
-none. N3 is the E2 leg: the runner-level LIVE-row shape, where the dial itself
-— not just a settled readback — is what the leg asserts.
+re-review's B1: the orphan re-adopted after a runner respawn, joined on its own
+spawn title and profile home), whose drift twin N2c pins that the spawn title is
+the LAUNCHED one rather than a re-derivation off the cumulative per-node spawn
+counter (the #934 second hold: the two disagree on a transient re-drive, which is
+ordinary, so an aligned fixture cannot tell the joins apart); the empty-log twin
+documents why it owes none. N3 is the E2 leg: the runner-level LIVE-row shape,
+where the dial itself — not just a settled readback — is what the leg asserts.
 
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
@@ -731,6 +734,102 @@ with TemporaryDirectory(prefix="vd129n2b-") as td4:
           and l4.get("wf:n2adoptd:work#a0") is None,
           str((str(rec4.get("error", ""))[:300], l4)))
     gwb.stop()
+
+# ---- N2c (est-sy342.111 B1, hold 7561948598): the same adopted-death face ----
+# under a DRIFTED identity. `child["attempt"]` is the CUMULATIVE per-(node,index)
+# spawn counter (`_next_spawn_no`) and never resets; the launched title carries
+# run_child's attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
+# fresh session key (`wfcommon._launched_title`, est-sy342.60). The two disagree
+# on 233 of 2163 committed node records on this seat, so drift is the ordinary
+# case. The identity below is NOT hand-seeded: the real `wf.write_spawn_record`
+# writes a record at spawn_no=1 whose own argv continues `<base>#a0`, and the real
+# `wfcommon._spawn_rec_identity` reads it back as {skey: <base>#a0, attempt: 1}.
+# The aligned N2b leg above seeds `#a1` with attempt 1 — the one shape where the
+# two counters AGREE — so it cannot tell the launched-title join from a
+# re-derivation off the counter. This leg can. RED at a9d2555e, where the join is
+# `skey_base + "#a" + child["attempt"]`: the dial lands on the counter-derived
+# decoy row, the LIVE `#a0` turn is never cancelled, and the error names a session
+# the child never carried. Ported from the reviewer's forcing
+# (hw-lanes/classifyfu/t/review/probe_adopt2.py drift, ev/adopt-head-drift.json
+# vs ev/adopt-mutjoin-drift.json).
+with TemporaryDirectory(prefix="vd129n2c-") as td5:
+    h5 = Path(td5)
+    db5 = h5 / "state.db"
+    c5 = sqlite3.connect(db5)
+    c5.execute(SCHEMA)
+    c5.commit()
+    c5.close()
+    N2C_BASE = "wf:n2drift:work"
+    N2C_SID = "local-" + "n4" * 24 + "00"
+    seed(db5, N2C_SID, N2C_BASE + "#a0", ended=None)                  # LIVE turn
+    seed(db5, "local-n2c-decoy", N2C_BASE + "#a1", ended=None)        # counter-derived name
+    seed(db5, "local-n2c-bare", N2C_BASE, ended=None)                 # bare-skey decoy
+    gwc = FakeGateway(h5 / "gw.sock", db5, settle_after_dial=True)
+    run5 = h5 / "runs" / "n2drift"
+    (run5 / "nodes").mkdir(parents=True)
+    (run5 / "gates").mkdir()
+    (run5 / "logs").mkdir()
+    node5 = {"id": "work", "type": "agent", "goal": "orphan",
+             "schema": {"type": "object", "required": ["verdict"]}}
+    (run5 / "graph.json").write_text(json.dumps({"name": "n2drift", "nodes": [node5]}))
+    lp5 = run5 / "logs" / "work.a0.log"
+    lp5.write_text("Working...\n```json\n{verdict: half-written\n```\n"
+                   + DISC_ERR + "\n\nsession_id: " + N2C_SID + "\n")
+    # A live child whose OWN argv is what Popen handed it — the launched title.
+    _argv5 = [sys.executable, "-c", "import time; time.sleep(30)",
+              "--continue", N2C_BASE + "#a0", "--create-if-missing"]
+    _orph5 = subprocess.Popen(_argv5)
+    time.sleep(0.3)                     # the exec lands before the identity read
+    wf.write_spawn_record(run5, node5, {"work": node5}, None, 1, _argv5, lp5,
+                          _orph5.pid, N2C_BASE)
+    child5 = wf.wfcommon._spawn_rec_identity(
+        json.loads((run5 / "nodes" / "work.json").read_text()))
+    _orph5.kill(); _orph5.wait()        # the orphan dies on the disconnect print
+    check("N2c (B1): the real spawn identity really drifts — launched title #a0, "
+          "cumulative counter 1 (the shape the aligned leg cannot express)",
+          isinstance(child5, dict) and child5.get("skey") == N2C_BASE + "#a0"
+          and child5.get("attempt") == 1, str(child5)[:300])
+    meta5 = {"_run": run5, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    with _env({"HERMES_HOME": str(h5), "HERMES_WF_GATEWAY_SOCK": str(h5 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+        rec5 = wf._adopt_child(meta5, node5, None, child5, node5["schema"])
+    gs5 = rec5.get("gateway_settlement") or {}
+    for _ in range(50):                 # the FakeGateway records after its ack
+        if gwc.frames:
+            break
+        time.sleep(0.02)
+    _f5 = gwc.frames[0] if gwc.frames else {}
+    check("N2c (B1): the drifted adopted death settles the row under its LAUNCHED "
+          "title — RED at a9d2555e, where the join names the counter-derived #a1 "
+          "and this row is never resolved",
+          rec5.get("status") == "failed"
+          and rec5.get("error_class") == "viewer_disconnect"
+          and gs5.get("session_id") == N2C_SID and gs5.get("settled") is True
+          and gs5.get("phase") == "settled_after_dial",
+          str({k: rec5.get(k) for k in ("status", "error_class", "gateway_settlement")}))
+    check("N2c (B1): exactly ONE cancel frame, and it is the LIVE #a0 turn's SID — "
+          "never the counter-derived #a1 decoy, never the bare skey",
+          len(gwc.frames) == 1
+          and _f5.get("verb") == "session.interrupt"
+          and (_f5.get("params") or {}).get("session_id") == N2C_SID,
+          str(gwc.frames[:2]))
+    c5b = sqlite3.connect(db5)
+    l5 = dict(c5b.execute("select title, ended_at from sessions").fetchall())
+    c5b.close()
+    check("N2c (B1): the operator error names the LAUNCHED title, so the re-drive "
+          "watches a session that exists; the decoy rows stay live and untouched "
+          "(RED at a9d2555e: the error names #a1 and the decoy is dialled)",
+          N2C_BASE + "#a0" in (rec5.get("error") or "")
+          and N2C_BASE + "#a1" not in (rec5.get("error") or "")
+          and "settlement verified" in (rec5.get("error") or "")
+          and l5.get(N2C_BASE) is None
+          and l5.get(N2C_BASE + "#a1") is None
+          and l5.get(N2C_BASE + "#a0") is not None,
+          str((str(rec5.get("error", ""))[:300], l5)))
+    gwc.stop()
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
