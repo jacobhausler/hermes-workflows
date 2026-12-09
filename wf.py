@@ -7540,9 +7540,13 @@ def _scf_ledger_death(out, rc, ms, tclass, lane_killed):
 # hatch). A wait the node wall cannot afford (same 15 % respawn reserve every
 # other door park keeps) spawns blind rather than manufacturing a timeout.
 # The pass is loud on the run ledger as ONE `door.spacing` event carrying
-# `spacing_ms`, so the knob retunes on data; a refused spawn that already
-# paid a reservation costs the pool one interval — conservative, and red is
-# exactly when fewer creates are wanted.
+# `spacing_ms`, so the knob retunes on data. The reservation is taken as the
+# LAST act before admit (every None return of `_door_gate_wait` routes
+# through it — one gate point): a typed refusal never books the pool a slot,
+# and a park cannot re-converge spawns that spacing separated; a blind pass
+# on wall pressure or a cancel during the paid wait still costs the pool the
+# reserved interval — conservative, and pressure is exactly when fewer
+# creates are wanted.
 SPAWN_SPACING_ENV = "WORKFLOW_SPAWN_SPACING_S"
 _SPAWN_SPACING_DEFAULT_S = 1.0
 _SPAWN_SPACING_STAMP = "spawn-stamp.txt"   # the ONE new file, inside _seats_dir()
@@ -7634,29 +7638,42 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     if not _door_enabled():
         return None
     _w0 = time.time()
-    # est-40zxg.22: the preventive spacing rides FIRST — every spawn that
-    # reaches this gate point (green/unknown blind passes included, which is
-    # the whole point: the reactive defences never arm on a first convoy)
-    # reserves its start through one pool-wide stamp, before any park and
-    # before the seat. The typed refusal twins below cost the pool that
-    # reservation — conservative, and red is exactly when fewer creates are
-    # wanted.
     _rem0 = (float(wall) if isinstance(wall, (int, float))
              and not isinstance(wall, bool) and wall > 0 else 900.0)
-    _spacing_ms, _sp_cancel = _spawn_space_gate(abort, _rem0)
-    if _spacing_ms > 0:
-        log(run, "door.spacing", spacing_ms=_spacing_ms, node=node["id"],
-            index=index, spawn=spawn_no, interval_s=round(_spawn_spacing_s(), 3))
-    if _sp_cancel:
-        return {"status": "failed",
-                "error": "cancelled while spacing at the admission door",
-                "error_class": "cancelled",
-                "ms": int((time.time() - _w0) * 1000)}
+
+    def _admit():
+        """est-40zxg.22: the LAST act before a spawn passes — every None
+        return of this gate routes through here, keeping the ONE gate point.
+        The preventive spacing reservation rides here rather than at the top
+        because the parks below share their deadline: _CREATE_HOLD is ONE
+        monotonic instant per run, and spacing paid BEFORE a park
+        re-converges every parked spawn at that instant (measured at
+        38fe49dc: four same-pass spawns behind a 3 s hold paid three
+        door.spacing waits and admitted 0.000 s apart). Taken as the last
+        act, the interval holds between ADMITS, not between reservations —
+        the green/unknown blind pass included (the whole point: the reactive
+        defences never arm on a first convoy). The owed wait is checked
+        against the wall remaining NOW (a park already spent part of it —
+        the same no-double-spend law as the parks below); a cancel during
+        the paid wait answers exactly like the other door parks. A typed
+        refusal below never books the pool a slot: the gate pays only for
+        spawns that pass."""
+        _spacing_ms, _sp_cancel = _spawn_space_gate(
+            abort, max(0.25, _rem0 - (time.time() - _w0)))
+        if _spacing_ms > 0:
+            log(run, "door.spacing", spacing_ms=_spacing_ms, node=node["id"],
+                index=index, spawn=spawn_no,
+                interval_s=round(_spawn_spacing_s(), 3))
+        if _sp_cancel:
+            return {"status": "failed",
+                    "error": "cancelled while spacing at the admission door",
+                    "error_class": "cancelled",
+                    "ms": int((time.time() - _w0) * 1000)}
+        return None
+
     hold = _create_hold_left(run.name)
     if hold > 0:
-        rem0 = (float(wall) if isinstance(wall, (int, float))
-                and not isinstance(wall, bool) and wall > 0 else 900.0)
-        wait = min(hold, rem0 * 0.85)      # leave the spawn budget its 15 %
+        wait = min(hold, _rem0 * 0.85)     # leave the spawn budget its 15 %
         log(run, "door.park", park_s=round(wait, 3), node=node["id"], index=index,
             spawn=spawn_no, signal="create_hold", convoy_recent=None,
             ewma_per_min=None)
@@ -7669,7 +7686,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
     sig = view.get("signal")
     if sig not in ("red", "amber"):
-        return None                                   # green/unknown: blind pass
+        return _admit()                              # green/unknown: spacing at the pass
     rem = (float(wall) if isinstance(wall, (int, float))
            and not isinstance(wall, bool) and wall > 0 else 900.0)
     # est-sy342.34 review: a create_hold park earlier in THIS gate visit already
@@ -7721,7 +7738,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                     "ms": int((time.time() - w0) * 1000)}
         view = wfcommon.door_view(_seats_dir() / wfcommon.DOOR_FILE_NAME)
         if view.get("signal") != "red":
-            return None                               # the park bought a cooler door
+            return _admit()                           # the park bought a cooler door
         # est-sy342.59: the park is shorter than DOOR_STORM_WINDOW_S and the
         # outcomes that armed the red are the parked spawn's own, seconds old
         # — while the parked spawns are the only ones trying, the re-read is
@@ -7799,7 +7816,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                         "error_class": "cancelled",
                         "ms": int((time.time() - w0) * 1000)}
         log(run, "door.probe", park_s=round(_need, 3), **ev)
-        return None                                   # the probe takes the verdict
+        return _admit()                           # probe takes the verdict; spacing at the pass
     # amber: ONE bounded pause, spawn anyway after it — thin or recovering
     # data must never park-until-clear (a parked broker records nothing new,
     # so red-to-green would need a spawn the red is preventing).
@@ -7811,7 +7828,7 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
                     "error": "cancelled while paused at the admission door",
                     "error_class": "cancelled",
                     "ms": int((time.time() - w0) * 1000)}
-    return None
+    return _admit()
 
 _PROC_ROW_GONE = object()   # _proc_stat_rest sentinel: the /proc row VANISHED
 

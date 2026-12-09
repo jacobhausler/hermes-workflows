@@ -28,6 +28,11 @@ Legs (acceptance mapping in parentheses):
       instant, and the stamp file is not even created ("interval 0 restores
       today's behaviour"). WORKFLOW_DOOR=off stays the exact escape hatch.
   S5  the knob retimes (0.15 s) and parses: garbage reads as the default.
+  S6  the run's create hold must not re-converge the spawns spacing
+      separated: with the shared monotonic deadline armed, four same-pass
+      gate calls still admit no closer than the interval — the reservation
+      is the LAST act before admit, so a park cannot collapse the spacing
+      it paid (B2).
   S7  the door path of a quorum drain: a real fan-out wave, interval 2.0, the
       QSLEEP straggler delayed to the gate by a persisted retry window, so it
       is UN-STARTED and parked at the door when the drain lands — the record
@@ -54,6 +59,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -248,6 +254,42 @@ os.environ["WORKFLOW_SPAWN_SPACING_S"] = "2.5"
 check("S5d the knob retimes the accessor too",
       getattr(wfmod, "_spawn_spacing_s", lambda: -1.0)() == 2.5)
 os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+
+# ---------------- S6 the create hold must not re-converge spaced spawns ------
+# B2: _CREATE_HOLD parks every spawn of a run on ONE shared monotonic
+# deadline, so spacing paid BEFORE the parks collapses: measured at
+# 38fe49dc (t/probe/hold_probe.py), four same-pass spawns behind a 3 s hold
+# paid three door.spacing waits and admitted at 3.001/3.001/3.001/3.002 s —
+# gaps 0.000 s, inside the interval the stamp exists to enforce. The
+# reservation is now the LAST act before admit, so behind the hold the
+# admits still serialize at the interval.
+run6 = RUNS / "s6"
+run6.mkdir()
+disarm_stamp()
+with wfmod._CREATE_HOLD_LOCK:
+    wfmod._CREATE_HOLD[run6.name] = time.monotonic() + 2.0   # the shared deadline
+ends6 = []
+t6 = time.monotonic()
+def _hold_pass(i):
+    r = wfmod._door_gate_wait(run6, NODE, i, i + 1, 60.0, lambda: False)
+    assert r is None, r
+    ends6.append(time.monotonic())
+ts6 = [threading.Thread(target=_hold_pass, args=(i,)) for i in range(4)]
+for t in ts6:
+    t.start()
+    time.sleep(0.02)
+for t in ts6:
+    t.join()
+with wfmod._CREATE_HOLD_LOCK:
+    wfmod._CREATE_HOLD.pop(run6.name, None)
+ends6.sort()
+gaps6 = [round(b - a, 3) for a, b in zip(ends6, ends6[1:])]
+check("S6 with the run's create hold armed, same-pass spawns still admit no "
+      "closer than the interval (the hold cannot re-converge spacing)",
+      len(ends6) == 4 and min(ends6) - t6 >= 1.8 and min(gaps6) >= INTERVAL - 0.4,
+      f"gaps={gaps6} admits={[round(e - t6, 3) for e in ends6]}")
+check("S6 the hold-postponed admits book their waits loudly",
+      len(spacing_rows(run6)) >= 3, f"{len(spacing_rows(run6))} rows")
 
 # ---------------- S7 quorum drain during the spacing park keeps the evidence --
 # The B1 twin of test_quorum_default_flip_eh1 leg C, at the DOOR path: a real
