@@ -31,7 +31,7 @@ ci = CI.read_text(encoding="utf-8")
 img = IMG.read_text(encoding="utf-8")
 gh = GH.read_text(encoding="utf-8")
 
-# Host mode: forgejo-dispatch (haus/ops) runs each job as one Nomad alloc of
+# Host mode: the estate ops dispatcher runs each job as one Nomad alloc of
 # the digest-pinned hw-ci image, so no job here names a container; the baked
 # pin assertion below is what ties the run to the right image.
 check("no job container (jobs run in the dispatched image)", re.search(r"^\s+container:", ci, re.M) is None)
