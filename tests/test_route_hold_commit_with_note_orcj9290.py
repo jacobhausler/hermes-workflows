@@ -63,7 +63,6 @@ _spawned = []
 door._spawn_runner = lambda r: _spawned.append(r.name)
 
 import wf
-import wfcommon
 
 fails = 0
 def check(label, cond, detail=""):
@@ -302,18 +301,61 @@ check("C6 F8: ONE event per item, index (0, 1) threaded through the fan-out comm
       and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
               and e.get("error") == item0.get("route_challenge") for e in chal_f), chal_f)
 
-# ---- F1 (est-sy342.104): the read model serves route_challenge -----------------------
-# The challenge was invisible to every meta.<node>.<key> reader — the closed served
-# set omitted it, so a `when:` on a noted-but-done ancestor refused at the door with
-# the typed unserved-key error instead of branching the graph in-run.
-check("F1 route_challenge is a served meta.<node>.<key> record key",
-      "route_challenge" in wfcommon.META_RECORD_KEYS, sorted(wfcommon.META_RECORD_KEYS))
-_f1_nodes = [{"id": "gen", "type": "agent", "goal": "g"},
-             {"id": "c", "type": "agent", "goal": "g2", "after": ["gen"],
-              "when": "meta.gen.route_challenge == None"}]
-check("F1 the door accepts a when: on meta.<node>.route_challenge (no unserved-key refusal)",
-      wfcommon.validate_graph_errors({"nodes": [dict(n) for n in _f1_nodes]}) == [],
-      wfcommon.validate_graph_errors({"nodes": [dict(n) for n in _f1_nodes]}))
+# ---- F1 (est-sy342.104): the challenge is loud on the operator surfaces -----------------
+# The operator ruling on hold 7557515997: F1 is a READ-MODEL ask, not a `when:` ask.
+# For the C3 incident shape the challenge now rides all three surfaces the run
+# operator reads — the status node row, this run's summary.md status line, and the
+# run.done digest. The served meta-ref set stays EXACTLY main's (the door keeps
+# refusing meta.<node>.route_challenge on both surfaces — pinned in
+# tests/test_g6_meta_ref_door_xgop6.py).
+_summ_c3 = (run / "summary.md").read_text()
+_a_lines = [ln for ln in _summ_c3.splitlines() if ln.startswith("## a ")]
+check("F1 summary.md names the challenge on the challenged node's status line",
+      _a_lines == ["## a — done (route_challenge)"], _a_lines)
+_dg_c3 = wf._terminal_digest(run)
+check("F1 the run.done digest names the challenged node",
+      _dg_c3 == {"counts": {"done": 1}, "route_challenged": ["a"]}, _dg_c3)
+for _det in (None, "full"):
+    _args = {"action": "status", "run_id": rid}
+    if _det:
+        _args["detail"] = _det
+    _row = door.act_status(_args).get("nodes", {}).get("a", {})
+    check(f"F1 status detail={_det}: the node row carries the verbatim challenge note",
+          _row.get("route_challenge") == rec.get("route_challenge"), sorted(_row))
+
+# ---- F1 guard: no challenge = every surface stays byte-identical to main -----------------
+# The same pinned shape with NO billing evidence (served unknown, the R2 never-a-
+# contradiction face): the new keys must be absent, never empty or always-present —
+# digest == main's exact bytes, summary.md line == main's exact line, and no
+# route_challenge token anywhere in the status payload.
+os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "vendor-a", "model": "model-pinned"})
+answer_u = door.act_run({"graph": {"name": "rh290clean", "nodes": [pinned()]}})
+rid_u = answer_u.get("run_id")
+check("F1-guard the unchallenged run launches", bool(rid_u), answer_u)
+run_u = HOME / "runs" / rid_u
+run_json_u = json.loads((run_u / "run.json").read_text())
+run_json_u["hermes_bin"] = str(fake); run_json_u["node_timeout"] = 60
+(run_u / "run.json").write_text(json.dumps(run_json_u))
+pr_u = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", str(run_u)],
+                      env=dict(os.environ, HERMES_HOME=str(HOME), WF_TEST_SCRATCH="1"),
+                      capture_output=True, text=True, timeout=180)
+rec_u = json.loads((run_u / "nodes" / "a.json").read_text())
+check("F1-guard the unchallenged node commits done with no note",
+      "WORKFLOW_DONE" in pr_u.stdout and rec_u.get("status") == "done"
+      and "route_challenge" not in rec_u, rec_u)
+_summ_u = (run_u / "summary.md").read_text()
+check("F1-guard summary.md's status line is main's bytes on an unchallenged run",
+      [ln for ln in _summ_u.splitlines() if ln.startswith("## a ")] == ["## a — done"],
+      _summ_u)
+check("F1-guard the run.done digest carries no challenge key on an unchallenged run",
+      wf._terminal_digest(run_u) == {"counts": {"done": 1}}, wf._terminal_digest(run_u))
+for _det in (None, "full"):
+    _args = {"action": "status", "run_id": rid_u}
+    if _det:
+        _args["detail"] = _det
+    _s = json.dumps(door.act_status(_args), default=str)
+    check(f"F1-guard status detail={_det} names no challenge on an unchallenged run",
+          "route_challenge" not in _s, _s[:200])
 
 # ---- C7 (est-sy342.104 F2/F3): the hold's own text names the commit-with-note era ----
 # #907 replaced the post-completion terminalization; the hold's docstring first
