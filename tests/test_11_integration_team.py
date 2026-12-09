@@ -111,7 +111,12 @@ class TeamIntegration(unittest.TestCase):
         cutoff_key = 'HERMES_QUIET_DEADLINE_MONOTONIC_NS'
         permitted = {'PATH', 'HOME', 'LANG', 'TERM', 'TZ', 'TMPDIR', 'HERMES_HOME',
                      'WF_RUNS_ROOT', 'HERMES_WRITE_SAFE_ROOT', 'HERMES_WRITE_SAFE_ROOT_EXTRA',
-                     'HERMES_QUIET_TURN_REPORT_FILE', cutoff_key, 'TERMINAL_CWD'}
+                     'HERMES_QUIET_TURN_REPORT_FILE', cutoff_key, 'TERMINAL_CWD',
+                     # est-sy342.110 (#447): the nesting pins are sanctioned SPAWN
+                     # identity (per-launch, like the HERMES_WF_* lane keys — the
+                     # runner re-stamps them from its own run.json, so an ambient
+                     # value cannot survive the boot). Session identity stays out.
+                     'WF_RUN_DEPTH', 'WF_RUN_ID'}
         for profile in (None, 'e-fixture'):
             with self.subTest(profile=profile):
                 before = time.monotonic_ns()

@@ -10,6 +10,16 @@ DISCOVER_TIMEOUT_S = 2.0
 RPC_TIMEOUT_S = 30.0
 ADMIT_DEADLINE_S = 60.0
 ACCEPTED_STATES = frozenset({"queued", "started", "terminal"})
+#: Every ``session.resume`` here reads only the snapshot's identity, fence and
+#: queue fields (session_id, stored_session_id, execution_generation, running,
+#: queue_held, pending), never the transcript. ``omit_messages`` (upstream
+#: ``CanonicalResumeParams``) skips the owner's compression-lineage read and the
+#: multi-MB reply. A full-history resume of a long owner session outlived
+#: RPC_TIMEOUT_S under load, and each retry stacked another abandoned lineage
+#: read on the owner (field 2026-12-09: 177 wake retries in 70 min; every
+#: stop-cancel's 5 s first read timed out). Nothing else rides here: a resume
+#: key a stock core does not declare is refused as invalid_params.
+SNAPSHOT_ONLY = {"omit_messages": True}
 REFUSAL_REASONS = frozenset({
     "permission_denied", "not_found", "unauthorized", "forbidden",
     "invalid_params", "session_locked", "ticket_denied", "principal_mismatch",
@@ -178,7 +188,8 @@ def _reason(exc):
 
 async def _admit(client, sid, text, input_id):
     try:
-        snapshot = await client.rpc("session.resume", session_id=sid, _timeout=RPC_TIMEOUT_S)
+        snapshot = await client.rpc("session.resume", session_id=sid, _timeout=RPC_TIMEOUT_S,
+                                    **SNAPSHOT_ONLY)
     except Exception as exc:
         if _reason(exc) == "not_found":
             raise NativeAdmissionError("session_unknown", retry=False) from exc
@@ -423,7 +434,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                     _bucket("cancel_unverified", aid)
 
         try:
-            snap = await _rpc("session.resume", session_id=sid)
+            snap = await _rpc("session.resume", session_id=sid, **SNAPSHOT_ONLY)
             if not _same_session(snap, sid):
                 rep.update(outcome="unresolved", reason="identity_mismatch")
                 return
@@ -448,7 +459,7 @@ def cancel_attempts(entries, home, budget_s=CANCEL_BUDGET_S):
                 rep["interrupted_generations"].append(gen)
             await _cancel_queued(_rows(snap))
             while True:
-                snap = await _rpc("session.resume", session_id=sid)
+                snap = await _rpc("session.resume", session_id=sid, **SNAPSHOT_ONLY)
                 if not _same_session(snap, sid):
                     rep.update(outcome="unresolved", reason="identity_mismatch")
                     return

@@ -17,6 +17,9 @@ identity law allows the transition):
     failed_node_logs=[<json list>] — the efp-valid committed records' log_path
     fields, sorted and de-duplicated;
   * run.done wake text carries run_dir and never failed_node_logs;
+  * est-iftr3 (issue #763 ask b): node.action_required wake text carries
+    run_dir like its run-terminal twins (transition/cascade pointers ride
+    unchanged; failed_node_logs never does — it is a run.failed field);
   * a failed record with no recorded log_path (pre-spawn refusal shape) => the
     field is omitted, run_dir still rides (absent is honest);
   * a STALE failed record (efp mismatch — not a fact) => omitted, wake still
@@ -78,9 +81,9 @@ def hermetic_env():
         _saved_env.setdefault(k, os.environ.pop(k, None))
     os.environ["WF_WAKE_SINK_PORT"] = "1"        # connection-refused: recorded, undelivered
 
-def wake(r, event, key=None, graph=None):
+def wake(r, event, key=None, graph=None, node=None):
     """One notify attempt; returns the wake.jsonl rows for the run."""
-    wf.notify(r, event, key=key, graph=graph)
+    wf.notify(r, event, key=key, graph=graph, node=node)
     p = r / "wake.jsonl"
     try:
         return [json.loads(l) for l in p.read_text().splitlines() if l.strip()]
@@ -260,6 +263,20 @@ try:
                   _post == wf._WAKE_TEMPLATES[ev], t[:200])
             check("gate.held carries the gate id and a diff-first verdict pointer",
                   'gate_id="held-def-x"' in _pre and "gate_hold_diff" in _pre, _pre[:200])
+
+    # ---- 7b. est-iftr3 (issue #763 ask b): node.action_required carries
+    #          run_dir like its run-terminal twins — the woken seat answers
+    #          "foreign-run vs reaped-run" in one read. RED on 4c902508:
+    #          notify's run_dir event tuple excluded the event. ----
+    r, g = mk_run("p7b", [NODE], {
+        "boom": {"status": "failed", "error": "x", "error_class": "transport",
+                 "log_path": "/irrelevant/b.log"}})
+    t = wake(r, "node.action_required", key="hold-iftr3", node="boom", graph=g)[0]["text"]
+    check("node.action_required carries run_dir exact", field(t, "run_dir") == str(r), t[:240])
+    check("node.action_required never carries failed_node_logs",
+          field(t, "failed_node_logs") is None, t[:240])
+    check("node.action_required body stays template-verbatim (pointers ride before it)",
+          t.split(" \u2014 ", 1)[1] == wf._WAKE_TEMPLATES["node.action_required"], t[:240])
 
     # ---- 8. backward-compat render: the 2-arg call keeps its exact old shape
     #         (callers/tests that know no pointers are untouched) ----

@@ -7567,6 +7567,12 @@ def run_state(r, *, telemetry=True, lock_state=None, fp_memo=None, legacy_memo=N
                           "disposition": disposition_of("running" if active else st,
                                                         (rec or {}).get("error_class")),
                           "stale_of_amend": bool(rec) and st == "pending" and rec.get("status") in ("done", "partial", "failed", "skipped") or None}
+        _rc = (rec or {}).get("route_challenge")
+        if st in ("done", "partial", "failed") and isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: the commit-with-note challenge rides the operator's
+            # node row — present only when the record is a current verdict (a stale
+            # record reads pending, never a fact; no key = byte-identical to main).
+            nodes[n["id"]]["route_challenge"] = _rc
         if st in ("done", "partial"):
             receipts = external_effect_receipts(n, rec)
             if receipts:
@@ -9430,6 +9436,75 @@ def seat_max_seats(dotenv_reader=None, with_source=False):
     if raw is None:
         return _ret(SEATS_DEFAULT, "default")
     return _ret(_seat_cap_valid(raw, "config workflows.max_seats"), "config")
+
+
+# ---------------------------------------------------------------------------
+# est-sy342.110 (issue #447): nested-workflow depth. A workflow's nodes may
+# launch their own workflows; the owner ruling (2026-12-09) bounds that nesting
+# with ONE operator knob, default 3 ("node calls node calls node").
+#
+# Depth semantics (enforced by the DOOR — the door is the only run launcher;
+# the runner only exports the stamp): a run launched by a session that is not a
+# workflow child is depth 1; a run launched by a node of a depth-N run is depth
+# N+1. With the default 3, depth 1 -> 2 -> 3 is allowed and a node of a depth-3
+# run asking for a 4th level is refused with the typed error below.
+#
+# Parse is the WORKFLOW_OUTPUT_CLIP family (wf._int_knob): read fresh at every
+# use, integer >= 1, and an invalid value falls back to the shipped default
+# with a WORKFLOW_KNOB_WARN line on stderr — honest degradation, never a silent
+# adoption. Unlike the seat caps (SeatCapError refuses the launch), a typo at
+# the DEPTH cap must degrade nesting honestly, not refuse every workflow launch
+# on the seat; the fallback additionally surfaces in the door's knob report
+# (doctor_version / status `knobs`), because the stderr line lands in a gateway
+# log the operator is not reading at the moment the launch answers.
+WORKFLOW_MAX_DEPTH_ENV = "WORKFLOW_MAX_DEPTH"
+WORKFLOW_MAX_DEPTH_DEFAULT = 3
+
+
+def workflow_max_depth(environ=None):
+    """The effective nesting-depth cap plus the invalid raw value (None when the
+    read is clean). (cap, invalid_raw): cap is always an int >= 1; an unparsable
+    or sub-1 WORKFLOW_MAX_DEPTH returns WORKFLOW_MAX_DEPTH_DEFAULT with the raw
+    string so report surfaces can name what was ignored. Emits the family's
+    stderr WARN on every invalid read, like _int_knob."""
+    env = os.environ if environ is None else environ
+    raw = (env.get(WORKFLOW_MAX_DEPTH_ENV) or "").strip()
+    if not raw:
+        return WORKFLOW_MAX_DEPTH_DEFAULT, None
+    try:
+        v = int(raw)
+    except ValueError:
+        v = 0
+    if v < 1:
+        print(f"WORKFLOW_KNOB_WARN {WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive "
+              f"integer; using {WORKFLOW_MAX_DEPTH_DEFAULT}", file=sys.stderr, flush=True)
+        return WORKFLOW_MAX_DEPTH_DEFAULT, raw
+    return v, None
+
+
+# The ONE typed refusal for a launch past the cap: it names the knob, the
+# caller's current depth and the cap (the row's acceptance #4), and it is
+# returned BEFORE any run dir, lane entry, or runner exists.
+WORKFLOW_DEPTH_REFUSAL = "workflow_depth_exceeded"
+
+
+def depth_refusal(caller_depth, cap, invalid_raw=None, parent_run_id=None):
+    """The launch-path refusal payload. `caller_depth` is the depth of the run
+    whose node asked (0 for a caller that is no workflow child — refused only
+    when the cap itself is malformed-below-its-own-default, which it cannot be);
+    the refused launch would have been depth caller_depth+1."""
+    msg = (f"workflow nesting cap: this launch would start depth {caller_depth + 1} "
+           f"from a depth-{caller_depth} workflow; {WORKFLOW_MAX_DEPTH_ENV}={cap}")
+    if invalid_raw is not None:
+        msg += (f" ({WORKFLOW_MAX_DEPTH_ENV}={invalid_raw!r} is not a positive integer; "
+                f"the default {cap} stands)")
+    msg += f"; raise {WORKFLOW_MAX_DEPTH_ENV} to allow deeper nesting"
+    out = {"error": msg, "error_type": WORKFLOW_DEPTH_REFUSAL,
+           "knob": WORKFLOW_MAX_DEPTH_ENV, "depth": caller_depth + 1,
+           "current_depth": caller_depth, "max_depth": cap}
+    if parent_run_id:
+        out["parent_run_id"] = parent_run_id
+    return out
 
 
 def seat_forbidden_models():

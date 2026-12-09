@@ -79,6 +79,11 @@ bump: major
   breaking change). Whether the removal ever shipped as a contract is the
   owner's call; the arithmetic is the machine's.
 * `check` refuses an unknown class; the header never renders into the entry.
+* `check` also refuses the header shape on any line **below** the first (est-sy342.97).
+  The class is read from line 1 only, so a title-first fragment with `bump: patch` on
+  line 3 folds that literal line into the bullet — the leak that put nine `bump: patch`
+  lines into the v2.5.1 entry. Prose that merely mentions a bump (`the bump: patch
+  default is fine here`) stays legal: only a line that is exactly the header is refused.
 
 `python3 scripts/changelog_assemble.py plan` is the release DECIDER: it prints
 parity (plugin.yaml vs `CODE_VERSION`), tag uniqueness for BOTH the declared

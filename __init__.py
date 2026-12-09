@@ -4000,7 +4000,9 @@ def act_start(args):
     team = args.get("team")
     lane_key = args.get("lane_key") or _wfstart.lane_key(graph["name"], team)
     run_args = {"graph": graph, "lane_key": lane_key}
-    if team is not None:
+    if isinstance(args.get("_session_id"), str) and args["_session_id"]:
+        run_args["_session_id"] = args["_session_id"]   # est-sy342.110: the depth
+    if team is not None:                                # join must see the caller
         run_args["team"] = team
     if args.get("dry_run"):
         run_args["dry_run"] = True
@@ -4010,7 +4012,217 @@ def act_start(args):
     return out
 
 
+# ---------- est-sy342.110 (issue #447): nested-workflow depth gate ----------
+# Owner ruling 2026-12-09: a workflow's nodes may launch their own workflows,
+# bounded by ONE settable knob WORKFLOW_MAX_DEPTH (default 3). The DOOR counts
+# nesting — it is the only run launcher, and every launch path (run/start,
+# dispatch, and the `wf.py dispatch`/`wf.py dispatch-gate` CLI verbs that
+# spec-load this door) passes through act_run/act_dispatch here (acceptance #2).
+# Resolution order is a TRUST order:
+#
+#   1. The caller's SESSION row — the same read-only title join as the
+#      est-sy342.74 delete fence (`sessions.title = wf:<run>:<node>...#a<attempt>`).
+#      A gateway-served child MUST resolve here: its client env is bound
+#      per-session and the runner's HERMES_WF_* pins never reach the gateway
+#      (core agent/session_client_env.py `_travels` drops HERMES_* names), so an
+#      env read there is at best absent and at worst a gateway-wide leak. The
+#      child's OWN run dir, joined from the title, carries the durable record:
+#      run.json `depth` (legacy dirs: no key = depth 1) and the parent stamp is
+#      the joined run id itself. A row with a NON-wf title PROVES the caller is
+#      no workflow child — depth 0, ambient env pins cannot impersonate an
+#      operator launch from a lane shell. A wf title whose run record cannot be
+#      read refuses FAIL-CLOSED (a child with an erased parent must not buy
+#      free nesting); a missing row/db is unprovable either way and falls
+#      through — a capacity knob fail-opens like the fence, it is not a sandbox.
+#   2. Env pins, for CLI-spawned callers (and for the door spec-loaded inside a
+#      runner process or a `wf.py dispatch` child, each of which stamps its own
+#      env at boot / carries them through the spawn env):
+#        HERMES_WF_RUN_DIR — the run dir; its record wins (direct children of
+#          the runner, or any process whose env the runner's Popen built);
+#        WF_RUN_ID / WF_RUN_DEPTH — the travel-able pair. Core's client-env
+#          filter (agent/session_client_env.py `_travels`) drops every HERMES_*
+#          name from a session's tool env, so a served node's `Bash(wf.py
+#          dispatch …)` child can ONLY be pinned by non-HERMES names; the pair
+#          is written for `terminal.client_env_passthrough` to carry. A depth
+#          pin with its id pin resolves through the record (record over pin);
+#          a depth pin alone trusts the pin (covers a child whose parent run
+#          dir is already reaped); a malformed pin proves nothing, is ignored,
+#          and cannot inflate the caller to a child.
+#   3. Otherwise the caller is no child: the new run is depth 1, no parent
+#      (acceptance #3).
+
+_RUN_DEPTH_ENV = "WF_RUN_DEPTH"            # exported by the runner at boot into
+_RUN_ID_ENV = "WF_RUN_ID"                  # its own env and every child spawn env
+_WF_TITLE_PREFIX = "wf:"                   # the child session key's prefix (fence law)
+
+
+def _depth_run_meta(run_dir):
+    """The caller-run half of the join: dict, or None when unreadable."""
+    try:
+        m = jload(Path(run_dir) / "run.json", None)
+    except (OSError, ValueError):
+        return None
+    return m if isinstance(m, dict) else None
+
+
+def _depth_of_rec(meta):
+    """The stamped depth of a run record; a pre-#447 run is top-level by law."""
+    d = meta.get("depth")
+    return d if isinstance(d, int) and not isinstance(d, bool) and d >= 1 else 1
+
+
+def _depth_session_join(session_id):
+    """(run_dir_or_None, why) for the calling session. why is None when
+    run_dir resolves, 'not-child' when the caller is PROVEN no workflow child,
+    'record-gone:<run_id>' when the title names a child run whose record is
+    unresolvable/unreadable, and 'unknown' when nothing is proven (no/bad id,
+    no db, no row, transient db doubt). Read-only, uncached: launches are rare
+    and run.json is durable once written."""
+    if not isinstance(session_id, str) or not session_id:
+        return None, "unknown"
+    try:
+        import sqlite3
+        db = _common.hermes_home() / "state.db"
+        if not db.exists():
+            return None, "unknown"
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        try:
+            cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+            row = (c.execute("select title from sessions where id=?",
+                             (session_id,)).fetchone()
+                   if {"id", "title"} <= cols else None)
+        finally:
+            c.close()
+    except Exception:
+        return None, "unknown"
+    title = row[0] if row else None
+    if not isinstance(title, str):
+        return None, "unknown"            # no row: nothing proven
+    if not title.startswith(_WF_TITLE_PREFIX):
+        return None, "not-child"          # proven: an ordinary session
+    skey = title.split("#a", 1)[0]        # metrics' own key split (fence law)
+    parts = skey.split(":")
+    if len(parts) < 4:
+        return None, "not-child"          # wf-prefixed, not a child session key
+    rid = parts[1]
+    try:
+        run = _common.find_run(_valid_run_id(rid))
+    except ValueError:
+        return None, "not-child"
+    if not (run / "run.json").is_file():
+        return None, f"record-gone:{rid}"
+    return run, None
+
+
+def _depth_record_gone(rid, cap):
+    """The fail-closed shape: a proven workflow child whose depth cannot be
+    read. Same error_type as the cap refusal — the caller reads one class."""
+    out = {"error": (f"workflow nesting cap: the calling workflow child's run record "
+                     f"({rid}/run.json) is unreadable, so its depth cannot be proved under "
+                     f"{_common.WORKFLOW_MAX_DEPTH_ENV}={cap}; launch refused "
+                     f"(the run dir may have been reaped — launch from a session that is not "
+                     f"a workflow child, or restore the record)"),
+           "error_type": _common.WORKFLOW_DEPTH_REFUSAL,
+           "knob": _common.WORKFLOW_MAX_DEPTH_ENV, "max_depth": cap,
+           "parent_run_id": rid, "detail": "caller-run-record-unreadable"}
+    return out
+
+
+def _depth_gate(args):
+    """(refusal_or_None, new_depth, parent_run_id, invalid_raw, cap). ONE knob read
+    per call, fresh like the family law. Called at the head of every launch
+    path, before the dry_run preview, the lane flock, the run dir and the
+    first Popen — a refusal writes nothing (acceptance #4)."""
+    cap, invalid_raw = _common.workflow_max_depth()
+    caller_depth, parent = 0, None
+    # The registry kwarg is the trust path, but it is NOT the only caller: the CLI
+    # verbs (`wf.py dispatch`, `wf.py run`) exec the door and call handle() with NO
+    # kwargs, and a gateway-SERVED node's shell carries HERMES_SESSION_ID with no
+    # HERMES_WF_*/WF_RUN_* pins (core's client-env filter drops every HERMES_* name;
+    # the nesting pair travels only under a seat's terminal.client_env_passthrough,
+    # which the door cannot assume). Fall back to the same session read `_owner_stamp`
+    # uses. The TRUST ORDER is unchanged — a served operator shell's own title proves
+    # it is no workflow child ('not-child' → depth 1), so the fallback cannot
+    # manufacture nesting that the session row does not show. (HOLD 7555933012 B1)
+    sid = args.get("_session_id") or _session_env("HERMES_SESSION_ID")
+    run_dir, why = (_depth_session_join(sid)
+                    if isinstance(sid, str) and sid else (None, "unknown"))
+    if run_dir is not None:
+        rec = _depth_run_meta(run_dir)
+        if rec is None:                   # raced with a reap between checks
+            return _depth_record_gone(run_dir.name, cap), None, None, invalid_raw, cap
+        caller_depth, parent = _depth_of_rec(rec), run_dir.name
+    elif isinstance(why, str) and why.startswith("record-gone:"):
+        # The join's proven-gone answer CARRIES the run id (`record-gone:<run_id>`);
+        # an equality test against the bare word made this branch dead, and a proven
+        # child with a reaped record then bought depth 1 — the accident the branch
+        # exists to prevent, wearing the shape of a success. (HOLD 7555933012 B2)
+        return _depth_record_gone(why.split(":", 1)[1], cap), None, None, invalid_raw, cap
+    elif why == "unknown":                # nothing proven — env pins get their turn
+        rec_dir = (os.environ.get("HERMES_WF_RUN_DIR") or "").strip()
+        pin_id = (os.environ.get(_RUN_ID_ENV) or "").strip()
+        try:
+            pin_depth = int((os.environ.get(_RUN_DEPTH_ENV) or "").strip())
+        except ValueError:
+            pin_depth = 0
+        if rec_dir:
+            rec = _depth_run_meta(Path(rec_dir))
+            if rec is None:               # the runner spawned us and our parent
+                return _depth_record_gone(Path(rec_dir).name,   # record is gone — no free nesting
+                                          cap), None, None, invalid_raw, cap
+            caller_depth, parent = _depth_of_rec(rec), Path(rec_dir).name
+        elif pin_depth >= 1 and pin_id:
+            # A pin PAIR: the id must resolve to its record (fail-closed — an
+            # id pin that cannot be a run or whose record is gone cannot buy
+            # the launch free nesting); the record outranks the depth pin.
+            try:
+                rec = _depth_run_meta(_common.find_run(_valid_run_id(pin_id)))
+            except ValueError:
+                rec = None                # malformed id shape — reads as gone
+            if rec is None:
+                return _depth_record_gone(pin_id, cap), None, None, invalid_raw, cap
+            caller_depth, parent = _depth_of_rec(rec), pin_id
+        elif pin_depth >= 1:
+            caller_depth, parent = pin_depth, None   # depth-only pin (record reaped)
+    new_depth = caller_depth + 1
+    if new_depth > cap:
+        return (_common.depth_refusal(caller_depth, cap, invalid_raw, parent),
+                None, None, invalid_raw, cap)
+    return None, new_depth, parent, invalid_raw, cap
+
+
+def _depth_knob_warning(raw, cap):
+    """The launch-surface sentence for an invalid knob: the same honest line the
+    stderr WARN carries, where the caller of THIS launch can actually read it."""
+    return (f"{_common.WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive integer; "
+            f"nesting is bounded by the default {cap}")
+
+
+def _launch_depth_echo(out, depth, parent, knob_invalid, cap):
+    """The nested-launch echo on BOTH act_run returns (lane-key and plain):
+    `depth`/`parent_run_id` ride the answer only past level 1 — a depth-1
+    launch keeps the historic response key set byte-identical — and an invalid
+    knob note joins run_warnings under the #475 no-empty-key law."""
+    if not isinstance(out, dict) or out.get("error") or out.get("deduped"):
+        return out
+    if depth > 1:
+        out["depth"] = depth
+        out["parent_run_id"] = parent
+    if knob_invalid is not None:
+        out["run_warnings"] = (out.get("run_warnings") or []) + [
+            _depth_knob_warning(knob_invalid, cap)]
+    return out
+
+
 def act_run(args):
+    # est-sy342.110 (#447): the depth gate is the FIRST act of every launch —
+    # before the version handshake, the bake, the ping, the lane flock, the run
+    # dir and the first Popen, so a launch past the cap pays nothing, writes
+    # nothing, and a dry_run PREVIEW of it answers with the same refusal the
+    # real launch would (acceptance #2/#4).
+    _refusal, _new_depth, _parent_run, _knob_invalid, _depth_cap = _depth_gate(args)
+    if _refusal:
+        return _refusal
     graph, bad = _input_graph(args, library=True)
     if bad:
         return bad
@@ -4212,8 +4424,13 @@ def act_run(args):
         if _include_notes:
             out["include_notes"] = _include_notes
         warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
+        if _knob_invalid is not None:      # est-sy342.110: the fallback is never silent
+            warnings = warnings + [_depth_knob_warning(_knob_invalid, _depth_cap)]
         if warnings:
             out["run_warnings"] = warnings
+        if _new_depth > 1:                 # nested preview: the level + the parent
+            out["depth"] = _new_depth      # (a depth-1 preview keeps the historic
+            out["parent_run_id"] = _parent_run   # key set byte-identical)
         return out
     key = args.get("lane_key")
     if key is not None:
@@ -4245,16 +4462,18 @@ def act_run(args):
                     superseded_orphan = incumbent["run_id"]
             out = _create_run(args, graph, lib_name, models, routes, _liveness_notes, path,
                               includes=_includes, include_notes=_include_notes,
-                              knob_meta=knob_meta, binding=_binding)
+                              knob_meta=knob_meta, binding=_binding,
+                              depth=_new_depth, parent_run_id=_parent_run)
             if superseded_orphan:
                 out["superseded_orphan"] = superseded_orphan
         _arm_from_launch(out)   # OUTSIDE the flock — see _arm_from_launch's law
-        return out
+        return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap)
     out = _create_run(args, graph, lib_name, models, routes, _liveness_notes,
                       includes=_includes, include_notes=_include_notes,
-                      knob_meta=knob_meta, binding=_binding)
+                      knob_meta=knob_meta, binding=_binding,
+                      depth=_new_depth, parent_run_id=_parent_run)
     _arm_from_launch(out)
-    return out
+    return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap)
 
 def _new_ancestor_dirs(p):
     """est-2ek.1.199: the directory entries a `p.mkdir(parents=True)` would
@@ -4335,8 +4554,15 @@ def _prove_run_dir(r, extra_dirs=()):
 
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
-                *, knob_meta=None, includes=None, include_notes=None, binding=None):
-    """Under the lane flock: complete run dir, atomic registry entry, then spawn."""
+                *, knob_meta=None, includes=None, include_notes=None, binding=None,
+                depth=None, parent_run_id=None):
+    """Under the lane flock: complete run dir, atomic registry entry, then spawn.
+
+    est-sy342.110 (#447): `depth` is the level THIS run sits at (act_run's depth
+    gate resolved it from the caller: session join, env pins, or top-level 1);
+    `parent_run_id` rides only for a nested launch — honest absence, the same
+    law as `binding`. Both stamp the durable run record, so a restarted or
+    redriven runner needs nothing but its own run dir to answer the door."""
     name = graph["name"]
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + "".join(
         c for c in name.lower() if c.isalnum() or c in "-_")[:24]
@@ -4452,6 +4678,14 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
         meta["includes"] = includes
     if include_notes:
         meta["include_notes"] = include_notes
+    # est-sy342.110 (#447): the nesting stamp. EVERY run records its level (a
+    # pre-knob dir with no key reads as top-level depth 1 — the legacy law the
+    # door's _depth_of_rec applies), so the cap is enforceable from the record
+    # alone; the parent rides only when this launch came from a workflow child.
+    meta["depth"] = depth if isinstance(depth, int) and not isinstance(depth, bool) \
+        and depth >= 1 else 1
+    if parent_run_id:
+        meta["parent_run_id"] = str(parent_run_id)
     (r / "run.json").write_text(json.dumps(meta))
     # AUTHORITY LAW (owner ruling, PR#97 review): every owner-facing automatic wake
     # is RUNNER-AUTHORED protocol text; graph-authored prose (gate questions etc.)
@@ -4794,6 +5028,19 @@ def act_status(args, _derived=None):
     # already carries; an armed-less run never gains the key).
     if _inotes.get("plugin_version"):
         out["plugin_version"] = _inotes["plugin_version"]
+    # est-sy342.110 (#447): nesting truth, DERIVED from the stamp this run.json
+    # already carries — a pre-knob dir reports neither key (legacy = top-level)
+    # and status never fabricates them. The echo is NESTED-only, the launch
+    # answer's law: a depth-1 (or legacy) status keeps its historic key set
+    # byte-identical (test_wait_payload_76 (g) pins the wire against main).
+    _idepth = _inotes.get("depth")
+    if isinstance(_idepth, int) and not isinstance(_idepth, bool) and _idepth > 1:
+        out["depth"] = _idepth
+    if _inotes.get("parent_run_id"):
+        out["parent_run_id"] = _inotes["parent_run_id"]
+    _knobs = _knobs_report()
+    if _knobs:
+        out["knobs"] = _knobs
     # Tier self-report (2026-09-24): a failed child's core -Q turn report carried
     # its typed verdict key ("typed") or not ("untyped"); absent = never noted.
     tier_rec = jload(r / "turn_report.tier")
@@ -4883,6 +5130,10 @@ def act_status(args, _derived=None):
             out["nodes"][nid]["parked"] = v["parked"]
         if v.get("seat_wait"):   # est-2ek.1.833: global seat back-pressure, derive-only
             out["nodes"][nid]["seat_wait"] = v["seat_wait"]
+        if v.get("route_challenge"):
+            # est-sy342.104 F1: the commit-with-note challenge rides BOTH payload
+            # shapes (honest absence: no key on an unchallenged run).
+            out["nodes"][nid]["route_challenge"] = v["route_challenge"]
         sm = _steer_state(r, nid, inbox_msgs=_inbox_msgs)
         if sm:
             out["nodes"][nid]["steer"] = sm
@@ -5937,6 +6188,10 @@ def act_steer(args):
                     + ("the timed-out push may have reached the live child"
                        if pushed.get("timed_out")
                        else "the push did not deliver"))
+                # est-sy342.98 F2: the queued reply and the steer.queued event
+                # carry a tried push's bounded code as a field; the mid-push-
+                # amend refusal said it in prose only — ride the field too.
+                _stale["push_reason"] = pushed.get("reason")
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
@@ -6957,6 +7212,13 @@ def act_redrive(args):
 # reports a typed held row (door-wait vs seat-wait vs dedup) instead of a
 # doomed run directory.
 DISPATCH_GATE_MARGIN_S = 15.0    # spawn + I/O slack on top of the park budget
+DISPATCH_SEAT_REFRESH_S = 1.5    # min gap between the batch's in-child seat
+# re-reads (est-sy342.108). It matches the gate's own default probe spacing:
+# the fan refreshes its pressure picture at most as often as the gate would
+# tolerate a probe. Re-reading after EVERY admitted item was one subprocess
+# launch per admission for one picture of a slowly-moving pool; between
+# refreshes the fan rides the last honest view, and each item's own runner
+# still meters admission through the same gate.
 
 def _dispatch_gate_child(req):
     """Ask the runner's own admission code (the `dispatch-gate` arm beside this
@@ -7124,6 +7386,13 @@ def act_dispatch(args):
     if lkt is not None and not isinstance(lkt, str):
         return {"error": "dispatch lane_key_template must be a string "
                          "(\"\" disables dedup)", "error_type": "dispatch_template"}
+    # est-sy342.110 (#447): the depth pre-check runs BEFORE the pressure read —
+    # a batch launched past the cap is refused whole (one typed error, no gate
+    # probe child, no park, no rows), and every per-item act_run re-measures
+    # the same gate with its fresh knob read.
+    _refusal, _new_depth, _parent_run, _knob_invalid, _depth_cap = _depth_gate(args)
+    if _refusal:
+        return _refusal
     wait_s = args.get("wait_s", DISPATCH_PARK_DEFAULT_S)
     if isinstance(wait_s, bool) or not isinstance(wait_s, (int, float)) or wait_s < 0:
         return {"error": f"dispatch wait_s must be a number 0..{int(DISPATCH_PARK_MAX_S)}",
@@ -7143,6 +7412,9 @@ def act_dispatch(args):
         return {"error": "dispatch needs graph, graph_path or from=<library name>"}
     src = {k: args[k] for k in ("graph_path", "from") if args.get(k) is not None} \
         or {"graph": args.get("graph")}
+    if isinstance(args.get("_session_id"), str) and args["_session_id"]:
+        src["_session_id"] = args["_session_id"]   # est-sy342.110: every item's
+                                                   # act_run joins the SAME caller
     # The graph name feeds the derived lane keys — read it the way act_run will
     # (args name overrides graph.name overrides "workflow"), without baking.
     gname = args.get("name") or graph.get("name") or "workflow"
@@ -7156,29 +7428,35 @@ def act_dispatch(args):
     parked = {"waited_s": 0.0, "outcome": None}
     door_blocked = seat_blocked = False
     door_err = None
+    last_seat_read = 0.0     # cadence clock for the fan's seat re-reads
     door = _common.door_view(_common.door_ledger_path())
     seats_view = None
     probe, probe_why = _dispatch_gate_child({"wait_s": 0.0})
     if probe is None and probe_why != "absent":
         # A dead probe is not an empty pool and never an admission: refuse the
         # whole call, having launched nothing, rather than guess pressure.
+        # No WORKFLOW_DOOR=off advice here (est-sy342.108): the probe child
+        # spawns unconditionally whenever dispatch runs — the knob changes
+        # what the child REPORTS, never whether the gate read happens, so it
+        # is not a way around a broken probe.
         return {"error": "dispatch could not read the admission gate: the "
                         f"`wf.py dispatch-gate` probe failed ({probe_why}); "
-                        "nothing was launched — re-dispatch, or bypass the gate "
-                        "read with WORKFLOW_DOOR=off",
+                        "nothing was launched — re-dispatch",
                 "error_type": "dispatch_gate"}
 
     def _seat_state(pr):
         """Apply one probe answer to the seat view. `pr` None (a probe that died
         mid-batch) KEEPS the last honest numbers: inventing room would report an
         admission the pool may not have, and each item's own runner still meters
-        admission through the same gate."""
-        nonlocal seat_blocked, seats_view
+        admission through the same gate. Every fresh view also restarts the
+        cadence clock the fan loop re-reads on."""
+        nonlocal seat_blocked, seats_view, last_seat_read
         if pr is None:
             return
         seats_view = pr.get("seats")
         cap = (seats_view or {}).get("cap")
         seat_blocked = bool(cap) and ((seats_view or {}).get("live") or 0) >= cap
+        last_seat_read = time.monotonic()
 
     if probe is not None:
         _seat_state(probe)
@@ -7205,15 +7483,27 @@ def act_dispatch(args):
                 "wait_s": max(0.25, deadline - time.monotonic()),
                 "park_dir": str(gd),
                 "park_name": f"dispatch:{batch_id}"})
-            parked["waited_s"] = round(time.monotonic() - t0, 2)
+            span = round(time.monotonic() - t0, 2)
             door = _common.door_view(_common.door_ledger_path())
             if pr is None:
                 # The park child died: the batch stays held (nothing was
-                # launched), and the row's detail names the real cause.
+                # launched), and the row's detail names the real cause. The
+                # door-side span is the ONLY number there is for a dead
+                # child, so it is honestly reported under a probe-failed
+                # outcome rather than dressed up as a gate measurement.
                 parked["outcome"] = "probe-failed"
+                parked["waited_s"] = span
                 door_err = f"dispatch-gate probe failed ({why})"
             else:
                 pk = pr.get("park") or {}
+                # Carry the GATE's own measurement (est-sy342.108): the
+                # door-side span includes the child LAUNCH (~0.4 s on a cold
+                # interpreter) and would bill that latency to the park. Fall
+                # back to the span only when the answer lacks the field.
+                pw = pk.get("waited_s")
+                parked["waited_s"] = (round(float(pw), 2)
+                                      if isinstance(pw, (int, float))
+                                      and not isinstance(pw, bool) else span)
                 door_err = pk.get("detail")
                 _seat_state(pr)                    # the wait may have freed seats
                 parked["outcome"] = pk.get("outcome") or "refused"
@@ -7296,8 +7586,13 @@ def act_dispatch(args):
         else:
             row.update(run_id=out.get("run_id"), state="admitted")
             counts["admitted"] += 1
-            if probe_available:
-                # this launch may have filled the pool: re-read, in a child
+            if (probe_available
+                    and time.monotonic() - last_seat_read >= DISPATCH_SEAT_REFRESH_S):
+                # this launch may have filled the pool: re-read, in a child,
+                # on the bounded cadence (est-sy342.108 — NOT one probe child
+                # per admitted item). Items admitted between refreshes ride
+                # the last honest view; their own runners still meter
+                # admission through the same gate.
                 _seat_state(_dispatch_gate_child({"wait_s": 0.0})[0])
         rows.append(row)
 
@@ -7363,6 +7658,29 @@ def act_list(_args):
     if dispatched_by_set:
         out["provenance"] = {"dispatched_by_set": dispatched_by_set, "total": len(runs)}
     return out
+
+def _knobs_report(always=False):
+    """est-sy342.110 (#447): knob truth for the report surfaces — the resolved
+    WORKFLOW_MAX_DEPTH, the source that decided it, and the ignored raw value
+    when the fallback stands (an invalid value that 'silently reads 3' is the
+    exact failure acceptance #1 bans). Fresh per the family law; the invalid
+    shape re-reads through the same wfcommon line, printing the family WARN
+    again — a WARN per read is the family's own price, paid only on surfaces
+    that report knobs. doctor/version ships this always. `status` ships it
+    ONLY when the value is INVALID — the one case where silence would be the
+    lie — so a LEGAL override never moves the status wire: test_wait_payload_76
+    leg (g) pins the small terminal answer byte-for-byte against origin/main and
+    the suite pins this knob at 64 for every case, so shipping on mere presence
+    made a historic response differ for any caller who set a legal value."""
+    env_raw = (os.environ.get(_common.WORKFLOW_MAX_DEPTH_ENV) or "").strip()
+    cap, invalid_raw = _common.workflow_max_depth()
+    if not always and invalid_raw is None:
+        return None
+    k = {"value": cap, "source": "default" if (not env_raw or invalid_raw is not None) else "env"}
+    if invalid_raw is not None:
+        k["ignored"] = invalid_raw
+    return {_common.WORKFLOW_MAX_DEPTH_ENV: k}
+
 
 def act_doctor_version(args):
     """est-2ek.1.159 version truth: one read, no network — compare the seat's live
@@ -7466,7 +7784,11 @@ def act_doctor_version(args):
             # null when either side is unknown — no answer, never a
             # fabricated match (round-2 review finding 3: the null fallback
             # is pinned by the unversioned-manifest leg of the focused test).
-            "door_matches_disk": matches}
+            "door_matches_disk": matches,
+            # est-sy342.110 (#447): the nesting knob, always reported (an
+            # invalid override is visible here as {source: default, ignored: …}
+            # — the fallback never passes for a setting).
+            "knobs": _knobs_report(always=True)}
 
 
 _GC_RUNID_RE = re.compile(r"^\d{8}-\d{6}-")
@@ -7929,6 +8251,14 @@ def handle(args, **kwargs):
         bad = _owner_settings_error()   # #42: malformed owner settings fail-closed, never fall back
         if bad:
             return json.dumps(bad)
+        # est-sy342.110 (#447): core's registry hands the calling session's id to
+        # any **kwargs handler (tools/registry.py signature inspection); the depth
+        # join reads it from args._session_id. Injected HERE — inside handle, past
+        # the dispatcher's arg validation — and only when the caller did not set
+        # the private key itself (tests, direct embeds).
+        sid = kwargs.get("session_id")
+        if isinstance(sid, str) and sid and isinstance(args, dict) and not args.get("_session_id"):
+            args = dict(args, _session_id=sid)
         return json.dumps(fn(args), ensure_ascii=False, default=str)
     except Exception as e:
         import traceback
@@ -8084,14 +8414,35 @@ def _notice_compaction(session_id=None, old_session_id=None, **_):
 # outside the session's own writable root (lexical containment, no fs truth). A
 # `background: true` call is refused by the same law: the flag must not launder
 # the incident command past the veto.
+# est-sy342.103 (#905 follow-ups) closes the named bypass classes with the SAME
+# refusal shape: `cd` moves the frame relative targets resolve against;
+# `find -exec rm`, `rsync --delete`, and the execute_code tool (its `code` text
+# is scanned like a command) are checked. Classes this guard cannot close
+# soundly, NAMED not papered over: a cd that PERSISTS across tool calls lives in
+# the core terminal backend and is invisible here (the call's own
+# workdir/TERMINAL_CWD remains the spawn-time fallback); python-API deletes
+# inside execute_code (os.remove, pathlib .unlink, interpolated rmtree args) and
+# os.system/subprocess payloads ride; an exec payload that wraps the verb
+# (`find . -exec sh -c 'rm -rf $1' _ {} ;`) rides; rsync remote endpoints are
+# read as local paths (false-RIDE, never false-REFUSE); `;` glued to a token is
+# not a segment boundary for shlex, so `cd x; rm -rf ../y` can hide the verb;
+# the node root is the node's OWN work dir, so an out-of-dir lane-worktree
+# `rm -rf` refuses (clean via `git worktree remove <literal path>`); when no
+# node record matches the title the root degrades to shape-only checks; and the
+# fail-open edges — transient state.db doubt is re-probed not cached, and a
+# sessions row in another profile's state.db simply never matches here. Root
+# width is a design point: widening it re-opens the 2026-12-08 incident.
 
 _DELETE_FENCE_WRAPPERS = frozenset(("sudo", "doas", "env", "nohup", "time", "command",
                                     "exec", "xargs", "sh", "bash", "zsh", "dash"))
 _DELETE_FENCE_SEPS = frozenset(("&&", "||", ";", "|", "(", ")", "&"))
+_DELETE_FENCE_EXEC_VERBS = frozenset(("rm", "rmdir", "unlink"))  # find -exec delete class
 
 
-def _fence_target_offense(tok, cwd, root):
-    """The named shapes per target, then lexical containment. Reason string or None."""
+def _fence_shape_offense(tok):
+    """The four named shapes a target may never carry, whatever frame it would
+    resolve against (est-sy342.103 B1: the exec-arm placeholder needs the shape
+    law without the containment law). Reason string or None."""
     bare = tok.strip("\"'")
     if re.search(r"(^|/)\.\.(/|$)", bare):
         return "'..' chain in target"
@@ -8101,14 +8452,67 @@ def _fence_target_offense(tok, cwd, root):
         return "shell variable in target"
     if bare == "~" or bare.startswith("~/"):
         return "home-relative target"
+    return None
+
+
+def _fence_target_offense(tok, cwd, root):
+    """The named shapes per target, then lexical containment. Reason string or None.
+    `cwd` is the CURRENT frame (None after an untrackable cd, est-sy342.103):
+    an absolute target is judged on its own; a relative target with an unknown
+    frame cannot be contained and fails OPEN (shape checks still apply)."""
+    off = _fence_shape_offense(tok)
+    if off:
+        return off
+    bare = tok.strip("\"'")
     if root:
-        resolved = os.path.normpath(bare if bare.startswith("/") else os.path.join(cwd, bare))
+        if bare.startswith("/"):
+            resolved = os.path.normpath(bare)
+        elif cwd:
+            resolved = os.path.normpath(os.path.join(cwd, bare))
+        else:
+            return None  # unknown frame: containment undecidable, fail open
         try:
             if os.path.commonpath((resolved, root)) != root:
                 return "target resolves outside the lane's own writable root"
         except ValueError:
             return "target resolves outside the lane's own writable root"
     return None
+
+
+def _fence_cd_frame(cur, args):
+    """The cwd frame after a `cd <args>` segment (est-sy342.103): a following
+    relative delete target resolves against the cwd the COMMAND set, not the
+    spawn-time one. Returns None (unknown frame: containment skipped, shapes
+    kept) for dynamic targets and dir-stack forms; a bare `cd` goes to $HOME
+    and bash `cd a b` errors leaving the frame unchanged, so both are decided
+    without guessing."""
+    target, skip = None, False
+    for t in args:
+        if skip:
+            skip = False
+            continue
+        if t.startswith("-"):
+            if t == "-" or re.fullmatch(r"[+-]\d+", t):
+                return None            # dirprev / dirpopd: stack state, not lexical
+            if t == "-f":
+                skip = True            # cd -f PATHENV consumes its operand
+            continue
+        if target is None:
+            target = t
+        else:
+            return cur                 # too many args: cd errors, frame unchanged
+    if target is None:
+        return os.path.expanduser("~")
+    if any(c in target for c in "$`*?") or re.search(r"\[[^]]*\]", target):
+        return None                    # dynamic target: frame undecidable
+    bare = target.strip("\"'")
+    if bare == "~" or bare.startswith("~/"):
+        return os.path.normpath(os.path.expanduser(bare))
+    if bare.startswith("/"):
+        return os.path.normpath(bare)
+    if cur is None:
+        return None
+    return os.path.normpath(os.path.join(cur, bare))
 
 
 def _fence_rm_offense(rest, cwd, root):
@@ -8130,19 +8534,74 @@ def _fence_rm_offense(rest, cwd, root):
 def _fence_find_offense(rest, cwd, root):
     # Only the traversal ROOTS are checked (the positional operands before the
     # first expression flag): -name patterns scope the delete from inside, and
-    # their glob chars are not the incident shape.
+    # their glob chars are not the incident shape. The delete classes are
+    # -delete AND -exec/-execdir/-ok/-okdir carrying a delete verb
+    # (est-sy342.103): for those the roots are checked too, plus the exec'd
+    # rm's literal operands. '{}' (and '{}' embedded in a larger operand) is
+    # find's per-match placeholder, NOT a path (B1, HOLD 7557220148): it is
+    # never resolved as a target — that lands on the gateway's cwd and false-
+    # refuses the ordinary `find <abs in-root> -exec rm {} +`. The containment
+    # question for an exec delete is find's own starting points, checked at the
+    # bottom of this function (cwd-relative exactly as every other relative
+    # target, '.' when none is given); an embedded placeholder keeps its shape
+    # check ('{}/../x' still carries a '..' chain). An exec payload that wraps
+    # the verb (`find . -exec sh -c 'rm -rf $1' _ {} ;`) is NOT read — guard,
+    # not sandbox (section comment).
     paths, has_delete, in_paths = [], False, True
-    for t in rest:
+    i = 0
+    while i < len(rest):
+        t = rest[i]
         if t in _DELETE_FENCE_SEPS:
             break
         if t.startswith("-"):
             in_paths = False
-            has_delete = has_delete or t == "-delete"
+            if t in ("-exec", "-execdir", "-ok", "-okdir"):
+                verb = rest[i + 1] if i + 1 < len(rest) else ""
+                if os.path.basename(verb) in _DELETE_FENCE_EXEC_VERBS:
+                    has_delete = True
+                    j, arms = i + 2, []
+                    while j < len(rest) and rest[j] not in (";", "+"):
+                        if "{" in rest[j]:
+                            if rest[j] != "{}":
+                                off = _fence_shape_offense(rest[j])
+                                if off:
+                                    return f"{off}: {rest[j]}"
+                        else:
+                            arms.append(rest[j])
+                        j += 1
+                    off = _fence_rm_offense(arms, cwd, root)
+                    if off:
+                        return off
+                    i = j - 1
+            else:
+                has_delete = has_delete or t == "-delete"
         elif in_paths:
             paths.append(t)
+        i += 1
     if not has_delete:
         return None
     for p in paths or ["."]:
+        off = _fence_target_offense(p, cwd, root)
+        if off:
+            return f"{off}: {p}"
+    return None
+
+
+def _fence_rsync_offense(rest, cwd, root):
+    # `rsync --delete*` prunes the DESTINATION tree (est-sy342.103): every
+    # positional operand is checked like any other target. A remote endpoint
+    # (`host:/p`) reads as a local relative path — false-RIDE, never
+    # false-REFUSE of a legal in-lane rsync of literal in-root paths.
+    seg = []
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        seg.append(t)
+    if not any(t.startswith("--delete") for t in seg):
+        return None
+    for p in seg:
+        if p.startswith("-"):
+            continue
         off = _fence_target_offense(p, cwd, root)
         if off:
             return f"{off}: {p}"
@@ -8210,9 +8669,10 @@ def _fence_rmtree_offense(t, cwd, root):
 def _fence_scan(toks, cwd, root, depth):
     import shlex
     pos, in_wr = True, False
+    cur = cwd  # cd-tracked frame targets resolve against (est-sy342.103)
     for i, t in enumerate(toks):
         if "rmtree(" in t:  # distinctive enough to check at any position (python payloads)
-            off = _fence_rmtree_offense(t, cwd, root)
+            off = _fence_rmtree_offense(t, cur, root)
             if off:
                 return off
         if t in _DELETE_FENCE_SEPS:
@@ -8222,17 +8682,26 @@ def _fence_scan(toks, cwd, root, depth):
             continue
         base = os.path.basename(t)
         if base == "rm":
-            off = _fence_rm_offense(toks[i + 1:], cwd, root)
+            off = _fence_rm_offense(toks[i + 1:], cur, root)
         elif base == "find":
-            off = _fence_find_offense(toks[i + 1:], cwd, root)
+            off = _fence_find_offense(toks[i + 1:], cur, root)
+        elif base == "rsync":
+            off = _fence_rsync_offense(toks[i + 1:], cur, root)
         elif base == "git":
-            off = _fence_git_clean_offense(toks[i + 1:], cwd, root)
+            off = _fence_git_clean_offense(toks[i + 1:], cur, root)
+        elif base == "cd":  # frame moves; `cd` itself deletes nothing
+            off = None
+            arms, j = [], i + 1
+            while j < len(toks) and toks[j] not in _DELETE_FENCE_SEPS:
+                arms.append(toks[j])
+                j += 1
+            cur = _fence_cd_frame(cur, arms)
         elif depth > 0 and (" " in t or ";" in t or "\t" in t):
             try:  # compound payload (`sh -c '…'`, `python3 -c '…'`): one level in
                 inner = shlex.split(t)
             except ValueError:
                 inner = t.split()
-            off = _fence_scan(inner, cwd, root, depth - 1) if inner else None
+            off = _fence_scan(inner, cur, root, depth - 1) if inner else None
         else:
             off = None
         if off:
@@ -8340,26 +8809,33 @@ def _fence_session_root(session_id):
 def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
     """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
     else, incl. None, lets the call ride — core's contract). See the section
-    comment: workflow children only, guard not sandbox, fail-open on any doubt."""
+    comment: workflow children only, guard not sandbox, fail-open on any doubt.
+    Two tools carry a delete surface (est-sy342.103): `terminal` (its `command`)
+    and `execute_code` (its `code` text, scanned with the same tokenizer)."""
     try:
         root = _fence_session_root(session_id)
         if root is None:
             if not os.environ.get("HERMES_WF_RUN_DIR"):
                 return None      # second source: a CLI-spawned (non-gateway) child
             root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
-        if tool_name != "terminal" or not isinstance(args, dict):
+        if not isinstance(args, dict):
             return None
-        command = args.get("command")
-        if not isinstance(command, str) or not command.strip():
+        if tool_name == "terminal":
+            text = args.get("command")
+        elif tool_name == "execute_code":
+            text = args.get("code")
+        else:
+            return None
+        if not isinstance(text, str) or not text.strip():
             return None
         root = os.path.normpath(root) if root else ""
         cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
                                 or os.getcwd()))
         import shlex
         try:
-            toks = shlex.split(command)
+            toks = shlex.split(text)
         except ValueError:
-            toks = command.split()  # unbalanced quotes: naive split still shape-checks
+            toks = text.split()  # unbalanced quotes: naive split still shape-checks
         offense = _fence_scan(toks, cwd, root, 1)
         if not offense:
             return None
@@ -8369,8 +8845,10 @@ def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
                               "writable root"
                             + (" (" + root + ")" if root else " (no root pinned: shape checks only)")
                             + " — no '..' chains, wildcards, shell variables, or home-relative "
-                              "targets; rm, git clean, find -delete and shutil.rmtree are all "
-                              "checked. List the directory first, then delete exact paths. "
+                              "targets; rm, git clean, find -delete, find -exec rm, "
+                              "rsync --delete and shutil.rmtree are all checked, in terminal "
+                              "commands and execute_code payloads. List the directory first, "
+                              "then delete exact paths. "
                               "This is a text-matching guard, not a sandbox.")}
     except Exception:
         return None
@@ -8383,7 +8861,9 @@ def _hook_surface():
     never a literal. `on_session_finalize` appears twice ON PURPOSE (orphan
     observers + notice rotation alias): core keeps callbacks per hook, and the
     allow-list intersection is name-based, so both ride the same gate. The
-    `pre_tool_call` pair is the est-sy342.74 lane delete-fence: it self-gates on
+    `pre_tool_call` pair is the est-sy342.74 lane delete-fence (bypass
+    classes closed at est-sy342.103: cd-tracked frames, find -exec rm,
+    rsync --delete, execute_code): it self-gates on
     the session's workflow identity (the state.db title join; the runner's spawn
     pins ride as a second source), so non-workflow processes pay one cached dict
     read."""
@@ -8394,12 +8874,29 @@ def _hook_surface():
             ("on_session_finalize", _notice_rotation),
             ("post_compaction", _notice_compaction)) + tuple(_orphan_watch.HOOKS.items())
 
+# The notice hooks whose registration is coupled: the stamper only makes the spool
+# safe to defer, and the drains are what surfaces a deferred notice again. Names
+# here must be in _HOOKS or the pairing silently never fires.
+_NOTICE_STAMP_HOOKS = ("pre_llm_call",)
+_NOTICE_DRAIN_HOOKS = ("transform_tool_result", "post_llm_call")
+
+
 def _hook_allowlist():
     """Hook NAMES this process may register: settings.enabled_hooks when the
     operator set it. UNSET returns the shipped surface unchanged (byte-
     identical); a LIST returns the surface INTERSECTED with it; anything
     malformed returns NOTHING — fail-closed: a broken allow-list never silently
-    widens (or keeps) the hook surface."""
+    widens (or keeps) the hook surface.
+
+    One narrowing applies to the INTERSECTION, not just per hook: a config that
+    keeps the notice stamper (`pre_llm_call`) but excludes every notice drain
+    (`transform_tool_result`, `post_llm_call`) drops the stamper too. The stamper is
+    what makes the spool safe to defer; the drains are what surfaces a deferred
+    notice again, so a marker with no reader strands every notice for that owner
+    until `MARKER_TTL_S` ages it out (#893 FU5). The stamper/drain pairing is
+    already per-unit inside `_hook_surface`, so applying it to the intersection adds
+    no new rule — and dropping the stamper degrades to today's wake path, which
+    never strands."""
     try:
         raw = _common.owner_setting("enabled_hooks")
     except Exception:
@@ -8408,7 +8905,11 @@ def _hook_allowlist():
         return [h for h, _f in _hook_surface()]
     if not isinstance(raw, list) or not all(isinstance(x, str) and x for x in raw):
         return []
-    return [h for h, _f in _hook_surface() if h in raw]
+    kept = [h for h, _f in _hook_surface() if h in raw]
+    if any(h in kept for h in _NOTICE_STAMP_HOOKS) and \
+            not any(h in kept for h in _NOTICE_DRAIN_HOOKS):
+        kept = [h for h in kept if h not in _NOTICE_STAMP_HOOKS]
+    return kept
 
 def register(ctx):
     # Core v0.21.5 runs import + register() on a deadline worker

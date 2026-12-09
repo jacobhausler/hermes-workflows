@@ -262,6 +262,126 @@ check("C5 ONE event per challenged item, each carrying its own index",
       and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
               and e.get("error") == item_recs[0]["route_challenge"] for e in chal_c), chal_c)
 
+# ---- C6 (est-sy342.104 F7/F8): the fan-out leg through the REAL runner --------------
+# The same contradiction as a two-item fan-out driven end-to-end: every item must
+# commit the challenge NOTE on its canonical record (nodes/a.<i>.json — the #907
+# whitelist silently dropped it, so the item files read clean done while the note
+# only reached the aggregate's output.all_results), and every node.route_challenge
+# event must carry its item index FROM THE COMMIT SITE: C5 above pins the
+# threading only by calling _stamp_served directly, so deleting index=i at the
+# fan-out commit site (wf.py) stayed green — this leg reddens that mutation.
+os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "vendor-a", "model": "model-pinned"})
+answer_f = door.act_run({"graph": {"name": "rh290f", "nodes": [
+    pinned(fanout={"items": ["x0", "x1"]})]}})
+run_f = HOME / "runs" / answer_f.get("run_id")
+run_json_f = json.loads((run_f / "run.json").read_text())
+run_json_f["hermes_bin"] = str(fake); run_json_f["node_timeout"] = 60
+(run_f / "run.json").write_text(json.dumps(run_json_f))
+pr_f = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", str(run_f)],
+                      env=dict(os.environ, HERMES_HOME=str(HOME), WF_TEST_SCRATCH="1",
+                               WF_FAKE_ROUTE="", FAKE_API_CALLS="2",
+                               WORKFLOW_SPAWN_SPACING_S="0"),
+                      capture_output=True, text=True, timeout=180)
+ev_f = [json.loads(l) for l in (run_f / "events.jsonl").read_text().splitlines()]
+item0 = json.loads((run_f / "nodes" / "a.0.json").read_text())
+item1 = json.loads((run_f / "nodes" / "a.1.json").read_text())
+check("C6 the real-runner fan-out finishes DONE (the note is never a death)",
+      "WORKFLOW_DONE" in pr_f.stdout
+      and item0.get("status") == "done" and item1.get("status") == "done"
+      and not [e for e in ev_f if e.get("event") == "node.failed"],
+      f"stdout={pr_f.stdout[-300:]} i0={ {k: item0.get(k) for k in ('status', 'error_class')} }")
+check("C6 F7: both canonical item records carry the challenge note verbatim",
+      isinstance(item0.get("route_challenge"), str)
+      and "route_unavailable: node billed 'fake'" in item0["route_challenge"]
+      and item0.get("route_challenge") == item1.get("route_challenge"),
+      {"a.0": item0.get("route_challenge"), "a.1": item1.get("route_challenge")})
+chal_f = [e for e in ev_f if e.get("event") == "node.route_challenge"]
+check("C6 F8: ONE event per item, index (0, 1) threaded through the fan-out commit site",
+      len(chal_f) == 2 and {e.get("index") for e in chal_f} == {0, 1}
+      and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
+              and e.get("error") == item0.get("route_challenge") for e in chal_f), chal_f)
+
+# ---- F1 (est-sy342.104): the challenge is loud on the operator surfaces -----------------
+# The operator ruling on hold 7557515997: F1 is a READ-MODEL ask, not a `when:` ask.
+# For the C3 incident shape the challenge now rides all three surfaces the run
+# operator reads — the status node row, this run's summary.md status line, and the
+# run.done digest. The served meta-ref set stays EXACTLY main's (the door keeps
+# refusing meta.<node>.route_challenge on both surfaces — pinned in
+# tests/test_g6_meta_ref_door_xgop6.py).
+_summ_c3 = (run / "summary.md").read_text()
+_a_lines = [ln for ln in _summ_c3.splitlines() if ln.startswith("## a ")]
+check("F1 summary.md names the challenge on the challenged node's status line",
+      _a_lines == ["## a — done (route_challenge)"], _a_lines)
+_dg_c3 = wf._terminal_digest(run)
+check("F1 the run.done digest names the challenged node",
+      _dg_c3 == {"counts": {"done": 1}, "route_challenged": ["a"]}, _dg_c3)
+for _det in (None, "full"):
+    _args = {"action": "status", "run_id": rid}
+    if _det:
+        _args["detail"] = _det
+    _row = door.act_status(_args).get("nodes", {}).get("a", {})
+    check(f"F1 status detail={_det}: the node row carries the verbatim challenge note",
+          _row.get("route_challenge") == rec.get("route_challenge"), sorted(_row))
+
+# ---- F1 guard: no challenge = every surface stays byte-identical to main -----------------
+# The same pinned shape with NO billing evidence (served unknown, the R2 never-a-
+# contradiction face): the new keys must be absent, never empty or always-present —
+# digest == main's exact bytes, summary.md line == main's exact line, and no
+# route_challenge token anywhere in the status payload.
+os.environ["WF_FAKE_ROUTE"] = json.dumps({"provider": "vendor-a", "model": "model-pinned"})
+answer_u = door.act_run({"graph": {"name": "rh290clean", "nodes": [pinned()]}})
+rid_u = answer_u.get("run_id")
+check("F1-guard the unchallenged run launches", bool(rid_u), answer_u)
+run_u = HOME / "runs" / rid_u
+run_json_u = json.loads((run_u / "run.json").read_text())
+run_json_u["hermes_bin"] = str(fake); run_json_u["node_timeout"] = 60
+(run_u / "run.json").write_text(json.dumps(run_json_u))
+pr_u = subprocess.run([sys.executable, str(ROOT / "wf.py"), "run", str(run_u)],
+                      env=dict(os.environ, HERMES_HOME=str(HOME), WF_TEST_SCRATCH="1"),
+                      capture_output=True, text=True, timeout=180)
+rec_u = json.loads((run_u / "nodes" / "a.json").read_text())
+check("F1-guard the unchallenged node commits done with no note",
+      "WORKFLOW_DONE" in pr_u.stdout and rec_u.get("status") == "done"
+      and "route_challenge" not in rec_u, rec_u)
+_summ_u = (run_u / "summary.md").read_text()
+check("F1-guard summary.md's status line is main's bytes on an unchallenged run",
+      [ln for ln in _summ_u.splitlines() if ln.startswith("## a ")] == ["## a — done"],
+      _summ_u)
+check("F1-guard the run.done digest carries no challenge key on an unchallenged run",
+      wf._terminal_digest(run_u) == {"counts": {"done": 1}}, wf._terminal_digest(run_u))
+for _det in (None, "full"):
+    _args = {"action": "status", "run_id": rid_u}
+    if _det:
+        _args["detail"] = _det
+    _s = json.dumps(door.act_status(_args), default=str)
+    check(f"F1-guard status detail={_det} names no challenge on an unchallenged run",
+          "route_challenge" not in _s, _s[:200])
+
+# ---- C7 (est-sy342.104 F2/F3): the hold's own text names the commit-with-note era ----
+# #907 replaced the post-completion terminalization; the hold's docstring first
+# paragraph still promised "failed, error_class=route_unavailable" and the note's
+# remedy clause still advertised the pre-#907 delete-the-record trick (under
+# commit-with-note a re-drive re-fires the note, so the remedy never dies).
+_note7 = wf._route_hold({"status": "done", "served_model": "model-elsewhere"},
+                        pinned())["route_challenge"]
+check("C7 F3: the note names the re-fire posture, not the delete-the-record remedy",
+      "delete the node record first" not in _note7
+      and "re-drive re-fires the same note" in _note7
+      and "require_route: false" in _note7, _note7)
+_doc7 = wf._route_hold.__doc__ or ""
+check("C7 F2: the docstring first paragraph no longer promises a terminalization",
+      "means the child billed someone else: failed" not in _doc7
+      and "route_challenge" in _doc7, _doc7[:400])
+_gram7 = (ROOT / "references" / "grammar.md").read_text(encoding="utf-8")
+_dt7 = (ROOT / "references" / "death-table.md").read_text(encoding="utf-8")
+_row7 = [ln for ln in _dt7.splitlines() if ln.startswith("| `route_unavailable`")]
+check("C7 F4: grammar.md's route-hold line names the note posture, not a commit-time death",
+      "a contradiction commits `failed`/`route_unavailable`" not in _gram7
+      and "commits the done/partial record with a `route_challenge` note" in _gram7)
+check("C7 F4: the death-table row surfaces the note, not node.failed at the commit hold",
+      len(_row7) == 1 and "node.route_challenge" in _row7[0]
+      and "`node.failed` at the commit hold" not in _row7[0], _row7)
+
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
                                                      "provider": "vendor-a", "model": "other-model"}, 5)
@@ -281,6 +401,13 @@ out_dead = door.act_run({"graph": {"name": "rh290-dead", "nodes": [
 check("C4b fallback-ladder surprise on an enforced pin still refuses AT SUBMIT, nothing spawned",
       "error" in out_dead and "FALLBACK LADDER" in out_dead.get("error", "").upper()
       and len(_spawned) == _n_before, out_dead)
+
+# ---- F6 (est-sy342.104): the five route-family test files end with a final newline ---
+for _f6 in ("test_require_route_25.py", "test_route_bake_cron_45b038.py",
+            "test_route_hold_optout_retry_w56.py", "test_route_identity_699.py",
+            "test_route_hold_commit_with_note_orcj9290.py"):
+    check(f"F6 {_f6} ends with a final newline",
+          (ROOT / "tests" / _f6).read_bytes().endswith(b"\n"))
 
 print("ALL PASS" if fails == 0 else f"FAILURES: {fails}")
 sys.exit(0 if fails == 0 else 1)

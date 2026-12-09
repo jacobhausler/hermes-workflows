@@ -128,7 +128,12 @@ def wait_dead(rid, budget=15.0):
 
 # est-2ek.1.166/ra-plan#125-1: EVERY run now stamps plugin_version (derived from
 # plugin.yaml, never invented) — a sanctioned meta key, not a knob key.
-LEGACY = {"hermes_bin", "name", "started", "fp_rule_version", "owner", "plugin_version"}
+# est-sy342.110 (#447): EVERY run stamps `depth` (the nesting level; a top-level
+# launch is 1) — sanctioned like plugin_version, never a knob-passed value. A
+# bare top-level run carries no parent_run_id (honest absence, the `binding` law);
+# the nested-stamp law is proven by tests/test_nested_depth_knob_sy342110.py.
+LEGACY = {"hermes_bin", "name", "started", "fp_rule_version", "owner", "plugin_version",
+          "depth"}
 r = call(action="run", graph=NARROW)
 rid = r.get("run_id"); check("bare run launches", bool(rid), r)
 if rid:

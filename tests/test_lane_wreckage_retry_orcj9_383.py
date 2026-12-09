@@ -239,7 +239,12 @@ def stub_run(home, runs_root, run_id, nodes, cnt):
         json.dumps({"name": run_id, "nodes": nodes}))
     (runs_root / run_id / "run.json").write_text(
         json.dumps({"hermes_bin": str(home / "stub_lane383.py"),
-                    "concurrency": 1, "node_timeout": 30}))
+                    "concurrency": 1, "node_timeout": 30,
+                    # est-sy342.102 H1: the e2e F row leaves an un-ended
+                    # row and re-drives — pin the proof window short so
+                    # the dead row rides the gateway_absent pass instead
+                    # of paying the derived unset default (floor 135 s).
+                    "owner_turn_proof_s": 0.5}))
     env = launch_env(home, runs_root, extra={"FAKE_CNT": str(cnt)})
     return subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", run_id],
                           env=env, capture_output=True, text=True, timeout=180,

@@ -37,6 +37,9 @@ if os.environ.get("FAKE_ARGV_LOG"):          # spawn-contract tests: full argv, 
 if os.environ.get("FAKE_PID_LOG"):            # spawn-record tests: child pid, one per spawn
     with open(os.environ["FAKE_PID_LOG"], "a") as f:
         f.write(str(os.getpid()) + "\n")
+if os.environ.get("FAKE_NESTING_LOG"):        # est-sy342.110 (#447): the runner-stamped nesting
+    with open(os.environ["FAKE_NESTING_LOG"], "a") as f:   # pins, one line per spawn
+        f.write(f"{os.environ.get('WF_RUN_DEPTH', '')} {os.environ.get('WF_RUN_ID', '')}\n")
 if os.environ.get("FAKE_PROMPT_LOG"):         # prompt-content tests: FULL prompt per child,
     with open(os.environ["FAKE_PROMPT_LOG"], "a") as f:   # delimited (first line + full text)
         f.write("\n=====PROMPT=====\n" + q + "\n")
@@ -122,6 +125,23 @@ if os.environ.get("FAKE_GC"):
     if _gcp:
         with open(_gcp, "a") as _f:
             _f.write(str(_gc.pid) + "\n")
+# est-sy342.19: FAKE_HELPER_SLEEP=<seconds> + a HELPER-NETTING marker in the
+# prompt: the child CLI's own exit-helper shape — spawn one same-session helper
+# that outlives this child by the named seconds and exits ON ITS OWN (never
+# signaled), then take the default tool-free answer path (fenced json, exit 0).
+# With a short helper (drains inside the #61 hold window) a clean answer must
+# commit DONE; the #61 law keeps its teeth for trees that are live past the
+# window (FAKE_GC). Helper pid -> $FAKE_HELPER_PIDS (same wait family).
+# Inert without the env AND the prompt marker.
+if os.environ.get("FAKE_HELPER_SLEEP") and "HELPER-NETTING" in q:
+    import subprocess as _sph
+    _hlp = _sph.Popen([sys.executable, "-c",
+                      "import time; time.sleep(" + repr(float(os.environ["FAKE_HELPER_SLEEP"])) + ")"])
+    _hpp = os.environ.get("FAKE_HELPER_PIDS")
+    if _hpp:
+        with open(_hpp, "a") as _f:
+            _f.write(str(_hlp.pid) + "\n")
+    time.sleep(0.6)   # stay alive so the runner samples the helper as attached
 # est-2lcp8: FAKE_DETACH_WRITER=<path> + a DETACH-WRITER marker in the prompt:
 # background a DETACHED writer (start_new_session=True — its own session and
 # group, so killpg on the child's group cannot reach it: the #541 shape) that

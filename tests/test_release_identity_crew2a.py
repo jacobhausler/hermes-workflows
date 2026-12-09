@@ -332,6 +332,11 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # and operator surface — new action + param keys => feature
                        # floor. Retires itself when the next cut folds the fragment.
                        "912": "minor",
+                       # est-sy342.110 (#447): WORKFLOW_MAX_DEPTH is a new knob with a
+                       # new refusal class, new run.json keys (depth/parent_run_id) and
+                       # a new reported block (doctor/status `knobs`) => feature floor.
+                       # Retires itself when the next cut folds the fragment.
+                       "est-sy342-110-nested-depth-knob": "minor",
                        # est-orcj9.18.1 (#927): the run.done skip ledger adds two
                        # author keys (`alternate_validation`, `skip_ok`) to the
                        # gate|agent closed sets + GRAPH_KEY_MIN_VERSION rows at

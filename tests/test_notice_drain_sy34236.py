@@ -18,7 +18,9 @@ ledger, the POSTs the owner's core received, and wall time):
     worker (RED on main, where the caller returns only after the transport
     releases, and the record opens notified:True BEFORE any POST exists).
   * The handed-off delivery is the synchronous shape field-for-field: same
-    instance id, same text, same tri-state row, later wall time only.
+    instance id, same text, same tri-state row, later wall time only. The one
+    normalised field is the inert `run_dir=` pointer's PATH (est-iftr3: the two
+    twins sit under different parents); its presence is still compared.
   * Fairness is per-record: each scan attempts every open record once in
     sorted(rid) order, and a re-offered failure cannot move anything — B is
     delivered despite repeated A re-offers, and A gets no attempt inflation.
@@ -37,23 +39,38 @@ ledger, the POSTs the owner's core received, and wall time):
     and the notice marker ends delivered (the hold-7526554680 strand).
   * (est-sy342.90) The one-tick pass witness is shown RED on the OLD
     scheduler, not only green on the new: T6 drives the REAL scheduler
-    (wf.main) on BOTH pass-head notice seams — the failure observation and
-    the gate.held announce — with the first send held on a test-owned gate
-    and asserts pass progress (the ready sibling spawns, wake.jsonl still
-    empty). The pre-#890 pin is reached at the scheduler's own seams (the
-    verbatim pre-squash call-site behaviour applied by monkeypatching the
-    wf module: handoff ignored, announce notify inline, synchronous
-    pass-head drains), so the stall lands INSIDE the product pass; the
-    switch (WF_SY34290_PIN=pre|post) forces both pins through one shape and
-    inverts the witness red in each direction, and reverting the two
+    (wf.main) on the pass-head notice seams with the first send held on a
+    test-owned gate and asserts pass progress (the ready sibling spawns,
+    wake.jsonl still empty). The pre-#890 pin is reached at the scheduler's
+    own seams (the verbatim pre-squash call-site behaviour applied by
+    monkeypatching the wf module — the test replaces the CALLEES on the
+    module, not the call sites: handoff ignored, announce notify inline,
+    synchronous pass-head drains), so the stall lands INSIDE the product
+    pass; the switch (WF_SY34290_PIN=pre|post) forces both pins through one
+    shape and inverts the witness red in each direction, and reverting the
     scheduler call sites in wf.py to their pre-#890 shape reddens the
     shipped legs without any switch.
+  * (est-sy342.99) T6 drives THREE pass-head seams, one per notice site the
+    scheduler pass head can stall on: the failure observation
+    (`_notify_node_failure`, seam "fail"), the gate.held announce (seam
+    "announce"), and the pass-head drain over a pending fact ALREADY ON
+    DISK at boot — an open cascade record (seam "cascade"). The third seam
+    is what pins the pass-head `_notice_drain_request(run, graph=...)`
+    call itself: on "fail"/"announce" the boot store is empty, so mutation
+    M8 (that call site restored to the synchronous `_wake_refire_pending` +
+    `_cascade_drain` pair) sent nothing and every leg stayed green. On
+    "cascade" the restored pair sends the boot-open record ON THE
+    SCHEDULER THREAD, so the shipped leg reddens (no switch). The witness
+    window WITNESS_S is a wall bet with no claim of its own behind it — the
+    pre direction needs only the (25 s) block, so the window is widened
+    well past one scheduler tick; the cost is test seconds on pre legs.
 
 Run: cd tests && python3 test_notice_drain_sy34236.py
 """
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -157,10 +174,25 @@ def commit_failed(r, node_id, ecls="agent_failed"):
 
 
 VOLATILE = {"ts", "admission_id"}
+# est-iftr3 (hold 7556693545 B2): the notify tuple change puts an inert
+# `run_dir="<dir>"` pointer into node.action_required text. The two twins this
+# leg compares live under DIFFERENT parents (sync/ vs handoff/), so the
+# pointer's VALUE is per-dir while the row's content stays the contract.
+# Normalise the path inside any string field only: the field's presence and its
+# position in the protocol segment are still compared, so a payload that ever
+# loses the pointer goes red again.
+RUN_DIR_PTR = re.compile(r' run_dir="[^"]*"')
 
 
 def shape(row):
-    return {k: v for k, v in sorted(row.items()) if k not in VOLATILE}
+    out = {}
+    for k, v in row.items():
+        if k in VOLATILE:
+            continue
+        if isinstance(v, str):
+            v = RUN_DIR_PTR.sub(' run_dir="<run>"', v)
+        out[k] = v
+    return dict(sorted(out.items()))
 
 
 AG = [{"id": "x", "type": "agent", "goal": "g"}]
@@ -204,7 +236,8 @@ try:
           len(handed) == 1 and handed[0].get("delivered") is True, str(handed))
     check("the notice outcome rows are UNCHANGED IN CONTENT: the handed-off "
           "delivery equals the synchronous shape field-for-field (same "
-          "instance id, same text; only ts moved)",
+          "instance id, same text; only ts and the run_dir pointer's path "
+          "moved)",
           len(handed) == len(refd) == 1 and shape(handed[0]) == shape(refd[0]),
           f"handed={handed[:1]} ref={refd[:1]}")
     check("a settled verdict closes the record (notified flips True)",
@@ -493,32 +526,56 @@ try:
 except Exception as exc:
     check("T5 live-amend strand witness runs", False, repr(exc))
 
-# ------------------------------------ T6 (est-sy342.90, hold 7540417043):
-# BOTH-PINS negative control ON THE PRODUCT SCHEDULER — the one-tick pass
+# ------------------------------------ T6 (est-sy342.90, hold 7540417043;
+# third seam + widened window est-sy342.99):
+# ALL-PINS negative control ON THE PRODUCT SCHEDULER — the one-tick pass
 # witness shown RED on the old scheduler, not only green on the new. Each
 # leg drives the REAL scheduler (wf.main, as T5 above does) over a graph
 # with one ready sibling and ONE notice due at the pass head, and holds the
-# first wake send on a test-owned gate:
+# first wake send on a test-owned gate. Three seams, one per pass-head
+# notice site:
+#   * "fail"     — the pass-head failure observation (`_notify_node_failure`
+#                  handoff of a freshly committed failed record);
+#   * "cascade"  — the pass-head drain over a pending fact ALREADY ON DISK
+#                  at boot (an open cascade record, the shape a runner
+#                  killed between the handoff commit and its send leaves):
+#                  this is the leg M8 reddens — restoring the pass-head
+#                  `_notice_drain_request(run, graph=rs.graph)` to the
+#                  synchronous `_wake_refire_pending` + `_cascade_drain`
+#                  pair sends the open record on the scheduler thread; the
+#                  other two seams have an EMPTY boot store, so the same
+#                  mutation sends nothing there and every leg stayed green
+#                  (the unpinned seam this item closed);
+#   * "announce" — the gate.held announce handoff.
+# On every seam:
 #   * shipped pin: the pass SPAWNS the sibling while that send is still in
 #     flight — at the witness point the sibling has logged node.started and
 #     wake.jsonl is still EMPTY (zero deliveries);
 #   * pre-#890 pin: the pass STALLS — no spawn, no row — until the gate
 #     releases, then the same delivery truth.
-# The pre pin reaches PRODUCT code, not a test-local copy: the two
-# scheduler call sites #890 changed are monkeypatched ON THE wf MODULE to
-# the verbatim pre-squash behaviour (1a74c969^: the states loop called
+# The pre pin reaches PRODUCT code, not a test-local copy: the scheduler
+# call sites #890 changed are monkeypatched ON THE wf MODULE (the CALLEES
+# are replaced; the call sites stay the product's) to the verbatim
+# pre-squash behaviour (1a74c969^: the states loop called
 # `_notify_node_failure(run, n["id"])` synchronously, the gate.held announce
 # ran `notify(...)` inline, and the pass-head drain was the synchronous
 # `_wake_refire_pending` + `_cascade_drain` pair). The scheduler resolves
 # these names through the module, so the patch stalls the pass itself — and
-# the reviewer's M5 (the two call sites restored to that shape inside
-# wf.py) reddens the shipped legs with NO switch at all.
+# the reviewer's mutations (the call sites restored to that shape inside
+# wf.py) redden the shipped legs with NO switch at all: M5 (the notify and
+# announce sites) reddens "fail"/"announce", M8 (the pass-head drain site)
+# reddens "cascade".
 # The switch (WF_SY34290_PIN=pre|post) forces both pins through one shape
 # and inverts the witness red in each direction — the acceptance the #890
 # review (comment 7529068233) banked.
 try:
     FORCE6 = os.environ.get("WF_SY34290_PIN", "")          # "" | "pre" | "post"
-    WITNESS_S = 1.0     # one scheduler tick: the pass-progress witness bound
+    # est-sy342.99 item 2: the shipped-direction witness is a wall bet on
+    # the scheduler reaching its launch step while a worker-thread send is
+    # parked; 1.0 s false-reds on a loaded runner and buys nothing the pre
+    # direction needs (the block itself is 25 s). Widened to 5 s — test
+    # seconds on pre legs are the only cost.
+    WITNESS_S = 5.0
 
     _REAL6 = {"nf": wf._notify_node_failure, "dr": wf._notice_drain_request}
 
@@ -531,18 +588,38 @@ try:
         pass-head notice site produces that send."""
         nodes6 = ([{"id": "x", "type": "agent", "goal": "g"},
                    {"id": "sib", "type": "agent", "goal": "g"}]
-                  if seam == "fail" else
+                  if seam in ("fail", "cascade") else
                   [{"id": "g1", "type": "gate", "question": "q?",
                     "options": ["y"]},
                    {"id": "sib", "type": "agent", "goal": "g"}])
         r6 = seed(f"prodpin-{seam}-{pin}", nodes6)
-        if seam == "fail":
+        if seam in ("fail", "cascade"):
             _byid6 = {n["id"]: n for n in nodes6}
             (r6 / "nodes" / "x.json").write_text(json.dumps(
                 {"status": "failed", "error": "fixture",
                  "error_class": "declared_failure", "skey": "wf:failed:a0",
                  "attempts": 1, "efp": wf.efp(_byid6, nodes6[0]),
                  "fp_rule_version": wf.FP_RULE_VERSION}))
+        if seam == "cascade":
+            # The durable pending fact ALREADY on disk at boot: an open
+            # cascade record under the exact key the pass-head observation
+            # will re-derive (so the states-loop `_notify_node_failure`
+            # re-drive folds silent and the ONE send in flight is the
+            # pass-head drain's). This is what makes the pass-head
+            # `_notice_drain_request` call the seam: the send its worker
+            # starts is the blocked one.
+            _k6 = json.dumps(
+                {"node": "x", "efp": wf.efp(_byid6, nodes6[0]),
+                 "skey": "wf:failed:a0", "attempts": 1,
+                 "graph": wf.graph_fingerprint(
+                     json.loads((r6 / "graph.json").read_text())),
+                 "rev": wf._wake_rev(r6)},
+                sort_keys=True, separators=(",", ":"))
+            (r6 / "notices").mkdir(exist_ok=True)
+            (r6 / "notices" / "cascade.json").write_text(json.dumps(
+                {"x": {"root": "x", "error_class": "declared_failure",
+                       "first_at": time.time(), "members": [],
+                       "notified": False, "key": _k6}}))
         ENTERED6, GATE6, GO6 = (threading.Event(), threading.Event(),
                                 threading.Event())
 
@@ -627,12 +704,14 @@ try:
         return WIT6, r6, out6.getvalue(), _started6(r6)
 
     W6 = {}
-    for _seam6 in ("fail", "announce"):
+    for _seam6 in ("fail", "cascade", "announce"):
         W6[(_seam6, "pre")] = _drive6(_seam6, "pre")      # the OLD scheduler
         W6[(_seam6, "post")] = _drive6(_seam6, "post")    # the shipped one
 
     for _seam6, _evt6, _lbl6 in (
             ("fail", "node.action_required", "pass-head failure observation"),
+            ("cascade", "node.action_required",
+             "pass-head drain, boot-open record"),
             ("announce", "gate.held", "gate.held announce")):
         _wpre, _rpre, _opre, _spre = W6[(_seam6, "pre")]
         check(f"T6 NEGATIVE CONTROL ({_lbl6}): pre-#890 behaviour REACHED "
