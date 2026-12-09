@@ -27,12 +27,16 @@ at shutdown, never gets the marker, and sits at pending=1 until the operator's
 `workflow wait` revives it — which is exactly why bead hard limit 1 forbids
 settling the CURRENT attempt of a live run.
 
-THE CURE (plugin side, this file pins it): `_end_run_turns` (run-terminal) and
-`run_child`'s pre-Popen seam (superseded spawn) push every non-ended prior
-attempt's exact spawned title through `_gateway_turn_settle` — the ONE settle
-path (#874 canonical cancel first, control-socket fallback second, row readback
-as the only settlement proof, already-terminal at zero dial cost) — and record
-the outcome as one session.settle event. Fail-open everywhere.
+THE CURE (plugin side, this file pins it): `_end_run_turns` — only when the RUN
+ITSELF records a terminal state (the one read model, never the cleanup's `why`:
+a SIGTERM'd run is `interrupted` and `workflow wait` revives it, so its live
+turns must stand; B2) — and `run_child`'s pre-Popen seam (superseded spawn)
+push every non-ended prior attempt's exact spawned title through
+`_gateway_turn_settle` — the ONE settle path (#874 canonical cancel first,
+control-socket fallback second, row readback as the only settlement proof,
+already-terminal at zero dial cost, permanent store shapes answered at once —
+B1(3)) — and record the outcome as one session.settle event. Fail-open
+everywhere.
 
 Fakes are the closest faithful seams: the fake gateway's rpc trio implements the
 documented admission contract (session.resume snapshot / session.interrupt
@@ -285,6 +289,22 @@ def seed_ledger(run, rows):
             f.write(json.dumps(r) + "\n")
 
 
+def seed_terminal(run, reason="blocked by failed: nid"):
+    """est-sy342.113 B2: give the run its OWN terminal record — graph.json plus
+    an exit verdict that the read model validates (fingerprinted), the field
+    shape (wave1 closed `run.blocked` and wfcommon.run_state derives status
+    `failed` from the `blocked by failed` verdict; RUN_TERMINAL owns the set).
+    Without this the run is `interrupted` and the terminal settle pass must NOT
+    run — which is exactly what leg (vii) pins."""
+    graph = {"name": "sy342-113-leg", "nodes": [{"id": "nid", "type": "agent"}]}
+    (Path(run) / "graph.json").write_text(json.dumps(graph))
+    rec = {"reason": reason, "at": wf.now(),
+           "graph_fingerprint": wf.graph_fingerprint(graph),
+           "fp_rule_version": wf.FP_RULE_VERSION}
+    (Path(run) / "runner_exit.json").write_text(json.dumps(rec))
+    return graph
+
+
 def events(run):
     p = Path(run) / "events.jsonl"
     if not p.exists():
@@ -374,11 +394,12 @@ def leg_i():
     with TemporaryDirectory(prefix="sy342-113-i-") as td:
         home, run = Path(td) / "home", Path(td) / "RUNZ"
         home.mkdir(); run.mkdir()
+        seed_terminal(run)   # B2: the run's OWN record says terminal (failed close)
         gw = GW = FakeGateway(home, verbs={"session.interrupt"})
         gw.start_socket()
         title = f"wf:{run.name}:nid#a0"
-        gw.seed("s0", title, running=True, pending=[{"admission_id": "a-notice",
-                                                     "status": "queued"}])
+        gw.seed("s0", title, running=False, pending=[{"admission_id": "a-notice",
+                                                      "status": "queued"}])
         with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                 wake_env(gw, home, wake=None):
             wf._end_run_turns(meta_for(run), why="leg-i")
@@ -496,6 +517,7 @@ def leg_iii():
     with TemporaryDirectory(prefix="sy342-113-iii-") as td:
         home, run = Path(td) / "home", Path(td) / "RUNF"
         home.mkdir(); run.mkdir()
+        seed_terminal(run)   # B2: the run's OWN record says terminal (failed close)
         gw = GW = FakeGateway(home)
         title = f"wf:{run.name}:nid#a0"
         gw.seed("s0", title, running=False,
@@ -695,6 +717,69 @@ def leg_vi():
 
 
 # ============================================================================
+# (vii) B2 — hard limit 1 on the TERMINAL gate, the review HOLD's P1b shape:
+# the runner dies on SIGTERM (`_runner_term_cleanup(meta, "sigterm")`, the
+# `_term_die` route) over a run that has NOT recorded a terminal state — it
+# reads `interrupted` and `workflow wait` revives it. The node's CURRENT
+# attempt is running with one queued notice and re-arms once, so the est-sy342.5
+# exit dial answers `stale` — a claim about the fence, never an idle readback
+# (the #931 law), so at the ungated head the settle fallback followed and ENDED
+# the live run's current attempt, draining the very notice the operator's
+# post-restart `workflow wait` rides. The cure reads the run's own derived
+# state: non-terminal -> the pass stands down; the dial still ran, and the
+# row's state is exactly what main leaves it.
+# ============================================================================
+def leg_vii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-vii-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNSIG"
+        home.mkdir(); run.mkdir()
+        # The run's own record: a graph, NO exit verdict — SIGTERM'd runners
+        # write runner_exit.json only AFTER the cleanup, so at pass time (and
+        # forever, if the death stands) this run is `interrupted`.
+        (run / "graph.json").write_text(json.dumps(
+            {"name": "sy342-113-vii", "nodes": [{"id": "nid", "type": "agent"}]}))
+        gw = GW = FakeGateway(home)
+        gw.start_socket()
+        cur = f"wf:{run.name}:nid:K1#a0"
+        gw.seed("c0", cur, running=True,
+                pending=[{"admission_id": "n1", "status": "queued"}])
+        orig = gw.rpc
+        state = {"rearmed": 0}
+
+        async def rpc(method, _timeout=None, **kw):
+            # One re-arm (the P1b shape): the first interrupt meets a
+            # generation that moved after the snapshot — a turn still
+            # producing — so the exit dial answers `stale`.
+            if method == "session.interrupt" and state["rearmed"] == 0:
+                state["rearmed"] = 1
+                gw.sessions["c0"]["generation"] += 1
+            return await orig(method, _timeout=_timeout, **kw)
+        gw.rpc = rpc
+        meta = meta_for(run)
+        raised = None
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wait=3.0), \
+                patch_wake_channel(gw):
+            try:
+                wf._runner_term_cleanup(meta, "sigterm")
+            except Exception as exc:                      # noqa: BLE001
+                raised = exc
+        s = gw.sessions["c0"]
+        check("(vii) a SIGTERM exit of a NON-terminal run settles nothing: the current "
+              "attempt keeps its running turn and its queued notice (hard limit 1; "
+              "removing the terminal-state gate reddens exactly this check)",
+              raised is None and s["running"] is True and s["ended_at"] is None
+              and gw.live_queue("c0") == [{"admission_id": "n1", "status": "queued"}],
+              f"raised={raised!r} s={s}")
+        check("(vii) the exit dial still ran on every exit (est-sy342.5 untouched): "
+              "exactly the stale-answered snapshot+interrupt, and NO session.settle event",
+              [m for m, _ in gw.rpc_calls] == ["session.resume", "session.interrupt"]
+              and settle_events(run) == [],
+              f"calls={[m for m, _ in gw.rpc_calls]} ev={settle_events(run)}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -716,7 +801,7 @@ def leg_wiring():
 
 
 if __name__ == "__main__":
-    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_wiring):
+    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook

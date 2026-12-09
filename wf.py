@@ -9301,18 +9301,39 @@ def _end_run_turns(meta, why="term"):
     # fence, never an idle readback of this row (the #931 law), so a re-arming
     # row still owes the settle pass. Fail-open by law: the pass records and
     # never blocks the terminal transition.
+    #
+    # est-sy342.113 B2: the pass settles rows so that NO BOOT CAN REVIVE them —
+    # that is owed exactly when the run itself has gone terminal. On a SIGTERM
+    # or crash exit the run is `interrupted` and `workflow wait` revives it, so
+    # its children must keep their turns and their pending notices (bead hard
+    # limit 1; the review HOLD's P1b shape). The decider is the run's OWN
+    # derived state (wfcommon.run_state → the one RUN_TERMINAL law over
+    # runner_exit.json / events / node records — a blocked close reads
+    # `failed` there), NEVER this cleanup's `why`: every exit path funnels
+    # through one hook, and only the run knows which exit is terminal. An
+    # underivable state reads non-terminal: the settle is re-owed at the next
+    # terminal close, the same fail-toward-life reading leg (iii) gives an
+    # unsettled row — and the est-sy342.5 exit DIAL above still ran on every
+    # exit, untouched.
+    _terminal = False
     try:
-        proven = {rep.get("title")
-                  for rep in ((reports or {}).get("sessions") or [])
-                  if isinstance(rep, dict)
-                  and rep.get("outcome") in _TURN_SETTLED}
-        _settle_session_titles(
-            run, [db.parent],
-            [x["title"] for x in rows
-             if x.get("title") and x["title"] not in proven],
-            why=f"terminal:{why}")
+        _terminal = wfcommon.run_is_terminal(
+            (wfcommon.run_state(Path(run)) or {}).get("status"))
     except Exception:
-        pass
+        _terminal = False
+    if _terminal:
+        try:
+            proven = {rep.get("title")
+                      for rep in ((reports or {}).get("sessions") or [])
+                      if isinstance(rep, dict)
+                      and rep.get("outcome") in _TURN_SETTLED}
+            _settle_session_titles(
+                run, [db.parent],
+                [x["title"] for x in rows
+                 if x.get("title") and x["title"] not in proven],
+                why=f"terminal:{why}")
+        except Exception:
+            pass
 
 
 def _settle_session_titles(run, homes, titles, why):
