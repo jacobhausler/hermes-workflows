@@ -145,7 +145,20 @@ _spec_iso762 = importlib.util.spec_from_file_location(
 assert _spec_iso762 and _spec_iso762.loader
 _iso762 = importlib.util.module_from_spec(_spec_iso762)
 _spec_iso762.loader.exec_module(_iso762)
-pin_env = _iso762.pin_env
+
+
+def pin_env(env, runs_root, home=None):
+    """est-sy342.109: this file's `pin_env` is the fixture's launch-root pin
+    PLUS a spawn-spacing pin. Hosted runs get `WORKFLOW_SPAWN_SPACING_S=0`
+    from scripts/suite.py; a solo run inherits the shipped 1.0 s default, and
+    leg K's re-drive races are ~sub-second — a spacing-delayed C2 re-drive of
+    T lands AFTER C1's round prunes T, so the honest-totals leg reads T once
+    where twice is the main-law outcome (red 2/2 natural solo runs at
+    4c90250). The legs here pin scheduler/scheduler-adjacent law, not pool
+    pacing, so the pin belongs in the env every drive builds."""
+    e = _iso762.pin_env(env, runs_root, home=home)
+    e["WORKFLOW_SPAWN_SPACING_S"] = "0"
+    return e
 
 FAKE = str(ROOT / "tests" / "fake")
 assert os.path.exists(FAKE), "missing %s -- run from the repo checkout root" % FAKE
