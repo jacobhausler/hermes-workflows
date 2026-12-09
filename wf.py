@@ -1989,7 +1989,9 @@ def _terminal_digest(run, graph=None):
     node disposition plus the failed/partial node ids with their error_class
     — the harvest death cause a repair/amend decision needs (counts carry
     the exact dispositions; `failed` names the nodes that are not done and
-    why).
+    why) — plus, when committed records carry a `route_challenge` note, the
+    challenged node ids under `route_challenged` (est-sy342.104 F1: the same
+    presence the `status` node row publishes).
 
     PARITY LAW (review M1/M2): the digest must never disagree with what
     `status` reports for the same final state — an agent acting on the wake
@@ -2029,7 +2031,7 @@ def _terminal_digest(run, graph=None):
             states[n["id"]] = st
             recs[n["id"]] = rec
         prune_states(verdict, states)   # the read model's derived view, shared
-        counts, failed = {}, []
+        counts, failed, challenged = {}, [], []
         for nid, st in states.items():
             counts[st] = counts.get(st, 0) + 1
             if st in ("failed", "partial"):
@@ -2038,14 +2040,28 @@ def _terminal_digest(run, graph=None):
                 if isinstance(ec, str) and ec:
                     ent["error_class"] = ec
                 failed.append(ent)
+            rc = (recs.get(nid) or {}).get("route_challenge")
+            if st in ("done", "partial", "failed") and isinstance(rc, str) and rc:
+                # est-sy342.104 F1: the commit-with-note challenge — the same
+                # presence the `status` node row publishes (PARITY LAW). Insertion
+                # order = graph declaration order, the same contract `failed` rides.
+                challenged.append(nid)
         digest = {"counts": counts}
         if failed:
             digest["failed"] = failed[:_TERMINAL_DIGEST_MAX_FAILED]
+        _chal_rows = challenged[:_TERMINAL_DIGEST_MAX_FAILED]
+        if challenged:
+            digest["route_challenged"] = _chal_rows
         while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
                and digest.get("failed")):
             digest["failed"].pop()
         if failed and len(digest.get("failed") or []) < len(failed):
             digest["failed_more"] = len(failed) - len(digest.get("failed") or [])
+        while (len(json.dumps(digest)) > _TERMINAL_DIGEST_MAX_BYTES
+               and _chal_rows):
+            _chal_rows.pop()
+        if challenged and len(_chal_rows) < len(challenged):
+            digest["route_challenged_more"] = len(challenged) - len(_chal_rows)
         return digest
     except Exception:
         return None
@@ -5362,7 +5378,11 @@ def commit_item_record(run, node, byid, index, result):
     # evidence instead of widening the historical record format.
     for k in ("output", "error", "error_class", "ms", "attempts", "attempts_log",
               "skey", "log_path", "prompt_path", "pid", "started", "started_ns", "spawn",
-              "served_model", "served_billing_provider", "billed_models", "adopted",
+              "served_model", "served_billing_provider", "billed_models",
+              "route_challenge",   # est-sy342.104 F7: the commit-with-note challenge
+                                   # rides the canonical item record, not only the
+                                   # aggregate's output.all_results
+              "adopted",
               "tree_descendants", "tree_pids", "tree_proof",   # est-2lcp8: the kill-seam
                                                                  # descendant proof rides the
                                                                  # canonical item record
@@ -13585,7 +13605,10 @@ def _route_hold(result, node=None, final_served=None):
     route alive at submit (`route_verified`, door-baked — absent = never proved = no
     hold, every legacy run behaves byte-identically), a KNOWN served_model that is
     neither the verified route, an alias of it, nor the node's own resolved model
-    means the child billed someone else: failed, error_class=route_unavailable.
+    means the child billed someone else. The contradiction's family name is
+    `route_unavailable`; since est-orcj9.290 (below) its post-completion face is a
+    NOTE — `route_challenge` on the committed done/partial record — never a
+    terminalization.
     Unknown served (no state.db row) is NOT a mismatch — the runner never invents
     'known' from absence (R2 law).
     route-hold escalation (w56): the opt-out this hold's OWN error text advertises
@@ -13640,9 +13663,9 @@ def _route_hold(result, node=None, final_served=None):
     result["route_challenge"] = (
         f"route_unavailable: {lead} but the door proved "
         f"{verified!r} alive at submit — core answered from another route. "
-        f"The completed work is COMMITTED with this note; to make a re-drive die "
-        f"on the route again, delete the node record first, or amend to a route "
-        f"you accept falling back on (require_route: false).")
+        f"The completed work is COMMITTED with this note; the alive-proof stays "
+        f"on the def, so a re-drive re-fires the same note. If you accept "
+        f"falling back on this route, amend the node to require_route: false.")
     # est-orcj9.290 B2: the def is NOT popped — a fan-out commits every item
     # through ONE shared def (wf.py 14028), so popping it at the first challenge
     # voided the proof for all siblings (their contradictions committed silent).
@@ -17939,7 +17962,14 @@ def finalize(run, graph, status):
     # the node outputs are here. #4: harvested partial output stays in.
     for n in nodes:
         rec = jload(run / "nodes" / f"{n['id']}.json") or {}
-        lines.append(f"\n## {n['id']} — {rec.get('status') or 'no record'}")
+        _line = f"\n## {n['id']} — {rec.get('status') or 'no record'}"
+        _rc = rec.get("route_challenge")
+        if isinstance(_rc, str) and _rc:
+            # est-sy342.104 F1: a done that billed another route carries the
+            # commit-with-note challenge — name it on the status line, never a
+            # bare `done` (an unchallenged line stays main's bytes).
+            _line += " (route_challenge)"
+        lines.append(_line)
         if rec.get("output") is not None:
             lines.append("\n```json\n"
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
