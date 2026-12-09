@@ -421,17 +421,45 @@ check("G a pre-Popen marker dials nothing and adds no cancel claim",
 check("G the pre-Popen reply is byte-identical to the no-child reply (est-sy342.89 item 2)",
       out5 == NO_CHILD, out5)
 
-#: est-sy342.89 item 2 (doc side): the 874 fragment's pre-Popen wording must
+#: est-sy342.89 item 2 (doc side): the 874 entry's pre-Popen wording must
 #: match the reply these pins just proved — the byte-identical no-child note,
 #: no dial and no added explanation — and must never lump that lane into the
-#: refusal list whose replies DO explain ("dial nothing and say so").
+#: refusal list whose replies DO explain ("dial nothing and say so"). B1
+#: (HOLD 7541252917): the v2.5.1 fold (#904) deleted the fragment, so the pin
+#: reads changelog.d/874.md when it exists and the ONE folded ## 2.5.1
+#: CHANGELOG.md bullet otherwise — it fails only on the wording of whichever
+#: source it read, so no future fold can lose the correction silently.
 _FRAG874 = ROOT / "changelog.d" / "874.md"
-_FRAG_NORM = " ".join(_FRAG874.read_text(encoding="utf-8").split()) if _FRAG874.exists() else ""
-check("DOCS 874.md pre-Popen wording matches the byte-identical no-child reply (est-sy342.89 item 2)",
+
+def _folded_874_norm():
+    # The ## 2.5.1 bullet this fragment was folded into: title line through the
+    # blank line closing the entry, whitespace-normalised like the fragment.
+    _in_251, _cap = False, None
+    for _ln in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if _ln.startswith("## "):
+            if _cap is not None:
+                break
+            _in_251 = _ln.startswith("## 2.5.1")
+        elif _cap is None:
+            if _in_251 and _ln.startswith("- fix(door): stop/kill stop the canonical"):
+                _cap = [_ln]
+        elif _ln.strip() == "" or _ln.startswith("- "):
+            break
+        else:
+            _cap.append(_ln)
+    return " ".join(" ".join(_cap).split()) if _cap else ""
+
+if _FRAG874.exists():
+    _DOCS874_SRC = str(_FRAG874)
+    _FRAG_NORM = " ".join(_FRAG874.read_text(encoding="utf-8").split())
+else:
+    _DOCS874_SRC = "CHANGELOG.md ## 2.5.1 stop/kill entry"
+    _FRAG_NORM = _folded_874_norm()
+check("DOCS 874 pre-Popen wording matches the byte-identical no-child reply (est-sy342.89 item 2)",
       _FRAG_NORM != "" and "no dial and no added explanation" in _FRAG_NORM
       and "or a pre-Popen marker dial nothing and say so" not in _FRAG_NORM
       and "a pre-Popen marker still proves no process and dials nothing" not in _FRAG_NORM,
-      str(_FRAG874))
+      _DOCS874_SRC)
 
 # H: a recycled attempt counter must not steer the dial — the LAUNCHED title rules
 rid6, r6 = make_run("gsh", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0", attempt=5,
