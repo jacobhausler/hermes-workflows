@@ -12205,6 +12205,19 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "error_class": "early_death", "raw": "", "ms": ms, **sk, **evd}
     if timed_out:
         bk = _bank_the_corpse(run, node, index, spawn_no, out)   # #131: the wall-kill banks the corpse
+        # est-sy342.5 (hold 7542353791 B2): the owner-side half of the wall
+        # kill, at the kill site. The re-drive gate dials only when a re-drive
+        # follows — so `retry.bounded: 0`, a second wall death under the
+        # default cap 1, and a no-tool-progress death all left the turn
+        # billing after node.banked (live recurrence 2026-12-09: wave-1
+        # fix_rcdisconnect banked 06:26:34Z, its session pushed commits until
+        # the operator interrupted it ~06:31Z). The spawn record already
+        # carries this attempt's skey, so attribution holds; like the bank, a
+        # failed dial never changes the timeout verdict.
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="wall_kill")
+        except Exception:
+            pass
         if bk:
             evd["banked"] = bk
         # #4: a timeout that printed a valid answer keeps it; est-c4wx4:
