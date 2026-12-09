@@ -192,11 +192,15 @@ class FakeGateway:
     """The fake gateway client placed BELOW the real wake_native.steer_push:
     records every RPC the transport actually fires (method, kwargs, and the
     graph-lock state at call time) and answers from a script. `sleep_s` makes
-    the RPC outlive the caller's bound so the real timeout path runs."""
-    def __init__(self, reply=None, sleep_s=0.0, lock_probe=None):
+    the RPC outlive the caller's bound so the real timeout path runs.
+    `on_call` runs synchronously inside the RPC, after the call is recorded —
+    the seam for forcing an interleaving (an amend landing mid-push,
+    est-sy342.81 item 1)."""
+    def __init__(self, reply=None, sleep_s=0.0, lock_probe=None, on_call=None):
         self.reply = reply
         self.sleep_s = sleep_s
         self.lock_probe = lock_probe or (lambda: None)
+        self.on_call = on_call
         self.calls = []
     async def rpc(self, method, **kwargs):
         self.calls.append({"method": method,
@@ -204,6 +208,8 @@ class FakeGateway:
                            **{k: v for k, v in kwargs.items()
                               if not k.startswith("_")},
                            "_timeout": kwargs.get("_timeout")})
+        if self.on_call is not None:
+            self.on_call()
         if self.sleep_s:
             await asyncio.sleep(self.sleep_s)
         if isinstance(self.reply, Exception):
@@ -212,13 +218,16 @@ class FakeGateway:
 
 
 def under_gateway(name, rows, reply, mode="live", sleep_s=0.0, timeout=None,
-                  revision=None):
+                  revision=None, on_call=None):
     """Steer the run's eligible node through the REAL door seam and the REAL
     wake_native transport, with a fake gateway client below it. `rows` seeds
     state.db as (sid, gen, ended) tuples under the run's launched title;
     mode "marker" swaps the proven child for the amended-away pre-Popen launch
     marker, mode "gone" steers a proven child whose graph entry an amend
-    removed; `revision` sends a graph_revision CAS token. Returns (act_steer
+    removed; `revision` sends a graph_revision CAS token ("auto" = the run's
+    current head, so an amend landing mid-push is the one that moves it);
+    `on_call` runs inside the fake RPC with the run dir (forces an
+    interleaving, est-sy342.81 item 1). Returns (act_steer
     reply, gateway recorder, run dir)."""
     wipe_sessions()
     if mode == "marker":
@@ -232,8 +241,11 @@ def under_gateway(name, rows, reply, mode="live", sleep_s=0.0, timeout=None,
         node = "b"
     for sid, gen, ended in rows:
         seed_session(title, sid, gen, ended=ended)
+    if revision == "auto":
+        revision = door._graph_revision(r)
     gw = FakeGateway(reply=reply, sleep_s=sleep_s,
-                     lock_probe=lambda: lock_free(r))
+                     lock_probe=lambda: lock_free(r),
+                     on_call=(lambda: on_call(r)) if on_call else None)
     wn = door._wake_native()
 
     @contextlib.asynccontextmanager
@@ -372,7 +384,6 @@ for key, label, ack, reason in (
           any(e["event"] == "steer.queued" and e.get("push_reason") == reason
               and "push_timed_out" not in e for e in steer_events(rr)),
           json.dumps(steer_events(rr)))
-
 # ===== (b) the row fence and the transport's failure modes, below the wire =====
 out, gw, r2 = under_gateway("sy3426-norows", [],
                             {"status": "queued", "execution_generation": 77})
@@ -488,6 +499,39 @@ check("stale-live: the refusal made ZERO RPC calls", gw.calls == [], json.dumps(
 check("stale-live: nothing written",
       inbox_lines(rS) == [] and steer_events(rS) == []
       and not (rS / "restart.request").exists(), json.dumps(steer_events(rS)))
+
+# ===== (c3) an amend landing mid-push: the stale reply says what may have landed =====
+# est-sy342.81 item 1 (the operator-owned interleaving set aside in the #862
+# hold ruling): act_steer checks the revision, releases the lock, pushes under
+# a bound. An amend that lands inside that window must still refuse the write
+# (the CAS law holds), but the bare refusal hid the one inference the caller
+# needs: a timed-out push MAY already have reached the live child, and the
+# line was NOT queued to pull it back. Force the interleaving: the fake RPC
+# amends the run mid-call and then outlives the caller's bound.
+AMENDED = []
+def _amend_c(rdir):
+    g = json.loads((rdir / "graph.json").read_text())
+    g["nodes"] = [dict(n, goal="revised mid-push") if n["id"] == "c" else n
+                  for n in g["nodes"]]
+    AMENDED.append(door.act_amend({"run_id": rdir.name, "graph": g}))
+out, gw, rT = under_gateway("sy3426-stale-midpush", [("sess-sy3426-smp", 77, None)],
+                            {"status": "queued", "execution_generation": 77},
+                            revision="auto", on_call=_amend_c,
+                            sleep_s=0.8, timeout=0.3)
+check("c3/amend: the mid-push amend itself landed",
+      AMENDED and all("error" not in a for a in AMENDED)
+      and (rT / "amends.jsonl").exists(), json.dumps(AMENDED))
+check("c3: refused graph_revision_stale with the CAS fields intact, and the reply "
+      "names what may have landed and that the line was not queued",
+      out.get("error") == "graph_revision_stale" and "yours" in out and "head" in out
+      and "may have reached the live child" in json.dumps(out)
+      and "not queued" in json.dumps(out).lower(), json.dumps(out))
+check("c3: the push did fire exactly one RPC before the refusal",
+      len(gw.calls) == 1 and gw.calls[0]["method"] == "session.steer",
+      json.dumps(gw.calls))
+check("c3: the refusal writes no inbox line and no steer event",
+      inbox_lines(rT) == [] and steer_events(rT) == [],
+      json.dumps([inbox_lines(rT), steer_events(rT)]))
 
 # ================= (d) pending node: queues without the seam =================
 p1, p2 = RUNNING_PAIR()

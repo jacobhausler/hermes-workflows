@@ -5663,6 +5663,19 @@ def act_steer(args):
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:
+            if pushed is not None:
+                # est-sy342.81 item 1: an amend moved the head while the push
+                # was in flight. The CAS law still refuses the write — nothing
+                # lands — but the bare refusal hid the one inference the caller
+                # needs: a timed-out push may already have reached the live
+                # child, and the line was NOT queued. Say exactly what the
+                # caller may (and may not) conclude.
+                _stale["note"] = (
+                    "a steer push was tried before this refusal and the line "
+                    "was NOT queued; "
+                    + ("the timed-out push may have reached the live child"
+                       if pushed.get("timed_out")
+                       else "the push did not deliver"))
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
