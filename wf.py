@@ -3525,6 +3525,67 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
     except Exception:
         return [], {}
 
+_WAKE_SEND_LOCKS = {}                     # (run_dir, tid) -> _WakeSendEnt
+_WAKE_SEND_TABLE_LOCK = threading.Lock()  # guards the table only (never transport)
+
+
+class _WakeSendEnt:
+    """One per-identity send section: the lock and its holder/waiter count."""
+    __slots__ = ("lock", "holders")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.holders = 0
+
+
+def _wake_send_enter(run, tid):
+    """est-sy342.94: enter the per-identity send section — the in-process
+    critical section that makes settled-check -> POST -> delivered row ONE
+    step for one (run, tid) wake instance. Two senders of one instance exist
+    by design (the synchronous lane-worker seam and the bounded drain worker
+    re-presenting an open cascade record — the est-sy342.36 handoff shape):
+    an unguarded check-then-send lets both read the ledger before either
+    appends, so both POST and both write a delivered:true row and ONE
+    committed node failure wakes the owner twice. The wait is bounded by the
+    shipped transport ceiling (the same arithmetic the boundary join uses:
+    one send completes inside _NOTICE_DRAIN_JOIN_TIMEOUT_S) and a timeout
+    FAILS OPEN: the sender proceeds without the section — at-least-once,
+    today's race, never a lost notice and never a new verdict. The lock is
+    per identity and held over no other lock here: a wedged transport for
+    one tid cannot hold any other identity's send. Self-cleaning: an entry
+    exists only while a sender holds or waits on it (refcount), so the table
+    never outgrows the in-flight instances. Returns (entry, key); a fail-open
+    entry is None."""
+    key = (str(run), tid)
+    with _WAKE_SEND_TABLE_LOCK:
+        ent = _WAKE_SEND_LOCKS.get(key)
+        if ent is None:
+            ent = _WakeSendEnt()
+            _WAKE_SEND_LOCKS[key] = ent
+        ent.holders += 1
+    if ent.lock.acquire(timeout=_NOTICE_DRAIN_JOIN_TIMEOUT_S):
+        return ent, key
+    with _WAKE_SEND_TABLE_LOCK:           # fail-open: drop the reference
+        ent.holders -= 1
+        if ent.holders == 0 and _WAKE_SEND_LOCKS.get(key) is ent:
+            _WAKE_SEND_LOCKS.pop(key, None)
+    return None, key
+
+
+def _wake_send_exit(ent, key):
+    """Leave a section taken by _wake_send_enter; a None entry (the sender
+    took no section) is the no-op. The pop is under the table lock and
+    identity-checked, so a sender whose refcount hit zero never deletes the
+    entry another thread already re-armed."""
+    if ent is None:
+        return
+    ent.lock.release()
+    with _WAKE_SEND_TABLE_LOCK:
+        ent.holders -= 1
+        if ent.holders == 0 and _WAKE_SEND_LOCKS.get(key) is ent:
+            _WAKE_SEND_LOCKS.pop(key, None)
+
+
 def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=None,
            retry_queued=None, tid_out=None, dead_end=None):
     """Push ONE lifecycle transition instance to the owner session stamp. Owner-null
@@ -3768,24 +3829,45 @@ def notify(run, event, key=None, graph=None, node=None, refire=False, cascade=No
             rec.update(gate_lf)          # E13: the row itself carries the gate subject
         if event not in _WAKE_TEMPLATES:
             rec["catchall"] = True      # probe row is typed: template vs catch-all distinguishable
-        rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner, run=run)   # tri-state row mirrors the outcome
-        if tid_out is not None:
-            tid_out["tid"] = tid     # the DELIVERY-RESULT boundary (est-sy342.46
-                                     # r2): only an attempt whose _wake_deliver call
-                                     # RETURNED a disposition rides the carry. A
-                                     # raise in notify's own prep or inside the
-                                     # adapter (endpoint expansion, the native seam)
-                                     # POSTs nothing and settles nothing; the publish
-                                     # sits BEFORE the append so a dead append still
-                                     # lets the POSTed id reach the settle (§3b).
-            tid_out.setdefault("tids", []).append(tid)   # est-sy342.46 r6 (est-tuabe):
-                                                         # the full list of ids the
-                                                         # ladder ATTEMPTED — an amend
-                                                         # can recompute the tid
-                                                         # mid-ladder, and every id
-                                                         # ever carried is a deferral
-                                                         # this ladder armed
-        _wake_append(run, rec)
+        # est-sy342.94: settled-check -> POST -> delivered row is ONE
+        # in-process step per (run, tid). The read above stays as the
+        # unsynchronized fast path (a settled replay costs nothing); inside
+        # the section the ledger is re-read under the identity lock, so a
+        # second sender that raced past the fast path — the drain worker
+        # re-presenting an open cascade record while the synchronous seam
+        # is parked mid-send (the est-sy342.36 handoff shape) — finds the
+        # row the first sender appended and returns "delivered" with zero
+        # POSTs and zero rows: one committed failure, one wake. A
+        # delivered:false row is NOT settled, so the re-drive stays open
+        # exactly as the tri-state law requires, and a sender that cannot
+        # take the section inside the transport bound fails open (today's
+        # at-least-once race, never a lost notice).
+        _sec, _sec_key = _wake_send_enter(run, tid)
+        try:
+            _r2, _settled2 = _wake_ledger_read(run)
+            _notice_reconcile_ledger(run, _r2)
+            if tid in _settled2:
+                return "delivered"           # settled since the fast path: zero rows, zero POSTs
+            rec["delivered"] = _wake_deliver(rec, sid, text, tid, owner=owner, run=run)   # tri-state row mirrors the outcome
+            if tid_out is not None:
+                tid_out["tid"] = tid     # the DELIVERY-RESULT boundary (est-sy342.46
+                                         # r2): only an attempt whose _wake_deliver call
+                                         # RETURNED a disposition rides the carry. A
+                                         # raise in notify's own prep or inside the
+                                         # adapter (endpoint expansion, the native seam)
+                                         # POSTs nothing and settles nothing; the publish
+                                         # sits BEFORE the append so a dead append still
+                                         # lets the POSTed id reach the settle (§3b).
+                tid_out.setdefault("tids", []).append(tid)   # est-sy342.46 r6 (est-tuabe):
+                                                             # the full list of ids the
+                                                             # ladder ATTEMPTED — an amend
+                                                             # can recompute the tid
+                                                             # mid-ladder, and every id
+                                                             # ever carried is a deferral
+                                                             # this ladder armed
+            _wake_append(run, rec)
+        finally:
+            _wake_send_exit(_sec, _sec_key)
         if rec.get("spool"):
             # est-i9bn0 H3/H5: the instance is durably held in the mid-turn
             # notice spool — the spool IS the armed re-drive, so E11 names the
