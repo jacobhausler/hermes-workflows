@@ -8801,20 +8801,51 @@ def _lane_kill_sweep(run, meta):
 # cancel_attempts, #874); these are the runner's own kill sites, plus the
 # proof gate in front of every re-drive. The authority is the sessions row
 # read from the seat DB — never guessed, like the #102 message probe.
-OWNER_TURN_PROOF_S = 60.0    # the bead's bound: no accrual within it after the bank
 OWNER_TURN_CANCEL_S = 12.0   # same bound as the door's stop dial (GATEWAY_CANCEL_BUDGET_S)
 _TURN_SETTLED = ("settled", "revived_settled")   # wake-native-cancel/v1 —
 # NOT "stale": that verdict means "the turn had already moved past the fence,
 # we touched nothing" (est-orcj9.121), a claim about the fence, never an idle
 # readback of THIS row. A re-arming turn answers `stale` while still billing
 # (hold 7542353791 B1); such a dial falls through to the quiet window.
+# H1 (est-sy342.102, hold 7560026941): the installed core moves NEITHER
+# api_call_count NOR tool_call_count during one tool call — both ride message
+# inserts (persistence/sqlite/conversation/_store/messages.py
+#::_bump_session_counters). The only witness that moves while a tool runs is
+# the sessions.last_activity_at heartbeat, whose cadence the core pins at
+# agent/session_activity.py:SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS
+# (contract >= 30 s; measured 60.5–64.5 s gaps on a live served turn). So the
+# UNSET proof window is at least twice the cadence plus a margin, floored at
+# 135 s — a shorter window can miss even the heartbeat. An explicit
+# owner_turn_proof_s knob is honoured un-floored (the bound stays
+# operator-shortenable and every test leg drives one).
+OWNER_TURN_HEARTBEAT_FALLBACK_S = 60.0
+OWNER_TURN_HEARTBEAT_MARGIN_S = 15.0
+OWNER_TURN_PROOF_MIN_S = 135.0
+
+
+def _heartbeat_cadence_s():
+    """The durable session-activity heartbeat cadence of the INSTALLED core —
+    the floor for the proof window. Guarded import, fallback 60.0 (the
+    reviewed core's constant); a private core import per AGENTS.md 4c rule 7,
+    allow-listed in tests/test_private_core_imports.py."""
+    try:
+        from agent.session_activity import (
+            SESSION_ACTIVITY_HEARTBEAT_MIN_INTERVAL_SECONDS as _cad)
+        _cad = float(_cad)
+    except Exception:
+        return OWNER_TURN_HEARTBEAT_FALLBACK_S
+    return _cad if _cad > 0 else OWNER_TURN_HEARTBEAT_FALLBACK_S
 
 
 def _owner_turn_proof_s(meta):
+    if meta.get("owner_turn_proof_s") is None:
+        return max(2.0 * _heartbeat_cadence_s() + OWNER_TURN_HEARTBEAT_MARGIN_S,
+                   OWNER_TURN_PROOF_MIN_S)
     try:
-        v = float(meta.get("owner_turn_proof_s", OWNER_TURN_PROOF_S))
+        v = float(meta.get("owner_turn_proof_s"))
     except (TypeError, ValueError):
-        v = OWNER_TURN_PROOF_S
+        return max(2.0 * _heartbeat_cadence_s() + OWNER_TURN_HEARTBEAT_MARGIN_S,
+                   OWNER_TURN_PROOF_MIN_S)
     return max(0.0, v)
 
 
@@ -8835,10 +8866,16 @@ def _lane_turn_rows(skey, home=None):
     `--continue <title>`, so the title equals skey itself (one row per spawn)
     or carries the nested `<skey>#a<N>` attempt suffix (the attempt ladder
     under one skey) — the exact fold range child_metrics uses, and a NESTED
-    suffix match, never a prefix assumption across nodes."""
+    suffix match, never a prefix assumption across nodes. est-sy342.102 H2: a
+    skey ENDING IN ':' is the node-level FAMILY form (a prefix from
+    wfcommon.skey_node_prefixes, with the index segment for a fan-out item) —
+    the range then spans the whole family on the exact ':'+1==';' bound law
+    _end_run_turns uses (F6): every spawn key under that prefix and nothing
+    else, both for re-drive fronts and for any fold that wants the family."""
     import sqlite3
     if not (isinstance(skey, str) and skey):
         return [], "ok"
+    hi = skey[:-1] + ";" if skey.endswith(":") else skey + "#b"
     home = Path(home) if home else hermes_home()
     db = Path(home) / "state.db"
     if not db.exists():
@@ -8858,10 +8895,23 @@ def _lane_turn_rows(skey, home=None):
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
-                rows = c.execute(
-                    "select id, title, api_call_count from sessions "
-                    "where ended_at is null and title >= ? and title < ?",
-                    (skey, skey + "#b")).fetchall()
+                # F1 (est-sy342.102): tool_call_count rides the row read — a
+                # turn parked in one long tool call shows no api delta and
+                # must not read quiet. A seat whose state.db predates the
+                # column keeps the api-only observation (None = never seen).
+                try:
+                    rows = c.execute(
+                        "select id, title, api_call_count, tool_call_count,"
+                        " last_activity_at from sessions "
+                        "where ended_at is null and title >= ? and title < ?",
+                        (skey, hi)).fetchall()
+                except sqlite3.OperationalError as e:
+                    if "no such column" not in str(e).lower():
+                        raise
+                    rows = [tuple(x) + (None, None) for x in c.execute(
+                        "select id, title, api_call_count from sessions "
+                        "where ended_at is null and title >= ? and title < ?",
+                        (skey, hi)).fetchall()]
             finally:
                 c.close()
             break
@@ -8873,29 +8923,75 @@ def _lane_turn_rows(skey, home=None):
         return None, "unreadable"
     out = [{"session_id": str(r[0]), "title": str(r[1]),
             "api_calls": (r[2] if isinstance(r[2], int) and not isinstance(r[2], bool)
-                          else None)}
+                          else None),
+            "tool_calls": (r[3] if isinstance(r[3], int) and not isinstance(r[3], bool)
+                           else None),
+            "last_activity_at": (float(r[4]) if isinstance(r[4], (int, float))
+                                 and not isinstance(r[4], bool) else None)}
            for r in rows if isinstance(r[0], str) and r[0]]
     return out, "ok"
+
+
+def _turn_last_activity_age(rows):
+    """F4 (est-sy342.102): seconds since the freshest write to any open row —
+    the fossil test that makes the absent-gateway skip sound. None (a row the
+    seat never stamped) reads FRESH: the window is paid, never skipped."""
+    vals = [x.get("last_activity_at") for x in rows]
+    if not vals or any(v is None for v in vals):
+        return None
+    return max(0.0, time.time() - max(vals))
 
 
 def _turn_dial(meta, rows, home):
     """Dial the merged cancel (#874) for the lane's open rows. Never raises:
     cancel_attempts is a contract-quiet reporter; a missing seam is a verdict
-    of None, not a swallowed error."""
+    of None, not a swallowed error. est-sy342.102 F4: wake_native's
+    `endpoint: False` is the discover() shape that PROVES no owner process
+    answers — stamped for the gate's absence short-circuit."""
     wn = _native_wake()
     cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
     if cancel is None or not rows:
         return None
     try:
-        return cancel([{"session_id": x["session_id"], "title": x["title"]}
-                       for x in rows], Path(home),
-                      budget_s=_owner_turn_cancel_s(meta)) or {}
+        res = cancel([{"session_id": x["session_id"], "title": x["title"]}
+                      for x in rows], Path(home),
+                     budget_s=_owner_turn_cancel_s(meta)) or {}
     except Exception:
         return None
+    if isinstance(res, dict) and res.get("endpoint") is False:
+        meta["_wake_native_endpoint"] = False   # F4: proof of an absent gateway
+    return res
+
+
+def _stamp_kill_mirror(meta, reports, why):
+    """est-sy342.102 F7 (carry of hold 7542353791): a dial that SETTLED a row
+    is the WHY of the kill site's later re-drive pass — without the mirror the
+    gate finds the row already ended, passes with proof None, and node.retry /
+    the attempts_log entry carry no owner_turn at all (B probe
+    r2/logs/b2_nr_new_b1.json). Mirror each settled verdict by skey so the
+    gate can hand the proof to every carrier that says the re-drive was safe."""
+    if not isinstance(reports, dict):
+        return
+    for rep in reports.get("sessions") or []:
+        t = rep.get("title")
+        if rep.get("outcome") in _TURN_SETTLED and isinstance(t, str):
+            meta.setdefault("_owner_turn_kill", {})[t.rsplit("#a", 1)[0]] = {
+                "proof": "ended_at_kill", "why": why, "waited_s": 0.0,
+                "dialed": [t],
+                "sessions": [{"title": t, "outcome": rep.get("outcome")}]}
 
 
 def _turn_api_total(rows):
     vals = [x.get("api_calls") for x in rows]
+    if not vals or any(v is None for v in vals):
+        return None
+    return sum(vals)
+
+
+def _turn_tool_total(rows):
+    # F1 (est-sy342.102): the second witness of a live turn — a row parked in
+    # one long tool call moves this counter while api_call_count sits frozen.
+    vals = [x.get("tool_calls") for x in rows]
     if not vals or any(v is None for v in vals):
         return None
     return sum(vals)
@@ -8921,7 +9017,12 @@ def _owner_turn_gate(meta, r):
       {"pass": True, "proof": None|{...}}                 proceed (proof rides on)
       {"pass": False, "refused": code, "payload": {...}}  refuse typed
     Honest absence passes exactly as today: a gate that invented refusals where
-    no authority exists would strand every un-routed node (the #102 law)."""
+    no authority exists would strand every un-routed node (the #102 law).
+    est-sy342.102: F7 — a kill site in THIS runner that already dialled this
+    skey leaves its verdict as the proof of the otherwise-evidence-free pass
+    ("ended_at_kill"); F4 — a dial that PROVES the gateway absent (wake_native's
+    endpoint: False, the discover() found-no-endpoint shape) passes without
+    paying owner_turn_proof_s (no owner process, no live turn, fossil row)."""
     skey = r.get("skey")
     if not (isinstance(skey, str) and skey):
         return {"pass": True, "proof": None}
@@ -8933,18 +9034,58 @@ def _owner_turn_gate(meta, r):
         return {"pass": False, "refused": "evidence_unreadable",
                 "payload": {"refused": "evidence_unreadable"}}
     if not rows:
+        # F7: the row the kill site found OPEN has since ended. Without the
+        # mirror the pass is evidence-free (proof None) and node.retry / the
+        # attempts_log entry carry no owner_turn at all (hold 7542353791 B
+        # probe r2/logs/b2_nr_new_b1.json).
+        kill = (meta.get("_owner_turn_kill") or {}).get(skey)
+        if isinstance(kill, dict):
+            return {"pass": True, "proof": dict(kill)}
         return {"pass": True, "proof": None}          # no open turn: nothing to fence
     reports = _turn_dial(meta, rows, home)
     proof = _turn_settled_proof(reports)
     if proof:
         return {"pass": True, "proof": proof}
+    if isinstance(reports, dict) and reports.get("endpoint") is False:
+        # F4 (est-sy342.102): the dial PROVED no owner process answers
+        # (wake_native's discover() found nothing — the endpoint: False
+        # shape). But an absent endpoint alone is not a dead turn: est-
+        # sy342.5's own leg E bills its row with no discoverable gateway at
+        # all. The sound skip is absence PLUS staleness — a row last written
+        # further back than the window we would pay could not have been
+        # billing (nobody answers, nothing writes): a fossil, no second-
+        # writer race possible, and the default 60 s bound proves nothing
+        # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
+        age = _turn_last_activity_age(rows)
+        if age is not None and age >= _owner_turn_proof_s(meta):
+            return {"pass": True, "proof": {
+                "proof": "gateway_absent", "waited_s": 0.0,
+                "row_age_s": round(age, 1),
+                "dialed": [x["title"] for x in rows],
+                "sessions": [{"title": s.get("title"), "outcome": s.get("outcome"),
+                              "reason": s.get("reason")}
+                             for s in (reports.get("sessions") or [])]}}
     # The dial could not attest an end — observe the no-delta window.
-    before = {x["title"]: x["api_calls"] for x in rows}
+    # F1 (est-sy342.102): a turn parked INSIDE one long tool call shows no
+    # api delta and read quiet while demonstrably running (hold 7542353791
+    # F1) — the tool counter rides the observation; a moved tool counter is
+    # LIVE, not quiet. H1 (hold 7560026941): on the installed core NEITHER
+    # counter moves during a tool call — both ride message inserts — so the
+    # last_activity_at heartbeat is the THIRD witness; a turn parked in one
+    # long tool call beats it (cadence-gated, contract >= 30 s), and a moved
+    # heartbeat is LIVE too. The window is sized to exceed twice the cadence.
+    before = {x["title"]: (x["api_calls"], x.get("tool_calls"),
+                           x.get("last_activity_at")) for x in rows}
     at = _turn_api_total(rows)
+    tools_at = _turn_tool_total(rows)
+    hb_at = max((v for v in (x.get("last_activity_at") for x in rows)
+                 if isinstance(v, (int, float))), default=None)
     t0 = time.monotonic()
     deadline = t0 + _owner_turn_proof_s(meta)
+    stopped = False
     while time.monotonic() < deadline:
         if meta["_stop"].is_set():
+            stopped = True
             break
         time.sleep(0.05)
     waited = round(time.monotonic() - t0, 3)
@@ -8954,9 +9095,18 @@ def _owner_turn_gate(meta, r):
                 "payload": {"refused": "evidence_unreadable", "waited_s": waited,
                             "cancel": reports}}
     after = _turn_api_total(rows2)
+    tools_after = _turn_tool_total(rows2)
+    hb_after = max((v for v in (x.get("last_activity_at") for x in rows2)
+                    if isinstance(v, (int, float))), default=None)
     open_now = {x["title"] for x in rows2}
     still_open = [x for x in rows if x["title"] in open_now]
     observed = {"api_calls_at_dial": at, "api_calls_after": after}
+    if tools_at is not None or tools_after is not None:
+        observed["tool_calls_at_dial"] = tools_at
+        observed["tool_calls_after"] = tools_after
+    if hb_at is not None or hb_after is not None:
+        observed["heartbeat_at_dial"] = hb_at
+        observed["heartbeat_after"] = hb_after
     if not still_open:                               # ended during the window
         return {"pass": True, "proof": {"proof": "ended_readback",
                                         "waited_s": waited,
@@ -8964,14 +9114,30 @@ def _owner_turn_gate(meta, r):
                                         "sessions": [{"title": x["title"],
                                                       "outcome": "ended"} for x in rows],
                                         "observed": observed}}
-    grew = any(isinstance(before.get(x["title"]), int)
-               and isinstance(x["api_calls"], int)
-               and x["api_calls"] > before[x["title"]] for x in rows2)
+    grew = any(isinstance(b[0], int) and isinstance(x["api_calls"], int)
+               and x["api_calls"] > b[0]
+               or isinstance(b[1], int) and isinstance(x.get("tool_calls"), int)
+               and x["tool_calls"] > b[1]
+               or isinstance(b[2], (int, float)) and not isinstance(b[2], bool)
+               and isinstance(x.get("last_activity_at"), (int, float))
+               and not isinstance(x.get("last_activity_at"), bool)
+               and x["last_activity_at"] > b[2]
+               for x in rows2
+               for b in [before.get(x["title"], (None, None, None))])
     if grew:
         return {"pass": False, "refused": "owner_turn_live",
                 "payload": {"refused": "owner_turn_live", "observed": observed,
                             "waited_s": waited, "cancel": reports,
                             "live_sessions": [x["title"] for x in still_open]}}
+    if stopped:
+        # F5 (est-sy342.102): the stop-break truncated the window — the pass
+        # is true for the stop path (everything dies anyway) but the label
+        # must not claim an observation that never completed (hold
+        # 7542353791 F5: stop-break fell through to quiet_window).
+        return {"pass": True, "proof": {"proof": "stopped_before_bound",
+                                        "waited_s": waited,
+                                        "dialed": [x["title"] for x in rows],
+                                        "observed": observed, "cancel": reports}}
     return {"pass": True, "proof": {"proof": "quiet_window", "waited_s": waited,
                                     "dialed": [x["title"] for x in rows],
                                     "observed": observed, "cancel": reports,
@@ -8987,9 +9153,17 @@ def _owner_turn_refusal_text(ot, eclass):
                 "a blind re-drive would put a second writer into the lane "
                 "(owner_turn evidence_unreadable)")
     ob = p.get("observed") or {}
+    tools = ("; tool_call_count {} -> {}".format(ob.get("tool_calls_at_dial"),
+                                                 ob.get("tool_calls_after"))
+             if "tool_calls_at_dial" in ob else "")   # F1 (est-sy342.102)
+    hb = ("; heartbeat {} -> {}".format(
+              round(float(ob["heartbeat_at_dial"]), 1),
+              round(float(ob["heartbeat_after"]), 1))
+          if isinstance(ob.get("heartbeat_at_dial"), (int, float))
+          and isinstance(ob.get("heartbeat_after"), (int, float)) else "")
     return (f"{eclass or 'failed'} re-drive refused: the dead attempt's OWNER-SIDE turn is "
             f"still live in the owner process (api_call_count {ob.get('api_calls_at_dial')}"
-            f" -> {ob.get('api_calls_after')} across the {p.get('waited_s')} s proof "
+            f" -> {ob.get('api_calls_after')}{tools}{hb} across the {p.get('waited_s')} s proof "
             "window; the cancel dial's verdict rides the owner_turn payload). A blind "
             "re-drive would put a second writer into the same lane: the turn must end, "
             "or its row go quiet for owner_turn_proof_s, before attempt 2 enters.")
@@ -9032,6 +9206,8 @@ def _end_lane_turns(meta, node=None, index=None, why="kill"):
     if state != "ok" or not rows:
         return None
     reports = _turn_dial(meta, rows, home)
+    _stamp_kill_mirror(meta, reports, why)   # F7: the kill-site verdict is the
+                                             # gate's later proof for these skeys
     titles = [x["title"] for x in rows]
     log(run, ("item." if index is not None else "node.") + "turn_cancel",
         why=why, node=nid, index=index, dialed=titles, cancel=reports)
@@ -9042,8 +9218,11 @@ def _end_run_turns(meta, why="term"):
     """The runner-leaving half (est-sy342.5): every OPEN sessions row titled
     under this run's lanes gets the cancel before the runner goes — a turn
     that outlives `wf.py run` has nobody left to ever end it. The run segment
-    of the title is the join (the same LIKE scan _budget_refusal uses).
-    Best-effort on the term path: never raises."""
+    of the title is the join, as a prefix RANGE: the old `title LIKE
+    'wf:<run>:%'` form let LIKE's `_` match any byte (a sibling run
+    `wf:aaXbb:...` dialled by run `aa_bb`) and ignored case; the >= / <
+    bounds (the exact shape _lane_turn_rows uses; ':' + 1 == ';') admit this
+    prefix and nothing else. Best-effort on the term path: never raises."""
     run = meta.get("_run")
     if run is None:
         return
@@ -9051,13 +9230,15 @@ def _end_run_turns(meta, why="term"):
     if not db.exists():
         return
     import sqlite3
+    lo = f"wf:{Path(run).name}:"
     rows = None
     for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
                 rows = c.execute("select id, title from sessions where ended_at is null "
-                                 "and title like ?", (f"wf:{Path(run).name}:%",)).fetchall()
+                                 "and title >= ? and title < ?",
+                                 (lo, lo[:-1] + ";")).fetchall()
             finally:
                 c.close()
             break
@@ -9070,6 +9251,7 @@ def _end_run_turns(meta, why="term"):
     if not rows:
         return
     reports = _turn_dial(meta, rows, db.parent)
+    _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     log(run, "runner.turn_cancel", why=why,
         dialed=[x["title"] for x in rows], cancel=reports)
 
@@ -11492,6 +11674,15 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         try: os.unlink(report_path)
         except OSError: pass
         bk = _bank_the_corpse(run, node, index, child.get("attempt"), out)   # #131
+        # est-sy342.102 F8 (carry of est-sy342.5 F8): the boot/revive reaper's
+        # wall kill is a kill site like run_child's — the adopted CLI dies at
+        # its re-armed wall while its OWNER-SIDE turn keeps billing. Dial the
+        # merged cancel here, by the spawn record's own skey; like the bank, a
+        # failed dial never changes the timeout verdict.
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="adopt_wall_kill")
+        except Exception:
+            pass
         if bk:
             evd["banked"] = bk
         # E24 (bd_2026-11-13-42t): the adopted death names the same account —
@@ -13616,6 +13807,10 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     backoff = _retry_conf_params(meta)[0]
     cap = _retry_caps(node)[0]   # hw-23c: author-tunable (default 2 = today's law)
     attempts_log = list(r.get("attempts_log") or [])   # est-ja41: inherited park history
+    ot_proof = None   # est-sy342.102 F3: the last gate pass's proof — the
+                      # attempts_log entry and the merged record must carry it
+                      # like the bounded ladder's three carriers (hold
+                      # 7542353791 F3), not only the node.retrying event
     ladder_attempts = 0
     # est-9ceqc: seed the ladder's own counter from the persisted per-node count —
     # a boot that finds a spent cap re-spawns zero, so restarts cannot amplify
@@ -13654,7 +13849,11 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
         blocked = not _claim_retry_budget(meta)
         attempts_log.append({"attempt": len(attempts_log),
                              "error_class": r["error_class"], "at": now(),
-                             **_attempt_counts(run, r)})
+                             # est-sy342.102 F3: the proof rides the ledger entry
+                             # too — the same carrier the bounded ladder's retry
+                             # entry takes (est-sy342.5, hold 7542353791 F3).
+                             **_attempt_counts(run, r),
+                             **({"owner_turn": ot_proof} if ot_proof else {})})
         ladder_attempts += 1   # est-ja41: THIS ladder's own attempt counter —
                                # a spent budget still counts for the demote
                                # trigger, same as pre-fix
@@ -13711,6 +13910,10 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
                                    prior_attempts_log=attempts_log)
             _retry_window_keep(meta, wkey, _ret)   # est-9ceqc: the banner ledger takes over
             return _ret
+    if ot_proof:
+        r["owner_turn"] = ot_proof   # est-sy342.102 F3: the proof is true of the
+                                     # RUN — the merged record carries it, as the
+                                     # bounded ladder's winner record does
     _merge_attempts(r, attempts_log)
     # est-ja41: transport_exhausted is the LADDER's own verdict — "this
     # ladder spent its respawns on the same dead model". An inherited park
@@ -14128,12 +14331,125 @@ def _bounded_retry_tuned(meta, r, respawn, ev, ev_kw, node=None, index=None, cap
             return r
     return r
 
+
+def _front_gate_prior_attempt(run, nid, index):
+    """B1 (est-sy342.102, hold 7562226810): positive evidence that THIS run
+    holds a prior attempt for (node nid, fan index or None) — the ONLY thing
+    that lets the front gate fail closed on an UNREADABLE authority. An
+    unreadable state.db proves no OPEN row (its SELECTs raise), and a first
+    spawn has nothing to fence: refusing one strands a fresh node behind a
+    stub-seated or corrupt authority (the hosted ps8i9 / 3acn / sched_live
+    reds). B2 (hold 7563712027): this check gates the WHOLE front gate — the
+    caller evaluates it FIRST and never opens state.db without a prior
+    attempt, so a first spawn pays no lock-retry ladder even when the
+    authority deterministically raises (legI's stub schema). The carriers are
+    the ones the hold names, read off the run's own durable surface: a
+    committed node/item record, its redrive-history
+    archive (the persisted attempts_log lines), or a started event. Started
+    matching follows the writers' order: a fan item's own item.started lands
+    INSIDE spawn(), after the gate, so ANY matching item.started is a prior
+    generation; a solo node's node.started lands at 14511 BEFORE the ladder
+    chain, so only a SECOND row — a prior generation beside this drive's own —
+    proves a re-drive. A missing events.jsonl means nothing ever started; any
+    other read error fails closed (the ladder law keeps its teeth)."""
+    nodes = Path(run) / "nodes"
+    stem = nid if index is None else f"{nid}.{index}"
+    try:
+        if (nodes / f"{stem}.json").exists() or \
+                (nodes / f"{stem}.redrive-history.jsonl").exists():
+            return True
+    except OSError:
+        return True
+    started = "node.started" if index is None else "item.started"
+    starts = 0
+    try:
+        for row in wfcommon.iter_event_rows(run):
+            if row.get("event") == started and row.get("node") == nid and (
+                    index is None or row.get("index") == index):
+                starts += 1
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return starts >= (1 if index is not None else 2)
+
+
+def _redrive_front_gate(meta, kind, ident, node):
+    """H2 (est-sy342.102, hold 7560026941): boot, wait and amend re-drives all
+    enter the ladder chain through the plain spawn() at the head of
+    _drive_retry_ladders — the owner-turn gate inside the two ladders fences
+    only a LADDER's own respawn, so a re-drive's FIRST spawn entered the lane
+    ungated beside a still-billing owner-side turn from a PRIOR attempt (the
+    reviewer's f2_probe: one spawn, gate_calls [], cancel dials []). Before
+    the first spawn, probe the node's session-row family on BOTH skey bases
+    (the reader law: a re-drive's new spawn mints a fresh nonce, so the prior
+    attempt's rows sit on a DIFFERENT base under the same node prefix; a
+    fan-out re-drive spans bases) and take the SAME gate before the spawn.
+    An in-run re-drive is untouched: its kill-site dial already ended (or
+    mirrored) the prior row, so the probe finds nothing open and the chain
+    proceeds exactly as today. No prior open row, or no authority at all:
+    the spawn proceeds as today, no claim stamped (the R4/R5 law). B1 (hold
+    7562226810): an UNREADABLE authority alone refuses only a drive the run
+    positively holds a prior attempt for — _front_gate_prior_attempt — since
+    unreadable SELECTs prove no open row, and failing a FRESH spawn closed
+    over e.g. a schema-mismatched state.db strands nodes that never had an
+    attempt (the hosted ps8i9 / 3acn / sched_live reds). A turn that cannot be proven ended refuses typed as
+    `precondition` (the hw-sq1 never-spawned shape: attempts 0, never
+    retried) with node.retry_refused and the owner_turn payload; the retry
+    budget is never drawn. Returns the refusal record, or None to let the
+    ladder chain proceed."""
+    nid = (ident or {}).get("node")
+    if not (isinstance(nid, str) and nid):
+        return None
+    run = meta["_run"]
+    index = (ident or {}).get("index")
+    # B2 (hold 7563712027): the prior-attempt check gates the WHOLE front gate.
+    # Without positive evidence of a prior attempt the drive is origin/main's
+    # first-spawn path: state.db is NEVER opened, so an authority that raises
+    # deterministically (legI's stub schema) costs the fresh spawn nothing —
+    # no ro open, no 12 x 50 ms lock-retry ladder, no sleep.
+    if not _front_gate_prior_attempt(run, nid, index):
+        return None
+    home = Path(_node_route_home(node))
+    for prefix in wfcommon.skey_node_prefixes(Path(run).name, nid):
+        fam = prefix + (f"{index}:" if index is not None else "")
+        rows, state = _lane_turn_rows(fam, home)
+        if state == "absent":
+            return None                        # honest absence: today's path
+        if state != "ok" or rows:
+            # B1 (hold 7562226810): `unreadable` reaches here only when the
+            # run positively holds a prior attempt — the ladder law's
+            # fail-closed half.
+            ot = _owner_turn_gate(meta, {"skey": fam, "profile_home": str(home)})
+            if not ot["pass"]:
+                entry = _owner_turn_entry({"error_class": "precondition"}, ot)
+                log(run, kind + ".retry_refused", error_class="precondition",
+                    reason=_owner_turn_refusal_text(ot, "precondition"),
+                    owner_turn=dict(ot.get("payload") or {}, refused=ot["refused"]),
+                    **(ident or {}))
+                return {"status": "failed", "error_class": "precondition",
+                        "error": _owner_turn_refusal_text(ot, "precondition"),
+                        "retry_refused": ot["refused"],
+                        "owner_turn": dict(ot.get("payload") or {}),
+                        "attempts_log": [entry], "attempts": 0, "ms": 0}
+            log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
+                **(ident or {}))      # the fence ran and passed — evidence,
+            # not a silent spawn (R8's law for the in-ladder gate)
+    return None
+
+
 def _drive_retry_ladders(meta, spawn, kind, ident, node, cancel=None):
     """The ONE four-rung ladder chain (est-t0vz park, transient, hw-23c
     bounded, #61 quiesce): the fan-out item worker and the solo branch
     hand-inlined identical copies. `ident` is every rung's ev_kw (read-only
     there) and feeds the bounded ladder's index (absent on a solo node);
-    `cancel` (wf159c finding 3) rides park/transient."""
+    `cancel` (wf159c finding 3) rides park/transient. est-sy342.102 H2: the
+    chain FRONT-gates the first spawn when the node's session-row family
+    still carries an OPEN row of a prior attempt — a re-drive is exactly as
+    fenced as a ladder respawn."""
+    refusal = _redrive_front_gate(meta, kind, ident, node)
+    if refusal is not None:
+        return refusal
     r = _ratelimit_park(meta, spawn(), spawn, kind, ident, node=node, cancel=cancel)
     r = _transient_retry(meta, r, spawn, kind, ident, node=node, cancel=cancel)
     r = _bounded_retry_tuned(meta, r, spawn, kind, ident, node=node, index=ident.get("index"))

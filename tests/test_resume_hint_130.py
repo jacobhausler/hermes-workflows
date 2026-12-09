@@ -50,8 +50,16 @@ def mk(run_id, nodes, **meta):
     shutil.rmtree(r, ignore_errors=True)
     (r / "nodes").mkdir(parents=True); (r / "gates").mkdir()
     (r / "graph.json").write_text(json.dumps({"name": run_id, "nodes": nodes}))
+    # est-sy342.102 H1: dead_session_102 leaves an UN-ENDED row, so the
+    # re-drives cross the owner-turn gate; this file's law is the hint
+    # SHAPE, not the window width. Pin it short — at 0.5 s the seconds-old
+    # dead row rides the honest gateway_absent pass instead of paying the
+    # unset default (2 x core heartbeat cadence + 15, floor 135 s), which
+    # would push the file past suite.py's 240 s per-file cap (the hosted
+    # per-file kill on 8da4f100; same cure as test_resume_fresh_session_102).
     m = {"hermes_bin": FAKE, "concurrency": 4, "node_timeout": 30,
-         "retry_backoff": [0.05, 0.1]}; m.update(meta)
+         "retry_backoff": [0.05, 0.1],
+         "owner_turn_proof_s": 0.5}; m.update(meta)
     (r / "run.json").write_text(json.dumps(m))
     return r
 
