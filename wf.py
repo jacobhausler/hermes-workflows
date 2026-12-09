@@ -8408,11 +8408,17 @@ def _lane_turn_rows(skey, home=None):
     if not db.exists():
         return None, "absent"
     rows = None
-    for _try in range(4):
+    for _try in range(12):
         # A ro reader on a writer's hot journal raises INSTANTLY (the 0.5 s
         # busy timeout does not cover it — the same law _session_has_messages
         # degrades on). A momentary lock is NOT the absence of the authority:
-        # retry briefly, and only then report the honest `unreadable`.
+        # retry briefly, and only then report the honest `unreadable`. A
+        # BILLING turn re-creates that hot journal every write (estate gateways
+        # commit session rows every few seconds; the fake holder every 20 ms),
+        # so the bound is sized to catch a between-commits instant, not one
+        # coin-flip look — four 50 ms looks once misread a live turn as an
+        # unreadable authority, which refuses (fail-closed stays true) but
+        # names the wrong reason.
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
@@ -8610,7 +8616,7 @@ def _end_run_turns(meta, why="term"):
         return
     import sqlite3
     rows = None
-    for _try in range(4):        # same hot-journal law as _lane_turn_rows
+    for _try in range(12):      # same hot-journal law as _lane_turn_rows
         try:
             c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
             try:
