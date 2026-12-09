@@ -6965,6 +6965,13 @@ def act_redrive(args):
 # reports a typed held row (door-wait vs seat-wait vs dedup) instead of a
 # doomed run directory.
 DISPATCH_GATE_MARGIN_S = 15.0    # spawn + I/O slack on top of the park budget
+DISPATCH_SEAT_REFRESH_S = 1.5    # min gap between the batch's in-child seat
+# re-reads (est-sy342.108). It matches the gate's own default probe spacing:
+# the fan refreshes its pressure picture at most as often as the gate would
+# tolerate a probe. Re-reading after EVERY admitted item was one subprocess
+# launch per admission for one picture of a slowly-moving pool; between
+# refreshes the fan rides the last honest view, and each item's own runner
+# still meters admission through the same gate.
 
 def _dispatch_gate_child(req):
     """Ask the runner's own admission code (the `dispatch-gate` arm beside this
@@ -7164,29 +7171,35 @@ def act_dispatch(args):
     parked = {"waited_s": 0.0, "outcome": None}
     door_blocked = seat_blocked = False
     door_err = None
+    last_seat_read = 0.0     # cadence clock for the fan's seat re-reads
     door = _common.door_view(_common.door_ledger_path())
     seats_view = None
     probe, probe_why = _dispatch_gate_child({"wait_s": 0.0})
     if probe is None and probe_why != "absent":
         # A dead probe is not an empty pool and never an admission: refuse the
         # whole call, having launched nothing, rather than guess pressure.
+        # No WORKFLOW_DOOR=off advice here (est-sy342.108): the probe child
+        # spawns unconditionally whenever dispatch runs — the knob changes
+        # what the child REPORTS, never whether the gate read happens, so it
+        # is not a way around a broken probe.
         return {"error": "dispatch could not read the admission gate: the "
                         f"`wf.py dispatch-gate` probe failed ({probe_why}); "
-                        "nothing was launched — re-dispatch, or bypass the gate "
-                        "read with WORKFLOW_DOOR=off",
+                        "nothing was launched — re-dispatch",
                 "error_type": "dispatch_gate"}
 
     def _seat_state(pr):
         """Apply one probe answer to the seat view. `pr` None (a probe that died
         mid-batch) KEEPS the last honest numbers: inventing room would report an
         admission the pool may not have, and each item's own runner still meters
-        admission through the same gate."""
-        nonlocal seat_blocked, seats_view
+        admission through the same gate. Every fresh view also restarts the
+        cadence clock the fan loop re-reads on."""
+        nonlocal seat_blocked, seats_view, last_seat_read
         if pr is None:
             return
         seats_view = pr.get("seats")
         cap = (seats_view or {}).get("cap")
         seat_blocked = bool(cap) and ((seats_view or {}).get("live") or 0) >= cap
+        last_seat_read = time.monotonic()
 
     if probe is not None:
         _seat_state(probe)
@@ -7213,15 +7226,27 @@ def act_dispatch(args):
                 "wait_s": max(0.25, deadline - time.monotonic()),
                 "park_dir": str(gd),
                 "park_name": f"dispatch:{batch_id}"})
-            parked["waited_s"] = round(time.monotonic() - t0, 2)
+            span = round(time.monotonic() - t0, 2)
             door = _common.door_view(_common.door_ledger_path())
             if pr is None:
                 # The park child died: the batch stays held (nothing was
-                # launched), and the row's detail names the real cause.
+                # launched), and the row's detail names the real cause. The
+                # door-side span is the ONLY number there is for a dead
+                # child, so it is honestly reported under a probe-failed
+                # outcome rather than dressed up as a gate measurement.
                 parked["outcome"] = "probe-failed"
+                parked["waited_s"] = span
                 door_err = f"dispatch-gate probe failed ({why})"
             else:
                 pk = pr.get("park") or {}
+                # Carry the GATE's own measurement (est-sy342.108): the
+                # door-side span includes the child LAUNCH (~0.4 s on a cold
+                # interpreter) and would bill that latency to the park. Fall
+                # back to the span only when the answer lacks the field.
+                pw = pk.get("waited_s")
+                parked["waited_s"] = (round(float(pw), 2)
+                                      if isinstance(pw, (int, float))
+                                      and not isinstance(pw, bool) else span)
                 door_err = pk.get("detail")
                 _seat_state(pr)                    # the wait may have freed seats
                 parked["outcome"] = pk.get("outcome") or "refused"
@@ -7304,8 +7329,13 @@ def act_dispatch(args):
         else:
             row.update(run_id=out.get("run_id"), state="admitted")
             counts["admitted"] += 1
-            if probe_available:
-                # this launch may have filled the pool: re-read, in a child
+            if (probe_available
+                    and time.monotonic() - last_seat_read >= DISPATCH_SEAT_REFRESH_S):
+                # this launch may have filled the pool: re-read, in a child,
+                # on the bounded cadence (est-sy342.108 — NOT one probe child
+                # per admitted item). Items admitted between refreshes ride
+                # the last honest view; their own runners still meter
+                # admission through the same gate.
                 _seat_state(_dispatch_gate_child({"wait_s": 0.0})[0])
         rows.append(row)
 
