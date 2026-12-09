@@ -5919,6 +5919,19 @@ def act_steer(args):
     with _graph_lock(r):
         _stale = _revision_cas(r, args)
         if _stale:
+            if pushed is not None:
+                # est-sy342.81 item 1: an amend moved the head while the push
+                # was in flight. The CAS law still refuses the write — nothing
+                # lands — but the bare refusal hid the one inference the caller
+                # needs: a timed-out push may already have reached the live
+                # child, and the line was NOT queued. Say exactly what the
+                # caller may (and may not) conclude.
+                _stale["note"] = (
+                    "a steer push was tried before this refusal and the line "
+                    "was NOT queued; "
+                    + ("the timed-out push may have reached the live child"
+                       if pushed.get("timed_out")
+                       else "the push did not deliver"))
             return _stale
         with open(r / "inbox.jsonl", "a") as f:
             f.write(json.dumps({"node": node["id"], "text": args.get("text", ""),
@@ -5939,6 +5952,17 @@ def act_steer(args):
         delivery = (f"queued; the running child will pull it at its next inbox call "
                     f"— no delivery guarantee; anything it does not pull is baked "
                     f"into the next spawn of {node['id']}")
+        if pushed is not None and pushed.get("reason"):
+            # est-sy342.81 item 3: the event already records why a TRIED push
+            # did not deliver; the reply must carry it too, so the caller sees
+            # why the live path was not taken without opening events.jsonl.
+            # B1 (verdict 7540452481): a TIMED-OUT push may also have landed
+            # (steer_push's contract, the R4 comment above, and this PR's
+            # item-1 note) — the reply must not claim the line vanished.
+            delivery += (" — push timed out — it may have reached the live child "
+                         "(a repeated line is harmless); push_reason: "
+                         if pushed.get("timed_out")
+                         else " — push tried, not delivered; push_reason: ") + pushed["reason"]
         if node["id"] not in byid:
             # bd_2026-11-13-oaro (O-9): an amended-away node has no scheduled
             # next spawn — the live child's pull is the only channel, and the
