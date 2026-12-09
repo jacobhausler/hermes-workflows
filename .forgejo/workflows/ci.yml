@@ -79,7 +79,7 @@ jobs:
       - name: Publish the shard ledger (pass or fail)
         if: always()
         env:
-          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
+          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
           set -eu
           D="ci-out-shard-${{ matrix.shard }}"
@@ -149,7 +149,7 @@ jobs:
         # A lane that never published leaves no dir, which the merge reports
         # as missing — the fan-in still refuses a partial run.
         env:
-          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
+          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
           set -eu
           BASE="$GITHUB_SERVER_URL/api/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
@@ -192,7 +192,7 @@ jobs:
       - name: Drop this run's ledgers (green only)
         if: success()
         env:
-          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
+          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
           curl -s -o /dev/null -w "drop $GITHUB_RUN_ID: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" \
             "$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}/generic/$LEDGERS/$GITHUB_RUN_ID"
@@ -200,7 +200,7 @@ jobs:
       - name: Sweep ledgers older than a day
         if: always()
         env:
-          FJ: ${{ secrets.FJ_ESTATE_TOKEN }}
+          FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
           set -u
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
