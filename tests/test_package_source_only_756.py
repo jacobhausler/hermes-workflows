@@ -279,6 +279,17 @@ def main():
         _pin_inner_build = '_x = (BUILD / "scripts") / "sy34287_missing.py"\n'
         assert script_deps(_pin_inner_build) == ["scripts/sy34287_missing.py"], _pin_inner_build
         print("PASS pin: unguarded inner-wrap join on the BUILD base is a dependency")
+        # est-sy342.100 item 5: the twin the set was missing. The guard exemption
+        # must follow the guard, not the wrapping: the #884 spelling BEHIND the
+        # checkout guard is the exact shape the shipped tests grew (guarded,
+        # parenthesized), and it may not count as a dependency. Without this leg
+        # the whole-wrap pass and the unguarded inner pass left the guarded INNER
+        # join — the shipped spelling — unpinned: a cure that exempted only
+        # `ROOT / "scripts" / "x"` behind a guard would have passed every other
+        # leg above.
+        _pin_guarded_inner = 'if (ROOT / ".git").exists():\n    _x = (ROOT / "scripts") / "sy34287_missing.py"\n'
+        assert script_deps(_pin_guarded_inner) == [], _pin_guarded_inner
+        print("PASS pin: guarded inner-wrap join (the #884 spelling behind the guard) passes")
         assert (script_deps('_x = ROOT / "scripts" / "sy34287_missing.py"\n')
                 == script_deps(_pin_unguarded))
         print("PASS pin: the exemption is the guard, not the parentheses")
