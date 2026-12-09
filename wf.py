@@ -673,8 +673,11 @@ def _fold_redrive_history(rec, run, stem):
     return rec
 
 
-def _stamp_served(meta, result, node=None):
-    """Commit actual child seat truth, never the requested alias. No row means unknown."""
+def _stamp_served(meta, result, node=None, index=None):
+    """Commit actual child seat truth, never the requested alias. No row means unknown.
+    `index` is the fan-out item position (est-orcj9.290 B2): it rides the
+    node.route_challenge event so two items sharing one def yield two
+    distinguishable events."""
     # est-wqml6: settle-time child telemetry join by the spawn env key,
     # fail-open on every path (man page: node_telemetry.py). Folded FIRST so
     # every settle outcome, including the early refusals below, consumes the
@@ -737,13 +740,12 @@ def _stamp_served(meta, result, node=None):
                       error_class="forbidden_model")
         return result
     if node:   # #25: the committed node def, never stored in a child record.
-        # est-orcj9.290: a post-completion challenge now VOIDs the contradicted
-        # proof the moment it stamps its note (the opt-out's own posture), so
-        # capture the proof BEFORE the call: the billing-evidence leg below must
-        # still run for a challenged node (est-2ek.1.774's billed_models rides the
-        # record) and the mid-session probe must still get its turn when the FINAL
-        # row matched the pin.
-        _proof = node.get("route_verified")
+        # est-orcj9.290 B2: a post-completion challenge does NOT void the def —
+        # the note on the record is the void (per item). The opt-out still drops
+        # the proof from the def (main's posture), so the billing-evidence leg
+        # below reads the def AFTER the hold: it runs for a challenged node
+        # (est-2ek.1.774's billed_models rides the record) and skips an opted-out
+        # one byte-identically.
         result = _route_hold(result, node)
         # #116: the substituted node's served substrate is the engine's declared
         # fallback, not a false mismatch: the hold passed above because route_verified
@@ -753,7 +755,7 @@ def _stamp_served(meta, result, node=None):
             result["substrate_substituted"] = stamp
             if not result.get(SUBSTRATE_DISCLOSURE_KEY):
                 result[SUBSTRATE_DISCLOSURE_KEY] = substrate_disclosure_text(stamp)
-        if _proof and result.get("status") in ("done", "partial") and skey:
+        if node.get("route_verified") and result.get("status") in ("done", "partial") and skey:
             # sessions.model is only the FINAL route. Core's per-call usage table
             # preserves every main-loop model even when a later --continue switches
             # back to the pin. Auxiliary tasks are not this node's served route.
@@ -788,6 +790,7 @@ def _stamp_served(meta, result, node=None):
         # lifecycle wake, because the record says DONE with the note on it.
         if result.get("route_challenge") and node.get("id"):
             log(meta["_run"], "node.route_challenge", node=node["id"],
+                **({"index": index} if index is not None else {}),
                 error_class="route_unavailable", error=result["route_challenge"])
     return result
 
@@ -12635,8 +12638,10 @@ def _route_hold(result, node=None, final_served=None):
     POST-COMPLETION contradiction no longer discards artifact-backed completed
     work — the done/partial status and the harvest ride on, the node record
     carries the challenge verbatim as `route_challenge`, and the contradicted
-    proof drops exactly as the opt-out drops it (one `_route_hold`, so the
-    re-drive probe cannot re-fire). The pre-spawn face — submit refusal, the
+    proof STAYS on the def: the void is per record, via the note — a fan-out
+    commits every item through one shared def, and a pop at the first challenge
+    would silence all siblings (B2). A re-drive re-fires the same note. The
+    pre-spawn face — submit refusal, the
     #641 re-drive refusal, the #483 expressibility refusal — stays fail-closed
     byte-identically: a death the author can still avoid costs nothing, while a
     post-completion hold that terminalizes has already billed the work. The
@@ -12678,8 +12683,11 @@ def _route_hold(result, node=None, final_served=None):
         f"The completed work is COMMITTED with this note; to make a re-drive die "
         f"on the route again, delete the node record first, or amend to a route "
         f"you accept falling back on (require_route: false).")
-    node.pop("route_verified", None)      # est-orcj9.290: like the opt-out, the contradicted
-                                          # proof is void going forward — no re-fire on re-drive
+    # est-orcj9.290 B2: the def is NOT popped — a fan-out commits every item
+    # through ONE shared def (wf.py 14028), so popping it at the first challenge
+    # voided the proof for all siblings (their contradictions committed silent).
+    # The void is per RECORD: the note rides the record, a re-drive re-fires the
+    # same note, and a runner restart reloads graph.json with the proof anyway.
     return result
 
 def _bounded_retry(meta, r, respawn, ev, ev_kw, node=None, index=None):
@@ -14025,7 +14033,7 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
                 except Exception as e:
                     r = {"status": "failed", "error": f"worker crashed: {type(e).__name__}: {e}",
                          "error_class": "crashed", "ms": 0}
-                r = _stamp_served(meta, r, node)   # dad50be0: per-item seat truth; forbidden served model -> failed
+                r = _stamp_served(meta, r, node, index=i)   # dad50be0: per-item seat truth; forbidden served model -> failed
                 with lock:
                     if "attempts" not in r:
                         last_spawn = r.get("spawn")

@@ -99,8 +99,8 @@ check("H3 no opt-out: mismatch challenges the committed record, keeps it DONE",
       r3.get("status") == "done"
       and "route_unavailable: node billed 'model-elsewhere'" in (r3.get("route_challenge") or "")
       and "error_class" not in r3, r3)
-check("H3 the challenge voids the contradicted proof on the def (the opt-out's own posture)",
-      "route_verified" not in _h3def, _h3def)
+check("H3 the challenge LEAVES the proof on the def (B2: the void is per record, the note)",
+      _h3def.get("route_verified") == PIN, _h3def)
 r4 = wf._route_hold({"status": "done", "served_model": PIN}, dict(BASE_NODE))
 r5 = wf._route_hold({"status": "done", "served_model": None}, dict(BASE_NODE))
 check("H3 matching served passes; unknown (None) still never counted",

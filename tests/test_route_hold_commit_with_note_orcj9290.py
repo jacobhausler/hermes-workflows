@@ -9,8 +9,7 @@ Law pinned (operator ruling recorded on the row):
   C1  _route_hold with `route_verified` baked, a contradictory billed
       served_model, and NO require_route key: the completed status rides, the
       record carries the challenge note verbatim as `route_challenge`, and the
-      contradicted proof is dropped from the def exactly like the opt-out drops
-      it (a re-drive cannot re-fire the challenge).
+      proof STAYS on the def — the void is per record, the note (B2).
   C2  a `partial` harvest takes the same commit-with-note (the harvest and its
       death cause ride untouched beside the note).
   C3  the incident shape end-to-end through the REAL runner: the child bills
@@ -89,10 +88,10 @@ check("C1 the note carries the #25 challenge text verbatim",
       isinstance(r.get("route_challenge"), str)
       and "route_unavailable: node billed 'model-elsewhere'" in r["route_challenge"]
       and PROOF in r["route_challenge"], r)
-check("C1 the contradicted proof is dropped from the def (opt-out posture)",
-      "route_verified" not in node, node)
+check("C1 the contradicted proof STAYS on the def (B2: the void is per record, the note)",
+      node.get("route_verified") == PROOF, node)
 r2 = wf._route_hold(dict(r), node)
-check("C1 idempotent: a second hold on the dropped proof adds nothing",
+check("C1 stable: a second hold on the same contradiction re-fires the SAME note",
       r2 == r and r2["status"] == "done", r2)
 
 # ---- C2: partial harvest rides too, death cause untouched ---------------------------
@@ -214,14 +213,54 @@ check("C3b the note names BOTH the final and the off-route mid-session model",
       "final served_model 'model-pinned'" in res_b.get("route_challenge", "")
       and "mid-session call billed 'aux-fallback'" in res_b.get("route_challenge", ""),
       res_b.get("route_challenge"))
-check("C3b the challenge voids the proof (no re-fire on the next observed row)",
-      "route_verified" not in node_b, node_b)
+check("C3b the challenge leaves the def's proof intact (B2: per-record void; re-fire = same note)",
+      node_b.get("route_verified") == PROOF, node_b)
 chal_b = [json.loads(l) for l in (run_b / "events.jsonl").read_text().splitlines()
           if json.loads(l).get("event") == "node.route_challenge"]
 check("C3b the settle seam logs ONE event carrying the verbatim note",
       len(chal_b) == 1 and chal_b[0].get("node") == "a"
       and chal_b[0].get("error_class") == "route_unavailable"
       and chal_b[0].get("error") == res_b["route_challenge"], chal_b)
+
+# ---- C5: two fan-out items through ONE shared def (est-orcj9.290 B2) -------------
+# Every item of a fan-out commits through the same node def (wf.py 14028), so the
+# challenge must void the proof PER ITEM (the note on the record), never on the
+# shared def: at the pre-fix head the first item's pop left item 1 a silent clean
+# done that was billed off-route (reviewer probe_fanout_shared_def.py).
+answer_c = door.act_run({"graph": {"name": "rh290c", "nodes": [pinned()]}})
+run_c = HOME / "runs" / answer_c.get("run_id")
+def_c = copy.deepcopy(json.loads((run_c / "graph.json").read_text())["nodes"][0])
+db = sqlite3.connect(HOME / "state.db")
+db.execute(SESSIONS_DDL); db.execute(USAGE_DDL)
+db.executemany("insert into sessions (id,title,model,billing_provider,api_call_count,started_at) "
+               "values (?,?,?,?,?,?)", [
+    ("seedc0", "wf:rh290c:a:aa00aa00", "model-elsewhere", "vendor-x", 1, 1.0),
+    ("seedc1", "wf:rh290c:a:bb00bb00", "model-elsewhere", "vendor-x", 1, 2.0)])
+db.executemany("insert into session_model_usage values (?,?,?,?,?)", [
+    ("seedc0", "model-elsewhere", "vendor-x", "", 1),
+    ("seedc1", "model-elsewhere", "vendor-x", "", 1)])
+db.commit(); db.close()
+item_recs = []
+for ix in (0, 1):
+    item_recs.append(wf._stamp_served({"_run": run_c}, {"status": "done", "skey": f"wf:rh290c:a:{'aa00aa00' if ix == 0 else 'bb00bb00'}",
+                                                       "output": {"v": ix}}, def_c, index=ix))
+check("C5 item 0 commits DONE with the note and its billed_models",
+      item_recs[0].get("status") == "done"
+      and "route_unavailable: node billed 'model-elsewhere'" in (item_recs[0].get("route_challenge") or "")
+      and item_recs[0].get("billed_models") == ["model-elsewhere"], item_recs[0])
+check("C5 item 1 KEEPS the shared def's proof: its own challenge, same note, own billed_models",
+      item_recs[1].get("status") == "done"
+      and "route_unavailable: node billed 'model-elsewhere'" in (item_recs[1].get("route_challenge") or "")
+      and item_recs[1].get("billed_models") == ["model-elsewhere"]
+      and item_recs[1]["route_challenge"] == item_recs[0]["route_challenge"], item_recs[1])
+check("C5 the shared def is untouched: the challenge voids per record, never on the def",
+      def_c.get("route_verified") == PROOF, def_c)
+chal_c = [json.loads(l) for l in (run_c / "events.jsonl").read_text().splitlines()
+          if json.loads(l).get("event") == "node.route_challenge"]
+check("C5 ONE event per challenged item, each carrying its own index",
+      len(chal_c) == 2 and [e.get("index") for e in chal_c] == [0, 1]
+      and all(e.get("node") == "a" and e.get("error_class") == "route_unavailable"
+              and e.get("error") == item_recs[0]["route_challenge"] for e in chal_c), chal_c)
 
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
