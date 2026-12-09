@@ -6,9 +6,14 @@ RED on origin/main (5e04d8c3): both markers —
       printed session ID ...; do not resend the work."
   NOT_SENT:     "Gateway disconnected before the request was sent; nothing
       was sent."
-(verbatim core hermes_cli/gateway_client.py; reaching the runner as the
-oneshot escalation line, rc=1) — classified `unknown`: the word "do not
-resend the work" erased into the same bucket as any prose death. The banked
+(verbatim core hermes_cli/gateway_client.py) — classified `unknown`: the word
+"do not resend the work" erased into the same bucket as any prose death. The
+real death capture is the core's oneshot failure line: gateway_chat.py's
+launch_from_args catches GatewayClientError and failed() prints
+"Error: " + message to stderr (rc=1) — the "hermes -z: agent failed:" prefix
+occurs nowhere in the installed core, so the U legs run on the seat's real
+captured bytes (FIELD_CAPTURE below, verbatim a seat run's node log), not on
+a synthetic prefix. The banked
 fixture on the bead (its durable fixture directory) measured the
 disease at this head against a real gateway simulator: the Q4 ladder
 re-drove while the prior gateway session still lived (3 spawns, 3 live
@@ -55,6 +60,17 @@ DISCONNECTED = ("Gateway disconnected; turn outcome is unknown. Resume the print
                 "session ID to check whether it completed or was interrupted; do not "
                 "resend the work.")
 NOT_SENT = ("Gateway disconnected before the request was sent; nothing was sent.")
+# The core's REAL death bytes (gateway_chat.py failed() -> "Error: " + message,
+# stderr, rc=1). FIELD_CAPTURE is verbatim this seat's
+# workflows/20261201-002638-zap-restart-20261201-rec/logs/verify.a1.log (the
+# sibling VER.a0.log differs only in the session id).
+DISC_ERR = "Error: " + DISCONNECTED
+NOTS_ERR = "Error: " + NOT_SENT
+FIELD_CAPTURE = ("Session local-0555923f44af795e1d4ef069788079657671b7a776a653cb"
+                 "3b6be71150daccbc found but has no messages. Starting fresh.\n"
+                 + DISC_ERR + "\n\n"
+                 "session_id: local-0555923f44af795e1d4ef069788079657671b7a776a65"
+                 "3cb3b6be71150daccbc\n")
 ESCALATION = "hermes -z: agent failed: " + DISCONNECTED
 
 fails = total = 0
@@ -175,12 +191,37 @@ def leg(home, title, wake=None, sock=None, wait=None):
 
 
 # ---- U: the verbatim death words split into typed classes (RED at main: unknown) ----
-cls, marker = wf._classify_rc_output(ESCALATION)
-check("the DISCONNECTED marker line classifies viewer_disconnect (not 'unknown')",
+# Driven from the REAL captured bytes: the installed core prints the death as
+# "Error: " + marker sentence (gateway_chat.py failed()); a real node log
+# shaped like FIELD_CAPTURE is the disease this lane must clear, and it read
+# `unknown` at the held head. The bare-sentence and marker-prefix shapes are
+# typed too: the sentences are the class, wherever they sit in the capture.
+cls, marker = wf._classify_rc_output(FIELD_CAPTURE)
+check("the four-line field capture (Error: + DISCONNECTED) classifies viewer_disconnect "
+      "(not 'unknown')",
       cls == "viewer_disconnect", f"got {cls!r} marker={marker!r}")
+cls_n, _ = wf._classify_rc_output("tool chatter before the death\n" + NOTS_ERR)
+check("the core's Error: + NOT_SENT capture classifies not_sent (the split survives "
+      "the real print path)",
+      cls_n == "not_sent", f"got {cls_n!r}")
+cls_b, _ = wf._classify_rc_output("Session local-x found but has no messages. Starting fresh.\n"
+                                  "output line\n" + DISCONNECTED + "\n")
+check("the DISCONNECTED sentence typed wherever it sits in the merged capture "
+      "(no Error: prefix needed)",
+      cls_b == "viewer_disconnect", f"got {cls_b!r}")
+cls_m, _ = wf._classify_rc_output(ESCALATION)
+check("the marker-line shape still splits (the -z escalation prefix, if a core "
+      "ever prints it, keeps its rung)",
+      cls_m == "viewer_disconnect", f"got {cls_m!r}")
 cls2, _ = wf._classify_rc_output("hermes -z: agent failed: " + NOT_SENT)
 check("the NOT_SENT marker line classifies not_sent (the core's split survives)",
       cls2 == "not_sent", f"got {cls2!r}")
+cls_u, _ = wf._classify_rc_output("Error: something odd happened")
+check("an unrelated Error: death still lands 'unknown' (no over-match)",
+      cls_u == "unknown", f"got {cls_u!r}")
+cls_l, _ = wf._classify_rc_output("Error: Gateway disconnected while the operator watched")
+check("'gateway disconnected' alone (neither marker clause) stays 'unknown'",
+      cls_l == "unknown", f"got {cls_l!r}")
 check("not_sent rides the transient ladder (its own words prove nothing was sent)",
       "not_sent" in wf._RETRYABLE_CLASSES)
 check("viewer_disconnect stays OUTSIDE every ladder ('do not resend the work')",
@@ -302,6 +343,81 @@ with TemporaryDirectory(prefix="vd129-") as td:
               r["phase"] == "settled_after_cancel" and r["settled"] is True)
     finally:
         gw4.stop()
+
+# ---- E: run_child end to end — the death branch is WIRED (the F1 pin) ----
+# RED with `if eclass == "viewer_disconnect":` disabled in run_child: the
+# record loses gateway_settlement entirely (the U/leg sections above stay
+# green under that mutation — before this leg the wiring had NO in-repo
+# test). The stub child prints the core's REAL death bytes (FIELD_CAPTURE,
+# the four captured lines, rc=1) exactly as gateway_chat.py's failed() does;
+# the gateway row under THIS attempt's title is already terminal (a drained
+# turn — the fixture's P end-state), so custody resolves through the title
+# join with no dial and no wait, and the decoys prove WHICH row the leg may
+# touch: never the bare skey, never the prior attempt.
+with TemporaryDirectory(prefix="vd129e-") as td:
+    ehome = Path(td)
+    edb = ehome / "state.db"
+    ec = sqlite3.connect(edb)
+    ec.execute(SCHEMA)
+    ec.commit()
+    ec.close()
+    E_SID = ("local-0555923f44af795e1d4ef069788079657671b7a776a653cb3b6be71150daccbc")
+    seed(edb, E_SID, "wf:e2e:work#a1", ended=time.time())     # THIS attempt: drained
+    seed(edb, "local-e2e-bare", "wf:e2e:work", ended=None)    # bare-skey decoy
+    seed(edb, "local-e2e-prior", "wf:e2e:work#a0", ended=None)  # prior attempt decoy
+    estub = ehome / "hermes_viewer.py"
+    estub.write_text("#!/usr/bin/env python3\n"
+                     "import os, sys\n"
+                     "a = sys.argv[1:]\n"
+                     "if '--continue' not in a:\n"
+                     "    sys.exit(0)   # capability-probe shape: harmless exit 0\n"
+                     "open(os.environ['VD129_LEDGER'], 'a').write(\n"
+                     "    a[a.index('--continue') + 1] + '\\n')\n"
+                     "sys.stdout.write(" + json.dumps(FIELD_CAPTURE) + ")\n"
+                     "sys.exit(1)\n")
+    estub.chmod(0o755)
+    eledger = ehome / "spawns.ledger"
+    eledger.write_text("")
+    os.environ["VD129_LEDGER"] = str(eledger)
+    erun = ehome / "runs" / "e2e"
+    (erun / "nodes").mkdir(parents=True)
+    (erun / "gates").mkdir()
+    enode = {"id": "work", "type": "agent", "goal": "disconnect lifecycle"}
+    (erun / "graph.json").write_text(json.dumps({"name": "e2e", "nodes": [enode]}))
+    emeta = {"_run": erun, "hermes_bin": str(estub), "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 15}
+    with _env({"HERMES_HOME": str(ehome)}), patch.object(wf, "_native_wake", return_value=None):
+        erec = wf.run_child(emeta, enode, {"work": enode}, "disconnect lifecycle", "",
+                            None, attempt=1, skey="wf:e2e:work")
+    espawns = [l for l in eledger.read_text().splitlines() if l.strip()]
+    check("E: the real capture dies viewer_disconnect through run_child "
+          "(the class, not 'unknown', on the committed record)",
+          erec.get("status") == "failed"
+          and erec.get("error_class") == "viewer_disconnect",
+          str({k: erec.get(k) for k in ("status", "error_class")})
+          + " :: " + str(erec.get("error", ""))[:200])
+    check("E: exactly ONE spawn on the attempt key (outside every ladder; the "
+          "death path does not re-drive)",
+          espawns == ["wf:e2e:work#a1"], str(espawns))
+    egs = erec.get("gateway_settlement") or {}
+    check("E: the record carries gateway_settlement for THIS attempt's "
+          "skey#a-attempt row — custody by title join, settled",
+          egs.get("session_id") == E_SID and egs.get("settled") is True
+          and egs.get("phase") == "already_terminal", str(egs))
+    ec = sqlite3.connect(edb)
+    elive = dict(ec.execute("select title, ended_at is not null from sessions "
+                            "where title in ('wf:e2e:work','wf:e2e:work#a0')").fetchall())
+    ec.close()
+    check("E: the decoys stayed untouched — the bare-skey and prior-attempt rows "
+          "keep their own state (the leg settles ONLY this attempt's row)",
+          elive.get("wf:e2e:work") == 0 and elive.get("wf:e2e:work#a0") == 0,
+          str(elive))
+    check("E: the error text names the session and its settlement state for the "
+          "re-drive to read",
+          "wf:e2e:work#a1" in (erec.get("error") or "")
+          and "settlement verified" in (erec.get("error") or ""),
+          str(erec.get("error", ""))[:300])
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)

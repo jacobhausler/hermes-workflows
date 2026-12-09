@@ -6269,6 +6269,35 @@ def _quota_note(model, marker, provider=None):
         pass
 
 
+def _typed_disconnect(low):
+    """est-orcj9.129 (B1): the ONE phrase pin for the core gateway's disconnect
+    pair (verbatim hermes_cli/gateway_client.py:65-69), applied to any merged-
+    capture line (already lowercased). NOT_SENT's `nothing was sent` proves the
+    refusal PRECEDED the socket — nothing ran, so the transient ladder may
+    re-drive it (the Q4 join still demands its affirmative api_calls == 0).
+    DISCONNECTED's `do not resend the work` proves a turn is IN FLIGHT AT THE
+    GATEWAY, so re-driving replays it: terminal at the first attempt, and the
+    runner settles that session (see _gateway_turn_settle). Typed off the
+    marker words, not off a state.db join — the join is only ever a PROXY for
+    these words, and the #787 field incident proves titled creates can land
+    minutes late, so at the decision instant the row can read anything. A lone
+    `gateway disconnected` proves nothing about the turn and types NOTHING:
+    both rungs demand their paired clause, so no prose death is over-matched.
+    The core reaches the runner through BOTH shapes: the marker-line branch
+    covers an escalation line carrying the sentence; the caller's no-marker
+    branch covers the installed core's real print path — gateway_chat.py's
+    launch_from_args catches GatewayClientError and failed() prints
+    `Error: ` + message to stderr, and an `Error:` line is never a marker line
+    (the `hermes -z: agent failed:` prefix occurs nowhere in the shipped
+    core)."""
+    if "gateway disconnected" in low:
+        if "nothing was sent" in low:
+            return "not_sent"
+        if "do not resend the work" in low:
+            return "viewer_disconnect"
+    return None
+
+
 def _classify_rc_output(out):
     """(error_class, last-marker line) from the child's MERGED stdout/stderr
     capture. Pin on the LAST line that looks like a machine-readable marker line
@@ -6292,6 +6321,17 @@ def _classify_rc_output(out):
             break
     err_line = next((l for l in reversed(lines) if l.lower().startswith("error:")), None)
     if marker is None:
+        # est-orcj9.129 (B1): the installed core's real death print is
+        # `Error: ` + marker sentence (gateway_chat.py failed()) — an `Error:`
+        # line is never a marker line, so without this the rungs below are
+        # never reached and the field capture dies `unknown`. Type the core's
+        # two sentences wherever they sit in the merged capture (the LAST
+        # disconnect line wins — same law as the marker loop); every other
+        # no-marker death keeps the unknown/E19 rule untouched.
+        for l in reversed(lines):
+            dclass = _typed_disconnect(l.lower())
+            if dclass:
+                return dclass, l
         return "unknown", err_line
     low = marker.lower()
     if any(t in low for t in _UNRESOLVED_MODEL_TOKENS) or any(t in low for t in _MODEL404_TOKENS):
@@ -6316,24 +6356,17 @@ def _classify_rc_output(out):
     m = re.search(r"(?:error code:|http)\s*(\d{3})", low)
     if m and int(m.group(1)) in _TRANSPORT_STATUS:
         return "transport", marker
-    # est-orcj9.129: the core gateway's disconnect PAIR, typed by the fact each
-    # marker PROVES (verbatim core hermes_cli/gateway_client.py:65-69:
-    # DISCONNECTED "…turn outcome is unknown … do not resend the work" and
-    # NOT_SENT "…before the request was sent; nothing was sent"). NOT_SENT means
-    # the refusal PRECEDED the socket — nothing ran, so the transient ladder may
-    # re-drive it (the Q4 join still demands its affirmative api_calls == 0).
-    # DISCONNECTED means a turn is IN FLIGHT AT THE GATEWAY, so re-driving
-    # replays it: the class is terminal at the first attempt and the runner
-    # settles that session (see _gateway_turn_settle). Typed off the marker, not
-    # off a state.db join — the join is only ever a PROXY for these words, and
-    # the #787 field incident proves titled creates can land minutes late, so
-    # at the decision instant the row can read anything. Placed LAST: no
-    # existing rung matches either sentence (the durable fixture's U legs
-    # measured both landing "unknown" at origin/main), so no precedence moved.
-    if "gateway disconnected" in low and "nothing was sent" in low:
-        return "not_sent", marker
-    if "gateway disconnected" in low and "do not resend the work" in low:
-        return "viewer_disconnect", marker
+    # est-orcj9.129: the core gateway's disconnect PAIR splits the death —
+    # NOT_SENT rides the transient ladder (its own words prove the refusal
+    # preceded the socket), DISCONNECTED is terminal at the FIRST attempt,
+    # outside BOTH ladders, and settles the in-flight session (see
+    # _typed_disconnect for the phrase pin and the no-over-match rule, and
+    # _gateway_turn_settle for the settlement leg). Placed LAST: no existing
+    # rung matches either sentence (the durable fixture's U legs measured both
+    # landing "unknown" at origin/main), so no precedence moved.
+    dclass = _typed_disconnect(low)
+    if dclass:
+        return dclass, marker
     return "unknown", marker
 
 # ---------- est-tmuu: deterministic config/typo deaths are never respawned ----------
