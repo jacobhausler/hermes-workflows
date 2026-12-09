@@ -44,6 +44,7 @@ LIVE turn and bills the next observation):
   F  subprocess e2e: the same wall death against a quiet turn -> the re-drive happens
      and its node.retry event carries the proof
 """
+import importlib.util
 import json
 import os
 import shutil
@@ -59,9 +60,19 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(HERE / "fixtures"))
 import wf  # noqa: E402
-from wf_spawn_isolation_762 import launch_env  # noqa: E402
+# The #762 launch-env helper lives under tests/fixtures/, which the shipped
+# package's import path does not carry — spec-load it (the
+# test_lane_wreckage_retry_orcj9_383 shape). A top-level
+# `from wf_spawn_isolation_762 import …` would ship a test the unpacked ZIP
+# cannot import: test_packaging's #105 import-closure leg probes root, tests/
+# and dashboard/ only, and the ZIP carries the helper only at its fixtures
+# path (the tests/test_*.py glob cannot reach a non-test module name).
+_spec = importlib.util.spec_from_file_location(
+    "wf_spawn_isolation_762_sy3425", HERE / "fixtures" / "wf_spawn_isolation_762.py")
+_helper = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_helper)
+launch_env = _helper.launch_env
 
 FAILS = []
 
@@ -253,10 +264,16 @@ def row_R1_settled(home):
     check("R1 the dial stayed inside the cancel bound",
           all(isinstance(b, (int, float)) and b <= 0.3 for b in owner.budgets),
           repr(owner.budgets))
-    check("R1 the settled readback cost no patience window", waited < 1.0, f"{waited:.2f}s")
     check("R1 the re-drive still happens", len(calls) == 1 and out.get("status") == "done")
     evs = events(r, "node.retry")
     proof = (evs[0].get("owner_turn") or {}) if evs else {}
+    # The claim is the deterministic marker, not a wall proxy: the settled
+    # readback pays ZERO patience window (proof.waited_s 0.0). The wall bound
+    # (5 s) only catches an accidental full-window drive; a 1 s wall proxy
+    # reddened under CI co-residency while waited_s stayed 0.0.
+    check("R1 the settled readback cost no patience window",
+          proof.get("waited_s") == 0.0 and waited < 5.0,
+          f"waited_s={proof.get('waited_s')} wall={waited:.2f}s")
     check("R1 the retry's spawn record carries the ended-turn proof",
           len(evs) == 1 and proof.get("proof") == "ended_readback", json.dumps(evs[:1]))
     check("R1 the proof names the session it fenced",
