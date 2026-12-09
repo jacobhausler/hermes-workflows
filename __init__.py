@@ -7684,14 +7684,332 @@ def _notice_compaction(session_id=None, old_session_id=None, **_):
     return None
 
 
+# ---------- est-sy342.74: lane delete-fence (core pre_tool_call veto) ----------
+# 2026-12-08 incident: a lane child ran `rm -rf <worktree>/../../*` and erased the
+# operator's state; the prose deletion law refused nothing, so this hook does.
+# Workflow-sourced sessions ONLY. The gate is the SESSION, not the process env:
+# on the gateway-served route every lane child's tool calls execute inside the
+# one gateway process, whose env carries no HERMES_WF_* pins (core
+# agent/session_client_env.py binds client env per session and drops HERMES_*
+# names), so the hook resolves the session_id core hands it through the same
+# title join the metrics path uses — the sessions row titled
+# `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` — to the run dir and the node's
+# own work dir (the writable root). The runner's spawn pins ride as a SECOND
+# SOURCE (HERMES_WF_RUN_DIR + HERMES_WRITE_SAFE_ROOT_EXTRA) for CLI-spawned,
+# non-gateway children. Anything unresolvable rides: the operator's own session
+# is never fenced. IT IS A GUARD, NOT A SANDBOX:
+# text-matching over shell prose (subshell-built paths, dynamic dispatch and the
+# Python API itself can still erase state), every parse-ambiguous shape fails OPEN,
+# and only the shapes the deletion law forbids are refused: a '..' chain, a
+# wildcard, a shell variable, or a home-relative target, or a target that resolves
+# outside the session's own writable root (lexical containment, no fs truth). A
+# `background: true` call is refused by the same law: the flag must not launder
+# the incident command past the veto.
+
+_DELETE_FENCE_WRAPPERS = frozenset(("sudo", "doas", "env", "nohup", "time", "command",
+                                    "exec", "xargs", "sh", "bash", "zsh", "dash"))
+_DELETE_FENCE_SEPS = frozenset(("&&", "||", ";", "|", "(", ")", "&"))
+
+
+def _fence_target_offense(tok, cwd, root):
+    """The named shapes per target, then lexical containment. Reason string or None."""
+    bare = tok.strip("\"'")
+    if re.search(r"(^|/)\.\.(/|$)", bare):
+        return "'..' chain in target"
+    if any(c in tok for c in "*?") or re.search(r"\[[^]]*\]", tok):
+        return "wildcard in target"
+    if any(c in tok for c in "$`"):
+        return "shell variable in target"
+    if bare == "~" or bare.startswith("~/"):
+        return "home-relative target"
+    if root:
+        resolved = os.path.normpath(bare if bare.startswith("/") else os.path.join(cwd, bare))
+        try:
+            if os.path.commonpath((resolved, root)) != root:
+                return "target resolves outside the lane's own writable root"
+        except ValueError:
+            return "target resolves outside the lane's own writable root"
+    return None
+
+
+def _fence_rm_offense(rest, cwd, root):
+    past_dd = False
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            return None
+        if t == "--":
+            past_dd = True
+            continue
+        if not past_dd and t.startswith("-") and t != "-":
+            continue
+        off = _fence_target_offense(t, cwd, root)
+        if off:
+            return f"{off}: {t}"
+    return None
+
+
+def _fence_find_offense(rest, cwd, root):
+    # Only the traversal ROOTS are checked (the positional operands before the
+    # first expression flag): -name patterns scope the delete from inside, and
+    # their glob chars are not the incident shape.
+    paths, has_delete, in_paths = [], False, True
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        if t.startswith("-"):
+            in_paths = False
+            has_delete = has_delete or t == "-delete"
+        elif in_paths:
+            paths.append(t)
+    if not has_delete:
+        return None
+    for p in paths or ["."]:
+        off = _fence_target_offense(p, cwd, root)
+        if off:
+            return f"{off}: {p}"
+    return None
+
+
+def _fence_repo_top(cwd):
+    try:
+        p = Path(cwd)
+        for cand in (p, *p.parents):
+            if (cand / ".git").exists():
+                return os.path.normpath(str(cand))
+    except Exception:
+        pass
+    return None
+
+
+def _fence_git_clean_offense(rest, cwd, root):
+    seg = []
+    for t in rest:
+        if t in _DELETE_FENCE_SEPS:
+            break
+        seg.append(t)
+    if "clean" not in seg:
+        return None
+    vals, k, after = [], 0, False
+    while k < len(seg):
+        t = seg[k]
+        if t == "clean":
+            after = True
+        elif t in ("-C", "--git-dir", "--work-tree"):
+            if k + 1 < len(seg):
+                vals.append(seg[k + 1])
+            k += 1
+        elif t.startswith("-C") and len(t) > 2:
+            vals.append(t[2:])
+        elif t.startswith(("--work-tree=", "--git-dir=")):
+            vals.append(t.split("=", 1)[1])
+        elif after and not t.startswith("-"):
+            vals.append(t)  # pathspec
+        k += 1
+    for v in vals:
+        off = _fence_target_offense(v, cwd, root)
+        if off:
+            return f"{off}: {v}"
+    if not vals and root:
+        top = _fence_repo_top(cwd)  # a bare `git clean` sweeps the WHOLE repo worktree
+        if top is not None and os.path.commonpath((top, root)) != root:
+            return ("target resolves outside the lane's own writable root: "
+                    f"git clean sweeps the repo at {top}")
+    return None
+
+
+def _fence_rmtree_offense(t, cwd, root):
+    m = re.search(r"""rmtree\(\s*['"]?([^'"(),]+)""", t)
+    if not m:
+        return f"unparseable shutil.rmtree target: {t}"
+    v = m.group(1).strip().strip("\"'")
+    if "{" in v or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", v):
+        return f"variable target: {v}"
+    off = _fence_target_offense(v, cwd, root)
+    return f"{off}: {v}" if off else None
+
+
+def _fence_scan(toks, cwd, root, depth):
+    import shlex
+    pos, in_wr = True, False
+    for i, t in enumerate(toks):
+        if "rmtree(" in t:  # distinctive enough to check at any position (python payloads)
+            off = _fence_rmtree_offense(t, cwd, root)
+            if off:
+                return off
+        if t in _DELETE_FENCE_SEPS:
+            pos, in_wr = True, False
+            continue
+        if not pos:
+            continue
+        base = os.path.basename(t)
+        if base == "rm":
+            off = _fence_rm_offense(toks[i + 1:], cwd, root)
+        elif base == "find":
+            off = _fence_find_offense(toks[i + 1:], cwd, root)
+        elif base == "git":
+            off = _fence_git_clean_offense(toks[i + 1:], cwd, root)
+        elif depth > 0 and (" " in t or ";" in t or "\t" in t):
+            try:  # compound payload (`sh -c '…'`, `python3 -c '…'`): one level in
+                inner = shlex.split(t)
+            except ValueError:
+                inner = t.split()
+            off = _fence_scan(inner, cwd, root, depth - 1) if inner else None
+        else:
+            off = None
+        if off:
+            return off
+        if base in _DELETE_FENCE_WRAPPERS:
+            in_wr, pos = True, True
+        elif in_wr and t.startswith("-") and t != "-":
+            pos = True  # a flag riding the wrapper chain keeps the next verb a candidate
+        else:
+            pos, in_wr = False, False
+    return None
+
+
+# session_id -> resolved writable root ("" = workflow session, shape-only gating)
+# | False = rides (a cached non-workflow / unresolvable identity). Every pre_tool_
+# call in EVERY session of a long-lived gateway reaches this dict, so misses are
+# cached too and the table is BOUNDED: the oldest entry is dropped past the cap.
+# A stale positive is only possible for a session renamed to a wf: title mid-life
+# (a workflow child's title is minted at spawn; a rotation mints a fresh id the
+# hook resolves again) — the worst case rides, never a false refuse.
+_FENCE_SESSION_ROOTS = {}
+_FENCE_SESSION_CACHE_CAP = 256
+_FENCE_SAFE_SEG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def _fence_node_work_root(run, skey, node_seg):
+    """The node's own writable dir inside a run dir. THE source is the committed
+    node record whose `skey` equals the title's skey (the same join the metrics
+    path keys on): the record's file name stem IS the work-dir name, `<node>[.<i>]`
+    (wf.py child_work_dir), so fan-out items and title-budget aliases resolve. The
+    literal node segment whose work dir exists is the fallback for a run dir whose
+    records are torn. '' = run found, root not derived (shape-only gating)."""
+    try:
+        for p in sorted((run / "nodes").glob("*.json")):
+            try:
+                rec = json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if isinstance(rec, dict) and rec.get("skey") == skey:
+                stem = p.name[:-len(".json")]
+                if _FENCE_SAFE_SEG_RE.fullmatch(stem):
+                    d = run / "work" / stem
+                    if d.is_dir():
+                        return str(d)
+                return ""
+    except Exception:
+        pass
+    if _FENCE_SAFE_SEG_RE.fullmatch(node_seg or ""):
+        d = run / "work" / node_seg
+        if d.is_dir():
+            return str(d)
+    return ""
+
+
+def _fence_session_root(session_id):
+    """The served-route gate (operator ruling 2026-12-09): resolve the hook's
+    session_id to the workflow child's writable root — the sessions row's title
+    `wf:<run_id>:<node>[:<i>]:<tail>#a<attempt>` (the metrics title join) -> run
+    dir via find_run (run.json must exist) -> node work dir via _fence_node_work_
+    root. Returns the root ('' = shape-only gating) or None to RIDE: no/bad id,
+    no db, no row, non-wf title, unknown run id, no run dir — the operator's own
+    session is never fenced, and transient db doubt is NOT cached (probed again
+    on the next call)."""
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    if session_id in _FENCE_SESSION_ROOTS:
+        v = _FENCE_SESSION_ROOTS[session_id]
+        return None if v is False else v
+    v = False          # False = rides (cached); None = transient doubt (not cached)
+    try:
+        import sqlite3
+        db = _common.hermes_home() / "state.db"
+        if db.exists():
+            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            try:
+                cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+                row = (c.execute("select title from sessions where id=?",
+                                 (session_id,)).fetchone()
+                       if {"id", "title"} <= cols else None)
+            finally:
+                c.close()
+            title = row[0] if row else None
+            if isinstance(title, str) and title.startswith("wf:"):
+                skey = title.split("#a", 1)[0]   # metrics' own key split
+                parts = skey.split(":")
+                if len(parts) >= 4:              # wf, run, node, at least one tail segment
+                    try:
+                        run = _common.find_run(_valid_run_id(parts[1]))
+                        v = (_fence_node_work_root(run, skey, parts[2])
+                             if (run / "run.json").is_file() else False)
+                    except ValueError:           # a title segment no run id can be
+                        v = False
+            else:
+                v = False
+    except Exception:
+        v = None
+    if v is None:
+        return None
+    if len(_FENCE_SESSION_ROOTS) >= _FENCE_SESSION_CACHE_CAP:
+        _FENCE_SESSION_ROOTS.pop(next(iter(_FENCE_SESSION_ROOTS)), None)
+    _FENCE_SESSION_ROOTS[session_id] = v
+    return None if v is False else v
+
+
+def _lane_delete_fence(tool_name=None, args=None, session_id=None, **_):
+    """Core `pre_tool_call` veto ({"action":"block","message":…} refuses; anything
+    else, incl. None, lets the call ride — core's contract). See the section
+    comment: workflow children only, guard not sandbox, fail-open on any doubt."""
+    try:
+        root = _fence_session_root(session_id)
+        if root is None:
+            if not os.environ.get("HERMES_WF_RUN_DIR"):
+                return None      # second source: a CLI-spawned (non-gateway) child
+            root = os.environ.get("HERMES_WRITE_SAFE_ROOT_EXTRA") or ""
+        if tool_name != "terminal" or not isinstance(args, dict):
+            return None
+        command = args.get("command")
+        if not isinstance(command, str) or not command.strip():
+            return None
+        root = os.path.normpath(root) if root else ""
+        cwd = os.path.normpath(str(args.get("workdir") or os.environ.get("TERMINAL_CWD")
+                                or os.getcwd()))
+        import shlex
+        try:
+            toks = shlex.split(command)
+        except ValueError:
+            toks = command.split()  # unbalanced quotes: naive split still shape-checks
+        offense = _fence_scan(toks, cwd, root, 1)
+        if not offense:
+            return None
+        return {"action": "block",
+                "message": ("lane delete-fence: refused — " + offense
+                            + ". A workflow child may delete only literal paths inside its own "
+                              "writable root"
+                            + (" (" + root + ")" if root else " (no root pinned: shape checks only)")
+                            + " — no '..' chains, wildcards, shell variables, or home-relative "
+                              "targets; rm, git clean, find -delete and shutil.rmtree are all "
+                              "checked. List the directory first, then delete exact paths. "
+                              "This is a text-matching guard, not a sandbox.")}
+    except Exception:
+        return None
+
+
 def _hook_surface():
     """THE plugin's hook surface: (name, handler) pairs. One source for both the
     register() gate below and the structural test's expected count
     (tests/test_sprint101_D-surface.py) — the count law says count from config,
     never a literal. `on_session_finalize` appears twice ON PURPOSE (orphan
     observers + notice rotation alias): core keeps callbacks per hook, and the
-    allow-list intersection is name-based, so both ride the same gate."""
-    return (("transform_tool_result", _notice_tool_result),
+    allow-list intersection is name-based, so both ride the same gate. The
+    `pre_tool_call` pair is the est-sy342.74 lane delete-fence: it self-gates on
+    the session's workflow identity (the state.db title join; the runner's spawn
+    pins ride as a second source), so non-workflow processes pay one cached dict
+    read."""
+    return (("pre_tool_call", _lane_delete_fence),
+            ("transform_tool_result", _notice_tool_result),
             ("pre_llm_call", _notice_turn_start),
             ("post_llm_call", _notice_turn_end),
             ("on_session_finalize", _notice_rotation),
