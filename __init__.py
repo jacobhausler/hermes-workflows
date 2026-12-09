@@ -2063,14 +2063,19 @@ def _provider_door_refusal(graph, routes=None):
     child on core's Unknown-provider banner (the HTTP-400 class est-2ek.1.46 records, and
     the typo class plan v8 §6 S1 (e) asks typed for).
 
-    Two claim forms are checked, because an author writes both: the `provider/` prefix of
-    a literal the door did NOT split (a seat-routed prefix splits and is the seat's own
-    word, never a claim under review here), and an explicit `provider:` field. The catalog
-    a claim is compared against is credentialed ∪ configured ∪ the vendor namespaces
-    inside a routing aggregator's own ids — so the `astra/…`, `litellm/…` and
-    `opnaic-codex/…` classes refuse, while an aggregator `anthropic/…` literal passes
-    whole and UNsplit (the pinned est-2ek.1.46 exclusion, read from data rather than from
-    a list of provider names this repo would have to keep current).
+    Two claim forms are checked, because an author writes both, and they are measured
+    against DIFFERENT sets: the `provider/` prefix of a literal the door did NOT split
+    (a seat-routed prefix splits and is the seat's own word, never a claim under review
+    here) is a claim about a NAME the seat could route, so it passes on credentialed ∪
+    configured ∪ the vendor namespaces inside a routing aggregator's own ids; an
+    explicit `provider:` field claims a PROVIDER, so it is measured against the
+    provider ids alone — credentialed ∪ configured ∪ seat-prefixed — never the vendor
+    namespaces (refix 2, hold finding 2: an aggregator-only vendor like `anthropic`
+    under an OpenRouter credential must not pass as a pin and get pinged). Net effect:
+    the `astra/…`, `litellm/…` and `opnaic-codex/…` classes and a vendor-namespace pin
+    refuse, while an aggregator `anthropic/…` literal passes whole and UNsplit (the
+    pinned est-2ek.1.46 exclusion, read from data rather than from a list of provider
+    names this repo would have to keep current).
 
     Fail-open law (#25): each claim class is measured against the surface that defines it,
     and a class with no surface to be unknown against stays today's prefix-only rule. The
@@ -2094,6 +2099,15 @@ def _provider_door_refusal(graph, routes=None):
         return None                                   # core cannot answer: today's rule
     accept = _seat_provider_ids(tiers, seat, credentialed=(cred, vendors))
     lowered = {str(a).strip().lower() for a in accept}
+    # refix 2 (hold finding 2): the two claim forms do NOT share one accepted set. An
+    # explicit `provider:` pin claims a PROVIDER, so it is measured against credentialed
+    # ∪ configured ∪ seat-prefixed ids — an aggregator's vendor namespace is not a
+    # provider (est-2ek.1.46) and may not slip through as a pin. A `provider/` prefix on
+    # a model literal is the weaker claim and still passes on the vendor half, so the
+    # aggregator `anthropic/…` literal rides unsplit exactly as before.
+    pin_accept = _seat_provider_ids(tiers, seat, credentialed=(cred, ()))
+    pin_lowered = {str(a).strip().lower() for a in pin_accept}
+    vendor_only = {str(v).strip().lower() for v in (vendors or set())} - pin_lowered
     bad = []
     for n in graph["nodes"]:
         if n.get("type") != "agent" or not n.get("model"):
@@ -2106,25 +2120,32 @@ def _provider_door_refusal(graph, routes=None):
             if not declared:
                 continue             # (e) needs the seat's own providers: table to contradict
             claim, form = str(pin), "provider pin"
+            if claim.strip().lower() in pin_lowered:
+                continue
         else:
             pre, sep, rest = str(written).partition("/")
             if not sep or not pre.strip() or not rest.strip():
                 continue                               # bare slug: rides the seat default
             claim, form = pre.strip(), "model prefix"
-        if claim.strip().lower() in lowered:
-            continue
+            if claim.strip().lower() in lowered:
+                continue
         bad.append(f"node {nid!r} claims provider {claim!r} via its {form} "
                    f"on model {str(n.get('model'))!r}")
     if not bad:
         return None
-    catalog = ", ".join(sorted((str(a) for a in accept), key=str.lower))
+    # The remedy proposes replacement provider pins, so the provider list carries no
+    # vendor namespaces; they are named separately as model-literal prefixes only.
+    p_cat = ", ".join(sorted(pin_lowered, key=str.lower))
+    v_cat = ", ".join(sorted(vendor_only, key=str.lower)) or "(none)"
     try:
-        print(f"provider_unrouted: this seat routes providers: {catalog} "
+        print(f"provider_unrouted: this seat routes providers: {p_cat}; vendor namespaces "
+              f"(model-literal prefixes, never provider pins): {v_cat} "
               f"(evidence {prov['source']}; as-of {prov['as_of']})", file=sys.stderr)
     except Exception:
         pass                                           # a closed stream never loses the refusal
     return ("provider_unrouted at submit — " + "; ".join(bad)
-            + f" — neither credentialed nor configured on this seat (providers: {catalog}; "
+            + f" — neither credentialed nor configured on this seat (providers: {p_cat}; "
+              f"vendor namespaces ride model literals but are never provider pins: {v_cat}; "
               f"evidence {prov['source']}; as-of {prov['as_of']}) — repoint the node to one "
               f"of those providers, or write a bare model id and let the seat default route "
               f"it: this door never substitutes a provider for a name it cannot route.")

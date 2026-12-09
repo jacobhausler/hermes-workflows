@@ -30,6 +30,13 @@ Legs:
 Stdlib only; the core ping seam and the credential read are stubbed — no network, no
 credential requirement, nothing written outside the sandboxed root.
 Run: python3 tests/test_route_door_av3oj.py
+
+Hold-refix legs (verdict 7528181435): the private-import row's unavailable-core fallback
+(CoreCredentialReadFallback), the quota refusal's stamp observation time (the two
+`test_quota_refusal_*` time legs), and the reviewer's RAW-catalog fixture
+(RawCatalogProviderPin) — there the credential rows are raw core catalog data and the
+plugin's own aggregator classification runs, so a vendor namespace that is neither an
+authenticated nor a configured provider may not pass the door as an explicit pin.
 """
 import importlib.util
 import io
@@ -365,6 +372,110 @@ class CoreCredentialReadFallback(unittest.TestCase):
             ids2, vendors2, prov2 = door._credentialed_provider_catalog()
         self.assertEqual((set(), set()), (ids2, vendors2))
         self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov2.get("source"), prov2)
+
+
+class RawCatalogProviderPin(unittest.TestCase):
+    """Hold finding 2 (verdict 7528181435): the reviewer's fixture, built on RAW core
+    catalog rows so the plugin's own aggregator classification runs — no stub of the
+    classification result. An offline OpenRouter credential answers with a row whose
+    whole catalog is `vendor/model` ids, and the seat's `providers:` table holds only
+    `yardlocal`. `anthropic` is then a vendor namespace inside the aggregator's ids:
+    neither authenticated nor configured. It must NOT pass the door as an explicit
+    `provider:` pin (it is not a provider claim until someone authenticates it), while
+    the stock `openrouter` pin (a seat alias prefix here) and an unsplit
+    `anthropic/…` model literal keep passing."""
+
+    ROWS = [{"slug": "openrouter", "name": "OpenRouter", "source": "built-in",
+             "models": ["anthropic/claude-sonnet-4.5", "meta-llama/llama-3.3-70b-instruct"]}]
+    CFG = {"model": {"default": "seat-default",
+                     "aliases": {"worker": "openrouter/qwen38-next"}},
+           "providers": {"yardlocal": {"name": "Yard Local"}}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="wf-door-av3oj-raw-")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        env = patch.dict(os.environ, {"HERMES_HOME": tmp.name,
+                                      "WF_RUNS_ROOT": str(self.home / "workflows"),
+                                      "HERMES_WF_HERMES_BIN": "offline"})
+        env.start()
+        self.addCleanup(env.stop)
+        (self.home / "config.yaml").write_text(
+            "model:\n  default: seat-default\n  aliases:\n"
+            "    worker: openrouter/qwen38-next\n"
+            "providers:\n  yardlocal:\n    name: Yard Local\n")
+        (self.home / "workflows").mkdir(exist_ok=True)
+        # The core catalog seam is faked at the MODULE level: raw rows ride through
+        # the plugin's real _credentialed_provider_catalog, _seat_model_cfg and
+        # _configured_provider_ids (the same reads CI's installed core answers).
+        pkg = types.ModuleType("hermes_cli"); pkg.__path__ = []
+        cfg_mod = types.ModuleType("hermes_cli.config")
+        cfg_mod.load_config_readonly = lambda: dict(self.CFG)
+        msp = types.ModuleType("hermes_cli.model_switch_providers")
+
+        def list_authenticated_providers(**kw):
+            self.catalog_kw = kw
+            return [dict(r) for r in self.ROWS]
+        msp.list_authenticated_providers = list_authenticated_providers
+        pkg.config = cfg_mod
+        pkg.model_switch_providers = msp
+        fake = patch.dict(sys.modules, {"hermes_cli": pkg, "hermes_cli.config": cfg_mod,
+                                        "hermes_cli.model_switch_providers": msp})
+        fake.start()
+        self.addCleanup(fake.stop)
+        self.catalog_kw = {}
+        for target, value in (("model_tiers", lambda: {}),
+                              ("_provider_listing", lambda p: None),
+                              ("_spawn_runner", lambda r: None)):
+            p = patch.object(door, target, value, create=True)
+            p.start()
+            self.addCleanup(p.stop)
+        self.pings = []
+        self.record = {"provider": "openrouter", "model": "qwen38-next"}
+        _orig_call_llm = door._import_call_llm
+        door._import_call_llm = lambda: self._call_llm
+        self.addCleanup(setattr, door, "_import_call_llm", _orig_call_llm)
+
+    def _call_llm(self, task=None, model=None, messages=None, max_tokens=None,
+                  timeout=None, route_info=None, provider=None, **kw):
+        self.pings.append((str(provider or ""), str(model or "")))
+        if route_info is not None:
+            route_info.update(self.record)
+        return "pong"
+
+    def test_vendor_namespace_is_refused_as_an_explicit_pin(self):
+        self.pings.clear()
+        err_stream = io.StringIO()
+        with redirect_stderr(err_stream):
+            out = door.act_run({"graph": {"name": "raw-pin", "nodes": [
+                agent_node("a", provider="anthropic", model="claude-x")]},
+                "dry_run": True})
+        err = out.get("error") or ""
+        self.assertIn("provider_unrouted at submit", err, out)
+        self.assertIn("'anthropic'", err, out)
+        self.assertIn("provider pin", err, out)
+        self.assertEqual([], self.pings, "a refused vendor-namespace pin was pinged anyway")
+        seen = err_stream.getvalue()
+        self.assertIn("provider_unrouted", seen, seen)
+        for known in ("anthropic", "openrouter", "yardlocal"):
+            self.assertIn(known, seen, seen)
+        # the raw rows DID flow through the plugin's own classification (offline form)
+        self.assertIs(True, self.catalog_kw.get("non_blocking_catalogs"))
+        self.assertIs(False, self.catalog_kw.get("probe_custom_providers"))
+
+    def test_stock_openrouter_pin_still_passes(self):
+        n = agent_node("a", provider="openrouter", model="qwen38-next")
+        out = door.act_run({"graph": {"name": "raw-ok", "nodes": [n]}, "dry_run": True})
+        self.assertIsNone(out.get("error"), out)
+        self.assertEqual("openrouter", n["provider"], n)
+
+    def test_vendor_model_literal_still_passes_unsplit(self):
+        self.record = {"provider": "", "model": "anthropic/claude-sonnet-4.5"}
+        n = agent_node("agg", model="anthropic/claude-sonnet-4.5")
+        out = door.act_run({"graph": {"name": "raw-agg", "nodes": [n]}, "dry_run": True})
+        self.assertIsNone(out.get("error"), out)
+        self.assertNotIn("provider", n, n)
+        self.assertEqual("anthropic/claude-sonnet-4.5", n["model"], n)
 
 
 if __name__ == "__main__":
