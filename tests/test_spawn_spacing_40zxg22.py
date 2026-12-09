@@ -24,6 +24,11 @@ Legs (acceptance mapping in parentheses):
       stamp").
   S3  a corrupt, empty, or far-future stamp never blocks a spawn and
       self-heals ("a corrupt/missing stamp file never blocks a spawn").
+      The never-block proof is the door's OWN decision rows (no door.spacing
+      / door.park booked), never a wall-clock bound, and every timing leg
+      runs against its own fresh seats dir — review follow-up 2: a loaded
+      runner stretched one owed-nothing call to 0.657 s, and a shared seats
+      dir bled an earlier leg's stamp into S5b's gap floor.
   S4  interval 0 (and a negative knob) restores the pre-change blind pass —
       instant, and the stamp file is not even created ("interval 0 restores
       today's behaviour"). WORKFLOW_DOOR=off stays the exact escape hatch.
@@ -97,6 +102,21 @@ NODE = {"id": "sp"}
 INTERVAL = 1.0   # the shipped default, knob unset
 
 
+def use_seats(name):
+    """H2 (review follow-up 2): give a timing leg its OWN fresh seats dir.
+    The never-block and gap-floor assertions read the stamp and door ledger
+    exactly as this leg armed them — no earlier leg's writes (shared stamp,
+    shared door.jsonl) can bleed in: at the review head a mutated tree made
+    S5b's 0.15 s gap read 0.041 across legs. S2's cross-process law still
+    shares one dir: this leg's own."""
+    global SEATS, STAMP
+    SEATS = HOME / ("seats-" + name)
+    shutil.rmtree(SEATS, ignore_errors=True)
+    SEATS.mkdir(parents=True)
+    os.environ["WF_SEATS_DIR"] = str(SEATS)
+    STAMP = SEATS / "spawn-stamp.txt"
+
+
 def fresh_run(name):
     r = RUNS / name
     r.mkdir()
@@ -124,10 +144,20 @@ def spacing_rows(run):
         return []
 
 
+def wait_rows(run):
+    """The door's OWN wait decisions for this run — paid spacing or a park.
+    A spawn that owed no wait books no row, so an empty list IS the
+    never-block evidence, read from the decision rather than the wall."""
+    try:
+        return [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()
+                if '"door.spacing"' in l or '"door.park"' in l]
+    except FileNotFoundError:
+        return []
+
+
 # ---------------- S1 default-on: first passes, second waits, ledger loud ----
 run1 = fresh_run("s1")
-SEATS.mkdir(parents=True, exist_ok=True)
-STAMP.unlink(missing_ok=True)
+use_seats("s1")
 r, dt1, end1 = gate(run1, i=0)
 check("S1a a missing stamp never blocks: the first spawn passes blind-fast",
       r is None and dt1 < 0.25, f"dt={dt1:.3f} r={r}")
@@ -166,6 +196,7 @@ CHILD = (
 la, lb = RUNS / "s2a", RUNS / "s2b"
 la.mkdir()
 lb.mkdir()
+use_seats("s2")
 env = dict(os.environ, HW_BUILD=str(BUILD))
 pa = subprocess.Popen([sys.executable, "-c", CHILD], env=dict(env, HW_RUN=str(la)),
                       stdout=subprocess.PIPE, text=True)
@@ -195,11 +226,18 @@ check("S2e still exactly one new seats-dir file after the cross-process fan",
       str(sorted(p.name for p in SEATS.iterdir())))
 
 # ---------------- S3 corrupt / empty / far-future stamps never block --------
+# H2 (review follow-up 2): never-block is proved from the door's OWN decision
+# rows, not a wall-clock bound — a loaded runner once stretched an
+# owed-nothing call to 0.657 s and reddened a correct leg. The door records a
+# wait decision (door.spacing / door.park) whenever it makes a spawn wait;
+# no row plus no refusal IS the fail-open.
 run3 = fresh_run("s3")
+use_seats("s3")
 STAMP.write_text("not-a-float\n\n")
 r, dt, end = gate(run3)
-check("S3a a corrupt stamp never blocks (fail-open) and self-heals to a float",
-      r is None and dt < 0.3, f"dt={dt:.3f}")
+check("S3a a corrupt stamp never blocks (fail-open): the door took no spacing "
+      "or park decision for the spawn",
+      r is None and not wait_rows(run3), f"dt={dt:.3f} rows={wait_rows(run3)}")
 try:
     healed = float(STAMP.read_text().strip())
 except ValueError:
@@ -208,16 +246,20 @@ check("S3b the corrupt stamp was replaced by a real reservation", healed > 0, st
 disarm_stamp()
 STAMP.write_text(str(time.time() + 1_000_000.0))
 r, dt, end = gate(run3, i=2)
-check("S3c a far-future stamp (clock skew) never blocks and self-heals",
-      r is None and dt < 0.3, f"dt={dt:.3f}")
+check("S3c a far-future stamp (clock skew) never blocks and self-heals: no wait "
+      "decision, and the stamp now holds the clamped reservation",
+      r is None and not wait_rows(run3)
+      and end <= float(STAMP.read_text().strip()) <= end + INTERVAL + 0.05,
+      f"dt={dt:.3f} stamp={STAMP.read_text().strip()}")
 STAMP.write_text("")
 r, dt, end = gate(run3, i=3)
-check("S3d an empty stamp never blocks", r is None and dt < 0.3, f"dt={dt:.3f}")
+check("S3d an empty stamp never blocks: no wait decision",
+      r is None and not wait_rows(run3), f"dt={dt:.3f} rows={wait_rows(run3)}")
 
 # ---------------- S4 interval 0 == today's blind pass ------------------------
 os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
 run4 = fresh_run("s4")
-STAMP.unlink(missing_ok=True)
+use_seats("s4")
 r, dt, _ = gate(run4)
 r2, dt2, _ = gate(run4, i=1)
 check("S4a interval 0: two same-pass spawns pass instantly",
@@ -233,8 +275,8 @@ os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
 
 # ---------------- S5 off hatch and knob parsing ------------------------------
 os.environ["WORKFLOW_DOOR"] = "off"
-STAMP.unlink(missing_ok=True)
 run5 = fresh_run("s5")
+use_seats("s5")
 r, dt, _ = gate(run5)
 r2, dt2, _ = gate(run5, i=1)
 check("S5a WORKFLOW_DOOR=off bypasses spacing too (exact fail-open, one hatch)",
@@ -265,6 +307,7 @@ os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
 # admits still serialize at the interval.
 run6 = RUNS / "s6"
 run6.mkdir()
+use_seats("s6")
 disarm_stamp()
 with wfmod._CREATE_HOLD_LOCK:
     wfmod._CREATE_HOLD[run6.name] = time.monotonic() + 2.0   # the shared deadline
@@ -314,6 +357,7 @@ r7 = RUNS / "s7-quorum-spacing"
 (r7 / "run.json").write_text(json.dumps({"hermes_bin": str(HERE / "fake"),
                                          "concurrency": 1, "item_concurrency": 3,
                                          "node_timeout": 60}))
+use_seats("s7")
 disarm_stamp()   # the pass owes its waits: the straggler's slot lands seconds ahead
 (r7 / "retry-window.json").write_text(json.dumps(
     {"w#2": {"deadline": time.time() + 0.8, "attempts": 0, "log": []}}))
