@@ -1756,22 +1756,41 @@ def _confidence_substitute(n, ent, reason_note):
         return stamp
     return None
 
-def _refusal_provenance(evidence, tiers=None, seat=None):
+def _refusal_provenance(evidence, tiers=None, seat=None, as_of=None):
     """est-av3oj W3-S1 (a): a route-unavailable refusal states WHERE its evidence came
     from, WHEN that evidence was taken, and WHICH providers the seat configures, so the
     refusal is auditable without re-running the door (plan §6b's consumer law: the
     catalog answers, the receipt records). Additive copy — the #25/#24 remedy text it
     rides along with is unchanged — and read fresh at refusal time: the catalog re-reads
     the seat rather than trusting a cached answer. Never raises: a seat this door cannot
-    read says so, which is itself the provenance."""
+    read says so, which is itself the provenance.
+
+    refix 3: `as_of` is the EVIDENCE's own moment. The quota refusal passes the cached
+    stamp's retained observation time (`at`, rendered UTC); a legacy stamp without one
+    says `unknown` rather than laundering the submit clock into an evidence time. The
+    ping refusal — whose evidence IS this submit — leaves it unset and gets now."""
     ids = sorted(_seat_provider_ids(model_tiers() if tiers is None else tiers,
                                     _seat_model_cfg() if seat is None else seat))
-    try:
-        as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    except Exception:
-        as_of = "unknown"
+    if as_of is None:
+        try:
+            as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        except Exception:
+            as_of = "unknown"
     catalog = ", ".join(ids) or "(none: no providers: keys, no provider-prefixed alias or tier target)"
     return f" [evidence {evidence}; as-of {as_of}; configured providers: {catalog}]"
+
+
+def _quota_stamp_as_of(at):
+    """The quota refusal's evidence time: the cached stamp's OWN observation time in UTC
+    (the runner retains `at` at stamp time — wf.py _quota_note), so the operator sees how
+    old the exhaustion evidence is. A legacy stamp without `at` (written before the field
+    existed) is honest `unknown`, never the submit clock (AGENTS.md 4c rule 8)."""
+    if isinstance(at, (int, float)) and not isinstance(at, bool):
+        try:
+            return datetime.fromtimestamp(at, timezone.utc).isoformat(timespec="seconds")
+        except (OverflowError, OSError, ValueError):
+            pass
+    return "unknown (legacy quota stamp: no observation time recorded)"
 
 
 def _route_enforcement(graph, routes, skip=(), models=None):
@@ -1904,8 +1923,10 @@ def _quota_refusal(graph, routes=None, cache_path=None, skip=()):
                     f"Amend the node to a live model, or the route recovers after the "
                     f"reset and the cache entry expires on its own."
                     # (a): the horizon alone is not provenance — say which cache answered
-                    # and when, and what the seat configures beside it.
-                    + _refusal_provenance(f"runner quota cache {pth}"))
+                    # and when, and what the seat configures beside it. refix 3: the
+                    # "when" is the stamp's own observation time, not this submit's clock.
+                    + _refusal_provenance(f"runner quota cache {pth}",
+                                          as_of=_quota_stamp_as_of(hit.get("at"))))
     return None
 
 def _seat_model_cfg():

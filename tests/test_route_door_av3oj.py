@@ -185,6 +185,43 @@ class RouteDoorAv3oj(unittest.TestCase):
         self.assertRegex(err, r"as-of \d{4}-\d{2}-\d{2}T\d{2}:\d{2}")
         self.assertRegex(err, r"configured providers: [^\]]*\bopenai-codex\b")
 
+    # ---------- (a/refix 3) the quota refusal's as-of is the STAMP's observation time ----------
+    def test_quota_refusal_reports_the_stamps_observation_time(self):
+        """The runner retains `at` on every quota stamp (wf.py _quota_note); an
+        operator reading a refusal must learn how OLD that evidence is, so the as-of is
+        the stamp's own observation time, not the submit clock. The stamp carries a
+        known past `at`, hours away from any submit, so the two renderings cannot agree."""
+        cache = self.home / "quota.json"
+        observed = time.time() - 2 * 3600 - 37          # two hours before this submit
+        cache.write_text(json.dumps({"openai-codex/gpt-6-sol": {
+            "resets_epoch": time.time() + 3600, "at": observed, "marker": "q"}}))
+        p = patch.dict(os.environ, {"WF_QUOTA_CACHE": str(cache)})   # offline: no recovery ping
+        p.start()
+        self.addCleanup(p.stop)
+        out = door.act_run({"graph": {"name": "a-quota-at", "nodes": [
+            agent_node("a", model="sol")]}, "dry_run": True})
+        err = out.get("error") or ""
+        self.assertIn("route_unavailable at submit", err, out)
+        self.assertIn("quota-exhausted", err, out)                   # the horizon note stays
+        expected = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(observed))
+        self.assertIn(f"as-of {expected}", err, out)                  # the stamp's own moment
+
+    def test_quota_refusal_legacy_stamp_without_at_says_unknown(self):
+        """A stamp written before the `at` field existed carries no observation time.
+        Saying so is honest degradation; printing the submit clock would fake freshness."""
+        cache = self.home / "quota.json"
+        cache.write_text(json.dumps({"openai-codex/gpt-6-sol": {
+            "resets_epoch": time.time() + 3600, "marker": "q"}}))
+        p = patch.dict(os.environ, {"WF_QUOTA_CACHE": str(cache)})   # offline: no recovery ping
+        p.start()
+        self.addCleanup(p.stop)
+        out = door.act_run({"graph": {"name": "a-quota-legacy", "nodes": [
+            agent_node("a", model="sol")]}, "dry_run": True})
+        err = out.get("error") or ""
+        self.assertIn("route_unavailable at submit", err, out)
+        self.assertIn("as-of unknown", err, out)
+        self.assertNotRegex(err, r"as-of \d{4}-")        # no submit clock masquerading as evidence time
+
     # ---------- (c′) unknown compound prefix → typed refusal ----------
     def test_plan_test_12_vectors_are_refused_at_the_door(self):
         for model, prefix in (("astra/gpt-6-astra", "astra"),
