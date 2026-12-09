@@ -284,10 +284,11 @@ with tempfile.TemporaryDirectory(prefix=".tmp-vt159door-") as td:
     out1 = call(action="doctor_version", plugin_dir=str(drifted))
     check("D1 drifted seat reports drift:true", out1.get("drift") is True, repr(out1))
     check("D2 exact field set {live_version, newest_packaged, source_commit, source_repo, "
-          "drift} + the est-sy342.43 process-truth fields in the SAME read",
+          "drift} + the est-sy342.43 process-truth fields + the est-sy342.110 knobs "
+          "report in the SAME read",
           set(out1) == {"live_version", "newest_packaged", "source_commit",
                         "source_repo", "drift", "door_version", "reload_note",
-                        "door_matches_disk"}, repr(out1))
+                        "door_matches_disk", "knobs"}, repr(out1))
     check("D3 live_version is the plugin.yaml bytes", out1.get("live_version") == "1.2.1", repr(out1))
     check("D4 newest_packaged is the install.json bytes",
           out1.get("newest_packaged") == "1.2.0", repr(out1))
@@ -325,7 +326,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-vt159door-") as td:
     check("D9 bare doctor_version reads the door's own package dir",
           set(own) == {"live_version", "newest_packaged", "source_commit",
                        "source_repo", "drift", "door_version", "reload_note",
-                       "door_matches_disk"}
+                       "door_matches_disk", "knobs"}
           and own["live_version"] == VERSION, repr(own))
 
 print("ALL PASS" if ok else "FAILURES")

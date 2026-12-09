@@ -8534,6 +8534,11 @@ def _kill_adopted(pid):
 # on that path, which is why it is pinned here.
 
 RUNNER_PID_ENV = "HERMES_WF_RUNNER_PID"      # spawn pin: the runner's own pid
+# est-sy342.110 (#447): the nesting pins the runner stamps at boot (WF_RUN_DEPTH,
+# its run id WF_RUN_ID). Non-HERMES names are what lets them travel a session's
+# client-env passthrough; they ride EVERY spawn env — the direct Popen copies
+# os.environ wholesale, the routed branch keeps them explicitly here.
+_NESTING_PIN_ENV = frozenset({"WF_RUN_DEPTH", "WF_RUN_ID"})
 _QUIET_DEADLINE_NS_ENV = "HERMES_QUIET_DEADLINE_MONOTONIC_NS"
 _QUIET_REPORT_HEADROOM_NS = 2_000_000_000
 # est-6226: the ONE reason string for an external signal death (see
@@ -12088,7 +12093,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 "HERMES_QUIET_TURN_REPORT_FILE", "WF_RUNS_ROOT", "HERMES_WRITE_SAFE_ROOT",
                 "HERMES_WRITE_SAFE_ROOT_EXTRA", "TERMINAL_CWD"}
         env = {k: v for k, v in env.items()
-               if k in keep or k.startswith("LC_") or k.startswith("HERMES_WF_")}
+               if k in keep or k.startswith("LC_") or k.startswith("HERMES_WF_")
+               or k in _NESTING_PIN_ENV}
         env["HERMES_HOME"] = str(hermes_root())
     # est-g2xx (B): take a GLOBAL agent seat BEFORE the spawn clock starts (a seat
     # wait must never eat the silence window or the wall). Full = BLOCK, bounded
@@ -16493,6 +16499,24 @@ def main(run_id):
     # a direct CLI invocation — the owner-resume shape, always allowed to run.
     _spawned_by = os.environ.pop("HERMES_WF_SPAWNED_BY", None)
     meta = jload(run / "run.json", {}) or {}
+    # est-sy342.110 (#447): this process IS a run at its stamped level. Export
+    # the depth (and this run's id) into the runner's own environment at boot,
+    # and — below, at every spawn seam — into every child's env, so a `wf.py
+    # dispatch`/`run` CLI spec-loading the door inside a child sees the level it
+    # was launched at through the door's depth gate with no session join. The
+    # value comes from THIS run's record (a pre-knob run.json is honestly 1),
+    # so a WF_RUN_DEPTH inherited from some ancestor shell is replaced by the
+    # truth, never trusted as one. Non-HERMES names on purpose: core's
+    # client-env filter (agent/session_client_env.py `_travels`) drops HERMES_*
+    # before a session's tool env, and these pins are exactly the ones an
+    # operator may list under `terminal.client_env_passthrough` to let a
+    # served node's Bash-spawned `wf.py dispatch` carry its depth.
+    _meta_depth = meta.get("depth")
+    os.environ["WF_RUN_DEPTH"] = str(_meta_depth
+                                     if isinstance(_meta_depth, int)
+                                     and not isinstance(_meta_depth, bool)
+                                     and _meta_depth >= 1 else 1)
+    os.environ["WF_RUN_ID"] = str(run_id)
     if not jload(run / "graph.json", {}):
         emit(f"WORKFLOW_FAILED {run_id} (no graph.json)")
         _notify_terminal(run, "run.failed", key="pre-start: no graph.json")

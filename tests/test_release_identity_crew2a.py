@@ -331,7 +331,12 @@ else:                 # at/after the cut: the same law, narrated in the shipped 
                        # est-b9s2o (#912): the dispatch door verb is new authoring
                        # and operator surface — new action + param keys => feature
                        # floor. Retires itself when the next cut folds the fragment.
-                       "912": "minor"}
+                       "912": "minor",
+                       # est-sy342.110 (#447): WORKFLOW_MAX_DEPTH is a new knob with a
+                       # new refusal class, new run.json keys (depth/parent_run_id) and
+                       # a new reported block (doctor/status `knobs`) => feature floor.
+                       # Retires itself when the next cut folds the fragment.
+                       "est-sy342-110-nested-depth-knob": "minor"}
     check("post-fold: pending non-patch classes are exactly the declared floors",
           all(v == "patch" or CAMPAIGN_FLOORS.get(k) == v for k, v in b.items()), b)
     text = (ROOT / "CHANGELOG.md").read_text()

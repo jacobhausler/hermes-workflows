@@ -194,11 +194,12 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
     check("P1 the verb answers door_version with the constant THIS process holds",
           out.get("door_version") == code_version, repr(out.get("door_version")))
     check("P2 the read is one read: file truth and process truth share one payload "
-          "(exact 8-key field set — the five file-truth fields plus three process-"
-          "truth fields, no digest fields; RED at round-2 head, which answered 10)",
+          "(exact 9-key field set — the five file-truth fields plus three process-"
+          "truth fields plus the est-sy342.110 knobs report, no digest fields; RED "
+          "at round-2 head, which answered 10)",
           set(out) == {"live_version", "newest_packaged", "source_commit",
                        "source_repo", "drift", "door_version", "reload_note",
-                       "door_matches_disk"}, repr(sorted(out)))
+                       "door_matches_disk", "knobs"}, repr(sorted(out)))
     _out2b, _reads2b = call_counting_manifest_reads(action="doctor_version",
                                                     plugin_dir=str(tmp))
     check("P2b one read, COUNTED: the selected plugin.yaml was opened exactly once "
@@ -362,7 +363,7 @@ with tempfile.TemporaryDirectory(prefix=".tmp-dpt43-") as td:
           crash11 == "" and out11.get("live_version") == unorderable
           and set(out11) == {"live_version", "newest_packaged", "source_commit",
                              "source_repo", "drift", "door_version", "reload_note",
-                             "door_matches_disk"}
+                             "door_matches_disk", "knobs"}
           and out11.get("newest_packaged") is None
           and out11.get("source_repo") is None and "drift" in out11
           and out11.get("door_version") == code_version, crash11 or repr(out11))

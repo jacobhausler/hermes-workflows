@@ -4000,7 +4000,9 @@ def act_start(args):
     team = args.get("team")
     lane_key = args.get("lane_key") or _wfstart.lane_key(graph["name"], team)
     run_args = {"graph": graph, "lane_key": lane_key}
-    if team is not None:
+    if isinstance(args.get("_session_id"), str) and args["_session_id"]:
+        run_args["_session_id"] = args["_session_id"]   # est-sy342.110: the depth
+    if team is not None:                                # join must see the caller
         run_args["team"] = team
     if args.get("dry_run"):
         run_args["dry_run"] = True
@@ -4010,7 +4012,204 @@ def act_start(args):
     return out
 
 
+# ---------- est-sy342.110 (issue #447): nested-workflow depth gate ----------
+# Owner ruling 2026-12-09: a workflow's nodes may launch their own workflows,
+# bounded by ONE settable knob WORKFLOW_MAX_DEPTH (default 3). The DOOR counts
+# nesting — it is the only run launcher, and every launch path (run/start,
+# dispatch, and the `wf.py dispatch`/`wf.py dispatch-gate` CLI verbs that
+# spec-load this door) passes through act_run/act_dispatch here (acceptance #2).
+# Resolution order is a TRUST order:
+#
+#   1. The caller's SESSION row — the same read-only title join as the
+#      est-sy342.74 delete fence (`sessions.title = wf:<run>:<node>...#a<attempt>`).
+#      A gateway-served child MUST resolve here: its client env is bound
+#      per-session and the runner's HERMES_WF_* pins never reach the gateway
+#      (core agent/session_client_env.py `_travels` drops HERMES_* names), so an
+#      env read there is at best absent and at worst a gateway-wide leak. The
+#      child's OWN run dir, joined from the title, carries the durable record:
+#      run.json `depth` (legacy dirs: no key = depth 1) and the parent stamp is
+#      the joined run id itself. A row with a NON-wf title PROVES the caller is
+#      no workflow child — depth 0, ambient env pins cannot impersonate an
+#      operator launch from a lane shell. A wf title whose run record cannot be
+#      read refuses FAIL-CLOSED (a child with an erased parent must not buy
+#      free nesting); a missing row/db is unprovable either way and falls
+#      through — a capacity knob fail-opens like the fence, it is not a sandbox.
+#   2. Env pins, for CLI-spawned callers (and for the door spec-loaded inside a
+#      runner process or a `wf.py dispatch` child, each of which stamps its own
+#      env at boot / carries them through the spawn env):
+#        HERMES_WF_RUN_DIR — the run dir; its record wins (direct children of
+#          the runner, or any process whose env the runner's Popen built);
+#        WF_RUN_ID / WF_RUN_DEPTH — the travel-able pair. Core's client-env
+#          filter (agent/session_client_env.py `_travels`) drops every HERMES_*
+#          name from a session's tool env, so a served node's `Bash(wf.py
+#          dispatch …)` child can ONLY be pinned by non-HERMES names; the pair
+#          is written for `terminal.client_env_passthrough` to carry. A depth
+#          pin with its id pin resolves through the record (record over pin);
+#          a depth pin alone trusts the pin (covers a child whose parent run
+#          dir is already reaped); a malformed pin proves nothing, is ignored,
+#          and cannot inflate the caller to a child.
+#   3. Otherwise the caller is no child: the new run is depth 1, no parent
+#      (acceptance #3).
+
+_RUN_DEPTH_ENV = "WF_RUN_DEPTH"            # exported by the runner at boot into
+_RUN_ID_ENV = "WF_RUN_ID"                  # its own env and every child spawn env
+_WF_TITLE_PREFIX = "wf:"                   # the child session key's prefix (fence law)
+
+
+def _depth_run_meta(run_dir):
+    """The caller-run half of the join: dict, or None when unreadable."""
+    try:
+        m = jload(Path(run_dir) / "run.json", None)
+    except (OSError, ValueError):
+        return None
+    return m if isinstance(m, dict) else None
+
+
+def _depth_of_rec(meta):
+    """The stamped depth of a run record; a pre-#447 run is top-level by law."""
+    d = meta.get("depth")
+    return d if isinstance(d, int) and not isinstance(d, bool) and d >= 1 else 1
+
+
+def _depth_session_join(session_id):
+    """(run_dir_or_None, why) for the calling session. why is None when
+    run_dir resolves, 'not-child' when the caller is PROVEN no workflow child,
+    'record-gone:<run_id>' when the title names a child run whose record is
+    unresolvable/unreadable, and 'unknown' when nothing is proven (no/bad id,
+    no db, no row, transient db doubt). Read-only, uncached: launches are rare
+    and run.json is durable once written."""
+    if not isinstance(session_id, str) or not session_id:
+        return None, "unknown"
+    try:
+        import sqlite3
+        db = _common.hermes_home() / "state.db"
+        if not db.exists():
+            return None, "unknown"
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        try:
+            cols = {x[1] for x in c.execute("pragma table_info(sessions)")}
+            row = (c.execute("select title from sessions where id=?",
+                             (session_id,)).fetchone()
+                   if {"id", "title"} <= cols else None)
+        finally:
+            c.close()
+    except Exception:
+        return None, "unknown"
+    title = row[0] if row else None
+    if not isinstance(title, str):
+        return None, "unknown"            # no row: nothing proven
+    if not title.startswith(_WF_TITLE_PREFIX):
+        return None, "not-child"          # proven: an ordinary session
+    skey = title.split("#a", 1)[0]        # metrics' own key split (fence law)
+    parts = skey.split(":")
+    if len(parts) < 4:
+        return None, "not-child"          # wf-prefixed, not a child session key
+    rid = parts[1]
+    try:
+        run = _common.find_run(_valid_run_id(rid))
+    except ValueError:
+        return None, "not-child"
+    if not (run / "run.json").is_file():
+        return None, f"record-gone:{rid}"
+    return run, None
+
+
+def _depth_record_gone(rid, cap):
+    """The fail-closed shape: a proven workflow child whose depth cannot be
+    read. Same error_type as the cap refusal — the caller reads one class."""
+    out = {"error": (f"workflow nesting cap: the calling workflow child's run record "
+                     f"({rid}/run.json) is unreadable, so its depth cannot be proved under "
+                     f"{_common.WORKFLOW_MAX_DEPTH_ENV}={cap}; launch refused "
+                     f"(the run dir may have been reaped — launch from a session that is not "
+                     f"a workflow child, or restore the record)"),
+           "error_type": _common.WORKFLOW_DEPTH_REFUSAL,
+           "knob": _common.WORKFLOW_MAX_DEPTH_ENV, "max_depth": cap,
+           "parent_run_id": rid, "detail": "caller-run-record-unreadable"}
+    return out
+
+
+def _depth_gate(args):
+    """(refusal_or_None, new_depth, parent_run_id, invalid_raw, cap). ONE knob read
+    per call, fresh like the family law. Called at the head of every launch
+    path, before the dry_run preview, the lane flock, the run dir and the
+    first Popen — a refusal writes nothing (acceptance #4)."""
+    cap, invalid_raw = _common.workflow_max_depth()
+    caller_depth, parent = 0, None
+    sid = args.get("_session_id")
+    run_dir, why = (_depth_session_join(sid)
+                    if isinstance(sid, str) and sid else (None, "unknown"))
+    if run_dir is not None:
+        rec = _depth_run_meta(run_dir)
+        if rec is None:                   # raced with a reap between checks
+            return _depth_record_gone(run_dir.name, cap), None, None, invalid_raw, cap
+        caller_depth, parent = _depth_of_rec(rec), run_dir.name
+    elif why == "record-gone":
+        return _depth_record_gone(why.split(":", 1)[1], cap), None, None, invalid_raw, cap
+    elif why == "unknown":                # nothing proven — env pins get their turn
+        rec_dir = (os.environ.get("HERMES_WF_RUN_DIR") or "").strip()
+        pin_id = (os.environ.get(_RUN_ID_ENV) or "").strip()
+        try:
+            pin_depth = int((os.environ.get(_RUN_DEPTH_ENV) or "").strip())
+        except ValueError:
+            pin_depth = 0
+        if rec_dir:
+            rec = _depth_run_meta(Path(rec_dir))
+            if rec is None:               # the runner spawned us and our parent
+                return _depth_record_gone(Path(rec_dir).name,   # record is gone — no free nesting
+                                          cap), None, None, invalid_raw, cap
+            caller_depth, parent = _depth_of_rec(rec), Path(rec_dir).name
+        elif pin_depth >= 1 and pin_id:
+            # A pin PAIR: the id must resolve to its record (fail-closed — an
+            # id pin that cannot be a run or whose record is gone cannot buy
+            # the launch free nesting); the record outranks the depth pin.
+            try:
+                rec = _depth_run_meta(_common.find_run(_valid_run_id(pin_id)))
+            except ValueError:
+                rec = None                # malformed id shape — reads as gone
+            if rec is None:
+                return _depth_record_gone(pin_id, cap), None, None, invalid_raw, cap
+            caller_depth, parent = _depth_of_rec(rec), pin_id
+        elif pin_depth >= 1:
+            caller_depth, parent = pin_depth, None   # depth-only pin (record reaped)
+    new_depth = caller_depth + 1
+    if new_depth > cap:
+        return (_common.depth_refusal(caller_depth, cap, invalid_raw, parent),
+                None, None, invalid_raw, cap)
+    return None, new_depth, parent, invalid_raw, cap
+
+
+def _depth_knob_warning(raw, cap):
+    """The launch-surface sentence for an invalid knob: the same honest line the
+    stderr WARN carries, where the caller of THIS launch can actually read it."""
+    return (f"{_common.WORKFLOW_MAX_DEPTH_ENV}={raw!r} is not a positive integer; "
+            f"nesting is bounded by the default {cap}")
+
+
+def _launch_depth_echo(out, depth, parent, knob_invalid, cap):
+    """The nested-launch echo on BOTH act_run returns (lane-key and plain):
+    `depth`/`parent_run_id` ride the answer only past level 1 — a depth-1
+    launch keeps the historic response key set byte-identical — and an invalid
+    knob note joins run_warnings under the #475 no-empty-key law."""
+    if not isinstance(out, dict) or out.get("error") or out.get("deduped"):
+        return out
+    if depth > 1:
+        out["depth"] = depth
+        out["parent_run_id"] = parent
+    if knob_invalid is not None:
+        out["run_warnings"] = (out.get("run_warnings") or []) + [
+            _depth_knob_warning(knob_invalid, cap)]
+    return out
+
+
 def act_run(args):
+    # est-sy342.110 (#447): the depth gate is the FIRST act of every launch —
+    # before the version handshake, the bake, the ping, the lane flock, the run
+    # dir and the first Popen, so a launch past the cap pays nothing, writes
+    # nothing, and a dry_run PREVIEW of it answers with the same refusal the
+    # real launch would (acceptance #2/#4).
+    _refusal, _new_depth, _parent_run, _knob_invalid, _depth_cap = _depth_gate(args)
+    if _refusal:
+        return _refusal
     graph, bad = _input_graph(args, library=True)
     if bad:
         return bad
@@ -4212,8 +4411,13 @@ def act_run(args):
         if _include_notes:
             out["include_notes"] = _include_notes
         warnings = _launch_warnings(args, graph, lib_name)   # #475 + l8i, one composer
+        if _knob_invalid is not None:      # est-sy342.110: the fallback is never silent
+            warnings = warnings + [_depth_knob_warning(_knob_invalid, _depth_cap)]
         if warnings:
             out["run_warnings"] = warnings
+        if _new_depth > 1:                 # nested preview: the level + the parent
+            out["depth"] = _new_depth      # (a depth-1 preview keeps the historic
+            out["parent_run_id"] = _parent_run   # key set byte-identical)
         return out
     key = args.get("lane_key")
     if key is not None:
@@ -4245,16 +4449,18 @@ def act_run(args):
                     superseded_orphan = incumbent["run_id"]
             out = _create_run(args, graph, lib_name, models, routes, _liveness_notes, path,
                               includes=_includes, include_notes=_include_notes,
-                              knob_meta=knob_meta, binding=_binding)
+                              knob_meta=knob_meta, binding=_binding,
+                              depth=_new_depth, parent_run_id=_parent_run)
             if superseded_orphan:
                 out["superseded_orphan"] = superseded_orphan
         _arm_from_launch(out)   # OUTSIDE the flock — see _arm_from_launch's law
-        return out
+        return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap)
     out = _create_run(args, graph, lib_name, models, routes, _liveness_notes,
                       includes=_includes, include_notes=_include_notes,
-                      knob_meta=knob_meta, binding=_binding)
+                      knob_meta=knob_meta, binding=_binding,
+                      depth=_new_depth, parent_run_id=_parent_run)
     _arm_from_launch(out)
-    return out
+    return _launch_depth_echo(out, _new_depth, _parent_run, _knob_invalid, _depth_cap)
 
 def _new_ancestor_dirs(p):
     """est-2ek.1.199: the directory entries a `p.mkdir(parents=True)` would
@@ -4335,8 +4541,15 @@ def _prove_run_dir(r, extra_dirs=()):
 
 
 def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_path=None,
-                *, knob_meta=None, includes=None, include_notes=None, binding=None):
-    """Under the lane flock: complete run dir, atomic registry entry, then spawn."""
+                *, knob_meta=None, includes=None, include_notes=None, binding=None,
+                depth=None, parent_run_id=None):
+    """Under the lane flock: complete run dir, atomic registry entry, then spawn.
+
+    est-sy342.110 (#447): `depth` is the level THIS run sits at (act_run's depth
+    gate resolved it from the caller: session join, env pins, or top-level 1);
+    `parent_run_id` rides only for a nested launch — honest absence, the same
+    law as `binding`. Both stamp the durable run record, so a restarted or
+    redriven runner needs nothing but its own run dir to answer the door."""
     name = graph["name"]
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + "".join(
         c for c in name.lower() if c.isalnum() or c in "-_")[:24]
@@ -4452,6 +4665,14 @@ def _create_run(args, graph, lib_name, models, routes, _liveness_notes, lane_pat
         meta["includes"] = includes
     if include_notes:
         meta["include_notes"] = include_notes
+    # est-sy342.110 (#447): the nesting stamp. EVERY run records its level (a
+    # pre-knob dir with no key reads as top-level depth 1 — the legacy law the
+    # door's _depth_of_rec applies), so the cap is enforceable from the record
+    # alone; the parent rides only when this launch came from a workflow child.
+    meta["depth"] = depth if isinstance(depth, int) and not isinstance(depth, bool) \
+        and depth >= 1 else 1
+    if parent_run_id:
+        meta["parent_run_id"] = str(parent_run_id)
     (r / "run.json").write_text(json.dumps(meta))
     # AUTHORITY LAW (owner ruling, PR#97 review): every owner-facing automatic wake
     # is RUNNER-AUTHORED protocol text; graph-authored prose (gate questions etc.)
@@ -4794,6 +5015,16 @@ def act_status(args, _derived=None):
     # already carries; an armed-less run never gains the key).
     if _inotes.get("plugin_version"):
         out["plugin_version"] = _inotes["plugin_version"]
+    # est-sy342.110 (#447): nesting truth, DERIVED from the stamp this run.json
+    # already carries — a pre-knob dir reports neither key (legacy = top-level)
+    # and status never fabricates them.
+    if "depth" in _inotes:
+        out["depth"] = _inotes["depth"]
+    if _inotes.get("parent_run_id"):
+        out["parent_run_id"] = _inotes["parent_run_id"]
+    _knobs = _knobs_report()
+    if _knobs:
+        out["knobs"] = _knobs
     # Tier self-report (2026-09-24): a failed child's core -Q turn report carried
     # its typed verdict key ("typed") or not ("untyped"); absent = never noted.
     tier_rec = jload(r / "turn_report.tier")
@@ -7124,6 +7355,13 @@ def act_dispatch(args):
     if lkt is not None and not isinstance(lkt, str):
         return {"error": "dispatch lane_key_template must be a string "
                          "(\"\" disables dedup)", "error_type": "dispatch_template"}
+    # est-sy342.110 (#447): the depth pre-check runs BEFORE the pressure read —
+    # a batch launched past the cap is refused whole (one typed error, no gate
+    # probe child, no park, no rows), and every per-item act_run re-measures
+    # the same gate with its fresh knob read.
+    _refusal, _new_depth, _parent_run, _knob_invalid, _depth_cap = _depth_gate(args)
+    if _refusal:
+        return _refusal
     wait_s = args.get("wait_s", DISPATCH_PARK_DEFAULT_S)
     if isinstance(wait_s, bool) or not isinstance(wait_s, (int, float)) or wait_s < 0:
         return {"error": f"dispatch wait_s must be a number 0..{int(DISPATCH_PARK_MAX_S)}",
@@ -7143,6 +7381,9 @@ def act_dispatch(args):
         return {"error": "dispatch needs graph, graph_path or from=<library name>"}
     src = {k: args[k] for k in ("graph_path", "from") if args.get(k) is not None} \
         or {"graph": args.get("graph")}
+    if isinstance(args.get("_session_id"), str) and args["_session_id"]:
+        src["_session_id"] = args["_session_id"]   # est-sy342.110: every item's
+                                                   # act_run joins the SAME caller
     # The graph name feeds the derived lane keys — read it the way act_run will
     # (args name overrides graph.name overrides "workflow"), without baking.
     gname = args.get("name") or graph.get("name") or "workflow"
@@ -7364,6 +7605,25 @@ def act_list(_args):
         out["provenance"] = {"dispatched_by_set": dispatched_by_set, "total": len(runs)}
     return out
 
+def _knobs_report(always=False):
+    """est-sy342.110 (#447): knob truth for the report surfaces — the resolved
+    WORKFLOW_MAX_DEPTH, the source that decided it, and the ignored raw value
+    when the fallback stands (an invalid value that 'silently reads 3' is the
+    exact failure acceptance #1 bans). Fresh per the family law; the invalid
+    shape re-reads through the same wfcommon line, printing the family WARN
+    again — a WARN per read is the family's own price, paid only on surfaces
+    that report knobs. doctor/version ships this always; status ships it only
+    when an override exists, so an unset seat keeps its historic status keys."""
+    env_raw = (os.environ.get(_common.WORKFLOW_MAX_DEPTH_ENV) or "").strip()
+    cap, invalid_raw = _common.workflow_max_depth()
+    if not always and not env_raw:
+        return None
+    k = {"value": cap, "source": "default" if (not env_raw or invalid_raw is not None) else "env"}
+    if invalid_raw is not None:
+        k["ignored"] = invalid_raw
+    return {_common.WORKFLOW_MAX_DEPTH_ENV: k}
+
+
 def act_doctor_version(args):
     """est-2ek.1.159 version truth: one read, no network — compare the seat's live
     plugin.yaml version against the install.json provenance pack.py stamped at build
@@ -7466,7 +7726,11 @@ def act_doctor_version(args):
             # null when either side is unknown — no answer, never a
             # fabricated match (round-2 review finding 3: the null fallback
             # is pinned by the unversioned-manifest leg of the focused test).
-            "door_matches_disk": matches}
+            "door_matches_disk": matches,
+            # est-sy342.110 (#447): the nesting knob, always reported (an
+            # invalid override is visible here as {source: default, ignored: …}
+            # — the fallback never passes for a setting).
+            "knobs": _knobs_report(always=True)}
 
 
 _GC_RUNID_RE = re.compile(r"^\d{8}-\d{6}-")
@@ -7929,6 +8193,14 @@ def handle(args, **kwargs):
         bad = _owner_settings_error()   # #42: malformed owner settings fail-closed, never fall back
         if bad:
             return json.dumps(bad)
+        # est-sy342.110 (#447): core's registry hands the calling session's id to
+        # any **kwargs handler (tools/registry.py signature inspection); the depth
+        # join reads it from args._session_id. Injected HERE — inside handle, past
+        # the dispatcher's arg validation — and only when the caller did not set
+        # the private key itself (tests, direct embeds).
+        sid = kwargs.get("session_id")
+        if isinstance(sid, str) and sid and isinstance(args, dict) and not args.get("_session_id"):
+            args = dict(args, _session_id=sid)
         return json.dumps(fn(args), ensure_ascii=False, default=str)
     except Exception as e:
         import traceback

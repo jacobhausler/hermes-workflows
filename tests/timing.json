@@ -1305,6 +1305,11 @@
     "timeout_s": 22
   },
   {
+    "case": "test_nested_depth_knob_sy342110.py",
+    "wall_s": 15.4,
+    "timeout_s": 180
+  },
+  {
     "case": "test_nested_gate_run_dir_243.py",
     "wall_s": 7.8,
     "timeout_s": 24
