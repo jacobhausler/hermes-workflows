@@ -243,23 +243,39 @@ try:
     c.commit(); c.close()
 
     # probe: count state.db connects + /proc table probes inside the runner only.
-    # est-sy342.95: POLL_STORM_SQLITE_FAIL=N turns the runner's own connects into a
-    # DETERMINISTIC slow host — every state.db connect raises OperationalError
-    # unless its attempt index is a multiple of N (N=1: every connect fails, so
-    # every fold burns child_metrics' full 3-attempt ladder). No CPU burners, no
-    # host stress: the perturbation is in-process and countable.
+    # est-sy342.95 (review HOLD 7552877831): the flush must write each event
+    # EXACTLY ONCE — snapshot+remove the buffer under a lock, write outside it.
+    # The pre-fix flush wrote the whole buffer and cleared only after; open and
+    # write release the GIL, so on a slow host every concurrent flusher (8
+    # monitor threads + the poller) rewrote the same events — the hosted
+    # 3.0-4.0/s reds were DUPLICATED ROWS (opens 1.0/2.0/3.0/4.0 per s tracked
+    # probes 29/57/81/114 per s: the same integer k on both kinds).
+    # Proof seams, inert by default: PROBE_FLUSH_DELAY=SECONDS sleeps inside
+    # the flush (between the write and the buffer removal in the old shape);
+    # PROBE_ATOMIC=0 selects that pre-fix write-then-clear shape.
     probe = tmp / "probe"
     probe.mkdir()
     (probe / "sitecustomize.py").write_text(
-        "import sqlite3, os, time, json, atexit\n"
-        "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]\n"
+        "import sqlite3, os, time, json, atexit, threading\n"
+        "_F=os.environ.get('POLL_EVENT_FILE'); _B=[]; _LK=threading.Lock()\n"
+        "_D=float(os.environ.get('PROBE_FLUSH_DELAY') or 0)\n"
         "_K=int(os.environ.get('POLL_STORM_SQLITE_FAIL') or 0)\n"
-        "def _fl():\n"
+        "def _fl0():\n"
         "    try:\n"
         "        with open(_F,'a') as f:\n"
         "            [f.write(json.dumps(e)+chr(10)) for e in _B]\n"
+        "        if _D: time.sleep(_D)\n"
         "        _B.clear()\n"
         "    except OSError: pass\n"
+        "def _fl():\n"
+        "    with _LK:\n"
+        "        b=_B[:]; del _B[:len(b)]\n"
+        "    try:\n"
+        "        with open(_F,'a') as f:\n"
+        "            [f.write(json.dumps(e)+chr(10)) for e in b]\n"
+        "        if _D: time.sleep(_D)\n"
+        "    except OSError: pass\n"
+        "if os.environ.get('PROBE_ATOMIC','1')=='0': _fl=_fl0\n"
         "_c=sqlite3.connect\n_n=[0]\n"
         "def _conn(*a,**k):\n"
         "    t=str(a[0]) if a else str(k.get('database',''))\n"
