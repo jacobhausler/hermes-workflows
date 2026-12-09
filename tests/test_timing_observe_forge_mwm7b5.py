@@ -21,7 +21,7 @@ forge (the test_pr_tag_audit.py section-F pattern) and never the network:
      legacy --log (GitHub-shape) file mode still parses and only prints the
      fallback notice when --source was not named.
 
-Stdlib only; no 'haus'-class names in fixtures (publish-scrub); the generator
+Stdlib only; the fixture org/repo are neutral (publish-scrub); the generator
 is SOURCE_ONLY (pack.py), so an unpacked-tree run SKIPS green, not red.
 """
 import gzip
