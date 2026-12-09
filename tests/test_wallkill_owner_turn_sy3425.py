@@ -559,6 +559,60 @@ def row_R9_transient_proof(home):
     check("R9 the re-drive happened", len(calls) == 1 and out.get("status") == "done")
 
 
+def row_K5_kill_mirror(home):
+    """F7 (carry of hold 7542353791): when the KILL SITE's dial has already
+    ended the row, the re-drive gate finds no open row and passed
+    `proof: None` — so node.retry and the attempts_log entry carried no
+    owner_turn at all, and the settled verdict lived only on the earlier
+    node.turn_cancel. The gate now mirrors the kill-site verdict into its
+    own pass (proof `ended_at_kill`), and every carrier of a pass proof
+    rides it. No such mirror exists at origin/main."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    skey = title.rsplit("#a", 1)[0]
+    put_row(db, title, api=7)
+    r = run_dir(home, "runs-k5")
+    (r / "nodes" / "w.json").write_text(json.dumps({
+        "status": "failed", "skey": skey,
+        "profile_home": str(Path(r).parent.parent)}))
+    meta = meta_for(r)
+    owner = FakeOwner(db, title, settle=True)
+    calls = []
+
+    def respawn(**kw):
+        calls.append(kw)
+        return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                "skey": skey, "attempts": 2}
+
+    rec = dead_rec(r)
+    with patch.object(wf, "_tool_progress", return_value=True), \
+         patch.object(wf, "_BOUNDED_RETRY_BACKOFF", 0), \
+         patch.object(wf, "_isolate_prior", return_value=None), \
+         patch.object(wf, "_attempt_counts", return_value={}), \
+         patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "hermes_home", lambda: Path(r).parent.parent):
+        wf._end_lane_turns(meta, node={"id": "w"}, index=None, why="wall_kill")
+        out = wf._bounded_retry(meta, rec, respawn, "node", {"node": "w"},
+                                node={"id": "w"})
+    check("K5 the kill-site dial ended the row", get_row(db, title)[1] is not None,
+          repr(get_row(db, title)))
+    check("K5 the gate re-dials nothing a dead attempt already settled",
+          len(owner.dials) == 1, repr(owner.dials))
+    evs = events(r, "node.retry")
+    proof = (evs[0].get("owner_turn") or {}) if evs else {}
+    check("K5 the retry event carries the mirrored kill-site proof (red at origin/main)",
+          len(evs) == 1 and proof.get("proof") == "ended_at_kill"
+          and proof.get("dialed") == [title] and proof.get("why") == "wall_kill",
+          json.dumps(evs[:1]))
+    check("K5 the attempts_log entry carries it (red at origin/main)",
+          ((out.get("attempts_log") or [{}])[0].get("owner_turn") or {}).get("proof")
+          == "ended_at_kill", json.dumps(out.get("attempts_log")))
+    check("K5 the winner record carries it (red at origin/main)",
+          (out.get("owner_turn") or {}).get("proof") == "ended_at_kill",
+          json.dumps({k: out.get(k) for k in ("status",)}))
+
+
 def row_K1_tree_kill(home):
     """The tree-kill leg: a spawn whose process tree outlived its turn gets the
     OWNER-SIDE half too, and only for its own lane."""
@@ -1062,7 +1116,7 @@ def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
                row_R5_no_db, row_R6_unreadable, row_R7_transient,
                row_R8_stale_billing, row_R9_transient_proof, row_R6x_range_bound,
-    row_K1_tree_kill, row_K3_account_tree,
+    row_K1_tree_kill, row_K5_kill_mirror, row_K3_account_tree,
                row_K4_adopt_wall_kill, row_K2_term_kill):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:

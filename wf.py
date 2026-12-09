@@ -8781,17 +8781,40 @@ def _lane_turn_rows(skey, home=None):
 def _turn_dial(meta, rows, home):
     """Dial the merged cancel (#874) for the lane's open rows. Never raises:
     cancel_attempts is a contract-quiet reporter; a missing seam is a verdict
-    of None, not a swallowed error."""
+    of None, not a swallowed error. est-sy342.102 F4: wake_native's
+    `endpoint: False` is the discover() shape that PROVES no owner process
+    answers — stamped for the gate's absence short-circuit."""
     wn = _native_wake()
     cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
     if cancel is None or not rows:
         return None
     try:
-        return cancel([{"session_id": x["session_id"], "title": x["title"]}
-                       for x in rows], Path(home),
-                      budget_s=_owner_turn_cancel_s(meta)) or {}
+        res = cancel([{"session_id": x["session_id"], "title": x["title"]}
+                      for x in rows], Path(home),
+                     budget_s=_owner_turn_cancel_s(meta)) or {}
     except Exception:
         return None
+    if isinstance(res, dict) and res.get("endpoint") is False:
+        meta["_wake_native_endpoint"] = False   # F4: proof of an absent gateway
+    return res
+
+
+def _stamp_kill_mirror(meta, reports, why):
+    """est-sy342.102 F7 (carry of hold 7542353791): a dial that SETTLED a row
+    is the WHY of the kill site's later re-drive pass — without the mirror the
+    gate finds the row already ended, passes with proof None, and node.retry /
+    the attempts_log entry carry no owner_turn at all (B probe
+    r2/logs/b2_nr_new_b1.json). Mirror each settled verdict by skey so the
+    gate can hand the proof to every carrier that says the re-drive was safe."""
+    if not isinstance(reports, dict):
+        return
+    for rep in reports.get("sessions") or []:
+        t = rep.get("title")
+        if rep.get("outcome") in _TURN_SETTLED and isinstance(t, str):
+            meta.setdefault("_owner_turn_kill", {})[t.rsplit("#a", 1)[0]] = {
+                "proof": "ended_at_kill", "why": why, "waited_s": 0.0,
+                "dialed": [t],
+                "sessions": [{"title": t, "outcome": rep.get("outcome")}]}
 
 
 def _turn_api_total(rows):
@@ -8821,7 +8844,12 @@ def _owner_turn_gate(meta, r):
       {"pass": True, "proof": None|{...}}                 proceed (proof rides on)
       {"pass": False, "refused": code, "payload": {...}}  refuse typed
     Honest absence passes exactly as today: a gate that invented refusals where
-    no authority exists would strand every un-routed node (the #102 law)."""
+    no authority exists would strand every un-routed node (the #102 law).
+    est-sy342.102: F7 — a kill site in THIS runner that already dialled this
+    skey leaves its verdict as the proof of the otherwise-evidence-free pass
+    ("ended_at_kill"); F4 — a dial that PROVES the gateway absent (wake_native's
+    endpoint: False, the discover() found-no-endpoint shape) passes without
+    paying owner_turn_proof_s (no owner process, no live turn, fossil row)."""
     skey = r.get("skey")
     if not (isinstance(skey, str) and skey):
         return {"pass": True, "proof": None}
@@ -8833,6 +8861,13 @@ def _owner_turn_gate(meta, r):
         return {"pass": False, "refused": "evidence_unreadable",
                 "payload": {"refused": "evidence_unreadable"}}
     if not rows:
+        # F7: the row the kill site found OPEN has since ended. Without the
+        # mirror the pass is evidence-free (proof None) and node.retry / the
+        # attempts_log entry carry no owner_turn at all (hold 7542353791 B
+        # probe r2/logs/b2_nr_new_b1.json).
+        kill = (meta.get("_owner_turn_kill") or {}).get(skey)
+        if isinstance(kill, dict):
+            return {"pass": True, "proof": dict(kill)}
         return {"pass": True, "proof": None}          # no open turn: nothing to fence
     reports = _turn_dial(meta, rows, home)
     proof = _turn_settled_proof(reports)
@@ -8932,6 +8967,8 @@ def _end_lane_turns(meta, node=None, index=None, why="kill"):
     if state != "ok" or not rows:
         return None
     reports = _turn_dial(meta, rows, home)
+    _stamp_kill_mirror(meta, reports, why)   # F7: the kill-site verdict is the
+                                             # gate's later proof for these skeys
     titles = [x["title"] for x in rows]
     log(run, ("item." if index is not None else "node.") + "turn_cancel",
         why=why, node=nid, index=index, dialed=titles, cancel=reports)
@@ -8975,6 +9012,7 @@ def _end_run_turns(meta, why="term"):
     if not rows:
         return
     reports = _turn_dial(meta, rows, db.parent)
+    _stamp_kill_mirror(meta, reports, why)   # F7: same mirror from the term path
     log(run, "runner.turn_cancel", why=why,
         dialed=[x["title"] for x in rows], cancel=reports)
 
