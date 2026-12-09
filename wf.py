@@ -11387,6 +11387,23 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if _door_r.get("error_class") == "cancelled" and _lane_killed(run, node["id"]):
             _door_r = {**_door_r, "error": "killed by lane kill before spawn",
                        "error_class": "killed"}
+        elif (_door_r.get("error_class") == "cancelled"
+                and seat_cancel is not None and seat_cancel.is_set()
+                and not meta["_stop"].is_set()):
+            # est-40zxg.22 (B1): a quorum drain that lands while this spawn is
+            # parked at the door must not launder the quorum-moment evidence
+            # every other quorum cancel carries — the SIGKILL classifiers
+            # (_adopt_child and the spawn settle) append _cancel_evidence to
+            # the death reason; 'never cancel silently' holds at whatever seam
+            # the cancel meets the lane. This lane never spawned, so the
+            # honest snapshot is the never-launched one. Relabelled AT THIS
+            # RETURN SITE only — the door's bytes and its park timing are
+            # untouched (the est-orcj9.161 pattern).
+            _q_suffix, _q_snap = _cancel_evidence(run, node["id"], index, None)
+            _door_r = {**_door_r,
+                       "error": (_door_r.get("error") or "")
+                                + " (quorum already met)" + _q_suffix,
+                       "cancel_evidence": _q_snap}
         return {**_door_r, "spawn": spawn_no, "attempts": 1, **route}
     try:
         _seat_cap, _seat_src = _seat_pool_seed()

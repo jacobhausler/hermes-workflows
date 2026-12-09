@@ -28,6 +28,11 @@ Legs (acceptance mapping in parentheses):
       instant, and the stamp file is not even created ("interval 0 restores
       today's behaviour"). WORKFLOW_DOOR=off stays the exact escape hatch.
   S5  the knob retimes (0.15 s) and parses: garbage reads as the default.
+  S7  the door path of a quorum drain: a real fan-out wave, interval 2.0, the
+      QSLEEP straggler delayed to the gate by a persisted retry window, so it
+      is UN-STARTED and parked at the door when the drain lands — the record
+      carries the same quorum-moment evidence a killed RUNNING child carries
+      (never cancel silently, whatever seam the cancel meets the lane at).
   L1  the transient ladder never repeats a delay for the same args (dict and
       fixed-list branches) ("two attempts with the same attempt number do
       not get the same delay").
@@ -243,6 +248,72 @@ os.environ["WORKFLOW_SPAWN_SPACING_S"] = "2.5"
 check("S5d the knob retimes the accessor too",
       getattr(wfmod, "_spawn_spacing_s", lambda: -1.0)() == 2.5)
 os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+
+# ---------------- S7 quorum drain during the spacing park keeps the evidence --
+# The B1 twin of test_quorum_default_flip_eh1 leg C, at the DOOR path: a real
+# fan-out wave (fake children, real runner), interval 2.0, and the QSLEEP
+# straggler delayed to the gate by a 0.8 s persisted retry window — so the two
+# quick lanes hold the near slots, the straggler parks AT THE DOOR, and the
+# drain's SIGKILL scan finds no registered child: the cancel lands during the
+# spacing wait, before the spawn ever happened. Deterministic (the window is
+# the engine's own pre-spawn seam, est-9ceqc), and it is the exact incident
+# shape: the record must carry the same quorum-moment evidence the killed-
+# RUNNING path carries — 'never cancel silently', whatever seam the cancel
+# meets the lane at (the relabel at the run_child door-return site,
+# est-40zxg.22 B1).
+r7 = RUNS / "s7-quorum-spacing"
+(r7 / "nodes").mkdir(parents=True)
+(r7 / "gates").mkdir()
+(r7 / "graph.json").write_text(json.dumps({"name": r7.name, "nodes": [
+    {"id": "w", "type": "agent", "fanout": {
+        "goal": "{item}", "items": [{"goal": "SLEEP 0.3 a"}, {"goal": "SLEEP 0.3 b"},
+                                    {"goal": "QSLEEP 30 running"}],
+        "quorum_drain_s": 0}}]}))
+(r7 / "run.json").write_text(json.dumps({"hermes_bin": str(HERE / "fake"),
+                                         "concurrency": 1, "item_concurrency": 3,
+                                         "node_timeout": 60}))
+disarm_stamp()   # the pass owes its waits: the straggler's slot lands seconds ahead
+(r7 / "retry-window.json").write_text(json.dumps(
+    {"w#2": {"deadline": time.time() + 0.8, "attempts": 0, "log": []}}))
+flog7 = HOME / "s7.log"
+flog7.write_text("")
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "2.0"
+p7 = subprocess.Popen([sys.executable, str(BUILD / "wf.py"), "run", r7.name],
+                      env=dict(os.environ, FAKE_LOG=str(flog7)),
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+t7 = time.time()
+rec7 = None
+while time.time() - t7 < 60:
+    try:
+        d7 = json.loads((r7 / "nodes" / "w.json").read_text())
+    except Exception:
+        d7 = {}
+    if d7.get("status") in ("done", "failed"):
+        rec7 = d7
+        break
+    time.sleep(0.05)
+try:
+    p7.wait(timeout=30)
+except subprocess.TimeoutExpired:
+    p7.kill()
+    p7.wait()
+os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+rs7 = (rec7 or {}).get("output", {}).get("all_results") or []
+cancel7 = [x for x in rs7 if x.get("error_class") == "cancelled"]
+check("S7 the drain wave still commits: 2 done, 1 cancelled, node done",
+      (rec7 or {}).get("status") == "done"
+      and len([x for x in rs7 if x.get("status") == "done"]) == 2 and len(cancel7) == 1,
+      json.dumps({"status": (rec7 or {}).get("status"),
+                  "s": [x.get("status") for x in rs7]})[:200])
+check("S7 the armed straggler never spawned (cancelled pre-spawn, zero tokens spent)",
+      len([l for l in flog7.read_text().splitlines() if l.strip()]) == 2,
+      flog7.read_text()[:200])
+check("S7 the cancel landed during the door spacing",
+      any("at the admission door" in (x.get("error") or "") for x in cancel7),
+      json.dumps([x.get("error") for x in cancel7])[:250])
+check("S7 the door-path quorum cancel carries the quorum-moment evidence",
+      any("quorum moment" in (x.get("error") or "") for x in cancel7),
+      json.dumps([x.get("error") for x in cancel7])[:250])
 
 # ---------------- L the transient ladder jitters -----------------------------
 POL = wfmod._retry_conf_params({})[0]   # default exp policy: base 2, ceiling 30
