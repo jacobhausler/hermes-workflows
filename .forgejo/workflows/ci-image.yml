@@ -5,7 +5,7 @@
 # docker socket: each is a Nomad batch alloc OF this image.
 # The pin comes from .github/workflows/ci.yml, the one place it is written.
 # After a push, the printed digest is the image the ops dispatcher pins
-# (ops/forgejo-dispatch/config.json, profile hwci); every CI job asserts the image's
+# (ops/nomad/jobs/forgejo-dispatch.nomad.hcl, profile hwci); every CI job asserts the image's
 # baked pin still equals ci.yml's HERMES_PIN.
 name: ci-image
 
