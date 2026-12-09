@@ -13400,6 +13400,10 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     backoff = _retry_conf_params(meta)[0]
     cap = _retry_caps(node)[0]   # hw-23c: author-tunable (default 2 = today's law)
     attempts_log = list(r.get("attempts_log") or [])   # est-ja41: inherited park history
+    ot_proof = None   # est-sy342.102 F3: the last gate pass's proof — the
+                      # attempts_log entry and the merged record must carry it
+                      # like the bounded ladder's three carriers (hold
+                      # 7542353791 F3), not only the node.retrying event
     ladder_attempts = 0
     # est-9ceqc: seed the ladder's own counter from the persisted per-node count —
     # a boot that finds a spent cap re-spawns zero, so restarts cannot amplify
@@ -13438,7 +13442,11 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
         blocked = not _claim_retry_budget(meta)
         attempts_log.append({"attempt": len(attempts_log),
                              "error_class": r["error_class"], "at": now(),
-                             **_attempt_counts(run, r)})
+                             # est-sy342.102 F3: the proof rides the ledger entry
+                             # too — the same carrier the bounded ladder's retry
+                             # entry takes (est-sy342.5, hold 7542353791 F3).
+                             **_attempt_counts(run, r),
+                             **({"owner_turn": ot_proof} if ot_proof else {})})
         ladder_attempts += 1   # est-ja41: THIS ladder's own attempt counter —
                                # a spent budget still counts for the demote
                                # trigger, same as pre-fix
@@ -13495,6 +13503,10 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
                                    prior_attempts_log=attempts_log)
             _retry_window_keep(meta, wkey, _ret)   # est-9ceqc: the banner ledger takes over
             return _ret
+    if ot_proof:
+        r["owner_turn"] = ot_proof   # est-sy342.102 F3: the proof is true of the
+                                     # RUN — the merged record carries it, as the
+                                     # bounded ladder's winner record does
     _merge_attempts(r, attempts_log)
     # est-ja41: transport_exhausted is the LADDER's own verdict — "this
     # ladder spent its respawns on the same dead model". An inherited park

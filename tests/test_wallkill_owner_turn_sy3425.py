@@ -512,6 +512,53 @@ def row_R8_stale_billing(home):
           row[0] > 7 and row[1] is None, repr(row))
 
 
+def row_R9_transient_proof(home):
+    """F3 (hold 7542353791): the transient ladder's owner-turn proof must
+    ride all three places the bounded ladder carries it — the node.retrying
+    event (already true), the attempts_log entry, and the merged record.
+    A settled dial on an open row passes the gate; the ladder's ledger and
+    the winner's record must both show WHY attempt 2 was admissible."""
+    db = make_db(home)
+    title = "wf:wt:w:ab12cd34.nonce01#a0"
+    put_row(db, title, api=0, tools=0)
+    owner = FakeOwner(db, title, settle=True, bump_on_read=False)
+    r = run_dir(home, "runs-r9")
+    calls = []
+
+    def respawn(**kw):
+        calls.append(kw)
+        return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                "skey": "wf:wt:w:ab12cd34.nonce01", "attempts": 2}
+
+    rec = {"status": "failed", "error_class": "transport", "error": "transport",
+           "raw": "", "log_path": "logs/w.a0.log", "spawn": 0,
+           "skey": "wf:wt:w:ab12cd34.nonce01", "attempts": 1,
+           "profile_home": str(Path(r).parent.parent)}
+    meta = meta_for(r)
+    orig = wf._lane_turn_rows
+    with patch.object(wf, "_attempt_api_calls", return_value=0), \
+         patch.object(wf, "_retry_sleep", lambda *a, **kw: 0), \
+         patch.object(wf, "_isolate_prior", return_value=None), \
+         patch.object(wf, "_attempt_counts", return_value={}), \
+         patch.object(wf, "_lane_turn_rows", bumping(orig, owner, False)), \
+         patch.object(wf, "_WAKE_NATIVE", owner), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        out = wf._transient_retry(meta, rec, respawn, "node", {"node": "w"},
+                                  node={"id": "w", "retry": {"transient": 2}})
+    evs = events(r, "node.retrying")
+    check("R9 the retrying event carries the ended-turn proof",
+          bool(evs) and (evs[0].get("owner_turn") or {}).get("proof")
+          == "ended_readback", json.dumps(evs[:1]))
+    entry = (out.get("attempts_log") or [{}])[0]
+    check("R9 the attempts_log entry carries the proof (red at origin/main)",
+          (entry.get("owner_turn") or {}).get("proof") == "ended_readback",
+          json.dumps(out.get("attempts_log")))
+    check("R9 the merged record carries the proof (red at origin/main)",
+          (out.get("owner_turn") or {}).get("proof") == "ended_readback",
+          json.dumps({k: out.get(k) for k in ("status", "error_class")}))
+    check("R9 the re-drive happened", len(calls) == 1 and out.get("status") == "done")
+
+
 def row_K1_tree_kill(home):
     """The tree-kill leg: a spawn whose process tree outlived its turn gets the
     OWNER-SIDE half too, and only for its own lane."""
@@ -1014,7 +1061,8 @@ def rows_e2e(home):
 def main():
     for fn in (row_R1_settled, row_R2_live_turn, row_R3_quiet, row_R4_no_open_row,
                row_R5_no_db, row_R6_unreadable, row_R7_transient,
-               row_R8_stale_billing, row_R6x_range_bound, row_K1_tree_kill, row_K3_account_tree,
+               row_R8_stale_billing, row_R9_transient_proof, row_R6x_range_bound,
+    row_K1_tree_kill, row_K3_account_tree,
                row_K4_adopt_wall_kill, row_K2_term_kill):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
