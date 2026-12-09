@@ -49,7 +49,13 @@ sys.path.insert(0, str(ROOT))
 _STATE_PARENT = Path(os.environ.get("WF_TEST_SANDBOX_ROOT") or tempfile.gettempdir())
 _STATE_PARENT.mkdir(parents=True, exist_ok=True)
 HOME = Path(tempfile.mkdtemp(prefix="home_166-", dir=_STATE_PARENT))
-env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(HOME / "fake_166.log"))
+# est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
+# WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
+# run.json and the runner's wake seam suppress the whole owner-wake class with
+# reason `test_scratch` (est-xfcps) — hermetic fixture runs must never page live
+# seats, independent of the ambient WF_OWNER_SESSION fence.
+env = dict(os.environ, HERMES_HOME=str(HOME), FAKE_LOG=str(HOME / "fake_166.log"),
+           WF_TEST_SCRATCH="1")
 FAKE = str(BUILD / "fake")
 
 fails = 0
