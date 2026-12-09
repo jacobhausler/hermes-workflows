@@ -6368,6 +6368,18 @@ def _typed_disconnect(low):
     return None
 
 
+# est-sy342.101 (carried from the #900 re-review): the core's resume-policy
+# refusal (hermes_cli/gateway_chat.py exit_on_resume_refusal) reaches the runner
+# as `Error: ` + the sentence at rc=2 and was typed `unknown`, so the death read
+# as an unexplained crash instead of the deterministic fact it is: the session
+# already froze its route, so the authored pin CANNOT ride this argv — the SAME
+# posture as the #483 CREATE-face refusal, hence the existing class. The refusal
+# does not change between attempts, so it must sit OUTSIDE both retry ladders
+# (route_inexpressible is in neither `_RETRYABLE_CLASSES` nor
+# `_BOUNDED_RETRY_CLASSES` — pinned in tests/test_resume_override_aryh.py).
+_RESUME_POLICY_REFUSAL = "resume retains gateway session policy"
+
+
 def _classify_rc_output(out):
     """(error_class, last-marker line) from the child's MERGED stdout/stderr
     capture. Pin on the LAST line that looks like a machine-readable marker line
@@ -6390,18 +6402,24 @@ def _classify_rc_output(out):
             marker = l
             break
     err_line = next((l for l in reversed(lines) if l.lower().startswith("error:")), None)
+    # est-orcj9.129 (B1): the installed core's real death print is `Error: ` +
+    # marker sentence (gateway_chat.py failed()) — an `Error:` line is never a
+    # marker line, so without this the rungs below are never reached and the
+    # field capture dies `unknown`. est-sy342.101 adds the core's resume-policy
+    # refusal to the same scan: the refusal is deterministic (the session already
+    # froze its route, so the authored pin cannot ride this argv — the same fact
+    # the #483 CREATE-face door names), so it types `route_inexpressible` rather
+    # than reading as an unexplained crash, and it sits outside both retry ladders
+    # because a re-drive would hit the identical wall. Every other no-marker death
+    # keeps the unknown/E19 rule untouched.
     if marker is None:
-        # est-orcj9.129 (B1): the installed core's real death print is
-        # `Error: ` + marker sentence (gateway_chat.py failed()) — an `Error:`
-        # line is never a marker line, so without this the rungs below are
-        # never reached and the field capture dies `unknown`. Type the core's
-        # two sentences wherever they sit in the merged capture (the LAST
-        # disconnect line wins — same law as the marker loop); every other
-        # no-marker death keeps the unknown/E19 rule untouched.
-        for l in reversed(lines):
-            dclass = _typed_disconnect(l.lower())
+        for l in reversed(lines):   # the LAST typing line wins — same law as the marker loop
+            low = l.lower()
+            dclass = _typed_disconnect(low)
             if dclass:
                 return dclass, l
+            if _RESUME_POLICY_REFUSAL in low:
+                return "route_inexpressible", l
         return "unknown", err_line
     low = marker.lower()
     if any(t in low for t in _UNRESOLVED_MODEL_TOKENS) or any(t in low for t in _MODEL404_TOKENS):
@@ -6769,20 +6787,29 @@ def _attempt_counts(run, r, metrics=None):
     its own state.db row (each spawn has a fresh skey, so the row IS the attempt).
     Honest absence: no skey / no db / no row -> {} (never zeros), and an
     unknown api counter stays None. Lets a dead-letter reader tell "worked and
-    died" from "never started" without classifying on final:'' alone."""
+    died" from "never started" without classifying on final:'' alone.
+    est-sy342.101 (the #900 re-review's "the skip cause lives only in
+    events.jsonl"): a spawn whose resume-face strip fired forwards its
+    `resume_strip` probe result into the attempt's own attempts_log entry, so the
+    reason the creation pair vanished is readable on the node record and not only
+    in the event log."""
+    out = {}
+    rs = (r or {}).get("resume_strip")
+    if rs:
+        out["resume_strip"] = rs
     skey = (r or {}).get("skey")
     if not skey:
-        return {}
+        return out
     try:
         if metrics is None:
             metrics = (child_metrics(run.name, r["profile_home"]) if r.get("profile_home")
                        else child_metrics(run.name))
         m = metrics.get(skey)
     except Exception:
-        return {}
+        return out
     if not m:
-        return {}
-    return {"tool_calls": m.get("tool_calls"),
+        return out
+    return {**out, "tool_calls": m.get("tool_calls"),
             "api_calls": m.get("api_calls") if m.get("api_calls_known", True) else None}
 
 # #102 (measured 2026-10-01, three lanes burned 4-6h): the core CLI line a child
@@ -11933,6 +11960,13 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
     # re-routes a create. A MISSING
     # db stays definitive absence, and an unreadable ledger proves nothing and
     # takes the same open face.
+    # est-orcj9.596 re-review carry (est-sy342.101): the strip's probe RESULT
+    # rides the spawn record from here (`resume_strip` below, and the attempts_log
+    # entries `_attempt_counts` folds from it). Before this the cause lived only
+    # in events.jsonl, so a node record whose creation pair had vanished said
+    # nothing about WHY the argv lost its pin — the fail-closed face was a
+    # one-channel fact.
+    _strip = None
     if skey and any(f in cmd for f in _RESUME_STRIPPED_FLAGS):
         _rt = f"{skey}#a{attempt}"
         _ev = _resume_face_strip_evidence(_rt,
@@ -11975,6 +12009,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             log(run, "dispatch.warn", node=node["id"], spawn=spawn_no,
                 kind="resume_override_strip", dropped=_dropped, title=_rt,
                 reason=_why, detail=_det)
+            _strip = {"evidence": _why, "title": _rt, "dropped": _dropped}
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
     if (node.get("display_title") and meta.get("_dt_capable") is False
@@ -12478,6 +12513,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
                "spawn": spawn_no, **route}
+        if _strip:   # est-sy342.101: the strip's probe result rides every return
+            evd["resume_strip"] = _strip   # of this spawn, not only events.jsonl
         extended = False
         first_msg_s = _first_message_s(meta)
         # #24 (take-over graft): `wall` arrives ALREADY resolved — wall_s-aware

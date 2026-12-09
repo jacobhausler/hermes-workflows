@@ -73,6 +73,26 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
       are never read — the scan guards with isinstance(_row, dict). RED at the
       unguarded head: the scan aborts at the malformed line and the pair rides
       a proven same-title re-dispatch.
+  T14 (est-sy342.101, the #900 re-review's probe F) the NO-ATTEMPT-FIELD rule
+      gets its own leg: a legacy pre-#900 spawn-ledger `child` row carries no
+      `attempt` key, the runner db is under a real EXCLUSIVE lock, and the
+      frozen row is era-skewed. A row with no attempt field proves nothing, so
+      the vouch does not fire, the pair RIDES, and the seat refuses it (the
+      ledger line says REFUSED-rc2). RED under the mutation
+      `_row.get("attempt", attempt) == attempt` (a legacy row vouches): the face
+      fails CLOSED and the seat sees a bare re-entry. The same leg pins the
+      rc=2 'Resume retains gateway session policy' refusal as
+      error_class=route_inexpressible (RED at origin/main: `unknown`) and that
+      the class sits outside BOTH ladders — the refusal is deterministic, so a
+      re-drive burns the attempt cap on the same wall.
+  T11 additionally asserts the retry's PREMISE: the first read actually timed
+      out (the wrapper records each probe's answer and wall seconds; the first
+      must be a None that spent the 0.5 s busy timeout). Without it the leg
+      could pass on a lock that never bit and prove nothing about the retry.
+  T7/T10/T2 additionally assert the strip's probe result on the attempt record
+      (`resume_strip`: evidence + dropped flags), so the skip cause is not only
+      an events.jsonl fact (est-sy342.101 carry).
+
   T8  the evidence fold's three-state precedence across the candidate
       state.dbs (the estate spawn-provenance law: child session rows live in
       the profile home or the runner home — wfcommon.node_child_home): a row
@@ -85,7 +105,7 @@ Harness: in-process run_child + a recording seat stub that ENFORCES the freeze
 against a real sqlite sessions table (test_spawn_expressibility_483 shape).
 Stdlib only, no network, no wide sweep.
 """
-import json, os, subprocess, sys, sqlite3, tempfile, threading
+import json, os, subprocess, sys, sqlite3, tempfile, threading, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +146,8 @@ STUB.write_text(
     "elif pin and (row[0] != m or row[1] != p):\n"
     "    print('Error: Resume retains gateway session policy; creation overrides are unsupported on resume. "
     "-m/--model, --provider differ from this session\\'s launch: resume without them and use /model after resuming to switch.', file=sys.stderr)\n"
+    "    with open(os.path.join(os.environ['HERMES_HOME'], 'spawns.ledger'), 'a') as f:\n"
+    "        f.write('REFUSED-rc2|' + title + '|' + p + '/' + m + '\\n')\n"
     "    sys.exit(2)\n"
     "else:\n"
     "    kind = 'resume-bare'\n"
@@ -202,6 +224,11 @@ check("T2 the seat saw a bare re-entry, not a refused pair",
       l2 == ["resume-bare|wf:aryh-resume:pinned#a0|/"], (l2, res2))
 check("T2 the drop is observable: dispatch.warn kind=resume_override_strip",
       bool(warns(r2)), events(r2)[-3:])
+check("T2 the strip's probe RESULT rides the attempt record, not only events.jsonl "
+      "(est-sy342.101 carry)",
+      res2.get("resume_strip") == {"evidence": "row-exists",
+                                   "title": "wf:aryh-resume:pinned#a0",
+                                   "dropped": ["--provider", "-m"]}, res2)
 
 # ---- T3: the probe fails open on absent evidence --------------------------------
 bad = HOME / "bad-home"; bad.mkdir()
@@ -288,6 +315,11 @@ w7 = warns(r7)
 check("T7 the real drop stays observable with its dropped flags",
       bool(w7) and w7[0].get("dropped") == ["--provider", "-m"]
       and w7[0].get("reason") == "probe-unavailable", w7)
+check("T7 the fail-closed SKIP carries its probe result on the attempt record too "
+      "(est-sy342.101: the cause is not only an events.jsonl fact)",
+      res7.get("resume_strip") == {"evidence": "probe-unavailable",
+                                   "title": "wf:aryh-fail-closed:pinned#a0",
+                                   "dropped": ["--provider", "-m"]}, res7)
 
 # ---- T8: the evidence fold's precedence is its own contract ----------------------
 check("T8 fold: unreadable-at-every-candidate-home -> None (the strip face)",
@@ -379,6 +411,11 @@ _skip10 = [e for e in events(r10) if e.get("event") == "dispatch.warn"
 check("T10 the re-dispatch drop is typed reason=probe-unavailable",
       bool(_skip10) and _skip10[0].get("reason") == "probe-unavailable"
       and _skip10[0].get("title") == "wf:aryh-redispatch:pinned#a0", _skip10)
+check("T10 the drop's probe result rides the attempt record, not only events.jsonl "
+      "(est-sy342.101 carry)",
+      res10b.get("resume_strip") == {"evidence": "probe-unavailable",
+                                     "title": "wf:aryh-redispatch:pinned#a0",
+                                     "dropped": ["--provider", "-m"]}, res10b)
 # Dispatch 3 (hold-2 probe D): attempt=1 under a fresh EXCLUSIVE lock. The
 # dispatched title is a NEW string, '{skey}#a1'; the ledger carries only
 # '#a0' child rows (attempt 0), so a first creation of '#a1' must KEEP the
@@ -399,6 +436,8 @@ _f10 = _c10.execute("select model, provider from sessions where title=?",
 _c10.close()
 check("T10 the '#a1' row froze on the AUTHORED route, not the seat default",
       _f10 == (MODEL, PROV), _f10)
+check("T10 a KEEPER dispatch carries no strip stamp (honest absence, not an empty dict)",
+      "resume_strip" not in res10c, res10c)
 
 # ---- T11: the bounded retry has teeth (est-orcj9.596 item 2; mutation M3) -----
 # A lock SHORTER than the retry budget must be survived: 0.8 s exceeds one
@@ -409,14 +448,45 @@ _lc = sqlite3.connect(str(lh / "state.db"))
 _lc.execute("create table sessions (title text primary key, model text, provider text)")
 _lc.execute("insert into sessions values ('wf:x:locked#a0','frozen-era-model','frozen-era-provider')")
 _lc.commit(); _lc.close()
-_t11 = _hold_exclusive(lh, 0.8)
-_ev11 = wf._resume_face_strip_evidence("wf:x:locked#a0", None, runner_home=lh)
-_t11.wait(timeout=30)
+# est-sy342.101 (the #900 re-review carry): the leg's PREMISE is that the first
+# read TIMED OUT, not that it was refused outright — a refuse (a present-but-not-
+# a-database file, a permission error) would skip the retry and still land True
+# from another home, and the leg would be measuring its own luck. Wrap the probe
+# and record every (answer, wall_seconds) so the retry's teeth are visible: a
+# None that spent at least 0.4 s of the 0.5 s busy timeout, then an answer from
+# the re-read. (M3 — delete the retry — kills the True; the timing assertion
+# kills a retry that only ever fires on instant refuses.)
+_probe_log = []
+_real_probe = wf._titled_session_row_exists
+def _probe_recorder(title, home=None):
+    _t0 = time.monotonic()
+    try:
+        r = _real_probe(title, home)
+    finally:
+        _probe_log.append((r, time.monotonic() - _t0))
+    return r
+wf._titled_session_row_exists = _probe_recorder
+try:
+    _t11 = _hold_exclusive(lh, 0.8)
+    _probe_log.clear()
+    _ev11 = wf._resume_face_strip_evidence("wf:x:locked#a0", None, runner_home=lh)
+    _t11.wait(timeout=30)
+    _log11a = list(_probe_log)
+    _probe_log.clear()
+    _t11b = _hold_exclusive(lh, 0.8)
+    _ev11b = wf._resume_face_strip_evidence("wf:x:neverlocked#a0", None, runner_home=lh)
+    _t11b.wait(timeout=30)
+    _log11b = list(_probe_log)
+finally:
+    wf._titled_session_row_exists = _real_probe
+check("T11 the locked read of the ROW leg ACTUALLY TIMED OUT (a None that spent "
+      "≥0.4 s of the 0.5 s busy timeout — a refuse would not exercise the retry)",
+      any(p[0] is None and p[1] >= 0.4 for p in _log11a), _log11a)
+check("T11 the locked read of the NO-ROW leg timed out too (its False is a survived "
+      "lock, not a first-pass answer)",
+      any(p[0] is None and p[1] >= 0.4 for p in _log11b), _log11b)
 check("T11 transient lock (inside the retry budget) answers True from the db, not None (M3 teeth)",
       _ev11 is True, _ev11)
-_t11b = _hold_exclusive(lh, 0.8)
-_ev11b = wf._resume_face_strip_evidence("wf:x:neverlocked#a0", None, runner_home=lh)
-_t11b.wait(timeout=30)
 check("T11 the same lock on a no-row title answers False, not None",
       _ev11b is False, _ev11b)
 
@@ -468,6 +538,60 @@ l13 = LEDGER.read_text().splitlines()[-1]
 check("T13 scan survives a non-object ledger line: the later child row still vouches (RED unguarded: pair rides)",
       res13.get("status") == "done" and l13 == "create|wf:aryh-malformed-ledger:pinned#a0|/",
       (res13, l13))
+
+# ---- T14 (est-sy342.101 / probe F): a row WITHOUT the attempt field proves ----
+# ---- nothing, so the creation pair RIDES the unreadable face. -----------------
+# The pre-#900 ledger shape: a `child` row for this skey with no `attempt` key.
+# It cannot tell a dispatch of attempt 0 from a dispatch of attempt 3, so it must
+# not vouch for the closed face: the pair rides, the era-skewed frozen row
+# refuses it (rc=2), and the typed death costs ONE spawn. RED under the mutation
+# `_row.get("attempt", attempt) == attempt` (a legacy row vouches): the face
+# fails CLOSED, the seat sees `resume-bare|...#a0|/`, and the run ends `done`
+# instead of refusing. RED at origin/main on the class: the refusal was
+# error_class=unknown, an unexplained crash, when it is the deterministic twin of
+# the #483 CREATE-face refusal — the session already froze its route, so the
+# authored pin cannot ride this argv, whatever the attempt.
+r14 = mkrun("aryh-legacy-row")
+n14 = node("pinned", provider=PROV, model=MODEL)
+seed_row("wf:aryh-legacy-row:pinned#a0")       # frozen on an older era's route
+(r14 / "spawn-ledger.jsonl").write_text(json.dumps(
+    {"ts": "2026-12-09T00:00:00+00:00", "pid": 4244, "role": "child",
+     "node": "pinned", "index": None, "skey": "wf:aryh-legacy-row:pinned",
+     "purpose": "workflow-runner"}) + "\n")    # NO attempt key: proves nothing
+_lk14 = _hold_exclusive(HOME, 2.0)             # the db is unreadable right now
+res14 = wf.run_child(META(r14), n14, {"pinned": n14}, "do the work", "", None,
+                     skey="wf:aryh-legacy-row:pinned")
+_lk14.wait(timeout=30)
+l14 = [x for x in LEDGER.read_text().splitlines() if "aryh-legacy-row" in x]
+check("T14 the no-attempt-field row does NOT vouch: the pair rides into the seat's "
+      "rc=2 refusal (RED under .get(\"attempt\", attempt))",
+      l14 == ["REFUSED-rc2|wf:aryh-legacy-row:pinned#a0|" + PROV + "/" + MODEL],
+      (res14, l14))
+check("T14 the refusal is a TYPED terminal death (RED at origin/main: unknown)",
+      res14.get("status") == "failed"
+      and res14.get("error_class") == "route_inexpressible"
+      and "Resume retains gateway session policy" in (res14.get("error") or ""),
+      res14)
+check("T14 one spawn, no ladder: the refusal does not change between attempts, so "
+      "re-driving only burns the attempt cap on the same wall",
+      len(l14) == 1 and "route_inexpressible" not in wf._RETRYABLE_CLASSES
+      and "route_inexpressible" not in wf._BOUNDED_RETRY_CLASSES, (l14,))
+check("T14 the open face logged no strip: the pair never left the argv",
+      not any(e.get("kind") in ("resume_override_strip",
+                                "resume_override_strip_skipped")
+              for e in events(r14))
+      and "resume_strip" not in res14, events(r14)[-3:])
+
+# ---- C: the classifier rung, pinned at the capture level ----------------------
+_c2, _m2 = wf._classify_rc_output(
+    "Error: Resume retains gateway session policy; creation overrides are "
+    "unsupported on resume. -m/--model, --provider differ from this session's "
+    "launch: resume without them and use /model after resuming to switch.")
+check("C the rc=2 refusal sentence types route_inexpressible (RED at origin/main: unknown)",
+      _c2 == "route_inexpressible" and "Error:" in (_m2 or ""), (_c2, _m2))
+# The refusal obeys the SAME trailing-block law as the disconnect pair (the legs
+# that pin the quote-and-outrank shape live with them, in
+# tests/test_viewer_disconnect_orcj9129.py).
 
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)
