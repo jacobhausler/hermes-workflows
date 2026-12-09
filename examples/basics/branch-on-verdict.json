@@ -29,6 +29,7 @@
       ],
       "id": "hold",
       "on_skip": "prune",
+      "alternate_validation": "ship_it",
       "options": [
         "override: ship anyway",
         "stop"
@@ -66,6 +67,7 @@
       "type": "agent",
       "tier": "worker",
       "on_skip": "prune",
+      "alternate_validation": "hold",
       "when": "out.judge.verdict == 'ship'"
     },
     {
@@ -118,5 +120,5 @@
       "tier": "worker"
     }
   ],
-  "description": "Two-arm branch on a schema'd verdict in the when-on-agent form: complementary `when` + on_skip:prune carried by the arm nodes themselves — the ship arm is an agent whose own `when` commits it terminal-skipped (zero spawns) when the verdict says hold; the hold arm is an operator gate carrying the negated predicate, so the owner can still override. The dead arm is pruned (skipped, not run); the join runs on the live arm only. Replace judge/ship_it/escalate goals with real work."
+  "description": "Two-arm branch on a schema'd verdict in the when-on-agent form: complementary `when` + on_skip:prune carried by the arm nodes themselves — the ship arm is an agent whose own `when` commits it terminal-skipped (zero spawns) when the verdict says hold; the hold arm is an operator gate carrying the negated predicate, so the owner can still override. The dead arm is pruned (skipped, not run); the join runs on the live arm only. Each arm names the other as its `alternate_validation`, so the pruned arm satisfies the run.done skip ledger. Replace judge/ship_it/escalate goals with real work."
 }

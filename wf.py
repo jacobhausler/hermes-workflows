@@ -17729,6 +17729,39 @@ def main(run_id):
                 _notice_last_boundary_drain(
                     run, rs.graph, f" (dead end: {_names})", _v)
                 return _v
+            # est-orcj9.18.1 (adopted law, enforcement half): the run.done skip
+            # ledger. A when-pruned node that is an ancestor of a green-stamped
+            # node owes its proof at this boundary: an `alternate_validation`
+            # that ran (committed done) in THIS run, or an explicit
+            # `skip_ok: true`. An unpaid debt closes the run FAILED with the
+            # typed reason naming the pruned head and its green consumer(s) —
+            # never a silent done over a skipped validation arm. The prune
+            # default stands: an arm whose whole subtree died carries no debt
+            # (zero rows, no ledger key, byte-identical close). The ledger is
+            # recomputed from committed records here and on every cold read
+            # (wfcommon.skip_ledger) — no store, no append, self-cleaning.
+            _sl = wfcommon.skip_ledger(
+                rs.nodes, states,
+                lambda c: jload(run / "nodes" / f"{c}.json", {}) or {})
+            _sl_gaps = [g for g in _sl["rows"] if not g["ok"]]
+            if _sl_gaps:
+                _names = "; ".join(
+                    f"{g['pruned']} -> " + ",".join(g["consumers"])
+                    + (f" (named alternate `{g['alt_missing']}` never ran green)"
+                       if g.get("alt_missing")
+                       else " (no alternate_validation, no skip_ok)")
+                    for g in _sl_gaps[:8]) + (
+                    f"; +{len(_sl_gaps) - 8} more" if len(_sl_gaps) > 8 else "")
+                log(run, "run.blocked", failed=[], blocked=[],
+                    error_class="skip_unvalidated",
+                    skip_ledger=_sl["rows"], skip_ledger_rows_total=_sl["rows_total"])
+                _notify_terminal(run, "run.failed", key="skip unvalidated",
+                                 graph=rs.graph)
+                _v = _recheck_or("blocked by skip_unvalidated: " + _names)
+                if _v is _REPASS: continue
+                _notice_last_boundary_drain(
+                    run, rs.graph, f" (skip unvalidated: {_names})", _v)
+                return _v
             unreceipted = []
             for n in rs.nodes:
                 if states[n["id"]] == "skipped":
@@ -17751,7 +17784,7 @@ def main(run_id):
                 _notice_last_boundary_drain(
                     run, rs.graph, f" (effect receipt {','.join(unreceipted)})", _v)
                 return _v
-            finalize(run, rs.graph, "done")
+            finalize(run, rs.graph, "done", skip_ledger=_sl)
             return "done"
         _notify_terminal(run, "run.failed", key="graph stuck", graph=rs.graph)
         _v = _recheck_or("graph stuck")
@@ -17884,7 +17917,7 @@ def main(run_id):
                 log(run, "on_exit.error", error=f"{type(exc).__name__}: {exc}")
     return reason
 
-def finalize(run, graph, status):
+def finalize(run, graph, status, skip_ledger=None):
     nodes = wfcommon.workflow_nodes(graph)
     lines = [f"# Workflow '{graph.get('name', 'workflow')}' — {status}"]
     # est-p318w: every node, graph order, status + output. Rendering only
@@ -17899,7 +17932,15 @@ def finalize(run, graph, status):
                          + json.dumps(rec.get("output"), ensure_ascii=False, indent=2, default=str)
                          + "\n```")
     (run / "summary.md").write_text("\n".join(lines) + "\n")
-    log(run, f"run.{status}")
+    # est-orcj9.18.1: the skip ledger rides the run.done line (the debt check ran
+    # before this call; every row here is PAID). Honest absence: no key without
+    # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
+    # truth — recomputed per finalize, never appended.
+    if status == "done" and skip_ledger and skip_ledger.get("rows"):
+        log(run, f"run.{status}", skip_ledger=skip_ledger["rows"],
+            skip_ledger_rows_total=skip_ledger["rows_total"])
+    else:
+        log(run, f"run.{status}")
     # est-mnd (E10/E11): the terminal boundary flushes deferred cascade
     # notices and trailing re-checks BEFORE the terminal wake, then the
     # lifecycle line names any recorded notice miss next to the verdict —

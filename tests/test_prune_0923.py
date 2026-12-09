@@ -75,7 +75,7 @@ check("dep_satisfied treats skipped as satisfied", wfcommon.dep_satisfied(states
 # ---- 3. real runner: two-arm branch, verdict 'ship' -> hold arm pruned, join runs ----
 graph = [agent("judge", verdict="ship"),
          {"id": "go", "type": "gate", "after": ["judge"], "when": "out.judge.verdict == 'ship'", "on_skip": "prune", "wait": {"wait_s": 1}},
-         {"id": "hold", "type": "gate", "after": ["judge"], "when": "out.judge.verdict != 'ship'", "on_skip": "prune", "question": "override?", "options": ["yes", "no"]},
+         {"id": "hold", "type": "gate", "after": ["judge"], "when": "out.judge.verdict != 'ship'", "on_skip": "prune", "alternate_validation": "ship_it", "question": "override?", "options": ["yes", "no"]},
          agent("ship_it", ["go"]), agent("escalate", ["hold"]), agent("join", ["ship_it", "escalate"])]
 r = fresh("20990101-000000-prune", graph)
 p = run_runner(r)
