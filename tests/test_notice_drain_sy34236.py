@@ -35,6 +35,12 @@ ledger, the POSTs the owner's core received, and wall time):
     re-key), and the original tid is retried and settled across the revision
     and the final failed-close drain — wake.jsonl ends delivered:true for it
     and the notice marker ends delivered (the hold-7526554680 strand).
+  * (est-sy342.90) The one-tick pass witness is shown RED on the OLD
+    scheduler, not only green on the new one: the same blocking transport
+    drives the re-pinned pre-#890 call-site shape and the shipped handoff
+    shape from ONE test behind a switch (WF_SY34290_PIN=pre|post forces
+    both pins through one shape and inverts the witness red in each
+    direction).
 
 Run: cd tests && python3 test_notice_drain_sy34236.py
 """
@@ -479,6 +485,93 @@ try:
           f"{out5.getvalue()[:200]}")
 except Exception as exc:
     check("T5 live-amend strand witness runs", False, repr(exc))
+
+# ------------------------------------ T6 (est-sy342.90): BOTH-PINS negative
+# control — the one-tick pass witness shown RED on the old scheduler, not only
+# green on the new. The re-pinned pre-#890 site below is the pre-squash main
+# shape VERBATIM (1a74c969^: the states loop called
+# `_notify_node_failure(run, n["id"])` synchronously and the gate.held announce
+# called `notify(...)` inline — both on the pass thread). The switch
+# (WF_SY34290_PIN=pre|post) forces BOTH pins through one shape so the same
+# witness inverts red in each direction — the acceptance the #890 review
+# (comment 7529068233) banked.
+try:
+    FORCE6 = os.environ.get("WF_SY34290_PIN", "")          # "" | "pre" | "post"
+    TICK_S, STALL_S = 1.0, 1.5      # the witness threshold; the blocked transport
+
+    def _site_pre6(r, key, graph):
+        """The pre-#890 scheduler pin, re-pinned verbatim: the pass makes both
+        sends itself, so the pass waits on the transport."""
+        t0 = time.monotonic()
+        with redirect_stdout(DN):
+            wf._notify_node_failure(r, "x")
+            wf.notify(r, "gate.held", key=key, node="g1")
+        return time.monotonic() - t0
+
+    def _site_post6(r, key, graph):
+        """The shipped post-#890 pin: the failure opens its durable record and
+        hands off, the announce rides the same ONE bounded drain; the pass
+        continues while the send is in flight."""
+        t0 = time.monotonic()
+        with redirect_stdout(DN):
+            wf._notify_node_failure(r, "x", handoff=True)
+            wf._notice_drain_request(r, graph=graph, announce=(key, "g1"))
+        return time.monotonic() - t0
+
+    def _drive6(pre_shape, tag):
+        """One run holding one failed node + one ready gate, one Fake blocking
+        its first send, driven through the named pin; returns (elapsed, run)."""
+        r6 = seed(f"bothpins-{tag}",
+                  [{"id": "x", "type": "agent", "goal": "g"},
+                   {"id": "g1", "type": "gate", "question": "q?",
+                    "options": ["y"]}])
+        commit_failed(r6, "x")
+        g6 = nodes_of(r6)[1]
+        key6 = f"g1:{wf.efp({'g1': g6}, g6)}"
+        ev6 = threading.Event()
+        threading.Timer(STALL_S, ev6.set).start()
+        wf._native_wake = lambda: Fake(block=(ev6, 25))
+        el6 = (pre_shape and _site_pre6 or _site_post6)(
+            r6, key6, {"nodes": nodes_of(r6)})
+        return el6, r6
+
+    el6_pre, r6_pre = _drive6(FORCE6 != "post", "pre")     # the OLD pin
+    el6_post, r6_post = _drive6(FORCE6 == "pre", "post")   # the shipped pin
+    with redirect_stdout(DN):
+        wf._notice_drain_join(r6_pre, timeout=10)
+        wf._notice_drain_join(r6_post, timeout=10)
+        # The announce job may have joined the scan AFTER its job snapshot —
+        # the shipped latch law: a trigger during a running scan adds no
+        # work, the job rides the NEXT boundary's scan (latency, never a
+        # transition). Re-trigger as a scheduler tick does, so the delivery
+        # assertion holds on both race branches.
+        wf._notice_drain_request(r6_post, graph={"nodes": nodes_of(r6_post)})
+        wf._notice_drain_join(r6_post, timeout=10)
+    check("T6 NEGATIVE CONTROL: the same one-tick witness is RED on the "
+          "pre-#890 pin — the synchronous site stalls the pass past the "
+          "threshold behind the identical blocked transport (this is the "
+          "red the review demanded be SHOWN, not asserted)",
+          el6_pre >= TICK_S, f"{el6_pre:.3f}s vs TICK {TICK_S}s")
+    check("T6 the identical witness is GREEN on the post-#890 pin: the "
+          "handoff sites return in well under one tick while the transport "
+          "is blocked (same threshold, same seam, opposite outcome)",
+          el6_post < TICK_S, f"{el6_post:.3f}s")
+    _w6p = [w for w in wake_rows(r6_post) if w.get("delivered") is True]
+    check("T6 the handoff pin still delivers every notice exactly once "
+          "(one node.action_required row + one gate.held row, both "
+          "delivered:true, the record settled)",
+          len([w for w in _w6p if w.get("event") == "node.action_required"]) == 1
+          and len([w for w in _w6p if w.get("event") == "gate.held"]) == 1
+          and cascade(r6_post)["x"].get("notified") is True,
+          str(wake_rows(r6_post)))
+    _w6o = [w for w in wake_rows(r6_pre) if w.get("delivered") is True]
+    check("T6 the pre-pin twin delivers the same notices synchronously (the "
+          "control varies TIMING, never delivery truth)",
+          len([w for w in _w6o if w.get("event") == "node.action_required"]) == 1
+          and len([w for w in _w6o if w.get("event") == "gate.held"]) == 1,
+          str(wake_rows(r6_pre)))
+except Exception as exc:
+    check("T6 both-pins negative control runs", False, repr(exc))
 
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)
