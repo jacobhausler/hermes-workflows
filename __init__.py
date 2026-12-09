@@ -4152,7 +4152,11 @@ def _depth_gate(args):
         if rec is None:                   # raced with a reap between checks
             return _depth_record_gone(run_dir.name, cap), None, None, invalid_raw, cap
         caller_depth, parent = _depth_of_rec(rec), run_dir.name
-    elif why == "record-gone":
+    elif isinstance(why, str) and why.startswith("record-gone:"):
+        # The join's proven-gone answer CARRIES the run id (`record-gone:<run_id>`);
+        # an equality test against the bare word made this branch dead, and a proven
+        # child with a reaped record then bought depth 1 — the accident the branch
+        # exists to prevent, wearing the shape of a success. (HOLD 7555933012 B2)
         return _depth_record_gone(why.split(":", 1)[1], cap), None, None, invalid_raw, cap
     elif why == "unknown":                # nothing proven — env pins get their turn
         rec_dir = (os.environ.get("HERMES_WF_RUN_DIR") or "").strip()

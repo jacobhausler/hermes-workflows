@@ -442,4 +442,34 @@ check(sorted(p.name for p in RUNS.iterdir()) == _n9,
       "S9 the served-CLI refusal created nothing")
 env(HERMES_SESSION_ID=None)
 
+# ---------- S10: the record-gone branch ACTUALLY RUNS (HOLD 7555933012 B2) ----------
+# `_depth_session_join` answers 'record-gone:<run_id>'; the gate tested
+# `why == "record-gone"`, which never matches, so the documented fail-closed branch was
+# dead code: a PROVEN workflow child whose record was reaped launched at depth 1 with no
+# parent — the accident this item exists to prevent, wearing the shape of a success.
+c = sqlite3.connect(db)
+c.execute("insert into sessions values ('sess-reaped',?,'cli', null, 1.0)",
+          ("wf:20990101-000005-reaped:a:0#a1",))
+c.commit()
+c.close()
+env(WORKFLOW_MAX_DEPTH=3, WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None,
+    HERMES_SESSION_ID=None)
+_n10 = sorted(p.name for p in RUNS.iterdir())
+for _lbl, _a10 in (("run", {}), ("dry_run", {"dry_run": True})):
+    o = door.act_run({"graph": one_graph("s10" + _lbl), "_session_id": "sess-reaped", **_a10})
+    check(o.get("error_type") == "workflow_depth_exceeded"
+          and o.get("detail") == "caller-run-record-unreadable"
+          and o.get("parent_run_id") == "20990101-000005-reaped"
+          and o.get("max_depth") == 3,
+          f"S10 a proven child whose run record is reaped fails CLOSED on {_lbl} with the "
+          f"cap's own error_type and detail caller-run-record-unreadable "
+          f"(got {json.dumps(o)[:220]})")
+o = door.act_dispatch({"graph": one_graph("s10b"), "items": ["one", "two"],
+                       "_session_id": "sess-reaped"})
+check(o.get("error_type") == "workflow_depth_exceeded"
+      and o.get("detail") == "caller-run-record-unreadable" and "rows" not in o,
+      f"S10 the batch refuses WHOLE on a reaped caller record (got {json.dumps(o)[:220]})")
+check(sorted(p.name for p in RUNS.iterdir()) == _n10,
+      "S10 the fail-closed refusals created nothing")
+
 print(f"\nALL {ok} CHECKS PASSED")
