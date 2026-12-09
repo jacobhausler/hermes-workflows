@@ -48,10 +48,13 @@ check("empty raw is NOT rate-limited", not engine._is_rate_limited(""))
 
 # ---- _retry_sleep unit shape ----
 random.seed(7)
-check("non-rate-limited draws the exact ladder",
-      engine._retry_sleep((5.0, 20.0), 0, "Connection error.") == 5.0
-      and engine._retry_sleep((5.0, 20.0), 1, "Connection error.") == 20.0
-      and engine._retry_sleep((5.0, 20.0), 2, "Connection error.") == 20.0)
+# est-40zxg.22: the transient branches jitter around the rung; the rung is the
+# band centre, the schedule max is the bound. (5,20): rung 5 -> [1,9],
+# rung 20 -> [10,20].
+check("non-rate-limited draws stay inside the jittered schedule bands",
+      1.0 <= engine._retry_sleep((5.0, 20.0), 0, "Connection error.") <= 9.0
+      and 10.0 <= engine._retry_sleep((5.0, 20.0), 1, "Connection error.") <= 20.0
+      and 10.0 <= engine._retry_sleep((5.0, 20.0), 2, "Connection error.") <= 20.0)
 d = engine._retry_sleep((5.0, 20.0), 0, "Error code: 429 - slow down")
 check("rate-limited draw i=0 is jittered within [0, 5]", 0.0 <= d <= 5.0, d)
 d = engine._retry_sleep((5.0, 20.0), 1, "Error code: 429 - slow down")

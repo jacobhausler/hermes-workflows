@@ -5593,18 +5593,43 @@ def _is_rate_limited(raw):
     m = re.search(r"(?:error code:|http)\s*(\d{3})", low)
     return bool(m) and m.group(1) == "429"
 
+# est-40zxg.22: the TRANSIENT rungs jitter too. Field 2026-12-07
+# (run 20261207-025043-hw-burndown-door-b): two siblings died on create
+# together and re-drove in the same second — both drew the deterministic
+# 4.0 s rung, both re-collided on the gateway's titled-create lock, both then
+# died door_wait. A deterministic band has width zero, so siblings
+# re-converge exactly. The floor below is one titled-create duration with
+# margin (measured healthy create: median 3.6 s, p90 4.5 s): every jittered
+# draw band is at least this wide, so a burst of same-attempt siblings
+# re-spreads across >= one create duration instead of re-converging. The band
+# stays CENTRED on the deterministic rung and clamped to the schedule's own
+# bound (dict ceiling / list max), so the persisted retry-window deadline
+# (now + drawn delay, est-9ceqc) keeps the bound the ceiling promises.
+# _hold_delay stays deterministic on purpose: a refill floor is a floor, not
+# fairness dice (est-sy342.34 review law, unchanged).
+_RETRY_JITTER_SPAN_FLOOR_S = 4.0
+
+def _jittered_rung(det, bound):
+    """The transient delay: uniform over [det-span, det+span] intersected with
+    [0, bound], span = max(det/2, one create duration). Never exceeds the
+    schedule bound; never negative."""
+    span = max(det / 2.0, _RETRY_JITTER_SPAN_FLOOR_S)
+    return random.uniform(max(0.0, det - span), min(bound, det + span))
+
 def _retry_sleep(backoff, i, raw):
     """jam-h22: the retry delay for attempt i (0-based). Rate-limited deaths draw
-    full jitter random.uniform(0, cap) over the cap ladder (capped 120 s); the
-    default schedule is the exponential policy (est-9ceqc: base * 2**i clamped
-    at ceiling); an explicit fixed schedule keeps today's indexed ladder,
-    byte-for-behaviour."""
+    full jitter random.uniform(0, cap) over the cap ladder (capped 120 s),
+    untouched by est-40zxg.22; both transient schedules (the default
+    exponential policy est-9ceqc, and an explicit fixed list) now draw around
+    their rung — same args never repeat a delay, bounds hold inside the
+    schedule's own ceiling."""
     if _is_rate_limited(raw):
         cap = min(_RL_JITTER_CAPS[min(i, len(_RL_JITTER_CAPS) - 1)], _RL_JITTER_CEIL)
         return random.uniform(0, cap)
     if isinstance(backoff, dict):
-        return min(backoff["base"] * (2 ** i), backoff["ceiling"])
-    return backoff[min(i, len(backoff) - 1)]
+        return _jittered_rung(min(backoff["base"] * (2 ** i), backoff["ceiling"]),
+                              backoff["ceiling"])
+    return _jittered_rung(backoff[min(i, len(backoff) - 1)], max(backoff))
 
 # est-9ceqc (graft of atbrace:hw-r0a): the persisted per-node transient-retry
 # window. A backoff decision is written to run/retry-window.json BEFORE the
@@ -7415,6 +7440,99 @@ def _scf_ledger_death(out, rc, ms, tclass, lane_killed):
             and not _classify_config_input(out, ms)[0]
             and _classify_rc_output(out)[0] == "session_create_failed")
 
+# ---------- est-40zxg.22: pool-wide preventive spawn spacing ----------
+# Every other defence here is REACTIVE — the door's EWMA and the run's refill
+# hold arm only AFTER a create death. This is the preventive floor under
+# sibling starts: a workflow child's first act is a titled session.create RPC
+# behind one per-authority gateway lock, and a scheduler pass that submits
+# every ready node at once (field pair measured 21.7 ms apart) walks N
+# creates into that lock blind. Spawns that carry a titled create — every
+# spawn that reaches this gate point — may not START closer than the interval
+# apart, POOL-WIDE: the reservation rides ONE monotonic wall-clock stamp file
+# in the existing seats dir (shared across runner processes by an flock —
+# distinct open() file descriptions, even of one process's threads, take
+# distinct locks), never holds a seat (this seam is before the acquire), and
+# fails OPEN on any error: an unreadable, unparsable, unlockable, or
+# far-future stamp costs a blind pass, never a blocked spawn.
+# WORKFLOW_SPAWN_SPACING_S is the one knob: default 1.0 s (a floor sized from
+# the measured healthy-create pressure — median 3.6 s, p90 4.5 s post-
+# restart), 0 or negative restores the pre-change blind pass verbatim;
+# WORKFLOW_DOOR=off bypasses it with the rest of the broker (one escape
+# hatch). A wait the node wall cannot afford (same 15 % respawn reserve every
+# other door park keeps) spawns blind rather than manufacturing a timeout.
+# The pass is loud on the run ledger as ONE `door.spacing` event carrying
+# `spacing_ms`, so the knob retunes on data; a refused spawn that already
+# paid a reservation costs the pool one interval — conservative, and red is
+# exactly when fewer creates are wanted.
+SPAWN_SPACING_ENV = "WORKFLOW_SPAWN_SPACING_S"
+_SPAWN_SPACING_DEFAULT_S = 1.0
+_SPAWN_SPACING_STAMP = "spawn-stamp.txt"   # the ONE new file, inside _seats_dir()
+_SPAWN_SPACING_MAX_AHEAD_S = 600.0         # a stamp further ahead than this is clock
+                                           # skew or corruption: fail-open, self-heal
+
+
+def _spawn_spacing_s():
+    """The knob in seconds. Unset/blank/garbage = the 1.0 s default (garbage
+    never silently disables); 0 or negative = off."""
+    raw = os.environ.get(SPAWN_SPACING_ENV)
+    if raw is None or not str(raw).strip():
+        return _SPAWN_SPACING_DEFAULT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        return _SPAWN_SPACING_DEFAULT_S
+    return v if v > 0 else 0.0
+
+
+def _spawn_space_gate(abort, rem):
+    """Reserve the pool's next titled-create slot, park until it opens, and
+    return (spacing_ms, cancelled) where spacing_ms is WAIT TIME PAID (the
+    reserve op itself is bookkeeping, not a wait — nothing is logged for it).
+    Every error path fail-opens to the pre-change blind pass: interval off,
+    unparsable or far-future stamp, any OSError from the seats dir or the
+    lock, wall pressure (owed wait > rem*0.85, the 15 % respawn reserve). A
+    corrupt stamp self-heals: the reserve write follows the failed read under
+    the same flock. A cancel during the wait returns (partial ms, True) — the
+    caller answers exactly like the other door parks."""
+    interval = _spawn_spacing_s()
+    if interval <= 0:
+        return 0, False
+    t0 = time.monotonic()
+    try:
+        d = _seats_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / _SPAWN_SPACING_STAMP, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                try:
+                    fh.seek(0)   # a+ opens at EOF: without this the read is
+                                 # blind and every stamp looks fresh/absent
+                    nxt = float(fh.read().strip() or "0.0")
+                except ValueError:
+                    nxt = 0.0                 # corrupt: fail-open, self-heal
+                now = time.time()
+                if not (now - 86400.0 < nxt <= now + _SPAWN_SPACING_MAX_AHEAD_S):
+                    nxt = 0.0                 # skew/far-future/NaN: same
+                slot = max(nxt, now)
+                fh.seek(0)
+                fh.truncate()
+                fh.write(f"{slot + interval:.3f}\n")
+                fh.flush()
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+    except Exception:
+        return 0, False
+    need = slot - time.time()
+    if need > rem * 0.85:
+        return 0, False                                   # wall pressure: blind pass
+    if need <= 0:
+        return 0, False                                   # slot already open: no wait
+    t0 = time.monotonic()                                 # paid wait starts here
+    if not _door_abort_sleep(need, abort):
+        return int((time.monotonic() - t0) * 1000), True  # cancelled mid-spacing
+    return int((time.monotonic() - t0) * 1000), False
+
+
 def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     """The ONE gate point, before Popen and before the seat acquire (a door
     wait must never hold a global agent seat hostage). Returns a typed refusal
@@ -7437,6 +7555,24 @@ def _door_gate_wait(run, node, index, spawn_no, wall, abort):
     if not _door_enabled():
         return None
     _w0 = time.time()
+    # est-40zxg.22: the preventive spacing rides FIRST — every spawn that
+    # reaches this gate point (green/unknown blind passes included, which is
+    # the whole point: the reactive defences never arm on a first convoy)
+    # reserves its start through one pool-wide stamp, before any park and
+    # before the seat. The typed refusal twins below cost the pool that
+    # reservation — conservative, and red is exactly when fewer creates are
+    # wanted.
+    _rem0 = (float(wall) if isinstance(wall, (int, float))
+             and not isinstance(wall, bool) and wall > 0 else 900.0)
+    _spacing_ms, _sp_cancel = _spawn_space_gate(abort, _rem0)
+    if _spacing_ms > 0:
+        log(run, "door.spacing", spacing_ms=_spacing_ms, node=node["id"],
+            index=index, spawn=spawn_no, interval_s=round(_spawn_spacing_s(), 3))
+    if _sp_cancel:
+        return {"status": "failed",
+                "error": "cancelled while spacing at the admission door",
+                "error_class": "cancelled",
+                "ms": int((time.time() - _w0) * 1000)}
     hold = _create_hold_left(run.name)
     if hold > 0:
         rem0 = (float(wall) if isinstance(wall, (int, float))

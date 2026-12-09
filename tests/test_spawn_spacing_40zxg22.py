@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""est-40zxg.22 — preventive spawn spacing at the ONE gate point, plus a
+jittered transient retry ladder.
+
+RED at origin/main 3cbc7bb4: no spacing code exists (`git grep
+'SPAWN_STAMP\\|min_interval\\|spawn_interval' origin/main -- wf.py
+wfcommon.py` answers nothing) and `_retry_sleep`'s transient branches are
+deterministic — same args, same delay. Siblings that die together therefore
+re-drive in lockstep and re-collide on the gateway's titled-create lock
+(field 2026-12-07, run 20261207-025043-hw-burndown-door-b: two siblings died
+on create together, retried in the same second — backoff 4.0 s, zero jitter —
+collided both times, then both died `door_wait` on a 120 s red park).
+
+Legs (acceptance mapping in parentheses):
+  S1  default-on: the second spawn of one process waits the interval and the
+      paid wait rides the run ledger as `door.spacing spacing_ms`
+      ("node.started (or the door ledger row) records the spacing wait in ms
+      so the knob is tunable on data").
+  S2  two FAKE RUNNER PROCESSES sharing one seats dir, three same-pass spawns
+      each: no two starts closer than the interval minus wake tolerance
+      ("N same-pass spawns across two fake runners sharing one seats dir
+      start no closer than the interval"). One file in the seats dir besides
+      the door's own surface: the stamp ("no new ledger file beyond one
+      stamp").
+  S3  a corrupt, empty, or far-future stamp never blocks a spawn and
+      self-heals ("a corrupt/missing stamp file never blocks a spawn").
+  S4  interval 0 (and a negative knob) restores the pre-change blind pass —
+      instant, and the stamp file is not even created ("interval 0 restores
+      today's behaviour"). WORKFLOW_DOOR=off stays the exact escape hatch.
+  S5  the knob retimes (0.15 s) and parses: garbage reads as the default.
+  L1  the transient ladder never repeats a delay for the same args (dict and
+      fixed-list branches) ("two attempts with the same attempt number do
+      not get the same delay").
+  L2  every draw stays inside the schedule bound — the value the persisted
+      retry-window deadline is computed from ("bounds stay inside the
+      persisted retry window").
+  L3  the draw band at every rung of the default ladder is at least one
+      create duration wide (healthy create median 3.6 s, p90 4.5 s): sibling
+      retries re-spread over >= one create duration rather than re-converging
+      (12-07 03:00Z amendment).
+  L4  the rate-limited branch is untouched bytes.
+
+Stdlib-only, no pytest; every sandbox pin is set BEFORE `wf` imports.
+Run: python3 tests/test_spawn_spacing_40zxg22.py
+"""
+import importlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BUILD = HERE.parent
+HOME = HERE / "home_sp40z22"
+RUNS = HOME / "workflows"
+SEATS = HOME / "seats"
+os.environ["HERMES_HOME"] = str(HOME)
+os.environ["WF_RUNS_ROOT"] = str(RUNS)
+os.environ["WF_SEATS_DIR"] = str(SEATS)
+os.environ.pop("WORKFLOW_DOOR", None)
+os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+sys.path.insert(0, str(BUILD))
+import wf as wfmod  # noqa: E402
+
+fails = total = 0
+
+
+def check(label, cond, detail=""):
+    global fails, total
+    total += 1
+    print(("PASS " if cond else "FAIL ") + label
+          + ("" if cond or not detail else f"  {detail[:300]}"), flush=True)
+    if not cond:
+        fails += 1
+
+
+shutil.rmtree(HOME, ignore_errors=True)
+HOME.mkdir(parents=True)
+RUNS.mkdir()
+
+STAMP = SEATS / "spawn-stamp.txt"
+NODE = {"id": "sp"}
+INTERVAL = 1.0   # the shipped default, knob unset
+
+
+def fresh_run(name):
+    r = RUNS / name
+    r.mkdir()
+    return r
+
+
+def disarm_stamp():
+    """Seed a past reservation so the next gate call owes nothing — legs stay
+    independent of the waits earlier legs paid."""
+    SEATS.mkdir(parents=True, exist_ok=True)
+    STAMP.write_text(f"{time.time() - 10.0:.3f}\n")
+
+
+def gate(run, wall=60.0, i=0, spawn=1, abort=lambda: False):
+    t0 = time.time()
+    r = wfmod._door_gate_wait(run, NODE, i, spawn, wall, abort)
+    return r, time.time() - t0, time.time()   # refusal, dt, end instant
+
+
+def spacing_rows(run):
+    try:
+        return [json.loads(l) for l in (run / "events.jsonl").read_text().splitlines()
+                if '"door.spacing"' in l]
+    except FileNotFoundError:
+        return []
+
+
+# ---------------- S1 default-on: first passes, second waits, ledger loud ----
+run1 = fresh_run("s1")
+SEATS.mkdir(parents=True, exist_ok=True)
+STAMP.unlink(missing_ok=True)
+r, dt1, end1 = gate(run1, i=0)
+check("S1a a missing stamp never blocks: the first spawn passes blind-fast",
+      r is None and dt1 < 0.25, f"dt={dt1:.3f} r={r}")
+check("S1b the gate gained exactly one file in the seats dir — the stamp",
+      STAMP.exists() and sorted(p.name for p in SEATS.iterdir()) == ["spawn-stamp.txt"],
+      str(sorted(p.name for p in SEATS.iterdir())) if SEATS.exists() else "no seats dir")
+try:
+    sv = float(STAMP.read_text().strip()) if STAMP.exists() else 0.0
+except ValueError:
+    sv = -1.0
+check("S1c the stamp carries one wall instant (the reserved next-allowed slot)",
+      end1 <= sv <= end1 + INTERVAL + 0.05, f"stamp={sv} end={end1:.3f}")
+r, dt2, end2 = gate(run1, i=1)
+gap = end2 - end1
+check("S1d the second same-pass spawn waits the interval (default on, knob unset)",
+      r is None and gap >= INTERVAL - 0.35 and dt2 >= 0.5,
+      f"gap={gap:.3f} dt={dt2:.3f}")
+rows = spacing_rows(run1)
+check("S1e the paid wait rides the run ledger: one door.spacing row with spacing_ms, "
+      "node, interval_s",
+      len(rows) == 1 and rows[0]["spacing_ms"] > 0 and rows[0]["node"] == "sp"
+      and rows[0].get("interval_s") == 1.0, str(rows))
+
+# ---------------- S2 two fake runners, one seats dir, same pass -------------
+CHILD = (
+    "import json, os, sys, time\n"
+    "from pathlib import Path\n"
+    "sys.path.insert(0, os.environ['HW_BUILD'])\n"
+    "import wf\n"
+    "run = Path(os.environ['HW_RUN'])\n"
+    "for i in range(3):\n"
+    "    r = wf._door_gate_wait(run, {'id': 'lane'}, i, i + 1, 60.0, lambda: False)\n"
+    "    assert r is None, r\n"
+    "    print(json.dumps({'start': time.time()}), flush=True)\n"
+)
+la, lb = RUNS / "s2a", RUNS / "s2b"
+la.mkdir()
+lb.mkdir()
+env = dict(os.environ, HW_BUILD=str(BUILD))
+pa = subprocess.Popen([sys.executable, "-c", CHILD], env=dict(env, HW_RUN=str(la)),
+                      stdout=subprocess.PIPE, text=True)
+pb = subprocess.Popen([sys.executable, "-c", CHILD], env=dict(env, HW_RUN=str(lb)),
+                      stdout=subprocess.PIPE, text=True)
+starts = []
+for p in (pa, pb):
+    out = p.communicate(timeout=120)[0]
+    check("S2a the fake runner exited clean", p.returncode == 0, out[-300:])
+    starts += [json.loads(l)["start"] for l in out.splitlines() if l.strip()]
+starts.sort()
+gaps = [round(b - a, 3) for a, b in zip(starts, starts[1:])]
+min_gap = min(gaps) if len(gaps) == 5 else -1.0
+check("S2b two runners sharing one seats dir: all 6 same-pass starts are spaced "
+      "by >= the interval (minus wake tolerance) — pool-wide, cross-process",
+      len(starts) == 6 and min_gap >= INTERVAL - 0.4,
+      f"min_gap={min_gap} gaps={gaps}")
+check("S2c the cross-process spacing still costs at most one extra interval per "
+      "spawn (total wall < 8 s for 6 slots — not a wedge)",
+      starts and starts[-1] - starts[0] < 8.0,
+      f"span={starts[-1] - starts[0] if starts else -1:.2f}")
+n2 = [len(spacing_rows(la)) >= 2, len(spacing_rows(lb)) >= 2]
+check("S2d each runner's waits are loud on its own ledger (>=2 door.spacing rows per run)",
+      all(n2), f"rows_a={len(spacing_rows(la))} rows_b={len(spacing_rows(lb))}")
+check("S2e still exactly one new seats-dir file after the cross-process fan",
+      STAMP.exists() and sorted(p.name for p in SEATS.iterdir()) == ["spawn-stamp.txt"],
+      str(sorted(p.name for p in SEATS.iterdir())))
+
+# ---------------- S3 corrupt / empty / far-future stamps never block --------
+run3 = fresh_run("s3")
+STAMP.write_text("not-a-float\n\n")
+r, dt, end = gate(run3)
+check("S3a a corrupt stamp never blocks (fail-open) and self-heals to a float",
+      r is None and dt < 0.3, f"dt={dt:.3f}")
+try:
+    healed = float(STAMP.read_text().strip())
+except ValueError:
+    healed = -1.0
+check("S3b the corrupt stamp was replaced by a real reservation", healed > 0, str(healed))
+disarm_stamp()
+STAMP.write_text(str(time.time() + 1_000_000.0))
+r, dt, end = gate(run3, i=2)
+check("S3c a far-future stamp (clock skew) never blocks and self-heals",
+      r is None and dt < 0.3, f"dt={dt:.3f}")
+STAMP.write_text("")
+r, dt, end = gate(run3, i=3)
+check("S3d an empty stamp never blocks", r is None and dt < 0.3, f"dt={dt:.3f}")
+
+# ---------------- S4 interval 0 == today's blind pass ------------------------
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"
+run4 = fresh_run("s4")
+STAMP.unlink(missing_ok=True)
+r, dt, _ = gate(run4)
+r2, dt2, _ = gate(run4, i=1)
+check("S4a interval 0: two same-pass spawns pass instantly",
+      r is None and r2 is None and dt < 0.15 and dt2 < 0.15,
+      f"dt={dt:.3f}/{dt2:.3f}")
+check("S4b interval 0 touches no stamp file (the pre-change blind path verbatim)",
+      not STAMP.exists())
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "-5"
+gate(run4, i=2)
+check("S4c a negative knob is off, not an exception or a wait",
+      not STAMP.exists())
+os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+
+# ---------------- S5 off hatch and knob parsing ------------------------------
+os.environ["WORKFLOW_DOOR"] = "off"
+STAMP.unlink(missing_ok=True)
+run5 = fresh_run("s5")
+r, dt, _ = gate(run5)
+r2, dt2, _ = gate(run5, i=1)
+check("S5a WORKFLOW_DOOR=off bypasses spacing too (exact fail-open, one hatch)",
+      r is None and dt < 0.15 and dt2 < 0.15 and not STAMP.exists(),
+      f"dt={dt:.3f}/{dt2:.3f}")
+os.environ.pop("WORKFLOW_DOOR", None)
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0.15"
+disarm_stamp()
+r, dt, e1 = gate(run5)
+r, dt, e2 = gate(run5, i=1)
+check("S5b the knob retimes: with 0.15 the pair lands >= 0.1 apart and < 1.0 apart",
+      0.1 <= (e2 - e1) < 1.0, f"gap={e2 - e1:.3f}")
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "soon"
+check("S5c garbage on the knob reads as the default, never as off and never raises",
+      getattr(wfmod, "_spawn_spacing_s", lambda: -1.0)() == 1.0)
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "2.5"
+check("S5d the knob retimes the accessor too",
+      getattr(wfmod, "_spawn_spacing_s", lambda: -1.0)() == 2.5)
+os.environ.pop("WORKFLOW_SPAWN_SPACING_S", None)
+
+# ---------------- L the transient ladder jitters -----------------------------
+POL = wfmod._retry_conf_params({})[0]   # default exp policy: base 2, ceiling 30
+RAW = "hermes -z: agent failed: Connection error."
+
+
+def draws(i, n=300, pol=POL, raw=RAW):
+    return [wfmod._retry_sleep(pol, i, raw) for _ in range(n)]
+
+
+d1 = wfmod._retry_sleep(POL, 1, RAW)
+d2 = wfmod._retry_sleep(POL, 1, RAW)
+check("L1 same args, same attempt number: the exponential branch never repeats a delay",
+      d1 != d2, f"{d1} == {d2}")
+fx = (5.0, 20.0)
+check("L1b same args: the fixed-index branch never repeats a delay either",
+      wfmod._retry_sleep(fx, 0, RAW) != wfmod._retry_sleep(fx, 0, RAW))
+check("L1c same attempt, different sibling draws (the incident shape): two calls at i=1 differ",
+      wfmod._retry_sleep(POL, 1, RAW) != wfmod._retry_sleep(POL, 1, RAW))
+all_draws = [dr for i in range(12) for dr in draws(i, 40)]
+check("L2 every transient draw stays inside the schedule ceiling (the bound the "
+      "persisted retry-window deadline rides)",
+      all(0.0 <= d <= 30.0 for d in all_draws),
+      f"min={min(all_draws):.3f} max={max(all_draws):.3f}")
+small = {"base": 1.0, "ceiling": 1.5}
+sd = draws(0, 200, pol=small)
+check("L2b a ceiling SMALLER than the jitter floor still bounds the draw (never overruns "
+      "the window)", all(0.0 <= d <= 1.5 for d in sd),
+      f"max={max(sd):.3f}")
+check("L2c the fixed-list bound holds too (tuple (2,4) never draws past 4)",
+      all(0.0 <= d <= 4.0 for d in draws(5, 200, pol=(2.0, 4.0))))
+CREATE_DUR = 3.6   # measured healthy-create median, seconds (bead: 3.6 s, p90 4.5 s)
+widths = {i: round(max(v) - min(v), 3) for i, v in
+          ((i, draws(i, 400)) for i in (0, 1, 2, 3, 4, 6, 10))}
+check("L3 every rung's draw band is at least one create duration wide (sibling retries "
+      "re-spread, they do not re-converge)",
+      all(w >= CREATE_DUR for w in widths.values()), str(widths))
+check("L3b the shipped floor constant carries the margin (>= 4.0 s)",
+      getattr(wfmod, "_RETRY_JITTER_SPAN_FLOOR_S", 0.0) >= 4.0,
+      str(getattr(wfmod, "_RETRY_JITTER_SPAN_FLOOR_S", None)))
+rl = draws(0, 100, raw="openai.RateLimitError: Error code: 429 - slow down")
+rl2 = draws(1, 100, raw="Error code: 429")
+check("L4 the rate-limited branch is untouched: i=0 stays within [0, 5], i=1 within [0, 20]",
+      all(0.0 <= d <= 5.0 for d in rl) and all(0.0 <= d <= 20.0 for d in rl2))
+
+print(f"\n{'ALL PASS' if fails == 0 else str(fails) + ' FAILURES'} ({total} checks)")
+sys.exit(1 if fails else 0)
