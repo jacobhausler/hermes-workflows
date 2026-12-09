@@ -92,6 +92,11 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
   T7/T10/T2 additionally assert the strip's probe result on the attempt record
       (`resume_strip`: evidence + dropped flags), so the skip cause is not only
       an events.jsonl fact (est-sy342.101 carry).
+  T15 takes that one step further on a spawn that DIES after the strip: the
+      stamp reaches the attempt's ledger entry through `_attempt_counts` (the
+      dict every attempts_log append site spreads), and does so ADDITIVELY —
+      the same record without the stamp yields byte-identical counters, so the
+      est-ij0 honest absence (never zeros) survives. RED under R-fold.
 
   T8  the evidence fold's three-state precedence across the candidate
       state.dbs (the estate spawn-provenance law: child session rows live in
@@ -153,6 +158,8 @@ STUB.write_text(
     "    kind = 'resume-bare'\n"
     "with open(os.path.join(os.environ['HERMES_HOME'], 'spawns.ledger'), 'a') as f:\n"
     "    f.write(kind + '|' + title + '|' + p + '/' + m + '\\n')\n"
+    "if ':aryh-strip-die:pinned#' in title:\n"
+    "    print('Error: the seat died after the strip landed'); sys.exit(1)\n"
     "if title.endswith(':aryh-schema-correct:pinned#a0'):\n"
     "    print('no fence here: prose answer, the schema-correction re-drive owns it')\n"
     "    sys.exit(0)\n"
@@ -583,6 +590,36 @@ check("T14 the open face logged no strip: the pair never left the argv",
                                 "resume_override_strip_skipped")
               for e in events(r14))
       and "resume_strip" not in res14, events(r14)[-3:])
+
+# ---- T15 (est-sy342.101): a strip on a spawn that DIES reaches the dead-letter
+# attempts_log entry, not just the return dict and events.jsonl. The readable face
+# answers row-exists, so the pair is stripped and the seat (a freeze-law seat on a
+# re-entry) dies rc=1 for its own reason. RED under R-fold (the fold line removed in
+# _attempt_counts): the record and the event still carry the stamp, the ledger does
+# not, and a postmortem read of run.json alone loses the reason the pair vanished.
+r15 = mkrun("aryh-strip-die")
+n15 = node("pinned", provider=PROV, model=MODEL)
+seed_row("wf:aryh-strip-die:pinned#a0")
+res15 = wf.run_child(META(r15), n15, {"pinned": n15}, "do the work", "", None,
+                     skey="wf:aryh-strip-die:pinned")
+check("T15 the stripped spawn dies on its own rc, so the attempt is banked",
+      res15.get("status") == "failed"
+      and LEDGER.read_text().splitlines()[-1]
+      == "resume-bare|wf:aryh-strip-die:pinned#a0|/", res15)
+# `_attempt_counts` builds the dict the ledger writes as ONE entry of the node's
+# attempts_log (wf.py: every append site spreads `**_attempt_counts(run, r)`), so
+# calling it on the dead record pins the fold at the same boundary the ledger reads.
+_ae15 = wf._attempt_counts(r15, res15)
+check("T15 the fold reaches the attempt's ledger entry: the dead attempt names the strip "
+      "cause, not only the event log (RED under R-fold)",
+      _ae15.get("resume_strip") == {
+          "evidence": "row-exists", "title": "wf:aryh-strip-die:pinned#a0",
+          "dropped": ["--provider", "-m"]}, _ae15)
+_ctrl15 = wf._attempt_counts(r15, {k: v for k, v in res15.items() if k != "resume_strip"})
+check("T15 the fold is ADDITIVE: the same dead record without the stamp yields exactly the "
+      "counters it yields with it, so the est-ij0 honest absence (no zeros, unknown api "
+      "counter stays None) is untouched by the new key",
+      {k: v for k, v in _ae15.items() if k != "resume_strip"} == _ctrl15, (_ae15, _ctrl15))
 
 # ---- C: the classifier rung, pinned at the capture level ----------------------
 _c2, _m2 = wf._classify_rc_output(
