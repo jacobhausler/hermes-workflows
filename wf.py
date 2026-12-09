@@ -11201,7 +11201,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                             _row = json.loads(_ln)
                         except ValueError:
                             continue
-                        if (_row.get("role") == "child" and _row.get("skey") == skey
+                        if (isinstance(_row, dict)
+                                and _row.get("role") == "child" and _row.get("skey") == skey
                                 and _row.get("attempt") == attempt):
                             _prior = True
                             break

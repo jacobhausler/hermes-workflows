@@ -449,5 +449,25 @@ check("T12 no strip and no skipped-gate event on a first creation",
                               if e.get("kind") == "resume_override_strip_skipped"],
       warns(r12))
 
+# ---- T13: a malformed ledger line must not end the prior-dispatch scan ------
+# A line that parses as JSON but is not an object (e.g. '[]') raises
+# AttributeError inside the scan today; the outer except stops the WHOLE scan,
+# so the valid `child` row behind it is never read and a proven same-title
+# re-dispatch wrongly rides the pair. The guard is isinstance(_row, dict).
+# RED at the unguarded head: the pair rides.
+r13 = mkrun("aryh-malformed-ledger")
+(r13 / "spawn-ledger.jsonl").write_text(
+    "[]\n" + json.dumps(
+    {"ts": "2026-12-09T00:00:00+00:00", "pid": 4243, "role": "child",
+     "node": "pinned", "index": None, "skey": "wf:aryh-malformed-ledger:pinned",
+     "purpose": "workflow-runner", "attempt": 0}) + "\n")
+n13 = node("pinned", provider=PROV, model=MODEL, profile="aryhghost")
+res13 = wf.run_child(META(r13), n13, {"pinned": n13}, "do the work", "", None,
+                     skey="wf:aryh-malformed-ledger:pinned")
+l13 = LEDGER.read_text().splitlines()[-1]
+check("T13 scan survives a non-object ledger line: the later child row still vouches (RED unguarded: pair rides)",
+      res13.get("status") == "done" and l13 == "create|wf:aryh-malformed-ledger:pinned#a0|/",
+      (res13, l13))
+
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)
