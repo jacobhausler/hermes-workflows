@@ -109,7 +109,15 @@ class _Env(unittest.TestCase):
         self.seats.mkdir()
         env = {"WF_RUNS_ROOT": str(self.runs),
                "HERMES_HOME": str(self.root / "home"),
-               "WF_SEATS_DIR": str(self.seats)}
+               "WF_SEATS_DIR": str(self.seats),
+               # est-sy342.109: hosted runs are covered by scripts/suite.py's
+               # own pin; a SOLO run of this file must not inherit the shipped
+               # 1.0 s default. Test8 compares the two runners' event-NAME
+               # surfaces, and whichever runner spawns within one interval of
+               # the other gains a `door.spacing` row the control lacks — the
+               # leg's claim (dispatch adds no distinguishable residue) is
+               # about the batch layer, not about pool pacing.
+               "WORKFLOW_SPAWN_SPACING_S": "0"}
         env = {k: v for k, v in env.items() if v is not None}
         patcher = patch.dict(os.environ, env, clear=False)
         patcher.start()
