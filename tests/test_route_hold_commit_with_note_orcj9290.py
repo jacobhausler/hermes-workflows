@@ -360,5 +360,12 @@ check("C4b fallback-ladder surprise on an enforced pin still refuses AT SUBMIT, 
       "error" in out_dead and "FALLBACK LADDER" in out_dead.get("error", "").upper()
       and len(_spawned) == _n_before, out_dead)
 
+# ---- F6 (est-sy342.104): the five route-family test files end with a final newline ---
+for _f6 in ("test_require_route_25.py", "test_route_bake_cron_45b038.py",
+            "test_route_hold_optout_retry_w56.py", "test_route_identity_699.py",
+            "test_route_hold_commit_with_note_orcj9290.py"):
+    check(f"F6 {_f6} ends with a final newline",
+          (ROOT / "tests" / _f6).read_bytes().endswith(b"\n"))
+
 print("ALL PASS" if fails == 0 else f"FAILURES: {fails}")
 sys.exit(0 if fails == 0 else 1)
