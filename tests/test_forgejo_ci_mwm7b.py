@@ -145,7 +145,7 @@ import tempfile
 _out = tempfile.NamedTemporaryFile("w+", suffix=".txt", delete=False)
 _out.close()
 _rc = ci_plan.main(["ci_plan", "--event", "pull_request", "--sha", _SHA,
-                    "--api", "http://127.0.0.1:9", "--repo", "haus/x",
+                    "--api", "http://127.0.0.1:9", "--repo", "o/x",
                     "--token", "t", "--pr", "1", "--output", _out.name])
 _verdict = Path(_out.name).read_text(encoding="utf-8")
 Path(_out.name).unlink()
