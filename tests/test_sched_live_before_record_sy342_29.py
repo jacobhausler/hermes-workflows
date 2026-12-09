@@ -139,6 +139,23 @@ Legs:
       origin/main 4c902508; with the staleness guard ahead of the re-entry
       the pass re-derives: report starts once and only then the run parks
       at G — the fix delays the park, it does not dissolve it.
+  (n) the deferred-hold re-entry LEADS THE GATE PICK (est-sy342.77,
+      leg-G family): the forced window leaves a deferred hold and a
+      ready machine gate on a truly quiescent pass head. Picking first
+      lets the machine gate win (deferred holds are excluded from the
+      pick) and its pump-less park starve the hold past its deadline —
+      the hosted FAIL order `gate.parked < gate.wait_timeout <
+      gate.auto_released < node.started publish` with no
+      `gate.released by=check` ever logged (47966466657 @716815a5; PR
+      #901 run 48233120662 @40c64e10, shard 6). With the re-entry
+      above the pick the hold is served first, its successor becomes
+      the pump predicate, and the release is by-check — the legG
+      contract order restored. Red at origin/main, green at head.
+
+Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
+fresh scratch HOME per leg (issue #651 residency).
+
+Standalone script (no pytest): python3 tests/test_sched_live_before_record_sy342_29.py
 """
 import ast
 import importlib.util
@@ -1465,6 +1482,85 @@ check("legM honest tail: one start, and the run parks at G only after "
       starts_m.get("tail") == 1 and o["status"] == "held"
       and exit_m.get("reason") == "held at G",
       (starts_m, o["status"], exit_m))
+shutil.rmtree(root, ignore_errors=True)
+
+# ------------------------------------- leg (n): a deferred hold leads the
+# est-sy342.77 (leg-G family, reopened on the second hosted recurrence —
+# PR #901 run 48233120662 @40c64e10, shard 6). The order is forced, not
+# raced: hold H (no deps) announces on the launch pass and DEFERS (work can
+# still move — oaro ruling 3); `pre` then commits-and-retires inside the
+# terminal `_live()` seam (the banked r29 `late` window) and `mid` (SLEEP 1)
+# keeps the pass quiescent-past-ready until both siblings are durable done.
+# The next pass head finds the run truly quiescent with TWO pending gates:
+# deferred H and the ready machine gate W (after `mid`, until_argv on
+# publish.json — `publish` is H's only successor, so the pump predicate is
+# empty exactly while H is starved). At origin/main the pick runs first:
+# declaration order cannot save H (deferred holds are excluded from the
+# pick), W wins, and its park is SYNCHRONOUS (no pump — the only successor
+# is blocked behind the deferred hold itself): W's `gate.wait_timeout` fires
+# and it auto-releases with no `by=check` release ever logged, while H's
+# dwell burns inside the park — the hosted FAIL order
+# `gate.parked < gate.wait_timeout < gate.auto_released < node.started
+# publish`. With the re-entry relocated above the pick (guard leading, same
+# staleness predicate, same bound), H parks and auto-releases FIRST (its
+# deadline already burned), `publish` becomes the pump predicate, and W
+# parks WITH the pump: publish starts mid-park, the check passes, and the
+# release is `by=check` — the legG contract order restored. Every latch is
+# bounded at 60 s; the pass-cap in the other legs stays untouched here.
+DEFN = [{"id": "H", "type": "gate", "question": "Q?", "options": ["go"],
+         "hold_timeout": 1, "default_option": "go"},
+        {"id": "pre", "type": "agent", "goal": "PRE-work"},
+        {"id": "mid", "type": "agent", "goal": "MID-work SLEEP 1"},
+        {"id": "W", "type": "gate", "after": ["mid"]},
+        {"id": "publish", "type": "agent", "after": ["H"],
+         "goal": "PUBLISH-work"}]
+root, runs, n_forced, nerr, nfire = drive_windows(
+    "pick_vs_hold_77", [dict(x) for x in DEFN], parked=["pre"],
+    victims=["pre"], late=True, wait_at=True)
+o = observe(root, runs, "pick_vs_hold_77")
+rn77 = runs / "pick_vs_hold_77"
+ev_held = ev_ix(o["ev"], "gate.held", node="H")
+ev_hauto = ev_ix(o["ev"], "gate.auto_released", node="H")
+ev_park = ev_ix(o["ev"], "gate.parked", node="W")
+ev_tout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_wauto = ev_ix(o["ev"], "gate.auto_released", node="W")
+ev_start = ev_ix(o["ev"], "node.started", node="publish")
+ev_released = [(i, o["ev"][i].get("by"))
+               for i in ev_ix(o["ev"], "gate.released", node="W")]
+check("legN the deferral window was forced: exactly one commit-and-retire "
+      "inside the terminal _live() of a pass past its ready computation, "
+      "victim live and its pass states unsettled at the seam",
+      n_forced and nerr is None and len(nfire) == 1
+      and isinstance(nfire[0].get("pass"), int)
+      and nfire[0]["stale_state"] in ("pending", "running"),
+      (n_forced, nerr, nfire))
+check("legN the machine gate never timed out: no gate.wait_timeout(W) — "
+      "the deferred hold was served BEFORE the pick could park W "
+      "synchronously (hosted red order: parked < wait_timeout < "
+      "auto_released < node.started publish, no by=check)",
+      not ev_tout and not ev_wauto, (ev_tout, ev_wauto))
+check("legN W released by CHECK, not by the clock: the FIRST "
+      "gate.released(W) carries by=check (the pump until_argv settle); at "
+      "most one follow-on release may appear, and it is the park-settle "
+      "echo of the same answer (wf.py _settle_park_hold logs gate.released "
+      "with no `by` when it settles the already-released hold), never a "
+      "timer release",
+      ev_released and ev_released[0][1] == "check"
+      and len(ev_released) <= 2 and not ev_wauto and not ev_tout,
+      ev_released)
+check("legN the legG contract order holds: gate.held(H) < "
+      "gate.auto_released(H) < gate.parked(W) < node.started(publish) — "
+      "the hold leads the park, the park pumps the successor it starved",
+      ev_held and ev_hauto and ev_park and ev_start
+      and ev_held[0] < ev_hauto[0] < ev_park[0] < ev_start[0]
+      and ev_released and ev_park[0] < ev_released[0][0],
+      (ev_held, ev_hauto, ev_park, ev_start, ev_released))
+check("legN honest tail: publish started exactly once and the run closed "
+      "done; pre and mid each started once",
+      len(ev_start) == 1 and o["status"] == "done"
+      and len(ev_ix(o["ev"], "node.started", node="pre")) == 1
+      and len(ev_ix(o["ev"], "node.started", node="mid")) == 1,
+      (len(ev_start), o["status"]))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
