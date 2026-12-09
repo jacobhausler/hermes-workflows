@@ -104,6 +104,7 @@ class CardBackend(unittest.TestCase):
         ctx = Context()
         wf.register(ctx)
         self.assertEqual(set(ctx.hooks), {
+                                          "pre_tool_call",  # est-sy342.74 lane delete-fence
                                           "transform_tool_result",
                                           "pre_llm_call", "post_llm_call",
                                           "post_compaction",
