@@ -304,5 +304,31 @@ class RouteDoorAv3oj(unittest.TestCase):
         self.assertEqual(2, len(self.pings), self.pings)            # a second submit: still one ping
 
 
+class CoreCredentialReadFallback(unittest.TestCase):
+    """The reason the private-import ALLOW_LIST row carries: a core this host cannot
+    import degrades the credential read to `_CRED_CATALOG_UNAVAILABLE` provenance and
+    NEVER raises, so the door keeps today's prefix-only rule and launches (the #25
+    fail-open law). Both #456 probe shapes: absent (sys.modules entry = None) and
+    renamed (a package without the submodule's symbol)."""
+
+    def test_unavailable_core_module_pins_the_fallback(self):
+        absent = {"hermes_cli": None, "hermes_cli.config": None,
+                  "hermes_cli.model_switch_providers": None}
+        with patch.dict(sys.modules, absent):
+            ids, vendors, prov = door._credentialed_provider_catalog()
+        self.assertEqual(set(), ids)
+        self.assertEqual(set(), vendors)
+        self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov.get("source"), prov)
+        # renamed: hermes_cli.config is importable, model_switch_providers is not.
+        pkg = types.ModuleType("hermes_cli")
+        cfg_mod = types.ModuleType("hermes_cli.config")
+        cfg_mod.load_config_readonly = lambda: {"providers": {"yardlocal": {}}}
+        pkg.config = cfg_mod
+        with patch.dict(sys.modules, {"hermes_cli": pkg, "hermes_cli.config": cfg_mod}):
+            ids2, vendors2, prov2 = door._credentialed_provider_catalog()
+        self.assertEqual((set(), set()), (ids2, vendors2))
+        self.assertEqual(door._CRED_CATALOG_UNAVAILABLE, prov2.get("source"), prov2)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
