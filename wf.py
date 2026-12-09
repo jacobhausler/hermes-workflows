@@ -17368,20 +17368,45 @@ def main(run_id):
                           and not _live_ids.get(n["id"])
                           and not n.get("consolidate")
                           and deps_ok(n) and deps_res(n)]
-            if not _live() and not _pre_maybe:
-                _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
-                            and states.get(n["id"]) == "pending"), None)
-                if _dh is not None:
-                    _deferred_holds.discard(_dh["id"])
-                    _ans = gate_answer_valid(run, _dh, rs.byid)
-                    if _ans is not None:
-                        _gate_release_commit(run, _dh, rs.byid, _ans)
-                        continue
-                    _r = park_gate(run, _dh, rs.byid, consume_markers,
-                                   kind="hold")
-                    if _r == "stopped": return "stopped"
-                    if _r == "held": return f"held at {_dh['id']}"
+            _dh = next((n for n in rs.nodes if n["id"] in _deferred_holds
+                        and states.get(n["id"]) == "pending"), None)
+            # est-sy342.106 item 2 (B2, HOLD 7561446440): the re-entry leads
+            # the pick ONLY where leading is owed. A ready non-deferred gate is
+            # pick-actionable without the operator — it releases on an answer,
+            # skips and prunes on a false `when`, or parks in its own arm — so
+            # parking the hold over it binds a SIBLING, which the shipped
+            # contract forbids (references/grammar.md, Continuous scheduling,
+            # bd_2026-11-13-oaro ruling 3: "a gate holds its DESCENDANTS, never
+            # its siblings … the runner returns the `held` verdict only when
+            # the rest of the graph can no longer progress"). Handing the pass
+            # to the pick costs the deferred hold one pass per sibling gate:
+            # the sibling leaves `pending` on that pass (answer, skip, or
+            # park), so the hold is never starved. The exception is a hold that
+            # resolves WITHOUT the operator — `hold_timeout` AND
+            # `default_option` — because its dwell clock is already burning and
+            # letting a machine gate park first is the exact starvation
+            # est-sy342.77 cures: the hold's own auto-release is what makes the
+            # sibling gate's pump predicate live (legG/legN).
+            _selfserve = (_dh is not None and _dh.get("hold_timeout")
+                          and _dh.get("default_option"))
+            _pick_gate = next((n for n in rs.nodes
+                               if kind(n).spawns is False
+                               and states[n["id"]] == "pending"
+                               and deps_ok(n)
+                               and (not n.get("requires") or deps_res(n))
+                               and n["id"] not in _deferred_holds), None)
+            if _dh is not None and not _live() and not _pre_maybe \
+                    and (_selfserve or _pick_gate is None):
+                _deferred_holds.discard(_dh["id"])
+                _ans = gate_answer_valid(run, _dh, rs.byid)
+                if _ans is not None:
+                    _gate_release_commit(run, _dh, rs.byid, _ans)
                     continue
+                _r = park_gate(run, _dh, rs.byid, consume_markers,
+                               kind="hold")
+                if _r == "stopped": return "stopped"
+                if _r == "held": return f"held at {_dh['id']}"
+                continue
 
         # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
         # when several gates are simultaneously ready (branch twins), the pick is the

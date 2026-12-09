@@ -151,6 +151,16 @@ Legs:
       above the pick the hold is served first, its successor becomes
       the pump predicate, and the release is by-check — the legG
       contract order restored. Red at origin/main, green at head.
+  (o) a DEFERRED plain hold must not bind a SIBLING gate (B2 of the HOLD at
+      096e23e2): two ordinary unforced runs where the deferred hold's sibling
+      is a ready machine wait, then a ready `when`-false gate. At origin/main
+      the sibling moves first (parked → released `by=timer` → `post` starts;
+      `gate.skipped` → `node.skipped(post2)`) and the run only then exits
+      `held at H`; at 096e23e2 the run exits `held at H` with the sibling
+      never acted on — the re-entry counted only spawnable agents as "can
+      work still move". A hold that resolves without the operator
+      (`hold_timeout` + `default_option`) still leads the pick: legN pins
+      that half, so the cure is the sibling case, not the deadline case.
   (p) the un-advanceable rework face, DETERMINISTIC (B1 of the HOLD at
       096e23e2): leg (k) reaches the shape only at one cadence, so the same
       board is seeded by hand — a `fixing` face anchored on a fixer whose
@@ -1605,6 +1615,80 @@ check("legN honest tail: publish started exactly once and the run closed "
       and len(ev_ix(o["ev"], "node.started", node="pre")) == 1
       and len(ev_ix(o["ev"], "node.started", node="mid")) == 1,
       (len(ev_start), o["status"]))
+shutil.rmtree(root, ignore_errors=True)
+
+# ------------------- leg (o): a DEFERRED plain hold never binds a SIBLING gate
+# B2 of HOLD 7561446440 (port of the reviewer's banked `probe_shape.py
+# sibwait`/`sibwhen`). Ordinary unforced runs — no seam, no window. H (no
+# deps) announces and DEFERS while `L` is live; L retires, and on that
+# quiescent pass the sibling gate W is ready: a machine wait in the first
+# shape, a `when`-false gate in the second. Neither has any relation to H, and
+# both move without the operator. At origin/main (3/3) the pick runs first: W
+# parks and releases `by=timer` and `post` starts (first shape), or W skips and
+# the prune cascade commits `node.skipped(post2)` (second) — and only then does
+# the run exit `held at H`. At 096e23e2 (3/3) the run exits `held at H` with
+# W never parked and post at 0 starts, or with neither the `gate.skipped` nor
+# the prune-commit: the pass-head re-entry counted only spawnable AGENTS as
+# "can work still move", so a deferred hold bound a SIBLING — exactly what the
+# shipped contract forbids (references/grammar.md, Continuous scheduling,
+# bd_2026-11-13-oaro ruling 3: "a gate holds its DESCENDANTS, never its
+# siblings … the runner returns the `held` verdict only when the rest of the
+# graph can no longer progress"). The cure hands the quiescent pass to the pick
+# whenever the pick can act on a non-deferred gate; a hold that resolves
+# WITHOUT the operator (`hold_timeout` + `default_option`) still leads, because
+# its dwell clock is already burning — legN pins that half.
+SIB = [{"id": "H", "type": "gate", "question": "hold? answer go",
+        "options": ["go"]},
+       {"id": "L", "type": "agent", "goal": "L-work SLEEP 1"},
+       {"id": "W", "type": "gate", "after": ["L"], "wait": {"wait_s": 1}},
+       {"id": "post", "type": "agent", "after": ["W"], "goal": "POST-work"},
+       {"id": "ship", "type": "agent", "after": ["H"], "goal": "SHIP-work"}]
+root, runs = drive_plain("sibwait_b2", [dict(n) for n in SIB])
+o = observe(root, runs, "sibwait_b2")
+ro = runs / "sibwait_b2"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+ev_wpark = ev_ix(o["ev"], "gate.parked", node="W")
+ev_wrel = [i for i in ev_ix(o["ev"], "gate.released", node="W")
+           if o["ev"][i].get("by") == "timer"]
+ev_tout = ev_ix(o["ev"], "gate.wait_timeout", node="W")
+ev_post = ev_ix(o["ev"], "node.started", node="post")
+ev_held = ev_ix(o["ev"], "gate.held", node="H")
+check("legO a deferred plain hold does not bind its sibling machine gate: W "
+      "parks and releases `by=timer` (never on the timeout) and `post` "
+      "starts, and only after that does the run exit `held at H` — red at "
+      "096e23e2: `held at H` with W never parked and post at 0 starts",
+      ev_wpark and ev_wrel and ev_post and not ev_tout
+      and o["status"] == "held" and exit_o.get("reason") == "held at H"
+      and wf.node_rec(ro, SIB[3], {x["id"]: x for x in SIB})[0] == "done"
+      and not ev_ix(o["ev"], "node.started", node="ship"),
+      (ev_wpark, ev_wrel, ev_tout, ev_post, exit_o.get("reason")))
+shutil.rmtree(root, ignore_errors=True)
+
+SIBW = [{"id": "H", "type": "gate", "question": "hold? answer go",
+         "options": ["go"]},
+        {"id": "L", "type": "agent", "goal": "L-work SLEEP 1"},
+        {"id": "W", "type": "gate", "after": ["L"],
+         "question": "Q? answer go", "options": ["go"],
+         "when": "out.L.verdict == 'hold'"},
+        {"id": "post2", "type": "agent", "after": ["W"], "goal": "POST2-work"},
+        {"id": "ship", "type": "agent", "after": ["H"], "goal": "SHIP-work"}]
+root, runs = drive_plain("sibwhen_b2", [dict(n) for n in SIBW])
+o = observe(root, runs, "sibwhen_b2")
+ro = runs / "sibwhen_b2"
+exit_o = json.loads((ro / "runner_exit.json").read_text()) \
+    if (ro / "runner_exit.json").exists() else {}
+ev_wskip = ev_ix(o["ev"], "gate.skipped", node="W")
+ev_pskip = ev_ix(o["ev"], "node.skipped", node="post2")
+check("legO and a `when`-false sibling gate skips BEFORE the hold binds "
+      "anything: `gate.skipped(W)` and the cascade's `node.skipped(post2)` "
+      "are committed and post2's record is `skipped`, then the run exits "
+      "`held at H` — red at 096e23e2: `held at H` with neither commit "
+      "landed (the hold parked the pass ahead of the pick)",
+      ev_wskip and ev_pskip
+      and wf.node_rec(ro, SIBW[3], {x["id"]: x for x in SIBW})[0] == "skipped"
+      and o["status"] == "held" and exit_o.get("reason") == "held at H",
+      (ev_wskip, ev_pskip, exit_o.get("reason")))
 shutil.rmtree(root, ignore_errors=True)
 
 # ------------- leg (p): the un-advanceable rework face, SEEDED (B1 teeth)
