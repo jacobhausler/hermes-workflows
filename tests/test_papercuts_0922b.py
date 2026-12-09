@@ -18,6 +18,7 @@ import wfcommon   # est-sy342.42: fan `items` read-time view
 HOME = BUILD / "home6"
 os.environ["HERMES_HOME"] = str(HOME)  # door's run_dir()/act_wait() resolve home in-process
 os.environ["WF_RUNS_ROOT"] = str(Path(os.environ["HERMES_HOME"]) / "workflows")  # est-2ek.1.762 pin: HERMES_HOME alone is not a sandbox
+os.environ["WORKFLOW_SPAWN_SPACING_S"] = "0"  # est-40zxg.22: this file pins papercut law AND produces tests/home6 fixtures for test_fanout_ui.mjs — those bytes must stay spacing-free
 RUNS = HOME / "workflows"
 env = dict(os.environ, HERMES_HOME=str(HOME), WF_RUNS_ROOT=str(RUNS), FAKE_LOG=str(BUILD / "fake6.log"))
 FAKE = str(BUILD / "fake")
