@@ -122,6 +122,23 @@ if os.environ.get("FAKE_GC"):
     if _gcp:
         with open(_gcp, "a") as _f:
             _f.write(str(_gc.pid) + "\n")
+# est-sy342.19: FAKE_HELPER_SLEEP=<seconds> + a HELPER-NETTING marker in the
+# prompt: the child CLI's own exit-helper shape — spawn one same-session helper
+# that outlives this child by the named seconds and exits ON ITS OWN (never
+# signaled), then take the default tool-free answer path (fenced json, exit 0).
+# With a short helper (drains inside the #61 hold window) a clean answer must
+# commit DONE; the #61 law keeps its teeth for trees that are live past the
+# window (FAKE_GC). Helper pid -> $FAKE_HELPER_PIDS (same wait family).
+# Inert without the env AND the prompt marker.
+if os.environ.get("FAKE_HELPER_SLEEP") and "HELPER-NETTING" in q:
+    import subprocess as _sph
+    _hlp = _sph.Popen([sys.executable, "-c",
+                      "import time; time.sleep(" + repr(float(os.environ["FAKE_HELPER_SLEEP"])) + ")"])
+    _hpp = os.environ.get("FAKE_HELPER_PIDS")
+    if _hpp:
+        with open(_hpp, "a") as _f:
+            _f.write(str(_hlp.pid) + "\n")
+    time.sleep(0.6)   # stay alive so the runner samples the helper as attached
 # est-2lcp8: FAKE_DETACH_WRITER=<path> + a DETACH-WRITER marker in the prompt:
 # background a DETACHED writer (start_new_session=True — its own session and
 # group, so killpg on the child's group cannot reach it: the #541 shape) that
