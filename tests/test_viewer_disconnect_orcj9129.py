@@ -26,7 +26,9 @@ custody authority #874's door-side snapshot demands), dial the session-level
 cancel (canonical `wake_native.cancel_attempts` first — its receipt pair IS
 terminal settlement; the control socket itself for the reaped-viewer shape
 whose endpoint discovery can no longer answer), then wait BOUNDED
-(`_GATEWAY_SETTLE_WAIT_S`, equal to #874's cancel budget) for the row to
+(`_GATEWAY_SETTLE_WAIT_S`, bounded and deliberately LONGER
+than the 12 s cancel-verb budget — the terminal stamp is the gateway's last
+commit and the fixture measures real drift past 15 s) for the row to
 read terminal. The leg never raises: every failure mode rides the record as
 settled:false plus a bounded phase/reason.
 
