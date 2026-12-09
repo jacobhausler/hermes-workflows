@@ -11586,6 +11586,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             "ms": ms, "final": final_reply, **evd}
     if eclass == "ratelimit":   # est-t0vz: adopted deaths keep the banner too
         rec["ratelimit_banner"] = marker
+    if eclass == "viewer_disconnect":
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
+        # THIRD face of the same duty (after the generic rc!=0 and the
+        # harvest-adopted partial) — the orphan's turn is in flight at the
+        # gateway whatever the spawner's fate, and rc-unobservable is grounds
+        # for humility, not for owing no settlement. The join rides the
+        # ADOPTED CHILD's own spawn title (the record's skey base + its own
+        # attempt index) and its own profile home, never the runner's env.
+        _stamp_disconnect_settlement(rec, skey_base, child.get("attempt") or 0,
+                                     _profile_evidence(node))
     return rec
 
 def _spawn_def_moved(run, node, byid):
