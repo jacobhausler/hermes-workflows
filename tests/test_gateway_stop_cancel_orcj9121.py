@@ -55,6 +55,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 from unittest.mock import patch
 
@@ -259,6 +260,60 @@ def dialing_slow(fake, discover_s, connect_s):
         yield
 
 
+@contextlib.contextmanager
+def dialing_hang(fake, discover_s, connect_s):
+    """dialing_slow() with the connect cost paid ASYNC (est-sy342.105 item 1).
+
+    A blocking `time.sleep` (dialing_slow) cannot witness the verb's outer
+    backstop: the loop never regains control, so the dial ends when the sleep
+    ends no matter whether `asyncio.wait_for(_pass, budget_s + 1.0)` exists.
+    Here the hung connect awaits on the loop and is cancellable, so the ONLY
+    thing that can end the verb is that backstop — delete it and the dial rides
+    the whole hang and dials."""
+    @contextlib.asynccontextmanager
+    async def _connect(endpoint):
+        await asyncio.sleep(connect_s)   # past budget_s + 1, cancellable
+        yield fake
+
+    def _discover(home):
+        time.sleep(discover_s)
+        return "fake://endpoint"
+    with patch.object(WN, "discover", _discover), \
+         patch.object(WN, "_connect", _connect):
+        yield
+
+
+class DiscoveryRecorder:
+    """Stands in for `hermes_cli.gateway_runtime.discover_gateway_endpoint` and
+    keeps the kwargs the shipped `WN.discover` actually handed it, so the finite
+    discovery timeout is an observable rather than a line of code
+    (est-sy342.105 item 1)."""
+    def __init__(self, endpoint="fake://endpoint"):
+        self.calls = []
+        self.endpoint = endpoint
+    def __call__(self, home, **kw):
+        self.calls.append((home, dict(kw)))
+        return types.SimpleNamespace(state="ready", endpoint=self.endpoint,
+                                     reason_code="")
+
+_discover_rec = DiscoveryRecorder()
+
+
+@contextlib.contextmanager
+def stub_gateway_runtime(recorder):
+    """Run the REAL `WN.discover` against a stub `hermes_cli.gateway_runtime`
+    (fresh module objects, restored on exit — no attribute is written onto a
+    package another row may hold)."""
+    _rt = types.ModuleType("hermes_cli.gateway_runtime")
+    setattr(_rt, "discover_gateway_endpoint", recorder)
+    _pkg = types.ModuleType("hermes_cli")
+    _pkg.__path__ = []
+    setattr(_pkg, "gateway_runtime", _rt)
+    with patch.dict(sys.modules, {"hermes_cli": _pkg,
+                                  "hermes_cli.gateway_runtime": _rt}):
+        yield
+
+
 # ================= A: clean stop — interrupt, queue drain, readback ============
 with_alive((True,))  # runner alive the whole grace: mode "live", marker present
 try:
@@ -429,6 +484,12 @@ check("G the pre-Popen reply is byte-identical to the no-child reply (est-sy342.
 #: reads changelog.d/874.md when it exists and the ONE folded ## 2.5.1
 #: CHANGELOG.md bullet otherwise — it fails only on the wording of whichever
 #: source it read, so no future fold can lose the correction silently.
+#: est-sy342.105 item 3 closes the residue of that design: reading ONLY the
+#: fragment left a correct fragment beside an old-wording folded bullet green
+#: (D6), reachable whenever a fragment is re-added after a fold. The claim is
+#: now applied to EVERY 874 source that exists. Pre-fold the fragment is the
+#: only source (the fold is what writes the bullet), so the legs still cannot
+#: false-red a pending fragment; post-fold the bullet is; a re-add means both.
 _FRAG874 = ROOT / "changelog.d" / "874.md"
 
 def _folded_874_norm():
@@ -449,17 +510,23 @@ def _folded_874_norm():
             _cap.append(_ln)
     return " ".join(" ".join(_cap).split()) if _cap else ""
 
+def _docs874_claim(_norm):
+    return (_norm != ""
+            and "no dial and no added explanation" in _norm
+            and "or a pre-Popen marker dial nothing and say so" not in _norm
+            and "a pre-Popen marker still proves no process and dials nothing" not in _norm)
+
+_DOCS874 = []
 if _FRAG874.exists():
-    _DOCS874_SRC = str(_FRAG874)
-    _FRAG_NORM = " ".join(_FRAG874.read_text(encoding="utf-8").split())
-else:
-    _DOCS874_SRC = "CHANGELOG.md ## 2.5.1 stop/kill entry"
-    _FRAG_NORM = _folded_874_norm()
-check("DOCS 874 pre-Popen wording matches the byte-identical no-child reply (est-sy342.89 item 2)",
-      _FRAG_NORM != "" and "no dial and no added explanation" in _FRAG_NORM
-      and "or a pre-Popen marker dial nothing and say so" not in _FRAG_NORM
-      and "a pre-Popen marker still proves no process and dials nothing" not in _FRAG_NORM,
-      _DOCS874_SRC)
+    _DOCS874.append(("changelog.d/874.md",
+                     " ".join(_FRAG874.read_text(encoding="utf-8").split())))
+_folded = _folded_874_norm()
+if _folded:
+    _DOCS874.append(("CHANGELOG.md ## 2.5.1 stop/kill entry", _folded))
+check("DOCS 874 pre-Popen wording matches the byte-identical no-child reply in every source that exists (est-sy342.89 item 2, est-sy342.105 item 3)",
+      bool(_DOCS874) and all(_docs874_claim(_t) for _s, _t in _DOCS874),
+      [(s, _docs874_claim(t)) for s, t in _DOCS874]
+      or "no 874 source: changelog.d/874.md absent and no ## 2.5.1 stop/kill bullet matched")
 
 # H: a recycled attempt counter must not steer the dial — the LAUNCHED title rules
 rid6, r6 = make_run("gsh", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0", attempt=5,
@@ -919,7 +986,6 @@ def _release_db(_h=_db_hold):
     _h.execute("commit")
     _h.close()
 _dbt = threading.Thread(target=_release_db, daemon=True)
-_dbt.start()
 fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
                    tail=snap("sess-b", True, 5, []),
                    probe=lambda: {"stop_request": (_r18 / "stop.request").exists(),
@@ -927,6 +993,15 @@ fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
 with patch.object(door, "GATEWAY_CANCEL_BUDGET_S", 1.0), \
      patch.object(WN, "CANCEL_POLL_S", 0.02):
     t0 = time.monotonic()
+    # est-sy342.105 item 2: the release timer is armed AFTER t0, so the whole
+    # 0.30 s of SQLite contention is inside the sequence pin's window. Arming it
+    # before t0 let the gap between the arming and t0 (thread launch, the
+    # FakeGateway and patch.object lines) subtract from the measured elapsed_s:
+    # the pin's lower bound is 0.85 against 0.90 s of pre-dial cost, so that gap
+    # was the leg's whole margin, and a loaded runner eating 50 ms of thread
+    # startup reddened a leg that measures a real cost. After t0 the same gap
+    # ADDS to elapsed_s — the lower bound becomes independent of it.
+    _dbt.start()
     with_alive((True,))
     try:
         with dialing_slow(fake, 0.30, 0.30):
@@ -948,6 +1023,58 @@ check("U the second lane is refused budget_exhausted with zero extra dials, no f
       and "settled" not in note, (methods(fake), note))
 check("U the whole verb — DB wait + discovery + connect + budget + outer backstop — stays bounded",
       took < 4.0, took)
+
+# ===== V: the two backstops U cannot see (est-sy342.105 item 1) =====
+# U pays connect as a BLOCKING sleep, so its dial only ever stops because the
+# sleep ended: with `asyncio.wait_for(_pass, budget_s + 1.0)` deleted around a
+# genuinely hung connect, U rides the hang and stays green (measured: U's four
+# legs all pass on that mutation), and the verb has no bound left. V1 pays the
+# connect ASYNC for _V_HANG_S, far past budget_s + 1, so the backstop is the
+# only thing that can end the verb: zero RPCs dialled, budget_exhausted
+# reported, and the wall landing at the backstop's own moment. The bound is
+# _V_WALL_BOUND = 4.5 s against a nominal ~2.8 (the door pays its 0.75 s
+# handoff grace before it dials) and a hang 2x the bound, so a red here means
+# the backstop is gone or mis-sized, not that the runner was busy; measured at
+# 7-way oversubscription on one core the wall reached 3.2 s. V2 pins the other
+# half — the shipped `discover` must hand the gateway's discovery call a FINITE
+# timeout, so a dropped kwarg (an unbounded wait inside discovery) reddens a leg
+# instead of just moving a line.
+_V_BUDGET_S, _V_HANG_S = 1.0, 9.0      # the backstop fires at _V_BUDGET_S + 1.0
+_V_WALL_BOUND = 4.5                    # ~1.7 s above the nominal wall; hang is 9.0
+rid19, _r19 = make_run("gsv", {"b": lambda i, g: rec(i, g, "b", f"wf:{i}:b#a0",
+                                                     pid=stub_child(f"wf:{i}:b#a0"))})
+wipe_sessions()
+seed_session(f"wf:{rid19}:b#a0", "sess-b")
+fake = FakeGateway([snap("sess-b", True, 5, [])],
+                   tail=snap("sess-b", True, 5, []),
+                   probe=lambda: {"stop_request": (_r19 / "stop.request").exists()})
+with patch.object(door, "GATEWAY_CANCEL_BUDGET_S", _V_BUDGET_S), \
+     patch.object(WN, "CANCEL_POLL_S", 0.02):
+    t0v = time.monotonic()
+    with_alive((True,))
+    try:
+        with dialing_hang(fake, 0.05, _V_HANG_S):
+            out19 = door.act_stop({"run_id": rid19})
+        took_v = time.monotonic() - t0v
+    finally:
+        restore_alive()
+_vnote = json.dumps(out19)
+check("V1 a connect hung past budget_s+1 is cut by the verb backstop: zero dials, no false settle",
+      fake.calls == [] and "1 unresolved (budget_exhausted)" in _vnote
+      and "settled" not in _vnote, (len(fake.calls), methods(fake)[:3], _vnote))
+check("V1 the backstop, not the hang, ends the verb: budget_s+1 <= wall < bound, well inside the hang",
+      _V_BUDGET_S + 1.0 <= took_v < _V_WALL_BOUND, took_v)
+if os.environ.get("WF_V_PROBE"):
+    print(f"V1 margin wall={took_v:.3f} backstop={_V_BUDGET_S + 1.0:.1f} "
+          f"bound={_V_WALL_BOUND} slack_to_bound={_V_WALL_BOUND - took_v:.3f} "
+          f"hang={_V_HANG_S}")
+with stub_gateway_runtime(_discover_rec):
+    _v_ep = WN.discover(HOME121)
+_v_to = (_discover_rec.calls[0][1].get("timeout") if _discover_rec.calls else None)
+check("V2 the shipped discover hands gateway discovery a FINITE timeout, never an unbounded wait",
+      _v_ep == _discover_rec.endpoint and len(_discover_rec.calls) == 1
+      and isinstance(_v_to, (int, float)) and not isinstance(_v_to, bool)
+      and 0 < _v_to <= 10.0, _discover_rec.calls)
 
 for _p in CHILDREN:
     try:
