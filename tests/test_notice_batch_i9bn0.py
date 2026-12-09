@@ -592,12 +592,26 @@ check("both grouped entries settled under their own tids",
       json.dumps(wake_rows(rM3))[-260:])
 door._notice_turn_end(session_id=OWNER, platform="local")
 
+def _wait_until(pred, bound_s, step=0.05):
+    """est-sy342.96 item 4: a bounded poll in place of a fixed sleep — True the
+    instant pred() holds, False once bound_s has passed. A sleep past a known
+    landing costs the file its wall every run and still does not prove the
+    landing happened before it woke."""
+    end = time.monotonic() + bound_s
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(step)
+    return bool(pred())
+
+
 # 12f. The offer-time fold is hard-bounded. Setup mirrors section 10 (aged
 # unclaimed entry + stale marker), but the fold's transport SLEEPS for longer
-# than the offer-seam deadline: under the bound, offer returns inside it with
-# the entry requeued (the late POST still lands exactly once and the settle
-# rides the next door seam — fail-open, never lost); on origin/main offer
-# blocks the whole attempt and the entry is gone (settled inline).
+# than the offer-seam deadline: offer returns inside the bound with the notice
+# neither settled nor dropped — at head the claim is HELD IN FLIGHT and the
+# landing itself writes the settle row (est-sy342.96 item 1); on the pre-#908
+# shape offer blocked the whole attempt and settled inline, and on #908's own
+# shape the entry was requeued and re-presented by the next door seam.
 class _SlowStub:
     SCHEMA = "stub/v0"
 
@@ -616,7 +630,7 @@ check("12f setup: aged-entry notice spools",
       notify_quiet(rSlow, "node.action_required", key="slow") == "spooled"
       and len(entries()) == 1)
 _slow_tid = json.loads(entries()[0].read_text())["tid"]
-_slow = _SlowStub(3.0)
+_slow = _SlowStub(2.0)
 sp._NW = _slow
 age_entry(entries()[0], sp.BOUNDED_WAIT_S + 5)
 marker.write_text(json.dumps({"pid": 999999, "boot": sp._boot_epoch(), "ts": time.time()}))
@@ -629,26 +643,32 @@ rSlow2, gSlow2 = mk_run("i9bn0-foldslow2", OWNER)
 _t0 = time.monotonic()
 vSlow = notify_quiet(rSlow2, "run.done", graph=gSlow2)
 _elapsed = time.monotonic() - _t0
-_pending_after = any(p.name.endswith("-" + _slow_tid + ".json") for p in entries())
+_held_after = [p.name for sub in ("e", "c") for p in entries(sub=sub)
+               if p.name.endswith("-" + _slow_tid + ".json")]
 if _prev_deadline is not None:
     sp.OFFER_FOLD_DEADLINE_S = _prev_deadline
 sp._NW = spool_wake
 check("offer-time fold is bounded: a transport slower than OFFER_FOLD_DEADLINE_S "
       "does not pin offer() (RED on origin/main: offer blocks the whole attempt)",
       _elapsed < 1.5, f"offer wall {_elapsed:.2f}s (bound 0.5s + slack)")
-check("the bounded fold re-drives fail-open: the aged entry is STILL PENDING after "
-      "offer returns, and the new notice took today's path (RED on origin/main: "
-      "the entry settled inline inside the blocked offer)",
-      _pending_after and vSlow == "delivered"
+check("the bounded fold neither settles nor drops: the spool still holds the entry "
+      "(claimed in flight; requeued pending on the pre-item-1 shape) and the new "
+      "notice took today's path (RED on origin/main: it settled inline)",
+      len(_held_after) == 1 and vSlow == "delivered"
       and rSlow2.name in runner_wake.calls[-1]["text"],
-      f"pending={_pending_after} verdict={vSlow}")
-time.sleep(3.4)                                  # let the detached POST land
-door._notice_turn_start(session_id=OWNER)        # leftovers fold into context
-check("the bounded fold settles EXACTLY ONCE (one delivered row, one POST landing, "
-      "spool drained through the door seam)",
-      len([x for x in wake_rows(rSlow)
-           if x.get("delivered") is True and x.get("id") == _slow_tid]) == 1
+      f"held={_held_after} verdict={vSlow}")
+_landed_itself = _wait_until(lambda: any(x.get("delivered") is True and x.get("id") == _slow_tid
+                                         for x in wake_rows(rSlow)), 4.0)
+door._notice_turn_start(session_id=OWNER)        # the seam that must find nothing left
+check("the bounded fold settles EXACTLY ONCE and BY ITSELF (the settle row is there "
+      "before any further seam runs: one delivered row, one POST landing, spool "
+      "drained) — RED on origin/main: the landing settles nothing and only a later "
+      "door seam presents the notice a second time",
+      _landed_itself
+      and len([x for x in wake_rows(rSlow)
+               if x.get("delivered") is True and x.get("id") == _slow_tid]) == 1
       and len(_slow.calls) == 1 and entries() == [],
+      f"settled_by_landing={_landed_itself} "
       f"settled={len([x for x in wake_rows(rSlow) if x.get('delivered') is True])} "
       f"slow_posts={len(_slow.calls)} left={len(entries())}")
 marker.unlink(missing_ok=True)
@@ -656,3 +676,63 @@ door._notice_turn_end(session_id=OWNER, platform="local")
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
+
+# 12g. est-sy342.96 item 1 — THE LATE NATIVE ADMISSION (acceptance: a leg where
+# the admission lands after the deadline settles exactly once and the notice is
+# presented once). This drives the seam the reviewer's probe drove: one aged
+# entry forced through sweep_owner with a tightened fold deadline, and a native
+# transport that lands at 2x that deadline. On origin/main _run_off_loop
+# DISCARDS the running future, so the landing settles nothing: the entry stays
+# pending under e/ and the next seam renders it again — the owner is told twice
+# about one admission.
+class _LateStub:
+    SCHEMA = "stub/v0"
+
+    def __init__(self, secs):
+        self.secs, self.calls = secs, []
+
+    def deliver(self, sid, text, tid, home):
+        self.calls.append(tid)
+        time.sleep(self.secs)
+        return {"outcome": "delivered", "status": "queued", "admission_id": "late"}
+
+
+door._notice_turn_start(session_id=OWNER)
+rLate, gLate = mk_run("i9bn0-late-admission", OWNER)
+check("12g setup: busy-owner notice spools",
+      notify_quiet(rLate, "gate.held", key="late:hd") == "spooled" and len(entries()) == 1)
+_late_tid = json.loads(entries()[0].read_text())["tid"]
+age_entry(entries()[0], sp.ENTRY_MAX_AGE_S + 5)     # past the forced age-out: fold now
+_late = _LateStub(1.0)                             # lands at 2x the 0.5 s fold deadline
+sp._NW = _late
+_t0 = time.monotonic()
+sp.sweep_owner(sp._roots_for(rLate)[0], sp._safe(OWNER), fold_deadline=0.5)
+_late_sweep_s = time.monotonic() - _t0
+_wait_until(lambda: any(x.get("delivered") is True and x.get("id") == _late_tid
+                        for x in wake_rows(rLate)), 4.0)
+_late_settled = [x for x in wake_rows(rLate)
+                 if x.get("delivered") is True and x.get("id") == _late_tid]
+_held_late = [p.name for sub in ("e", "c") for p in entries(sub=sub)
+              if p.name.endswith("-" + _late_tid + ".json")]
+check("12g: the fold stays bounded AND the late admission settles the entry EXACTLY "
+      "ONCE by itself (one delivered row under the spooled tid, nothing left held) — "
+      "RED on origin/main: the landing settles nothing, 0 rows, the entry stays pending",
+      _late_sweep_s < 1.0 and len(_late.calls) == 1 and len(_late_settled) == 1
+      and not _held_late,
+      f"sweep={_late_sweep_s:.2f}s posts={len(_late.calls)} rows={len(_late_settled)} "
+      f"held={_held_late}")
+_ctx_late = door._notice_tool_result(result="AFTER-LATE", session_id=OWNER,
+                                     conversation_id=OWNER)      # the NEXT seam
+check("12g: the next seam presents the landed notice NO further time (no re-fold, no "
+      "re-presentation) — RED on origin/main: the still-pending entry is claimed and "
+      "rendered into this turn's digest, so the owner is told twice",
+      _ctx_late is None, str(_ctx_late)[:200])
+check("12g: one settle row for the tid survives the extra seam (still exactly once) "
+      "and the spool holds nothing for it",
+      len([x for x in wake_rows(rLate)
+           if x.get("delivered") is True and x.get("id") == _late_tid]) == 1
+      and not [p for sub in ("e", "c") for p in entries(sub=sub)
+               if p.name.endswith("-" + _late_tid + ".json")],
+      json.dumps(wake_rows(rLate))[-200:])
+sp._NW = spool_wake
+door._notice_turn_end(session_id=OWNER, platform="local")
