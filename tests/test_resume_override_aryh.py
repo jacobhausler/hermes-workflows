@@ -53,6 +53,11 @@ Law pinned (the bead's prescription: keep the pairs ONLY for first creation):
       the probe window: dispatch 1 (readable evidence) rode the pair and left a
       genuine ledger `child` row; dispatch 2 therefore fails CLOSED — pair
       dropped, event typed, the seat sees a bare re-entry of the same title.
+  T11 the bounded retry has teeth (item 2): a real EXCLUSIVE lock SHORTER than
+      the probe's retry budget (0.8 s > one 0.5 s read timeout, released before
+      the re-read's own expires) must not answer None — the fold returns True
+      (row present) / False (no row) from the db. RED under mutation M3
+      (retry replaced by pass): both legs answer None.
   T8  the evidence fold's three-state precedence across the candidate
       state.dbs (the estate spawn-provenance law: child session rows live in
       the profile home or the runner home — wfcommon.node_child_home): a row
@@ -350,6 +355,26 @@ _skip10 = [e for e in events(r10) if e.get("event") == "dispatch.warn"
 check("T10 the re-dispatch drop is typed reason=probe-unavailable",
       bool(_skip10) and _skip10[0].get("reason") == "probe-unavailable"
       and _skip10[0].get("title") == "wf:aryh-redispatch:pinned#a0", _skip10)
+
+# ---- T11: the bounded retry has teeth (est-orcj9.596 item 2; mutation M3) -----
+# A lock SHORTER than the retry budget must be survived: 0.8 s exceeds one
+# 0.5 s read timeout but ends before the re-read's own expires, so the fold
+# answers from the db. Delete the retry (M3) and both legs answer None.
+lh = HOME / "lock-home"; lh.mkdir()
+_lc = sqlite3.connect(str(lh / "state.db"))
+_lc.execute("create table sessions (title text primary key, model text, provider text)")
+_lc.execute("insert into sessions values ('wf:x:locked#a0','frozen-era-model','frozen-era-provider')")
+_lc.commit(); _lc.close()
+_t11 = _hold_exclusive(lh, 0.8)
+_ev11 = wf._resume_face_strip_evidence("wf:x:locked#a0", None, runner_home=lh)
+_t11.wait(timeout=30)
+check("T11 transient lock (inside the retry budget) answers True from the db, not None (M3 teeth)",
+      _ev11 is True, _ev11)
+_t11b = _hold_exclusive(lh, 0.8)
+_ev11b = wf._resume_face_strip_evidence("wf:x:neverlocked#a0", None, runner_home=lh)
+_t11b.wait(timeout=30)
+check("T11 the same lock on a no-row title answers False, not None",
+      _ev11b is False, _ev11b)
 
 print("EXIT " + ("0" if ok else "1"))
 sys.exit(0 if ok else 1)
