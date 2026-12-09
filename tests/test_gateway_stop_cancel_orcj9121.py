@@ -986,7 +986,6 @@ def _release_db(_h=_db_hold):
     _h.execute("commit")
     _h.close()
 _dbt = threading.Thread(target=_release_db, daemon=True)
-_dbt.start()
 fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
                    tail=snap("sess-b", True, 5, []),
                    probe=lambda: {"stop_request": (_r18 / "stop.request").exists(),
@@ -994,6 +993,15 @@ fake = FakeGateway([snap("sess-b", True, 5, []), {"status": "interrupted"}],
 with patch.object(door, "GATEWAY_CANCEL_BUDGET_S", 1.0), \
      patch.object(WN, "CANCEL_POLL_S", 0.02):
     t0 = time.monotonic()
+    # est-sy342.105 item 2: the release timer is armed AFTER t0, so the whole
+    # 0.30 s of SQLite contention is inside the sequence pin's window. Arming it
+    # before t0 let the gap between the arming and t0 (thread launch, the
+    # FakeGateway and patch.object lines) subtract from the measured elapsed_s:
+    # the pin's lower bound is 0.85 against 0.90 s of pre-dial cost, so that gap
+    # was the leg's whole margin, and a loaded runner eating 50 ms of thread
+    # startup reddened a leg that measures a real cost. After t0 the same gap
+    # ADDS to elapsed_s — the lower bound becomes independent of it.
+    _dbt.start()
     with_alive((True,))
     try:
         with dialing_slow(fake, 0.30, 0.30):
