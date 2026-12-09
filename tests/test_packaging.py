@@ -185,7 +185,11 @@ def main() -> None:
   # est-fj629 (gauntlet-1 line 9): the census scan-latency bench regenerates
   # docs/measurements/census-scan-latency.json — measurement tooling, declared
   # source-only in pack.py SOURCE_ONLY_SCRIPTS.
-  "bench_census_latency.py"}
+  "bench_census_latency.py",
+  # est-orcj9.18.1 (PR #927): the skip-ledger blast-radius census audits the
+  # shelf library, run-dir roots, and repo examples — estate vocabulary,
+  # declared source-only in pack.py SOURCE_ONLY_SCRIPTS.
+  "skip_ledger_census.py"}
                 check("pack-list contract: every repo scripts/*.py is packed or declared source-only (no silent middle)",
                       {p.name for p in (ROOT / "scripts").glob("*.py")} ==
                       {Path(s).name for s in packed_scripts} | test_side_source_only)

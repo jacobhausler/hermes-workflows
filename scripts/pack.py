@@ -514,6 +514,10 @@ SOURCE_ONLY_SCRIPTS = {
     # make_public.py imports it at the refuse seam, so it travels with make_public.
     "scripts/gate_lint.py": "publish-door gate lint (#477); refuse seam of source-only make_public.py, not release surface",
     "scripts/admission_ledger.py": "estate consent/dissent ledger normalizer for receipts/workflow-mechanic/ (issue #104 item-3; not release surface)",
+    # est-orcj9.18.1 (PR #927): read-only blast-radius census for the run.done
+    # skip ledger — audits the shelf library, run-dir roots, and repo examples
+    # (estate vocabulary); the receipt carries its output, not the package.
+    "scripts/skip_ledger_census.py": "skip-ledger blast-radius census (shelf/run-dir/examples audit for the run.done ledger; not release surface)",
 }
 
 

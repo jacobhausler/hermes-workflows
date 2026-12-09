@@ -187,8 +187,12 @@ WHEN_NODES = [
      "when": "out.fan.items.3.key == 'ROW-3'", "goal": "WHEN-FIRE-3"},
     # the same law at its boundary: an out-of-range index invents no value and
     # no launch.
+    # est-orcj9.18.1: the SKIP itself is the behaviour under test here (an
+    # invented ROW-9 must spawn nothing and stay skipped), so the arm opts out
+    # explicitly — no other validation in this run covers it.
     {"id": "branch9", "type": "agent", "after": ["fan"], "order_only": ["fan"],
-     "when": "out.fan.items.9.key == 'ROW-9'", "goal": "WHEN-FIRE-9"},
+     "when": "out.fan.items.9.key == 'ROW-9'", "goal": "WHEN-FIRE-9",
+     "skip_ok": True},
     {"id": "sink", "type": "echo", "output": {"s": 1}, "after": ["branch3", "branch9"]},
 ]
 r4 = mk("fid42-when", WHEN_NODES)
@@ -201,6 +205,27 @@ check("hold 1: a `when` over the derived items view launches its child EXACTLY o
 check("hold 1 boundary: an out-of-range derived index stays absent (skipped, zero spawns)",
       _sp.count("WHEN-FIRE-9") == 0 and rec(r4, "branch9").get("status") == "skipped",
       f"spawns={_sp.count('WHEN-FIRE-9')} rec={json.dumps(rec(r4, 'branch9'))[:160]}")
+
+# ---- est-orcj9.18.1: the declaration is load-bearing, not decoration ----
+# The same wave with branch9's `skip_ok` stripped: the when-pruned arm under a
+# green sink owes a justification, and without one the run closes FAILED typed
+# `skip_unvalidated`, the error face naming the pruned head and its consumer
+# (stdout face and the run.blocked event both checked — one truth, two views).
+UNDECLARED_NODES = [({k: v for k, v in n.items() if k != "skip_ok"}
+                     if n.get("id") == "branch9" else n) for n in WHEN_NODES]
+r6 = mk("fid42-when-undeclared", UNDECLARED_NODES)
+out6 = wf("fid42-when-undeclared")
+_ev6 = [json.loads(l) for l in (r6 / "events.jsonl").read_text().splitlines() if l]
+_blk6 = [e for e in _ev6 if e.get("event") == "run.blocked"]
+check("est-orcj9.18.1: the undeclared shape closes FAILED typed — face names the pruned head and its green consumer",
+      out6.startswith("WORKFLOW_FAILED")
+      and "skip unvalidated: branch9 -> sink" in out6
+      and "no alternate_validation, no skip_ok" in out6
+      and any(e.get("error_class") == "skip_unvalidated"
+              and [g["pruned"] for g in e.get("skip_ledger", [])] == ["branch9"]
+              and e["skip_ledger"][0]["consumers"] == ["sink"]
+              and e["skip_ledger"][0]["ok"] is False for e in _blk6),
+      f"stdout={out6[:160]} blocked={json.dumps(_blk6)[:200]}")
 
 # ---- est-sy342.42 hold 2 (review 7500425847): no invented input on a NON-fan ----
 # A SOLO report whose whole answer happens to be an object carrying
