@@ -10,22 +10,25 @@ re-driven as #a1/#a2) into FRESH execution generations replaying the dead lap's
 "[IMPORTANT: Background process proc_... completed]" notice plus the boot notice;
 one re-grounded already-landed work, one ran a 900 s local test and polled its own
 merged PR. In the SAME boot the six LIVE runs' own current children came back
-running=false, pending=1 and were NOT auto-revived — the marker, not the row, is
-what a boot reads.
+running=false, pending=1 and were NOT auto-revived — the rows a boot may
+schedule, and their fence state, are what decide.
 
-THE CORE MECHANISM (read-only survey, file:line in the receipt): a SIGKILL wave
-marks every session RUNNING at shutdown with a durable resume_pending marker
-(gateway/run_shutdown.py:897-909 `_mark_running_sessions_resume_pending`); the
-next boot revives exactly the entries whose marker is fresh inside
-_AUTO_CONTINUE_FRESHNESS_SECS (gateway/run.py:885,945 `_is_fresh_gateway_interruption`)
-and whose resume_reason rides `_AUTO_RESUME_REASONS` = {restart_timeout,
-shutdown_timeout, restart_interrupted} (gateway/run.py:3522) with an origin
-(gateway/run_restored_delivery.py:10-31), then `_schedule_resume_pending_sessions`
-spawns a real turn (gateway/run_startup.py:626-685) — replaying the queued
-notices. A live run's child whose turn was already dialled reads running=false
-at shutdown, never gets the marker, and sits at pending=1 until the operator's
-`workflow wait` revives it — which is exactly why bead hard limit 1 forbids
-settling the CURRENT attempt of a live run.
+THE CORE MECHANISM (read-only survey, file:line in the receipt): wf children are
+revived at boot by the CANONICAL FIFO restore, not by the legacy marker —
+run_runtime.py:506,649 calls `recover_local_sessions_async(schedule=True)`, and
+session_local_startup.py:86 `if rows and not unknown: authority._schedule(...)`
+schedules EVERY restored session whose store holds pending admission rows
+(ended_at does not exempt: the field's zombie #a0 rows were ended at boot and
+rode their replayed background-process notices anyway), unless
+session_authority.py:1872 `admissions.recover` fenced a lost in-flight turn
+`unknown` (that fence is why the six live runs' mid-turn children came back
+running=false, pending=1 and were NOT auto-revived). The legacy marker path
+(run_shutdown.py:897-909 marks RUNNING sessions at a SIGKILL wave;
+run_startup.py:626-685 revives fresh markers) SKIPS any session holding a
+canonical admission (line 643 `holds_admission` -> continue) — so it never
+fires for a wf child while its notice sits in the queue. Which row-set a boot
+reads is the whole cure's point: a settle that only ENDS a row leaves the rows
+that the canonical restore schedules.
 
 THE CURE (plugin side, this file pins it): `_end_run_turns` — only when the RUN
 ITSELF records a terminal state (the one read model, never the cleanup's `why`:
@@ -143,11 +146,16 @@ class FakeGateway:
                               "pending": [dict(r) for r in pending],
                               "resume_pending": None, "marked_at": None,
                               "origin": origin, "resume_reason": resume_reason,
-                              "ended_at": ended, "turn_started": 0, "replayed": []}
+                              "ended_at": ended, "turn_started": 0, "replayed": [],
+                              "inflight": False}
 
     def _end_row(self, sid, reason):
         s = self.sessions[sid]
         now = time.time()
+        s["inflight"] = False   # an ended row has no in-flight admission: the
+        # next boot's admissions.recover fences nothing, so the canonical path
+        # can only schedule rows this dial left in the queue — and a settled
+        # queue is empty, which is the whole point.
         con = sqlite3.connect(self.db)
         con.execute("update sessions set ended_at=? where id=?", (now, sid))
         con.commit()
@@ -248,38 +256,59 @@ class FakeGateway:
     def shutdown(self, now_ts):
         # gateway/run_shutdown.py:897-909 — RUNNING sessions take the durable
         # resume_pending marker before the drain; everything else goes quiet.
+        # A turn that was open at the death also leaves its admission IN
+        # FLIGHT: session_authority.py:1872 `admissions.recover` fences such
+        # rows `unknown` at the next boot (the field's six live children —
+        # restored, fenced, pending=1, NOT auto-revived).
         for s in self.sessions.values():
             if s["running"]:
+                s["inflight"] = True
+                s["running"] = False
                 s["resume_pending"] = s["resume_reason"]
                 s["marked_at"] = now_ts
 
     def boot(self, now_ts, freshness=3600.0):
-        # gateway/run_startup.py:626 + run_restored_delivery.py:10-31 +
-        # run.py:885/3522 — fresh marker, AUTO reason, an origin, a live row.
+        # B4-CORRECTED fake boot: models BOTH revival paths, per the read-only
+        # survey of the core (receipt): (1) the LEGACY marker path
+        # (gateway/run_startup.py:626-685 `_schedule_resume_pending_sessions`)
+        # — fresh marker, AUTO reason, origin — and line 643 `holds_admission`
+        # -> continue SKIPS any session holding a canonical admission, so it
+        # NEVER fires for a wf child row (its pending notice IS an admission);
+        # (2) the CANONICAL FIFO restore (gateway/run_runtime.py:506,649
+        # -> session_local_startup.py:86 `if rows and not unknown:
+        # authority._schedule(...)`, boot set from session_local_recovery.py:
+        # 530-534): schedules any restored session whose store holds pending
+        # rows, whether or not it was running at shutdown, unless recovery
+        # fenced one `unknown` (the `inflight` face). An idle session holding
+        # NO rows is revived by neither path — no even-ephemeral eligibility.
         revived = []
         for sid, s in self.sessions.items():
-            if not s.get("resume_pending"):
-                continue
-            marked = s.get("marked_at")
-            if marked is None or now_ts - marked > freshness:
-                continue                      # stale marker: recorded, never resumed
             if s.get("origin") is None:
                 continue
-            if s.get("resume_reason") not in AUTO_RESUME_REASONS:
-                continue
-            if s.get("ended_at") is not None:
-                continue                      # a terminal row has no turn to resume
-            s["resume_pending"] = None
-            s["running"] = True
-            s["generation"] += 1
-            s["turn_started"] += 1
-            s["replayed"] = [r["admission_id"] for r in s["pending"]
-                             if r["status"] in ("queued", "started")]
-            for r in s["pending"]:
-                if r["status"] in ("queued", "started"):
-                    r["status"] = "terminal"
-                    r["outcome"] = "delivered"
-            revived.append(s["title"])
+            holds = any(r["status"] in ("queued", "started") for r in s["pending"])
+
+            def _fire():
+                s["resume_pending"] = None
+                s["running"] = True
+                s["generation"] += 1
+                s["turn_started"] += 1
+                s["replayed"] = [r["admission_id"] for r in s["pending"]
+                                 if r["status"] in ("queued", "started")]
+                for r in s["pending"]:
+                    if r["status"] in ("queued", "started"):
+                        r["status"] = "terminal"
+                        r["outcome"] = "delivered"
+                revived.append(s["title"])
+
+            marked = (s.get("resume_pending")
+                      and s.get("marked_at") is not None
+                      and now_ts - s["marked_at"] <= freshness
+                      and s.get("resume_reason") in AUTO_RESUME_REASONS)
+            if marked and not holds and not s.get("inflight"):
+                _fire()                        # path (1): no admission held
+            elif holds and not s.get("inflight"):
+                _fire()                        # path (2): canonical rows
+            # `inflight` rows fenced `unknown`: recorded, never scheduled.
         return revived
 
 
@@ -398,8 +427,8 @@ def leg_i():
         gw = GW = FakeGateway(home, verbs={"session.interrupt"})
         gw.start_socket()
         title = f"wf:{run.name}:nid#a0"
-        gw.seed("s0", title, running=False, pending=[{"admission_id": "a-notice",
-                                                      "status": "queued"}])
+        gw.seed("s0", title, running=True, pending=[{"admission_id": "a-notice",
+                                                     "status": "queued"}])
         with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                 wake_env(gw, home, wake=None):
             wf._end_run_turns(meta_for(run), why="leg-i")
@@ -452,6 +481,18 @@ def leg_ii():
                 pending=[{"admission_id": "a-old", "status": "queued"}])
         gw.seed("sS", sibling, running=True,
                 pending=[{"admission_id": "a-hold", "status": "queued"}])
+        # B3 seed (1) — the CURRENT title itself in the ledger (the re-armed-
+        # generation shape: the runner records its own spawn row before the
+        # next supersede pass can see it). Only the `t == cur` exclusion stands
+        # between this live row and a dial that would drain its notice.
+        cur = f"wf:{run.name}:nid:X2#a1"           # == skey + "#a" + attempt below
+        gw.seed("sC", cur, running=True,
+                pending=[{"admission_id": "a-cur", "status": "queued"}])
+        # B3 seed (2) — a SAME-NODE fan item with a DIFFERENT index, live.
+        # Only the item-index filter stands between it and a dial.
+        fan = f"wf:{run.name}:nid:F0#a0"
+        gw.seed("sF", fan, running=True,
+                pending=[{"admission_id": "a-fan", "status": "queued"}])
         seed_ledger(run, [
             {"ts": "t", "pid": 11, "role": "runner", "node": None, "index": None,
              "skey": None, "purpose": "workflow-runner"},
@@ -463,6 +504,14 @@ def leg_ii():
              "skey": f"wf:{run.name}:other", "attempt": 0, "purpose": "workflow-runner"},
             {"ts": "t", "pid": 14, "role": "child", "node": "nid", "index": None,
              "skey": f"wf:{run.name}:nid:X0", "purpose": "workflow-runner"},
+            # the current spawn's own row (same node, same index, same attempt):
+            {"ts": "t", "pid": 15, "role": "child", "node": "nid", "index": None,
+             "skey": f"wf:{run.name}:nid:X2", "attempt": 1,
+             "purpose": "workflow-runner"},
+            # same node, DIFFERENT (fan) index, live:
+            {"ts": "t", "pid": 16, "role": "child", "node": "nid", "index": 0,
+             "skey": f"wf:{run.name}:nid:F0", "attempt": 0,
+             "purpose": "workflow-runner"},
         ])
         try:
             with _env({"HERMES_HOME": str(home)}), wake_env(gw, home), \
@@ -494,15 +543,51 @@ def leg_ii():
                   and gw.sessions["sS"]["running"] is True
                   and gw.live_queue("sS") == [{"admission_id": "a-hold", "status": "queued"}],
                   f"sibling={gw.sessions['sS']}")
+            # B3 teeth: each live row is protected by EXACTLY ONE clause of the
+            # filter, and these two checks die when that clause is mutated away
+            # (receipt: M1 = drop `t == cur` reddens the current-title check;
+            # M3 = drop the index clause reddens the fan check).
+            check("(ii-B3) the CURRENT title seeded in the ledger was read but NOT dialled "
+                  "(hard limit 1 against its own re-armed row: running, queue intact, "
+                  "zero calls for sC — the ONLY thing standing between is `t == cur`)",
+                  all(kw.get("session_id") != "sC" for _, kw in gw.rpc_calls)
+                  and gw.sessions["sC"]["running"] is True
+                  and gw.sessions["sC"]["ended_at"] is None
+                  and gw.live_queue("sC") == [{"admission_id": "a-cur", "status": "queued"}],
+                  f"cur={gw.sessions['sC']} calls={gw.rpc_calls}")
+            check("(ii-B3) the SAME-NODE fan item at a DIFFERENT index was read but NOT "
+                  "dialled (running, queue intact, zero calls for sF — the ONLY thing "
+                  "standing between is the item-index filter)",
+                  all(kw.get("session_id") != "sF" for _, kw in gw.rpc_calls)
+                  and gw.sessions["sF"]["running"] is True
+                  and gw.sessions["sF"]["ended_at"] is None
+                  and gw.live_queue("sF") == [{"admission_id": "a-fan", "status": "queued"}],
+                  f"fan={gw.sessions['sF']} calls={gw.rpc_calls}")
             check("(ii) the spawn records one session.settle event naming the superseded pass",
                   len(settle_events(run)) == 1
-                  and settle_events(run)[0]["why"].startswith("superseded node=nid"),
+                  and settle_events(run)[0]["why"].startswith("superseded node=nid")
+                  and all(p["title"] not in (cur, fan)
+                          for p in settle_events(run)[0]["rows"]),
                   f"events={settle_events(run)}")
             gw.shutdown(time.time() + 60)
             revived = gw.boot(time.time() + 61)
-            check("(ii) after the restart the boot revives ONLY the live sibling — the "
-                  "operator's `workflow wait` patient — while the settled prior stays dead",
-                  revived == [sibling], f"revived={revived}")
+            # B4-corrected fake: the live rows die mid-turn (their admission is
+            # fenced `unknown` at recover — the field's six live children), and
+            # the settled prior has neither a marker that may fire (it holds
+            # nothing; the marker never fires for a holder anyway) nor rows.
+            # NOTHING revives; the operator's `workflow wait` is the resume.
+            check("(ii) after the restart nothing auto-revives: the settled prior is "
+                  "dead-and-drained, the live rows are fenced pending-not-revived",
+                  revived == []
+                  and gw.sessions["s0"]["ended_at"] is not None
+                  and gw.live_queue("s0") == []
+                  and gw.sessions["sS"]["pending"] == [
+                      {"admission_id": "a-hold", "status": "queued"}]
+                  and gw.sessions["sC"]["pending"] == [
+                      {"admission_id": "a-cur", "status": "queued"}]
+                  and gw.sessions["sF"]["pending"] == [
+                      {"admission_id": "a-fan", "status": "queued"}],
+                  f"revived={revived}")
         gw.stop_socket()
 
 
@@ -595,23 +680,56 @@ def leg_iv():
 
 
 # ============================================================================
-# (v) The already-ended row costs NOTHING on either cure: cure (a) meets it
-# through the ledger and short-circuits at `already_terminal` with zero dials;
-# cure (b) never even names it (the exit query selects OPEN rows only, so an
-# ended row is not touched, not dialled, and not even recorded — the cheap
-# common path where every lane ended cleanly long before).
+# (v) B4 — the row-side cost AND the CORRECTED BOOT. An already-ended row
+# costs NOTHING on either cure: cure (a) meets it through the ledger and
+# short-circuits at `already_terminal` with zero dials; cure (b) never even
+# names it (the exit query selects OPEN rows only). The mechanism this bead
+# first recorded WRONG: wf children are NOT revived by the legacy
+# resume_pending marker (gateway/run_startup.py:643 `holds_admission` ->
+# continue — a wf child always holds its pending notice until settled); they
+# are revived by the CANONICAL FIFO restore (gateway/run_runtime.py:506,649
+# `recover_local_sessions_async(schedule=True)` -> session_local_startup.py:86
+# `if rows and not unknown: authority._schedule(...)`; boot set from
+# session_local_recovery.py:530-534; lost turns fenced `unknown` by
+# session_authority.py:1872 `admissions.recover`). So the fake boot below
+# schedules any session holding live admission rows and unfenced — ended_at
+# does NOT exempt it (the field's zombie #a0 rows were ended at boot and rode
+# their replayed notices anyway) — and NEVER revives an idle session holding
+# no rows. The settle's cure is thus the DRAIN (hold_queue=false interrupt +
+# receipt-cancel pair, legs (ii)/(iv)), which leaves the canonical restore
+# with no rows to schedule. Residual face pinned here too: the marker itself
+# is gateway-owned and core deliberately does not clear it on a soft interrupt
+# (`_should_clear_resume_pending_after_turn`, run.py:3000 — "clearing then
+# loses the signal"), and no verb reaches it from a plugin; a settled row
+# still freshly marked revives ONE empty-notice turn (replayed == []: no
+# queued content, no lap replay) inside the window. That is core's marker
+# behavior, recorded in the PR body as a core gap alongside the
+# control-socket fallback — not this PR's disease.
 # ============================================================================
 def leg_v():
     global GW
     with TemporaryDirectory(prefix="sy342-113-v-") as td:
         home, run = Path(td) / "home", Path(td) / "RUNT"
         home.mkdir(); run.mkdir()
-        gw = GW = FakeGateway(home, verbs=())      # no socket verb could answer anyway
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
         gw.start_socket()
         ended = f"wf:{run.name}:nid:A1#a0"
-        gw.seed("s0", ended, running=False, ended=time.time())
+        gw.seed("s0", ended, running=False, ended=time.time(),
+                pending=[{"admission_id": "q0", "status": "queued"}])   # ended AND holding
+        gw.seed("s2", f"wf:{run.name}:nid:C1#a0", running=False, ended=time.time())  # idle, no rows: never
+        marked_row = f"wf:{run.name}:nid:B1#a0"
+        gw.seed("s4", marked_row, running=True,
+                pending=[{"admission_id": "q4", "status": "queued"}])
+        # s4 carries a durable marker from an EARLIER hard wave, and its turn
+        # was left in flight by that wave (recover will fence it at boot —
+        # until this settle resolves everything the fence could ride).
+        gw.sessions["s4"].update(resume_pending="restart_interrupted",
+                                 marked_at=time.time() - 30, inflight=True)
         seed_ledger(run, [{"ts": "t", "pid": 12, "role": "child", "node": "nid",
                            "index": None, "skey": f"wf:{run.name}:nid:A1",
+                           "attempt": 0, "purpose": "workflow-runner"},
+                          {"ts": "t", "pid": 13, "role": "child", "node": "nid",
+                           "index": None, "skey": f"wf:{run.name}:nid:B1",
                            "attempt": 0, "purpose": "workflow-runner"}])
         with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                 wake_env(gw, home, wake=None), patch_wake_channel(gw):
@@ -619,19 +737,41 @@ def leg_v():
                 run, {"id": "nid"}, None, f"wf:{run.name}:nid:A2", 1,
                 {"profile_home": str(home)})
             wf._end_run_turns(meta_for(run), why="leg-v")
-        check("(v) cure (a) on an already-terminal row: zero canonical calls, zero socket "
-              "frames, one already_terminal settled row on the event",
-              rows == [{"title": ended, "settled": True, "phase": "already_terminal"}]
-              and gw.rpc_calls == [] and gw.sock_frames == []
+        check("(v) cure (a) on an already-terminal row: zero canonical calls, no socket "
+              "frame for IT (the open s4 got exactly one), one already_terminal settled "
+              "row on the event",
+              any(r == {"title": ended, "settled": True, "phase": "already_terminal"}
+                  for r in rows)
+              and gw.rpc_calls == []
+              and [f["params"]["session_id"] for f in gw.sock_frames] == ["s4"]
               and len(settle_events(run)) == 1
-              and settle_events(run)[0]["rows"] == [{"title": ended, "settled": True,
-                                                     "phase": "already_terminal"}],
+              and settle_events(run)[0]["rows"] == [
+                  {"title": ended, "settled": True, "phase": "already_terminal"},
+                  {"title": marked_row, "settled": True, "phase": "settled_after_dial"}],
               f"rows={rows} rpc={gw.rpc_calls} sock={gw.sock_frames} ev={settle_events(run)}")
-        check("(v) cure (b) on an all-ended run: the exit query names no row — no dial, "
-              "no settle pass, no second event",
+        check("(v) cure (b): the exit pass names no OPEN row (the spawn pass already "
+              "settled it) — no further dial, no second event",
               len(settle_events(run)) == 1
+              and [f["verb"] for f in gw.sock_frames] == ["session.interrupt"]
               and all(e.get("event") != "runner.turn_cancel" for e in events(run)),
               f"events={events(run)}")
+        # -- the corrected boot -------------------------------------------
+        gw.shutdown(time.time() + 60)          # nothing running now: no new marks
+        revived = gw.boot(time.time() + 61)
+        check("(v) the CORRECTED fake boot revives the ended-but-HOLDING row (canonical: "
+              "rows exist, nothing fenced — ended_at does NOT exempt) and the settled "
+              "fresh-marker row with NO replayable content, and never the row-less idle",
+              sorted(revived) == sorted([ended, marked_row])
+              and gw.sessions["s4"]["replayed"] == []          # drained: nothing to ride
+              and gw.sessions["s4"]["turn_started"] == 1
+              and gw.sessions["s2"]["turn_started"] == 0,
+              f"revived={revived} s4={gw.sessions['s4']} s2={gw.sessions['s2']}")
+        check("(v) the settled queue stayed terminal through the empty-notice revive: "
+              "the dead lap's notices can NEVER replay (the bead's disease)",
+              all(r["status"] == "terminal" and r["outcome"] != "delivered"
+                  for r in gw.sessions["s4"]["pending"])
+              and gw.live_queue("s0") == [],
+              f"s4={gw.sessions['s4']['pending']}")
         gw.stop_socket()
 
 
