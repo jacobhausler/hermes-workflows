@@ -330,6 +330,15 @@ _doc7 = wf._route_hold.__doc__ or ""
 check("C7 F2: the docstring first paragraph no longer promises a terminalization",
       "means the child billed someone else: failed" not in _doc7
       and "route_challenge" in _doc7, _doc7[:400])
+_gram7 = (ROOT / "references" / "grammar.md").read_text(encoding="utf-8")
+_dt7 = (ROOT / "references" / "death-table.md").read_text(encoding="utf-8")
+_row7 = [ln for ln in _dt7.splitlines() if ln.startswith("| `route_unavailable`")]
+check("C7 F4: grammar.md's route-hold line names the note posture, not a commit-time death",
+      "a contradiction commits `failed`/`route_unavailable`" not in _gram7
+      and "commits the done/partial record with a `route_challenge` note" in _gram7)
+check("C7 F4: the death-table row surfaces the note, not node.failed at the commit hold",
+      len(_row7) == 1 and "node.route_challenge" in _row7[0]
+      and "`node.failed` at the commit hold" not in _row7[0], _row7)
 
 # ---- C4b: the pre-spawn face stays fail-closed, byte-identical ----------------------
 ref = wf._route_substitution_refusal({"_run": run}, {"id": "a", "type": "agent",
