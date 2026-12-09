@@ -242,6 +242,14 @@ def capture(root, after_save=None):
         # machine, carries the key; the key stays under comparison (not excluded).
         (td/'safe').mkdir()
         env['HERMES_WRITE_SAFE_ROOT'] = str(td/'safe')
+        # est-40zxg.22: the frozen v1.0.15 stream is a spacing-free stream. Default-on
+        # pool-wide spawn spacing emits door.spacing rows whose spacing_ms changes every
+        # run — an event row is not in normalize()'s volatile-key set, and refreezing a
+        # nondeterministic ms is out of the question — so the golden seat pins the knob
+        # to 0 and reproduces the v1.0.15 blind-pass seat verbatim. The spacing law,
+        # including the event's presence and shape, is pinned by
+        # tests/test_spawn_spacing_40zxg22.py, not by the golden.
+        env['WORKFLOW_SPAWN_SPACING_S'] = '0'
         for key in ('WF_RUNS_ROOT','FAKE_MODE','FAKE_API_CALLS','FAKE_LOG','FAKE_PROMPT_LOG','FAKE_ARGV_LOG'):
             env.pop(key,None)
         # est-2ek.1.862: the golden seat is the FROZEN v1.0.15 seat — no owner
