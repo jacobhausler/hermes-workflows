@@ -5017,9 +5017,12 @@ def act_status(args, _derived=None):
         out["plugin_version"] = _inotes["plugin_version"]
     # est-sy342.110 (#447): nesting truth, DERIVED from the stamp this run.json
     # already carries — a pre-knob dir reports neither key (legacy = top-level)
-    # and status never fabricates them.
-    if "depth" in _inotes:
-        out["depth"] = _inotes["depth"]
+    # and status never fabricates them. The echo is NESTED-only, the launch
+    # answer's law: a depth-1 (or legacy) status keeps its historic key set
+    # byte-identical (test_wait_payload_76 (g) pins the wire against main).
+    _idepth = _inotes.get("depth")
+    if isinstance(_idepth, int) and not isinstance(_idepth, bool) and _idepth > 1:
+        out["depth"] = _idepth
     if _inotes.get("parent_run_id"):
         out["parent_run_id"] = _inotes["parent_run_id"]
     _knobs = _knobs_report()

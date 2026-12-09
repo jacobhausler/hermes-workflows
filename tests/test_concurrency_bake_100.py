@@ -67,9 +67,12 @@ class ConcurrencyBake100(unittest.TestCase):
         meta, _ = self.launch()
         # ra-plan#125-1 (est-0sj4): EVERY run stamps plugin_version (derived from
         # plugin.yaml), so the stamp joins the base key set; the concurrency keys
-        # stay absent, which is what this test pins.
+        # stay absent, which is what this test pins. est-sy342.110 (#447): EVERY
+        # run also stamps depth (the nesting level, 1 for a top-level launch), so
+        # it joins the sanctioned key set exactly like plugin_version before it.
         self.assertEqual(set(meta), {"name", "hermes_bin", "started", "fp_rule_version",
-                                     "owner", "launch_root", "plugin_version"}, meta)
+                                     "owner", "launch_root", "plugin_version",
+                                     "depth"}, meta)
         self.assertEqual(meta["launch_root"], str(self.root / "runs"))
         self.assertNotIn("concurrency", meta)
         self.assertNotIn("item_concurrency", meta)

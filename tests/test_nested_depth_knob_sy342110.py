@@ -182,6 +182,13 @@ check(run_json.get("depth") == 2 and run_json.get("parent_run_id") == top_rid,
       "S3 record over pin: a depth-1 parent launches depth 2 whatever the pin claims")
 check(out.get("depth") == 2 and out.get("parent_run_id") == top_rid,
       "S3 the parent stamp rides the launch answer")
+_st = door.act_status({"run_id": out["run_id"]})
+check(_st.get("depth") == 2 and _st.get("parent_run_id") == top_rid,
+      "S3 a NESTED run's status derives depth + parent from the record")
+_st1 = door.act_status({"run_id": top_rid})
+check("depth" not in _st1 and "parent_run_id" not in _st1,
+      "S3 a depth-1 status keeps the historic key set (the wire-identity law "
+      "test_wait_payload_76 (g) pins against main)")
 kill_run(out.get("run_id"))
 env(WORKFLOW_MAX_DEPTH=None, WF_RUN_DEPTH=None, WF_RUN_ID=None)
 
@@ -277,7 +284,9 @@ check(dv["knobs"]["WORKFLOW_MAX_DEPTH"] == {"value": 3, "source": "default"},
 st = door.act_status({"run_id": top_rid})
 check("knobs" not in st,
       "S7 status ships the knobs block only when an override exists (historic keys intact)")
-check(st.get("depth") == 1, "S7 status derives depth from the run's own stamp")
+check("depth" not in st and "parent_run_id" not in st,
+      "S7 a depth-1 status ships neither nesting key (the wire-identity law; "
+      "the nested echo is proven in S3)")
 
 # ---------- S8: the runner boot exports its stamped level to children ----------
 env(WORKFLOW_MAX_DEPTH=None, WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None)
