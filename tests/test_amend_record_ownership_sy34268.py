@@ -179,5 +179,68 @@ if _fn is not None:
           _fn({"nodes": [A_ECHO, {"id": "wave.3", "type": "echo", "output": {}}]},
               run_dir=str(R.parent / "nope-r68")) == [])
 
+# ---------------- H: end to end — redrive leaves a foreign FAILED aggregate alone ----------------
+# The hold at fa076e5b (verdict comment 7527479580), run through the REAL doors:
+# node `map.3` commits a FAILED aggregate; an amend removes it; an amend admits a
+# static fan `map` with a two-item roster (index 3 is out of it, so the claim is
+# honest dead weight and both revisions land on main and at this head). After the
+# fan itself fails, an ordinary `redrive` must NOT consume nodes/map.3.json: the
+# delete-set that archives-and-unlinks is only ever scoped to the roster whose
+# replay claim the door consumed. RED at fa076e5b: the redrive door classified the
+# foreign file as a failed leg (the classification sat before any roster check),
+# archived it under an orphan stem, unlinked it, and the aggregate's own error
+# detail was gone with it.
+REV1 = {"name": "g68", "nodes": [A_ECHO,
+                                 {"id": "map.3", "type": "echo", "output": {"y": 2}}]}
+
+def fresh_e2e():
+    import shutil
+    shutil.rmtree(R, ignore_errors=True)
+    for d in ("nodes", "gates", "logs"):
+        (R / d).mkdir(parents=True)
+    (R / "graph.json").write_text(json.dumps(REV1))
+    (R / "amends.jsonl").write_text("")
+    byid = {n["id"]: n for n in REV1["nodes"]}
+    (R / "nodes" / "a.json").write_text(json.dumps(
+        {"status": "done", "efp": wfcommon.efp(byid, byid["a"]), "output": {"x": 1}}))
+    (R / "nodes" / "map.3.json").write_text(json.dumps(
+        {"status": "failed", "efp": wfcommon.efp(byid, byid["map.3"]),
+         "error": "ORIGIN-DETAIL: the aggregate's own death"}))
+    return byid
+
+fresh_e2e()
+FAN2 = {"id": "map", "type": "agent", "goal": "fan two",
+        "fanout": {"items": ["i0", "i1"], "goal": "process {item}"}}
+out = submit({"name": "g68", "nodes": [A_ECHO]})
+check("H1 the amend that removes map.3 lands (real door, dead-weight record law)",
+      not out.get("error"), json.dumps(out)[:400])
+out = submit({"name": "g68", "nodes": [A_ECHO, FAN2]})
+check("H2 the two-item static fan amend lands (index 3 unclaimed by the new roster)",
+      not out.get("error"), json.dumps(out)[:400])
+
+_fin_byid = {n["id"]: n for n in [A_ECHO, FAN2]}
+(R / "nodes" / "map.json").write_text(json.dumps(
+    {"status": "failed", "efp": wfcommon.efp(_fin_byid, FAN2), "error": "fan lane died"}))
+(R / "nodes" / "map.0.json").write_text(json.dumps(
+    {"status": "failed", "efp": wfcommon.efp(_fin_byid, FAN2), "error": "item 0 died"}))
+_foreign_before = (R / "nodes" / "map.3.json").read_bytes()
+
+out = door.act_redrive({"run_id": "r68"})
+check("H3 ordinary redrive re-drives the fan (ok, map in re_drive, a preserved)",
+      out.get("ok") and "map" in (out.get("re_drive") or [])
+      and any(p.get("node") == "a" for p in (out.get("preserved") or [])),
+      json.dumps(out)[:400])
+check("H4 redrive consumed the fan's OWN failed records (aggregate + in-range leg, archived)",
+      not (R / "nodes" / "map.json").exists() and not (R / "nodes" / "map.0.json").exists()
+      and (R / "nodes" / "map.redrive-history.jsonl").exists()
+      and (R / "nodes" / "map.0.redrive-history.jsonl").exists(),
+      json.dumps(out)[:400])
+check("H5 redrive LEFT the foreign failed aggregate in place, bytes unchanged "
+      "(original error detail survives)",
+      (R / "nodes" / "map.3.json").exists()
+      and (R / "nodes" / "map.3.json").read_bytes() == _foreign_before)
+check("H6 no orphan redrive archive was written for the foreign stem",
+      not (R / "nodes" / "map.3.redrive-history.jsonl").exists())
+
 print(f"\n{'ALL PASS' if not fails else 'FAILED (' + str(fails) + ')'}")
 sys.exit(1 if fails else 0)
