@@ -93,7 +93,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-KEY_STEM = re.compile(r"^(?:[0-9]{2,6}|[A-Za-z][A-Za-z0-9._-]{1,40})$")
+KEY_STEM = re.compile(r"^(?:[0-9]{1,6}|[A-Za-z][A-Za-z0-9._-]{1,40})$")
 CONFLICT_MARK = re.compile(r"^(?:<{7}|={7}|>{7})(?:\s|$)")
 HEADING = re.compile(r"^##\s")
 NESTED_LIST = re.compile(r"^\s+[-*+](?:\s|$)")
