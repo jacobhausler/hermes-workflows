@@ -10874,15 +10874,24 @@ def _gateway_turn_settle(title, home):
       * only when that channel cannot be used at all — the adapter or its
         endpoint is undiscoverable, the reaped-viewer shape — falls back to
         the control socket itself (the seat's `HERMES_WF_GATEWAY_SOCK`
-        override, else core's own `home/gateway.sock`, else the row's banked
-        fixture seam `STUB_GW_SOCK`), dialling core's OWN control envelope
-        (`{"protocol":1,"verb":"session.interrupt",…}`). The ack is RECORD,
-        never proof: today's control socket has no session verbs at all and
-        answers `unknown verb`, so settlement is verified ONLY by the row
+        override, else core's own `home/gateway.sock`), dialling core's OWN
+        control envelope, whose key set is exactly
+        `{"protocol","verb","id","params"}`: the socket's private-verb gate
+        (gateway/control_socket.py) REFUSES any request carrying an extra key,
+        so a fixture-shaped key here would be refused the day core grows the
+        verb — the envelope is pinned by tests (est-sy342.111 F2). The ack is
+        RECORD, never proof: today's control socket has no session verbs at all
+        and answers `unknown verb`, so settlement is verified ONLY by the row
         readback below, and the ack rides the record honestly;
-      * WAITS `_GATEWAY_SETTLE_WAIT_S`, bounded, for the row to read terminal
+      * WAITS `_GATEWAY_SETTLE_WAIT_S` (30 s) for the row to read terminal
         (ended_at non-null, or the row gone = archived = terminal). A re-drive
-        of the node therefore never races an unsettled turn.
+        of the node therefore never races an unsettled turn. The leg's whole
+        worst case on the node worker is bounded: the #874 cancel budget
+        (12 s, the door's own bound) + the dial's 2 s socket timeout +
+        `_GATEWAY_SETTLE_WAIT_S` + `_GATEWAY_SETTLE_READ_TRIES` × the sqlite
+        busy timeout ⇒ ≤ ~47 s, and it runs ONLY on a death that is already
+        terminal by class (no ladder, so no repeated bill) (est-sy342.111 F4);
+    
 
     Returns {session_id, settled, phase, …} and NEVER raises: every failure
     mode is a bounded phase/reason on the record, so a broken settle is a
@@ -10956,10 +10965,12 @@ def _gateway_turn_settle(title, home):
                 out["cancel_reason"] = str(s["reason"])[:200]
         except Exception as exc:
             out["cancel_reason"] = f"{type(exc).__name__}"[:200]
-    sock = None                             # fallback: the control socket itself
+    sock = None                             # fallback: the control socket itself.
+    # Only the documented seat knob and core's own default path: a second,
+    # fixture-only env name here would let production obey a test harness
+    # (est-sy342.111 F2).
     for cand in (os.environ.get("HERMES_WF_GATEWAY_SOCK"),
-                 str(home / "gateway.sock"),
-                 os.environ.get("STUB_GW_SOCK")):
+                 str(home / "gateway.sock")):
         if cand and os.path.lexists(cand):
             sock = cand
             break
@@ -10970,8 +10981,10 @@ def _gateway_turn_settle(title, home):
         c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         c.settimeout(2.0)
         c.connect(sock)
+        # Core's own envelope, and NOTHING else in it: the socket's
+        # private-verb gate refuses a request whose keys are not exactly
+        # {protocol, verb, id, params} (est-sy342.111 F2).
         c.sendall(json.dumps({"protocol": 1, "verb": "session.interrupt",
-                              "cmd": "session.cancel",
                               "id": 1, "params": {"session_id": sid}})
                   .encode("utf-8") + b"\n")
         try:
@@ -10995,7 +11008,12 @@ def _gateway_turn_settle(title, home):
         except Exception:
             continue                        # a locked tick is a lost tick
         if sid not in rows or rows[sid] is not None:
-            out["phase"], out["settled"] = "settled_after_cancel", True
+            # `after_dial`, not `after_cancel`: the ack is record only, so what
+            # this leg proves is the READBACK (the row ended after we dialled),
+            # not that our dial is what ended it — a row that finished on its
+            # own under a refused ack reads the same way, and the phase must not
+            # claim more than the evidence (est-sy342.111 F4).
+            out["phase"], out["settled"] = "settled_after_dial", True
             return out
     return out                              # settled:false, phase
                                             # cancel_dialled (+ `ack`,

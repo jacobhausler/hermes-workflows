@@ -151,8 +151,7 @@ class FakeGateway:
         conn.close()
         self.frames.append(msg)
         sid = msg.get("session_id") or (msg.get("params") or {}).get("session_id")
-        if (self.settle and msg.get("cmd") == "session.cancel"
-                and msg.get("verb", "session.interrupt") == "session.interrupt"):
+        if self.settle and msg.get("verb") == "session.interrupt":
             c = sqlite3.connect(self.db)
             c.execute("update sessions set ended_at=? where id=?", (time.time(), sid))
             c.commit()
@@ -369,9 +368,8 @@ with TemporaryDirectory(prefix="vd129-") as td:
         check("reaped viewer: undiscoverable endpoint -> direct control-socket "
               "session-level cancel in core's own envelope lands (the kill "
               "channel gateway-served seats never had) and the row reads "
-              "terminal -> settled_after_cancel, settled:true",
-              r["phase"] == "settled_after_cancel" and r["settled"] is True
-              and frame.get("cmd") == "session.cancel"
+              "terminal -> settled_after_dial, settled:true",
+              r["phase"] == "settled_after_dial" and r["settled"] is True
               and frame.get("protocol") == 1
               and frame.get("verb") == "session.interrupt"
               and (frame.get("params") or {}).get("session_id") == "local-direct")
@@ -397,6 +395,25 @@ with TemporaryDirectory(prefix="vd129-") as td:
           "settled:false (never raises, never guesses)",
           r["phase"] == "no_channel" and r["settled"] is False)
 
+    # est-sy342.111 (F2): the ONLY socket knobs production reads are the seat's
+    # HERMES_WF_GATEWAY_SOCK and core's own home/gateway.sock. A fixture that
+    # points at a live socket through some other name must NOT be obeyed — the
+    # leg below dials the same FakeGateway through the deleted seam name and
+    # demands the honest `no_channel` answer (RED while the seam sat in
+    # production: the runner silently took a test harness's channel).
+    seed(db, "local-seam", "wf:t:a:dead#a6")
+    gw4 = FakeGateway(home / "ctl4.sock", db, settle_after_dial=False)
+    try:
+        with _env({"HERMES_HOME": str(home), "STUB_GW_SOCK": str(home / "ctl4.sock")}) \
+                , patch.object(wf, "_native_wake", return_value=None):
+            r = wf._gateway_turn_settle("wf:t:a:dead#a6", home)
+        check("a socket named ONLY through the deleted fixture seam is not a channel "
+              "-> no_channel, and the FakeGateway saw no frame (F2)",
+              r["phase"] == "no_channel" and r["settled"] is False
+              and not gw4.frames)
+    finally:
+        gw4.stop()
+
     # a row that vanished from the table is also terminal (archive is terminal)
     seed(db, "local-gone", "wf:t:a:dead#a5")
     gw3 = FakeGateway(home / "ctl3.sock", db, settle_after_dial=False)
@@ -411,8 +428,8 @@ with TemporaryDirectory(prefix="vd129-") as td:
     gw4 = FakeGateway(home / "ctl3.sock", db, settle_after_dial=False)  # accepts, no stamp
     try:
         r = leg(home, "wf:t:a:dead#a5", wake=None, sock=home / "ctl3.sock", wait=8.0)
-        check("row GONE at re-read (archived = terminal) -> settled_after_cancel",
-              r["phase"] == "settled_after_cancel" and r["settled"] is True)
+        check("row GONE at re-read (archived = terminal) -> settled_after_dial",
+              r["phase"] == "settled_after_dial" and r["settled"] is True)
     finally:
         gw4.stop()
 
@@ -496,7 +513,7 @@ with TemporaryDirectory(prefix="vd129e-") as td:
 # and E would still pass (`phase: already_terminal`, no dial, no wait). Here the
 # attempt's row is OPEN at the gateway and a FakeGateway control channel is the
 # named route: the leg must show ONE spawn, ONE session.cancel frame, and the
-# record reading cancel_dialled -> settled_after_cancel. That is the runner-level
+# record reading cancel_dialled -> settled_after_dial. That is the runner-level
 # proof the settlement leg actually runs (the out-of-repo fixture measured the
 # re-drive-without-cancel disease; the repo had no leg for it).
 with TemporaryDirectory(prefix="vd129e2-") as td2:
@@ -556,12 +573,15 @@ with TemporaryDirectory(prefix="vd129e2-") as td2:
           "session on the named channel (the E leg's already-terminal row proved "
           "nothing about the dial)",
           len(gw2.frames) == 1
-          and gs2.get("phase") == "settled_after_cancel"
+          and gs2.get("phase") == "settled_after_dial"
           and gs2.get("settled") is True and gs2.get("session_id") == E2_SID,
           str((len(gw2.frames), gs2)))
-    check("E2 (N3): the cancel frame carries the core's own envelope (cmd/session_id"
-          "/verb) — the shape the gateway accepts, not a private dialect",
-          _f0.get("cmd") == "session.cancel" and _sid0 == E2_SID
+    check("E2 (N3): the cancel frame is core's OWN envelope and nothing else — the"
+          " socket's private-verb gate refuses any key outside"
+          " {protocol,verb,id,params}, so a fixture-shaped key here is a dial the"
+          " real gateway would refuse (est-sy342.111 F2)",
+          set(_f0) == {"protocol", "verb", "id", "params"}
+          and _f0.get("verb") == "session.interrupt" and _sid0 == E2_SID
           and _f0.get("verb") == "session.interrupt", str(gw2.frames[:1]))
     check("E2 (N3): the error text names the dialled session and its settlement for "
           "the re-drive to read",

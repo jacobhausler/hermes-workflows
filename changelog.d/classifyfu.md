@@ -27,3 +27,13 @@ read terminal) now runs on EVERY face that commits the class, the harvest-adopte
 — the shape where the answer survived and the turn did not, which previously committed terminal
 with no cancel dial and no `gateway_settlement` fact for a re-drive to read (est-sy342.111 N2; the
 empty-log harvest twin carries none by construction, an empty capture cannot type the class).
+
+Two edges from the same review's hold close out here (est-sy342.111 F2/F4). The control-socket
+fallback no longer reads a fixture-only env name: the channel comes from the seat's
+`HERMES_WF_GATEWAY_SOCK` or core's own `home/gateway.sock`, and the dialled envelope carries no key
+outside `{protocol, verb, id, params}` — the gateway's private-verb gate refuses anything else, so
+the previous fixture-shaped `cmd` key was a dial the real socket would refuse the day it grows the
+verb. And the phase that the readback earns is now `settled_after_dial`: the leg proves the row
+ended after the dial, not that the dial ended it (the ack is record only, so a session that
+finished on its own under a refused ack must not read as our cancel). The leg's worst-case wall is
+named in the docstring and the death table (~47 s, on a death with no ladder).
