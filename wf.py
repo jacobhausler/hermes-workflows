@@ -14106,8 +14106,12 @@ def _front_gate_prior_attempt(run, nid, index):
     unreadable state.db proves no OPEN row (its SELECTs raise), and a first
     spawn has nothing to fence: refusing one strands a fresh node behind a
     stub-seated or corrupt authority (the hosted ps8i9 / 3acn / sched_live
-    reds). The carriers are the ones the hold names, read off the run's own
-    durable surface: a committed node/item record, its redrive-history
+    reds). B2 (hold 7563712027): this check gates the WHOLE front gate — the
+    caller evaluates it FIRST and never opens state.db without a prior
+    attempt, so a first spawn pays no lock-retry ladder even when the
+    authority deterministically raises (legI's stub schema). The carriers are
+    the ones the hold names, read off the run's own durable surface: a
+    committed node/item record, its redrive-history
     archive (the persisted attempts_log lines), or a started event. Started
     matching follows the writers' order: a fan item's own item.started lands
     INSIDE spawn(), after the gate, so ANY matching item.started is a prior
@@ -14166,18 +14170,23 @@ def _redrive_front_gate(meta, kind, ident, node):
         return None
     run = meta["_run"]
     index = (ident or {}).get("index")
+    # B2 (hold 7563712027): the prior-attempt check gates the WHOLE front gate.
+    # Without positive evidence of a prior attempt the drive is origin/main's
+    # first-spawn path: state.db is NEVER opened, so an authority that raises
+    # deterministically (legI's stub schema) costs the fresh spawn nothing —
+    # no ro open, no 12 x 50 ms lock-retry ladder, no sleep.
+    if not _front_gate_prior_attempt(run, nid, index):
+        return None
     home = Path(_node_route_home(node))
     for prefix in wfcommon.skey_node_prefixes(Path(run).name, nid):
         fam = prefix + (f"{index}:" if index is not None else "")
         rows, state = _lane_turn_rows(fam, home)
         if state == "absent":
             return None                        # honest absence: today's path
-        if state == "unreadable" and not _front_gate_prior_attempt(run, nid, index):
-            # B1 (hold 7562226810): no open row is PROVEN by unreadable
-            # SELECTs, and this run holds no positive evidence of a prior
-            # attempt for (node, index) — a first spawn takes today's path.
-            return None
         if state != "ok" or rows:
+            # B1 (hold 7562226810): `unreadable` reaches here only when the
+            # run positively holds a prior attempt — the ladder law's
+            # fail-closed half.
             ot = _owner_turn_gate(meta, {"skey": fam, "profile_home": str(home)})
             if not ot["pass"]:
                 entry = _owner_turn_entry({"error_class": "precondition"}, ot)

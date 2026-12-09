@@ -76,6 +76,13 @@ LIVE turn and bills the next observation):
       at 8da4f100 — the hosted ps8i9/3acn/sched_live-legI face), while a
       re-drive whose run holds the prior attempt still refuses evidence_unreadable
       (hold 7562226810 B1)
+  B2 the prior-attempt check gates the WHOLE front gate: a fresh node, a fresh
+      fan item and a fresh node with no events.jsonl reach their spawn over a
+      legI stub-schema state.db with ZERO _lane_turn_rows calls and ZERO
+      sleeps (red at 7fd8fe92: 1 call, 12 sleeps — the legI interleave cost);
+      and each prior-attempt CARRIER alone (committed record; redrive-history)
+      still reads the authority and refuses evidence_unreadable (hold
+      7563712027 B2; pins review follow-up 2's surviving mutations)
   F9 (in row G): the accrual pin is re-anchored from the floored bank stamp
       to the row's own end stamp, margin 2.0 s -> 0.5 s (F9)
   F10 is latency-only by the row's own words; the runner-exit dial keeps its
@@ -783,6 +790,13 @@ def row_F2_redrive_front(home):
     sk = "wf:rv2:n:feedf00d.rv2"              # the prior attempt's spawn key
     title = sk + "#a0"                        # the launch wrote --continue <sk>
     put_row(db, title, api=40, tools=30)
+    # B2 (hold 7563712027): the prior-attempt check now gates the whole front
+    # gate, so the fixture carries the evidence a production re-drive always
+    # has on the run's own surface — the prior generation's node.started and
+    # this drive's own (logged at the head of the node pass, before the
+    # ladder chain).
+    wf.log(r, "node.started", node="n", skey=sk)
+    wf.log(r, "node.started", node="n", skey="wf:rv2:n:feedf111.rv2")
     owner = FakeOwner(db, title, settle=False, bump_on_read=False)
     gate_calls, spawns = [], []
     orig_gate = wf._owner_turn_gate
@@ -818,6 +832,8 @@ def row_F2_redrive_front(home):
     sk3 = "wf:rv3:n:cafe0001.rv3"
     title3 = sk3 + "#a0"
     put_row(db, title3, api=40, tools=30)
+    wf.log(r3, "node.started", node="n", skey=sk3)         # prior generation (B2)
+    wf.log(r3, "node.started", node="n", skey="wf:rv3:n:cafe0222.rv3")
     owner3 = FakeOwner(db, title3, settle=False)      # bills the next look
     gate_calls3, spawns3 = [], []
     orig_rows = wf._lane_turn_rows
@@ -944,6 +960,122 @@ def row_B1_corrupt_fresh_front(home):
                                        "item", {"node": "fan", "index": 2}, {"id": "fan"})
     check("B1 the sibling item with no prior attempt still spawns",
           len(spawns5) == 1 and out5.get("status") == "done", json.dumps(out5)[:300])
+
+
+def row_B2_fresh_never_opens_db(home):
+    """B2 (est-sy342.102, hold 7563712027): the prior-attempt check gates the
+    WHOLE front gate, so a FRESH node or fan item never opens state.db. Red at
+    7fd8fe92 over the legI stub schema (sessions with no `id` column — the
+    sched_live shape): both SELECTs raise a deterministic OperationalError and
+    the 12 x 50 ms lock-retry ladder burns ~0.6 s on every first spawn (the
+    legI interleave red). The probe counts CALLS and sleeps, never elapsed
+    time: zero of each, and the spawn still happens. The no-events.jsonl face
+    doubles as the pin that a missing event stream is fresh, never
+    fail-closed."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text, api_call_count int)")
+    c.commit()
+    c.close()
+    seat = patch.object(wf, "hermes_home", lambda: Path(home))
+    quiesce = patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr)
+    orig_rows = wf._lane_turn_rows
+
+    def probe(tag, r, kind, ident, node, sk):
+        calls, sleeps, bucket = [], [], []
+
+        def counter(*a, **kw):
+            calls.append(a[0])
+            return orig_rows(*a, **kw)
+
+        def spawn(**kw):
+            bucket.append(kw)
+            return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                    "skey": sk, "attempts": 1}
+
+        with seat, quiesce, patch.object(wf, "_lane_turn_rows", counter), \
+             patch.object(wf.time, "sleep", sleeps.append):
+            out = wf._drive_retry_ladders(meta_for(r), spawn, kind, ident, node)
+        check(f"B2 {tag}: spawn reached with ZERO _lane_turn_rows calls and "
+              f"ZERO time.sleeps (red at 7fd8fe92: 1 call, 12 sleeps)",
+              len(bucket) == 1 and out.get("status") == "done"
+              and calls == [] and sleeps == [],
+              f"calls={calls} sleeps={sleeps} {json.dumps(out)[:160]}")
+        return r
+
+    r1 = run_dir(home, "rb6")
+    wf.log(r1, "node.started", node="n", skey="wf:rb6:n:fresh0001.rb6")
+    probe("fresh solo node (one node.started)", r1, "node",
+          {"node": "n"}, {"id": "n"}, "wf:rb6:n:fresh0001.rb6")
+    check("B2 the fresh spawn logged no front refusal",
+          events(r1, "node.retry_refused") == [],
+          json.dumps(events(r1, "node.retry_refused")))
+
+    r2 = run_dir(home, "rb7")
+    wf.log(r2, "node.started", node="fan", skey=None)
+    probe("fresh fan item (no item.started)", r2, "item",
+          {"node": "fan", "index": 1}, {"id": "fan"},
+          "wf:rb7:fan:1:beef0002.rb7")
+
+    r3 = run_dir(home, "rb8")        # no events.jsonl at all: fresh, not closed
+    probe("fresh solo node with no events.jsonl", r3, "node",
+          {"node": "n"}, {"id": "n"}, "wf:rb8:n:dead0003.rb8")
+
+
+def row_B2_carriers_pin(home):
+    """B2 (hold 7563712027, review follow-up 2): the two prior-attempt
+    carriers that survived the review's mutation table — the committed record
+    `nodes/<stem>.json` and the archive `<stem>.redrive-history.jsonl` — now
+    gate the WHOLE front gate, so each is pinned on its own: with NO started
+    events on the stream and an unreadable (stub-schema) state.db, a re-drive
+    evidenced ONLY by the carrier still reads the authority and refuses
+    `evidence_unreadable`. Removing either carrier branch from
+    _front_gate_prior_attempt reddens its row (mutator: mut_carriers.py)."""
+    Path(home).mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text, api_call_count int)")
+    c.commit()
+    c.close()
+    seat = patch.object(wf, "hermes_home", lambda: Path(home))
+    quiesce = patch.object(wf, "_final_quiesce", lambda m, rr, k, i: rr)
+    orig_rows = wf._lane_turn_rows
+
+    def probe(tag, r, sk):
+        calls, bucket = [], []
+
+        def counter(*a, **kw):
+            calls.append(a[0])
+            return orig_rows(*a, **kw)
+
+        def spawn(**kw):
+            bucket.append(kw)
+            return {"status": "done", "output": {"answer": "x"}, "spawn": 1,
+                    "skey": sk, "attempts": 2}
+
+        with seat, quiesce, patch.object(wf, "_lane_turn_rows", counter):
+            out = wf._drive_retry_ladders(meta_for(r), spawn, "node",
+                                          {"node": "n"}, {"id": "n"})
+        check(f"B2 {tag}: re-drive reads the authority and refuses "
+              f"evidence_unreadable",
+              bucket == [] and out.get("error_class") == "precondition"
+              and out.get("retry_refused") == "evidence_unreadable"
+              and len(calls) >= 1,
+              f"calls={len(calls)} {json.dumps(out)[:200]}")
+        check(f"B2 {tag}: refusal logged once",
+              len(events(r, "node.retry_refused")) == 1,
+              json.dumps(events(r, "node.retry_refused"))[:200])
+
+    r4 = run_dir(home, "rb9")        # committed record, ZERO started events
+    (r4 / "nodes" / "n.json").write_text(json.dumps(
+        {"status": "failed", "error_class": "timeout", "attempts": 1}))
+    wf.log(r4, "run.blocked", reason="carrier-only face")   # stream exists, no started
+    probe("committed nodes/n.json carrier", r4, "wf:rb9:n:old0004.rb9")
+
+    r5 = run_dir(home, "rb10")       # redrive-history only, ZERO started events
+    (r5 / "nodes" / "n.redrive-history.jsonl").write_text(
+        json.dumps({"status": "failed", "error_class": "timeout"}) + "\n")
+    wf.log(r5, "run.blocked", reason="carrier-only face")
+    probe("redrive-history carrier", r5, "wf:rb10:n:old0005.rb10")
 
 
 def row_K5_kill_mirror(home):
@@ -1518,7 +1650,8 @@ def main():
                row_K4_adopt_wall_kill, row_K2_term_kill,
                row_R10_gateway_absent, row_R11_stop_label, row_R12_tool_park,
                row_R13_heartbeat_park, row_F2_redrive_front,
-               row_B1_corrupt_fresh_front):
+               row_B1_corrupt_fresh_front,
+               row_B2_fresh_never_opens_db, row_B2_carriers_pin):
         home = Path(tempfile.mkdtemp(prefix="wf-sy3425-"))
         try:
             fn(home / "seat")
