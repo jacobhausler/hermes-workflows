@@ -1239,7 +1239,13 @@ FS = [
      "goal": "REVIEW c1 SLEEP 2 VERDICT-SEQ c1 HOLD=1 MUSTFIX=m1",
      "rework": {"to": "A", "max_iters": 2}},
     {"id": "T", "type": "agent", "after": ["A"], "goal": "T-work SLEEP 1",
-     "when": "out.A.verdict == 'hold'", "on_skip": "prune"},
+     "when": "out.A.verdict == 'hold'", "on_skip": "prune",
+     # est-orcj9.18.1 (#927): the rework can re-pass A to a non-hold verdict,
+     # and then T prunes under green C2/report (hosted cadence, run
+     # 48411547015 shard 7) — a closed shape the leg must tolerate. The skip
+     # is incidental to what legK pins (boundedness + settle); pay the ledger
+     # explicitly so the close stays `done` on every interleaving.
+     "skip_ok": True},
     {"id": "C2", "type": "agent", "after": ["T"],
      "goal": "REVIEW c2 VERDICT-SEQ c2 HOLD=99 MUSTFIX=m2",
      "rework": {"to": "T", "max_iters": 3}},
