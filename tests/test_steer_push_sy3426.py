@@ -307,6 +307,12 @@ check("a: exactly one RPC — method session.steer, the row's session id, its ru
       and gw.calls[0]["execution_generation"] == 77
       and gw.calls[0]["_timeout"] == door.STEER_PUSH_TIMEOUT_S
       and door.STEER_PUSH_TIMEOUT_S <= 15, json.dumps(gw.calls))
+# est-sy342.81 item 2 (reviewer): the accepted path pinned method, target,
+# generation and bound at the wire but never the PAYLOAD — a push that dropped
+# or mangled the steering text stayed green (only the queue rows pinned inbox
+# text). Pin the outgoing text itself at the fake gateway.
+check("a: the RPC carries the steering text verbatim (est-sy342.81 item 2)",
+      gw.calls and gw.calls[0].get("text") == "under the wire", json.dumps(gw.calls))
 check("a: the RPC ran while the graph lock was free (R4)",
       gw.calls and gw.calls[0]["lock_free"] is True, json.dumps(gw.calls))
 ev = steer_events(r)
@@ -442,6 +448,39 @@ check("b/a raising client never escapes: queued with a bounded reason (R4, secre
       len(gw.calls) == 1 and "queued" in out.get("delivery", "")
       and any(e["event"] == "steer.queued" and e.get("push_reason") == "transport_error"
               for e in steer_events(r2)), json.dumps(steer_events(r2)))
+
+# est-sy342.81 item 4: the operator's live proof (wrong generation ->
+# transport_error) predates #874's allowlist entry. session_authority raises
+# the stale-generation refusal on ANY control verb carrying a stale
+# generation, so steer_push must surface the NAMED code — the steer face of
+# the closed-allowlist law was never pinned. _reason() recognizes core's type
+# by the class NAME in its MRO (the stdlib-only suite cannot import core
+# here), and str() IS the bounded code (gateway_client.rpc_error contract).
+class GatewayRPCError(Exception):
+    pass
+
+
+out, gw, r2 = under_gateway("sy3426-stalegen", [("sess-sy3426-sg", 9, None)],
+                            GatewayRPCError("stale_generation"))
+check("b/a stale-generation refusal arrives named, not as the generic "
+      "transport_error (est-sy342.81 item 4)",
+      len(gw.calls) == 1 and out.get("ok") is True
+      and out.get("delivery", "").startswith("queued")
+      and any(e["event"] == "steer.queued" and e.get("push_reason") == "stale_generation"
+              and "push_timed_out" not in e for e in steer_events(r2)),
+      json.dumps([out, steer_events(r2)]))
+check("b/the stale-generation reason reaches the caller's reply, not only "
+      "events.jsonl (est-sy342.81 item 4 x item 3)",
+      "push_reason: stale_generation" in out.get("delivery", ""),
+      json.dumps(out))
+out, gw, r2 = under_gateway("sy3426-rpc-unlisted", [("sess-sy3426-ru", 9, None)],
+                            GatewayRPCError("rq9XpatShaped7token"))
+check("b/an RPC refusal carrying an UNLISTED code stays transport_error — "
+      "membership, not shape (closed-allowlist law, steer face)",
+      len(gw.calls) == 1
+      and any(e["event"] == "steer.queued" and e.get("push_reason") == "transport_error"
+              for e in steer_events(r2)),
+      json.dumps([out, steer_events(r2)]))
 
 out, gw, r2 = under_gateway("sy3426-timeout", [("sess-sy3426-t", 9, None)],
                             {"status": "queued", "execution_generation": 77},
