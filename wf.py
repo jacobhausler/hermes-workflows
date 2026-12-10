@@ -12140,6 +12140,38 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # retained together with (or instead of) done, BEFORE the harvest-ONCE
         # memo freezes the verdict (a memoized done must already be honest).
         return _final_quiesce(meta, rec, "item", {"node": nid, "index": index})
+
+    def _stamp_adopt_settlement(rec):
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
+        # THIRD face of the same duty (after the generic rc!=0 and the
+        # harvest-adopted partial) — the orphan's turn is in flight at the
+        # gateway whatever the spawner's fate, and rc-unobservable is grounds
+        # for humility, not for owing no settlement. The join rides the
+        # ADOPTED CHILD's own spawn title and its own profile home, never the
+        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
+        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
+        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
+        # per-(node,index) spawn counter, while the title carries run_child's
+        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
+        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
+        # joins a title the live process never carried: the row never resolves,
+        # the turn is never dialled, and the error sends the operator to watch a
+        # session that will never settle. The active_child identity carries the
+        # launched title verbatim in `skey`; a raw node record (the on_exit
+        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
+        # both, and only the pre-argv legacy shape falls back to the rebuild.
+        # Split back into base + attempt for the shared join key, on the LAST
+        # `#a` (a node id may itself carry one — the wfcommon convention).
+        # est-sy342.126 FU-B: the harvest-partial adopts (fenced and workdir
+        # twins) now ride this same leg — run_child's N2 face is the prior twin
+        # (wf.py:13779-13790): the answer surviving the death does not cancel
+        # the duty, it only makes the re-drive cheaper.
+        _title = wfcommon._launched_title(child) if child.get("skey") else ""
+        _head, _sep, _tail = _title.rpartition("#a")
+        if not (_sep and _tail.isdigit()):
+            _head, _tail = _title, "0"        # no attempt suffix to split
+        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
+                                     _profile_evidence(node))
     # WF-GRAFT-2 (est-imp1z): the adopted path carries the SAME classifier law
     # (path-invariance, est-2ek.1.541 R8): rc is unobservable for an orphan, so
     # the capture is all we have — committing `done` on a capture whose sentinel
@@ -12237,11 +12269,20 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             # answer; the higher-priority cancelled/config branches above are
             # untouched, and a fenced-but-declined stdout answer keeps its
             # schema/answer_schema_invalid typing exactly as before.
-            return {"status": "partial",
+            _rec = {"status": "partial",
                     "error": f"adopted child answer failed schema validation: {errs} "
                              "(answer harvested from workdir)",
-                    "error_class": tclass or "unknown",
+                    # est-sy342.126 FU-B: the death's class survives the harvest
+                    # and the settlement leg fires — this return is the same
+                    # face as run_child's harvest-adopted partial
+                    # (wf.py:13779-13790), which keeps the class and stamps.
+                    # `unknown` here re-read as an ordinary re-drive while the
+                    # live turn stayed undialled behind the harvest.
+                    "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
                     "ms": ms, "final": final_reply, **hv_wd, **evd}
+            if _disc_print:
+                _stamp_adopt_settlement(_rec)
+            return _rec
         # est-fjac6 (#616 residual 2 — path-invariance, est-2ek.1.541 R8): the
         # sys-bknard branch on the rc!=0 path types a FENCED answer that parses
         # but misses the node schema `answer_schema_invalid`; the identical
@@ -12260,9 +12301,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                 "ms": ms, "final": final_reply, **evd}
     hv = hv or hv_wd
     if hv:
-        return {"status": "partial", "error": "adopted child died before exit was observable "
-                f"(answer harvested from {_harvest_source(hv)})", "error_class": tclass or "unknown",
+        _rec = {"status": "partial", "error": "adopted child died before exit was observable "
+                f"(answer harvested from {_harvest_source(hv)})",
+                # est-sy342.126 FU-B: class kept, duty owed — the harvested
+                # answer does not cancel the settlement leg, exactly as
+                # run_child's N2 face stamps its harvest partial.
+                "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
                 "ms": ms, "final": final_reply, **hv, **evd}
+        if _disc_print:
+            _stamp_adopt_settlement(_rec)
+        return _rec
     if tclass == "cap_exhausted":
         return {"status": "failed", "error": f"adopted child hit its turn budget: {treason}",
                 "error_class": "cap_exhausted", "raw": (out or "")[-2000:], "ms": ms,
@@ -12301,32 +12349,11 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     if eclass == "ratelimit":   # est-t0vz: adopted deaths keep the banner too
         rec["ratelimit_banner"] = marker
     if eclass == "viewer_disconnect":
-        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
-        # THIRD face of the same duty (after the generic rc!=0 and the
-        # harvest-adopted partial) — the orphan's turn is in flight at the
-        # gateway whatever the spawner's fate, and rc-unobservable is grounds
-        # for humility, not for owing no settlement. The join rides the
-        # ADOPTED CHILD's own spawn title and its own profile home, never the
-        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
-        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
-        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
-        # per-(node,index) spawn counter, while the title carries run_child's
-        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
-        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
-        # joins a title the live process never carried: the row never resolves,
-        # the turn is never dialled, and the error sends the operator to watch a
-        # session that will never settle. The active_child identity carries the
-        # launched title verbatim in `skey`; a raw node record (the on_exit
-        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
-        # both, and only the pre-argv legacy shape falls back to the rebuild.
-        # Split back into base + attempt for the shared join key, on the LAST
-        # `#a` (a node id may itself carry one — the wfcommon convention).
-        _title = wfcommon._launched_title(child) if child.get("skey") else ""
-        _head, _sep, _tail = _title.rpartition("#a")
-        if not (_sep and _tail.isdigit()):
-            _head, _tail = _title, "0"        # no attempt suffix to split
-        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
-                                     _profile_evidence(node))
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face owes
+        # settlement — the duty, the join keys and the launched-title rule are
+        # documented on _stamp_adopt_settlement above (est-sy342.126 FU-B made
+        # it the shared leg of every adopt face that commits the class).
+        _stamp_adopt_settlement(rec)
     return rec
 
 def _spawn_def_moved(run, node, byid):
