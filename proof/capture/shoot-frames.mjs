@@ -80,8 +80,8 @@ export const FRAMES = [
     notes: 'CLOSEST STATIC STATE: the bench gallery is a multi-specimen sheet; rendered as the 12-node sweep whose nodes span the registered tone table on the live canvas' },
   { frame: '20-ladder.png', state: 'panel', run: 'demo-hold', node: 'lanes', ...D, theme: 'dark', closest: true,
     notes: 'CLOSEST STATIC STATE: the ladder is a three-tier specimen; rendered as the NodePanel drawer (Complete tier) over the record' },
-  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, ...D, theme: 'dark',
-    notes: 'the motion instrument as a real frame (CG-11): the HELD record — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names the class; declared/keyframes carry what the sheet states under the reduce guard), and the canvas instrument row states the budget in UI voice (N active / cap, reduced auto). The landing render collapsed to a byte-copy of 01 (same scene, no admitted animator on it); this scene is the one the plugin actually animates. What this frame still cannot show is the budget NUMBER moving over time — that receipt is round 5\u2019s timed two-frame pair.' },
+  { frame: '21-motion-budget.png', state: 'fleet', run: 'demo-hold', open: true, instrument: true, ...D, theme: 'dark',
+    notes: 'the motion instrument as a real frame (CG-11): the HELD record — the held card pulls its border on the admitted wf-attention cycle (motion_probe.anims names the class; declared/keyframes carry what the sheet states under the reduce guard), and the canvas instrument row — scrolled into view, the way an operator finds it — states the budget in UI voice (N active / cap, reduced auto). The landing render collapsed to a byte-copy of 01 (same scene, no admitted animator on it); this scene is the one the plugin actually animates. What this frame still cannot show is the budget NUMBER moving over time — that receipt is round 5\u2019s timed two-frame pair.' },
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
@@ -219,8 +219,11 @@ const PROBE = `(() => {
       if (rule.type === CSSRule.KEYFRAMES_RULE) { keyframes.push(rule.name); continue }
       // Style rules expose a (usually empty) cssRules list in modern CSSOM —
       // test the leaf shape FIRST or every declaration is skipped into it.
+      // Longhands of a var()-substituted shorthand are not exposed by CSSOM
+      // (getPropertyValue('animation-name') reads ''), so the declared fact
+      // comes from the shorthand serialisation, which carries the name first.
       if (rule.selectorText && rule.style) {
-        const nm = rule.style.getPropertyValue('animation-name')
+        const nm = rule.style.getPropertyValue('animation-name') || rule.style.getPropertyValue('animation')
         if (nm) for (const c of admitted) if (rule.selectorText.indexOf('.' + c) >= 0) declared[c] = nm
       } else if (rule.cssRules) { walkRules(rule.cssRules) }
     }
@@ -293,7 +296,7 @@ for (const f of FRAMES) {
     { name: 'prefers-reduced-motion', value: f.motion || 'no-preference' }
   ] })
   await send('Page.navigate', { url })
-  let ready = null, probe = null, err = null, png = null
+  let ready = null, probe = null, err = null, png = null, instrumentScrolled = null
   try {
     for (let i = 0; i < 60 && !ready; i++) {
       ready = await evalJson('window.__fxReady || null')
@@ -303,9 +306,20 @@ for (const f of FRAMES) {
     // The record surface mounts asynchronously AFTER the ladder's row-click
     // (query promise + reconcile hop); probing at the ready instant raced it
     // and reported an empty DOM (frame 21 read anims={} on a canvas the very
-    // next round-trip photographed full). One settle beat aligns the probe
-    // with what the screenshot will hold.
-    await new Promise(r => setTimeout(r, 300))
+    // next round-trip photographed full). The measured settle for the demo
+    // payloads is under 3 s; 1.2 s is safely past the mount and keeps the
+    // whole lap honest. One settle beat aligns the probe with the screenshot.
+    await new Promise(r => setTimeout(r, 1200))
+    // Frames flagged `instrument` document the canvas motion instrument,
+    // whose sticky footer row sits below the fold of a record taller than
+    // the viewport (measured at y1183 in a 1000 viewport). Scrolling it into
+    // view is part of the scene, the same as a row click: the shot then
+    // carries what its notes claim — the instrument row and the live admitted
+    // animation together.
+    if (f.instrument) {
+      instrumentScrolled = await evalJson(`(() => { const el = [...document.querySelectorAll('span')].find(e => (e.textContent || '').indexOf('active / ') >= 0); if (el) el.scrollIntoView({ block: 'end' }); return !!el })()`)
+      await new Promise(r => setTimeout(r, 150))
+    }
     probe = JSON.parse(await evalJson(PROBE))
     const shot = await send('Page.captureScreenshot', { format: 'png' })
     png = path.join(OUT, f.frame)
@@ -324,6 +338,7 @@ for (const f of FRAMES) {
     browser_product: ver.product,
     notes: err ? `FAILED: ${err}` : f.notes,
     frame_probe: probe && { toasts: probe.toasts, pluginSheetRules: probe.pluginSheets.map(s => s.rules) },
+    instrument_scrolled: instrumentScrolled,
     motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes }
   })
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))

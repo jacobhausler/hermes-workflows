@@ -141,7 +141,11 @@ for every frame now carries `browser_product`, and a `motion_probe`
   says which one it holding. Since RC-19 the admitted CSS sits inside `@media (prefers-reduced-motion: no-preference)`, so the probe's CSSOM
   walk descends grouped rules — a flat scan reads the guard as an empty sheet and reports dropped rules that exist. Round 2 measured: staged
   on the fleet LANDING, 21 was again a byte-copy of 01 (the landing carries no admitted animator), so the frame stages the HELD record — the
-  held card's live `wf-attention` pull plus the canvas instrument row stating the budget. What one still cannot show is the budget NUMBER
+  held card's live `wf-attention` pull plus the canvas instrument row stating the budget. Three measured probe facts: the instrument row is
+  sticky BELOW the fold of a record taller than the viewport (y1183 in 1000), so the frame flagged `instrument` scrolls it in and the row
+  carries `instrument_scrolled`; `declared` reads the `animation` shorthand because CSSOM hides the longhands of a var()-substituted shorthand;
+  and the probe runs 1.2 s after `__fxReady`, because the record surface mounts asynchronously after the ladder's row click and probing at the
+  ready instant reports an empty DOM on the frames whose screenshot holds the canvas. What one still cannot show is the budget NUMBER
   moving over time — that receipt is round 5's timed two-frame pair.
 - **04-gate-answering is the pending tier, not a copy of 03 (CG-5 closed, round 1).** The p1 identity pass proved the collapse: `?hang=1` keeps the POST in flight forever, but `stubs/sdk.mjs`'s `useMutation` returned a hardcoded `isPending: false`, so plugin.js's `disabled: mut.isPending` and its 'Saving answer…' line could never fire at the bench. The stub now holds a per-callsite pending cell (the micro-React `useState`) and flips it around the mutation, so the flag is per surface — the clicked door goes pending, the rows behind it do not — matching the real hook. Measured at this head: `04` differs from `03` inside the modal (the pending line paints below the option grid); the non-hanging answer states (`05`/`06`/`07`) settle back to `false` before the screenshot, so their pixels are unaffected.
 - Measured at the p1 head (superseded by RC-19 at this head): the ONE hoisted
