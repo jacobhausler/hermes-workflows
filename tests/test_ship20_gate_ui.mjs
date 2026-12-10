@@ -194,6 +194,8 @@ export const Fragment = 'Fragment'
     options: ['Approve review', 'Keep for revision'], context: 'Isolated review workflow' }
   const OWNER = { session_id: 'owner-sess' }
   const AT = '2026-11-26T00:00:00+00:00'
+  const HUMAN_AT = new Date(AT).toLocaleString(undefined,
+    { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
   // -- 1. held surface: question verbatim, requester declared, options enabled --
   {
@@ -236,9 +238,12 @@ export const Fragment = 'Fragment'
       '(invalidate-before-read) the census is invalidated before the receipt toast, hence before any re-read')
     const ok_notifs = globalThis.__notifs.filter(n => n.kind === 'success')
     assert.equal(ok_notifs.length, 1, '(exact-toast) exactly one success toast fires')
+    // r4:gate (REVISIONS item 11): the door-stamped time renders in HUMAN
+    // terms; the raw ISO stamp never reaches the rendered message.
     assert.equal(ok_notifs[0].message,
-      `◇ Answer saved · Approve review · Isolated review workflow · R1 / review · ${AT}`,
+      `◇ Answer saved · Approve review · Isolated review workflow · R1 / review · ${HUMAN_AT}`,
       '(exact-toast) the toast IS the receipt: answer, requester, run / gate, door-stamped time')
+    assert.doesNotMatch(ok_notifs[0].message, /\d{4}-\d{2}-\d{2}T/, '(exact-toast) no raw ISO stamp (item 11)')
     assert.equal(ok_notifs[0].action.label, 'View exact gate', '(exact-toast) the action is the exact-gate jump')
     $selRun.set('OTHER'); $selNode.set(null)
     ok_notifs[0].action.onClick()
@@ -250,7 +255,8 @@ export const Fragment = 'Fragment'
     assert.deepEqual(post, ['/runs/R1/gate', 'POST', { gate_id: 'review', answer: 'Approve review' }],
       '(one-door) the surface POSTs the ONE door with the exact answer')
     const t = render({ runId: 'R1', gate: GATE, owner: OWNER, events: [] })
-    assert.ok(textOf(t).includes(`Answered · ${AT}`), '(exact-toast) the receipt shows the door-stamped time')
+    assert.ok(textOf(t).includes(`Answered · ${HUMAN_AT}`), '(exact-toast) the receipt shows the door-stamped time')
+    assert.doesNotMatch(textOf(t), /\d{4}-\d{2}-\d{2}T/, '(exact-toast) the receipt renders no raw ISO stamp')
   }
 
   // -- 5. failed-answer control: ok:false through the REAL api() is an ERROR ----

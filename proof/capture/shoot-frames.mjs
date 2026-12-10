@@ -47,9 +47,9 @@ export const FRAMES = [
     notes: 'the held row Answer\u2026 control opens the gate modal OVER THE LANDING (no record '
       + 'navigation): question + enabled options, unanswered (CG-1)' },
   { frame: '04-gate-answering.png', state: 'gate-answering', run: 'demo-hold', ...D, theme: 'dark', hang: true,
-    notes: 'approve clicked with the gate door hanging: pending tier, options disabled while the POST is in flight' },
+    notes: 'approve clicked with the gate door hanging: pending tier, one disabled control names the answer in flight while the POST hangs' },
   { frame: '05-gate-answered-receipt.png', state: 'gate-answered', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'approve answered inline on the record page: receipt-in-place + ledger line' },
+    notes: 'approve answered through the held row\u2019s Answer\u2026 door over the landing: the door keeps its receipt in place (\u2713 Answered badge, receipt box, Next held) (CG-1, item 11)' },
   { frame: '06-toast.png', state: 'toast', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'gate answered through the row door: host.notify resume toast (fixture stand-in renders the plugin action row)' },
   { frame: '07-toast-click-through.png', state: 'toast-clicked', run: 'demo-hold', ...D, theme: 'dark',

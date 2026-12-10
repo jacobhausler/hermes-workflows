@@ -2422,7 +2422,39 @@ function gateDwell(gate, answered, events) {
   const t0 = held ? parseTime(held.ts) : null
   if (!t0) return null
   const tEnd = answered && answered.at ? parseTime(answered.at) : null
-  return fmtDur(Math.max(0, (tEnd || Date.now()) - t0))
+  const ms = Math.max(0, (tEnd || Date.now()) - t0)
+  // r4:gate (S8): a multi-day hold reads '5d 2h', never '122h 25m'.
+  if (ms >= 86400000) return `${Math.floor(ms / 86400000)}d ${Math.floor((ms % 86400000) / 3600000)}h`
+  return fmtDur(ms)
+}
+
+/** r4:gate (REVISIONS item 11): the gate surfaces' ONE humane time. Under a
+ *  day it is relative ('just now', '7 min ago', '3 hr ago'); older stamps read
+ *  as a local short date ('Dec 5, 1:31 PM'). The raw ISO stamp rides `title=`
+ *  at the call site and never a rendered text node. Absent -> ''. */
+function gateWhen(v) {
+  const t = parseTime(v)
+  if (!t) return ''
+  const s = (Date.now() - t) / 1000
+  if (s > -60 && s < 45) return 'just now'
+  if (s >= 45 && s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`
+  if (s >= 3600 && s < 86400) return `${Math.round(s / 3600)} hr ago`
+  try {
+    return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+  } catch {
+    return new Date(t).toDateString()
+  }
+}
+
+/** r4:gate (REVISIONS item 21, r3 delta 3): the door's 'asked by' slot is an
+ *  ACTOR — a requester the gate declares, else the launcher the fleet row
+ *  already names (origin) — never the gate's context prose, which rides its
+ *  own fold. Truncated at 40 characters; the caller puts the full value in
+ *  `title=`. */
+function gateAsker(gate, run) {
+  const declared = gate && typeof gate.requester === 'string' && gate.requester.trim()
+  const who = declared || `@${(run && run.origin) || originLabel(run && run.owner, run && run.owner_profile)}`
+  return { full: who, short: who.length > 40 ? `${who.slice(0, 39)}…` : who }
 }
 
 /** The read model's answer record for a gate cell: the full view's `gates`
@@ -2471,10 +2503,11 @@ export function optionLabel(opt) {
  *  provenance, never touches a composer, and never resumes — the owning
  *  agent drives the runner. An {ok:false} door answer is an ERROR, not a
  *  successful mutation (api() throws; the options stay retryable). */
-export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false }) {
+export function GateActions({ runId, gate, owner, answered, events, modal = false, row = false, onSaved = null }) {
   const qc = useQueryClient()
   const [recorded, setRecorded] = useState(null) // {answer, at} — this write, pre-refetch
   const [failed, setFailed] = useState(null)
+  const [inflight, setInflight] = useState(null) // r4:gate (RC-09): WHICH answer is saving
   const receiptRef = useRef(null)
   const mut = useMutation({
     mutationFn: answer => api(`/runs/${runId}/gate`, { method: 'POST', body: { gate_id: gate.id, answer } }),
@@ -2485,13 +2518,18 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       // same-mounted component never renders a client-clock guess for when
       // its own answer was written.
       setRecorded({ answer, at: typeof res?.at === 'string' ? res.at : null })
+      // r4:gate (item 11): the door keeps its receipt in place — it learns the
+      // write landed here, before the refetch drops the hold from the census.
+      if (typeof onSaved === 'function') onSaved({ answer, at: typeof res?.at === 'string' ? res.at : null })
       // Invalidate before reading: the refetch re-projects the census and the
       // read-model gates block, so the receipt survives on recorded bytes.
       qc.invalidateQueries({ queryKey: Q })
+      // r4:gate (item 11): the receipt toast names the time in human terms —
+      // the raw ISO stamp never reaches a rendered string.
       host.notify({
         kind: 'success',
-        message: `◇ Answer saved · ${answer} · ${gateRequester(gate, owner)} · ${runId} / ${gate.id}` +
-          (typeof res?.at === 'string' ? ` · ${res.at}` : ''),
+        message: `◇ Answer saved · ${optionLabel(answer)} · ${gateRequester(gate, owner)} · ${runId} / ${gate.id}` +
+          (typeof res?.at === 'string' && gateWhen(res.at) ? ` · ${gateWhen(res.at)}` : ''),
         action: gateViewAction(runId, gate.id)
       })
     },
@@ -2529,7 +2567,7 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
   const control44 = {
     cursor: 'pointer', height: 'var(--wf-touch)', borderRadius: 'var(--wf-radius-control)', padding: '0 12px',
     fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', color: 'var(--ui-text-primary, #dbe0e5)', width: '100%',
-    textAlign: modal ? 'center' : 'left'
+    textAlign: 'left'
   }
   const btnPrimary = { ...control44, background: 'color-mix(in srgb, var(--wf-ink) 6%, transparent)',
     border: '1px solid color-mix(in srgb, var(--wf-accent) 16%, transparent)' }
@@ -2559,13 +2597,36 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
         ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
         className: 'wf-fleet-receipt wf-fleet-ask',
         children: [
-          box('wf-fleet-pill wf-body text-(--ui-success, var(--ui-text-secondary))',
-            `✓ Answered · ${saved} · ` +
-            (savedSrc && savedSrc.at ? ago(savedSrc.at) : 'time not recorded')),
+          jsx('div', {
+            className: 'wf-fleet-pill wf-body text-(--ui-success, var(--ui-text-secondary))',
+            title: savedSrc && savedSrc.at ? String(savedSrc.at) : undefined,
+            children: `✓ Answered · ${optionLabel(saved)} · ` +
+              ((savedSrc && savedSrc.at && gateWhen(savedSrc.at)) || 'time not recorded')
+          }),
           jsx('button', {
             type: 'button', onClick: gateViewAction(runId, gate.id).onClick,
             style: btnGhost, children: 'View exact gate'
           }, 'view-gate')
+        ]
+      })
+    }
+    // r4:gate (REVISIONS item 11, frame 05): the DOOR's receipt stays in place
+    // — no new window. The door's badge already says it was answered, so the
+    // receipt box carries the chosen option, WHEN in human terms (ISO in
+    // title=), the recorded hold age and the scope line; one box, said once.
+    if (modal) {
+      const when = savedSrc && savedSrc.at ? gateWhen(savedSrc.at) : ''
+      return jsxs('div', {
+        ref: receiptRef, tabIndex: -1, 'data-gate-receipt': gate.id || '',
+        className: 'wf-gate-receipt',
+        children: [
+          jsx('div', { className: 'wf-gate-receipt-choice', children: optionLabel(saved) }, 'choice'),
+          jsx('div', {
+            className: 'wf-gate-receipt-line', title: savedSrc && savedSrc.at ? String(savedSrc.at) : undefined,
+            children: [when ? `Recorded ${when}` : 'Recorded · time not recorded', dwell ? ` · held ${dwell}` : ''].join('')
+          }, 'when'),
+          jsx('div', { className: 'wf-gate-receipt-line',
+            children: 'Nothing restarted here. The run continues when its runner next checks the gate.' }, 'scope')
         ]
       })
     }
@@ -2584,8 +2645,12 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
         // who/WHAT/WHEN: the recorded answer time is rendered (review-2 Q1) —
         // the durable server `at` once the read model carries it, and an
         // honest unknown when a record has no timestamp, never a silent drop.
-        box('wf-micro tabular-nums text-(--ui-text-tertiary)',
-          `Answered · ${savedSrc && savedSrc.at ? String(savedSrc.at) : 'time not recorded'}`),
+        // r4:gate (item 11): in human terms; the ISO stamp rides title=.
+        jsx('div', {
+          className: 'wf-micro tabular-nums text-(--ui-text-tertiary)',
+          title: savedSrc && savedSrc.at ? String(savedSrc.at) : undefined,
+          children: `Answered · ${(savedSrc && savedSrc.at && gateWhen(savedSrc.at)) || 'time not recorded'}`
+        }),
         dwell ? box('wf-micro tabular-nums text-(--ui-text-tertiary)', `held ${dwell}`) : null,
         box('wf-micro text-(--ui-text-tertiary)',
           'Nothing restarted. The UI answer path records only — verified against the tested isolated runner; a live scheduler may consume the answer when it next checks.'),
@@ -2596,6 +2661,39 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       ]
     })
   }
+  // r4:gate (REVISIONS item 21 + RC-09, frames 03/04): the DOOR's answer tier.
+  // Options are equal-width 44px buttons whose labels are the recorded id
+  // sentence-cased ('request-changes' → 'Request changes'; the raw id rides
+  // title= when it differs) with a keycap numeral drawn by the sheet from
+  // data-key, so the label's text stays the label. Pending swaps the set for
+  // ONE disabled control that names the answer in flight and the reason it is
+  // disabled, plus one footer line; a refusal brings the options back.
+  if (modal) {
+    const doorOpts = gate.options || []
+    if (mut.isPending) {
+      return jsxs('div', { className: 'wf-gate-tier', children: [
+        jsx('button', {
+          type: 'button', disabled: true, 'aria-disabled': true, className: 'wf-gate-cta',
+          children: `Saving ${inflight != null ? `“${optionLabel(inflight)}”` : 'answer'}… · duplicate clicks ignored`
+        }, 'cta'),
+        jsx('div', { className: 'wf-gate-foot', children: 'One answer per gate. Closing this door does not cancel it.' }, 'foot')
+      ] })
+    }
+    return jsxs('div', { className: 'wf-gate-tier', children: [
+      doorOpts.length ? jsx('div', {
+        className: 'wf-gate-opts', role: 'group', 'aria-label': 'Answer options',
+        children: doorOpts.map((opt, i) => jsx('button', {
+          type: 'button', className: 'wf-gate-opt', 'data-gate-opt': String(opt),
+          'data-key': i < 9 ? String(i + 1) : undefined,
+          title: String(opt) !== optionLabel(opt) ? String(opt) : undefined,
+          onClick: () => { setInflight(opt); mut.mutate(opt) },
+          children: jsx('span', { className: 'wf-gate-opt-label', children: optionLabel(opt) })
+        }, opt))
+      }, 'gate-opts') : null,
+      failed ? box('wf-gate-foot wf-gate-fail', `Gate answer failed · ${failed}`) : null,
+      doorOpts.length ? null : box('wf-gate-foot', 'No answer options recorded.')
+    ] })
+  }
   const opts = (gate.options || []).map(opt =>
     jsx('button', { type: 'button', disabled: mut.isPending,
       // REVISIONS item 3: inside a ROW the click answers and does NOT navigate
@@ -2604,26 +2702,19 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
       // that run's record).
       onClick: row ? (e => { e?.stopPropagation?.(); mut.mutate(opt) }) : () => mut.mutate(opt),
       // REVISIONS item 3: the ROW tier labels the option by its id
-      // sentence-cased ('Approve', 'Request changes') — the door keeps the
-      // recorded string verbatim until item 21's door pass owns that surface.
+      // sentence-cased ('Approve', 'Request changes'); the inline card keeps
+      // the recorded string verbatim (the door's labels are item 21's, above).
       style: row ? { ...btnPrimary, width: 'auto', minWidth: 'var(--wf-touch)', textAlign: 'center' } : btnPrimary,
       children: row ? optionLabel(opt) : opt }, opt)
   )
   return jsxs('div', {
-    className: row
-      ? 'wf-fleet-ask'
-      : modal ? '' : 'flex flex-col border-t border-(--ui-stroke-secondary)',
-    style: row
-      ? null // the sheet owns the row tier's line, so the tier rule can hide it
-      : modal
-        ? { display: 'flex', flexDirection: 'column', gap: 8 }
-        : { gap: 4, padding: '6px 8px 8px' },
+    className: row ? 'wf-fleet-ask' : 'flex flex-col border-t border-(--ui-stroke-secondary)',
+    // the sheet owns the row tier's line, so the tier rule can hide it
+    style: row ? null : { gap: 4, padding: '6px 8px 8px' },
     children: [
       ...head,
-      // RC11 (03 modal anatomy): the options ride equal-width columns,
-      // 1fr|1fr at 12px gap — the frame's two-button answer door; the inline
-      // card keeps its stacked column. The row tier lays them on one
-      // horizontal line (item 3: inline, never a stack).
+      // The inline card keeps its stacked column; the row tier lays the
+      // options on one horizontal line (item 3: inline, never a stack).
       jsxs('div', {
         // Item 3's keyboard tier, SCOPED to the focused row's option set (the
         // ⌘K law forbids a global keydown listener — test_fanout_expand): 1–9
@@ -2633,11 +2724,8 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
           if (i >= 0 && i < opts.length) { e.preventDefault(); opts[i].props.onClick(e) }
         } : undefined,
         className: row ? 'wf-fleet-opts' : undefined,
-        style: row
-          ? null // .wf-fleet-opts carries the line geometry in the sheet
-          : modal
-            ? { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12 }
-            : { display: 'flex', flexDirection: 'column', gap: 4 },
+        // .wf-fleet-opts carries the line geometry in the sheet
+        style: row ? null : { display: 'flex', flexDirection: 'column', gap: 4 },
         children: opts
       }, 'gate-opts'),
       mut.isPending ? box('wf-micro text-(--ui-text-tertiary)', 'Saving answer…') : null,
@@ -2699,52 +2787,118 @@ function HeldToast({ run, onDismiss, onView }) {
   })
 }
 
-/** RC11 (03-gate-held overlay): the gate-answer dialog — the 640px door the
- *  Asks pill opens. Panel #020408 (the recess the modal rides), r10, the
- *  calm-amber 1px border (same recipe as the toast — one border law), a
- *  CAPS seed badge pill (accent 4% fill / 20% border), run/gate/requester
- *  line, the question as a 22px heading, the 40×40 r8 close, and the answer
- *  options as the modal-layout GateActions (equal-width 44px buttons, the
- *  frame's 1fr|1fr grid at 12px gap). The veil is --wf-scrim, the registered
- *  rgba(13,16,20,.75) — measured from this very frame's background. Motion
- *  law: the dialog appears immediately (expand 0ms), no scale/opacity tween. */
-function GateModal({ run, onClose }) {
+/** RC11 (03-gate-held overlay) + r4:gate (REVISIONS items 11/17/21, RC-07/RC-09):
+ *  the gate-answer door the held row's 'Answer…' opens over the list. Panel
+ *  #020408 (the recess the modal rides), r10, the calm-amber 1px border (one
+ *  border law with the toast), --wf-scrim veil (the registered
+ *  rgba(13,16,20,.75) measured from frame 03). Anatomy, top to bottom: the
+ *  STATUS badge (held glyph + 'Held · 5d 2h', dwell from gateDwell — item 17 retires the
+ *  CAPS 'gate held' echo) + the 44px close; the QUESTION as the largest text in
+ *  the door (22/700); one 11px meta line 'run · gate · asked by @who'; a closed
+ *  '▸ Context' fold when the gate carries context (context is prose, never the
+ *  requester); then GateActions' door tier (keycap'd options / the pending
+ *  control / the receipt). After an answer the door stays put — badge
+ *  '✓ Answered', the receipt box, and 'Next held (N) →' when another hold waits
+ *  (item 11). Keyboard (scoped, no global listener — the ⌘K law): the first
+ *  option takes focus, Tab cycles inside the door, Esc closes, 1–9 answer.
+ *  Below 600px the door is a bottom sheet with stacked options (sheet rule).
+ *  Motion: appears immediately (expand 0ms); the held border breathes through
+ *  the shared allocator ('attention', --dur-attention) and is still under
+ *  reduced motion or a refused budget. */
+function GateModal({ run, onClose, onNext = null, onReceipt = null, heldRuns = null }) {
   const gate = run.held_gate || {}
+  // A fresh door per gate: 'Next held' swaps the run under the same mount, and
+  // the fold/receipt state must never carry over to the next decision.
+  return jsx(GateDoor, { run, gate, onClose, onNext, onReceipt, heldRuns }, `${run.id}:${gate.id || ''}`)
+}
+
+function GateDoor({ run, gate, onClose, onNext, onReceipt, heldRuns }) {
+  // The list row carries no event ledger; the run's detail read (the record's
+  // own cached query) supplies gate.held for the dwell and, after a refetch,
+  // the durable answer record. Absent detail -> honest absence (no dwell).
+  const { data: detail } = useQuery(runQuery(run.id))
+  const [done, setDone] = useState(null) // {answer, at} — answered from THIS door
+  const [ctxOpen, setCtxOpen] = useState(false)
+  const panelRef = useRef(null)
+  const events = (detail && detail.events) || run.events || null
+  const dwell = gateDwell(gate, null, events)
+  const record = detail ? gateAnswerFor(detail, { id: gate.id }, detail.nodes && detail.nodes[gate.id]) : null
+  const answered = done || record
+  const asker = gateAsker(gate, run)
+  const context = typeof gate.context === 'string' ? gate.context.trim() : ''
+  const others = (heldRuns || []).filter(r => r && r.id !== run.id && r.held_gate)
+  const doorId = `door:${run.id}:${gate.id || ''}`
+  const breathe = motionBridge.pass(doorId, answered ? [] : [{ id: doorId, cls: 'attention', token: '--dur-attention' }]).has(doorId)
+  useEffect(() => () => { motionBridge.pass(doorId, []) }, [doorId])
+  useEffect(() => {
+    // Item 21: autofocus the first live option (else the close), so 1–9 and
+    // Esc land on the door without a click.
+    const el = panelRef.current
+    if (!el || typeof el.querySelector !== 'function') return
+    const first = el.querySelector('[data-gate-opt]:not(:disabled)') || el.querySelector('button')
+    if (first && typeof first.focus === 'function') first.focus()
+  }, [])
+  const onKeyDown = e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    const root = e.currentTarget
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return }
+    if (/^[1-9]$/.test(String(e.key || ''))) {
+      const btn = [...root.querySelectorAll('[data-gate-opt]')][Number(e.key) - 1]
+      if (btn && !btn.disabled) { e.preventDefault(); btn.click() }
+      return
+    }
+    if (e.key === 'Tab') {
+      // Focus trap: the door is modal, so Tab never walks out into the
+      // scrimmed list behind it.
+      const f = [...root.querySelectorAll('button:not(:disabled), [tabindex="0"]')]
+      if (!f.length) return
+      const i = f.indexOf(e.target)
+      const next = e.shiftKey ? (i <= 0 ? f[f.length - 1] : null) : (i === f.length - 1 || i < 0 ? f[0] : null)
+      if (next) { e.preventDefault(); next.focus() }
+    }
+  }
+  const badge = answered
+    ? jsx('span', { className: 'wf-gate-badge is-answered', children: '✓ Answered' }, 'gm-badge')
+    : jsxs('span', { className: 'wf-gate-badge', children: [
+      jsx('span', { className: 'wf-gate-badge-word', children: `${HELD_GLYPH} Held` }, 'w'),
+      dwell ? jsx('span', { className: 'wf-gate-badge-dwell', children: ` · ${dwell}` }, 'd') : null
+    ] }, 'gm-badge')
   return jsx('div', {
     role: 'dialog', 'aria-modal': true, 'aria-label': 'Gate answer', 'data-wf-modal': 'gate',
+    className: 'wf-gate-veil', onKeyDown,
+    // Fixed positioning stays inline: the ONE sheet styles no page-level
+    // placement (test_tab_polish_48's no-global-styles guard).
+    style: { position: 'fixed', inset: 0, zIndex: 60 },
     onClick: e => { if (e.target === e.currentTarget) onClose() },
-    style: { position: 'fixed', inset: 0, zIndex: 60, display: 'flex',
-      alignItems: 'center', justifyContent: 'center', background: 'var(--wf-scrim)' },
     children: jsxs('div', {
-      style: { width: 640, maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box',
-        background: 'var(--wf-recessed)', borderRadius: 'var(--wf-radius-card)', padding: 25,
-        // Re-roll cause 15: same border law as the toast (one recipe, --ui-warning
-        // routed, measured strength).
-        border: '1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed))',
-        display: 'flex', flexDirection: 'column', gap: 10 },
+      ref: panelRef, className: `wf-gate-door${breathe ? ' wf-attention' : ''}`,
+      style: breathe ? { animationDelay: motionBridge.phaseDelay(doorId) } : undefined,
       children: [
-        jsxs('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }, children: [
-          jsx('span', {
-            style: { fontSize: 'var(--wf-micro-label)', fontWeight: 600, letterSpacing: 'var(--wf-micro-track)', textTransform: 'uppercase',
-              color: 'var(--ui-text-secondary)', padding: '4px 8px', borderRadius: 'var(--wf-radius-pill)',
-              background: 'color-mix(in srgb, var(--wf-accent) 4%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--wf-accent) 20%, transparent)' },
-            children: `${HELD_GLYPH} gate held` }, 'gm-badge'),
-          jsx('button', {
-            type: 'button', 'aria-label': 'Close', onClick: onClose,
-            style: { width: 'var(--wf-touch)', height: 'var(--wf-touch)', flexShrink: 0, borderRadius: 'var(--wf-radius-control)', cursor: 'pointer',
-              background: 'color-mix(in srgb, var(--wf-ink) 6%, transparent)',
-              border: '1px solid var(--wf-hairline)', color: 'var(--ui-text-tertiary)', fontSize: 'var(--wf-card-title)' },
-            children: '×' }, 'gm-close')
-        ] }),
-        jsx('div', { style: { fontSize: 'var(--wf-micro-label)', color: 'var(--ui-text-tertiary)', fontVariantNumeric: 'var(--wf-numerals)' },
-          children: `run ${run.id} · gate ${gate.id || 'unknown'} · requester ${gateRequester(gate, run.owner)}` }, 'gm-line'),
-        jsx('div', { style: { fontSize: 'var(--wf-page-title)', fontWeight: 700, lineHeight: 1.25, color: 'var(--ui-text-primary, #dbe0e5)' },
-          children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'gm-question'),
+        jsxs('div', { className: 'wf-gate-head', children: [
+          badge,
+          jsx('button', { type: 'button', 'aria-label': 'Close', className: 'wf-gate-close', onClick: onClose, children: '×' }, 'gm-close')
+        ] }, 'gm-head'),
+        jsx('div', { className: 'wf-gate-q', children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'gm-question'),
+        jsx('div', { className: 'wf-gate-meta', title: `run ${run.id} · gate ${gate.id || 'unknown'} · asked by ${asker.full}`,
+          children: `run ${run.id} · gate ${gate.id || 'unknown'} · asked by ${asker.short}` }, 'gm-line'),
+        context ? jsx('button', {
+          type: 'button', className: 'wf-gate-ctx-toggle', 'aria-expanded': ctxOpen,
+          onClick: () => setCtxOpen(v => !v),
+          children: `${ctxOpen ? '▾' : '▸'} Context`
+        }, 'gm-ctx-toggle') : null,
+        context && ctxOpen ? jsx('div', { className: 'wf-gate-ctx', children: context }, 'gm-ctx') : null,
         jsx(GateActions, {
-          runId: run.id, owner: run.owner, answered: run.answered_gates || null, events: null, modal: true,
-          gate: Object.assign({ id: gate.id, question: gate.question, options: gate.options, context: gate.context }, {})
-        })
+          runId: run.id, owner: run.owner, answered: record, events, modal: true,
+          gate: { id: gate.id, question: gate.question, options: gate.options, context: gate.context },
+          onSaved: rec => { setDone(rec); if (typeof onReceipt === 'function') onReceipt(rec) }
+        }, 'gm-actions'),
+        answered ? jsxs('div', { className: 'wf-gate-acts', children: [
+          others.length && typeof onNext === 'function'
+            ? jsx('button', { type: 'button', className: 'wf-gate-next', onClick: () => onNext(others[0]),
+              children: `Next held (${others.length}) →` }, 'gm-next')
+            : null,
+          jsx('button', { type: 'button', className: 'wf-gate-done', onClick: onClose, children: 'Done' }, 'gm-done')
+        ] }, 'gm-acts') : null
       ]
     })
   })
@@ -3111,6 +3265,54 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-opts { display: flex; flex-wrap: wrap; gap: 6px; }\n` +
   `.wf-fleet-receipt { align-items: center; gap: 8px; outline: none; min-width: 0; }\n` +
   `.wf-fleet-ask button, .wf-fleet-ask > button { width: auto; }\n` +
+  // ---- r4:gate (REVISIONS items 11/17/21, RC-07/RC-09): the gate door -------
+  // The door's geometry lives in the sheet, not inline, because the <600px
+  // bottom-sheet tier is a media query. Type tiers: the question is the door's
+  // largest text (22/700); meta and keycaps sit at the 11px floor; options,
+  // context and receipt at the 13px body tier. Options are left-aligned (r3
+  // delta 6) with a keycap numeral drawn from data-key, so a button's text is
+  // its label alone.
+  `.wf-gate-veil { display: flex; align-items: center; justify-content: center; background: var(--wf-scrim); }\n` +
+  `.wf-gate-door { width: min(640px, 90vw); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 24px 25px 25px; background: var(--wf-recessed); border-radius: var(--wf-radius-card); border: 1px solid color-mix(in srgb, var(--ui-warning, var(--wf-status-held)) 75%, var(--wf-recessed)); box-shadow: inset 0 0 0 1px rgba(255,255,255,.04); }\n` +
+  `.wf-gate-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }\n` +
+  `.wf-gate-badge { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: var(--wf-radius-pill); background: color-mix(in srgb, var(--wf-accent) 4%, transparent); border: 1px solid color-mix(in srgb, var(--wf-accent) 20%, transparent); font-size: var(--wf-micro-label); font-weight: 600; white-space: nowrap; font-variant-numeric: var(--wf-numerals); }\n` +
+  `.wf-gate-badge-word { color: var(--wf-status-held); }\n` +
+  `.wf-gate-badge-dwell { color: var(--ui-text-secondary); font-weight: 500; }\n` +
+  `.wf-gate-badge.is-answered { color: var(--ui-text-primary); }\n` +
+  `.wf-gate-close { flex: 0 0 auto; width: var(--wf-touch); height: var(--wf-touch); border-radius: var(--wf-radius-control); cursor: pointer; background: color-mix(in srgb, var(--wf-ink) 6%, transparent); border: 1px solid var(--wf-hairline); color: var(--ui-text-tertiary); font-size: var(--wf-card-title); font-family: inherit; }\n` +
+  `.wf-gate-q { font-size: var(--wf-page-title); font-weight: 700; line-height: 1.25; color: var(--ui-text-primary); overflow-wrap: anywhere; }\n` +
+  `.wf-gate-meta { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -4px; }\n` +
+  `.wf-gate-ctx-toggle { align-self: flex-start; display: inline-flex; align-items: center; min-height: 32px; padding: 0 2px; margin: -4px 0 -4px -2px; background: none; border: none; border-radius: var(--wf-radius-control); color: var(--ui-text-secondary); font-size: var(--wf-body-text); font-family: inherit; cursor: pointer; }\n` +
+  `.wf-gate-ctx { font-size: var(--wf-body-text); line-height: 1.45; color: var(--ui-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; padding: 2px 0 2px 12px; border-left: 2px solid var(--wf-hairline-strong); }\n` +
+  `.wf-gate-tier { display: flex; flex-direction: column; gap: 10px; }\n` +
+  `.wf-gate-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }\n` +
+  `.wf-gate-opt, .wf-gate-next, .wf-gate-done { display: flex; align-items: center; gap: 10px; min-width: 0; height: var(--wf-touch); padding: 0 14px; box-sizing: border-box; border-radius: var(--wf-radius-control); font-size: var(--wf-body-text); font-family: inherit; text-align: left; color: var(--ui-text-primary); cursor: pointer; }\n` +
+  `.wf-gate-opt, .wf-gate-next { background: color-mix(in srgb, var(--wf-ink) 6%, transparent); border: 1px solid color-mix(in srgb, var(--wf-accent) 16%, transparent); }\n` +
+  `.wf-gate-done { background: var(--wf-recessed); border: 1px solid var(--wf-hairline); color: var(--ui-text-secondary); }\n` +
+  `.wf-gate-opt:hover, .wf-gate-next:hover { border-color: color-mix(in srgb, var(--wf-accent) 34%, transparent); }\n` +
+  `.wf-gate-opt[data-key]::before { content: attr(data-key); flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border: 1px solid var(--wf-hairline-strong); border-radius: 4px; font-size: var(--wf-micro-label); line-height: 1; color: var(--ui-text-tertiary); font-variant-numeric: tabular-nums; }\n` +
+  `.wf-gate-opt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n` +
+  `.wf-gate-opt:focus-visible, .wf-gate-next:focus-visible, .wf-gate-done:focus-visible, .wf-gate-close:focus-visible, .wf-gate-ctx-toggle:focus-visible { outline: 2px solid var(--wf-accent); outline-offset: 2px; }\n` +
+  // RC-09: pending is ONE disabled control with its reason in the label (no
+  // fill, the disabled ink), then one footer line.
+  `.wf-gate-cta { align-self: flex-start; max-width: 100%; height: var(--wf-touch); padding: 0 14px; box-sizing: border-box; border-radius: var(--wf-radius-control); background: transparent; border: 1px solid var(--wf-hairline-strong); color: var(--wf-neutral); font-size: var(--wf-body-text); font-family: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: not-allowed; }\n` +
+  `.wf-gate-foot { font-size: var(--wf-body-text); color: var(--ui-text-secondary); }\n` +
+  `.wf-gate-fail { color: var(--ui-danger, var(--ui-text-secondary)); }\n` +
+  // Item 11: the receipt is ONE box (the 40% amber mix the deck measures),
+  // focusable so focus never falls to the body when the options unmount.
+  `.wf-gate-receipt { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-radius: var(--wf-radius-control); border: 1px solid color-mix(in srgb, var(--wf-status-held) 40%, var(--wf-recessed)); outline: none; }\n` +
+  `.wf-gate-receipt:focus-visible { box-shadow: 0 0 0 2px var(--wf-accent); }\n` +
+  `.wf-gate-receipt-choice { font-size: var(--wf-body-text); font-weight: 700; color: var(--ui-text-primary); }\n` +
+  `.wf-gate-receipt-line { font-size: var(--wf-body-text); color: var(--ui-text-secondary); font-variant-numeric: var(--wf-numerals); }\n` +
+  `.wf-gate-acts { display: flex; flex-wrap: wrap; gap: 12px; }\n` +
+  // Item 21: under 600px the door is a bottom sheet and the options stack.
+  `@media (max-width: 599px) {\n` +
+  `  .wf-gate-veil { align-items: flex-end; }\n` +
+  `  .wf-gate-door { width: 100vw; max-height: 85vh; border-radius: var(--wf-radius-card) var(--wf-radius-card) 0 0; border-bottom: none; }\n` +
+  `  .wf-gate-opts { grid-template-columns: 1fr; }\n` +
+  `  .wf-gate-meta { white-space: normal; }\n` +
+  `}\n` +
+  // ---- end r4:gate -----------------------------------------------------------
   `.wf-fleet-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }\n` +
   // Item 1's two-baseline clamp. -webkit-box BLOCKIFIES its children (each
   // became an independently shrinking flex item, which is how the status word
@@ -5803,7 +6005,7 @@ export function WorkflowsPane() {
   useEffect(() => {
     if (!askRun) return
     const live = runs.find(r => r && r.id === askRun.id)
-    if (live && live.status !== 'held') setAskRun(null)
+    if (live && live.status !== 'held' && !askRun.receipt) setAskRun(null)
   }, [runs, askRun])
   const toastRun = toastKey ? runs.find(r => r && r.status === 'held' && heldKey(r) === toastKey) : null
   const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
@@ -6069,7 +6271,7 @@ export function WorkflowsPane() {
         onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); setToastKey(null) },
         onView: () => { setToastKey(null); openAskRecord(toastRun) }
       }, 'held-toast') : null,
-      modalRun ? jsx(GateModal, { run: modalRun, onClose: () => setAskRun(null) }, 'gate-modal') : null
+      modalRun ? jsx(GateModal, { run: modalRun, onClose: () => setAskRun(null), onNext: openAskDoor, onReceipt: () => setAskRun(r => (r ? { ...r, receipt: true } : r)), heldRuns: runs.filter(r => r && r.status === 'held') }, 'gate-modal') : null
     ]
   })
 }
