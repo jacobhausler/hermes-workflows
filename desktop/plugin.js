@@ -551,7 +551,11 @@ export const WF_STATE_TOKENS = Object.freeze({
   // toward the frame #709B88). Row/band rules and the blue-tint chip border
   // close the absent-hairline deltas (01: #1a1f2d exists nowhere; 23: the
   // 640 pack measures #252F46 band rules; 03/10: rgba(130,177,255,.15)).
-  '--wf-status-finished': 'color-mix(in oklab, var(--ui-success, #3fb97f) 40%, var(--ui-text-tertiary, #83878b))',
+  // r4:tone (O-2 regression): the finished WORD is pinned to the frame-measured
+  // sage (23/24/25 measure #709b88; 6.0:1 on #0d1014). The host-chain mix let
+  // any --ui-success ramp paint a third green, and round 3 proved the danger
+  // of a word that borrows another tier's value.
+  '--wf-status-finished': '#709b88',
   '--wf-accent': '#5883f6',
   '--wf-edge-running': '#82b1ff',
   '--wf-status-running': '#5883f6',
@@ -2963,11 +2967,17 @@ const METER_TONE = { 'on-track': EDGE_TONE.running, 'near-wall': EDGE_TONE.held,
 // admitted through the shared allocator and rides the registered
 // --dur-attention / --dur-pulse-* sheet; pending is a static neutral mark plus
 // its word (DESIGN rejected list: "breathing pending state").
+// r4:tone (O-2 regression): `color` is the WORD/INK column — every state reads
+// a registered --wf-status-* token, because text on #0d1014 must clear the
+// contrast floor. Round 3's item 5 quieted the settled WIRE by re-pointing
+// EDGE_TONE.done, and the word inherited it (02: 'Finished' 1.44:1; 25: 1.4:1
+// and 1.25:1). Wires read EDGE_TONE (edgeTone, timelineTone) and stay quiet;
+// `fill` is the segment tier the record bar reads, so pending stays a hairline.
 export const NODE_TONE = {
-  pending: { color: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, calm: false, ui: 'muted' },
+  pending: { color: 'var(--wf-status-neutral)', fill: EDGE_TONE.pending, borderColor: EDGE_TONE.pending, calm: false, ui: 'muted' },
   running: { color: 'var(--wf-status-running)', borderColor: 'var(--wf-status-running)', calm: false, ui: 'accent' },
   held: { color: 'var(--wf-status-held)', borderColor: 'var(--wf-status-held)', calm: false, ui: 'warn' },
-  done: { color: EDGE_TONE.done, borderColor: EDGE_TONE.done, calm: true, ui: 'good' },
+  done: { color: 'var(--wf-status-finished)', borderColor: EDGE_TONE.done, calm: true, ui: 'good' },
   failed: { color: 'var(--wf-status-failed)', borderColor: 'color-mix(in srgb, var(--wf-status-failed) 70%, transparent)', calm: true, ui: 'bad' },
   stopped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' },
   skipped: { color: EDGE_TONE.skipped, borderColor: EDGE_TONE.skipped, calm: true, ui: 'muted' }
@@ -2984,6 +2994,10 @@ NODE_TONE.cancelled = NODE_TONE.skipped
 // the tone table falls back to pending, i.e. a capped card breathes forever
 // while every liveness law says the run is closed (model-the-domain#r3).
 NODE_TONE.partial = NODE_TONE.stopped
+// r4:tone: an INTERRUPTED run (unfinished work, no live runner) is closed for
+// now and resumable — the neutral calm word, never the pending fallback (which
+// painted '! Interrupted' at the hairline tier, 1.25:1 on frame 25).
+NODE_TONE.interrupted = NODE_TONE.stopped
 
 // @scope motion-tokens begin (bd_2026-11-13-s20-motion-style)
 // The REGISTERED motion vocabulary ("Registered motion
@@ -3133,14 +3147,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // wrap to a mid-token break; a tertiary sentence-case line wraps at a slash.
   `.wf-fleet-roots { display: block; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-weight: 400; letter-spacing: 0; text-transform: none; overflow-wrap: anywhere; }\n` +
   `.wf-fleet-pill { white-space: nowrap; flex-shrink: 0; }\n` +
-  // S1: one this-chat mark, two containers — the chip on a landing row, plain
-  // text on a rail row, both at 11px tertiary and never wrapping.
-  `.wf-fleet-chat { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary);\n` +
-  `  border: 1px solid var(--wf-chip-border); border-radius: 9999px; padding: 1px 7px; }\n` +
-  `.wf-fleet-chat-rail { display: none; flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label);\n` +
+  // S1 + r4:tone: one this-chat mark in ONE shape — plain 11px tertiary text
+  // at every tier, never wrapping (the landing capsule is deleted).
+  `.wf-fleet-chat-rail { flex: 0 0 auto; white-space: nowrap; font-size: var(--wf-micro-label);\n` +
   `  color: var(--ui-text-tertiary); }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-chat { display: none; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-chat-rail { display: inline; }\n` +
   `.wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }\n` +
   `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, minmax(72px, max-content)); gap: 0 6px; justify-items: end; }\n` +
   `.wf-fleet-ledger > span { min-width: 72px; text-align: right; white-space: nowrap; }\n` +
@@ -3150,7 +3160,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // The metric value tier is 13/700 tabular (02: 'values 13px/700,
   // font-variant-numeric: tabular-nums'); 14px was a fifth size.
   `.wf-fleet-ledger-value { font-size: var(--wf-body-text); font-weight: 700; font-variant-numeric: var(--wf-numerals); color: var(--ui-text-primary, #dbe0e5); }\n` +
-  `.wf-fleet-arrow { width: var(--wf-touch); height: var(--wf-touch); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); color: var(--ui-text-primary); }\n` +
+  `.wf-fleet-arrow { width: var(--wf-touch); height: var(--wf-touch); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wf-band-rule); border-radius: var(--wf-radius-control); color: var(--ui-text-primary); }\n` +
   // S5: hover is a lift, focus is a ring INSIDE the row bounds. The ring rides
   // the control the keyboard reached (item 3's Tab capture shows it on the
   // first option), and the row keeps one while any descendant holds focus.
@@ -3181,15 +3191,16 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }\n` +
   `.wf-fleet-mode-pair { flex: 0 0 auto; font-size: var(--wf-micro-label); font-weight: 500;\n` +
   `  letter-spacing: var(--wf-micro-track); text-transform: uppercase; color: var(--ui-text-secondary); white-space: nowrap; }\n` +
-  // RC-27 (S15): the rail scroll owns its scrollbar — 6px, the registered
-  // neutral thumb on the recessed track; the light context re-points both.
-  `.wf-fleet-list { scrollbar-width: thin; scrollbar-color: #87888a #2a2d30; }\n` +
-  `.wf-fleet-list::-webkit-scrollbar { width: 6px; height: 6px; }\n` +
-  `.wf-fleet-list::-webkit-scrollbar-track { background: #2a2d30; }\n` +
-  `.wf-fleet-list::-webkit-scrollbar-thumb { background: #87888a; border-radius: 3px; }\n` +
-  `[data-theme="light"] .wf-rc11-root .wf-fleet-list { scrollbar-color: #b4bac4 #eef1f7; }\n` +
-  `[data-theme="light"] .wf-rc11-root .wf-fleet-list::-webkit-scrollbar-track { background: #eef1f7; }\n` +
-  `[data-theme="light"] .wf-rc11-root .wf-fleet-list::-webkit-scrollbar-thumb { background: #b4bac4; }\n` +
+  // RC-27 (S15) + r4:tone: ONE scrollbar for every plugin scroller — the 6px
+  // #87888a thumb on the #2a2d30 track (light #b4bac4 on #eef1f7). Only the
+  // -webkit- form: Chromium >= 121 IGNORES these pseudo-elements on any element
+  // that sets scrollbar-color/scrollbar-width, which is why the old pair on
+  // .wf-fleet-list painted the UA bar (and only the rail's list ever scrolled).
+  `.wf-rc11-root ::-webkit-scrollbar { width: 6px; height: 6px; }\n` +
+  `.wf-rc11-root ::-webkit-scrollbar-track { background: #2a2d30; }\n` +
+  `.wf-rc11-root ::-webkit-scrollbar-thumb { background: #87888a; border-radius: 3px; }\n` +
+  `[data-theme="light"] .wf-rc11-root ::-webkit-scrollbar-track { background: #eef1f7; }\n` +
+  `[data-theme="light"] .wf-rc11-root ::-webkit-scrollbar-thumb { background: #b4bac4; }\n` +
   `.wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }\n` +
   // A chip never shrinks or wraps internally: at the tablet tier it is the ROW
   // that scrolls (item 2), not the census label that breaks in half.
@@ -3227,7 +3238,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // its own full-width line (a control inside a scroll run is a control
   // scrolled off the screen at rest — delta 24-4).
   `[data-wf-width="compact"] .wf-fleet-pills { flex-wrap: wrap; }\n` +
-  `[data-wf-width="compact"] .wf-fleet-search { flex: 1 1 100%; min-width: 120px; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-search { flex: 1 1 200px; min-width: 160px; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-grid, [data-wf-width="narrow"] .wf-fleet-vline { display: none; }\n` +
   // Item 2's narrow tier + item 19's 32px group bars: the rail keeps its
   // band structure (deleting the bands let the list float unstructured —
@@ -3255,10 +3266,38 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-count { display: none; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }\n` +
   `[data-wf-width="narrow"] .wf-fleet-pills, [data-wf-width="narrow"] .wf-fleet-search { display: none; }\n` +
-  `[data-wf-width="compact"] .wf-fleet-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }\n` +
   // Item 2 (wide): the content column is 1400px max, left-anchored — a 1440
   // window does not get 1400px of ledger stretched across it.
   `[data-wf-width="wide"] .wf-fleet-list { max-width: 1400px; }\n` +
+  // r4:tone — fleet rows, the rail and the tone words (round 4).
+  // ONE content column (24 D2, 25 D4, RC-21): the SDK row's fixed lead track
+  // and side padding collapse, so band words, chips, row titles, the ledger and
+  // the open square share the list's two edges — no 38px rule overhang at the
+  // left, no 68px dead strip at the right. Two classes of specificity so a host
+  // utility on the row root cannot win by source order.
+  `.wf-rc11-root .wf-fleet-row > * { grid-template-columns: 0 minmax(0, 1fr) auto; column-gap: 0; padding-left: 0; padding-right: 0; }\n` +
+  `.wf-rc11-root .wf-fleet-row .wf-fleet-grid { margin-left: 14px; }\n` +
+  `.wf-rc11-root .wf-fleet-row .wf-fleet-go { margin-left: 8px; }\n` +
+  `.wf-fleet-band { padding: 0; }\n` +
+  // The glyph is its own box so an admitted pulse moves ONLY the mark (item 18).
+  `.wf-fleet-glyph { display: inline-block; }\n` +
+  // Compact (24/25 title starvation): the template slug leaves line 1 for the
+  // head of the value line; the title keeps the width.
+  `[data-wf-width="compact"] .wf-fleet-line1 .wf-fleet-tag { display: none; }\n` +
+  // The rail is the SUNK column (19 delta 6, 24 D5, 25 D2): the docked pane and
+  // the record's xwide rail paint the recess end to end, and their group bands
+  // drop the plate (a recess on a recess reads as nothing) for the rule + label.
+  // The landing — a WorkflowsPane nested in the page root — keeps the canvas.
+  `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root), .wf-rec-rail > .wf-rc11-root { background: var(--wf-recessed); }\n` +
+  `.wf-rc11-root[data-wf-width="narrow"]:not(.wf-rc11-root .wf-rc11-root) .wf-fleet-band, .wf-rec-rail > .wf-rc11-root .wf-fleet-band { background: transparent; }\n` +
+  // Rail titles break at WORD boundaries over two lines instead of cutting
+  // 'Isolated rev…' mid-word on one (02 delta 3); a long verdict word ellipsizes
+  // instead of hard-clipping at the divider (24 D3).
+  `[data-wf-width="narrow"] .wf-fleet-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: break-word; line-height: 1.3; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +
+  // The field's placeholder speaks the tertiary ink, not the UA #757575 (02 delta 10).
+  `.wf-fleet-search::placeholder { color: var(--ui-text-tertiary); opacity: 1; }\n` +
   `.wf-node-strip-row { display: flex; align-items: center; gap: 8px; min-width: 0; }` +
   `.wf-node-goal { font-size: var(--wf-body-text); color: var(--ui-text-secondary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }` +
   // ---- item 6 (RC-14's remainder): ONE 44px record header row ---------------
@@ -3476,19 +3515,19 @@ function edgeTone(upState, downState) {
   // NODE_TONE extracts them). Same decision tree as before, no new palette.
   if (upState === 'failed') return NODE_TONE.failed.color
   if (upState === 'held') return NODE_TONE.held.color
-  if (upState === 'done') return downState === 'pending' ? NODE_TONE.held.color : NODE_TONE.done.color
+  if (upState === 'done') return downState === 'pending' ? NODE_TONE.held.color : EDGE_TONE.done
   if (upState === 'skipped') return NODE_TONE.skipped.color
   if (upState === 'running') return NODE_TONE.running.color
-  return NODE_TONE.pending.color
+  return EDGE_TONE.pending
 }
 
 // The timeline reads the ONE tone table's colour column too: cancelled
 // reads neutral like skipped/stopped, never the failed red.
-const timelineTone = sp => sp.status === 'pending' ? NODE_TONE.pending.color
+const timelineTone = sp => sp.status === 'pending' ? EDGE_TONE.pending
   : sp.status === 'skipped' || sp.status === 'stopped' || sp.status === 'cancelled' ? NODE_TONE.skipped.color
   : sp.kind === 'gate' && sp.status === 'held' ? NODE_TONE.held.color
     : sp.status === 'failed' ? NODE_TONE.failed.color
-      : sp.status === 'done' ? NODE_TONE.done.color
+      : sp.status === 'done' ? EDGE_TONE.done
         : NODE_TONE.running.color
 
 // Tier name if the owner's vocabulary was used, else the model id's last segment.
@@ -5570,6 +5609,14 @@ export function PaneRow({ run, thisChat, onAsk }) {
     host.navigate('/workflows')
   }
   const tone = NODE_TONE[run.status] || NODE_TONE.pending
+  // r4:tone (item 18, 25 D6): a running row's liveness is a number in the fact
+  // AND a glyph pulse admitted through the shared allocator — known activity
+  // only (fresh/quiet); the word and the fact never move.
+  const pulse = run.status === 'running' && run.metrics
+    ? (() => { const a = activityOf(run.metrics); return glyphPulse(`fleet:${run.id}`, a.idle, a.ts) })()
+    : { cls: '', delay: undefined }
+  const glyph = jsx('span', { className: 'wf-fleet-glyph' + (pulse.cls ? ` ${pulse.cls}` : ''),
+    style: pulse.delay ? { animationDelay: pulse.delay } : undefined, children: statusGlyph(run.status) }, 'glyph')
   let fact
   if (run.status === 'held') fact = run.held_gate?.question || `gate · ${run.held_gate?.id || 'unknown'}`
   else if (run.status === 'failed') fact = run.runner_exit?.reason || ''
@@ -5578,7 +5625,12 @@ export function PaneRow({ run, thisChat, onAsk }) {
     const idle = run.metrics ? idleS(run.metrics) : null
     fact = [`${pillProgress(run)} ended nodes`, runClock(run).label && `run ${runClock(run).label}`, idleCell(idle)].filter(Boolean).join(' · ')
   } else fact = ago(run.updated) || ''
-  const word = verdictWord(run) || statusLabel(run.status)
+  // r4:tone (RC-06, 02 delta 2): the row speaks the REGISTERED run word —
+  // runStatusLabel already carries the activity law ('Running · quiet, alive')
+  // and the verdict classes; the bare 'Running' was a second, poorer spelling.
+  const word = runStatusLabel(run)
+  // Item 19 names the fleet row as LINE-INITIAL status, so it is sentence-cased
+  // (the after-glyph lowercase law is the card corner's, not the row's).
   // The frame paints the row status word sentence-cased ('◇ Held — awaiting
   // Mira'); the ledger law stays verbatim under the cosmetic lift.
   const shownWord = word ? word.charAt(0).toUpperCase() + word.slice(1) : word
@@ -5616,11 +5668,13 @@ export function PaneRow({ run, thisChat, onAsk }) {
     cells[2][1] !== '—' ? `${cells[2][1]} calls` : null,
     cells[3][1] !== '—' ? cells[3][1] : null
   ].filter(Boolean)
+  // r4:tone (24/25 title starvation): at the compact tier line 1 keeps the
+  // title, @launcher and this-chat; the template slug — the row's SECOND name —
+  // moves to the head of this line, where the deck's provenance line sits.
+  const vline = [t, ...(vparts.length ? vparts : ['no vitals recorded'])].filter(Boolean)
   const ledgerLine = box('wf-fleet-vline',
-    vparts.length
-      ? jsxs('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-        children: vparts.map((v, i) => jsx('span', { children: v }, `v${i}`)) })
-      : jsx('span', { children: 'no vitals recorded' }))
+    jsxs('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+      children: vline.map((v, i) => jsx('span', { children: v }, `v${i}`)) }))
   // Item 3: the answer tier is the gate's own shape, not a guess.
   const tier = held && gate ? gateAnswerTier(gate) : null
   const dwell = held && gate ? gateDwell(gate, null, run.events) : null
@@ -5651,11 +5705,11 @@ export function PaneRow({ run, thisChat, onAsk }) {
         jsxs('span', {
           className: 'wf-fleet-line1 min-w-0',
           children: [
-            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 'var(--wf-card-title)', fontWeight: 600 }, children: displayTitle(run) }),
+            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 'var(--wf-row-title, var(--wf-card-title))', fontWeight: 600 }, children: displayTitle(run) }),
             // The template COLUMN (the fleet view has the width for it).
             // Unlabeled runs resolve to name, so the column prints only when it
             // is a genuinely SECOND fact (templateTag nulls the duplicate).
-            t ? jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
+            t ? jsx('span', { className: 'shrink-0 wf-fleet-pill wf-fleet-tag text-(--ui-text-tertiary)',
               // 11px explicit: the bracket rem tier reads 10px under the capture
               // fixture's 14px root (CG-12's caveat) and the chip is a body fact.
               style: { fontSize: 'var(--wf-micro-label)' }, title: 'template', children: t }) : null,
@@ -5673,7 +5727,8 @@ export function PaneRow({ run, thisChat, onAsk }) {
             // never sits below the 11px floor — the host pill renders at 10px in
             // this build, so the mark is the plugin's own chip. At the rail tier
             // the pill is dropped for plain text (item 2's 13px row anatomy).
-            thisChat ? jsx('span', { className: 'wf-fleet-chat', children: 'this chat' }) : null,
+            // r4:tone (02 delta 5, 25 D9): ONE shape at every tier — the plain
+            // '· this chat' text; the fully-round capsule broke the radius law.
             thisChat ? jsx('span', { className: 'wf-fleet-chat-rail', children: '· this chat' }) : null,
             ask
           ]
@@ -5684,13 +5739,13 @@ export function PaneRow({ run, thisChat, onAsk }) {
         held
           ? jsxs('span', {
               className: 'wf-fleet-fact',
-              style: { fontSize: 'var(--wf-card-title)', fontWeight: 600, lineHeight: 1.3,
+              style: { fontSize: 'var(--wf-row-title, var(--wf-card-title))', fontWeight: 600, lineHeight: 1.3,
                 color: 'var(--ui-text-primary, #dbe0e5)', minWidth: 0 },
               children: [
-                jsx('span', {
+                jsxs('span', {
                   className: 'wf-fleet-prefix',
                   style: { fontSize: 'var(--wf-body-text)', fontWeight: 600, color: tone.color },
-                  children: `${statusGlyph(run.status)} ${shownWord}${dwell ? ` · ${dwell}` : ''}`
+                  children: [glyph, ` ${shownWord}${dwell ? ` · ${dwell}` : ''}`]
                 }, 'prefix'),
                 shownFact ? jsx('span', { className: 'wf-fleet-run', children: fact }, 'question') : null
               ]
@@ -5701,7 +5756,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
               className: 'wf-fleet-fact',
               style: { whiteSpace: 'normal', fontSize: 'var(--wf-body-text)', lineHeight: 1.35 },
               children: [
-                jsx('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 }, children: `${statusGlyph(run.status)} ${shownWord}` }),
+                jsxs('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 }, children: [glyph, ` ${shownWord}`] }),
                 shownFact ? jsx('span', { className: 'wf-fleet-run' + (quietFact ? ' is-quiet' : ''), style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]
             }),
@@ -5875,7 +5930,7 @@ export function WorkflowsPane() {
       onClick: () => setFilter(name),
       title: n === '0' ? `No ${name.toLowerCase()} runs in this census — the filter is still live` : `Show ${name.toLowerCase()} runs`,
       style: {
-        cursor: 'pointer', display: 'inline-flex', alignItems: 'baseline', gap: 6,
+        cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6,
         height: 'var(--wf-touch)', padding: '0 12px', borderRadius: 'var(--wf-radius-control)',
         fontSize: 'var(--wf-body-text)', fontFamily: 'inherit', fontVariantNumeric: 'tabular-nums', fontWeight: 600,
         border: `1px solid ${active ? 'var(--wf-selected-border)' : 'var(--wf-chip-border)'}`,
