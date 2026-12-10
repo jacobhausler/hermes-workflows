@@ -258,6 +258,18 @@ check("FU-4: shelf save composes one HA row onto save_warnings",
       "saved" in res and len(race_rows(res.get("save_warnings"))) == 1
       and race_rows(res["save_warnings"])[0]["node"] == "HA", res)
 
+# (9c) FU-1 (est-sy342.166): pin the dry_run WARN DIRECTION. The dry_run legs
+# the #981 review measured only check silent shapes, so M16 (dry_run refuses
+# on a racing shape) and M17 (the dry_run site stops setting run_warnings)
+# both stayed 31/31. The preview of the VICTIM shape must answer ok:true with
+# exactly one race row for HA — warn, never refuse, on the launch path too.
+out = door.act_run({"graph": graph_of(fan(items=[str(i) for i in range(9)])),
+                    "dry_run": True})
+check("FU-1: dry_run of the 9-item no-policy fan previews ok:true with exactly one HA race row in run_warnings",
+      out.get("ok") is True and out.get("dry_run") is True
+      and len(race_rows(out.get("run_warnings"))) == 1
+      and race_rows(out["run_warnings"])[0]["node"] == "HA", out)
+
 # (10) the CLI carries it and exits 0 — advisory, never a failed validate
 with tempfile.TemporaryDirectory() as td:
     gp = Path(td) / "sweep.json"
