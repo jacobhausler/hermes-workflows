@@ -7161,6 +7161,14 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
             continue                        # definitive absence at this home
         r = _titled_session_row_exists(title, h)
         if r is None:
+            if not _resume_probe_transient(h / "state.db"):
+                # est-sy342.119 item 1 / est-sy342.120 item 3: a deterministic
+                # error is final at the first read — the re-probe only
+                # re-raised it after the sleep (this retry on every pinned
+                # spawn over durable corruption was the F1 tax). The verdict
+                # is unchanged: still `unknown`, still fail-closed below.
+                unknown = True
+                continue
             time.sleep(_RESUME_PROBE_RETRY_S)
             r = _titled_session_row_exists(title, h)   # the lock is momentary
         if r is True:
@@ -8965,6 +8973,51 @@ def _owner_turn_cancel_s(meta):
     return max(0.0, v)
 
 
+# est-sy342.119 item 1 / est-sy342.120 item 3 (carries of #931 FU-3 and
+# #934 F1): ONE classifier for every retry ladder that reads state.db.
+# The DECIDER is the message, not the subclass (the est-sy342.113
+# `_store_unopenable` law: sqlite raises the permanent shapes as
+# OperationalError AND as the DatabaseError base, so type-filtering loses
+# them). ONLY real lock contention is retryable — "database is locked" /
+# "database is busy" (a hot journal on a ro reader raises the locked shape
+# too, so the ladder below keeps its full shape under real contention);
+# every other error — no such table, no such column, unable to open
+# database file (absent-permission or missing), file is not a database —
+# cannot heal by asking again, and asking twelve times turned one honest
+# `unreadable` into a per-spawn tax.
+_SQLITE_LOCK_SHAPES = ("database is locked", "database is busy")
+
+
+def _sqlite_error_is_final(exc):
+    """True when this sqlite read error is DETERMINISTIC: retrying the same
+    read cannot change the answer, so every state.db ladder must stop at the
+    first raise and degrade exactly as ladder exhaustion did."""
+    msg = str(exc).lower()
+    return not any(shape in msg for shape in _SQLITE_LOCK_SHAPES)
+
+
+def _resume_probe_transient(db):
+    """est-sy342.119 item 1 / est-sy342.120 item 3: is the pinned-spawn strip
+    fold's one bounded re-probe of a present-but-unreadable db JUSTIFIED?
+    One immediate, no-busy-timeout look at the same failing join: only real
+    lock contention (or a db that became readable — the transient lock that
+    CLEARED between probe and re-probe is exactly what the retry exists for)
+    warrants the re-probe; a deterministic schema or file error is final, and
+    the retry only re-raised it after the sleep. Never raises."""
+    import sqlite3
+    try:
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0)
+        try:
+            c.execute("select 1 from sessions limit 0").fetchall()
+        finally:
+            c.close()
+    except sqlite3.Error as e:
+        return not _sqlite_error_is_final(e)
+    except Exception:
+        return False
+    return True
+
+
 def _lane_turn_rows(skey, home=None):
     """The dead attempt's OPEN sessions rows — the canonical turns still
     running in the owner process — read from the seat's authority. Returns
@@ -9023,7 +9076,18 @@ def _lane_turn_rows(skey, home=None):
             finally:
                 c.close()
             break
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as e:
+            if _sqlite_error_is_final(e):
+                # est-sy342.119 item 1 / est-sy342.120 item 3 (carry of #931
+                # FU-3, #934 F1): a deterministic error — no such table/column,
+                # unreadable or absent file, not-a-database — cannot heal
+                # inside the ladder, and paying 12 x 50 ms per read only made
+                # the SAME `unreadable` verdict cost 0.6 s per look (24 sleeps
+                # per refused re-drive prefix: this read, then the gate's own
+                # re-read). Final errors degrade now; real lock contention
+                # (locked/busy) keeps the ladder verbatim — a momentary lock
+                # is NOT the absence of the authority.
+                return None, "unreadable"
             time.sleep(0.05)
         except Exception:
             return None, "unreadable"       # ro open still raises on a corrupt DB
@@ -9055,7 +9119,11 @@ def _turn_dial(meta, rows, home):
     cancel_attempts is a contract-quiet reporter; a missing seam is a verdict
     of None, not a swallowed error. est-sy342.102 F4: wake_native's
     `endpoint: False` is the discover() shape that PROVES no owner process
-    answers — stamped for the gate's absence short-circuit."""
+    answers — the gate's absence short-circuit reads it off the reports it
+    returns directly. est-sy342.120 item 3: the old stamp of that proof onto
+    `meta["_wake_native_endpoint"]` was a DEAD WRITE — one write, zero reads
+    repo-wide (receipt grep), and every consumer of the proof holds the
+    reports dict itself. Removed; subtract, not annotate."""
     wn = _native_wake()
     cancel = getattr(wn, "cancel_attempts", None) if wn is not None else None
     if cancel is None or not rows:
@@ -9066,8 +9134,6 @@ def _turn_dial(meta, rows, home):
                      budget_s=_owner_turn_cancel_s(meta)) or {}
     except Exception:
         return None
-    if isinstance(res, dict) and res.get("endpoint") is False:
-        meta["_wake_native_endpoint"] = False   # F4: proof of an absent gateway
     return res
 
 
@@ -9350,7 +9416,13 @@ def _end_run_turns(meta, why="term"):
             finally:
                 c.close()
             break
-        except Exception:
+        except Exception as e:
+            # est-sy342.119 item 1 / est-sy342.120 item 3: same ONE classifier
+            # as `_lane_turn_rows` — a deterministic read error breaks to the
+            # same silent-degradation exit that exhaustion took; only lock
+            # contention keeps the ladder.
+            if _sqlite_error_is_final(e):
+                break
             time.sleep(0.05)
     if rows is None:
         return
