@@ -149,12 +149,33 @@ AUTO_RESUME_REASONS = {"restart_timeout", "shutdown_timeout", "restart_interrupt
 # given it a /tmp dir. Every bound path in this file therefore lives in a
 # SHORT, fixed dir of the file's own — never a leg's TMPDIR-derived home — and
 # the (wiring) FU-5 check below refuses a bound path that grows long or lands
-# back under TMPDIR. Leg (iii)'s stale socket is registered explicitly: its
-# bind predates the gateway.
+# back under TMPDIR.
+#
+# FU-R3 (est-sy342.164): the registry is NOT opt-in. socket.bind is wrapped
+# for this process, so every AF_UNIX bind records its directory in
+# SOCK_BIND_DIRS automatically — a future leg that binds and forgets to
+# register is still visible to the (wiring) FU-5 check (the HOLD's "invisible
+# to FU-5" face is closed by the wrap, not by memory). The two sites that
+# appended by hand (the fake gateway's start_socket and leg (iii)'s stale
+# socket) now rely on the wrap, and the (wiring) FU-5 check binds its own
+# never-registered probe socket to prove a forgetful bind cannot hide.
 import itertools as _it
 _SOCK_HOME_DIR = TemporaryDirectory(prefix="s", dir="/tmp")
 _SOCK_N = _it.count()
 SOCK_BIND_DIRS = []           # every dir this file ever bind()s a unix socket in
+
+_REAL_BIND = socket.socket.bind
+
+
+def _auto_register_bind(self, address):
+    # FU-R3: registration at the bind seam itself, so the registry cannot
+    # under-report; non-AF_UNIX binds pass through untouched.
+    if self.family == socket.AF_UNIX:
+        SOCK_BIND_DIRS.append(str(Path(os.fsdecode(os.fspath(address))).parent))
+    return _REAL_BIND(self, address)
+
+
+socket.socket.bind = _auto_register_bind
 
 
 class FakeGateway:
@@ -268,8 +289,7 @@ class FakeGateway:
         except OSError:
             pass
         self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        SOCK_BIND_DIRS.append(str(self.sock_path.parent))
-        self._srv.bind(str(self.sock_path))
+        self._srv.bind(str(self.sock_path))    # FU-R3: the wrap registers the dir
         self._srv.listen(8)
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -689,8 +709,7 @@ def leg_iii():
         # behind — lexists passes, connect is refused (the rotated-endpoint shape).
         stale = Path(_SOCK_HOME_DIR.name) / "stale.sock"   # FU-5: short home, not the deep leg home
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        SOCK_BIND_DIRS.append(str(stale.parent))
-        s.bind(str(stale))
+        s.bind(str(stale))                                  # FU-R3: the wrap registers the dir
         s.close()
         child = subprocess.Popen(["sleep", "31"], start_new_session=True)
         meta = meta_for(run)
@@ -2115,12 +2134,22 @@ def leg_wiring():
     check("(wiring) the terminal settle runs inside _end_run_turns, after the exit dial",
           e < f < g < e + src[e:].index("def _settle_session_titles"))
     # FU-5 (est-sy342.153): the AF_UNIX path-length pin. Every dir this file
-    # ever bound a socket in is registered in SOCK_BIND_DIRS; all of them must
-    # be short and under /tmp — a TMPDIR-derived path is exactly what reddened
-    # twelve legs on a deep-TMPDIR lane at #966's head (recorded: 12/38, every
-    # failure `OSError: AF_UNIX path too long`).
-    check("(wiring) est-sy342.153 FU-5: every unix socket this run bound sits in a SHORT (<60B) dir under /tmp of the file's own, never a leg's TMPDIR-derived home — so a deep TMPDIR cannot red these legs again (reversal: point the gateway's default sock_path back under the leg home and THIS check reddens, on top of the deep-TMPDIR leg failures it retires)",
-          bool(SOCK_BIND_DIRS)
+    # bound a socket in sits in SOCK_BIND_DIRS; all of them must be short and
+    # under /tmp — a TMPDIR-derived path is exactly what reddened twelve legs
+    # on a deep-TMPDIR lane at #966's head (recorded: 12/38, every failure
+    # `OSError: AF_UNIX path too long`). FU-R3 (est-sy342.164): the registry
+    # is auto-collected by the module-top bind() wrap, so a bind that skips
+    # registration cannot hide from this check — the probe below binds a fresh
+    # directory with no manual append and demands the registry grew.
+    _probe_dir = Path(_SOCK_HOME_DIR.name) / "fu-r3-probe"
+    _probe_dir.mkdir(exist_ok=True)
+    _ps = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    _ps.bind(str(_probe_dir / "p.sock"))                    # never appended by hand
+    _ps.close()
+    check("(wiring) est-sy342.153 FU-5 + est-sy342.164 FU-R3: bind() is wrapped, so an unregistered probe bind is in SOCK_BIND_DIRS, and every unix socket this run bound sits in a SHORT (<60B) dir under /tmp of the file's own, never a leg's TMPDIR-derived home — so a deep TMPDIR cannot red these legs again and a future leg cannot bind invisibly (reversals: unwrap socket.socket.bind and the probe dir is missing from the registry — THIS check reddens; point a leg's bind at its TMPDIR-derived home and the length/prefix conjunct reddens on top of the deep-TMPDIR leg failures it retires)",
+          getattr(socket.socket.bind, "__name__", "") == "_auto_register_bind"
+          and str(_probe_dir) in SOCK_BIND_DIRS
+          and bool(SOCK_BIND_DIRS)
           and all(len(os.fsencode(p)) < 60 and p.startswith("/tmp")
                   for p in SOCK_BIND_DIRS),
           f"bound_dirs={sorted(set(SOCK_BIND_DIRS))}")
