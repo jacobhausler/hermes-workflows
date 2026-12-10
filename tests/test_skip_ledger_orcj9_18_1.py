@@ -651,6 +651,21 @@ check("FU-2 read: with NO runner_exit.json the run.partial event branch is the o
       and [x.get("pruned") for x in st.get("skip_ledger") or []] == ["go"],
       f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
 
+# FU-3: the verdict arm must COMPUTE what it reads. The pre-fix arm reused
+# `_skip_ledger`, which only the event branch above fills, so as soon as any
+# event trails the close line (the runner logs `run.resumed` when a closed run
+# is re-driven) the arm flipped over an empty ledger and the unpaid debt read
+# as a graceful `partial` with no rows at all. Same pending lanes keep the
+# all-settled branch out of reach, so nothing else can supply the rows.
+r = _retain(_cap14("trailing", False, downstream=True)[0], trailing="run.resumed")
+st = status(r)
+check("FU-3 read: a budget_exhausted verdict whose run.partial is TRAILED by another event still reads failed WITH the rows (RED at origin/main: the inherited ledger is empty, so the arm answers partial)",
+      events(r)[-1].get("event") == "run.resumed"
+      and exit_reason(r) == "budget_exhausted"
+      and st["status"] == "failed"
+      and [x.get("pruned") for x in st.get("skip_ledger") or []] == ["go"],
+      f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
+
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
