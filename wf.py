@@ -12143,6 +12143,38 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # retained together with (or instead of) done, BEFORE the harvest-ONCE
         # memo freezes the verdict (a memoized done must already be honest).
         return _final_quiesce(meta, rec, "item", {"node": nid, "index": index})
+
+    def _stamp_adopt_settlement(rec):
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
+        # THIRD face of the same duty (after the generic rc!=0 and the
+        # harvest-adopted partial) — the orphan's turn is in flight at the
+        # gateway whatever the spawner's fate, and rc-unobservable is grounds
+        # for humility, not for owing no settlement. The join rides the
+        # ADOPTED CHILD's own spawn title and its own profile home, never the
+        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
+        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
+        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
+        # per-(node,index) spawn counter, while the title carries run_child's
+        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
+        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
+        # joins a title the live process never carried: the row never resolves,
+        # the turn is never dialled, and the error sends the operator to watch a
+        # session that will never settle. The active_child identity carries the
+        # launched title verbatim in `skey`; a raw node record (the on_exit
+        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
+        # both, and only the pre-argv legacy shape falls back to the rebuild.
+        # Split back into base + attempt for the shared join key, on the LAST
+        # `#a` (a node id may itself carry one — the wfcommon convention).
+        # est-sy342.126 FU-B: the harvest-partial adopts (fenced and workdir
+        # twins) now ride this same leg — run_child's N2 face is the prior twin
+        # (wf.py:13779-13790): the answer surviving the death does not cancel
+        # the duty, it only makes the re-drive cheaper.
+        _title = wfcommon._launched_title(child) if child.get("skey") else ""
+        _head, _sep, _tail = _title.rpartition("#a")
+        if not (_sep and _tail.isdigit()):
+            _head, _tail = _title, "0"        # no attempt suffix to split
+        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
+                                     _profile_evidence(node))
     # WF-GRAFT-2 (est-imp1z): the adopted path carries the SAME classifier law
     # (path-invariance, est-2ek.1.541 R8): rc is unobservable for an orphan, so
     # the capture is all we have — committing `done` on a capture whose sentinel
@@ -12160,14 +12192,47 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                 "error_class": "transport" if _ov["kind"] == "transient" else "declared_failure",
                 "raw": (out or "")[-2000:], "ms": ms, "final": final_reply, **evd}
     eclass, marker = _classify_rc_output(out)
-    if eclass == "viewer_disconnect" and errs is not None and not errs:
-        # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
-        # finished answer. With no node schema the prose coercion validated
-        # empty (errs == []) and the done branch below fired BEFORE any rc
-        # classification: the death whose own words forbid a resend committed
-        # as a completed answer, with no dial and no settlement fact. Drop the
-        # clean verdict so the death path classifies AND settles the gateway
-        # turn (the est-jam8 no-laundering law, one rung earlier).
+
+    def _f2_real_error_print(cap):
+        # est-sy342.126 FU-A: the rc-unobservable demotion needs core's REAL
+        # death print, not a quote of one. rc is unobservable here, so the
+        # capture is the only evidence — and _typed_trailing_death FALLS BACK
+        # to the last line when no `Error:` line exists, so a SUCCESS capture
+        # that quotes both disconnect clauses gets typed as a death under that
+        # fallback (the review's S5: a reply's closing line quoting the
+        # sentence; S6: a quote inside the node's own fenced answer, typed
+        # after an unrelated `Error:` banner). Reuse the trailing-block rules:
+        # require err_i >= 0 (a real `Error: ` print — core's rc=1 face always
+        # emits one and it is never inside the answer) and the typed line
+        # OUTSIDE the last fenced block (a line inside it is the answer).
+        _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
+        _ei = next((i for i in range(len(_ls) - 1, -1, -1)
+                    if _ls[i].lower().startswith("error:")), -1)
+        if _ei < 0:
+            return False
+        _d = _typed_trailing_death(_ls, _ei)
+        if not (_d and _d[0] == "viewer_disconnect"):
+            return False
+        _inside = False
+        for _i in range(_d[1] + 1):
+            if _ls[_i].startswith("```"):
+                _inside = not _inside
+                if _i == _d[1]:
+                    return False
+        return not _inside
+    # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
+    # finished answer. With no node schema the prose coercion validated empty
+    # (errs == []) and the done branch below fired BEFORE any rc
+    # classification: the death whose own words forbid a resend committed as a
+    # completed answer, with no dial and no settlement fact. Drop the clean
+    # verdict so the death path classifies AND settles the gateway turn (the
+    # est-jam8 no-laundering law, one rung earlier). est-sy342.126 FU-A pins
+    # the gate to the real print: without it, an honest completion that merely
+    # QUOTES the sentence lost its verdict, its class went terminal, and the
+    # dial cancelled an open turn that had already completed. `_disc_print` is
+    # the one test every adopt face uses to decide the class and the leg.
+    _disc_print = eclass == "viewer_disconnect" and _f2_real_error_print(out)
+    if _disc_print and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
@@ -12207,11 +12272,20 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             # answer; the higher-priority cancelled/config branches above are
             # untouched, and a fenced-but-declined stdout answer keeps its
             # schema/answer_schema_invalid typing exactly as before.
-            return {"status": "partial",
+            _rec = {"status": "partial",
                     "error": f"adopted child answer failed schema validation: {errs} "
                              "(answer harvested from workdir)",
-                    "error_class": tclass or "unknown",
+                    # est-sy342.126 FU-B: the death's class survives the harvest
+                    # and the settlement leg fires — this return is the same
+                    # face as run_child's harvest-adopted partial
+                    # (wf.py:13779-13790), which keeps the class and stamps.
+                    # `unknown` here re-read as an ordinary re-drive while the
+                    # live turn stayed undialled behind the harvest.
+                    "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
                     "ms": ms, "final": final_reply, **hv_wd, **evd}
+            if _disc_print:
+                _stamp_adopt_settlement(_rec)
+            return _rec
         # est-fjac6 (#616 residual 2 — path-invariance, est-2ek.1.541 R8): the
         # sys-bknard branch on the rc!=0 path types a FENCED answer that parses
         # but misses the node schema `answer_schema_invalid`; the identical
@@ -12222,17 +12296,33 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # AUTHOR NOTE (the review's "defensible for partial captures"): a
         # prose-coerced miss (extract_json's {result} fallback, no valid last
         # fence) KEEPS `schema` — answer_schema_invalid names a DECLINED
-        # ANSWER, and a coercion is not one; the harvest law never sees it.
+        # ANSWER, and a coercion is not one. est-sy342.126 FU-C qualifies the
+        # note: the coercion may only outrank the DEATH when the capture does
+        # not print core's real disconnect death; when it does (the review's
+        # S4 — the commonest real capture: prose transcript, no fence, rc
+        # unobservable), the {result: prose} dict is a death transcript, not
+        # an answer miss, and the schema bucket laundered the class AND
+        # skipped the settlement leg. Type the death first: fall through to
+        # the death path below, which commits viewer_disconnect with the
+        # settlement (the schema'd twin of F2's no-schema disease).
         _asi = _schema_failed_answer(out, harvest_schema)
-        return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
-                "error_class": "answer_schema_invalid" if _asi else "schema",
-                "output": parsed, "raw": (out or "")[-2000:],
-                "ms": ms, "final": final_reply, **evd}
+        if _asi or not _disc_print:
+            return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
+                    "error_class": "answer_schema_invalid" if _asi else "schema",
+                    "output": parsed, "raw": (out or "")[-2000:],
+                    "ms": ms, "final": final_reply, **evd}
     hv = hv or hv_wd
     if hv:
-        return {"status": "partial", "error": "adopted child died before exit was observable "
-                f"(answer harvested from {_harvest_source(hv)})", "error_class": tclass or "unknown",
+        _rec = {"status": "partial", "error": "adopted child died before exit was observable "
+                f"(answer harvested from {_harvest_source(hv)})",
+                # est-sy342.126 FU-B: class kept, duty owed — the harvested
+                # answer does not cancel the settlement leg, exactly as
+                # run_child's N2 face stamps its harvest partial.
+                "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
                 "ms": ms, "final": final_reply, **hv, **evd}
+        if _disc_print:
+            _stamp_adopt_settlement(_rec)
+        return _rec
     if tclass == "cap_exhausted":
         return {"status": "failed", "error": f"adopted child hit its turn budget: {treason}",
                 "error_class": "cap_exhausted", "raw": (out or "")[-2000:], "ms": ms,
@@ -12271,32 +12361,11 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     if eclass == "ratelimit":   # est-t0vz: adopted deaths keep the banner too
         rec["ratelimit_banner"] = marker
     if eclass == "viewer_disconnect":
-        # est-sy342.111 B1 (the #934 re-review): the adopted-death face is the
-        # THIRD face of the same duty (after the generic rc!=0 and the
-        # harvest-adopted partial) — the orphan's turn is in flight at the
-        # gateway whatever the spawner's fate, and rc-unobservable is grounds
-        # for humility, not for owing no settlement. The join rides the
-        # ADOPTED CHILD's own spawn title and its own profile home, never the
-        # runner's env — and that title is the LAUNCHED one, resolved by the ONE
-        # launched-title law (`wfcommon._launched_title`, est-sy342.60), NOT
-        # re-derived from `child["attempt"]`: that field is the CUMULATIVE
-        # per-(node,index) spawn counter, while the title carries run_child's
-        # attempt PARAMETER, which restarts at 0 whenever a re-drive mints a
-        # fresh skey (the two disagree on 233/2163 field records). Re-deriving
-        # joins a title the live process never carried: the row never resolves,
-        # the turn is never dialled, and the error sends the operator to watch a
-        # session that will never settle. The active_child identity carries the
-        # launched title verbatim in `skey`; a raw node record (the on_exit
-        # adoption) carries it in its own `spawn_cmd` argv — the helper reads
-        # both, and only the pre-argv legacy shape falls back to the rebuild.
-        # Split back into base + attempt for the shared join key, on the LAST
-        # `#a` (a node id may itself carry one — the wfcommon convention).
-        _title = wfcommon._launched_title(child) if child.get("skey") else ""
-        _head, _sep, _tail = _title.rpartition("#a")
-        if not (_sep and _tail.isdigit()):
-            _head, _tail = _title, "0"        # no attempt suffix to split
-        _stamp_disconnect_settlement(rec, _head or None, int(_tail),
-                                     _profile_evidence(node))
+        # est-sy342.111 B1 (the #934 re-review): the adopted-death face owes
+        # settlement — the duty, the join keys and the launched-title rule are
+        # documented on _stamp_adopt_settlement above (est-sy342.126 FU-B made
+        # it the shared leg of every adopt face that commits the class).
+        _stamp_adopt_settlement(rec)
     return rec
 
 def _spawn_def_moved(run, node, byid):

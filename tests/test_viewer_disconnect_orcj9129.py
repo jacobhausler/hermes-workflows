@@ -51,6 +51,20 @@ ordinary, so an aligned fixture cannot tell the joins apart); the empty-log twin
 documents why it owes none. N3 is the E2 leg: the runner-level LIVE-row shape,
 where the dial itself — not just a settled readback — is what the leg asserts.
 
+est-sy342.126 (the #942 MERGE follow-ups FU-A/FU-B/FU-C) rides the same file:
+on the adopt face — where rc is unobservable — the disconnect class may only
+come from core's REAL death print: a SUCCESS capture that quotes the
+disconnect pair (last line, or inside its own fenced answer) stays `done`
+(FU-A/S5/S6); a capture that really prints `Error:` + the paired clause keeps
+the class AND dials the settlement on EVERY adopted return that reaches a
+death, the harvest-partial twin of run_child's N2 face (FU-B/S2/S3, workdir
+twin included) and the prose-death twin that today commits `failed schema`
+over the death it printed (FU-C/S4). The reviewer's ported probe shapes
+(hw-lanes/adoptpins/t/review/probe/probe_shapes.py) read at origin/main:
+S5 `failed viewer_disconnect` + a dial against a completed turn, S6
+`partial unknown`, S2/S3 `partial unknown` with no settlement, S4
+`failed schema`.
+
 est-sy342.119 (the #934 follow-ups) rides the same file: N2 seeds the row LIVE
 so the harvest face asserts the DIAL, not just the join (F4); N2d pins the
 RAW-RECORD (on_exit) face of the launched-title join — launched #a1 at
@@ -669,7 +683,11 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
     check("N2 (F4): the adopted partial carries the class AND the settlement DIAL — "
           "the LIVE row under this attempt's title is cancelled ONCE and reads "
           "terminal (RED if _stamp_disconnect_settlement is lifted off the harvest "
-          "face; the old already-terminal seed could not see that mutation)",
+          "face; NOT because the old already-terminal seed could not see that "
+          "mutation — it could, gateway_settlement is the stamp's own field — but "
+          "because that seed could never see a dial that doesn't go out: its "
+          "already_terminal read came from the seed itself, zero dial cost. This "
+          "leg seeds a LIVE row, so the cancel must really fire)",
           rec3.get("error_class") == "viewer_disconnect"
           and gs3.get("session_id") == N2_SID and gs3.get("settled") is True
           and gs3.get("phase") == "settled_after_dial"
@@ -1090,6 +1108,183 @@ with TemporaryDirectory(prefix="vd129n2e-") as td7:
     check("N2e (F2): the row reads terminal in the gateway DB after the leg",
           e7 is not None, str(e7))
     gwe.stop()
+
+# ---- est-sy342.126 FU-A/FU-B/FU-C: the adopt face types the disconnect only ----
+# off core's REAL death print. One driver, six shapes, mirroring the reviewer's
+# ported probe (hw-lanes/adoptpins/t/review/probe/probe_shapes.py S2-S6): every
+# capture drives the real `_adopt_child` against a LIVE gateway row under the
+# launched title, a prior-attempt decoy, and a FakeGateway control channel, so
+# the legs assert status, class, settlement phase and the dial frame itself.
+REQ = {"type": "object", "required": ["verdict"]}
+FENCE_OK = 'Done.\n```json\n{"verdict": "ok"}\n```\n'
+
+
+def _drive_adopt_shape(tag, capture, schema, answer_json=None):
+    """Return (rec, frames, sidx, target_terminal, decoy_terminal) for one
+    adopted capture. `started_ns` rides the child dict (the est-c4wx4 R4
+    freshness anchor) so the workdir twin can harvest a fresh answer.json."""
+    with TemporaryDirectory(prefix="vd126fu-") as tdy:
+        hx = Path(tdy)
+        dbx = hx / "state.db"
+        cx = sqlite3.connect(dbx)
+        cx.execute(SCHEMA)
+        cx.commit()
+        cx.close()
+        sidx = "local-" + tag.encode().hex()[:40]
+        seed(dbx, sidx, f"wf:fu{tag}:work#a1", ended=None)             # LIVE turn
+        seed(dbx, "local-fu-decoy", f"wf:fu{tag}:work#a0", ended=None)  # prior attempt
+        gwx = FakeGateway(hx / "gw.sock", dbx, settle_after_dial=True)
+        runx = hx / "runs" / f"fu{tag}"
+        (runx / "nodes").mkdir(parents=True)
+        (runx / "gates").mkdir()
+        (runx / "logs").mkdir()
+        nodex = {"id": "work", "type": "agent", "goal": "g"}
+        if schema:
+            nodex["schema"] = schema
+        (runx / "graph.json").write_text(
+            json.dumps({"name": f"fu{tag}", "nodes": [nodex]}))
+        lpx = runx / "logs" / "work.a1.log"
+        lpx.write_text(capture.replace("@SID@", sidx))
+        if answer_json is not None:
+            (runx / "work" / "work").mkdir(parents=True)
+            (runx / "work" / "work" / "answer.json").write_text(answer_json)
+        _opx = subprocess.Popen(["true"])
+        _opx.wait()                       # an already-dead pid: the orphan died
+        childx = {"pid": _opx.pid, "log_path": str(lpx),
+                  "skey": f"wf:fu{tag}:work#a1", "attempt": 1,
+                  "started": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                  "started_ns": time.time_ns() - 10**9}
+        metax = {"_run": runx, "hermes_bin": "/bin/false", "_spawn_n": {},
+                 "_procs_lock": threading.Lock(), "_procs": {},
+                 "_stop": threading.Event(), "node_timeout": 20}
+        with _env({"HERMES_HOME": str(hx), "HERMES_WF_GATEWAY_SOCK": str(hx / "gw.sock")}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+            recx = wf._adopt_child(metax, nodex, None, childx, schema)
+        frames = []
+        for _ in range(50):             # the FakeGateway records after its ack
+            if gwx.frames:
+                break
+            time.sleep(0.02)
+        frames = list(gwx.frames)
+        gwx.stop()
+        cxb = sqlite3.connect(dbx)
+        ends = dict(cxb.execute("select id, ended_at from sessions").fetchall())
+        cxb.close()
+        return (recx, frames, sidx,
+                ends.get(sidx) is not None, ends.get("local-fu-decoy") is not None)
+
+
+def _gs_of(rec):
+    return rec.get("gateway_settlement") or {}
+
+
+def _dialled_once(frames, sidx):
+    return (len(frames) == 1
+            and frames[0].get("verb") == "session.interrupt"
+            and (frames[0].get("params") or {}).get("session_id") == sidx)
+
+
+# FU-A (S5): schemaless SUCCESS whose LAST line quotes the pair (no Error:
+# print). RED at origin/main: the trailing-block fallback typed the quote, the
+# F2 gate demoted the clean verdict, and the dial cancelled a completed turn.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s5quote", "Review done. The capture said: gateway disconnected; do not "
+               "resend the work. quoted\n", None)
+check("FU-A (S5): a schemaless adopted success whose last line quotes the pair stays "
+      "DONE with no settlement and no dial (RED at origin/main: failed "
+      "viewer_disconnect + a cancel against an open completed turn)",
+      _rec.get("status") == "done"
+      and "do not resend the work" in str(_rec.get("output"))
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+# FU-A (S6): schema'd SUCCESS whose fenced answer quotes the pair AFTER an
+# unrelated Error: line — the typed line sits INSIDE the last fenced block, so
+# it is the answer, not a death block. RED at origin/main: partial unknown
+# (demoted, harvest-path class).
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s6quote", 'Error: seen in the log below\n```json\n{"verdict": "Gateway '
+               'disconnected; do not resend the work. quoted"}\n```\n', REQ)
+check("FU-A (S6): a schema'd adopted success whose fence quotes the pair stays DONE "
+      "(RED at origin/main: partial unknown — a quote inside the answer demoted a "
+      "clean verdict)",
+      _rec.get("status") == "done"
+      and str((_rec.get("output") or {}).get("verdict", "")).endswith("quoted")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "output")})[:300])
+
+# FU-B (S2): schema'd node, VALID fenced answer printed, then the core's real
+# disconnect print — the harvest partial must keep the class and dial, exactly
+# like run_child's N2 face (wf.py:13779-13790). RED at origin/main: partial
+# `unknown`, no gateway_settlement, the live row never dialled.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s2fence", FENCE_OK + DISC_ERR + "\n\nsession_id: @SID@\n", REQ)
+check("FU-B (S2): the adopted harvest partial keeps viewer_disconnect AND dials — "
+      "settled_after_dial, ONE session.interrupt frame, decoy untouched (RED at "
+      "origin/main: partial unknown, settlement absent, row live)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _gs_of(_rec).get("session_id") == _sid
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False
+      and "wf:fus2fence:work#a1" in str(_rec.get("error"))
+      and "settlement verified" in str(_rec.get("error")),
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})[:300])
+
+# FU-B (S3): the same capture on a SCHEMABLESS node — the prose coercion no
+# longer launders it (F2's gate keeps the demotion), and the partial face owes
+# the same class + dial. RED at origin/main: partial unknown, no settlement.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s3fence", FENCE_OK + DISC_ERR + "\n\nsession_id: @SID@\n", None)
+check("FU-B (S3): the schemaless adopted harvest partial keeps the class and dials too "
+      "(RED at origin/main: partial unknown, settlement absent)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})[:300])
+
+# FU-B (hv_wd twin): schema'd node, prose capture with the real print, FRESH
+# answer.json in the child work dir — the workdir harvest partial owes the
+# same class + dial. RED at origin/main: partial unknown, no settlement.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s3wprose", "Working on the task.\n" + DISC_ERR + "\n\nsession_id: @SID@\n",
+    REQ, answer_json='{"verdict": "ok"}')
+check("FU-B (workdir twin): the adopted workdir-harvest partial over a real disconnect "
+      "print keeps the class and dials (RED at origin/main: partial unknown, settlement "
+      "absent — harvest.source must read workdir, the answer rode disk)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and (_rec.get("harvest") or {}).get("source") == "workdir"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "harvest",
+                                    "gateway_settlement")})[:300])
+
+# FU-C (S4): schema'd node, PLAIN PROSE disconnect capture — the common real
+# shape. The {result: prose} coercion misses the schema, and at origin/main
+# that coercion outranked the death: failed `schema`, no settlement, no dial.
+# The death prints in the capture, so it types FIRST and owes the leg.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s4prose", "Working on the task.\n" + DISC_ERR + "\n\nsession_id: @SID@\n", REQ)
+check("FU-C (S4): a schema'd adopted prose disconnect capture commits viewer_disconnect "
+      "with the settlement, not failed error_class schema (RED at origin/main: schema, "
+      "no gateway_settlement, 0 frames, row live)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})[:300])
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
