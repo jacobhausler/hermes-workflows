@@ -1674,5 +1674,79 @@ check("item 3 twin (probe i2c, rc observable): the SAME capture exits 1 as faile
       str({k: _recy.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" spawns={_spawnsy} frames={len(_frY)} term={_termy}")
 
+# est-sy342.148 item 1 — the harvest returns' class ORDER, pinned with a forced
+# `_typed_error_class` (the review's i5 kit). On a real capture tclass comes only
+# from the child's core -Q turn report, so the co-occurrence of a turn-budget
+# verdict and a real death print is reachable; which one names the record is a law,
+# and #964 shipped it as `death print first` on BOTH harvest returns while
+# run_child's rc!=0 harvest arm runs `tclass first`. Both orders are pinned here
+# (three adopt legs, two run twins), so neither side can silently flip: the death's
+# class survives the harvest (a budget verdict must not launder a live turn — the
+# stamp and the dial ride the class), and the reference face keeps its own order.
+# REVERSAL: the TCFIRST mutant swaps the adopt order (`(tclass or _death_print or
+# "unknown")`) and reddens exactly the three adopt legs (74/3, logs/r7b_tcfirst.log).
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "i5afence", FENCE_OK + DISC_ERR + "\n\nsession_id: @SID@\n", REQ, tclass="cap_exhausted")
+check("item 1 (i5a, second harvest return): a forced cap_exhausted tclass may not "
+      "launder the real print — partial viewer_disconnect, the fenced verdict riding, "
+      "WITH the settlement duty and one dial (RED under TCFIRST; green at origin/main "
+      "as a pin of the shipped order)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and (_rec.get("gateway_settlement") or {}).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "i5bnotsent", FENCE_OK + "Error: Gateway disconnected; nothing was sent.\n"
+                  "\n\nsession_id: @SID@\n", REQ, tclass="cap_exhausted")
+check("item 1 widened by item 4 (i5b): the NOT_SENT print keeps its own class under a "
+      "forced cap_exhausted too — partial not_sent, UNSTAMPED (nothing was sent, no "
+      "duty), no frames, the LIVE row untouched (RED under TCFIRST)",
+      _rec.get("status") == "partial" and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "i5cworkdir", "Working on the task.\n" + DISC_ERR + "\n\nsession_id: @SID@\n", REQ,
+    answer_json='{"verdict": "ok"}', tclass="cap_exhausted")
+check("item 1 (i5c, FIRST harvest return — the workdir twin): the same order holds one "
+      "rung earlier — partial viewer_disconnect harvested from the workdir, class kept, "
+      "stamped, one dial (RED under TCFIRST; the s5wd twin of the same law)",
+      _rec.get("status") == "partial" and _rec.get("error_class") == "viewer_disconnect"
+      and (_rec.get("gateway_settlement") or {}).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz2, _sidz2, _termz2, _spawnsz2 = _drive_run_child_shape(
+    "i5atcap", FENCE_OK + DISC_ERR + "\n\nsession_id: @SID@\n", REQ, tclass="cap_exhausted")
+check("item 1 reference face (i5a): run_child's rc!=0 harvest arm keeps ITS order — the "
+      "budget verdict names the record (partial cap_exhausted, unstamped, no dial) — the "
+      "documented reverse of the adopt order, pinned so the two laws cannot be merged by "
+      "accident (green at origin/main)",
+      _spawnsz2 == 1 and _recz.get("status") == "partial"
+      and _recz.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _recz and not _frz2 and _termz2 is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz2} frames={len(_frz2)} term={_termz2}")
+
+_recz3, _frz3, _sidz3, _termz3, _spawnsz3 = _drive_run_child_shape(
+    "i5ctcap", "Working on the task.\n" + DISC_ERR + "\n\nsession_id: @SID@\n", REQ,
+    answer_json='{"verdict": "ok"}', tclass="cap_exhausted")
+check("item 1 reference face (i5c): the rc face answers the SAME shape differently again "
+      "— failed cap_exhausted, unstamped, no dial: its turn-budget rung sits BEFORE the "
+      "workdir-twin harvest, so a budget verdict outranks disk (the adopt face has no "
+      "budget rung to lose, which is why the two orders differ; green at origin/main)",
+      _spawnsz3 == 1 and _recz3.get("status") == "failed"
+      and _recz3.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _recz3 and not _frz3 and _termz3 is False,
+      str({k: _recz3.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz3} frames={len(_frz3)} term={_termz3}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
