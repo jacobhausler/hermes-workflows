@@ -14876,10 +14876,22 @@ def _redrive_front_gate(meta, kind, ident, node):
             ot = _owner_turn_gate(meta, {"skey": fam, "profile_home": str(home)})
             if not ot["pass"]:
                 entry = _owner_turn_entry({"error_class": "precondition"}, ot)
-                log(run, kind + ".retry_refused", error_class="precondition",
-                    reason=_owner_turn_refusal_text(ot, "precondition"),
-                    owner_turn=dict(ot.get("payload") or {}, refused=ot["refused"]),
-                    **(ident or {}))
+                # est-sy342.129 (MERGE FU-2, probe C5a/C5b): the refusal
+                # survives a failed events.jsonl append — the record is the
+                # verdict, the event is evidence. On this path the very file
+                # whose read error proved the prior attempt can also refuse
+                # the append (directory / chmod-000 -> IsADirectoryError /
+                # PermissionError); letting it escape handed the ladder
+                # caller an untyped exception instead of the typed
+                # `precondition` refusal. Bare Exception per the stream-fault
+                # law (a closed stream raises ValueError, not OSError).
+                try:
+                    log(run, kind + ".retry_refused", error_class="precondition",
+                        reason=_owner_turn_refusal_text(ot, "precondition"),
+                        owner_turn=dict(ot.get("payload") or {}, refused=ot["refused"]),
+                        **(ident or {}))
+                except Exception:
+                    pass                # evidence lost; the verdict stands
                 return {"status": "failed", "error_class": "precondition",
                         "error": _owner_turn_refusal_text(ot, "precondition"),
                         "retry_refused": ot["refused"],

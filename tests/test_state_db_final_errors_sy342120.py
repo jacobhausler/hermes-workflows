@@ -42,6 +42,13 @@ Legs and their reversals (receipt shows each reversal run):
      as missing (green at origin/main by design; reversal C: gate the
      owner-turn call on `state != "ok"` only, and S9 goes red while S1/S2
      stay green — the readable half is what this leg owns).
+  S10/S11 (est-sy342.129 MERGE FU-2, the review probe's C5a/C5b): a refused
+     re-drive whose `node.retry_refused` append raises (events.jsonl is a
+     directory / chmod-000) still RETURNS the typed precondition refusal —
+     the record is the verdict, the event is evidence. RED at origin/main:
+     IsADirectoryError / PermissionError escapes and the ladder caller
+     gets an untyped exception (reversal: delete the guard around the
+     append and these two legs go red at head).
 """
 import json
 import os
@@ -324,6 +331,65 @@ def row_S8_dead_write(home):
           f"meta_keys={sorted(k for k in meta if k.startswith('_wake'))}")
 
 
+# ------------------------------------------------- S10/S11: refusal survives a hostile events.jsonl
+def _front_events_unwritable(home, tag, seed_events):
+    """Drive the front gate with positive prior-attempt evidence (the events
+    read itself raises -> `except OSError: return True`), an unreadable
+    (schema-mismatch) authority, and an events.jsonl that RAISES on append:
+    the typed refusal must still come back (est-sy342.129 MERGE FU-2 — the
+    record is the verdict, the event is evidence; the review probe's C5a/C5b
+    shapes). Returns the record, or {"raised": <ExcName>} when the append
+    failure escapes the gate."""
+    r = run_dir(home, "rs10" if tag == "dir" else "rs11")
+    seed_events(r)
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text)")   # present, no id/ended_at
+    c.commit(); c.close()
+    nw1, nw2 = no_wake_native()
+    with patch.object(wf, "hermes_home", lambda: Path(home)), \
+         patch.object(wf, "_node_route_home", lambda node: str(home)), \
+         nw1, nw2, patch.object(wf.time, "sleep", lambda s: None):
+        try:
+            out = wf._redrive_front_gate(meta_for(r), "node", {"node": "n"}, {"id": "n"})
+        except Exception as e:                        # record, do not hide
+            out = {"raised": type(e).__name__}
+    return out
+
+
+def row_S10_events_is_dir(home):
+    def seed(r):
+        (r / "events.jsonl").mkdir()                  # read AND append raise
+    out = _front_events_unwritable(home, "dir", seed)
+    check("S10 refused re-drive returns the typed precondition/evidence_"
+          "unreadable record when events.jsonl is a directory (C5a: the "
+          "retry_refused append raises IsADirectoryError; RED at origin/"
+          "main: the exception escapes and the verdict reaches the caller "
+          "untyped)",
+          isinstance(out, dict) and out.get("error_class") == "precondition"
+          and out.get("retry_refused") == "evidence_unreadable"
+          and out.get("status") == "failed" and "raised" not in out,
+          json.dumps(out)[:200])
+
+
+def row_S11_events_unwritable(home):
+    if os.geteuid() == 0:
+        print("SKIP S11 (chmod-000 events.jsonl is not unreadable to root)")
+        return
+
+    def seed(r):
+        (r / "events.jsonl").write_text(
+            json.dumps({"event": "node.started", "node": "n"}) + "\n")
+        (r / "events.jsonl").chmod(0)                 # read AND append raise
+    out = _front_events_unwritable(home, "perm", seed)
+    check("S11 refused re-drive returns the typed refusal when events.jsonl "
+          "is chmod-000 (C5b: the retry_refused append raises PermissionError;"
+          " RED at origin/main: IsADirectoryError/PermissionError escapes)",
+          isinstance(out, dict) and out.get("error_class") == "precondition"
+          and out.get("retry_refused") == "evidence_unreadable"
+          and out.get("status") == "failed" and "raised" not in out,
+          json.dumps(out)[:200])
+
+
 # ------------------------------------------------------------------ S9: carrier over readable row
 def row_S9_carrier_readable(home):
     db = make_db(home)
@@ -366,8 +432,9 @@ def row_S9_carrier_readable(home):
 
 def main():
     rows = (row_S1_schema, row_S2_unreadable_file, row_S3_locked_still_retries,
-            row_S4_end_run_turns,            row_S5_old_schema_fallback, row_S6_strip_fold,
+            row_S4_end_run_turns, row_S5_old_schema_fallback, row_S6_strip_fold,
             row_S7_mirror_consumed, row_S8_dead_write,
+            row_S10_events_is_dir, row_S11_events_unwritable,
             row_S9_carrier_readable)
     for fn in rows:
         home = Path(tempfile.mkdtemp(prefix="wf-sy342120-"))
