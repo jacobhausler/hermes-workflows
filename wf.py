@@ -11975,6 +11975,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
                             "(deterministic: never re-driven)"),
                 "error_class": "transport" if _ov["kind"] == "transient" else "declared_failure",
                 "raw": (out or "")[-2000:], "ms": ms, "final": final_reply, **evd}
+    eclass, marker = _classify_rc_output(out)
+    if eclass == "viewer_disconnect" and errs is not None and not errs:
+        # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
+        # finished answer. With no node schema the prose coercion validated
+        # empty (errs == []) and the done branch below fired BEFORE any rc
+        # classification: the death whose own words forbid a resend committed
+        # as a completed answer, with no dial and no settlement fact. Drop the
+        # clean verdict so the death path classifies AND settles the gateway
+        # turn (the est-jam8 no-laundering law, one rung earlier).
+        errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
         except OSError: pass
@@ -12046,7 +12056,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     if not (out or "").strip():
         return {"status": "failed", "error": "adopted child died with an empty log (no messages)",
                 "error_class": "crashed", "raw": "", "ms": ms, **evd}
-    eclass, marker = _classify_rc_output(out)
+    # eclass/marker computed above (before the done gate — est-sy342.119 F2).
     if eclass == "quota_exhausted":   # #24/E21: adopted death caches the horizon too
         _quota_note(node.get("model") or node.get("provider") or "seat default", marker, node.get("provider"))
     if eclass == "unknown" and _tool_call_as_text(final_reply or out or ""):

@@ -950,5 +950,115 @@ check("FU-3: _launched_title answers the empty title for a truthy non-string "
       "'int' is not iterable)",
       _r3 is None and _v3 == "", f"raised={_r3!r} val={_v3!r}")
 
+# ---- N2f (est-sy342.119 item 4 FU-3): the corrupt-skey caller face ----
+# The same schemaless adoption with the record's `skey` a truthy NON-string and
+# no spawn_cmd: the title is unreadable, so the settlement leg must answer the
+# honest no_title miss — never a TypeError, and never a done commit (F2's gate
+# is what lets this record reach the title block at all).
+with TemporaryDirectory(prefix="vd129n2f-") as td8:
+    h8 = Path(td8)
+    db8 = h8 / "state.db"
+    c8 = sqlite3.connect(db8)
+    c8.execute(SCHEMA)
+    c8.commit()
+    c8.close()
+    seed(db8, "local-n2f-any", "12345#a1", ended=None)   # no row under a bare number
+    run8 = h8 / "runs" / "n2corrupt"
+    (run8 / "nodes").mkdir(parents=True)
+    (run8 / "gates").mkdir()
+    (run8 / "logs").mkdir()
+    node8 = {"id": "work", "type": "agent", "goal": "corrupt skey"}
+    (run8 / "graph.json").write_text(json.dumps({"name": "n2corrupt", "nodes": [node8]}))
+    lp8 = run8 / "logs" / "work.a1.log"
+    lp8.write_text("Working on the task.\n" + DISC_ERR + "\n\nsession_id: local-n2f-x\n")
+    _orph8 = subprocess.Popen(["true"])
+    _orph8.wait()
+    child8 = {"pid": _orph8.pid, "log_path": str(lp8),
+              "skey": 12345, "attempt": 1,
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    meta8 = {"_run": run8, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    try:
+        with _env({"HERMES_HOME": str(h8)}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+            rec8 = wf._adopt_child(meta8, node8, None, child8, None)
+        _r8 = None
+    except TypeError as _e8:
+        rec8, _r8 = {}, str(_e8)
+    gs8 = rec8.get("gateway_settlement") or {}
+    check("N2f (FU-3): the adopted death over a corrupt truthy non-string skey "
+          "fails with the class and an honest no_title settlement — no TypeError "
+          "out of _launched_title (RED at origin/main without the guard: the "
+          "reached title block raised)",
+          _r8 is None and rec8.get("status") == "failed"
+          and rec8.get("error_class") == "viewer_disconnect"
+          and gs8.get("phase") == "no_title" and gs8.get("settled") is False,
+          str((rec8.get("status"), rec8.get("error_class"), gs8, _r8)))
+# ---- N2e (est-sy342.119 item 5 F2): a schemaless adoption never commits DONE ----
+# over a disconnect capture. With no node schema, extract_json's prose coercion
+# validates trivially (errs == []) and the done branch fired BEFORE any rc
+# classification: the viewer_disconnect death — the one class whose own words
+# forbid a resend — committed as a finished answer, with no dial and no
+# settlement fact (the shape the #934 verdict carried as F2, pre-existing on
+# main). RED at origin/main: status done, gateway_settlement absent, 0 frames,
+# the LIVE row untouched.
+with TemporaryDirectory(prefix="vd129n2e-") as td7:
+    h7 = Path(td7)
+    db7 = h7 / "state.db"
+    c7 = sqlite3.connect(db7)
+    c7.execute(SCHEMA)
+    c7.commit()
+    c7.close()
+    N2E_SID = "local-" + "n6" * 24 + "00"
+    seed(db7, N2E_SID, "wf:n2nosch:work#a1", ended=None)              # LIVE turn
+    gwe = FakeGateway(h7 / "gw.sock", db7, settle_after_dial=True)
+    run7 = h7 / "runs" / "n2nosch"
+    (run7 / "nodes").mkdir(parents=True)
+    (run7 / "gates").mkdir()
+    (run7 / "logs").mkdir()
+    node7 = {"id": "work", "type": "agent", "goal": "orphan, no schema"}
+    (run7 / "graph.json").write_text(json.dumps({"name": "n2nosch", "nodes": [node7]}))
+    lp7 = run7 / "logs" / "work.a1.log"
+    lp7.write_text("Working on the task.\n" + DISC_ERR + "\n\nsession_id: " + N2E_SID + "\n")
+    _orph7 = subprocess.Popen(["true"])
+    _orph7.wait()                       # a pid already dead: the orphan died
+    child7 = {"pid": _orph7.pid, "log_path": str(lp7),
+              "skey": "wf:n2nosch:work#a1", "attempt": 1,
+              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    meta7 = {"_run": run7, "hermes_bin": "/bin/false", "_spawn_n": {},
+             "_procs_lock": threading.Lock(), "_procs": {},
+             "_stop": threading.Event(), "node_timeout": 20}
+    with _env({"HERMES_HOME": str(h7), "HERMES_WF_GATEWAY_SOCK": str(h7 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+        rec7 = wf._adopt_child(meta7, node7, None, child7, None)      # NO schema
+    gs7 = rec7.get("gateway_settlement") or {}
+    for _ in range(50):
+        if gwe.frames:
+            break
+        time.sleep(0.02)
+    _f7 = gwe.frames[0] if gwe.frames else {}
+    check("N2e (F2): a schemaless adopted disconnect capture does NOT commit done — "
+          "it fails with the class (RED at origin/main: status done, the coercion "
+          "laundered the death)",
+          rec7.get("status") == "failed"
+          and rec7.get("error_class") == "viewer_disconnect",
+          str({k: rec7.get(k) for k in ("status", "error_class", "gateway_settlement")}))
+    check("N2e (F2): and the death settles — ONE session.interrupt frame against "
+          "the LIVE row, settled_after_dial (no settlement at origin/main: the "
+          "done commit never reached the leg)",
+          gs7.get("session_id") == N2E_SID and gs7.get("settled") is True
+          and gs7.get("phase") == "settled_after_dial" and len(gwe.frames) == 1
+          and (_f7.get("params") or {}).get("session_id") == N2E_SID,
+          str((gs7, gwe.frames[:1])))
+    c7b = sqlite3.connect(db7)
+    e7 = c7b.execute("select ended_at from sessions where id=?", (N2E_SID,)).fetchone()[0]
+    c7b.close()
+    check("N2e (F2): the row reads terminal in the gateway DB after the leg",
+          e7 is not None, str(e7))
+    gwe.stop()
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
