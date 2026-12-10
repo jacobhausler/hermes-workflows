@@ -1815,5 +1815,100 @@ check("B1 twin (U3, rc observable): the SAME bytes commit partial cap_exhausted 
       str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
 
+# ---- est-sy342.163 item 1 (the #972 MERGE follow-up, surviving mutant M1): ----
+# the decline gate's `(not _dead or _asi)` conjunct is pinned by U5: prose
+# transcript (NO fence, so no declined answer either), core's real print, and a
+# later UNtyped marker, on a schema'd node. The print is demoted (the unknown
+# marker outranks it by position and `unknown` is not a class), `_dead` stays
+# death evidence, and the prose coercion is not a fenced answer — so the gate
+# may not decline: the fall-through commits the classifier's class, `failed
+# unknown`, exactly what run_child's rc!=0 twin commits for the same bytes (no
+# fence, so its answer_schema_invalid rung stays behind the fenced-only accept
+# rule). MEASURED: reverting the conjunct to bare `not _death_print` (mutant
+# M1) keeps forge/main's file at 87/0 — the only shape that moves the term is
+# this one (logs in the receipt). REVERSAL: mutant M1 reddens the adopt leg
+# alone (it commits `failed schema`, the pre-#972 value); the rc twin never
+# consults the print gate. The twin's claim inverts under mutant SERRANY (the
+# rc face's `if serr:` accept rule widened past the fenced-only law), which
+# reddens the twin leg alone.
+U5_CAPTURE = "Working on the task.\n" + DISC_ERR + "\n" + MARKER_UNK + "\n"
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("u5prose", U5_CAPTURE, REQ)
+check("item 1 (U5, adopt face): prose + real print + later untyped marker on a schema'd "
+      "node commits failed unknown through the death path — the decline gate's "
+      "(not _dead or _asi) conjunct pinned (RED under mutant M1: failed schema)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "unknown"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("u5prose", U5_CAPTURE, REQ)
+check("item 1 twin (U5, rc observable): the SAME bytes exit 1 as failed unknown, ONE "
+      "spawn, no settlement, no dial — the reference the adopt leg must match (green "
+      "at forge/main; RED under mutant SERRANY, the unfenced-coercion laundering of "
+      "the rc face)",
+      _spawnsz == 1 and _recz.get("status") == "failed"
+      and _recz.get("error_class") == "unknown"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+# ---- est-sy342.163 item 2 (the #972 MERGE follow-up's face split): the decline ----
+# rung vs a turn-budget verdict. The reviewer's X1/X6 measured forge/main: a
+# declined fence under a cap_exhausted turn report commits `answer_schema_invalid`
+# on the adopt face (the decline rung sits BEFORE the `tclass == "cap_exhausted"`
+# rung) while run_child commits `cap_exhausted` (its budget rung sits before
+# every harvest rung). The third face — the `schema` bucket: unfenced prose, no
+# death print at all (X7) — splits identically. (Prose WITH a real print does
+# NOT split even at forge/main: `_dead` with no fenced answer already refuses
+# the decline there — the conjunct this file's item-1 legs pin.) Cure: the
+# decline may not outrank a TYPED turn-budget verdict — the loop's own reason
+# names the death, and an unharvestable answer is expected collateral of a
+# capped turn — so the decline return falls through to the cap_exhausted rung
+# when (and only when) the turn report typed cap_exhausted. RED at forge/main:
+# the three adopt legs commit answer_schema_invalid / answer_schema_invalid /
+# schema; the three rc twins pin the reference order and are green at
+# forge/main by construction (the rung already precedes there). REVERSAL:
+# mutant TC-ALIGN (the new `tclass != "cap_exhausted"` conjunct dropped from
+# the head tree) reddens exactly the three adopt legs.
+X6_CAPTURE = 'Done.\n```json\n{"other": 1}\n```\n\nsession_id: @SID@\n'
+X7_CAPTURE = "Working on the task.\n" + MARKER_UNK + "\n"
+
+for _tag, _cap in (("x1declcap", U2_CAPTURE), ("x6declcap", X6_CAPTURE),
+                   ("x7prosecap", X7_CAPTURE)):
+    _rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(_tag, _cap, REQ,
+                                                        tclass="cap_exhausted")
+    check(f"item 2 ({_tag}, adopt face): a declined answer under a forced cap_exhausted "
+          "turn report commits failed cap_exhausted — the decline may not outrank the "
+          "loop's own budget verdict (RED at forge/main: the decline rung returned the "
+          "answer-quality class first; mutant TC-ALIGN, the conjunct dropped, redds "
+          "exactly these three adopt legs)",
+          _rec.get("status") == "failed"
+          and _rec.get("error_class") == "cap_exhausted"
+          and str(_rec.get("error", "")).startswith("adopted child hit its turn budget")
+          and "gateway_settlement" not in _rec and not _fr
+          and _term is False and _dterm is False,
+          str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+          + f" frames={len(_fr)} term={_term}")
+
+for _tag, _cap in (("x1declcap", U2_CAPTURE), ("x6declcap", X6_CAPTURE),
+                   ("x7prosecap", X7_CAPTURE)):
+    _recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape(_tag, _cap, REQ,
+                                                                  tclass="cap_exhausted")
+    check(f"item 2 twin ({_tag}, rc observable): the SAME bytes exit 1 as failed "
+          "cap_exhausted, ONE spawn, no dial — run_child's documented budget-first "
+          "order is the reference the adopt face now meets (green at forge/main: the "
+          "rung already precedes on this face)",
+          _spawnsz == 1 and _recz.get("status") == "failed"
+          and _recz.get("error_class") == "cap_exhausted"
+          and "gateway_settlement" not in _recz and not _frz
+          and _termz is False,
+          str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+          + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
