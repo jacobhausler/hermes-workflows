@@ -256,6 +256,39 @@ check("S3 every in-process door writer pins WF_RUNS_ROOT + settings.runs_root", 
 # strip and are unproven under a solo poison run (each #945 B1 red began exactly
 # there). The set may only SHRINK: adopting the helper (or the marker) deletes an
 # entry; a NEW door-launching file not on this list fails here RED.
+#
+# WIDENED BY est-sy342.141 (FU-C): the rule saw ONE route — an in-process
+# act_run/"action":"run" beside a door spec-load — while the class PR #945 closed is
+# "any test that launches a door inherits the caller's identity". Three routes now get
+# read, and the audit states plainly which it freezes per name and which it pins as a
+# measured count:
+#   in-process  act_run( / act_dispatch( / "action": "run" / "action": "dispatch" beside
+#               a door spec-load. Frozen PER NAME below: on this route the poisoned env is
+#               the test's OWN process env, so the exposure is certain, not conditional.
+#   harness     an import of, or a spawn of, a tests/ module that launches a door itself
+#               (fan_door_lib.py, 11-canary.py). Frozen PER NAME: the launch is invisible
+#               to a file-level scan, which is exactly how a new file joins the class
+#               without a reviewer ever seeing a verb. The harness inherits the CALLER's
+#               env, so the exposure belongs to whoever pulled it in.
+#   subprocess  a spawn of `str(BUILD / "wf.py"), "run"|"dispatch"` whose env is built
+#               from os.environ: the child's own launches read the same identity. Measured
+#               at SUBPROC_INHERIT_COUNT files — far too many to freeze by name without
+#               burying the rule in a list — so this route is pinned as a SHRINK-ONLY COUNT
+#               the leg computes, never a number copied into a comment. A new file that
+#               spawns `wf.py` with an inheriting env reddens it; one helper call, or a
+#               filtered spawn env, keeps it green.
+# A spawn env that strips the HERMES_*/WF_* families (measured alongside the count) is
+# clean by construction, and a text scan cannot prove that either way — that is the
+# boundary this comment states instead of pretending to see. A launch verb assembled at
+# runtime (an f-string, a getattr) is the other one. A new route joins _INPROC_LAUNCH or
+# the census regexes and a frozen set.
+#
+# FU-B: the caps turn "may only SHRINK" from prose into a check. Every entry is re-read:
+# it must still exist, must still launch by the route that froze it, and must NOT have
+# quietly adopted the helper — adoption deletes the entry and the cap comes down in the
+# same commit, so the number on screen is always the whole debt. A NEW test file is never
+# eligible to join a set: it calls the helper.
+
 CALLER_SCRUB_LEDGER = {
     "11-canary.py", "11-golden-solo.py", "11-lane-supervisor.py",
     "test_11_door_lane.py", "test_11_integration_claim.py", "test_11_integration_team.py",
@@ -278,18 +311,212 @@ CALLER_SCRUB_LEDGER = {
     "test_run_binding.py", "test_run_context_seed_guard.py", "test_runctx_contract_kg3y.py",
     "test_unlabeled_shelf_l8i.py", "test_wall_invariant_475.py",
 }
-unscrubbed = []
-for p in sorted(HERE.glob("*.py")):
-    if p.name in (Path(__file__).name, "fake_hermes.py", "wf_caller_scrub.py"):
-        continue
-    t = p.read_text(encoding="utf-8", errors="replace")
-    launched = "act_run(" in t or '"action": "run"' in t or "'action': 'run'" in t
-    if ("spec_from_file_location" in t and "__init__.py" in t and launched
-            and "wf_caller_scrub" not in t and "# caller-scrub:" not in t
-            and p.name not in CALLER_SCRUB_LEDGER):
-        unscrubbed.append(p.name)
-check("S6 every door-launching test file scrubs the caller identity (helper, marker, or frozen ledger)",
+CALLER_SCRUB_LEDGER_HARNESS = {
+    "test_11_integration_crash_resume.py",
+    "test_11_integration_golden.py",
+    "test_11_integration_lane_supervisor.py",
+    "test_fan_create_retry_scf34.py",
+    "test_fan_refill_hold_scf34.py",
+    "test_fan_storm_recovery_scf34.py",
+    "test_golden_seat_no_inherited_identity_862.py",
+}
+# est-sy342.141 FU-B: today's debt, frozen (55 in-process, 7 through a harness, 98
+# inheriting subprocess spawns). A new entry reddens the cap leg; paying debt off lowers
+# the cap in the SAME commit.
+CALLER_SCRUB_CAPS = {"in-process": 55, "harness": 7}
+SUBPROC_INHERIT_COUNT = 98
+_INPROC_LAUNCH = ("act_run(", '"action": "run"', "'action': 'run'",
+                  "act_dispatch(", '"action": "dispatch"', "'action': 'dispatch'")
+_SUBPROC_LAUNCH = re.compile(r"""/\s*["']wf\.py["']\s*\)?\s*,\s*["'](?:run|dispatch)["']""")
+_INHERITING_ENV = re.compile(r"""\benv\s*=\s*dict\(\s*os\.environ""")
+_FILTERED_ENV = re.compile(r"""startswith\(\(?\(?[^)]*['"](HERMES_|WF_)""")
+
+
+def _scrubbed(text):
+    return "wf_caller_scrub" in text or "# caller-scrub:" in text
+
+
+def _harnesses(files):
+    """tests/ modules (not test_*.py) that launch a door themselves, by any route: the
+    files that pull them in inherit the exposure."""
+    return sorted(n for n, t in files.items()
+                  if not n.startswith("test_")
+                  and n not in ("fake_hermes.py", "wf_caller_scrub.py")
+                  and (any(s in t for s in _INPROC_LAUNCH) or _SUBPROC_LAUNCH.search(t)))
+
+
+def _harness_pulled(text, harness):
+    """The harness route needs the module IMPORTED or SPAWNED, not merely named: a
+    docstring pointer at a harness is documentation, not exposure."""
+    out = []
+    for name in harness:
+        stem = name[:-3]
+        if re.search(r"(^|\n)\s*(import|from)\s+" + re.escape(stem) + r"\b", text) \
+                or any(name in line
+                       and re.search(r"subprocess|Popen|run_progress_walled|check_call", line)
+                       for line in text.splitlines()):
+            out.append(name)
+    return out
+
+
+def _scrub_audit(files, ledgers=None, caps=None):
+    """(offenders, problems, subproc) over {name: text} for tests/*.py. Pure, so the
+    fixture trees below can prove the audit has teeth without a second checkout."""
+    harness = _harnesses(files)
+    ledgers = ledgers or {"in-process": CALLER_SCRUB_LEDGER,
+                          "harness": CALLER_SCRUB_LEDGER_HARNESS}
+    caps = caps or CALLER_SCRUB_CAPS
+    offenders, problems = [], []
+    for name, text in sorted(files.items()):
+        if name == "test_shelf_isolation_71.py" or _scrubbed(text):
+            continue
+        routes = []
+        if any(s in text for s in _INPROC_LAUNCH) \
+                and "spec_from_file_location" in text and "__init__.py" in text:
+            routes.append("in-process")     # a verb mention without a door load is not a launch
+        if _harness_pulled(text, harness):
+            routes.append("harness")
+        for route in routes:
+            if name not in ledgers[route]:
+                offenders.append(f"{name} ({route})")
+    for route, names in sorted(ledgers.items()):
+        if len(names) > caps[route]:
+            problems.append(
+                f"{route}: {len(names)} entries over the frozen cap {caps[route]} "
+                "— a new launching file calls the helper (tests/wf_caller_scrub.py), it does "
+                "not join the debt list")
+        for n in sorted(names):
+            if n not in files:
+                problems.append(f"{route}: entry {n} does not exist — a set that keeps gone "
+                                "names is not debt, it is noise; delete the entry")
+                continue
+            text = files[n]
+            still = (bool(_harness_pulled(text, harness)) if route == "harness"
+                     else any(s in text for s in _INPROC_LAUNCH))
+            if not still:
+                problems.append(f"{route}: entry {n} no longer launches that way — the set may "
+                                "only SHRINK, delete the entry")
+            if _scrubbed(text):
+                problems.append(f"{route}: entry {n} has already adopted the helper or a marker "
+                                "— adoption DELETES the entry (est-sy342.141 FU-B)")
+    subproc = sorted(n for n, t in files.items()
+                     if n != "test_shelf_isolation_71.py" and not _scrubbed(t)
+                     and _SUBPROC_LAUNCH.search(t) and _INHERITING_ENV.search(t))
+    return offenders, problems, subproc
+
+
+_FILES = {q.name: q.read_text(encoding="utf-8", errors="replace")
+          for q in sorted(HERE.glob("*.py"))}
+unscrubbed, _ledger_problems, _subproc = _scrub_audit(_FILES)
+check("S6 every door-launching test file scrubs the caller identity (helper, marker, or frozen "
+      "ledger) — the in-process and harness routes (est-sy342.118 FU-5, est-sy342.141 FU-C)",
       not unscrubbed, f"unscrubbed: {unscrubbed}")
+check("S6b the frozen ledger may only SHRINK: every entry exists, still launches by its route, "
+      "and has not quietly adopted the helper (est-sy342.141 FU-B)",
+      not _ledger_problems, "\n  ".join(_ledger_problems))
+check("S6b each set sits exactly AT its cap, so the next entry reddens the leg and the number "
+      "on screen is always the whole debt (est-sy342.141 FU-B)",
+      len(CALLER_SCRUB_LEDGER) == CALLER_SCRUB_CAPS["in-process"]
+      and len(CALLER_SCRUB_LEDGER_HARNESS) == CALLER_SCRUB_CAPS["harness"],
+      {"in-process": (len(CALLER_SCRUB_LEDGER), CALLER_SCRUB_CAPS["in-process"]),
+       "harness": (len(CALLER_SCRUB_LEDGER_HARNESS), CALLER_SCRUB_CAPS["harness"])})
+check("S6d the boundary FU-C asked to state is stated as a number that may only SHRINK: "
+      f"{SUBPROC_INHERIT_COUNT} files launch the door as a `wf.py run|dispatch` subprocess "
+      "under an env inherited from os.environ (est-sy342.141 FU-C)",
+      len(_subproc) <= SUBPROC_INHERIT_COUNT,
+      f"{len(_subproc)}: " + ", ".join(n for n in _subproc if n not in CALLER_SCRUB_LEDGER)[:400]
+      + " — one `wf_caller_scrub.scrub_caller_identity()` beside the spec-load, or a filtered "
+        "spawn env, and the count stays where it is")
+
+# The audit's own teeth (FU-C): a fresh file must redden on every frozen route, the clean
+# shapes must stay clean, and a docstring pointer at a harness must cause no false offence.
+# Run through the same function over fixture trees, so narrowing a predicate reddens HERE
+# instead of on the next lane's green suite.
+_LOAD = 'importlib.util.spec_from_file_location("door", BUILD / "__init__.py")'
+_HARNESS = "canary_harness.py"
+_HARNESS_LAUNCH = _LOAD + '\ndoor.act_run({"graph": G})\n'
+_teeth_cases = (
+    ("in-process act_run", _LOAD + '\ndoor.act_run({"graph": G})\n', "in-process"),
+    ("in-process act_dispatch — the verb #955 launched with",
+     _LOAD + '\ndoor.act_dispatch({"graph": G})\n', "in-process"),
+    ("the action:run wire form",
+     _LOAD + '\nhandle({"action": "run", "graph": G})\n', "in-process"),
+    ("the action:dispatch wire form",
+     _LOAD + '\nhandle({"action": "dispatch", "graph": G})\n', "in-process"),
+    ("an imported launching harness",
+     "import " + _HARNESS[:-3] + " as lib\nlib.run_it()\n", "harness"),
+    ("a spawned launching harness",
+     'subprocess.run([sys.executable, str(ROOT / "tests" / "' + _HARNESS + '")])\n', "harness"),
+    ("a launch by a SHARED MODULE nobody imports yet", _HARNESS_LAUNCH, "in-process"),
+)
+_teeth_missed = []
+for _label, _body, _route in _teeth_cases:
+    _fx = {_HARNESS if _label.startswith("a launch by") else "test_fresh_lane.py": _body}
+    if _route == "harness" and not _label.startswith("a launch by"):
+        _fx[_HARNESS] = _HARNESS_LAUNCH      # the shared module that makes it a route
+    _got = _scrub_audit(_fx)[0]
+    if not any(n.startswith("test_fresh_lane." if not _label.startswith("a launch by")
+                           else _HARNESS) and f"({_route})" in n for n in _got):
+        _teeth_missed.append(_label)
+_clean_cases = {
+    "helper": _LOAD + "\nimport wf_caller_scrub\nwf_caller_scrub.scrub_caller_identity()\n"
+                      'door.act_run({"graph": G})\n',
+    "marker": _LOAD + "\n# caller-scrub: the spawn env drops HERMES_SESSION_ID\n"
+                      'door.act_run({"graph": G})\n',
+    "docstring-only": "# the law map lives in tests/" + _HARNESS + "\n",
+}
+_clean_fail = []
+for _label, _body in _clean_cases.items():
+    _fx = {f"test_clean_{_label}.py": _body}
+    if _label == "docstring-only":
+        _fx[_HARNESS] = _HARNESS_LAUNCH
+    for _n in _scrub_audit(_fx)[0]:
+        if _n.startswith(f"test_clean_{_label}."):
+            _clean_fail.append(f"{_label}: {_n}")
+check("S6c the audit has teeth: a fresh file reddens on every launch route, so the rule is as "
+      "broad as the class (est-sy342.141 FU-C)", not _teeth_missed,
+      "invisible routes: " + ", ".join(_teeth_missed) + " — a route the audit cannot see is a "
+      "file the next lane meets as a mystery failure")
+check("S6c …and the clean shapes stay clean: the helper call, the marker, and a docstring "
+      "pointer at a launching harness", not _clean_fail, f"false offences: {_clean_fail}")
+
+# FU-B's own teeth: the three ledger assertions must each fire on the mutation they claim
+# to catch. Driven through the same function over a one-entry fixture ledger, so the law
+# is tested rather than asserted.
+_ONE_LAUNCH = _LOAD + '\ndoor.act_run({"graph": G})\n'
+_LEDGER_TEETH = []
+
+
+def _expect(expect, files, ledgers, caps, why):
+    probs = _scrub_audit(files, ledgers, caps)[1]
+    hit = any(expect in p for p in probs) if expect else not probs
+    if not hit:
+        _LEDGER_TEETH.append(f"{why} — expected {expect!r}, got {probs}")
+
+
+_expect(None, {"test_one.py": _ONE_LAUNCH},
+        {"in-process": {"test_one.py"}, "harness": set()},
+        {"in-process": 1, "harness": 0}, "a paid-off ledger stays silent")
+_expect("does not exist", {"test_one.py": _ONE_LAUNCH},
+        {"in-process": {"test_one.py", "test_ghost.py"}, "harness": set()},
+        {"in-process": 2, "harness": 0}, "an entry whose file is gone reddens")
+_expect("over the frozen cap", {"test_one.py": _ONE_LAUNCH, "test_newcomer.py": _ONE_LAUNCH},
+        {"in-process": {"test_one.py", "test_newcomer.py"}, "harness": set()},
+        {"in-process": 1, "harness": 0}, "a 56th entry reddens")
+_expect("no longer launches",
+        {"test_one.py": "print('the launch moved elsewhere')\n"},
+        {"in-process": {"test_one.py"}, "harness": set()},
+        {"in-process": 1, "harness": 0}, "an entry that stopped launching reddens")
+_expect("adopted the helper", {"test_one.py": _ONE_LAUNCH + "import wf_caller_scrub\n"},
+        {"in-process": {"test_one.py"}, "harness": set()},
+        {"in-process": 1, "harness": 0}, "an entry that adopted the helper reddens")
+_expect("over the frozen cap",
+        {"test_harness_user.py": "import lib_h\n", "lib_h.py": _ONE_LAUNCH},
+        {"in-process": set(), "harness": {"test_harness_user.py"}},
+        {"in-process": 0, "harness": 0}, "the harness set is capped the same way")
+check("S6c …and the ledger assertions have teeth: a ghost entry, an added entry, a silent "
+      "entry and an adopted entry each redden the leg (est-sy342.141 FU-B)",
+      not _LEDGER_TEETH, "; ".join(_LEDGER_TEETH))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
