@@ -17396,6 +17396,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _pv = pump()
             if _pv in ("stopped", "reloaded", "budget_exhausted"):
                 return _pv
+            if _pv == "serve_hold":
+                # est-sy342.77 B1 (HOLD 7580849902): a deferred SELF-SERVE hold
+                # became servable while THIS park polls, and a pump pass may not
+                # serve it (est-sy342.31: no service from pump mode, no nested
+                # park) — so unwind the park instead of burning the deadline.
+                # The gate stays `pending`: the caller's `continue` re-derives,
+                # the pass-head re-entry serves the hold, and this gate's next
+                # park takes the `_repark` anchor below — the unwind costs this
+                # park's own elapsed window, never a fresh one.
+                return "released"
             if node_rec(run, gate, byid)[0] != "pending":
                 return "released"   # settled out-of-band; top of loop re-derives
         if hold and ht is None and pump is None:
@@ -18777,7 +18787,18 @@ def main(run_id):
         # (the pick's hold branch re-marks it every pass).
         if _retired_after_sample():
             continue
-        if _deferred_holds and not pump_mode:
+        # est-sy342.77 B1 (HOLD 7580849902): the re-entry also runs on a PUMP
+        # pass, but only to UNWIND, never to serve — and only while the pump is
+        # inside a machine gate's park (`_parked_gates` non-empty, which is
+        # exactly "some wait gate is polling right now"). A machine gate that
+        # parks WITH the pump around a deferred hold re-enters this pass-head
+        # arm on every poll and never reaches the service point at all, so a
+        # hold that has become servable mid-park starves to the gate's deadline
+        # (the live-sibling interleaving: leg T). Inside a HOLD's own pump park
+        # the arm stays closed: that park serves itself at its own expiry, and
+        # unwinding it would re-park over the same hold (the pick re-adds it
+        # every pass) for churn, never for service.
+        if _deferred_holds and (not pump_mode or _parked_gates):
             _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
                           and states[n["id"]] == "pending"
                           and not _live_ids.get(n["id"])
@@ -18832,6 +18853,14 @@ def main(run_id):
             if _dh is not None and (not _live() or _relax) \
                     and not _pre_maybe \
                     and (_selfserve or _pick_gate is None):
+                if pump_mode:
+                    # Same service predicate, pump scope: the ONLY legal action
+                    # is to hand the run back to the outer pass, which park_gate
+                    # does on this verdict. A plain hold can never reach here on
+                    # a pump pass — `_pick_gate` counts the very gate whose park
+                    # is pumping, so the last conjunct reads False unless the
+                    # deferred hold resolves without the operator.
+                    return "serve_hold"
                 _deferred_holds.discard(_dh["id"])
                 _ans = gate_answer_valid(run, _dh, rs.byid)
                 if _ans is not None:
