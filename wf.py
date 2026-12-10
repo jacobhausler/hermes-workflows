@@ -3470,9 +3470,14 @@ def _gate_hold_staleness(run, key, node, graph):
         (wfcommon.gate_answer_valid — the door's release record, the gate's
         own liveness predicate; an amend invalidates a stale answer, so a
         re-held gate stays live);
-      * a committed terminal verdict: runner_exit.json on disk (the durable
-        close stamp; a resume boot deletes it), or the newest lifecycle fact
-        in the bounded events tail being run.done/run.failed/run.partial
+      * a committed terminal verdict: a runner_exit.json whose `reason` is
+        terminal under `_terminal_status` (the durable close stamp; est-
+        sy342.144 FU-d folded this arm off the bare existence predicate —
+        a `held at <gate>` park leaves the file beside a LIVE hold and an
+        unparseable record names no verdict, so both read live, in lockstep
+        with the spool fold's `_exit_reason_terminal` mirror; a resume boot
+        deletes the file), or the newest lifecycle fact in the bounded
+        events tail being run.done/run.failed/run.partial
         (a run.resumed or gate answer event after it means the run is live
         again — the tail adjudicates by the NEWEST fact, not by presence).
     """
@@ -3493,7 +3498,8 @@ def _gate_hold_staleness(run, key, node, graph):
             ans = wfcommon.gate_answer_valid(run, gdef, byid)
             if isinstance(ans, dict):
                 return (f"gate_hold_stale=superseded_at_{ans.get('at') or '?'}")
-        if (run / "runner_exit.json").exists():
+        _exit_doc = jload(run / "runner_exit.json", None)
+        if isinstance(_exit_doc, dict) and _terminal_status(_exit_doc.get("reason")):
             return "gate_hold_stale=run_terminal"
         for ev in reversed(wfcommon.tail_events(run, limit=400)):
             e = ev.get("event") if isinstance(ev, dict) else None
