@@ -666,6 +666,19 @@ check("FU-3 read: a budget_exhausted verdict whose run.partial is TRAILED by ano
       and [x.get("pruned") for x in st.get("skip_ledger") or []] == ["go"],
       f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
 
+# ---------- 18. est-sy342.131 FU-6: EOF hygiene for the ledger family ----------
+# All three skip-ledger test files shipped from #947 with no trailing newline
+# (the re-review's FU-6, "the ledger file still has no trailing newline"). A
+# missing final newline is cheap to lose again and costs the next editor a
+# spurious `\ No newline at end of file` marker on its diff, so pin the bytes:
+# one leg per file, and stripping any of them reds HERE.
+for _eof in (Path(__file__).resolve(),
+             HERE / "test_skip_ledger_examples_light_sy342_123.py",
+             HERE / "test_skip_ledger_examples_heavy_sy342_123.py"):
+    _tail = _eof.read_bytes()[-24:]
+    check(f"FU-6 EOF: {_eof.name} ends with a trailing newline", _tail.endswith(b"\n"),
+          _tail.hex())
+
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)

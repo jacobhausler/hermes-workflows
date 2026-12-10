@@ -262,6 +262,15 @@ check("hold 2 in the `when` reader too: the same path stays absent, so the branc
 check("`output` is NOT in the closed meta record-key set, so `meta.<fan>.output.items` is "
       "not a served compatibility path on any pin (the meta contract stays closed here)",
       "output" not in wfcommon.META_RECORD_KEYS, str(sorted(wfcommon.META_RECORD_KEYS)))
+# ---- est-sy342.131 FU-6: the scratch this test makes, this test un-makes ----
+# Every artifact the file writes lives under HOME (HERMES_HOME with its
+# state.db, WF_RUNS_ROOT's run dirs, both fake logs), so HOME's removal is this
+# file's own duty: the origin/main bytes left one `wf-fan42-*` tree per run in
+# TMPDIR forever (measured: `wf-fan42-zoyurhsi` left behind by a green run).
+# The leg below runs AFTER the removal, so a file that stops cleaning reds.
+shutil.rmtree(HOME, ignore_errors=True)
+check("FU-6 hygiene: the test's own wf-fan42-* scratch is gone at exit",
+      not HOME.exists(), str(HOME))
 
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)
