@@ -1,32 +1,116 @@
 #!/usr/bin/env python3
-"""Print the versions of a Forgejo generic package older than a day (est-mwm7b).
+"""Print the ledger-ledger versions the forge still holds for NAME, oldest page first.
 
-`gates` on the Forgejo CI lane keeps each run's shard ledgers in the forge's
-generic package registry (package hw-ci-ledgers, version = run id) and drops
-them when green. This picks what a red or abandoned run left behind, so the
-store stays bounded. Input: the JSON list from GET /api/v1/packages/<owner>.
-Stdlib only.
+est-mwm7b.1 F3: the forge's package-version list is paged, and one page is the
+forge's page size, not the size of the store — so fetch pages until one comes
+back empty. That is also what makes the sort order harmless: the sweep does not
+depend on the stale entries being on page 1. The order is ASSUMED (newest
+first, the assumption main's single-page curl already made) and this lane makes
+no live forge call to verify it.
+
+A page that cannot be read (404, timeout, not JSON) prints one stderr line
+naming the URL and ends the sweep with what it has, as main's `|| exit 0` did:
+a dead forge is not a CI failure, it is a ledger nobody sweeps — but it is not
+allowed to be invisible either. The DELETE legs stay in the workflow, which is
+where the forge token is already scoped.
 """
-import datetime as dt
+# ruff: allow
+import argparse
 import json
 import sys
+import urllib.request
+from datetime import datetime, timezone
 
-MAX_AGE = dt.timedelta(days=1)
+MAX_AGE_S = 86400
+PAGE_LIMIT = 50
+MAX_PAGES = 30
+
+
+def _created(row):
+    """the row's created_at, or None when it is missing or unreadable."""
+    raw = row.get("created_at") or ""
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
 
 
 def stale(rows, name, now):
+    """versions of `name` in one page's rows that are older than a day.
+
+    `rows` is the forge's package-version list (or None: an unreadable forge is
+    an empty sweep, not a red gate)."""
     out = []
     for row in rows or []:
-        if row.get("name") != name or not row.get("created_at"):
+        if not isinstance(row, dict) or row.get("name") != name:
             continue
-        made = dt.datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
-        if now - made > MAX_AGE:
-            out.append(str(row["version"]))
+        when = _created(row)
+        ver = row.get("version") or ""
+        if when is None or not ver:
+            continue
+        if (now - when).total_seconds() > MAX_AGE_S:
+            out.append(ver)
     return out
 
 
+def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
+    """One page of the forge's package list under `api`
+    ($SERVER/api/v1/packages/<owner>): the ListPackages route
+    GET {api}?type=generic&q={name}&page={page}&limit={limit}. Forgejo serves
+    the list only at the owner collection — routers/api/v1/api.go has no GET
+    at /{type}/{name} — and `q` is a substring filter, so `stale()` keeps the
+    exact-name rows. A page that cannot be read prints one stderr line naming
+    the URL and re-raises: a dead route is visible in the job log, and the
+    sweep still fails open."""
+    url = f"{api.rstrip('/')}?type=generic&q={name}&page={page}&limit={limit}"
+    req = urllib.request.Request(url)
+    if token:
+        req.add_header("Authorization", f"token {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - the api base is the workflow's own forge URL
+            return json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError) as err:
+        print(f"ledger_sweep: page {page} unreadable at {url}: {err}", file=sys.stderr)
+        raise
+
+
+def stale_versions(fetcher, name, now=None, max_pages=MAX_PAGES):
+    """Versions to drop, paging `fetcher(page) -> rows` until a page comes back
+    empty. Deduplicated by version string, so a forge that ignores the `page`
+    parameter terminates on the repeated page instead of looping forever;
+    `max_pages` is the outer bound, and reaching it warns instead of silently
+    under-reporting."""
+    now = datetime.now(timezone.utc) if now is None else now
+    seen, out = set(), []
+    for page in range(1, max_pages + 1):
+        try:
+            rows = fetcher(page)
+        except (OSError, ValueError):
+            break
+        if not rows:
+            return out
+        for ver in stale(rows, name, now):
+            if ver not in seen:
+                seen.add(ver)
+                out.append(ver)
+    else:
+        print(f"ledger_sweep: stopped at page {max_pages}; the list may hold "
+              f"versions that were not swept", file=sys.stderr)
+    return out
+
+
+def main(argv=None, fetcher=None, now=None, out=None):
+    ap = argparse.ArgumentParser(prog="ledger_sweep.py")
+    ap.add_argument("--api", required=True,
+                    help="the forge's package base, $SERVER/api/v1/packages/<owner>")
+    ap.add_argument("--name", required=True, help="the ledger package name")
+    ap.add_argument("--token", help="the forge token for the list call (the workflow's $FJ)")
+    args = ap.parse_args(argv)
+    if fetcher is None:
+        fetcher = lambda page: _fetch_page(args.api, args.name, page, args.token)  # noqa: E731
+    print("\n".join(stale_versions(fetcher, args.name, now)), file=out or sys.stdout)
+    return 0
+
+
 if __name__ == "__main__":
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        rows = json.load(fh)
-    for version in stale(rows, sys.argv[2], dt.datetime.now(dt.timezone.utc)):
-        print(version)
+    sys.exit(main())

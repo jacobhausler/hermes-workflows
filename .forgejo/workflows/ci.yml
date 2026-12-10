@@ -14,9 +14,10 @@
 # - 16 shard lanes, not 8. The suite is serial within a lane and the lanes are
 #   its only parallelism (suite.py header), so wall clock ~ setup + suite/N.
 # - No setup-* or clone/install steps: hw-ci bakes python 3.14, node 22, uv, gh
-#   and the pinned core. Every job asserts the image's baked pin
+#   and the pinned core. Every job that runs tests asserts the image's baked pin
 #   (/etc/hwci-hermes-pin) equals the HERMES_PIN in .github/workflows/ci.yml, so
-#   a re-pin without a rebuild is red instead of testing a stale core.
+#   a re-pin without a rebuild is red instead of testing a stale core. (`gates`
+#   runs no tests, so it does not assert it.)
 # - No hosted actions at all: checkout is a plain exact-sha git fetch, and the
 #   shard ledgers travel through the forge's own generic package registry
 #   (hw-ci-ledgers/<run id>/shard-N.tgz), because a run's jobs can land on
@@ -206,8 +207,9 @@ jobs:
         run: |
           set -u
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
-          curl -fsS -H "Authorization: token $FJ" "$API?type=generic&q=$LEDGERS&limit=50" > pkgs.json || exit 0
-          python3 .forgejo/scripts/ledger_sweep.py pkgs.json "$LEDGERS" \
+          # The helper pages the list itself until a page comes back empty: one
+          # page is the forge's page size, not the size of the store.
+          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" --token "$FJ" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
               done
