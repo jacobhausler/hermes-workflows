@@ -142,8 +142,9 @@ for every frame now carries `browser_product`, and a `motion_probe`
   walk descends grouped rules — a flat scan reads the guard as an empty sheet and reports dropped rules that exist. Round 2 measured: staged
   on the fleet LANDING, 21 was again a byte-copy of 01 (the landing carries no admitted animator), so the frame stages the HELD record — the
   held card's live `wf-attention` pull plus the canvas instrument row stating the budget. Three measured probe facts: the instrument row is
-  sticky BELOW the fold of a record taller than the viewport (y1183 in 1000), so the frame flagged `instrument` scrolls it in and the row
-  carries `instrument_scrolled`; `declared` reads the `animation` shorthand because CSSOM hides the longhands of a var()-substituted shorthand;
+  sticky BELOW the fold of a record taller than the viewport (y1183 in 1000, landing at y866 after the scroll), so the frame flagged
+  `instrument` scrolls the PAINTED copy in (a hidden drawer twin sits at rect 0,0 — text match alone scrolls nothing) and the row
+  carries `instrument_scrolled` ({y, inView} measured at capture); `declared` reads the `animation` shorthand because CSSOM hides the longhands of a var()-substituted shorthand;
   and the probe runs 1.2 s after `__fxReady`, because the record surface mounts asynchronously after the ladder's row click and probing at the
   ready instant reports an empty DOM on the frames whose screenshot holds the canvas. What one still cannot show is the budget NUMBER
   moving over time — that receipt is round 5's timed two-frame pair.

@@ -315,9 +315,11 @@ for (const f of FRAMES) {
     // the viewport (measured at y1183 in a 1000 viewport). Scrolling it into
     // view is part of the scene, the same as a row click: the shot then
     // carries what its notes claim — the instrument row and the live admitted
-    // animation together.
+    // animation together. The pick must be a PAINTED copy (the drawer keeps a
+    // hidden span with the same words at rect 0,0 — finding the first match
+    // scrolled nothing); the manifest records where the row landed.
     if (f.instrument) {
-      instrumentScrolled = await evalJson(`(() => { const el = [...document.querySelectorAll('span')].find(e => (e.textContent || '').indexOf('active / ') >= 0); if (el) el.scrollIntoView({ block: 'end' }); return !!el })()`)
+      instrumentScrolled = await evalJson(`(() => { const els = [...document.querySelectorAll('span')].filter(e => (e.textContent || '').indexOf('active / ') >= 0); const el = els.find(e => { const b = e.getBoundingClientRect(); return b.width > 0 && b.height > 0 }); if (!el) return null; el.scrollIntoView({ block: 'end' }); const r = el.getBoundingClientRect(); return { y: Math.round(r.y), inView: r.y >= 0 && r.bottom <= window.innerHeight } })()`)
       await new Promise(r => setTimeout(r, 150))
     }
     probe = JSON.parse(await evalJson(PROBE))
