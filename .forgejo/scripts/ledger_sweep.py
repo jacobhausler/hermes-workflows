@@ -61,6 +61,19 @@ def stale(rows, name, now):
     return out
 
 
+def _redact(text, token):
+    """est-mwm7b.22: a CR/LF-bearing token dies in http.client's header
+    validation with ValueError('Invalid header value ...'), whose repr carries
+    the bytes repr-escaped — scrub the token (both forms) before the stderr
+    line, which names the page and the URL, never the value. Values under 4
+    chars are test fixtures, not secrets; a None token means no header was
+    ever added."""
+    if token and len(token) >= 4:
+        for form in (token, ascii(token).strip("'\"")):
+            text = text.replace(form, "<redacted>")
+    return text
+
+
 def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
     """One page of the forge's package list under `api`
     ($SERVER/api/v1/packages/<owner>): the ListPackages route
@@ -82,7 +95,8 @@ def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
         with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - the api base is the workflow's own forge URL
             return json.loads(resp.read().decode("utf-8"))
     except (OSError, ValueError) as err:
-        print(f"ledger_sweep: page {page} unreadable at {url}: {err}", file=sys.stderr)
+        print(f"ledger_sweep: page {page} unreadable at {url}: "
+              f"{type(err).__name__}: {_redact(str(err), token)}", file=sys.stderr)
         raise
 
 
