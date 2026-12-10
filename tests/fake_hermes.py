@@ -287,6 +287,13 @@ if _FAKE_MODE == "effect_once":
     print("```json\n" + json.dumps({"result": "ok", "goal": q.splitlines()[0]}) + "\n```", flush=True)
     sys.exit(0)
 if _FAKE_MODE == "transport":      # stable marker oneline the runner can pin (oneshot escalation shape)
+    # est-sy342.122: FAKE_TRANSPORT_HOLD=<sec> keeps the child alive BEFORE the
+    # death line so a pin can land a SIGKILL between a ladder rung's respawn
+    # and the runner's next save (the lost-increment seam). Default 0 leaves
+    # every existing pin byte-identical.
+    _tth = float(os.environ.get("FAKE_TRANSPORT_HOLD") or 0)
+    if _tth:
+        time.sleep(_tth)
     print("Warning: Unknown toolsets: bogus")
     print("hermes -z: agent failed: openai.APIConnectionError. Connection error.")
     sys.exit(2)

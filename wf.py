@@ -5865,7 +5865,21 @@ def _retry_window_load(run):
     v = jload(run / RETRY_WINDOW_FILE, {})
     return v if isinstance(v, dict) else {}
 
-def _retry_window_save(run, key, deadline, attempts, entries=None):
+def _retry_window_save(run, key, deadline, attempts, entries=None, base=None):
+    """Persist one node's window. est-sy342.122: the entry also carries
+    `base` — the SPAWN NUMBER of the attempt whose death opened this window,
+    which the caller knows at its first save for the key. The spawn-log floor
+    that outranks a SIGKILL-lost increment (`_window_proven_respawns`) is
+    measured FROM that base, so a spawn made outside the current window can
+    never be billed against this window's grants: the logs survive a `redrive`
+    and a watchdog reap (est-hls8y) while both drop the grant ledger (P40), and
+    a lifetime-wide floor would refuse the fresh ladder a re-drive exists to
+    hand out (hosted reds: `gates` shards 4/5 at 4d827d0c —
+    test_fan_redrive_preserve_sy342_40 X2/X3, test_fan_storm_recovery_scf34
+    ACCEPT(4c)). The base rides UNCHANGED on every later save of a live window,
+    the heal-saves included; an entry whose ledger reads attempts <= 0 is a
+    CLOSED generation (the P40 zeroing), so the next open re-stamps it. A
+    legacy entry with no `base` stays floorless — the pre-PR behavior."""
     if key is None or run is None:
         return
     with _WINDOW_LOCK:
@@ -5873,8 +5887,20 @@ def _retry_window_save(run, key, deadline, attempts, entries=None):
         # est-9qhpf (B1): the ledger rides the clock — the entries persisted
         # here are what a refusal boot commits as attempts_log, so the
         # record-vs-ledger agreement (est-ja41) survives the restart seam.
-        w[key] = {"deadline": float(deadline), "attempts": int(attempts),
-                  "log": list(entries or [])}
+        cur = w.get(key)
+        cur = cur if isinstance(cur, dict) else {}
+        cur_a, cur_b = cur.get("attempts"), cur.get("base")
+        # Carry the base only across a window that still holds the grant it was
+        # opened with; attempts <= 0 says a generation boundary zeroed the
+        # ledger, which is the P40 verdict that the old grants (and the logs
+        # they left) are no longer this window's debt.
+        live = type(cur_a) is int and cur_a > 0 and type(cur_b) is int
+        b = cur_b if live else (base if type(base) is int else None)
+        entry = {"deadline": float(deadline), "attempts": int(attempts),
+                 "log": list(entries or [])}
+        if b is not None:
+            entry["base"] = b
+        w[key] = entry
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
         os.replace(tmp, run / RETRY_WINDOW_FILE)
@@ -5896,6 +5922,38 @@ def _retry_window_clear(run, key):
                 (run / RETRY_WINDOW_FILE).unlink()
             except OSError:
                 pass
+
+def _window_proven_respawns(run, node_id, index, entry):
+    """est-sy342.122: the respawn count a restart may TRUST — the spawns the
+    run's own log files prove UNDER THE CURRENT WINDOW: the highest spawn
+    number on disk, minus the window's `base` (the spawn number of the attempt
+    whose death opened it), never below 0. est-hls8y's floor is the same ground
+    truth the spawn-number allocator uses. The window file's `attempts` counts
+    respawns GRANTED and is persisted BEFORE the sleep that precedes the respawn
+    it grants; a SIGKILL between that respawn's Popen and the next rung's save
+    leaves disk state that undercounts actual spawns by one — on disk
+    indistinguishable from an unfilled grant. A boot seeding from the file
+    alone then fulfills the phantom-unfilled grant AND its ladder grants one
+    more: a 4th spawn against cap 3 (field: hosted run 48413931506 attempt 1;
+    measured 2/41 serial hermetic laps at main tip fa2b357e, attributed to the
+    resumed boot's post-grant re-spawn). A pre-exec denial that opened its log
+    counts as made — the seed never undercounts toward over-spawning; the bias
+    is under-grant, the same direction as the est-9qhpf refusal.
+    NO floor — 0 — when there is no entry, when the entry is legacy (no
+    `base`), or when it holds no live grant (`attempts` <= 0): the P40
+    generation reset zeroes the ledger while the previous drive's logs survive,
+    and those logs say nothing about how many respawns THIS window has spent.
+    Subtracting a base is what keeps the floor a WINDOW bound; a floor counted
+    over the node's whole lifetime is what made `redrive` refuse (hosted reds
+    at 4d827d0c: test_fan_redrive_preserve_sy342_40 X2/X3,
+    test_fan_storm_recovery_scf34 ACCEPT(4c))."""
+    if not isinstance(entry, dict):
+        return 0
+    base, attempts = entry.get("base"), entry.get("attempts")
+    if type(base) is not int or type(attempts) is not int or attempts <= 0:
+        return 0
+    hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
+    return max(0, hi - base) if hi >= 0 else 0
 
 def _retry_window_keep(meta, wkey, r):
     """est-9ceqc: the window survives iff the node settled on the same
@@ -5935,8 +5993,24 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         return None
     if first_sighting and node is not None:
         seed = d.get("attempts")
+        seed = seed if type(seed) is int and seed > 0 else 0
         cap = _retry_caps(node)[0]
-        if type(seed) is int and seed >= cap:
+        # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
+        # lost an increment between a rung's respawn and the next save — heal
+        # the file and refuse on the proven count, so the boot neither fulfills
+        # a phantom-unfilled grant nor lets its ladder re-grant it. The floor
+        # counts only the spawns the logs prove UNDER this window (highest
+        # spawn number minus the entry's `base`), so a `redrive` — which drops
+        # the grant ledger and keeps the logs (est-hls8y/P40) — still gets its
+        # full fresh ladder. A legacy entry without `base` gets no floor.
+        proven = _window_proven_respawns(meta["_run"], node_id, index, d)
+        if proven > seed:
+            _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
+                               proven, entries=d.get("log"),
+                               base=d.get("base"))
+            d = {**d, "attempts": proven}
+            seed = proven
+        if seed >= cap:
             return d          # spent lifetime cap: the caller must not spawn
     deadline = d.get("deadline")
     if not isinstance(deadline, (int, float)) or isinstance(deadline, bool) \
@@ -14070,6 +14144,37 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     if isinstance(_seed, dict) and type(_seed.get("attempts")) is int \
             and _seed["attempts"] > 0:
         ladder_attempts = _seed["attempts"]
+    # est-sy342.122: the spawn-log floor outranks the file. A SIGKILL between a
+    # rung's respawn (already Popen'd, counted GRANTED by the pre-sleep save)
+    # and the next rung's save leaves the file one below the spawns that
+    # happened; seeding from the file alone lets a resumed boot grant the rung
+    # the dead boot already spent. Heal the file to the proven count so every
+    # later reader agrees. The floor counts ONLY the spawns made under the
+    # current window (highest spawn number minus the entry's `base`), so the
+    # previous drive's logs — which outlive a `redrive`, est-hls8y — never
+    # refuse a fresh ladder; a legacy entry without `base` gets no floor.
+    # `_win_base` is the spawn number of the attempt whose death opened THIS
+    # ladder: the base `_retry_window_save` stamps when this ladder opens the
+    # entry (and re-stamps when a P40 generation reset zeroed it); while the
+    # window is live the save carries the stamped value and ignores this one.
+    _win_base = r.get("spawn")
+    if type(_win_base) is not int:
+        # Only hand-built records lack the spawn stamp; there, the log floor AT
+        # LADDER ENTRY is the dying attempt's own number (the ladder has not
+        # respawned yet), which is what a base is. No logs at all -> no base,
+        # which is the floorless (pre-PR) shape.
+        _fb = _spawn_floor_from_logs(run, {"id": str(ev_kw.get("node"))},
+                                     ev_kw.get("index"))
+        _win_base = _fb if _fb >= 0 else None
+    if wkey:
+        _proven = _window_proven_respawns(run, str(ev_kw.get("node")),
+                                          ev_kw.get("index"), _seed)
+        if _proven > ladder_attempts:
+            _retry_window_save(run, wkey,
+                               (_seed or {}).get("deadline", time.time()),
+                               _proven, entries=(_seed or {}).get("log"),
+                               base=_win_base)
+            ladder_attempts = _proven
     while (r.get("status") == "failed" and r.get("error_class") in _RETRYABLE_CLASSES
            and ladder_attempts < cap):
         if meta["_stop"].is_set():
@@ -14127,7 +14232,8 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
             **({"owner_turn": ot_proof} if ot_proof else {}))
         deadline = time.time() + delay
         _retry_window_save(run, wkey, deadline, ladder_attempts,
-                           entries=attempts_log)   # est-9ceqc (+ est-9qhpf ledger)
+                           entries=attempts_log,      # est-9ceqc (+ est-9qhpf ledger)
+                           base=_win_base)            # est-sy342.122 (window floor base)
         while time.time() < deadline:
             if meta["_stop"].is_set():
                 break
@@ -14164,6 +14270,16 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
         r["owner_turn"] = ot_proof   # est-sy342.102 F3: the proof is true of the
                                      # RUN — the merged record carries it, as the
                                      # bounded ladder's winner record does
+    # est-sy342.122: a floor-seeded spent cap runs ZERO rungs here — the deaths
+    # this boot never laddered would leave the record `attempts` at the raw
+    # spawn count with an empty ledger (the disease est-9qhpf I2 named for the
+    # refusal shape, arriving through the ladder instead). Carry the persisted
+    # ledger — the healed count and the log entries agree with the run's own
+    # logs. A legacy entry without `log` stays honestly empty (same law as
+    # _window_spent_record's docstring).
+    if not attempts_log and ladder_attempts > 0 and isinstance(_seed, dict) \
+            and _seed.get("log"):
+        attempts_log = list(_seed["log"])
     _merge_attempts(r, attempts_log)
     # est-ja41: transport_exhausted is the LADDER's own verdict — "this
     # ladder spent its respawns on the same dead model". An inherited park
