@@ -34,6 +34,14 @@ window file at BOTH count consumers — the boot-side lifetime-cap gate and the
 transient ladder's entry seed — and the file is healed so every later reader
 agrees. Integration case 2 forces that exact window deterministically with
 FAKE_TRANSPORT_HOLD, and case 3 pins the refusal face one boot deeper.
+The floor is a WINDOW bound, not a lifetime one: the entry stamps `base` (the
+spawn number of the attempt whose death opened the ladder) and the proven count
+is the highest spawn number minus that base. The logs outlive a `redrive`
+(est-hls8y) while the redrive drops the grant ledger (P40), so a lifetime floor
+bills a re-driven drive for its predecessor's spawns and refuses its first
+spawn — the hosted reds at 4d827d0c (test_fan_redrive_preserve_sy342_40 X2/X3,
+test_fan_storm_recovery_scf34 ACCEPT(4c)). Case 4 pins the other side of that
+law: a node that spent its cap, redriven, gets its FULL fresh ladder.
 
 Plain script, no pytest: exits non-zero on the first red.
 """
@@ -375,6 +383,76 @@ check("L4c the refusal settles transport_exhausted with lifetime count 3 and the
       rec3.get("error_class") == "transport_exhausted" and rec3.get("attempts") == 3
       and len(rec3.get("attempts_log") or []) >= 1,
       json.dumps({k: rec3.get(k) for k in ("error_class", "attempts")}))
+
+# ---------- integration case 4 (est-sy342.122): a REDRIVEN node gets its full
+# fresh ladder. The other side of the floor law: a node that spent its cap, then
+# goes through the engine's own `redrive` verb, must re-spawn the WHOLE ladder.
+# The redrive drops the grant ledger at the runner-generation boundary (P40:
+# "grants die with the generation") and keeps the spawn logs verbatim
+# (est-hls8y), so a floor counted over the node's lifetime bills the fresh drive
+# for its predecessor's spawns and refuses its FIRST spawn — which is what made
+# hosted `gates` red at 4d827d0c on test_fan_redrive_preserve_sy342_40 (X2/X3)
+# and test_fan_storm_recovery_scf34 (ACCEPT(4c)). Subtracting the window's
+# `base` is the cure; a mutation that drops the base (lifetime floor) reddens
+# R2/R3 here.
+r4 = mk("est9c-redrive", [{"id": "a", "type": "agent", "goal": "G"}],
+        retry_backoff=[0.3, 0.3])
+env4 = runner_env()
+subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "est9c-redrive"],
+               env=env4, capture_output=True, text=True, timeout=120)
+logs4 = spawn_logs(r4)
+win4 = json.loads((r4 / "retry-window.json").read_text())
+check("R0 the first drive spent its cap (3 spawns) and stamped the window's base "
+      "at the spawn whose death opened the ladder",
+      [l.name for l in logs4] == ["a.a0.log", "a.a1.log", "a.a2.log"]
+      and win4.get("a", {}).get("attempts") == 2
+      and win4.get("a", {}).get("base") == 0, json.dumps(win4))
+# Age the pacer before the re-drive: this leg is about the GRANT ledger, not the
+# backoff clock, and a live deadline would only cost the fresh boot a wait
+# (test_fan_storm_recovery_scf34 ACCEPT(4c) ages the same file for the same
+# reason). The attempts and the new `base` key ride untouched — the reset is the
+# redrive door's job, not this leg's.
+win4["a"]["deadline"] = time.time() - 5.0
+(r4 / "retry-window.json").write_text(json.dumps(win4))
+_rd4 = subprocess.run([sys.executable, str(BUILD / "wf.py"), "redrive", "est9c-redrive",
+                       "--mode=same-fingerprint-resume"],
+                      env=env4, capture_output=True, text=True, timeout=60)
+_reset_ev = [x for x in (r4 / "events.jsonl").read_text().splitlines()
+             if "grant_ledger_reset" in x] if (r4 / "events.jsonl").exists() else []
+check("R1 the redrive ran and dropped the persisted grants (the P40 generation "
+      "reset rode the door, so the fresh window starts unspent)",
+      _rd4.returncode == 0 and len(_reset_ev) >= 1,
+      (_rd4.stdout + _rd4.stderr)[:200] + f" reset_events={len(_reset_ev)}")
+# The re-drive's runner is detached: bound the wait for the fresh drive to
+# settle on its own terminal record (the spawn-ledger-witness shape the storm
+# legs use), then assert once on what actually settled.
+_end4 = time.time() + 120
+while time.time() < _end4:
+    logs4 = spawn_logs(r4)
+    rec4 = json.loads((r4 / "nodes" / "a.json").read_text()) \
+        if (r4 / "nodes" / "a.json").exists() else {}
+    if rec4.get("status") in ("done", "failed", "partial", "skipped") \
+            and len(logs4) >= 6:
+        break
+    time.sleep(0.1)
+logs4 = spawn_logs(r4)
+rec4 = json.loads((r4 / "nodes" / "a.json").read_text())
+check("R2 the redriven drive ran its FULL fresh ladder: 3 MORE spawns at the next "
+      "spawn numbers (a lifetime floor refuses them all and settles the node on "
+      "the refusal instead)",
+      [l.name for l in logs4] == [f"a.a{i}.log" for i in range(6)],
+      f"spawn logs: {[l.name for l in logs4]}")
+check("R2b the fresh drive settled on its OWN executed ladder, not on a boot-side "
+      "refusal (transport_exhausted with no `refusal` stamp)",
+      rec4.get("error_class") == "transport_exhausted" and "refusal" not in rec4
+      and rec4.get("attempts") == 6,      # the lifetime count: 3 + 3 spawns
+      json.dumps({k: rec4.get(k) for k in ("error_class", "attempts", "refusal")}))
+win4b = json.loads((r4 / "retry-window.json").read_text())
+check("R3 the re-driven window re-stamped its base at the spawn that opened the "
+      "FRESH ladder (the zeroed ledger closed the old window; the new one counts "
+      "only its own spawns)",
+      win4b.get("a", {}).get("base") == 3 and win4b.get("a", {}).get("attempts") == 2,
+      json.dumps(win4b))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
