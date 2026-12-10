@@ -27,7 +27,7 @@ Numbered checks map to the reconcile findings (est-4vnq):
          snapshot's own hygiene survive the mechanism. G9's unpacked-root face
          was a vacuous `check(..., True)` until est-mwm7b.11 FU-4 — it now
          exercises the live-fallback behavior the branch labels.
-  H1-H5  est-mwm7b.11 — the #956 follow-ups, run offline against the same fake
+  H1-H7  est-mwm7b.11 — the #956 follow-ups, run offline against the same fake
          gh / fake forge: H1/H2 (FU-1) the snapshot answers ONLY under --forge,
          so a live gh read outranks an as-of-date entry in both directions;
          H3 (FU-2) pins the per-entry unusable guard (green at main, red with
@@ -35,6 +35,15 @@ Numbered checks map to the reconcile findings (est-4vnq):
          H4/H4b (FU-3) a number that resolves on both forges is refused;
          H5 (FU-4) --retire repairs the non-numeric key that poisoned the
          whole snapshot. H1/H2/H4/H4b/H5 are red on origin/main.
+  H6-H7  est-mwm7b.12 FU-A — the unread-forge arm of FU-3 had no pin: in
+         state(), `if not forge_reports_absent(why_cache.get(n, "")): return
+         None` stops a LISTED entry from answering when the forge failed for
+         any reason other than its 404, and mutating that arm to `if False:`
+         left the file at 38/0 (an outage would reopen the FU-3 hole). H6
+         forces HTTP 500 against a listed entry, H7 forces the unresolved-repo
+         face (--forge, no --repo, no git remote); both expect exit 2 naming
+         the failure, and the `if False:` mutant reddens both. The behaviour
+         held at origin/main — the pin is what was missing.
 
 The script resolves ROOT from its own file location, so every scenario copies
 the minimum file set into a scratch dir and mutates THAT — the tree is never
@@ -619,6 +628,37 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
         check("H5 (FU-4) the repaired snapshot answers the tag again (exit 0, resolved from the entry)",
               r.returncode == 0 and "snapshot" in r.stdout,
               f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
+
+        # H6/H7 (est-mwm7b.12 FU-A): the unread-forge arm — a LISTED entry may
+        # answer only against the forge's affirmative 404, never over an unread
+        # state. H6: the forge is up but the PR read fails with HTTP 500 (an
+        # outage face). The arm's mutant `if False:` lets the snapshot answer
+        # straight through the outage — exactly the FU-3 hole reopened by an
+        # outage (a GitHub-era number may in fact be a merged forge PR).
+        tree = make_tree(tdp / "h6", lambda s: add_doc_only_tag(s, 901))
+        write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"}})
+        g_states[901] = 500
+        r = run_audit(tree, genv, gargv)
+        check("H6 (FU-A) listed entry + forge HTTP 500 -> exit 2 naming the forge failure, never a snapshot answer",
+              r.returncode == 2 and "#901" in r.stdout and "HTTP 500" in r.stdout
+              and "resolved from the GitHub-era snapshot" not in r.stdout
+              and "Traceback" not in r.stderr,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
+
+        # H7 (FU-A, the arm's second face): --forge with no --repo and no git
+        # remote. The live read never happens, so nothing affirmatively 404s —
+        # an unresolved repo is an unread state, and the entry must not answer
+        # over it. PATH="" (genv): git genuinely absent, the documented
+        # --repo-fallback face.
+        tree = make_tree(tdp / "h7", lambda s: add_doc_only_tag(s, 901))
+        write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"}})
+        r = run_audit(tree, genv, ["--forge", forge_g])
+        check("H7 (FU-A) listed entry + --forge with no repo -> exit 2 'repo unresolved', never a snapshot answer",
+              r.returncode == 2 and "#901" in r.stdout and "repo unresolved" in r.stdout
+              and "resolved from the GitHub-era snapshot" not in r.stdout
+              and "Traceback" not in r.stderr,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
+        g_states.pop(901, None)
     finally:
         srv_g.shutdown()
         srv_g.server_close()
