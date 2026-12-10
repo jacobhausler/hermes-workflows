@@ -13082,8 +13082,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             _strip = {"evidence": _why, "title": _rt, "dropped": _dropped}
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
-    if (node.get("display_title") and meta.get("_dt_capable") is False
-            and "--display-title" in cmd):
+    # est-sy342.139 FU-A: the guard used to test `meta.get("_dt_capable")`, a key
+    # NOTHING writes since the capability read moved into the runner's ONE shared
+    # help probe — the twin could never fire, so the fail-closed law rode only the
+    # plan site above. It now reads the SAME shared probe result the plan site
+    # read (`_cli_display_title_capable` is a cache hit on `_CLI_HELP`; no second
+    # `chat --help`), which is also what #770's contract wants: the argv is planned
+    # from the cached probe result and never re-probed. An `is False` test keeps the
+    # death face (None = undecidable) out of the refusal — that face died typed
+    # above, and a re-drive must never see a refusal the measurement did not make.
+    if (node.get("display_title") and "--display-title" in cmd
+            and _cli_display_title_capable(meta) is False):
         # exec(x243): dispatch.fail twin folded into the typed record (see the
         # probe-death site above) — the node.failed commit is the one channel.
         return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
