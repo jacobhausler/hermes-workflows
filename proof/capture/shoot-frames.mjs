@@ -58,8 +58,10 @@ export const FRAMES = [
     notes: 'data-wins-over-error BEFORE half: cached census under a failed refetch, clickable — stale · retry chip. The bench tri-state specimen (malformed-id INERT column) is not one plugin state' },
   { frame: '09-retry-after.png', state: 'error-retry', run: 'demo-hold', open: true, ...D, theme: 'dark',
     notes: 'retry clicked over the held record: re-walk answers the same cache, the stale chip clears — cache retained on screen, no fabricated success' },
-  { frame: '10-fanstrip-24.png', state: 'fanstrip', run: 'demo-fan24', node: 'fan', ...D, theme: 'dark',
-    notes: '::workflow directive card expanded, fan node pill clicked open: all 24 item rows (demo-fan24)' },
+  { frame: '10-fanstrip-24.png', state: 'fanstrip', run: 'demo-fan24-live', node: 'fan', ...D, theme: 'dark',
+    notes: '::workflow directive card expanded in a 1132px content column, the wide fan as ONE mini card '
+      + '(24-segment bar, one wire out) clicked open: the 6x4 arm grid in five tones (10 done, 2 failed, '
+      + '6 running, 1 cancelled, 5 pending) with the cancelled arm picked (demo-fan24-live, CG-8)' },
   { frame: '11-steer-queued.png', state: 'panel', run: 'demo-steer', node: 'tune', ...D, theme: 'dark',
     notes: 'NodePanel dive on the running node: steer ledger rows (queued/baked/consumed)' },
   { frame: '12-budget-death.png', state: 'budge', run: 'demo-budge', ...D, theme: 'dark',

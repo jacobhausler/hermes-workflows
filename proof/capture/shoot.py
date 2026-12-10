@@ -49,6 +49,7 @@ STATES = [
     ("empty", "empty census: pane 'No runs' + page 'Nothing to watch'"),
     ("skeleton", "cold mount: census answers '?', 5x71 skeleton rows"),
     ("directive", "::workflow directive card in transcript chrome"),
+    ("fanstrip", "frame 10: wide fan as one mini card, 6x4 five-tone arm grid, cancelled arm picked"),
 ]
 STATE_PARAMS = {
     "panel": {"run": "demo-hold", "node": "lanes"},
@@ -57,8 +58,9 @@ STATE_PARAMS = {
     "incident": {"run": "demo-incident"},
     "budge": {"run": "demo-budge"},
     "directive": {"run": "demo-archive"},
+    "fanstrip": {"run": "demo-fan24-live", "node": "fan"},
 }
-WIDTHS = {640: (640, 900), 1600: (1600, 1000)}
+WIDTHS = {640: (640, 900), 1440: (1440, 1000), 1600: (1600, 1000)}
 
 
 def find_chrome():

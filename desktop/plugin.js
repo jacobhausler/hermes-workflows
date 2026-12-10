@@ -825,35 +825,44 @@ function useTick(on) {
 }
 
 /** Per-item peek for the transcript card's FanStrip ONLY. The page's node truth
- *  lives in NodePanel (O2); the tail pre is gone — the log route is the one tail. */
+ *  lives in NodePanel (O2); the tail pre is gone — the log route is the one tail.
+ *  RC-16 (frame 10): the picked arm reads as a plain panel — its name, then
+ *  `— <word>` in the arm's own tone (no Badge pill, no Dot), then what the
+ *  record holds. Absence is ONE sentence, said once; a field that exists is
+ *  shown verbatim, never summarised. */
 function ItemDetail({ row, compact, runId, nodeId }) {
   const pre = (name, text, tone) => text
-    ? box('', label(name), jsx('pre', {
-        style: { maxHeight: compact ? 160 : '35vh', color: tone || 'var(--ui-text-secondary)' },
-        className: 'overflow-auto whitespace-pre-wrap break-words rounded border border-(--ui-stroke-secondary) p-2 wf-micro',
+    ? box('wf-fan-detail-block', label(name), jsx('pre', {
+        style: { maxHeight: compact ? 160 : '35vh', color: tone || undefined },
+        className: 'wf-fan-detail-pre',
         children: text
       }))
     : null
   // read-once: guards and derefs share this binding, a torn update can't split them
   const m = row.metrics || null
-  const lastDesc = row.status === 'running' ? m?.last_desc : null
+  const st = String(row.status || 'pending').toLowerCase()
+  const lastDesc = st === 'running' ? m?.last_desc : null
+  const output = fmtOutput(row.output)
+  // One absence line per state, never stacked: live arms have no output YET,
+  // unlaunched arms have none at all, and a settled arm with neither output
+  // nor error says so plainly instead of drawing empty boxes.
+  const absent = st === 'running' ? 'Running — no output yet.'
+    : st === 'pending' || st === 'waiting' ? 'Not started.'
+      : !output && !row.error ? 'No output recorded.' : null
   return box(
-    'flex flex-col gap-2',
-    box('flex items-center gap-2 wf-micro',
-      jsx(Dot, { status: row.status, act: m ? { ...activityOf(m), id: `item:${runId || 'x'}:${nodeId || 'x'}:${row.index}` } : null }),
-      jsx('span', { className: 'font-medium', children: `item ${row.index}` }),
-      jsx('span', { className: 'text-(--ui-text-tertiary)', children: row.label }),
-      jsx(Badge, { variant: 'outline', children: row.status }),
-      row.ms ? jsx('span', { className: 'text-(--ui-text-tertiary)', children: fmtDur(row.ms) }) : null,
-      m ? jsx(Vitals, { m, live: row.status === 'running', cost: true, mid: `${runId || 'x'}:${nodeId || 'x'}.${row.index}` }) : null),
+    'wf-fan-detail',
+    box('wf-fan-detail-name', row.label),
+    box('wf-fan-detail-meta',
+      jsx('span', { className: 'wf-fan-detail-word', 'data-fan-st': st, children: `— ${st}` }),
+      row.ms ? jsx('span', { className: 'wf-fan-detail-num', children: fmtDur(row.ms) }) : null,
+      m ? jsx(Vitals, { m, live: st === 'running', cost: true, mid: `${runId || 'x'}:${nodeId || 'x'}.${row.index}` }) : null),
     lastDesc ? box('wf-micro text-(--ui-text-tertiary)', `last: ${lastDesc}`) : null,
-    pre('goal', row.goal),
+    row.goal ? box('wf-fan-detail-goal', row.goal) : null,
     // A cancelled child is not a failure — its reason line rides the
     // neutral secondary colour, never the failed red.
     pre('error', row.error, row.status === 'cancelled' ? undefined : EDGE_TONE.failed),
-    pre('output', fmtOutput(row.output)),
-    row.status === 'running' ? box('wf-micro text-(--ui-text-tertiary)', 'child running…') : null,
-    row.status === 'pending' ? box('wf-micro text-(--ui-text-tertiary)', 'not started.') : null
+    pre('output', output),
+    absent ? box('wf-fan-detail-absent', absent) : null
   )
 }
 
@@ -883,8 +892,10 @@ function ItemChips({ runId, nodeId, rows, picked, size }) {
           // RC11 chip family (10-fanstrip): r~6 rects on the pressed-fill
           // tier — the r999 stadium and the superseded --ui-bg-secondary
           // active fill are deleted (active state is the measured #171c24).
-          border: `1px solid ${on ? 'var(--wf-accent)' : tone}`, borderRadius: 'var(--wf-radius-control)',
-          background: on ? 'var(--wf-elevated)' : 'transparent',
+          border: `1px solid ${on ? 'var(--wf-neutral)' : tone}`, borderRadius: 'var(--wf-radius-control)',
+          // RC-16: a picked arm lifts on the NEUTRAL ring + #232a3b fill — an
+          // accent ring would paint a second status colour over the arm's own.
+          background: on ? 'var(--wf-btn-fill)' : 'transparent',
           color: r.status === 'pending' || r.status === 'skipped' || r.status === 'stopped' || r.status === 'cancelled' ? 'var(--ui-text-tertiary)' : 'var(--ui-text-secondary)',
           textDecoration: r.status === 'skipped' ? 'line-through' : 'none'
         },
@@ -1304,14 +1315,17 @@ function FanStrip({ runId, def, rows, picked }) {
   const known = t.total && t.threshold != null
   return jsxs('span', {
     onClick: e => e.stopPropagation(),
-    style: { display: 'flex', flexDirection: 'column', gap: 6, cursor: 'default', borderTop: '1px solid var(--ui-stroke-secondary)', paddingTop: 6, width: '100%', minWidth: 0 },
+    style: { display: 'flex', flexDirection: 'column', gap: 8, cursor: 'default', borderTop: '1px solid var(--wf-hairline)', paddingTop: 8, width: '100%', minWidth: 0 },
     children: [
+      // RC-16 (frame 10): the census is the strip's header SENTENCE at body
+      // size — the exact ended fraction in tabular figures, the scope word
+      // beside it at micro size; no pill, no coloured word.
       jsxs('span', {
-        className: 'flex items-center gap-2 wf-micro text-(--ui-text-tertiary)',
+        className: 'wf-fan-head',
         children: [
-          jsx('span', { className: 'font-medium text-(--ui-text-secondary)', children: def.id }),
-          jsx('span', { children: 'fanout aggregate' }),
-          jsx('span', { children: fanSummary(c) }),
+          jsx('span', { className: 'wf-fan-head-name', children: def.id }),
+          jsx('span', { className: 'wf-fan-head-scope', children: 'fanout aggregate' }),
+          jsx('span', { className: 'wf-fan-head-census', children: fanSummary(c) }),
           jsx('button', {
             type: 'button', 'aria-label': 'Collapse', style: { background: 'none', border: 'none', marginLeft: 'auto', cursor: 'pointer', opacity: 0.8 },
             onClick: () => { $fanOpen.set(null); $fanItem.set(null) }, children: '×'
@@ -1327,9 +1341,12 @@ function FanStrip({ runId, def, rows, picked }) {
           // values exist between polls — the fill IS the integer count.
           jsx('span', {
             'aria-hidden': true,
-            style: { position: 'relative', display: 'inline-block', width: 120, height: 4, background: 'var(--ui-stroke-secondary)', borderRadius: 'var(--wf-radius-pill)' },
+            // RC-16: the ladder reads the plugin's OWN tokens — on the
+            // transcript surface (no .wf-rc11-root remap) a bare --ui-accent
+            // resolved host orange and the ack host green.
+            style: { position: 'relative', display: 'inline-block', width: 120, height: 4, background: 'var(--wf-hairline)', borderRadius: 'var(--wf-radius-pill)' },
             children: jsxs(Fragment, { children: [
-              jsx('span', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(100 * t.results) / t.total}%`, background: 'var(--ui-accent)', borderRadius: 'var(--wf-radius-pill)' } }, 'fill'),
+              jsx('span', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(100 * t.results) / t.total}%`, background: 'var(--wf-accent)', borderRadius: 'var(--wf-radius-pill)' } }, 'fill'),
               jsx('span', {
                 title: `threshold ${t.threshold}/${t.total}`,
                 style: { position: 'absolute', left: `${(100 * t.threshold) / t.total}%`, top: -1, bottom: -1, width: 2, background: 'currentColor' }
@@ -1337,7 +1354,7 @@ function FanStrip({ runId, def, rows, picked }) {
             ] })
           }),
           jsx('span', { children: `${t.results}/${t.total} results` }),
-          t.acked ? jsx('span', { style: { color: 'var(--ui-success, var(--ui-accent))' }, children: 'Enough results to continue' }) : null,
+          t.acked ? jsx('span', { style: { color: 'var(--wf-status-finished)' }, children: 'Enough results to continue' }) : null,
           t.acked && t.results < t.total ? jsx('span', { children: 'Any late results will be added as they arrive.' }) : null
         ]
       }) : null,
@@ -1356,11 +1373,13 @@ function FanStrip({ runId, def, rows, picked }) {
 }
 
 /** Item 5 (RC-16): the fan-out's card grid — FINALPACK 10's 182×66 tiles, r6,
- *  8px gutters. Each tile says exactly three things: which arm it is, how it
- *  ended, and how long it took. No icons, no metrics, no aggregate. The border
- *  is the arm's OWN status tone at 50% alpha (the deck measures the half-alpha
- *  border, not a tinted plate), and the word is lowercase because it sits
- *  beside a sentence-case name and shouting twice says nothing twice.
+ *  8px gutters. Each tile says exactly two things, in the arm's OWN tone:
+ *  which arm it is and how it stands (the lowercase status word). No glyph,
+ *  no clock, no metrics: word + tone IS the encoding, and the picked arm's
+ *  panel below carries the rest. The tone rides `data-fan-st` into the ONE
+ *  sheet (r4:fan) — text at the registered status token, border at 50% of the
+ *  same token — so cancelled reads the neutral, never the failed rose, and a
+ *  settled arm never borrows the quiet finished-WIRE tier as its word.
  *  `onPick` defaults to the fan-item atom — the same selection the chips drive,
  *  so the record's fact owner stays the clicked arm. */
 function FanGrid({ runId, nodeId, rows, picked, onPick }) {
@@ -1372,26 +1391,19 @@ function FanGrid({ runId, nodeId, rows, picked, onPick }) {
     className: 'wf-fan-grid', role: 'listbox', 'aria-label': `${nodeId} fan-out items`,
     children: (rows || []).map(r => {
       const st = String(r.status || 'pending').toLowerCase()
-      const tone = NODE_TONE[st] || NODE_TONE.pending
       const on = picked === r.index
+      // The clock is not face data; it rides the hover with the arm's own
+      // error or goal (absent stays absent — no '—' claiming a measurement).
+      const tip = [r.error || r.goal, r.ms ? fmtDur(r.ms) : null].filter(Boolean).join(' · ')
       return jsxs('button', {
         type: 'button', role: 'option', 'aria-selected': on,
-        title: r.error ? r.error : r.goal,
+        title: tip || undefined,
         onClick: e => { e.stopPropagation(); pick(r.index) },
         className: 'wf-fan-cell' + (on ? ' is-picked' : ''),
-        // 50% alpha of the arm's own border tone; a pending arm has no border
-        // story to tell, so it keeps the hairline.
-        style: st === 'pending' || st === 'waiting'
-          ? { borderColor: 'var(--wf-hairline)' }
-          : { borderColor: `color-mix(in srgb, ${tone.borderColor} 50%, transparent)` },
+        'data-fan-st': st,
         children: [
           jsx('span', { className: 'wf-fan-cell-name', children: r.label }),
-          jsxs('span', { className: 'wf-fan-cell-word', style: { color: tone.color }, children: [
-            statusGlyph(st), ' ', st
-          ] }),
-          // A duration the record never billed is ABSENT, not '—': an unlaunched
-          // arm has no clock, and printing a dash there claims a measurement.
-          r.ms ? jsx('span', { className: 'wf-fan-cell-dur', children: fmtDur(r.ms) }) : null
+          jsx('span', { className: 'wf-fan-cell-word', children: st })
         ]
       }, r.index)
     })
@@ -1408,12 +1420,55 @@ function FanGrid({ runId, nodeId, rows, picked, onPick }) {
 // own pill identities (`node.i`) carrying their RAW status (Council law:
 // ten identities, fourteen projected dependencies) — the parent pill keeps
 // the fanout aggregate, never the reverse (MF1).
+// RC-16 (frame 10): only a fan of SIX OR FEWER arms projects. Past six the
+// pills became a 24-rung ladder of identical tokens, a dashed group box and a
+// fan of arrows (~620px) for a picture the target draws with zero edges. A
+// wide fan stays ONE card — name, count, and a status bar with one segment per
+// arm — with one wire in and one wire out; its arms open as the grid below
+// the strip (FanStrip), which is where the operator reads and picks them.
 // RC11: the measured canvas card — 340 wide (48 gutters / 22 inter-band).
 // Item 4: the number the token registers, kept in step with
 // --wf-card-w by the identity test (a layout constant that drifts from the
 // painted width moves the wires off the cards they draw between).
 const CARD_W = 300
-const MINI = { pillW: 84, pillH: 20, colGap: 34, rowGap: 6, pad: 4 }
+// RC-16: the column gap clears routeEdge's straight-lane floor (x2 > x1 + 48).
+// At 34 every mini wire failed that test and took the band-wrap detour — past
+// the last pill, over the strip and back — which painted the dashed boxes and
+// doubled arrows the frame-10 score counted as extra wires out of the fan.
+const MINI = { pillW: 84, pillH: 20, colGap: 52, rowGap: 6, pad: 4 }
+
+// RC-16: the wide fan's ONE mini card — the pill row over a status bar with
+// one segment per arm (FINALPACK 10's 24-segment bar; the segment IS the arm,
+// tinted by the sheet's data-fan-st tone, cancelled neutral, never rose). Past
+// 48 arms a segment would fall under a pixel, so contiguous same-status arms
+// merge into one proportional run (row order is the contract: index ascends,
+// fanItems' set-size law). The pill keeps its [data-node] rect, so the one
+// wire in and the one wire out land on the pill row, not the bar.
+function miniFanCard(pill, rows, open) {
+  const segs = []
+  for (const r of rows) {
+    const s = String(r.status || 'pending').toLowerCase()
+    const last = segs[segs.length - 1]
+    if (rows.length > 48 && last && last.s === s) last.n++
+    else segs.push({ s, n: 1, i: r.index })
+  }
+  // Tally in first-appearance order (index ascends — insertion order is the
+  // contract), for the hover only: the bar is the census at a glance.
+  const tally = new Map()
+  for (const r of rows) {
+    const s = String(r.status || 'pending').toLowerCase()
+    tally.set(s, (tally.get(s) || 0) + 1)
+  }
+  return jsxs('span', {
+    className: 'wf-fan-mini' + (open ? ' is-open' : ''),
+    title: `${rows.length} items · ${[...tally].map(([s, n]) => `${n} ${s}`).join(' · ')}`,
+    children: [
+      pill,
+      jsx('span', { className: 'wf-fan-bar is-mini', 'aria-hidden': true, children: segs.map(g =>
+        jsx('span', { 'data-fan-st': g.s, style: g.n > 1 ? { flexGrow: g.n } : undefined }, g.i)) })
+    ]
+  })
+}
 export function MiniGraph({ detail }) {
   const ref = useRef(null)
   const gate = detail.gate
@@ -1422,7 +1477,7 @@ export function MiniGraph({ detail }) {
   // open fan only. No committed records => the graph renders unchanged.
   const openDef = fanOpenFor(detail, fanOpen)
   const openRows = openDef ? fanItems(openDef, (detail.nodes || {})[openDef.id], detail.events) : null
-  const proj = openDef && openRows?.some(r => r.recorded)
+  const proj = openDef && openRows?.some(r => r.recorded) && openRows.length <= 6
     ? fanProjection(detail, { [openDef.id]: openRows })
     : { nodes: detail.graph?.nodes || [], states: detail.nodes || {} }
   const nodes = proj.nodes
@@ -1452,6 +1507,9 @@ export function MiniGraph({ detail }) {
     const legacyItems = out && Array.isArray(out.all_results) ? out.all_results.length : out && Array.isArray(out.items) ? out.items.length : Array.isArray(fo?.items) ? fo.items.length : null
     const items = Math.max(def._fanMembers || 0, legacyItems || 0) || null
     const isOpen = !!fo && openDef?.id === def.id
+    // RC-16: a fan wider than six arms is ONE card carrying a status bar with
+    // one segment per arm (rows from the call site's single fanItems pass).
+    const barRows = fo && Array.isArray(def._fanRows) && def._fanRows.length > 6 ? def._fanRows : null
     const label = jsxs('span', {
       'data-node': def.id,
       title: fo ? (isOpen ? 'Collapse items' : 'Fan out: show items') : undefined,
@@ -1485,7 +1543,9 @@ export function MiniGraph({ detail }) {
     if (!fo) return label
     // One fan-stack, not two (O4): MiniGraph's pill reuses the page canvas's
     // FanStack in pill mode — 2px ghost outlines in the pill's own tone.
-    return jsx(FanStack, { count: (items ?? 1) + 1, pill: true, tone, children: label })
+    // A wide fan's card already carries every arm in its bar, so the footer
+    // attempt ticks (a "more behind this card" hint) stand down for it.
+    return jsx(FanStack, { count: (items ?? 1) + 1, pill: true, tone, expanded: !!barRows, children: barRows ? miniFanCard(label, barRows, isOpen) : label })
   }
   const cols = columnGroups(nodes, depthMap(nodes))
   // Mini canvas: measured width minus padding; pills fall back to MINI.pillW
@@ -1509,11 +1569,16 @@ export function MiniGraph({ detail }) {
               style: { position: 'relative', zIndex: 1, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: MINI.rowGap, flexShrink: 0, minHeight: colH(defs) },
               // The pill badge's membership rides the shared fanItems law (see
               // pill): decorate at the call, never mutate the caller's detail.
-              children: defs.map(def => jsx('span', {
-                children: pill(def.fanout
-                  ? { ...def, _fanMembers: fanItems(def, states[def.id] || null, detail.events)?.length || 0 }
-                  : def)
-              }, def.id))
+              // The same rows feed the segment bar of a wide fan (one fanItems
+              // pass per render — the count and the bar cannot disagree).
+              children: defs.map(def => {
+                const fanRows = def.fanout ? fanItems(def, states[def.id] || null, detail.events) : null
+                return jsx('span', {
+                  children: pill(def.fanout
+                    ? { ...def, _fanMembers: fanRows?.length || 0, _fanRows: fanRows }
+                    : def)
+                }, def.id)
+              })
             }, `col-${d}`)
           )
         }, `band-${bi}`)
@@ -3311,14 +3376,50 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // ---- item 5 (RC-16): the fan's ONE card and the item grid -----------------
   `.wf-fan-bar { display: flex; gap: 1px; height: 4px; margin-top: 6px; }` +
   `.wf-fan-bar > span { flex: 1 1 0; min-width: 2px; height: 4px; }` +
-  `.wf-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(182px, 1fr)); gap: 8px; }` +
-  `.wf-fan-cell { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; height: 66px; padding: 8px; border-radius: var(--wf-radius-control); border: 1px solid; text-align: left; background: var(--wf-card-lift); cursor: pointer; }` +
-  `.wf-fan-cell-name { font-size: var(--wf-body-text); font-weight: 600; color: var(--ui-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }` +
-  `.wf-fan-cell-word { font-size: var(--wf-micro-label); text-transform: lowercase; }` +
-  `.wf-fan-cell-dur { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
-  // The deck measures a NEUTRAL ring and the #232a3b lift on a picked arm: an
-  // accent ring would paint a second status colour over the arm's own.
-  `.wf-fan-cell.is-picked { border-color: var(--wf-neutral); box-shadow: 0 0 0 1px var(--wf-neutral); background: var(--wf-btn-fill); }` +
+  // Tracks never stretch past the deck's 182px and never fall under 96px; in
+  // between they size to SIX per row, so a 24-arm fan is the 6×4 picture in a
+  // 1132px column (182×66, the frame) and still all 24 at a glance in a ~650px
+  // transcript card (6 × ~101px) instead of an 8-row column of 182px tiles.
+  `.wf-fan-grid { display: grid; grid-template-columns: repeat(auto-fill, clamp(96px, calc((100% - 40px) / 6), 182px)); gap: 8px; }` +
+  `.wf-fan-cell { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; height: 66px; padding: 8px 12px; border-radius: var(--wf-radius-control); border: 1px solid; text-align: left; cursor: pointer; background: var(--wf-recessed); color: var(--wf-fan-tone); border-color: color-mix(in srgb, var(--wf-fan-tone) 50%, transparent); }` +
+  `.wf-fan-cell-name { font-size: var(--wf-body-text); font-weight: 500; color: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }` +
+  `.wf-fan-cell-word { font-size: var(--wf-body-text); text-transform: lowercase; color: inherit; white-space: nowrap; }` +
+  // The deck measures a NEUTRAL 1px ring and the #232a3b lift on a picked arm:
+  // an accent ring would paint a second status colour over the arm's own.
+  `.wf-fan-cell.is-picked { border-color: var(--wf-neutral); box-shadow: none; background: var(--wf-btn-fill); }` +
+  // ---- r4:fan — the arm tone table, the wide fan's mini card, the strip
+  // header and the picked-arm panel (frame 10). One tone variable per arm:
+  // text at the registered status token, border at 50% of the same token, so
+  // the word can never fall to the quiet finished-WIRE tier, and cancelled /
+  // skipped / stopped / partial share the neutral — cancelled is never rose.
+  // The default (pending / waiting / any unknown word) is the registered
+  // neutral, at zero specificity (:where) so every data-fan-st row below wins
+  // over it on cells AND bar segments alike — on the transcript the host's
+  // tertiary ink is brighter than the neutral, and a queued arm must not
+  // outshine a cancelled one.
+  `:where(.wf-fan-cell, .wf-fan-bar > span, .wf-fan-detail-word) { --wf-fan-tone: var(--wf-status-neutral); }` +
+  `[data-fan-st="done"] { --wf-fan-tone: var(--wf-status-finished); }` +
+  `[data-fan-st="failed"] { --wf-fan-tone: var(--wf-status-failed); }` +
+  `[data-fan-st="running"] { --wf-fan-tone: var(--wf-status-running); }` +
+  `[data-fan-st="held"] { --wf-fan-tone: var(--wf-status-held); }` +
+  `:is([data-fan-st="cancelled"], [data-fan-st="skipped"], [data-fan-st="stopped"], [data-fan-st="partial"]) { --wf-fan-tone: var(--wf-status-neutral); }` +
+  `.wf-fan-cell:not(.is-picked):is([data-fan-st="pending"], [data-fan-st="waiting"]) { border-color: var(--wf-hairline); }` +
+  `.wf-fan-bar > span[data-fan-st] { background: var(--wf-fan-tone); }` +
+  `.wf-fan-bar > span:is([data-fan-st="pending"], [data-fan-st="waiting"]) { background: var(--wf-hairline-strong); }` +
+  `.wf-fan-mini { display: inline-flex; flex-direction: column; align-items: stretch; gap: 3px; min-width: 112px; max-width: 120px; }` +
+  `.wf-fan-bar.is-mini { margin-top: 0; padding: 0 1px; }` +
+  `.wf-fan-bar.is-mini > span { min-width: 1px; border-radius: 1px; }` +
+  `.wf-fan-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: var(--wf-body-text); color: var(--ui-text-secondary); font-variant-numeric: var(--wf-numerals); }` +
+  `.wf-fan-head-name { font-weight: 600; color: var(--ui-text-primary); }` +
+  `.wf-fan-head-scope { font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); white-space: nowrap; }` +
+  `.wf-fan-head-census { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }` +
+  `.wf-fan-detail { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); background: var(--wf-recessed); min-width: 0; }` +
+  `.wf-fan-detail-name { font-size: var(--wf-card-title); font-weight: 700; color: var(--ui-text-primary); overflow-wrap: anywhere; }` +
+  `.wf-fan-detail-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: var(--wf-body-text); color: var(--ui-text-tertiary); font-variant-numeric: var(--wf-numerals); }` +
+  `.wf-fan-detail-word { color: var(--wf-fan-tone); }` +
+  `.wf-fan-detail-goal, .wf-fan-detail-absent { font-size: var(--wf-body-text); color: var(--ui-text-secondary); overflow-wrap: anywhere; }` +
+  `.wf-fan-detail-block { display: flex; flex-direction: column; gap: 2px; min-width: 0; }` +
+  `.wf-fan-detail-pre { margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: var(--wf-body-text); color: var(--ui-text-secondary); }` +
   // ---- item 22 (RC-23): the steer ledger, three aligned columns -------------
   // The shipped block was one wrapping column of prose with no header and no
   // rule between rows: the ledger is a LEDGER, so it gets the sheet's grid, a
