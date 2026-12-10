@@ -20,6 +20,7 @@ Stdlib only; prints PASS/FAIL lines, exit 0 = green. In the publish tree
 line and exits 0 there instead of crashing on the missing workflows (est-mwm7b.1
 F1; c1134fe7 had this guard, the 3ddb3b1e rewrite dropped it).
 """
+import contextlib
 import io
 import json
 import re
@@ -259,20 +260,63 @@ _calls = []
 
 
 def cli_sweep():
+    """the CLI end to end against a loopback fake forge serving ONLY the
+    package routes Forgejo serves: GET /api/v1/packages/{owner} (ListPackages:
+    page, limit, type, q — q a substring match, as the forge's is), and every
+    other path 404s, because the forge has no list route at /{type}/{name}
+    (B1: the /generic/{name} URL the first cut paged is answered the way a
+    real forge answers it, so a sweep on a dead route cannot pass here)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import parse_qs, urlparse
+
+    class Forge(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            if u.path != "/api/v1/packages/org":
+                self.send_response(404)
+                self.end_headers()
+                self.wfile.write(b'{"message":"Not Found"}')
+                return
+            q = parse_qs(u.query)
+            name = q.get("q", [""])[0]
+            page = int(q.get("page", ["1"])[0])
+            limit = int(q.get("limit", ["50"])[0])
+            rows = [r for r in _rows + _page2 if name in r["name"]]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(rows[(page - 1) * limit: page * limit]).encode())
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Forge)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
     buf = io.StringIO()
-    rc = ledger_sweep.main(["--api", "http://forge.invalid/api/v1/packages/org",
-                            "--name", "hw-ci-ledgers"],
-                           fetcher=fake_store({1: _rows, 2: _page2}), now=_now, out=buf)
+    try:
+        rc = ledger_sweep.main(["--api", f"http://127.0.0.1:{srv.server_port}/api/v1/packages/org",
+                                "--name", "hw-ci-ledgers"], now=_now, out=buf)
+    finally:
+        srv.shutdown()
+        srv.server_close()
     return rc == 0 and buf.getvalue().split() == ["800", "790"]
 
 
 def page_request():
-    """_fetch_page's request, captured on the wire (no forge involved): the
-    page number, the package path and the token all go out, and an unreadable
-    answer is the failed page the sweep stops on."""
+    """_fetch_page's request, captured on the wire (no forge involved): it
+    must name the ListPackages route, the page number and the token; a 404 —
+    which is what the forge answers at /{type}/{name} — must reach the caller
+    and print one stderr line naming the URL; and a not-JSON body must raise.
+    The fake answers exactly the routes Forgejo serves under
+    /packages/{owner} (GET /, the list) and 404s everything else."""
+    import urllib.error
     import urllib.request as ur
+    from email.message import Message
+    from urllib.parse import urlparse
     real = ur.urlopen
     seen = []
+    wire_err = io.StringIO()
 
     class _Resp:
         def __init__(self, body):
@@ -289,24 +333,36 @@ def page_request():
 
     def fake_open(url, data=None, timeout=None, **kw):
         seen.append(url)
+        if urlparse(url.full_url).path != "/api/v1/packages/org":
+            raise urllib.error.HTTPError(url.full_url, 404, "Not Found", Message(), None)
         return _Resp(json.dumps(_page2).encode() if len(seen) == 1 else b"not json")
 
     try:
         ur.urlopen = fake_open
-        rows = ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org",
-                                        "hw-ci-ledgers", 3, "TOK")
-        ok = rows == _page2
+        ok = False
+        try:
+            with contextlib.redirect_stderr(wire_err):
+                ok = ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org",
+                                              "hw-ci-ledgers", 3, "TOK") == _page2
+        except urllib.error.HTTPError:
+            pass
         broken_raises = False
         try:
-            ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org", "hw-ci-ledgers", 1, "TOK")
+            with contextlib.redirect_stderr(wire_err):
+                ledger_sweep._fetch_page("http://forge.invalid/api/v1/packages/org", "hw-ci-ledgers", 1, "TOK")
         except ValueError:
             broken_raises = True
+        except urllib.error.HTTPError:
+            pass
     finally:
         ur.urlopen = real
     req = seen[0]
     return (ok and broken_raises
-            and "/generic/hw-ci-ledgers" in req.full_url and "page=3" in req.full_url
-            and req.get_header("Authorization") == "token TOK")
+            and req.full_url.startswith("http://forge.invalid/api/v1/packages/org?")
+            and "type=generic" in req.full_url and "q=hw-ci-ledgers" in req.full_url
+            and "page=3" in req.full_url
+            and req.get_header("Authorization") == "token TOK"
+            and "http://forge.invalid/api/v1/packages/org" in wire_err.getvalue())
 
 
 SWEEP_LEGS = [
@@ -321,9 +377,9 @@ SWEEP_LEGS = [
      "ignores the page parameter",
      lambda: (ledger_sweep.stale_versions(fake_unpaged(_rows, _calls), "hw-ci-ledgers",
                                           _now, max_pages=3) == ["800"] and _calls == [1, 2, 3])),
-    ("the sweep's page fetch names the package path, the page number and the forge token",
+    ("the sweep's page fetch names the ListPackages URL, the page number and the forge token",
      page_request),
-    ("the sweep's CLI takes the list endpoint and prints one stale version per line", cli_sweep),
+    ("the sweep's CLI pages the ListPackages route end to end and prints one stale version per line", cli_sweep),
 ]
 if hasattr(ledger_sweep, "stale_versions") and hasattr(ledger_sweep, "main"):
     for _name, _leg in SWEEP_LEGS:

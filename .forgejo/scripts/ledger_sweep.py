@@ -8,10 +8,11 @@ depend on the stale entries being on page 1. The order is ASSUMED (newest
 first, the assumption main's single-page curl already made) and this lane makes
 no live forge call to verify it.
 
-A page that cannot be read (404, timeout, not JSON) ends the sweep with what it
-has, as main's `|| exit 0` did: a dead forge is not a CI failure, it is a
-ledger nobody sweeps. The DELETE legs stay in the workflow, which is where the
-forge token is already scoped.
+A page that cannot be read (404, timeout, not JSON) prints one stderr line
+naming the URL and ends the sweep with what it has, as main's `|| exit 0` did:
+a dead forge is not a CI failure, it is a ledger nobody sweeps — but it is not
+allowed to be invisible either. The DELETE legs stay in the workflow, which is
+where the forge token is already scoped.
 """
 # ruff: allow
 import argparse
@@ -53,14 +54,24 @@ def stale(rows, name, now):
 
 
 def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
-    """One page of the forge's version list for package `name` under `api`
-    ($SERVER/api/v1/packages/<owner>)."""
-    url = f"{api.rstrip('/')}/generic/{name}?type=generic&page={page}&limit={limit}"
+    """One page of the forge's package list under `api`
+    ($SERVER/api/v1/packages/<owner>): the ListPackages route
+    GET {api}?type=generic&q={name}&page={page}&limit={limit}. Forgejo serves
+    the list only at the owner collection — routers/api/v1/api.go has no GET
+    at /{type}/{name} — and `q` is a substring filter, so `stale()` keeps the
+    exact-name rows. A page that cannot be read prints one stderr line naming
+    the URL and re-raises: a dead route is visible in the job log, and the
+    sweep still fails open."""
+    url = f"{api.rstrip('/')}?type=generic&q={name}&page={page}&limit={limit}"
     req = urllib.request.Request(url)
     if token:
         req.add_header("Authorization", f"token {token}")
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - the api base is the workflow's own forge URL
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - the api base is the workflow's own forge URL
+            return json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError) as err:
+        print(f"ledger_sweep: page {page} unreadable at {url}: {err}", file=sys.stderr)
+        raise
 
 
 def stale_versions(fetcher, name, now=None, max_pages=MAX_PAGES):
