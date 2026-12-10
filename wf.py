@@ -12479,11 +12479,19 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         #     message on ONE line (gateway_chat.py failed()), so the typed line
         #     IS that print — a quote of the death words on a LATER line under
         #     the trailing-block rule is prose like S5's;
-        # (c) fence (item 2, probe s10 family): the typed line must sit outside
-        #     the fenced answer — locate the fenced BLOCKS (a ``` line paired
-        #     with a later ``` line) instead of toggling parity from the
-        #     capture start, so an odd fence count before a real print (a
-        #     stray fence line) can no longer hide it.
+        # (c) fence (item 2, probe s10 family; claim narrowed by est-sy342.148
+        #     item 3): the typed line must sit outside the fenced answer —
+        #     locate the fenced BLOCKS (a ``` line paired with a later ``` line)
+        #     instead of toggling parity from the capture start, so a stray
+        #     fence line can no longer flip parity and hide a real print that
+        #     follows it. The pairing has an edge, and it is accepted rather
+        #     than cured (review hold probe i2c, pinned by the `i2chide` legs):
+        #     a stray opener that acquires a closer further down still brackets
+        #     the print inside a paired block, so this face keeps its `done`
+        #     while the rc face commits the death. The rule that would dissolve
+        #     it — treating an unclosed-before-print opener as unpaired — is
+        #     the rule that stops a quoted log from staying quoted (s10inside),
+        #     measured: mutants/no-containment runs redden that counter-pin.
         _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
         _ei = next((i for i in range(len(_ls) - 1, -1, -1)
                     if _ls[i].lower().startswith("error:")), -1)

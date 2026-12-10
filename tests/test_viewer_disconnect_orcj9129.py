@@ -78,6 +78,7 @@ schemaless adoption never commits `done` over a disconnect capture.
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
 """
+import contextlib
 import json
 import os
 import sqlite3
@@ -1119,10 +1120,13 @@ REQ = {"type": "object", "required": ["verdict"]}
 FENCE_OK = 'Done.\n```json\n{"verdict": "ok"}\n```\n'
 
 
-def _drive_adopt_shape(tag, capture, schema, answer_json=None):
+def _drive_adopt_shape(tag, capture, schema, answer_json=None, tclass=None):
     """Return (rec, frames, sidx, target_terminal, decoy_terminal) for one
     adopted capture. `started_ns` rides the child dict (the est-c4wx4 R4
-    freshness anchor) so the workdir twin can harvest a fresh answer.json."""
+    freshness anchor) so the workdir twin can harvest a fresh answer.json.
+    `tclass` (est-sy342.148 item 1) forces `_typed_error_class`'s answer, which
+    on a real capture only a core -Q turn report can produce — the way to pin
+    the harvest returns' class ORDER without inventing a new capture shape."""
     with TemporaryDirectory(prefix="vd126fu-") as tdy:
         hx = Path(tdy)
         dbx = hx / "state.db"
@@ -1157,9 +1161,12 @@ def _drive_adopt_shape(tag, capture, schema, answer_json=None):
         metax = {"_run": runx, "hermes_bin": "/bin/false", "_spawn_n": {},
                  "_procs_lock": threading.Lock(), "_procs": {},
                  "_stop": threading.Event(), "node_timeout": 20}
+        _tcx = (contextlib.nullcontext() if tclass is None else
+                patch.object(wf, "_typed_error_class",
+                             lambda *a, **k: (tclass, f"forced {tclass}")))
         with _env({"HERMES_HOME": str(hx), "HERMES_WF_GATEWAY_SOCK": str(hx / "gw.sock")}), \
                 patch.object(wf, "_native_wake", return_value=None), \
-                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), _tcx:
             recx = wf._adopt_child(metax, nodex, None, childx, schema)
         frames = []
         for _ in range(50):             # the FakeGateway records after its ack
@@ -1447,7 +1454,7 @@ check("item 2 counter-pin: a print inside a PAIRED fenced block is still the ans
       str({k: _rec.get(k) for k in ("status", "error_class")})
       + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
 
-# the workdir twin of the same law, est-sy342.135 item 5 (review probe s3w):
+# the workdir twin of the same law, est-sy342.135 item 5 (review probe s5wd):
 # the same item-3 capture MINUS the fence with a valid <child_work_dir>/
 # answer.json. run_child's rc!=0 harvest branch commits the workdir twin with
 # the death's OWN class and the stamp (`error_class: eclass`, stamped under
@@ -1495,8 +1502,8 @@ N4B_CAPTURE = FENCE_OK + DISC_ERR + "\n" + MARKER_503 + "\n"
 N4A_CAPTURE = "Working.\n" + DISC_ERR + "\n" + MARKER_503 + "\n"
 
 
-def _drive_run_child_shape(tag, capture, schema):
-    """Return (rec, frames, sidx, target_terminal) for the rc-OBSERVABLE twin of
+def _drive_run_child_shape(tag, capture, schema, tclass=None, answer_json=None):
+    """Return (rec, frames, sidx, target_terminal, spawns) for the rc-OBSERVABLE twin of
     an adopt-face capture: the same bytes, but the child exits 1 so run_child
     sees rc. The stub dies on the FIRST spawn (no tool progress => the transient
     ladder never re-drives, pinned by the spawn count the leg asserts), and the
@@ -1533,9 +1540,15 @@ def _drive_run_child_shape(tag, capture, schema):
         metaz = {"_run": runz, "hermes_bin": str(stubz), "_spawn_n": {},
                  "_procs_lock": threading.Lock(), "_procs": {},
                  "_stop": threading.Event(), "node_timeout": 15}
+        if answer_json is not None:            # the workdir twin, one rung earlier
+            (runz / "work" / "work").mkdir(parents=True)
+            (runz / "work" / "work" / "answer.json").write_text(answer_json)
+        _tcz = (contextlib.nullcontext() if tclass is None else
+                patch.object(wf, "_typed_error_class",
+                             lambda *a, **k: (tclass, f"forced {tclass}")))
         with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock")}), \
                 patch.object(wf, "_native_wake", return_value=None), \
-                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), _tcz:
             recz = wf.run_child(metaz, nodez, {"work": nodez}, "answer then die", "",
                                 nodez.get("schema"), attempt=1, skey=f"wf:n4z{tag}:work")
         for _ in range(50):             # the FakeGateway records after its ack
@@ -1618,6 +1631,48 @@ check("item 5 twin (rc observable, schemaless): the same capture exits 1 as fail
       and _termz2 is False,
       str({k: _recz2.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" spawns={_spawnsz2} frames={len(_frz2)} term={_termz2}")
+
+# est-sy342.148 item 3 — the untaken branch of the item-2 fence rule, the review's
+# hold probe i2c (`i2c_noschema_stray_print_laterfence`, verbatim): a paired fence
+# block, a STRAY opener, core's real print, then a closer that pairs with the stray.
+# Measured at 8f85e569 the print IS hidden — not by parity toggling (the disease
+# item 2 cured) but because the stray opener legitimately pairs with the later
+# closer, so the print sits inside a paired block. The adopt face therefore commits
+# `done` while run_child, which does not consult the print gate at all (rc is
+# visible), commits `partial viewer_disconnect` WITH the settlement duty. The cure
+# that would close the divergence (stop pairing) is the cure that makes
+# s10inside's quoted log vanish — measured: containment mutants redden that
+# counter-pin alone (logs/n1_nocontain.log, logs/n2_i2cfix.log: 73/3 with exactly
+# s10inside red). So the matcher stays at origin/main's bytes, changelog.d/964.md's
+# claim narrows (it said any single stray fence line; true only for a stray BEFORE
+# the block), and BOTH faces of the residual are pinned here: the adopt leg is
+# green at origin/main (a change detector: it reddens under the NOCONTAIN mutant
+# too, logs/r8_nocontain_head.log) and the twin leg records what the rc face does
+# with the same bytes.
+I2C = "```\na\n```\n```\n" + DISC_ERR + "\n```\nmore\n```\n"
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("i2chide", I2C, None)
+check("item 3 (probe i2c, adopt face): a stray opener that pairs with a later closer "
+      "still hides the print inside that block — done, no error_class, no dial, the "
+      "LIVE row untouched (the narrowed claim; RED under the NOCONTAIN mutant, which is "
+      "the reading that would close the divergence and break s10inside)",
+      _rec.get("status") == "done" and "error_class" not in _rec
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_recy, _frY, _sidy, _termy, _spawnsy = _drive_run_child_shape("i2chide", I2C, None)
+check("item 3 twin (probe i2c, rc observable): the SAME capture exits 1 as failed "
+      "viewer_disconnect WITH the settlement duty and one dial, ONE spawn — the "
+      "divergence recorded on the reference face (green at origin/main; this face never "
+      "consults the print-suppression gate, so no fence mutant can move it: the "
+      "divergence is one-sided by construction)",
+      _spawnsy == 1 and _recy.get("status") == "failed"
+      and _recy.get("error_class") == "viewer_disconnect"
+      and (_recy.get("gateway_settlement") or {}).get("settled") is True
+      and _dialled_once(_frY, _sidy) and _termy is True,
+      str({k: _recy.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsy} frames={len(_frY)} term={_termy}")
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
