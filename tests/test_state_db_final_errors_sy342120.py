@@ -33,7 +33,10 @@ Legs and their reversals (receipt shows each reversal run):
      home); (b) a transient `database is locked` STILL takes the bounded
      re-probe (est-sy342.119 item 5 F3: the lock must stay retryable
      through the same classifier — pin, and reversal B: treat locked as
-     final and S6b goes to 0 sleeps).
+     final and S6b goes to 0 sleeps); (c) est-sy342.129 HOLD FU-2: the
+     fold's OWN read classifies — a `sessions` table without a `title`
+     column answers `unknown` with ZERO sleeps (RED at origin/main: the
+     second-connect proxy passes and pays the 0.2 s re-probe).
   (S7/S8 — item 3's mirror-consumed proof and dead-write removal — land in
    the next commit on this branch, appended below this file's S9 section.)
   S9 (item 4 pin): carrier-only prior-attempt evidence (a redrive-history
@@ -281,6 +284,29 @@ def row_S6_strip_fold(home):
     check("S6b transient lock: the fold still sleeps and re-probes once "
           "(reversal: classifier calling locked final zeroes this to 0)",
           ev is None and len(sleeps) == 1, f"ev={ev} sleeps={len(sleeps)}")
+
+    # (c) est-sy342.129 HOLD FU-2: the failing shape is the fold's OWN read —
+    # a `sessions` table WITHOUT a `title` column. The old second-connect
+    # proxy (`select 1 from sessions limit 0`) passed on this db, called the
+    # deterministic error transient, and paid the 0.2 s re-probe; one-read
+    # classification (the read's own exception into `_sqlite_error_is_final`)
+    # must answer `unknown` with ZERO sleeps. (An install that supports
+    # `--continue <title>` cannot reach this shape; the leg pins the
+    # classifier's coverage, not a common file.)
+    nc = Path(home) / "profiles" / "nc"
+    nc.mkdir(parents=True)
+    c = sqlite3.connect(str(nc / "state.db"))
+    c.execute("create table sessions (id text primary key, ended_at real)")
+    c.commit(); c.close()
+    sleeps = []
+    with patch.object(wf.time, "sleep", sleeps.append):
+        ev = wf._resume_face_strip_evidence("wf:x:notitle#a0", nc, runner_home=nc)
+    check("S6c sessions table without a title column: the fold answers "
+          "unknown (None) with ZERO re-probe sleeps (RED at origin/main: the "
+          "proxy query sees the table, calls the deterministic `no such "
+          "column` transient, and pays one 0.2 s re-probe; reversal: "
+          "reintroduce the second-connect proxy and this row goes red)",
+          ev is None and sleeps == [], f"ev={ev} sleeps={len(sleeps)}")
 
 
 # ------------------------------------------------------------------ S7: F7 mirror consumed

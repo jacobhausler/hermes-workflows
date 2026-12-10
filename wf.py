@@ -7083,6 +7083,39 @@ _RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
                           "-t", "-m", "--provider")
 
 
+def _titled_session_row_read(title, home=None):
+    """(exists, transient_failure): the tri-state row-existence evidence of
+    `_titled_session_row_exists` PLUS the reason a None happened, read from
+    THIS read's own exception. `transient_failure` is True only when the
+    raise is real lock contention (`_sqlite_error_is_final` law — the same
+    classifier every state.db ladder uses); every deterministic shape
+    (no such table/column, corrupt, unreadable) is final.
+    est-sy342.129 (HOLD FU-2): the fold used to re-classify a None through a
+    SECOND connect running the proxy query `select 1 from sessions limit 0`
+    — blind to the shape its own read hits: a `sessions` table without a
+    `title` column passes the proxy and paid the 0.2 s re-probe for a
+    deterministic `no such column`. One read, no second connect."""
+    if not title:
+        return None, False
+    import sqlite3
+    home = Path(home) if home else hermes_home()
+    db = home / "state.db"
+    if not db.exists():
+        return None, False
+    try:
+        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+        try:
+            return bool(c.execute(
+                "select 1 from sessions where title=? limit 1",
+                (title,)).fetchone()), False
+        finally:
+            c.close()
+    except sqlite3.Error as e:
+        return None, not _sqlite_error_is_final(e)
+    except Exception:
+        return None, False
+
+
 def _titled_session_row_exists(title, home=None):
     """Row-existence evidence for the resume-face strip (bd_2026-11-13-aryh):
     True when the exact `--continue <title>` key already has a sessions row,
@@ -7094,23 +7127,9 @@ def _titled_session_row_exists(title, home=None):
     this probe's — _resume_face_strip_evidence reads every candidate home and
     interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
     unreadable one is unknown, and the caller fails CLOSED on unknown only where
-    its run's spawn-ledger proves a prior dispatch of the skey."""
-    if not title:
-        return None
-    import sqlite3
-    home = Path(home) if home else hermes_home()
-    db = home / "state.db"
-    if not db.exists():
-        return None
-    try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-        try:
-            return bool(c.execute(
-                "select 1 from sessions where title=? limit 1", (title,)).fetchone())
-        finally:
-            c.close()
-    except Exception:
-        return None
+    its run's spawn-ledger proves a prior dispatch of the skey. The WHY behind a
+    None (final vs lock) rides `_titled_session_row_read`."""
+    return _titled_session_row_read(title, home)[0]
 
 
 # est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
@@ -7159,18 +7178,21 @@ def _resume_face_strip_evidence(title, profile_home=None, runner_home=None):
     for h in homes:
         if not (h / "state.db").exists():
             continue                        # definitive absence at this home
-        r = _titled_session_row_exists(title, h)
+        r, transient = _titled_session_row_read(title, h)
         if r is None:
-            if not _resume_probe_transient(h / "state.db"):
-                # est-sy342.119 item 1 / est-sy342.120 item 3: a deterministic
-                # error is final at the first read — the re-probe only
-                # re-raised it after the sleep (this retry on every pinned
-                # spawn over durable corruption was the F1 tax). The verdict
-                # is unchanged: still `unknown`, still fail-closed below.
+            if not transient:
+                # est-sy342.119 item 1 / est-sy342.120 item 3 /
+                # est-sy342.129 HOLD FU-2: a deterministic error is final at
+                # the first read — THIS read's own exception says so (one
+                # read, no second connect, no proxy query blind to the
+                # failing shape; the re-probe only re-raised it after the
+                # sleep — this retry on every pinned spawn over durable
+                # corruption was the F1 tax). The verdict is unchanged:
+                # still `unknown`, still fail-closed below.
                 unknown = True
                 continue
             time.sleep(_RESUME_PROBE_RETRY_S)
-            r = _titled_session_row_exists(title, h)   # the lock is momentary
+            r, _ = _titled_session_row_read(title, h)   # the lock is momentary
         if r is True:
             return True                     # re-entry proven: strip
         if r is None:
@@ -9009,28 +9031,6 @@ def _sqlite_error_is_final(exc):
     first raise and degrade exactly as ladder exhaustion did."""
     msg = str(exc).lower()
     return not any(shape in msg for shape in _SQLITE_LOCK_SHAPES)
-
-
-def _resume_probe_transient(db):
-    """est-sy342.119 item 1 / est-sy342.120 item 3: is the pinned-spawn strip
-    fold's one bounded re-probe of a present-but-unreadable db JUSTIFIED?
-    One immediate, no-busy-timeout look at the same failing join: only real
-    lock contention (or a db that became readable — the transient lock that
-    CLEARED between probe and re-probe is exactly what the retry exists for)
-    warrants the re-probe; a deterministic schema or file error is final, and
-    the retry only re-raised it after the sleep. Never raises."""
-    import sqlite3
-    try:
-        c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0)
-        try:
-            c.execute("select 1 from sessions limit 0").fetchall()
-        finally:
-            c.close()
-    except sqlite3.Error as e:
-        return not _sqlite_error_is_final(e)
-    except Exception:
-        return False
-    return True
 
 
 def _lane_turn_rows(skey, home=None):
