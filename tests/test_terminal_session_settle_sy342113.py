@@ -138,6 +138,21 @@ SCHEMA = ("create table sessions (id text primary key, title text, model text, "
 AUTO_RESUME_REASONS = {"restart_timeout", "shutdown_timeout", "restart_interrupted"}
 
 
+# FU-5 (est-sy342.153): bind(2) caps an AF_UNIX path at ~108 bytes, and a lane
+# may export a DEEP TMPDIR — the recorded deep-TMPDIR run of this file at
+# #966's head reddened TWELVE legs with `OSError: AF_UNIX path too long`
+# (w8-base-settle-deeptmp.log), only (viii)'s socket immune because FU-6 had
+# given it a /tmp dir. Every bound path in this file therefore lives in a
+# SHORT, fixed dir of the file's own — never a leg's TMPDIR-derived home — and
+# the (wiring) FU-5 check below refuses a bound path that grows long or lands
+# back under TMPDIR. Leg (iii)'s stale socket is registered explicitly: its
+# bind predates the gateway.
+import itertools as _it
+_SOCK_HOME_DIR = TemporaryDirectory(prefix="s", dir="/tmp")
+_SOCK_N = _it.count()
+SOCK_BIND_DIRS = []           # every dir this file ever bind()s a unix socket in
+
+
 class FakeGateway:
     """state.db + the gateway-side turn store + the control socket, one object.
 
@@ -168,7 +183,7 @@ class FakeGateway:
         self.sock_frames = []
         self.verbs = set(verbs)
         self.answer_socket = answer_socket
-        self.sock_path = Path(home) / "gateway.sock"
+        self.sock_path = Path(_SOCK_HOME_DIR.name) / f"gw-{next(_SOCK_N)}.sock"
 
     # -- store -------------------------------------------------------------
     def seed(self, sid, title, running=False, pending=(), ended=None, origin="local",
@@ -249,6 +264,7 @@ class FakeGateway:
         except OSError:
             pass
         self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        SOCK_BIND_DIRS.append(str(self.sock_path.parent))
         self._srv.bind(str(self.sock_path))
         self._srv.listen(8)
         threading.Thread(target=self._serve, daemon=True).start()
@@ -667,8 +683,9 @@ def leg_iii():
                 pending=[{"admission_id": "a-notice", "status": "queued"}])
         # Stale socket: bound once, then the listener closed and the FILE left
         # behind — lexists passes, connect is refused (the rotated-endpoint shape).
-        stale = home / "gateway.sock"
+        stale = Path(_SOCK_HOME_DIR.name) / "stale.sock"   # FU-5: short home, not the deep leg home
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        SOCK_BIND_DIRS.append(str(stale.parent))
         s.bind(str(stale))
         s.close()
         child = subprocess.Popen(["sleep", "31"], start_new_session=True)
@@ -1536,7 +1553,13 @@ def leg_xiv():
                 popen_entry.append(r[0] if r else None)
             return _real_popen(*args, **kwargs)
         try:
-            with _env({"HERMES_HOME": str(h)}), \
+            # FU-5 (est-sy342.153): this leg used to lean on the sock sitting
+            # at the production DEFAULT endpoint ($HERMES_HOME/gateway.sock) —
+            # exactly the TMPDIR-derived path that overflows bind(2) on a deep
+            # lane TMPDIR. The endpoint is now named explicitly; the dial face
+            # under test (spawn-seam settle over the fake gateway) is identical.
+            with _env({"HERMES_HOME": str(h),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                     patch.object(wf, "_native_wake", return_value=None), \
                     patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), \
                     patch.object(wf.subprocess, "Popen", _spy_popen):
@@ -2063,6 +2086,16 @@ def leg_wiring():
     g = src.index("_settle_session_titles(", e)
     check("(wiring) the terminal settle runs inside _end_run_turns, after the exit dial",
           e < f < g < e + src[e:].index("def _settle_session_titles"))
+    # FU-5 (est-sy342.153): the AF_UNIX path-length pin. Every dir this file
+    # ever bound a socket in is registered in SOCK_BIND_DIRS; all of them must
+    # be short and under /tmp — a TMPDIR-derived path is exactly what reddened
+    # twelve legs on a deep-TMPDIR lane at #966's head (recorded: 12/38, every
+    # failure `OSError: AF_UNIX path too long`).
+    check("(wiring) est-sy342.153 FU-5: every unix socket this run bound sits in a SHORT (<60B) dir under /tmp of the file's own, never a leg's TMPDIR-derived home — so a deep TMPDIR cannot red these legs again (reversal: point the gateway's default sock_path back under the leg home and THIS check reddens, on top of the deep-TMPDIR leg failures it retires)",
+          bool(SOCK_BIND_DIRS)
+          and all(len(os.fsencode(p)) < 60 and p.startswith("/tmp")
+                  for p in SOCK_BIND_DIRS),
+          f"bound_dirs={sorted(set(SOCK_BIND_DIRS))}")
     # est-sy342.146 FU-γ: the seat-independence pin itself, text-pinned.
     self_src = Path(__file__).read_text(encoding="utf-8")
     _anchor = 'os.environ["WORKFLOW_CHILD_MANAGED"] = "0"'
