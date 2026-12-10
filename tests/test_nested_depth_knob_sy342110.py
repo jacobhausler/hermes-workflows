@@ -799,6 +799,29 @@ check(set(_cleared) >= {"HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "WF_RUN_ID"
                         "WF_RUN_DEPTH"},
       "S13 the helper names both session-id spellings and both nesting pins, so a served "
       "shell of either kind and a child shell both scrub clean on one call")
+# est-sy342.153 FU-6 (HOLD 7580221659): every other leg kills its own run; this
+# launch was left to the atexit `_sweep_runs`, so the leg ended holding a live
+# runner and the teardown did the leg's housekeeping. The kill now rides the leg,
+# and its effect is OBSERVED by its SIGNATURE, not by terminality: a fake-node run
+# finishes on its own within seconds, so `status == "stopped"` (what act_stop
+# records) is the only answer that can mean "the leg stopped it". Reversal: drop
+# the kill_run and THIS check reddens with the self-completion status in the
+# detail, while every other leg stays green — the sweep still tears the family
+# down at exit, which is exactly why the pin lives here.
+kill_run(out.get("run_id"))
+_s13b_stopped = None
+for _ in range(50):
+    st = door.act_status({"run_id": out["run_id"]})
+    if st.get("status") == "stopped":
+        _s13b_stopped = True
+        break
+    if st.get("status") in ("done", "partial", "failed"):
+        break
+    time.sleep(0.2)
+check(_s13b_stopped, "S13 the s13b relaunch is stopped BY THE LEG: the run reaches "
+                     "status 'stopped' (act_stop's signature), not a self-completion "
+                     f"{st.get('status')!r} — the atexit sweep is a backstop, not a plan "
+                     "(est-sy342.153 FU-6)")
 env(HERMES_SESSION_ID=None, HERMES_UI_SESSION_ID=None)
 
 # ---------- S14: the law the depth-only clause states is pinned in the docs (FU-A) ----------
