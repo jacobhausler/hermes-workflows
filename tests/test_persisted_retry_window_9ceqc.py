@@ -1279,5 +1279,87 @@ check("U16b (FU-B) an EROFS on the heal-save FAILS OPEN: the gate still answers 
       json.dumps({"blew": str(_blew16b), "gate": _gate16b,
                   "file": json.loads((r16b / "retry-window.json").read_text())}))
 
+# ---------- est-sy342.150 FU-D (#963 hold FU-1 carried): the COMPOSED chain —
+# a park that hand-backs (re-base raises the base), THEN a later boot whose
+# first spawn is the est-sy342.122 lost increment and whose first rung is
+# again the park. U14g and U14i pin the two hold faces separately; this walks
+# them over ONE entry in sequence: the hand-back's raised base must become the
+# floor the later heal and the later stamp compute against, so the lost
+# increment books exactly one rung and the chain never manufactures an extra
+# spawn on either side (over-grant) or strands a billable spawn (over-refusal).
+r17, node17 = park_shape("u17-compose", 3, [("ratelimit", 1), ("transport", 2)])
+_w17a = json.loads((r17 / "retry-window.json").read_text())["a"]
+check("U17a (FU-D) boot 1's park RETURNED: the hand-back left {attempts: 1, "
+      "base: 1} — the park's respawn a2 re-based out, the one transient grant "
+      "booked, no marker (the composition's starting state at cap 3)",
+      _w17a.get("attempts") == 1 and _w17a.get("base") == 1
+      and "park_pending" not in _w17a, json.dumps(_w17a))
+_w17b = {}
+_made17 = []
+def spawn17(**kw):
+    _n17 = wf._spawn_floor_from_logs(r17, {"id": "a"}, None) + 1
+    if len(_made17) == 1:      # the park's own respawn: snapshot the stamped state
+        _w17b.update(json.loads((r17 / "retry-window.json").read_text())["a"])
+    _made17.append(_n17)
+    _alog(r17, None, _n17).write_text("x")
+    _c17 = "ratelimit" if len(_made17) == 1 else "transport"
+    return {"status": "failed", "error": "boom", "error_class": _c17,
+            "raw": BANNER10 if _c17 == "ratelimit" else "conn", "ms": 5,
+            "spawn": _n17, "skey": f"a#a{_n17}", "profile_home": None}
+_orig_rand17 = wf.random
+_oc17 = wf._attempt_api_calls
+wf._attempt_api_calls = lambda *a, **k: 0
+wf.random = random.Random(0.5)
+try:
+    _rec17 = wf._drive_retry_ladders(
+        unit_meta(r17, ratelimit_interval=0.05, ratelimit_jitter=0.0,
+                  retry_backoff=[0.01, 0.01]),
+        spawn17, "node", {"node": "a"}, node17)
+finally:
+    wf._attempt_api_calls, wf.random = _oc17, _orig_rand17
+check("U17b (FU-D) boot 2's first spawn (a3) dies on the banner — the LOST "
+      "INCREMENT face over the hand-back's raised base: the pre-ladder stamp "
+      "sees {attempts: 1, base: 1} beside hi 3 and books against the HEALED "
+      "count max(1, 3-1)=2 → nb max(1, 3+1-2)=2 with the marker "
+      "{spawn: 4, base: 1} — a3 stays billable under the raised base, it is "
+      "not re-based into park currency (the naive booked = cur_a form stamps "
+      "base 3 and strands a3, buying boot 2 one extra rung — the H1 face read "
+      "through a hand-back-raised base)",
+      _w17b.get("base") == 2
+      and _w17b.get("park_pending") == {"spawn": 4, "base": 1},
+      json.dumps(_w17b))
+_w17c = json.loads((r17 / "retry-window.json").read_text())["a"]
+check("U17c (FU-D) boot 2's saves rebuild the entry WITHOUT the marker: the "
+      "lost increment (a3) is booked by the transient entry's heal (proven "
+      "4-2 = 2 over the file's 1 — the rung count in U17d is its witness), the "
+      "settled provisional raise is never written back by the rung saves, and "
+      "the base holds at 2 — the file closes at {attempts: 3, base: 2} with no "
+      "`park_pending`",
+      _w17c.get("attempts") == 3 and _w17c.get("base") == 2
+      and "park_pending" not in _w17c, json.dumps(_w17c))
+check("U17d (FU-D) the composed chain grants EXACTLY the cap: boot 2 made "
+      "three spawns (a3 its dying first spawn, a4 the park's respawn, a5 the "
+      "one remaining rung), the drive ends `transport_exhausted` with NO "
+      "refusal stamp, and the entry closes at {attempts: 3, base: 2} — the "
+      "naive-booked or heal-less forms make a 4th spawn here",
+      _made17 == [3, 4, 5]
+      and _rec17.get("error_class") == "transport_exhausted"
+      and _rec17.get("refusal") is None
+      and _w17c.get("attempts") == 3 and _w17c.get("base") == 2,
+      json.dumps({"made": _made17,
+                  "final": {k: _rec17.get(k) for k in
+                            ("error_class", "attempts", "refusal")},
+                  "entry": _w17c}))
+_gate17 = wf._honor_retry_window(unit_meta(r17), "a", None, node=node17)
+_rec17e = wf._window_spent_record(node17, _gate17 or {})
+check("U17e (FU-D) boot 3 refuses honestly: the floor proves 5-2 = 3 grants "
+      "against cap 3 — `lifetime_cap_spent` naming the "
+      "3 grants actually made (1, 3, 5 — a1's rung, the lost increment, the "
+      "last rung), never the two park respawns the base absorbed",
+      isinstance(_gate17, dict)
+      and _rec17e.get("refusal") == "lifetime_cap_spent"
+      and "3 persisted re-spawn grant(s)" in _rec17e.get("error", ""),
+      json.dumps({k: _rec17e.get(k) for k in ("refusal", "attempts", "error")}))
+
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)
