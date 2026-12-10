@@ -14084,12 +14084,18 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # that did not PROVE settlement is typed `turn_draining`, naming the
         # sessions the verb could not settle and the pid the runner DID own;
         # with no canonical authority the record keeps its exact pre-fix bytes.
+        # est-sy342.147 FU-4: the same guard the wall-kill site below carries —
+        # a dial that dies never changes the kill's verdict (today nothing in
+        # the owner-side half raises; the pin forces the seam anyway, leg K8).
         # est-sy342.147 FU-2: an `endpoint: False` report PROVES no owner
         # process answers (wake_native's discover() shape — the same proof the
         # re-drive gate's F4 skips on), so a killed row under it is claimed as
         # NOT PROVEN ENDED, never as a live drain: a fossil the dead CLI left
         # open reads identical to a turn that is (leg K7).
-        _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        try:
+            _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        except Exception:
+            _tc = None
         _dr = None
         if _tc:
             _reps = [r for r in ((_tc.get("cancel") or {}).get("sessions") or [])

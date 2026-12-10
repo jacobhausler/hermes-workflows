@@ -57,6 +57,8 @@ Legs:
      endpoint answers is claimed as "not proven ended", never as a live drain
      (the re-drive gate's F4 draws the same distinction — an open row under an
      absent gateway may be a fossil the dead CLI left);
+  K8 (est-sy342.147 FU-4) a raising dial never uncommits the kill: the
+     lane-kill site carries the same guard the wall-kill site already has.
 """
 import json
 import os
@@ -482,10 +484,45 @@ def row_K7_gateway_absent_wording(home):
           json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
 
 
+def row_K8_dial_raise_never_uncommits(home):
+    """FU-4 (est-sy342.147): the wall-kill site wraps its `_end_lane_turns`
+    call in a bare guard ('a failed dial never changes the timeout verdict');
+    the lane-kill site had none. `_turn_dial` swallows the verb's own errors
+    today, so the forcing patches the dial seam itself — the guard is for the
+    SITE, whatever raises inside the owner-side half."""
+    home, run, db, meta = setup(home)
+    global _META
+    _META = meta
+    title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+    put_row(db, title, sid)
+    raised = None
+    rec = None
+
+    def _boom(*a, **k):
+        raise RuntimeError("probe: the dial blew up")
+
+    with patch.object(wf, "_WAKE_NATIVE", FakeGateway(db, settle=True)), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "_turn_dial", _boom):
+        try:
+            rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
+        except RuntimeError as e:
+            raised = e
+    check("K8 a raising dial never escapes the lane-kill site (RED at origin/main: the unguarded site propagates the RuntimeError out of run_child and the killed record never commits)",
+          raised is None and rec is not None, repr(raised))
+    if rec is not None:
+        check("K8 the kill still commits: terminal class kept, and with the dial dead nothing is claimed (honest absence, the pre-fix bytes)",
+              rec.get("status") == "failed" and rec.get("error_class") == "killed"
+              and "turn_cancel" not in rec and "turn_draining" not in rec
+              and rec.get("error") == "killed by lane kill (action=kill)",
+              json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")}))
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
                row_K5_mirror_is_not_proof, row_K4_core_worker,
-               row_K6_docs_truth, row_K7_gateway_absent_wording):
+               row_K6_docs_truth, row_K7_gateway_absent_wording,
+               row_K8_dial_raise_never_uncommits):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")
