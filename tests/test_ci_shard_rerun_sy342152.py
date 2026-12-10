@@ -15,6 +15,10 @@ Pins (all offline; parse .github/workflows/ci.yml, no hosted API):
     and the fan-in selects the newest attempt (the alternative the item
     allows; half-wired attempt naming is still a bug, so the fan-in side is
     checked too);
+  * the overwrite value is read as a YAML scalar, not a fixed string (FU-3,
+    est-sy342.157): quoted true and a trailing ` # ...` comment are valid
+    spellings and satisfy the pin; anything else (absent, false, 'false')
+    still fails closed;
   * the gates job's merged-ledger upload (name `ci-out`, under if: always())
     is rerun-safe the same way — a failed-jobs rerun replays that step and
     the duplicate upload is accepted (the bead's run 48514673867 shows a
@@ -150,13 +154,35 @@ merge_blobs = re.findall(r"run: \|.*?(?=^      - |\Z)", "\n".join(lines[gates_s:
 merge_step = next((b for b in merge_blobs if "--merge" in b), "")
 
 # --- the rerun property itself ---
+def scalar_is_true(raw):
+    """A workflow input scalar that means true (FU-3, est-sy342.157): the
+    bare `true`, either quote style (`'true'`, `"true"`), and any of those
+    with a trailing ` # ...` comment — all spell actions/upload-artifact's
+    getBooleanInput accepts. Fail-closed on everything else: absent, empty,
+    false in any spelling, or a tail that is not a comment."""
+    v = raw.strip()
+    if not v:
+        return False
+    if v[0] in "'\"":
+        q = v[0]
+        end = v.find(q, 1)
+        if end == -1:
+            return False                      # unterminated quote: unrecognized
+        rest = v[end + 1:].lstrip()
+        if rest and not rest.startswith("#"):
+            return False                      # junk after the closing quote
+        return v[1:end].strip().lower() == "true"
+    head = re.split(r"\s+#", v, maxsplit=1)[0]  # YAML comment: needs preceding whitespace
+    return head.strip().lower() == "true"
+
+
 def rerun_safe(step):
     """overwrite: true on a fixed name (rerun replaces the slot) or the name
     carries github.run_attempt (distinct slot per attempt)."""
     name = step["with"].get("name", "")
     if "github.run_attempt" in name:
         return True
-    return step["with"].get("overwrite", "").strip().lower() == "true"
+    return scalar_is_true(step["with"].get("overwrite", ""))
 
 
 if shard_ups:
@@ -180,6 +206,21 @@ if "github.run_attempt" in shard_name:
           "(the merge step must select by run_attempt, not the bare dir)",
           "run_attempt" in merge_step,
           f"merge step text lacks run_attempt: {merge_step[:120]!r}")
+
+# --- FU-3 (est-sy342.157): the overwrite scalar is read, not string-matched ---
+check("the overwrite pin accepts the quoted spelling (overwrite: 'true')",
+      rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "'true'"}}))
+check("the overwrite pin accepts a trailing comment (overwrite: true  # why)",
+      rerun_safe({"with": {"name": "ci-out-shard-0",
+                           "overwrite": "true  # one slot per rerun"}}))
+check("the overwrite pin refuses false in every spelling and an absent key "
+      "— the widened parse stays fail-closed",
+      not rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "false"}})
+      and not rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "'false'"}})
+      and not rerun_safe({"with": {"name": "ci-out-shard-0",
+                                   "overwrite": "false  # two slots can exist"}})
+      and not rerun_safe({"with": {"name": "ci-out-shard-0"}})
+      and not rerun_safe({"with": {"name": "ci-out-shard-0", "overwrite": "trueish"}}))
 
 # --- the fan-in shape the cure preserves ---
 check("fan-in keeps its explicit per-shard merge (pattern download + "
