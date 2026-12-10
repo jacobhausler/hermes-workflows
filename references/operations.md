@@ -54,6 +54,13 @@ progress). A gate holds its DESCENDANTS, never its siblings.
      A re-driven machine gate (`gate` node with `wait_s`/`until_argv`) whose park ended on its
      timeout starts a NEW park window and probes again; re-entry over a park that never ended
      (a pump pass, a restarted runner) still anchors to the first one (est-sy342.62).
+     The fence on a re-driven node's FIRST spawn (`redrive_front_gate`) depends ONLY on
+     run-local evidence — the committed node/item record, the redrive-history archive, or
+     this run's `node.started`/`item.started` rows — never on a seat guess: an open billing
+     row with no prior-attempt evidence in the run spawns UNGATED, so a fail-closed
+     `evidence_unreadable` refusal arises only where events.jsonl or nodes/ is lost or
+     truncated (est-sy342.102 H2; est-sy342.120 item 1; pinned by rows S1/S2/S9 of
+     tests/test_state_db_final_errors_sy342120.py).
    - `stop` is terminal, not rollback; external effects need reconciliation before any rerun.
 5. A run reading `interrupted` is unfinished work with no live runner: inspect saved outputs and uncertain side effects, then `wait` — the only resume verb, and it heals a PROVEN-wedged runner.lock as it spawns (next section, step 3). Finished nodes replay-skip by efp, and the committed `nodes/*.json` parsed against the current `graph.json` is the sole recovery state (the #134 partial-rescue law: there is no rescue-snapshot file and none may be added).
 
