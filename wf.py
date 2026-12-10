@@ -19093,6 +19093,15 @@ def main(run_id):
         # the arm stays closed: that park serves itself at its own expiry, and
         # unwinding it would re-park over the same hold (the pick re-adds it
         # every pass) for churn, never for service.
+        # CHURN-ONLY, NOT LOAD-BEARING (FU-6 of HOLD 7583887816): deleting the
+        # `_parked_gates` clause changes no OUTCOME — inside a hold's own pump
+        # park the arm's dwell test either keeps pumping (identical to the
+        # closed arm) or sees the dwell landed, unwinds this park, and the
+        # outer re-entry commits the same auto-release one pass later on the
+        # `_repark` anchor (elapsed time, never a fresh window). It buys a
+        # bounded re-park cycle, so no leg reddens when it goes; the legs that
+        # pin the pump-park shape itself are V (the pump's work mid-dwell),
+        # W (the all-settled restriction) and Y (the degraded dwell face).
         if _deferred_holds and (not pump_mode or _parked_gates):
             _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
                           and states[n["id"]] == "pending"
@@ -19142,6 +19151,16 @@ def main(run_id):
             # the park runs WITH THE PUMP, so reap and newly-ready spawns
             # keep flowing while its own dwell lands. A plain hold's law is
             # unchanged (B2 above; leg O still pins it).
+            # PINNED (FU-1/FU-2/FU-3 of HOLD 7580849902): leg V deletes the
+            # pump argument on this park (mutant D1) and reddens because the
+            # sibling gate's `when`-false skip stops landing mid-dwell; leg W
+            # drops the all-settled restriction (D2) and reddens because the
+            # hold parks over a lane that is live with an UNSETTLED record, so
+            # its sibling's park and successor both wait out the dwell; leg X
+            # drops `_selfserve` (D3) and reddens because a PLAIN hold gets
+            # parked inside the commit→pop window — with no expiry and no
+            # answer the runner stays resident there instead of exiting
+            # `held at H` after the sibling gate moved.
             _relax = (_selfserve and _live()
                       and all(states.get(nid) in ("done", "skipped")
                               for nid in list(_live_ids)))
@@ -19175,30 +19194,57 @@ def main(run_id):
                     # that synchronous park — the R1 shape re-anchored. Keep
                     # pumping instead; service then falls to a later re-entry
                     # once the pumping park unwinds, exactly how main serves
-                    # an aged deferred hold. A plain hold still never reaches
-                    # this arm on a pump pass — `_pick_gate` counts the very
-                    # gate whose park is pumping, so the last conjunct reads
-                    # False unless the deferred hold resolves without the
+                    # an aged deferred hold. A plain hold does not reach this
+                    # arm on an ordinary pump pass — `_pick_gate` counts the
+                    # very gate whose park is pumping, so the last conjunct
+                    # reads False unless the deferred hold resolves without the
                     # operator.
+                    # DEFENSIVE, NOT A LIVE CASE (FU-9 of HOLD 7583887816): the
+                    # `_hht is None` disjunct below is the type guard for the
+                    # one face that still reaches it — the pumping gate's OWN
+                    # deps going unsettled mid-park (a rework re-pends its
+                    # parent) makes `_pick_gate` read None for that pass, and a
+                    # timeout-less hold then enters with `_hht` None. Without
+                    # the disjunct the dwell test is `int(...) >= None`, a
+                    # TypeError inside a pump pass. So the disjunct is kept as
+                    # a defensive arm, not as a described live case.
                     _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
                     _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
                     _hht = _dh.get("hold_timeout")
                     if (gate_answer_valid(run, _dh, rs.byid) is not None
-                            or _hht is None
+                            or _hht is None   # defensive: see the block above
                             or (isinstance(_hsn, (int, float))
                                 and int(time.time() - _hsn) >= _hht)):
                         return "serve_hold"
                     _dh = None   # dwell running or face unreadable: keep pumping
                 if _dh is not None:
-                    _deferred_holds.discard(_dh["id"])
+                    _dhid = _dh["id"]
+                    _deferred_holds.discard(_dhid)
                     _ans = gate_answer_valid(run, _dh, rs.byid)
                     if _ans is not None:
                         _gate_release_commit(run, _dh, rs.byid, _ans)
                         continue
-                    _r = park_gate(run, _dh, rs.byid, consume_markers,
-                                   kind="hold", pump=(_pump if _live() else None))
+                    # FU-4 of HOLD 7580849902: a pump pass inside this park
+                    # re-picks the hold (it is pending, and the pick's
+                    # pump-scope skip knows only `_parked_gates`) and re-adds
+                    # its id, so the id would outlive the release as a stale
+                    # member. It is inert TODAY — the only route that re-pends
+                    # a released gate is the reload, and the reload clears
+                    # `_deferred_holds` together with `_announced_holds`, which
+                    # is why a re-pended hold re-announces (leg Z pins that
+                    # re-announce) — but the pick SKIPS deferred ids, so a stale
+                    # member is exactly what would swallow the `gate.held`
+                    # announce (and the dwell re-seed, and the owner wake) if a
+                    # second re-pend route ever lands. Discard on every exit
+                    # path from the park: behaviour-neutral hygiene.
+                    try:
+                        _r = park_gate(run, _dh, rs.byid, consume_markers,
+                                       kind="hold",
+                                       pump=(_pump if _live() else None))
+                    finally:
+                        _deferred_holds.discard(_dhid)
                     if _r == "stopped": return "stopped"
-                    if _r == "held": return f"held at {_dh['id']}"
+                    if _r == "held": return f"held at {_dhid}"
                     continue
 
         # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
