@@ -52,7 +52,11 @@ Legs:
   K6 (est-sy342.147 FU-1) the docs-truth pins: the XFAIL marker and the shipped
      #962 text say the leg DOCUMENTS the core gap and is re-measured when core
      changes — neither promises the leg reddens the moment core passes it,
-     because this file fakes the gateway and no core landing can flip it;
+     because this file fakes the gateway and no core landing can flip it. The
+     post-fold fallback reads ONLY the folded #962 entry, never the whole
+     CHANGELOG (no other entry can trip or satisfy the pin — HOLD
+     7582165292 B1), and an unlocatable folded entry reddens the leg rather
+     than passing vacuously;
   K7 (est-sy342.147 FU-2) the gateway-absent face: a dial that proves no
      endpoint answers is claimed as "not proven ended", never as a live drain
      (the re-drive gate's F4 draws the same distinction — an open row under an
@@ -433,20 +437,61 @@ def row_K4_core_worker(home):
           rec.get("error_class") == "killed", json.dumps(rec.get("error_class")))
 
 
+def _k6_shipped_962_text():
+    """(text, miss_detail) — the shipped #962 entry ALONE: the live fragment
+    while it exists, else the folded CHANGELOG.md bullet(s) carrying both
+    '(est-sy342.139)' and 'xfail leg'. The post-fold scoping is the HOLD
+    7582165292 B1 cure: reading the whole changelog let the folded #968 entry
+    itself trip the banned-phrase check, and let ANY later entry satisfy the
+    re-measure check. text is None only when the folded entry cannot be
+    located — the leg then FAILS with the detail, never passes vacuously."""
+    frag = ROOT / "changelog.d" / "962.md"
+    if frag.exists():
+        return frag.read_text(), None
+    blocks = []
+    cur = []
+    for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if line[:2] in ("- ", "* "):
+            if cur:
+                blocks.append("\n".join(cur))
+            cur = [line]
+        elif line[:1].isspace() and line.strip() and cur:
+            cur.append(line)
+        else:
+            if cur:
+                blocks.append("\n".join(cur))
+            cur = []
+    if cur:
+        blocks.append("\n".join(cur))
+    hits = [b for b in blocks
+            if "(est-sy342.139)" in b
+            and "xfail leg" in " ".join(b.split()).lower()]
+    if not hits:
+        return None, (f"no CHANGELOG.md bullet carries both '(est-sy342.139)' "
+                      f"and 'xfail leg' ({len(blocks)} top-level bullets scanned)")
+    return "\n".join(hits), None
+
+
 def row_K6_docs_truth(home):
     """FU-1 (est-sy342.147): the shipped text may not promise that the XFAIL
     tracks core. This file fakes the gateway (FakeGateway.cancel_attempts
     writes only sqlite; no core module is imported), so no core landing can
     redden or XPASS the leg by itself — the honest claims are 'documents the
     core gap' and 're-measure when core changes'. Reads the fragment while it
-    exists and the folded CHANGELOG.md entry after the release fold deletes
-    it, so the pin never dies at the fold (the same rule #904's HOLD filed)."""
+    exists and, once the release fold deletes it, ONLY the folded #962 entry
+    — never the whole changelog, so no other entry can trip or satisfy the
+    pin (HOLD 7582165292 B1) — and an unlocatable folded entry reddens the
+    leg instead of passing vacuously (the same rule #904's HOLD filed, at
+    its sturdier form)."""
     k4_doc = " ".join((row_K4_core_worker.__doc__ or "").split()).lower()
     check("K6 the K4 docstring says the marker documents the core gap and is re-measured when core changes (RED at origin/main: the leg was sold as a core tracker)",
           "documents the core gap" in k4_doc and "re-measure" in k4_doc,
           k4_doc[:240])
-    frag = ROOT / "changelog.d" / "962.md"
-    text = frag.read_text() if frag.exists() else (ROOT / "CHANGELOG.md").read_text()
+    text, miss = _k6_shipped_962_text()
+    if text is None:
+        check("K6 the folded #962 entry is locatable post-fold (RED when the bullet carrying '(est-sy342.139)' and 'xfail leg' is absent from CHANGELOG.md: the pin fails outright, never passes vacuously)",
+              False, miss)
+        return
     norm = " ".join(text.split()).lower()
     check("K6 the shipped #962 text does not promise the leg reddens the moment core makes it pass (RED at origin/main: it does)",
           "reddens the moment core makes it pass" not in norm,
