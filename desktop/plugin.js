@@ -2788,6 +2788,12 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
   // settled animation. Inspection reframes are immediate (no 120/160ms
   // literals, no transition-colors classes): hover is a static lift.
   const tone = NODE_TONE[status] || NODE_TONE.pending
+  // r4:record — O-1(a)/RC-15: the WORD tier (glyph + status word) reads the
+  // registered status inks; tone.color is the WIRE palette (done/pending/
+  // stopped measured 1.2-1.4:1 as text). Inlined: the UI-imports guard
+  // evaluates this component against a slice of the file.
+  const sk = String(status).toLowerCase()
+  const ink = sk === 'running' || sk === 'held' || sk === 'failed' ? `var(--wf-status-${sk})` : sk === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)'
   const motion = cardMotion(runId, def, status, st, liveGate)
   // (the Dot that consumed the activity pair is gone — S2's one glyph; the
   // card's live pulse rides cardMotion on the admitted glyph lane)
@@ -2850,7 +2856,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // status glyph, in the status tone.
                 jsx('span', {
                   'aria-hidden': true,
-                  style: { color: tone.color, fontWeight: 600, flexShrink: 0 },
+                  style: { color: ink, fontWeight: 600, flexShrink: 0 },
                   children: CARD_GLYPH[String(status || 'pending').toLowerCase()] || '⋯'
                 }),
                 // Item 4: the name is 13/600 — the card's first reading order
@@ -2872,7 +2878,7 @@ export function NodeCard({ runId, def, st, gate, selected, owner, events, answer
                 // Inlined on statusLabel rather than through a helper: the
                 // UI-imports guard evaluates this component against a slice of
                 // the file, and a top-level helper sits outside that slice.
-                jsx('span', { style: { color: tone.color }, children: String(statusLabel(status)).toLowerCase() }),
+                jsx('span', { style: { color: ink }, children: String(statusLabel(status)).toLowerCase() }),
                 // ONE state fact (item 4), and the fact is a WORD: the fan's
                 // counts sentence, the node clock, or the error class — never a
                 // dash standing in for an absent number.
@@ -4017,8 +4023,8 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
   const neverSet = typeof NEVER_LAUNCHED !== 'undefined' ? NEVER_LAUNCHED.get(runId) : null
   const never = (itemSt === 'pending' || itemSt === 'waiting') && !!neverSet
     && (neverSet.has(`${def.id}:${row.label}`) || neverSet.has(`${def.id}:${row.index}`))
-  const itemTone = itemSt === 'cancelled' || itemSt === 'skipped' || itemSt === 'stopped' || itemSt === 'waiting' || itemSt === 'pending'
-    ? NODE_TONE.skipped.color : (NODE_TONE[itemSt] || NODE_TONE.skipped).color
+  // r4:record — O-1(a): the item's word reads the registered status inks.
+  const itemTone = (itemSt === 'running' || itemSt === 'held' || itemSt === 'failed' ? `var(--wf-status-${itemSt})` : itemSt === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)')
   const itemGlyph = { running: '\u203a', held: '\u25c7', failed: '!', done: '\u2713', partial: '!', stopped: '\u25a1',
     skipped: '\u25a1', cancelled: '\u25a1', pending: '\u22ef', waiting: '\u22ef' }[itemSt] || '\u22ef'
   return jsxs('button', {
@@ -4720,7 +4726,7 @@ function RecordHeader({ detail }) {
       // The status word is the FIRST coloured text in the row (item 6): the
       // tone table, the ONE glyph, no second dot beside it (S2).
       jsx('span', {
-        key: 'status', className: 'wf-rec-status', style: { color: tone.color },
+        key: 'status', className: 'wf-rec-status', style: { color: (toneKey === 'running' || toneKey === 'held' || toneKey === 'failed' ? `var(--wf-status-${toneKey})` : toneKey === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)') },
         children: `${statusGlyph(detail.status)} ${runStatusLabel(detail)}`
       }),
       jsx('span', { key: 'name', className: 'wf-rec-name', title: displayTitle(detail), children: displayTitle(detail) }),
@@ -5064,7 +5070,7 @@ function RunSummary({ detail, variant = 'strip' }) {
     return jsxs('div', { className: 'wf-rec-cell', children: [
       jsx('span', { className: 'wf-rec-cell-label', children: 'Nodes' }),
       jsx('div', { className: 'wf-rec-census', children: [...counts].map(([st0, n]) => jsx('span', {
-        style: { color: (NODE_TONE[st0] && st0 !== 'pending' && st0 !== 'waiting' ? NODE_TONE[st0] : (NODE_TONE.stopped || NODE_TONE.pending)).color },
+        style: { color: (st0 === 'running' || st0 === 'held' || st0 === 'failed' ? `var(--wf-status-${st0})` : st0 === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)') },
         children: `${n} ${String(statusLabel(st0)).toLowerCase()}`
       }, st0)) })
     ] }, 'census')
@@ -5476,8 +5482,11 @@ function NodePanel({ detail }) {
   const stripGlyph = String(hdrStatus || 'pending').toLowerCase() === 'held' ? '\u25c7'
     : { running: '\u203a', failed: '!', done: '\u2713', partial: '!', stopped: '\u25a1',
         skipped: '\u25a1', cancelled: '\u25a1', pending: '\u22ef', waiting: '\u22ef', stale: '!' }[String(hdrStatus || 'pending').toLowerCase()] || '\u22ef'
-  const stripTone = hdrStatus === 'cancelled' || hdrStatus === 'skipped' || hdrStatus === 'stopped'
-    || hdrStatus === 'waiting' ? EDGE_TONE.skipped : EDGE_TONE[String(hdrStatus || 'pending').toLowerCase()] || EDGE_TONE.pending
+  // r4:record — O-1(a): the strip's glyph and word are the WORD tier, so
+  // they read the registered status inks (EDGE_TONE is the wire palette:
+  // 'finished' painted 1.4:1 here).
+  const stripKey = String(hdrStatus || 'pending').toLowerCase()
+  const stripTone = (stripKey === 'running' || stripKey === 'held' || stripKey === 'failed' ? `var(--wf-status-${stripKey})` : stripKey === 'done' ? 'var(--wf-status-finished)' : 'var(--wf-status-neutral)')
   return box(
     'flex flex-col gap-3 border-t border-(--ui-stroke-secondary) p-4',
     // Item 23 (RC-14 family): the panel is a COLUMN. Round 2 split it
