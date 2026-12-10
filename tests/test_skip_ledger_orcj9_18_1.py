@@ -504,7 +504,7 @@ print('```json\n{"result": "ok"}\n```')
 _STUB14.chmod(0o755)
 
 
-def _cap14(tag, paid):
+def _cap14(tag, paid, downstream=False):
     nodes = [
         echo("j", {"verdict": "hold"}),
         echo("alt", {"ran": True}),
@@ -514,6 +514,13 @@ def _cap14(tag, paid):
          "budget": {"tokens": 1000},
          "fanout": {"items": [{"n": 0}, {"n": 1}, {"n": 2}]}},
     ]
+    if downstream:
+        # est-sy342.123 B1 (HOLD 7572508467): a plain edge OUT of the capped
+        # fan-out. `fo` dies `partial`, and a partial blocks a plain edge, so
+        # these lanes never launch and are still `pending` at the close — the
+        # shape that keeps the all-settled branch out of reach (below).
+        nodes += [{"id": "post", "type": "agent", "after": ["fo"], "goal": "post"},
+                  {"id": "late", "type": "agent", "after": ["post"], "goal": "late"}]
     r = fresh(f"sl-partial-{tag}", nodes)
     rj = json.loads((r / "run.json").read_text())
     rj["hermes_bin"] = str(_STUB14)
@@ -564,6 +571,29 @@ check("F1 finalize: the run.partial line carries the paid rows and the true tota
 st = status(r)
 check("F1 read: the partial read surfaces the paid rows WITHOUT flipping the verdict",
       st["status"] == "partial" and bool(st.get("skip_ledger")), str(st.get("status")))
+
+# ---------- 15. B1 (HOLD 7572508467): the verdict arm is the ONLY reader ------
+# In `_cap14`'s shape every node settles (`never_launched == []`), so the read
+# model's all-settled branch recomputes the ledger itself and answers `failed`
+# with or without the new `blocked by skip_unvalidated` verdict arm — reviewer
+# mutation M7 (arm disabled) leaves this file at TOTAL 0 FAILS 0. The arm is
+# what an operator actually reaches: give the capped fan-out a downstream lane
+# and the refused close journals `never_launched`, the pending lanes keep the
+# all-settled branch out of reach, and only the arm turns the cold read into
+# `failed` with the rows. Without it (M7, and origin/main's reader over the same
+# bytes) the run reads `interrupted` with no rows — a resumable run whose skip
+# debt is silently lost.
+r, out = _cap14("debt-pending", False, downstream=True)
+b = blocked(r)
+check("F1 runtime: the refusal over never-launched lanes journals those lanes on the refusing line",
+      bool(b) and b[0].get("never_launched") == ["post", "late"]
+      and b[0].get("exhausted_nodes") == ["fo"], str(b)[:300])
+st = status(r)
+check("F1 read: the pending-lane refused close reads failed WITH the rows via the verdict arm, never interrupted",
+      exit_reason(r).startswith("blocked by skip_unvalidated")
+      and st["status"] == "failed" and bool(st.get("skip_ledger"))
+      and [x.get("pruned") for x in st["skip_ledger"]] == ["go"],
+      f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
 
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
