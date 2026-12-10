@@ -4681,7 +4681,10 @@ function RecordHeader({ detail }) {
   // r4:record: a status with no tone row (interrupted, stale) or the pending
   // row — whose colour is the WIRE floor, #1d263c on the canvas — reads the
   // neutral 'stopped' ink: '! Interrupted' painted 1.2:1 on frame 13.
-  const stallAt = !runIsTerminal(detail) && detail.runner_live === false && String(detail.status) !== 'running' ? parseTime(detail.metrics?.last_activity) : 0
+  // The incident banner's own stale test: a held run with no live runner is
+  // WAITING on an answer, not stalled — only stale / runner-gone interrupted.
+  const stallAt = (String(detail.status) === 'stale' || (String(detail.status) === 'interrupted' && detail.runner_live === false && !runIsTerminal(detail)))
+    ? parseTime(detail.metrics?.last_activity) : 0
   const stallStart = parseTime(detail.started)
   const stalledMs = stallAt && stallStart && stallAt > stallStart ? stallAt - stallStart : 0
   const toneKey = String(detail.status || '').toLowerCase()
@@ -5011,7 +5014,8 @@ function RunSummary({ detail, variant = 'strip' }) {
   const clk = runClock(detail)
   const terminal = runIsTerminal(detail)
   const m = detail.metrics || null
-  const stallAt = !terminal && detail.runner_live === false && String(detail.status) !== 'running' ? parseTime(m?.last_activity) : 0
+  const stallAt = (String(detail.status) === 'stale' || (String(detail.status) === 'interrupted' && detail.runner_live === false && !terminal))
+    ? parseTime(m?.last_activity) : 0
   const stallStart = parseTime(detail.started)
   const stalledMs = stallAt && stallStart && stallAt > stallStart ? stallAt - stallStart : 0
   const cell = (lab, value, extra) => jsxs('div', { className: 'wf-rec-cell', children: [
