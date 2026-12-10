@@ -9520,16 +9520,27 @@ def _settle_session_titles(run, homes, titles, why):
     boot finds nothing to revive and nothing to replay. Never raises: each
     failure mode is a bounded phase on the row, and the rows ride ONE
     session.settle event — a settle that cannot prove itself is a recorded
-    fact, never a blocked terminal transition or spawn. Returns the rows."""
+    fact, never a blocked terminal transition or spawn. The row records EVERY
+    home's phase (`phases`, in home order; `phase` is the final one) —
+    est-sy342.125 review 6: after a fall-through the FIRST home's absence fact
+    is on the record, not only the last answer — and the whole pass shares ONE
+    readback deadline (`wait_deadline` handed to each settle leg):
+    est-sy342.125 FU1, a runner exit with many unconfirmed rows costs ONE
+    bounded wait for the pass, not `_GATEWAY_SETTLE_WAIT_S` per row.
+    Returns the rows."""
     out = []
+    pass_deadline = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
     for t in titles:
         rec = {"settled": False, "phase": "no_home"}
+        phases = []
         for i, home in enumerate(homes):
             try:
-                rec = _gateway_turn_settle(t, home) or rec
+                rec = _gateway_turn_settle(t, home,
+                                           wait_deadline=pass_deadline) or rec
             except Exception as exc:    # belt: the settle path is
                 rec = {"settled": False,        # never-raises by contract and
                        "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
+            phases.append(str(rec.get("phase")))
             # est-sy342.124 FU-B: DEFINITE absence proves nothing about the
             # next home's store — the prior attempt may have spawned under
             # it — so the whole absence family (`no_row`, `store_absent`,
@@ -9543,7 +9554,7 @@ def _settle_session_titles(run, homes, titles, why):
                     or i + 1 >= len(homes):
                 break
         out.append({"title": t, "settled": bool(rec.get("settled")),
-                    "phase": str(rec.get("phase"))})
+                    "phase": str(rec.get("phase")), "phases": phases})
     if run is not None and out:
         try:
             log(run, "session.settle", why=why, rows=out)
@@ -9567,7 +9578,9 @@ def _settle_superseded_spawns(run, node, index, skey, attempt, route):
     on that session keeping its pending notice (bead hard limit 1). The DB is
     the attempt's OWN resolved profile home with the runner's home as the
     second base — a prior attempt may have spawned under the other one
-    (`no_row` retries once per remaining home, bounded). Fail-open by law:
+    (the whole definite-absence family retries once per remaining home,
+    bounded — the est-sy342.124 FU-B law in `_settle_session_titles`; the
+    prose here predated it and named `no_row` alone). Fail-open by law:
     this pass records, never blocks the spawn, and runs OUTSIDE
     `_procs_lock` so a slow settle never holds the stop watcher out of the
     lock."""
@@ -11479,7 +11492,7 @@ def _store_unopenable(exc):
     return any(shape in msg for shape in _STORE_UNOPENABLE_SHAPES)
 
 
-def _gateway_turn_settle(title, home):
+def _gateway_turn_settle(title, home, wait_deadline=None):
     """est-orcj9.129 (b)+(c): mediate the gateway-side turn whose viewer died.
 
     The core's DISCONNECTED marker (`gateway_client.py:65-69`, the verbatim pair
@@ -11516,7 +11529,12 @@ def _gateway_turn_settle(title, home):
         and answers `unknown verb`, so settlement is verified ONLY by the row
         readback below, and the ack rides the record honestly;
       * WAITS `_GATEWAY_SETTLE_WAIT_S` (30 s) for the row to read terminal
-        (ended_at non-null, or the row gone = archived = terminal). A re-drive
+        (ended_at non-null, or the row gone = archived = terminal). A settle
+        PASS may hand one shared `wait_deadline` down: the leg then waits to
+        `min(own window, deadline)`, so many unconfirmed rows cost one
+        bounded wait, not one window each (est-sy342.125 FU1); an expired
+        deadline is a zero wait, and the row reads honestly
+        `cancel_dialled`/settled:false. A re-drive
         of the node therefore never races an unsettled turn. The leg's whole
         worst case on the node worker is bounded: the #874 cancel budget
         (12 s, the door's own bound) + the dial's 2 s socket timeout +
@@ -11659,7 +11677,12 @@ def _gateway_turn_settle(title, home):
         out["phase"] = f"cancel_dial_failed:{type(exc).__name__}"
         return out
     out["phase"] = "cancel_dialled"
-    deadline = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    _cap = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    # est-sy342.125 FU1: the pass-level shared deadline caps the row's own
+    # window (never extends it): a row that arrives late into a settle pass
+    # gets the REMAINING budget, and an absurd caller-side deadline still
+    # cannot resurrect the unbounded wait the bound exists to prevent.
+    deadline = _cap if wait_deadline is None else min(float(wait_deadline), _cap)
     while time.monotonic() < deadline:
         time.sleep(0.5)
         try:

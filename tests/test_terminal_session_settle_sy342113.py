@@ -50,6 +50,19 @@ so "settled implies the queue is drained" is proven against production code
 laws cited above. Everything is counted in CALLS and STATES; no elapsed-time
 assertions; hermetic temp homes, no live gateway, no network.
 
+est-sy342.125 (this file's follow-up lap on the #941 MERGE review): (viii) grows
+a C-prime face that pins the LOCK width (a BEGIN EXCLUSIVE first home is an
+answer — the walk stops; MB4 reddens exactly it); leg (i)'s queue claim moves to
+a PRE-BOOT read (the boot's own replay also drains — a post-boot read is
+vacuous under MA); the settle row grows per-home `phases` (review 6 — the first
+home's absence stays on the record after a fall-through); (xi) pins the
+_settle_superseded_spawns docstring law; (xii) captures the REAL
+SQLITE_READONLY_DBMOVED shape hermetically and pins its classification (review
+7); (xiii) bounds the socket-fallback wait with ONE shared deadline per settle
+pass (FU1 — origin/main pays the window per row); (xiv) pins the run_child call
+site BEHAVIOURALLY, ordering included (FU3 — the source-text pin alone cannot
+see a call that does not happen or lands after Popen).
+
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
 import asyncio
@@ -318,6 +331,13 @@ def seed_ledger(run, rows):
             f.write(json.dumps(r) + "\n")
 
 
+def srow(title, settled, phase, phases):
+    """The est-sy342.125 settle-row shape: every home's phase, in home order,
+    plus the final phase the walk answered with."""
+    return {"title": title, "settled": settled, "phase": phase,
+            "phases": list(phases)}
+
+
 def seed_terminal(run, reason="blocked by failed: nid"):
     """est-sy342.113 B2: give the run its OWN terminal record — graph.json plus
     an exit verdict that the read model validates (fingerprinted), the field
@@ -439,15 +459,19 @@ def leg_i():
         with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                 wake_env(gw, home, wake=None):
             wf._end_run_turns(meta_for(run), why="leg-i")
+            queue_at_exit = gw.live_queue("s0")
         gw.shutdown(time.time() + 60)
         revived = gw.boot(time.time() + 61)
         check("(i) a terminal run's un-ended #a0 leaves the settle pass NOT revivable: "
               "the boot starts no turn",
               revived == [] and gw.sessions["s0"]["turn_started"] == 0,
               f"revived={revived}")
-        check("(i) the settle drains the pending queue: the boot finds nothing to replay",
-              gw.live_queue("s0") == [],
-              f"queue={gw.sessions['s0']['pending']}")
+        check("(i) the settle drains the pending queue AT THE EXIT — read BEFORE boot(): "
+              "the boot's own revived turn also replays-and-drains the queue, so a "
+              "post-boot read goes vacuous under mutation MA (est-sy342.125 review 4); "
+              "the queue also stays drained across the restart",
+              queue_at_exit == [] and gw.live_queue("s0") == [],
+              f"queue_at_exit={queue_at_exit} after_boot={gw.sessions['s0']['pending']}")
         check("(i) the fallback dialled the control socket once, with core's exact envelope",
               len(gw.sock_frames) == 1
               and set(gw.sock_frames[0]) == {"protocol", "verb", "id", "params"}
@@ -460,8 +484,8 @@ def leg_i():
         check("(i) the terminal transition records ONE session.settle event naming the row "
               "settled through the socket fallback",
               len(se) == 1 and se[0]["why"] == "terminal:leg-i"
-              and se[0]["rows"] == [{"title": title, "settled": True,
-                                     "phase": "settled_after_dial"}],
+              and se[0]["rows"] == [srow(title, True, "settled_after_dial",
+                                         ["settled_after_dial"])],
               f"events={se}")
         gw.stop_socket()
 
@@ -532,7 +556,7 @@ def leg_ii():
                   False, str(e))
         else:
             check("(ii) the #a1 spawn settles this node's un-ended #a0",
-                  rows == [{"title": prior, "settled": True, "phase": "cancel_settled"}],
+                  rows == [srow(prior, True, "cancel_settled", ["cancel_settled"])],
                   f"rows={rows}")
             methods = [m for m, _ in gw.rpc_calls]
             check("(ii) the settle ran the canonical cancel exactly once over the prior "
@@ -637,7 +661,8 @@ def leg_iii():
         check("(iii) the failure is RECORDED: one session.settle event, settled false, "
               "phase naming the dial failure",
               len(se) == 1 and se[0]["rows"][0]["settled"] is False
-              and se[0]["rows"][0]["phase"].startswith("cancel_dial_failed"),
+              and se[0]["rows"][0]["phase"].startswith("cancel_dial_failed:")
+              and se[0]["rows"][0]["phases"] == [se[0]["rows"][0]["phase"]],
               f"events={se}")
         check("(iii) the unsettled row survives honestly untouched (running=false, "
               "notice still queued) — the record says so; nothing was claimed",
@@ -747,14 +772,14 @@ def leg_v():
         check("(v) cure (a) on an already-terminal row: zero canonical calls, no socket "
               "frame for IT (the open s4 got exactly one), one already_terminal settled "
               "row on the event",
-              any(r == {"title": ended, "settled": True, "phase": "already_terminal"}
+              any(r == srow(ended, True, "already_terminal", ["already_terminal"])
                   for r in rows)
               and gw.rpc_calls == []
               and [f["params"]["session_id"] for f in gw.sock_frames] == ["s4"]
               and len(settle_events(run)) == 1
               and settle_events(run)[0]["rows"] == [
-                  {"title": ended, "settled": True, "phase": "already_terminal"},
-                  {"title": marked_row, "settled": True, "phase": "settled_after_dial"}],
+                  srow(ended, True, "already_terminal", ["already_terminal"]),
+                  srow(marked_row, True, "settled_after_dial", ["settled_after_dial"])],
               f"rows={rows} rpc={gw.rpc_calls} sock={gw.sock_frames} ev={settle_events(run)}")
         check("(v) cure (b): the exit pass names no OPEN row (the spawn pass already "
               "settled it) — no further dial, no second event",
@@ -962,8 +987,10 @@ def leg_viii():
                 run, [absent, home], [t_a], why="leg-viii-absent")
         check("(viii) a DEFINITE-ABSENT first home (no state.db) falls through: the "
               "runner-home row is reached and settled — on origin/main the walk "
-              "breaks on store_absent and the row stays revivable",
-              rows == [{"title": t_a, "settled": True, "phase": "settled_after_dial"}],
+              "breaks on store_absent and the row stays revivable; the event now "
+              "keeps the FIRST home's phase too (est-sy342.125 review 6)",
+              rows == [srow(t_a, True, "settled_after_dial",
+                            ["store_absent", "settled_after_dial"])],
               f"rows={rows}")
         # B. store_unopenable first base: same law, the other permanent shape.
         t_b = f"wf:{run.name}:nid:A9#a1"
@@ -974,8 +1001,14 @@ def leg_viii():
             rows = wf._settle_session_titles(
                 run, [unopen, home], [t_b], why="leg-viii-unopen")
         check("(viii) an UNOPENABLE first home (a file sqlite cannot read) falls "
-              "through identically — definite absence is definite absence",
-              rows == [{"title": t_b, "settled": True, "phase": "settled_after_dial"}],
+              "through identically — definite absence is definite absence — with "
+              "ITS message on the phases record, never a bare label",
+              len(rows) == 1 and rows[0]["title"] == t_b
+              and rows[0]["settled"] is True and rows[0]["phase"] == "settled_after_dial"
+              and len(rows[0]["phases"]) == 2
+              and rows[0]["phases"][0].startswith("store_unopenable:")
+              and rows[0]["phases"][0] != "store_unopenable"
+              and rows[0]["phases"][1] == "settled_after_dial",
               f"rows={rows}")
         # C. width pin: a home that ANSWERS (ambiguous_rows) stops the walk —
         # the runner-home copy of the title must stay untouched, and the
@@ -996,7 +1029,7 @@ def leg_viii():
         check("(viii) the cure is the ABSENCE family, not 'any failure': an "
               "ambiguous-rows answer is an ANSWER — the walk stops there, the "
               "runner-home row is never dialled",
-              rows == [{"title": t_c, "settled": False, "phase": "ambiguous_rows"}]
+              rows == [srow(t_c, False, "ambiguous_rows", ["ambiguous_rows"])]
               and len(gw.sock_frames) == frames_before
               and gw.sessions["s2"]["ended_at"] is None
               and gw.live_queue("s2") == [{"admission_id": "a-n2", "status": "queued"}],
@@ -1013,16 +1046,65 @@ def leg_viii():
             rows = wf._settle_session_titles(
                 run, [absent, unopen], [t_d], why="leg-viii-none")
         check("(viii) all-absent homes stay bounded and honest: settled false, the "
-              "final absence phase, zero dials (never an unbounded home walk)",
-              rows == [{"title": t_d, "settled": False, "phase": "store_unopenable"}]
-              or (rows == [{"title": t_d, "settled": False,
-                            "phase": rows[0]["phase"]}]
-                  and rows[0]["settled"] is False
-                  and (rows[0]["phase"] == "store_absent"
-                       or rows[0]["phase"].startswith("store_unopenable")))
+              "FINAL home's absence phase WITH its message (a bare 'store_unopenable' "
+              "is not a reachable phase — est-sy342.125 review 3 dropped that dead "
+              "disjunct, which ORed past every content check), every home's phase on "
+              "the record (phases[0] is the first home's store_absent — review 6), "
+              "zero dials (never an unbounded home walk), the row survives",
+              rows == [srow(t_d, False, rows[0]["phase"],
+                             ["store_absent", rows[0]["phase"]])]
+              and rows[0]["phase"].startswith("store_unopenable:")
+              and rows[0]["phase"] != "store_unopenable"
               and len(gw.sock_frames) == frames_before
               and gw.live_queue("s3") != [],
               f"rows={rows}")
+        # C' (est-sy342.125 review 1): the LOCK width, pinned. A first home
+        # whose store sits under a live BEGIN EXCLUSIVE writer answers
+        # `read_failed:OperationalError` (sqlite "database is locked" — the
+        # probe at lane t/probe/probe_shapes.py measured 5.01 s at timeout 5,
+        # instant at the settle's own bounded read). A lock is an ANSWER: the
+        # walk MUST stop there, and the row MUST record it, never the next
+        # home's. MB4 (walk also on read_failed:*) reddens exactly this check.
+        lock = Path(td) / "home-lock"
+        lock.mkdir()
+        ldb = lock / "state.db"
+        lc = sqlite3.connect(ldb)
+        lc.execute(SCHEMA)
+        lc.execute("insert into sessions (id,title) values ('l','wf:x:other#z')")
+        lc.commit()
+        holder = sqlite3.connect(ldb)
+        holder.execute("begin exclusive")          # held across the whole leg
+        t_c2 = f"wf:{run.name}:nid:A9#a5"
+        gw.seed("s5", t_c2, running=False,
+                pending=[{"admission_id": "a-n5", "status": "queued"}])
+        frames_before = len(gw.sock_frames)
+        real_connect = sqlite3.connect
+
+        def _leg_connect(*a, **k):
+            # The production read uses the DEFAULT 5 s busy timeout (wf.py's
+            # _title_rows comment); the leg shrinks only that wait, never the
+            # shape: the ro read against the EXCLUSIVE holder still raises
+            # OperationalError('database is locked'), just at 0.05 s.
+            if a and isinstance(a[0], str) and "?mode=ro" in a[0]:
+                k["timeout"] = 0.05
+            return real_connect(*a, **k)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None), \
+                patch.object(sqlite3, "connect", _leg_connect), \
+                patch.object(wf.time, "sleep", lambda s: None):
+            rows = wf._settle_session_titles(
+                run, [lock, home], [t_c2], why="leg-viii-lock")
+        holder.close()
+        check("(viii) C': a LOCKED first home is an answer, not an absence — the "
+              "walk stops on read_failed:OperationalError, the locked home's phase "
+              "is the recorded phase (never the second home's), zero dials, the "
+              "runner-home row untouched (MB4: walking on read_failed reddens this)",
+              rows == [srow(t_c2, False, "read_failed:OperationalError",
+                            ["read_failed:OperationalError"])]
+              and len(gw.sock_frames) == frames_before
+              and gw.sessions["s5"]["ended_at"] is None
+              and gw.live_queue("s5") == [{"admission_id": "a-n5", "status": "queued"}],
+              f"rows={rows} frames={gw.sock_frames[frames_before:]}")
 
 
 # ============================================================================
@@ -1072,7 +1154,7 @@ def leg_x():
               "still derived (settle ran: one event, row settled, queue drained)",
               len(settle_events(run)) == 1
               and settle_events(run)[0]["rows"] == [
-                  {"title": title, "settled": True, "phase": "settled_after_dial"}]
+                  srow(title, True, "settled_after_dial", ["settled_after_dial"])]
               and gw.live_queue("s0") == [],
               f"ev={settle_events(run)} q={gw.sessions['s0']['pending']}")
         st_on = real(Path(run))
@@ -1137,7 +1219,7 @@ def leg_ix():
         check("(ix) the raise face through the ONE settle pass: the unsettled row "
               "rides its session.settle event (a recorded fact, never a lie, "
               "never a hole in the event)",
-              rows == [{"title": t_a, "settled": False, "phase": "no_channel"}]
+              rows == [srow(t_a, False, "no_channel", ["no_channel"])]
               and len([e for e in settle_events(run)
                        if e.get("why") == "leg-ix-raise"]) == 1,
               f"rows={rows}")
@@ -1146,7 +1228,7 @@ def leg_ix():
         # never-raises path and reddens exactly this check.
         t_b = f"wf:{run.name}:nid:R1#a1"
 
-        def belt_hole(title, h):
+        def belt_hole(title, h, **kw):
             raise Boom("leg dead")
         escaped = None
         rows2 = None
@@ -1162,8 +1244,247 @@ def leg_ix():
               "and this check reddens; the raise leaves the pass and the row "
               "shape moves)",
               escaped is None and rows2 == [
-                  {"title": t_b, "settled": False, "phase": "settle_fault:Boom"}],
+                  srow(t_b, False, "settle_fault:Boom", ["settle_fault:Boom"])],
               f"escaped={escaped!r} rows={rows2}")
+
+
+# ============================================================================
+# (xi) est-sy342.125 review 2 — the `_settle_superseded_spawns` docstring
+# promised "`no_row` retries once per remaining home" while the code (since
+# est-sy342.124 FU-B, in-receipt) falls through the WHOLE definite-absence
+# family. Prose that a mutation battery cannot see is a lie waiting to
+# happen: pin the law the code enacts. Reversal: rename the family back to
+# the lone `no_row` and this check reddens while every behavioural leg stays
+# green — which is exactly the disease.
+# ============================================================================
+def leg_xi():
+    doc = wf._settle_superseded_spawns.__doc__ or ""
+    check("(xi) the superseded-spawn docstring names the definite-absence FAMILY "
+          "as what retries, not the stale lone `no_row` (est-sy342.125 review 2)",
+          "definite-absence family" in doc
+          and "`no_row` retries once per remaining" not in doc,
+          doc[:200])
+
+
+# ============================================================================
+# (xii) est-sy342.125 review 7 — the #941 body cited "SQLITE_READONLY_DBMOVED"
+# on the estate core's fresh-DB shape UNPROVEN. Hermetic capture: a writer
+# dies mid-transaction (os._exit: hot journal, no rollback) and the journal
+# file cannot be read (chmod 000 — the crash-permissions face). The mode=ro
+# read the settle path performs must then WRITE (roll the journal back) and
+# cannot: OperationalError('attempt to write a readonly database'). What the
+# field ACTUALLY carries is recorded as the answer: extended code 776
+# (SQLITE_READONLY_ROLLBACK = 8 | 3<<8), NOT 1032 (SQLITE_READONLY_DBMOVED =
+# 8 | 4<<8) — the DBMOVED code never appeared in any construction (journal
+# readable: read OK; journal unlinked: read OK; journal unreadable: 776). The
+# named-code claim is therefore DROPPED, and the real shape is pinned by its
+# class, its message, and the classifier's decision — the code number itself
+# is reported, not asserted: sqlite builds vary the extended-code face, the
+# message is what the walk depends on.
+# ============================================================================
+def leg_xii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-xii-") as td:
+        bhome = Path(td) / "home-b5"
+        bhome.mkdir()
+        db = bhome / "state.db"
+        con = sqlite3.connect(db)
+        con.execute(SCHEMA)
+        con.execute("insert into sessions (id,title) values ('b1','wf:x:dead#z')")
+        con.commit()
+        con.close()
+        subprocess.run([sys.executable, "-c",
+                        "import sqlite3, os;"
+                        f"c = sqlite3.connect({str(db)!r});"
+                        "c.execute('begin');"
+                        "c.execute(\"delete from sessions where id='b1'\");"
+                        "os._exit(9)"])
+        jn = bhome / (db.name + "-journal")
+        check("(xii) the dead writer leaves a hot journal (the shape the capture builds on)",
+              jn.exists(), str(list(bhome.iterdir())))
+        jn.chmod(0o000)                    # unreadable: the reader must roll back, cannot
+        err = None
+        try:
+            ro = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            try:
+                ro.execute("select id, ended_at from sessions").fetchall()
+            finally:
+                ro.close()
+        except sqlite3.Error as exc:
+            err = exc
+        check("(xii) capture: the mode=ro read over the un-readable hot journal RAISES — "
+              "the real field shape is OperationalError('attempt to write a readonly "
+              "database'); the recorded extended code on this seat is 776 = "
+              "SQLITE_READONLY_ROLLBACK, not 1032 = SQLITE_READONLY_DBMOVED: the #941 "
+              "named-code claim is dropped, the true shape captured (a readable journal "
+              "and a vanished one both read — only the unreadable one raises)",
+              err is not None and type(err) is sqlite3.OperationalError
+              and "attempt to write a readonly database" in str(err),
+              f"err={type(err).__name__ if err else None}: {err} "
+              f"code={getattr(err, 'sqlite_errorcode', None) if err else None}")
+        check("(xii) classification: the captured shape is NOT a named permanent "
+              "absence — _store_unopenable says no, so the walk keeps the bounded "
+              "retry ladder on it (read_failed), exactly the honesty the review "
+              "demanded before citing",
+              err is not None and wf._store_unopenable(err) is False,
+              f"err={err!r}")
+        # And the walk itself over the captured store: an ANSWER (read_failed)
+        # stops the walk; the runner home's row stays untouched — the DBMOVED
+        # family is no absence, so no fall-through.
+        home, run = Path(td) / "home-run", Path(td) / "RUNL12"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        t = f"wf:{run.name}:nid:DB#a0"
+        gw.seed("s0", t, running=False,
+                pending=[{"admission_id": "a-db", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None), \
+                patch.object(wf.time, "sleep", lambda s: None):
+            rows = wf._settle_session_titles(run, [bhome, home], [t],
+                                             why="leg-xii-walk")
+        check("(xii) the captured store through the walk: phase read_failed:OperationalError, "
+              "settled false, walk stopped (no dial, row + queue untouched) — the review's "
+              "predicted behaviour, now with the capture behind it",
+              rows == [srow(t, False, "read_failed:OperationalError",
+                            ["read_failed:OperationalError"])]
+              and gw.sock_frames == [] and gw.live_queue("s0") != [],
+              f"rows={rows} frames={gw.sock_frames}")
+        gw.stop_socket()
+
+
+# ============================================================================
+# (xiii) est-sy342.125 FU1 — the exit-time socket-fallback wait was bounded
+# PER ROW: a runner exit with N unconfirmed rows paid `_GATEWAY_SETTLE_WAIT_S`
+# for every one of them (30 s each on the production default — three open
+# rows at a Ctrl-C cost half a minute of exit-path before the first child
+# signal was reaped). The pass now shares ONE readback deadline: the first
+# row gets the window, a late row gets the remainder (zero after the window),
+# and the dial stays fair — every row is dialled, the WAIT is what the
+# deadline shortens, never the attempt. Fake-clock leg: count the wait ticks
+# and the simulated elapsed; no wall-clock dependency.
+# ============================================================================
+def leg_xiii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-xiii-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNFU1"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home, answer_socket=False)   # socket acks, never ends the row
+        gw.start_socket()
+        titles = [f"wf:{run.name}:nid:W{i}#a0" for i in (1, 2, 3)]
+        for i, t in enumerate(titles):
+            gw.seed(f"s{i}", t, running=False,
+                    pending=[{"admission_id": f"a-{i}", "status": "queued"}])
+        state = {"now": time.monotonic(), "ticks": 0}
+
+        def fake_mono():
+            return state["now"]
+
+        def adv(s):                         # a tick that advances the fake clock
+            state["ticks"] += 1             # exactly as the real sleep would:
+            state["now"] += s               # every tick is one wait tick, and
+        with _env({"HERMES_HOME": str(home),                   # the deadline is the
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None, wait=2.0), \
+                patch.object(wf.time, "monotonic", fake_mono), \
+                patch.object(wf.time, "sleep", adv):
+            t0 = time.monotonic()
+            rows = wf._settle_session_titles(run, [home], titles, why="fu1:exit")
+            elapsed = time.monotonic() - t0
+        check("(xiii) FU1: every unconfirmed row is dialled once and recorded honestly "
+              "(settled false, phase cancel_dialled + the ack) — the deadline shortens "
+              "waits, not attempts",
+              len(rows) == 3 and len(gw.sock_frames) == 3
+              and all(r["settled"] is False and r["phase"] == "cancel_dialled"
+                      and r["phases"] == ["cancel_dialled"] for r in rows),
+              f"rows={rows} frames={gw.sock_frames}")
+        check("(xiii) FU1 RED on origin/main: three rows × one window pay 6+ wait ticks "
+              "and ~3 windows of real exit-path; the shared pass deadline caps the pass "
+              "at one window (2.0 s here => <=5 ticks) regardless of row count",
+              state["ticks"] <= 5 and elapsed <= 2.6,
+              f"ticks={state['ticks']} elapsed={elapsed:.2f}")
+        check("(xiii) FU1: the pass still rides exactly ONE session.settle event",
+              len(settle_events(run)) == 1,
+              f"ev={settle_events(run)}")
+        gw.stop_socket()
+
+
+# ============================================================================
+# (xiv) est-sy342.125 FU3 — the spawn-seam settle is behavioural, not a
+# source-text grep. The real `run_child` spawns a stub hermes over a
+# FakeGateway whose state.db carries the ledger-vouched prior attempt row;
+# the STUB reads that row's ended_at at its own start and writes the answer
+# to a marker. ended=1 at child start can only be true if the settle ran
+# BEFORE Popen — the ordering claim, observed. Reversal M7 (drop the settle
+# call / land it after Popen) reddens this leg while every direct-call leg
+# stays green — which is precisely what the source-text pin could not see.
+# ============================================================================
+def leg_xiv():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-xiv-") as td:
+        h = Path(td)
+        gw = GW = FakeGateway(h, verbs={"session.interrupt"})
+        gw.start_socket()
+        gw.seed("s0", "wf:fu3:work#a0", running=False,
+                pending=[{"admission_id": "a-hold", "status": "queued"}])
+        gw.seed("s1", "wf:fu3:work#a1", running=False,
+                pending=[{"admission_id": "a-next", "status": "queued"}])
+        stub = h / "hermes_stub.py"
+        stub.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sqlite3, sys\n"
+            "a = sys.argv[1:]\n"
+            "if '--continue' in a:\n"
+            "    c = sqlite3.connect(os.environ['XIV_DB'])\n"
+            "    e = c.execute('select ended_at from sessions where title=?',\n"
+            "                  (os.environ['XIV_TITLE'],)).fetchone()\n"
+            "    open(os.environ['XIV_MARKER'], 'w').write(\n"
+            "        '1' if (e and e[0] is not None) else '0')\n"
+            "    sys.exit(0)\n"
+            "sys.exit(0)\n")
+        stub.chmod(0o755)
+        run = h / "runs" / "fu3"
+        (run / "nodes").mkdir(parents=True)
+        (run / "gates").mkdir()
+        node = {"id": "work", "type": "agent", "goal": "fu3 lifecycle"}
+        (run / "graph.json").write_text(json.dumps({"name": "fu3", "nodes": [node]}))
+        seed_ledger(run, [{"ts": "t", "pid": 12, "role": "child", "node": "work",
+                           "index": None, "skey": "wf:fu3:work", "attempt": 0,
+                           "purpose": "workflow-runner"}])
+        meta = {"_run": run, "hermes_bin": str(stub), "_spawn_n": {},
+                "_procs_lock": threading.Lock(), "_procs": {},
+                "_stop": threading.Event(), "node_timeout": 15}
+        os.environ["XIV_DB"] = str(gw.db)
+        os.environ["XIV_TITLE"] = "wf:fu3:work#a0"
+        os.environ["XIV_MARKER"] = str(h / "marker.txt")
+        try:
+            with _env({"HERMES_HOME": str(h)}), \
+                    patch.object(wf, "_native_wake", return_value=None), \
+                    patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+                wf.run_child(meta, node, {"work": node}, "fu3 lifecycle", "",
+                             None, attempt=1, skey="wf:fu3:work")
+            marker = (h / "marker.txt").read_text() if (h / "marker.txt").exists() else ""
+        finally:
+            for k in ("XIV_DB", "XIV_TITLE", "XIV_MARKER"):
+                os.environ.pop(k, None)
+        check("(xiv) FU3: the superseded settle runs at the run_child spawn seam BEFORE "
+              "Popen — the child itself observed the prior attempt's row already ended "
+              "(marker '1'); on a settle that does not run (or lands after Popen) the "
+              "child sees '0' and this leg reddens while every direct-call leg stays "
+              "green (reversal M7)", marker == "1", f"marker={marker!r}")
+        se = [e for e in settle_events(run) if str(e.get("why", "")).startswith("superseded")]
+        check("(xiv) FU3: the pass records its session.settle event at the seam with the "
+              "settled row, and only the PRIOR attempt was dialled (the current #a1 row "
+              "keeps its queued notice)",
+              len(se) == 1
+              and se[0]["why"] == "superseded node=work index=None attempt=1"
+              and se[0]["rows"] == [srow("wf:fu3:work#a0", True, "settled_after_dial",
+                                         ["settled_after_dial"])]
+              and gw.live_queue("s1") == [{"admission_id": "a-next", "status": "queued"}],
+              f"se={se} s1={gw.sessions['s1']['pending']}")
+        gw.stop_socket()
 
 
 # ============================================================================
@@ -1189,7 +1510,8 @@ def leg_wiring():
 
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
-                leg_viii, leg_ix, leg_x, leg_wiring):
+                leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
+                leg_xiv, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
