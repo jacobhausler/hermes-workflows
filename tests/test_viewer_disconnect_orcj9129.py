@@ -1419,5 +1419,30 @@ check("item 2 counter-pin: a print inside a PAIRED fenced block is still the ans
       str({k: _rec.get(k) for k in ("status", "error_class")})
       + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
 
+# the workdir twin of the same law, est-sy342.135 item 5 (review probe s3w):
+# the same item-3 capture MINUS the fence with a valid <child_work_dir>/
+# answer.json. run_child's rc!=0 harvest branch commits the workdir twin with
+# the death's OWN class and the stamp (wf.py 14100-14108: `error_class:
+# eclass`, stamped under `eclass == "viewer_disconnect"`) for every harvest
+# source — the adopt face must be the same capture classified the same way
+# (est-2ek.1.541 R8 path-invariance). RED at origin/main: partial "schema",
+# no stamp, no dial — the N2 disease through the harvest branch: the re-drive
+# treats the row as an ordinary schema miss while the live turn sat undialled.
+import time as _time5  # noqa: E402
+_time5.sleep(0.0)   # keep the harness's own spawn anchor; the twin rides answer_json
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s5wd", '{"note": "progress so far"}\n' + DISC_ERR + "\n\nsession_id: @SID@\n",
+    REQ, answer_json='{"verdict": "ok", "files": []}')
+check("item 5: a schema-declined capture with the real print and a valid workdir twin "
+      "rides partial viewer_disconnect with the settlement (RED at origin/main: "
+      "partial schema, no stamp), not a laundered schema class",
+      _rec.get("status") == "partial"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and _gs_of(_rec).get("phase") == "settled_after_dial"
+      and _gs_of(_rec).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
