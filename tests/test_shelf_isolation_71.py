@@ -270,18 +270,25 @@ check("S3 every in-process door writer pins WF_RUNS_ROOT + settings.runs_root", 
 #               to a file-level scan, which is exactly how a new file joins the class
 #               without a reviewer ever seeing a verb. The harness inherits the CALLER's
 #               env, so the exposure belongs to whoever pulled it in.
-#   subprocess  a spawn of `str(BUILD / "wf.py"), "run"|"dispatch"` whose env is built
-#               from os.environ: the child's own launches read the same identity. Measured
-#               at SUBPROC_INHERIT_COUNT files — far too many to freeze by name without
-#               burying the rule in a list — so this route is pinned as a SHRINK-ONLY COUNT
-#               the leg computes, never a number copied into a comment. A new file that
-#               spawns `wf.py` with an inheriting env reddens it; one helper call, or a
-#               filtered spawn env, keeps it green.
-# A spawn env that strips the HERMES_*/WF_* families (measured alongside the count) is
-# clean by construction, and a text scan cannot prove that either way — that is the
-# boundary this comment states instead of pretending to see. A launch verb assembled at
-# runtime (an f-string, a getattr) is the other one. A new route joins _INPROC_LAUNCH or
-# the census regexes and a frozen set.
+#   subprocess  a spawn of `str(BUILD / "wf.py"), "run"|"dispatch"` that carries the
+#               caller's identity: a literal env built from os.environ — `dict(os.environ…)`,
+#               `{**os.environ…}`, bare `os.environ`, `os.environ.copy()` — or a spawn call
+#               naming no `env=` keyword at all (plain inheritance; the call is read from
+#               the launch verb to its closing paren). Measured at SUBPROC_INHERIT_COUNT
+#               files — far too many to freeze by name without burying the rule in a list —
+#               so this route is pinned as a SHRINK-ONLY COUNT the leg computes, never a
+#               number copied into a comment. A new file that spawns `wf.py` with an
+#               inheriting env reddens it; one helper call, or a filtered spawn env, keeps
+#               it green — and because a `<=` cap can never go red at zero, every counted
+#               spelling is fixture-pinned in S6c.
+# The counted spellings are LITERALS: an env assembled in a variable that never names
+# os.environ in a counted spelling (a comprehension filter under its own name) is
+# invisible either way — that is the boundary this comment states instead of pretending
+# to see; a spawn env that strips the HERMES_*/WF_* families sits inside it, clean by
+# construction (`_FILTERED_ENV` names that shape and the S6c negative fixture pins that
+# the leg really skips it). A launch verb assembled at runtime (an f-string, a getattr)
+# is the other one. A new route joins _INPROC_LAUNCH or the census regexes and a frozen
+# set.
 #
 # FU-B: the caps turn "may only SHRINK" from prose into a check. Every entry is re-read:
 # it must still exist, must still launch by the route that froze it, and must NOT have
@@ -320,16 +327,64 @@ CALLER_SCRUB_LEDGER_HARNESS = {
     "test_fan_storm_recovery_scf34.py",
     "test_golden_seat_no_inherited_identity_862.py",
 }
-# est-sy342.141 FU-B: today's debt, frozen (55 in-process, 7 through a harness, 98
-# inheriting subprocess spawns). A new entry reddens the cap leg; paying debt off lowers
-# the cap in the SAME commit.
+# FU-B: today's debt, frozen (55 in-process, 7 through a harness, 115 files with an
+# inheriting `wf.py run|dispatch` spawn). A new entry reddens the cap leg; paying debt
+# off lowers the cap in the SAME commit.
 CALLER_SCRUB_CAPS = {"in-process": 55, "harness": 7}
-SUBPROC_INHERIT_COUNT = 98
+# est-sy342.141 FU-C, HOLD 7580221659 cure (a): 115, measured on fresh origin/main
+# d8080f2b (2026-12-10) with exactly this predicate — disjoint by first match: 98
+# `env=dict(os.environ…)`, 13 `env={**os.environ…}`, 2 `env=os.environ.copy()`, 0 bare
+# `env=os.environ`, and 2 files whose spawn call names no `env=` at all
+# (test_node_id_advisory.py:135, test_quorum_cause_guard_6226.py:170). The number is
+# re-derivable on any tree without retyping the predicate: extract the commit
+# (`git -C <lane worktree> archive origin/main | tar -x -C <dir>`), copy this file over
+# <dir>/tests/test_shelf_isolation_71.py, and run it — the S6d label prints the live
+# count beside the cap on every run, PASS included.
+SUBPROC_INHERIT_COUNT = 115
 _INPROC_LAUNCH = ("act_run(", '"action": "run"', "'action': 'run'",
                   "act_dispatch(", '"action": "dispatch"', "'action': 'dispatch'")
 _SUBPROC_LAUNCH = re.compile(r"""/\s*["']wf\.py["']\s*\)?\s*,\s*["'](?:run|dispatch)["']""")
-_INHERITING_ENV = re.compile(r"""\benv\s*=\s*dict\(\s*os\.environ""")
+_INHERITING_ENV = re.compile(
+    r"""\benv\s*=\s*(?:dict\(\s*os\.environ\b|\{\s*\*\*\s*os\.environ\b|os\.environ\b)""")
+_ANY_ENV_KW = re.compile(r"\benv\s*=(?!=)")
 _FILTERED_ENV = re.compile(r"""startswith\(\(?\(?[^)]*['"](HERMES_|WF_)""")
+
+
+def _spawn_call_region(text, launch_end, cap=1500):
+    """The body of a spawn call, from just after its launch verb to the ')' that
+    closes the call. The verb sits inside the argv list, so the first UNMATCHED ')'
+    ends the call (nested openers are tracked; the argv ']' and other unmatched
+    closers pass through). None when no closing paren appears within `cap` chars —
+    the stop point of the no-`env=` leg, documented at the section header."""
+    i, depth = launch_end, 0
+    while i < len(text) and i - launch_end < cap:
+        c = text[i]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth:
+                depth -= 1
+            elif c == ")":
+                return text[launch_end:i + 1]
+        i += 1
+    return None
+
+
+def _inherits_env(text):
+    """True when a `wf.py run|dispatch` spawn in this file carries the caller's
+    identity through the environment: a literal env built from os.environ
+    (`dict(os.environ…)`, `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`)
+    anywhere in the file, or a spawn call that names no `env=` keyword at all —
+    plain inheritance (est-sy342.141 FU-C, HOLD 7580221659 cure (a)). Every
+    spelling is fixture-pinned in S6c so this predicate cannot silently go blind;
+    the variable-carried env is the stated boundary."""
+    if _INHERITING_ENV.search(text):
+        return True
+    for m in _SUBPROC_LAUNCH.finditer(text):
+        region = _spawn_call_region(text, m.end())
+        if region is not None and not _ANY_ENV_KW.search(region):
+            return True
+    return False
 
 
 def _scrubbed(text):
@@ -401,7 +456,7 @@ def _scrub_audit(files, ledgers=None, caps=None):
                                 "— adoption DELETES the entry (est-sy342.141 FU-B)")
     subproc = sorted(n for n, t in files.items()
                      if n != "test_shelf_isolation_71.py" and not _scrubbed(t)
-                     and _SUBPROC_LAUNCH.search(t) and _INHERITING_ENV.search(t))
+                     and _SUBPROC_LAUNCH.search(t) and _inherits_env(t))
     return offenders, problems, subproc
 
 
@@ -421,8 +476,10 @@ check("S6b each set sits exactly AT its cap, so the next entry reddens the leg a
       {"in-process": (len(CALLER_SCRUB_LEDGER), CALLER_SCRUB_CAPS["in-process"]),
        "harness": (len(CALLER_SCRUB_LEDGER_HARNESS), CALLER_SCRUB_CAPS["harness"])})
 check("S6d the boundary FU-C asked to state is stated as a number that may only SHRINK: "
-      f"{SUBPROC_INHERIT_COUNT} files launch the door as a `wf.py run|dispatch` subprocess "
-      "under an env inherited from os.environ (est-sy342.141 FU-C)",
+      f"{len(_subproc)} files (cap {SUBPROC_INHERIT_COUNT}) launch the door as a `wf.py "
+      "run|dispatch` subprocess that inherits the caller's env — a literal env built "
+      "from os.environ or a spawn call naming no env= keyword (est-sy342.141 FU-C, "
+      "HOLD 7580221659 cure (a))",
       len(_subproc) <= SUBPROC_INHERIT_COUNT,
       f"{len(_subproc)}: " + ", ".join(n for n in _subproc if n not in CALLER_SCRUB_LEDGER)[:400]
       + " — one `wf_caller_scrub.scrub_caller_identity()` beside the spec-load, or a filtered "
@@ -479,6 +536,38 @@ check("S6c the audit has teeth: a fresh file reddens on every launch route, so t
       "file the next lane meets as a mystery failure")
 check("S6c …and the clean shapes stay clean: the helper call, the marker, and a docstring "
       "pointer at a launching harness", not _clean_fail, f"false offences: {_clean_fail}")
+
+# FU-C's subprocess teeth (est-sy342.141, HOLD 7580221659 cure (a)): a `<=` cap can
+# never go red at zero, so every counted spelling is pinned here instead of trusted.
+# One fixture per inheriting spelling must be COUNTED in the subprocess set; the
+# filtered-env fixture must NOT be, and doubles as the live use of `_FILTERED_ENV`
+# (it was dead bytes) — the leg asserts the constant recognises this very body.
+_SPAWN = 'subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "g.json"]'
+_SUBPROC_TEETH = (
+    ("env=dict(os.environ…)", "test_subproc_env_dict.py", _SPAWN + ", env=dict(os.environ))"),
+    ("env={**os.environ…}", "test_subproc_env_splat.py", _SPAWN + ', env={**os.environ, "X": "1"})'),
+    ("env=os.environ", "test_subproc_env_bare.py", _SPAWN + ", env=os.environ)"),
+    ("env=os.environ.copy()", "test_subproc_env_copy.py", _SPAWN + ", env=os.environ.copy())"),
+    ("no env= keyword at all", "test_subproc_env_implicit.py", _SPAWN + ", timeout=30)"),
+)
+_FNAME, _FBODY = "test_subproc_env_filtered.py", (
+    _SPAWN + ',\n    env={k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))})')
+_subproc_blind, _filtered_wrong = [], []
+for _label, _n, _body in _SUBPROC_TEETH:
+    if _n not in _scrub_audit({_n: _body})[2]:
+        _subproc_blind.append(_label)
+if _FNAME in _scrub_audit({_FNAME: _FBODY})[2]:
+    _filtered_wrong.append("the filtered-env fixture was counted")
+if not _FILTERED_ENV.search(_FBODY):
+    _filtered_wrong.append("_FILTERED_ENV does not recognise the fixture's filter spelling")
+check("S6c …and the subprocess leg counts every inheriting spelling — `dict(os.environ…)`, "
+      "`{**os.environ…}`, bare `os.environ`, `os.environ.copy()`, and a spawn call naming "
+      "no `env=` keyword — while a filtered spawn env stays clean, so the predicate cannot "
+      "silently go blind (est-sy342.141 FU-C, HOLD 7580221659 cure (a))",
+      not _subproc_blind and not _filtered_wrong,
+      "not counted: " + ", ".join(_subproc_blind)
+      + ("; " if _subproc_blind and _filtered_wrong else "") + "; ".join(_filtered_wrong))
 
 # FU-B's own teeth: the three ledger assertions must each fire on the mutation they claim
 # to catch. Driven through the same function over a one-entry fixture ledger, so the law
