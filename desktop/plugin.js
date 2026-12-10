@@ -438,18 +438,28 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-held-glyph': '"◇"',
   '--wf-fold-disclosure-glyph': '. / .',
   '--wf-gate-nag-luminance': '30%',
-  // RC11 (Nov-23 generation) surfaces/typography/geometry. Surfaces stay
-  // host vars with the measured RC11 floors as fallbacks; the plugin ships
-  // ONE token block (emitted on :root and .wf-rc11-root) and every rewritten
-  // inline style reads it. The 24/34 tray-row tokens die with the 44px band.
-  '--wf-canvas': 'var(--ui-bg-primary, #0d1014)',
-  '--wf-recessed': 'var(--ui-bg-secondary, #020408)',
+  // RC11 (Nov-23 generation) surfaces/typography/geometry, re-grounded in
+  // round 2 (RC-03): the measured generation IS the value — host-utility
+  // chains on the surfaces let any host ramp render a THIRD token set
+  // (deltas 23/25/09: 'host ramp paints, fixed hexes are fallback-only').
+  // The light context re-points the same keys through WF_STATE_TOKENS_LIGHT.
+  '--wf-canvas': '#0d1014',
+  '--wf-recessed': '#020408',
+  // The ink ramp as first-class tokens (RC-03 'pin the measured ramp at the
+  // pane root'): registered 14.49 / 7.87 / 6.xx on the panel — mirrored to
+  // the host utilities in the map block, so no consumer reads the raw chain.
+  '--wf-ink': '#e6edf5',
+  '--wf-muted': '#a4b1c4',
+  '--wf-neutral': '#83878b',
+  // Item 21/S5 radius law: ONE control-corner constant (measured ≈6), for
+  // chips, fields, the open square and the retry pill; surfaces keep 8.
+  '--wf-radius-control': '6px',
   '--wf-card-lift': '#0e0f12',
   '--wf-verdict-lift': '#181b25',
   '--wf-verdict-lift-border': '#242b3c',
   '--wf-selected': '#1a2031',
   '--wf-selected-border': '#2f3c5b',
-  '--wf-hairline': 'var(--ui-stroke-secondary, #1d263c)',
+  '--wf-hairline': '#1d263c',
   // Re-roll cause 3: the brighter chrome rule is FIRST-CLASS — aliasing it to
   // the same host var as --wf-hairline meant #262f45 never painted on a themed
   // host (the tier collapsed). The host var survives only as the hairline's
@@ -488,6 +498,43 @@ export const WF_STATE_TOKENS = Object.freeze({
   '--wf-band-rule': '#252f46',
   '--wf-chip-border': 'rgba(130,177,255,.15)',
   '--wf-elevated': '#171c24'
+})
+// The light context (REVISIONS item 10 / RC-03+RC-26): the same keys, the
+// frame-measured light generation of 02 — surfaces on the near-white pair,
+// the lavender hairline family, and the semantic words re-registered at
+// their light cores. Every pair is contrast-computed on the light ground
+// (ink 14.8, secondary 5.9, accent 5.4, held 6.4, failed 6.0, done 5.9 on
+// the #f6f8fa family — deltas 02-1/02-2 are what the old dark twins
+// measured against #fefefe: 1.8:1).
+export const WF_STATE_TOKENS_LIGHT = Object.freeze({
+  '--wf-canvas': '#f6f8fa',
+  '--wf-recessed': '#eef1f7',
+  '--wf-card-lift': '#fefefe',
+  '--wf-verdict-lift': '#f0f2f8',
+  '--wf-verdict-lift-border': '#d7ddef',
+  '--wf-selected': '#d1d8ec',
+  '--wf-selected-border': '#a5b2de',
+  '--wf-hairline': '#d0d7de',
+  '--wf-rule': '#cdd6f0',
+  '--wf-hairline-strong': '#cdd6f0',
+  '--wf-btn-fill': '#e4e8f6',
+  '--wf-btn-fill-border': '#d0d7de',
+  '--wf-tertiary-fill': '#eef1f7',
+  '--wf-scrim': 'rgba(246,248,250,.75)',
+  '--wf-ink': '#1f2328',
+  '--wf-muted': '#536174',
+  '--wf-neutral': '#6e7781',
+  '--wf-elevated': '#e4e8f6',
+  '--wf-accent': '#0053fd',
+  '--wf-edge-running': '#0053fd',
+  '--wf-status-running': '#0053fd',
+  '--wf-status-held': '#805000',
+  '--wf-status-failed': '#b12c35',
+  '--wf-status-finished': '#276c50',
+  '--wf-status-neutral': '#6e7781',
+  '--wf-row-rule': '#e5eaf7',
+  '--wf-band-rule': '#c8d1ed',
+  '--wf-chip-border': '#d7ddef'
 })
 // JS-side mirrors of the registered rows — one source, so a deck reading the
 // CSS var and the renderer can never disagree.
@@ -2790,6 +2837,21 @@ export function styleHrefFor (css) { return `hermes-workflows.${fnv1a64(css)}.cs
 // updating the golden CSS fixture for each intentional sheet change; the
 // content digest in STYLE_HREF re-versions the emission automatically).
 const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).map(k => `  ${k}: ${MOTION_TOKENS[k]};`).join('\n')}\n${Object.keys(WF_STATE_TOKENS).map(k => `  ${k}: ${WF_STATE_TOKENS[k]};`).join('\n')}}\n` +
+  // RC11 round 2 (RC-03, deltas 01-4/25-3/09): the pane REMAPS the host
+  // utilities onto the measured ramp, so a band label, a pill label or a
+  // fact span reads #a4b1c4 (light #536174) — not the host's near-white
+  // secondary. The mapping is one-way (utility → token): the surface tokens
+  // are literals, so no cycle resolves to guaranteed-invalid.
+  `.wf-rc11-root { --ui-text-primary: var(--wf-ink); --ui-text-secondary: var(--wf-muted);
+  --ui-text-tertiary: var(--wf-neutral); --ui-bg-primary: var(--wf-canvas);
+  --ui-bg-secondary: var(--wf-recessed); --ui-warning: var(--wf-status-held);
+  --ui-danger: var(--wf-status-failed); }\n` +
+  // REVISIONS item 10 (RC-03/RC-26): the LIGHT CONTEXT is one sheet block —
+  // the same token keys re-pointed at the 02 light generation. The fixture
+  // and the host both theme through [data-theme]; the self-variant covers a
+  // root that carries the attribute itself.
+  `[data-theme="light"] .wf-rc11-root, .wf-rc11-root[data-theme="light"] {\n` +
+  `${Object.keys(WF_STATE_TOKENS_LIGHT).map(k => `  ${k}: ${WF_STATE_TOKENS_LIGHT[k]};`).join('\n')}\n}` +
   // RC11 parity (delta theme: 'raw host --ui-accent ungrounded'): the
   // generation's accent is mapped at theme-var level INSIDE the plugin root
   // only — host chrome outside keeps its own accent, every plugin surface
@@ -2805,6 +2867,13 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // CAPS labels break one word per line and rows ran 226-290px tall).
   `.wf-fleet-row + .wf-fleet-row { border-top: 1px solid var(--wf-row-rule); }\n` +
   `.wf-fleet-row { min-width: 0; max-height: 96px; }\n` +
+  // RC-21 (delta 01-3/15/25): ONE content column. The list owns the inset —
+  // 24px at the landing tiers, 12px at the band tiers — so chips, bands and
+  // rows share one left edge (the shipped 4px wrapper pad put everything
+  // 9–20px left of the column) and the dividers stop at the content edge
+  // instead of bleeding into the scrollbar gutter (delta 23).
+  `.wf-fleet-list { padding: 0 12px 8px; }\n` +
+  `[data-wf-width="wide"] .wf-fleet-list, [data-wf-width="xwide"] .wf-fleet-list { padding: 0 24px 8px; }\n` +
   `.wf-fleet-identity { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }\n` +
   // Item 3's answer surface rides the IDENTITY line's right edge: a 44px
   // control is the tallest thing on the row, and the row's height ceiling
@@ -2841,8 +2910,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-ledger-label { font-size: var(--wf-micro-label); font-weight: 600; letter-spacing: var(--wf-micro-track); text-transform: uppercase; color: var(--ui-text-secondary); }\n` +
   // A missing value keeps the SAME ink and size as a present one (item 1): an
   // absent number is a number-tier fact, never fine print.
-  `.wf-fleet-ledger-value { font-size: 14px; font-weight: 600; color: var(--ui-text-primary, #dbe0e5); }\n` +
-  `.wf-fleet-arrow { width: var(--wf-touch); height: var(--wf-touch); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wf-hairline); border-radius: 8px; }\n` +
+  // The metric value tier is 13/700 tabular (02: 'values 13px/700,
+  // font-variant-numeric: tabular-nums'); 14px was a fifth size.
+  `.wf-fleet-ledger-value { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ui-text-primary, #dbe0e5); }\n` +
+  `.wf-fleet-arrow { width: var(--wf-touch); height: var(--wf-touch); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wf-hairline); border-radius: var(--wf-radius-control); color: var(--ui-text-primary); }\n` +
   // S5: hover is a lift, focus is a ring INSIDE the row bounds. The ring rides
   // the control the keyboard reached (item 3's Tab capture shows it on the
   // first option), and the row keeps one while any descendant holds focus.
@@ -2853,23 +2924,40 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // 96px ceiling applies to rows WITHOUT an answer surface; the answering row
   // gets its own bound and the rail tier (where the surface is hidden) stays
   // at 48px.
-  `[data-wf-width="wide"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="xwide"] .wf-fleet-row:has(.wf-fleet-ask) { max-height: 112px; }\n` +
+  `[data-wf-width="wide"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="xwide"] .wf-fleet-row:has(.wf-fleet-ask) { max-height: 112px; }\n` +
   // The tier rules below toggle these three by CLASS, so their static
   // geometry lives in the sheet: an inline `display` outranks a class rule and
   // would leave the rail header standing in a container that forbids it.
-  `.wf-fleet-head { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px 2px; }\n` +
+  // RC-14 (ROUND-1 item 6): ONE header row — title and mode pair share it,
+  // and it carries the pane's single full-width header rule (02: hairline
+  // #cdd6f0 at y=33). No description sentence, no app-bar micro pair: the
+  // row is 34px and the pair rides its right end at the 11px micro tier.
+  `.wf-fleet-head { display: flex; flex-direction: column; padding: 0 12px; min-height: 34px;
+  border-bottom: 1px solid var(--wf-hairline-strong); }\n` +
+  `[data-wf-width="wide"] .wf-fleet-head, [data-wf-width="xwide"] .wf-fleet-head { padding: 0 24px; }\n` +
+  `.wf-fleet-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }\n` +
+  `.wf-fleet-mode-pair { flex: 0 0 auto; font-size: var(--wf-micro-label); font-weight: 500;\n` +
+  `  letter-spacing: var(--wf-micro-track); text-transform: uppercase; color: var(--ui-text-secondary); white-space: nowrap; }\n` +
+  // RC-27 (S15): the rail scroll owns its scrollbar — 6px, the registered
+  // neutral thumb on the recessed track; the light context re-points both.
+  `.wf-fleet-list { scrollbar-width: thin; scrollbar-color: #87888a #2a2d30; }\n` +
+  `.wf-fleet-list::-webkit-scrollbar { width: 6px; height: 6px; }\n` +
+  `.wf-fleet-list::-webkit-scrollbar-track { background: #2a2d30; }\n` +
+  `.wf-fleet-list::-webkit-scrollbar-thumb { background: #87888a; border-radius: 3px; }\n` +
+  `[data-theme="light"] .wf-rc11-root .wf-fleet-list { scrollbar-color: #b4bac4 #eef1f7; }\n` +
+  `[data-theme="light"] .wf-rc11-root .wf-fleet-list::-webkit-scrollbar-track { background: #eef1f7; }\n` +
+  `[data-theme="light"] .wf-rc11-root .wf-fleet-list::-webkit-scrollbar-thumb { background: #b4bac4; }\n` +
   `.wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }\n` +
   // A chip never shrinks or wraps internally: at the tablet tier it is the ROW
   // that scrolls (item 2), not the census label that breaks in half.
   `.wf-fleet-pills button { flex: 0 0 auto; white-space: nowrap; }\n` +
-  `.wf-fleet-band { display: flex; align-items: center; height: 42px; padding: 0 12px;\n` +
+  `.wf-fleet-band { display: flex; align-items: center; height: 40px; padding: 0 12px;\n` +
   `  background: var(--wf-recessed); border-top: 1px solid var(--wf-band-rule);\n` +
   `  font-size: 13px; font-weight: 600; color: var(--ui-text-secondary); }\n` +
   // S3/item 2: the field shares the chip row and grows. The brackets live in
   // the sheet because the compact tier must shrink the floor (a 200px minimum
   // in a 460px container pushes the control off the visible row).
   `.wf-fleet-search { flex: 1 1 200px; min-width: 200px; }\n` +
-  `[data-wf-width="compact"] .wf-fleet-search { flex: 1 0 120px; min-width: 120px; }\n` +
   `.wf-fleet-vline { display: none; }\n` +
   `.wf-fleet-go { display: none; }\n` +
   // REVISIONS item 2 (RC-02): anatomy keys to the CONTAINER, never the
@@ -2885,9 +2973,27 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // same third line: on a row that CARRIES the answer, the question and the
   // control are the row's data, and the vitals line is what gives way.
   `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) .wf-fleet-vline { display: none; }\n` +
+  // ROUND-1 item 3 (clause 2 at 720): the inline option line is what pushed
+  // the compact held row to 86–87px. Below the landing tiers the answer
+  // surface folds to the row's own trailing ›, tinted to the held tone, and
+  // the row keeps the ≤80px ceiling the band frames are judged against.
+  `[data-wf-width="compact"] .wf-fleet-ask { display: none; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) { max-height: 80px; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) .wf-fleet-go { color: var(--wf-status-held); }\n` +
+  // Clause 4 at the band: the search leaves the scrolling chip run and takes
+  // its own full-width line (a control inside a scroll run is a control
+  // scrolled off the screen at rest — delta 24-4).
+  `[data-wf-width="compact"] .wf-fleet-pills { flex-wrap: wrap; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-search { flex: 1 1 100%; min-width: 120px; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-grid, [data-wf-width="narrow"] .wf-fleet-vline { display: none; }\n` +
+  // Item 2's narrow tier + item 19's 32px group bars: the rail keeps its
+  // band structure (deleting the bands let the list float unstructured —
+  // delta 23) and drops the PROVENANCE pills that starved the name to one
+  // glyph (ROUND-1's single rail HIGH: template and @owner are shrink-0
+  // beside a 1fr title, so at 260px the title rendered 'I…').
   `[data-wf-width="narrow"] { --wf-row-title: 13px; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-row { max-height: 56px; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-row { max-height: 80px; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-line1 .wf-fleet-pill { display: none; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-run { -webkit-line-clamp: 1; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-ask { display: none; }\n` +
   // Item 2: at the rail the WHOLE row is the button; the answer surface is the
@@ -2897,7 +3003,7 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // the pane bottom looked like the end of the fleet; the narrow band scrolls
   // its own list with a bottom fade and contained overscroll.
   `[data-wf-width="narrow"] .wf-fleet-list { overflow-y: auto; overscroll-behavior: contain; -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(180deg, #000 calc(100% - 28px), transparent); }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-band { display: none; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-band { height: 32px; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-head { display: none; }\n` +
   // Item 9: the census sentence belongs to the wide landing; at the rail and
   // the tablet band the chip counts (or the 32px count line) are the census.
@@ -2925,7 +3031,38 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
 // the held attention pull (constant visible base via --wf-gate-nag-luminance,
 // never a blink to transparent), the admitted route draw-in at --dur-insert, and
 // the one-shot 320ms/240ms entry settles.
-const WF_KEYFRAME_CSS = '@keyframes wf-pulse {\\n  0%, 49.9% { opacity: 1; }\\n  50%, 100% { opacity: 0.5; }\\n}\\n.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-step) infinite; }\\n.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-step) infinite; }\\n@keyframes wf-attention {\\n  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }\\n  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }\\n}\\n.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }\\n@keyframes wf-route-in {\\n  from { stroke-dashoffset: 1; }\\n  to { stroke-dashoffset: 0; }\\n}\\n.wf-route-draw { stroke-dasharray: 1; animation: wf-route-in var(--dur-insert) var(--ease-settle) 1 forwards; }\\n@keyframes wf-settle-failed {\\n  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }\\n  to { box-shadow: 0 0 0 0 transparent; }\\n}\\n.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }\\n@keyframes wf-settle-done {\\n  from { filter: brightness(1.25); }\\n  to { filter: brightness(1); }\\n}\\n.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }\\n@keyframes wf-collection-fold {\\n  from { transform: translateY(0.3em); }\\n  to { transform: none; }\\n}\\n.wf-collection-fold { animation: wf-collection-fold var(--dur-collapse) var(--ease-settle) 1; }\\n.wf-dim { opacity: 0.31; }'
+const WF_KEYFRAME_CSS = `@keyframes wf-pulse {
+  0%, 49.9% { opacity: 1; }
+  50%, 100% { opacity: 0.5; }
+}
+.wf-pulse-fresh { animation: wf-pulse var(--dur-pulse-fresh) var(--ease-step) infinite; }
+.wf-pulse-quiet { animation: wf-pulse var(--dur-pulse-quiet) var(--ease-step) infinite; }
+@keyframes wf-attention {
+  0%, 100% { border-color: var(--ui-warning, var(--ui-accent)); }
+  50% { border-color: color-mix(in srgb, var(--ui-warning, var(--ui-accent)) var(--wf-gate-nag-luminance), var(--ui-sidebar-surface-background, var(--card))); }
+}
+.wf-attention { animation: wf-attention var(--dur-attention) var(--ease-breathe) infinite; }
+@keyframes wf-route-in {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+.wf-route-draw { stroke-dasharray: 1; animation: wf-route-in var(--dur-insert) var(--ease-settle) 1 forwards; }
+@keyframes wf-settle-failed {
+  from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-danger, var(--ui-text-tertiary)) 55%, transparent); }
+  to { box-shadow: 0 0 0 0 transparent; }
+}
+.wf-settle-failed { animation: wf-settle-failed var(--dur-failed) var(--ease-settle) 1; }
+@keyframes wf-settle-done {
+  from { filter: brightness(1.25); }
+  to { filter: brightness(1); }
+}
+.wf-settle-done { animation: wf-settle-done var(--dur-done) var(--ease-settle) 1; }
+@keyframes wf-collection-fold {
+  from { transform: translateY(0.3em); }
+  to { transform: none; }
+}
+.wf-collection-fold { animation: wf-collection-fold var(--dur-collapse) var(--ease-settle) 1; }
+.wf-dim { opacity: 0.31; }`
 export const MOTION_CSS = `${MOTION_TOKEN_CSS}\n@media (prefers-reduced-motion: no-preference) {\n${WF_KEYFRAME_CSS}\n}`
 export const STYLE_HREF = styleHrefFor(MOTION_CSS)
 
