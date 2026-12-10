@@ -18153,7 +18153,40 @@ def main(run_id):
             # line above) and the runner_exit.json `budget_exhausted` verdict
             # riding main()'s write at exit. The event row had one writer and
             # zero readers in repo, docs, dashboard, desktop and tests.
-            finalize(run, rs.graph, "partial")
+            # est-sy342.123 F1: the SAME skip ledger the done close runs
+            # applies here — an unpaid debt refuses the graceful partial
+            # exactly like it refuses a done: no run.partial line is written
+            # (the close never happened), the run.blocked twin carries the
+            # rows AND the cap facts (exhausted/never_launched stay verbatim
+            # on the refusing line so the cap truth is never thrown
+            # overboard), and the WORKFLOW_FAILED line rides the shared
+            # last-boundary drain, same order as the done-close arm. A paid
+            # (or rowless) debt closes partial with the rows on the
+            # run.partial line.
+            _sl = wfcommon.skip_ledger(
+                rs.nodes, states,
+                lambda c: jload(run / "nodes" / f"{c}.json", {}) or {})
+            _sl_gaps = [g for g in _sl["rows"] if not g["ok"]]
+            if _sl_gaps:
+                _names = "; ".join(
+                    f"{g['pruned']} -> " + ",".join(g["consumers"])
+                    + (f" (named alternate `{g['alt_missing']}` never ran green)"
+                       if g.get("alt_missing")
+                       else " (no alternate_validation, no skip_ok)")
+                    for g in _sl_gaps[:8]) + (
+                    f"; +{len(_sl_gaps) - 8} more" if len(_sl_gaps) > 8 else "")
+                log(run, "run.blocked", failed=[], blocked=[],
+                    error_class="skip_unvalidated",
+                    skip_ledger=_sl["rows"], skip_ledger_rows_total=_sl["rows_total"],
+                    exhausted_nodes=list(_capped), never_launched=list(never))
+                _notify_terminal(run, "run.failed", key="skip unvalidated",
+                                 graph=rs.graph)
+                _v = _recheck_or("blocked by skip_unvalidated: " + _names)
+                if _v is _REPASS: continue
+                _notice_last_boundary_drain(
+                    run, rs.graph, f" (skip unvalidated: {_names})", _v)
+                return _v
+            finalize(run, rs.graph, "partial", skip_ledger=_sl)
             return "budget_exhausted"
         # prune propagation: derived skips become efp-stamped facts (replay-skip law)
         _prune_cascade_commit(run, rs.byid, rs.nodes, states)
@@ -19025,7 +19058,11 @@ def finalize(run, graph, status, skip_ledger=None):
     # before this call; every row here is PAID). Honest absence: no key without
     # rows; bounded by wfcommon.SKIP_LEDGER_ROW_CAP with rows_total naming the
     # truth — recomputed per finalize, never appended.
-    if status == "done" and skip_ledger and skip_ledger.get("rows"):
+    # est-sy342.123 F1: the PARTIAL close takes the same line — main()'s cap
+    # hook runs the identical debt check before calling finalize, so an
+    # unpaid debt never reaches this branch (the close rode run.blocked
+    # instead); rows that land here are PAID debt on a capped run.
+    if status in ("done", "partial") and skip_ledger and skip_ledger.get("rows"):
         log(run, f"run.{status}", skip_ledger=skip_ledger["rows"],
             skip_ledger_rows_total=skip_ledger["rows_total"])
     else:

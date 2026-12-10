@@ -308,6 +308,10 @@ shape wholesale — the structural fix for the synchronized-respawn class.
 Escape hatch `WORKFLOW_DOOR=off` is exact fail-open: the ledger is neither
 read nor written and the spawn path is byte-identical to the pre-door one.
 
+## The run.done skip ledger on retained runs (est-orcj9.18.1, est-sy342.123 F2)
+
+Because the ledger is RECOMPUTED from the committed records at every cold read, a retained run that closed `done` before an undeclared when-pruned arm under a green consumer was ever priced now reads `failed` at the same bytes — the `run.done` line on the journal never changes, the flip lives in the read model's verdict, so re-read an old `done` before you rely on it.
+
 ## RunBudget: tokens-only run caps (est-3acn)
 
 The cap is a meter, never the governor's opinion — the dispatch caps doctrine ("guards mechanical, judgment only in graph seats") is in `operator-playbook.md`.
