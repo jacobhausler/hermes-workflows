@@ -6017,7 +6017,19 @@ def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
     `imminent=1` writes the same value the post-spawn re-base would (the
     imminent spawn counted into the high-water), so the two call sites are
     idempotent over each other and the kill face leaves the entry already
-    right."""
+    right.
+
+    est-sy342.143 re-review (#963 HOLD 7579381916, H1) narrowed that pre-stamp
+    onto the under-grant side: at the pre-spawn site the excess of on-disk
+    spawns over `base + attempts` is the est-sy342.122 lost increment — a grant
+    the ledger has not booked YET, not park currency. `_drive_retry_ladders`'
+    first rung IS the park, so a resumed boot whose own first spawn dies on the
+    banner would otherwise re-base that spawn out of the window and spend a
+    second transient rung in the same boot, past the cap+1 bound main honors.
+    The raise is therefore computed against the HEALED count
+    (`max(attempts, hi - base)`), which is what the ladder entry's own heal
+    books moments later. The hand-back site is unchanged: after a park that
+    RETURNED, the excess is provably the park's respawns."""
     if key is None or run is None:
         return
     with _WINDOW_LOCK:
@@ -6031,7 +6043,16 @@ def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
         hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
         if hi < 0:
             return
-        nb = max(cur_b, hi + imminent - cur_a)
+        # H1 (#963 re-review): the pre-spawn site must agree with the entry heal
+        # a resumed boot performs. Spawns on disk beyond `base` that the ledger
+        # has not booked are FILLED grants (est-sy342.122), not park currency,
+        # so booking them is what caps the raise; stamping `hi + 1 - attempts`
+        # over a stale count re-bases the resumed boot's own billable spawn into
+        # park currency and hands that boot one extra transient rung. The
+        # hand-back site (imminent=0) keeps the plain form: there the excess is
+        # provably THIS park's respawns (probe P1, #940 review FU-1).
+        booked = max(cur_a, hi - cur_b) if imminent > 0 else cur_a
+        nb = max(cur_b, hi + imminent - booked)
         if nb == cur_b:
             return
         w[key] = {**d, "base": nb}

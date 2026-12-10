@@ -65,9 +65,14 @@ is alive left the billable spawn stranded as proven-but-unbooked
 boot's heal refused `lifetime_cap_spent` for a grant the transient ladder
 never spent. `_ratelimit_park` now re-bases the window with `imminent=1`
 BEFORE each of its own respawns opens its log, so the kill face and the return
-face persist the same state. The U14 family kills a driven ladder at the crash
-instant (the respawn callback raises; the hand-back never runs) and hands the
-disk state to the boot-side consumers; U14g/U14h pin the cure is not wider
+face persist the same state. The #963 re-review narrowed that pre-stamp onto
+the under-grant side (H1): the raise is computed against the HEALED grant count
+(`max(attempts, hi - base)`), because `_drive_retry_ladders`' first rung IS the
+park and an un-healed count re-bases the resumed boot's own billable spawn into
+park currency, buying that boot a second transient rung (U14i). The U14 family
+kills a driven ladder at the crash instant (the respawn callback raises; the
+hand-back never runs) and hands the disk state to the boot-side consumers;
+U14g/U14h pin the cure is not wider
 than the bug (a stamp alone must not heal, refuse, or resurrect); I1 resumes a
 real killed park on its remaining rung and I2 revives one through the engine's
 own watchdog (the redrive door type-refuses an interrupted run; the tick
@@ -562,6 +567,58 @@ try:
           not (r14h / "retry-window.json").exists(),
           (r14h / "retry-window.json").read_text()
           if (r14h / "retry-window.json").exists() else "")
+
+    # U14i — the PRE-LADDER face (#963 re-review H1): the chain's FIRST rung IS
+    # `_ratelimit_park` (wf.py `_drive_retry_ladders`), so a resumed boot whose
+    # own first spawn dies on the banner stamps the base before
+    # `_transient_retry`'s entry heal has booked the spawn the previous boot
+    # lost at the SIGKILL seam. Stamping `hi + 1 - attempts` there re-bases that
+    # billable spawn into park currency and the SAME boot grants one extra
+    # transient rung — past the cap+1 bound main honors (cap 2: main a0..a3,
+    # head a0..a4). The disk state at boot 2's entry is the est-sy342.122
+    # lost-increment shape verbatim: logs a0, a1 beside {attempts:1, base:0}
+    # (rung 1's respawn died before its save could book it).
+    r14i = fresh_run("u14i-preladder")
+    (r14i / "logs").mkdir()
+    _alog(r14i, None, 0).write_text("boot 1's transport death\n")
+    _alog(r14i, None, 1).write_text("boot 1's rung-1 respawn: the save was lost\n")
+    (r14i / "retry-window.json").write_text(json.dumps({"a": {
+        "deadline": time.time() - 5.0, "attempts": 1, "base": 0,
+        "log": [{"attempt": 0, "error_class": "transport", "at": "t"}]}}))
+    node14i = {"id": "a", "type": "agent", "timeout": 600,
+               "retry": {"transient": 2, "bounded": 1}}
+    _made14i = []
+    def spawn14i(**kw):
+        _n14i = wf._spawn_floor_from_logs(r14i, {"id": "a"}, None) + 1
+        _made14i.append(_n14i)
+        _alog(r14i, None, _n14i).write_text("x")
+        _c14i = "ratelimit" if len(_made14i) == 1 else "transport"
+        return {"status": "failed", "error": "boom", "error_class": _c14i,
+                "raw": BANNER10 if _c14i == "ratelimit" else "conn", "ms": 5,
+                "spawn": _n14i, "skey": f"a#a{_n14i}", "profile_home": None}
+    _oc, _or = wf._attempt_api_calls, wf.random
+    wf._attempt_api_calls = lambda *a, **k: 0
+    wf.random = random.Random(0.5)
+    try:
+        _rec14i = wf._drive_retry_ladders(
+            unit_meta(r14i, ratelimit_interval=0.05, ratelimit_jitter=0.0,
+                      retry_backoff=[0.01, 0.01]),
+            spawn14i, "node", {"node": "a"}, node14i)
+    finally:
+        wf._attempt_api_calls, wf.random = _oc, _or
+    _w14i = json.loads((r14i / "retry-window.json").read_text())["a"]
+    check("U14i the pre-ladder park stamps against the HEALED grant count: boot 2's "
+          "first spawn (a2 — the corpse the floor law books as the filled grant) "
+          "stays billed, so the entry lands at base 1 (not hi+1-attempts 2), the "
+          "drive adds ONE spawn (a3, the park's own respawn) and the ladder runs no "
+          "second rung (head stamps base 2, un-books a2 and grants a4)",
+          _w14i.get("attempts") == 2 and _w14i.get("base") == 1
+          and _made14i == [2, 3] and not _alog(r14i, None, 4).exists()
+          and _rec14i.get("error_class") == "transport_exhausted"
+          and _rec14i.get("refusal") is None,
+          json.dumps({"entry": _w14i, "made": _made14i,
+                      "final": {k: _rec14i.get(k) for k in
+                                ("error_class", "attempts", "refusal")}}))
 finally:
     wf.random = _orig_rand14
 
