@@ -2096,6 +2096,19 @@ def leg_wiring():
           and all(len(os.fsencode(p)) < 60 and p.startswith("/tmp")
                   for p in SOCK_BIND_DIRS),
           f"bound_dirs={sorted(set(SOCK_BIND_DIRS))}")
+    # FU-5 direct default probe (the length/prefix conjunct above is host-
+    # bounded — on a SHORT-TMPDIR host a home-derived default path passes
+    # them): construct a gateway over a deliberately long synthetic home and
+    # demand its default endpoint refuse the home. This reddens the
+    # revert-default mutant on EVERY host.
+    _deep = TemporaryDirectory(prefix="hw113deep-")
+    _home = Path(_deep.name) / ("nest-" * 8) / "home"
+    _home.mkdir(parents=True)          # the ctor opens state.db eagerly
+    _g = FakeGateway(_home, verbs=set())
+    check("(wiring) est-sy342.153 FU-5: a FakeGateway's DEFAULT endpoint is home-independent — a deliberately long synthetic home cannot push the bound path toward the AF_UNIX limit (reversal: defaulting sock_path back to $home/gateway.sock reddens THIS check even on a short-TMPDIR host; the whole-file 87-byte-TMPDIR run is the end-to-end proof: 12/38 at origin/main bytes, ALL PASS here)",
+          len(os.fsencode(str(_g.sock_path))) < 60
+          and not str(_g.sock_path).startswith(str(_home)),
+          f"sock={_g.sock_path} home={_home}")
     # est-sy342.146 FU-γ: the seat-independence pin itself, text-pinned.
     self_src = Path(__file__).read_text(encoding="utf-8")
     _anchor = 'os.environ["WORKFLOW_CHILD_MANAGED"] = "0"'
