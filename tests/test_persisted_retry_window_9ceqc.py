@@ -81,6 +81,7 @@ zeroes the ledger at the generation boundary and respawns).
 
 Plain script, no pytest: exits non-zero on the first red.
 """
+import errno
 import importlib.util
 import json
 import os
@@ -1146,8 +1147,12 @@ while time.time() < _end7:
     time.sleep(0.1)
 check("I2 the watchdog revival of a killed park ran its fresh generation: the P40 "
       "boundary zeroed the ONE booked grant, the respawn made its spawn (a3), and "
-      "the run settled with NO `lifetime_cap_spent` anywhere (a stamped base that "
-      "over-billed would refuse the fresh generation at its first spawn). The tick "
+      "the run settled with NO `lifetime_cap_spent` anywhere (this is the pin of "
+      "the crash -> tick-revival interleave of the park path: the revived boot "
+      "reads the killed park's disk state through the ledger zeroing, so any "
+      "misread of that state surfaces here first as a refusal of the fresh "
+      "generation's first spawn — the over-bill counterfactual belongs to the "
+      "U14 faces, not to this label). The tick "
       "may exit 1 AFTER its revival work on the cron-shim bake — this harness is a "
       "linked git worktree, which the bake fence calls volatile by construction; "
       "the revival events and the settled record are the claim, and they stand.",
@@ -1158,6 +1163,234 @@ check("I2 the watchdog revival of a killed park ran its fresh generation: the P4
       json.dumps({"tick_rc": _wd7.returncode, "resets": _reset7[-1:],
                   "rec": {k: rec7.get(k) for k in ("status", "error_class", "refusal")},
                   "tick_out": (_wd7.stdout + _wd7.stderr)[-300:]}))
+
+# ---------- est-sy342.150 FU-A (#963 re-review follow-up): the settle-before-
+# restamp branch in `_retry_window_rebase_park` (`eff = _park_pending_base(d, hi)`)
+# was unpinned — mutant MH2d (`eff = cur_b`) left this file at 61/0 and the
+# review's probe differed from head on no face. The branch is reachable: a
+# provisional raise whose revert write failed (FU-B's fail-open face) or whose
+# boot-side gate never ran leaves an UNEARNED `park_pending` on disk, and the
+# next park's pre-spawn stamp must settle it FIRST (H2: "a re-stamp can never
+# compound onto a raise whose respawn never landed"). MH2d starts the new raise
+# from the RAISED base, making an unearned raise permanent or compounding it.
+# Hand-seeded faces (in-process, deterministic): the raise is unearned while the
+# spawn it pre-billed has no log (`hi < spawn`).
+r15 = fresh_run("u15-settle-restamp")
+(r15 / "logs").mkdir()
+for _i15 in (0, 1):
+    (r15 / "logs" / f"a.a{_i15}.log").write_text("x")
+(r15 / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() + 60.0, "attempts": 1, "base": 2,
+    "park_pending": {"spawn": 2, "base": 1}, "log": []}}))
+wf._retry_window_rebase_park(r15, "a", "a", None, imminent=1)
+_w15 = json.loads((r15 / "retry-window.json").read_text())["a"]
+check("U15 a re-stamp over an UNEARNED raise settles to the fallback base: hi 1 "
+      "(a2 never opened its log) with the imminent spawn already inside the "
+      "fallback floor leaves {base: 1} and NO marker — the unearned raise "
+      "forfeits and nothing re-raises (MH2d: eff = cur_b keeps the stranded "
+      "base 2, making the unearned raise permanent)",
+      _w15.get("base") == 1 and "park_pending" not in _w15, json.dumps(_w15))
+
+r15b = fresh_run("u15-restamp-raise")
+(r15b / "logs").mkdir()
+for _i15b in (0, 1, 2):
+    (r15b / "logs" / f"a.a{_i15b}.log").write_text("x")
+(r15b / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() + 60.0, "attempts": 1, "base": 2,
+    "park_pending": {"spawn": 4, "base": 1}, "log": []}}))
+wf._retry_window_rebase_park(r15b, "a", "a", None, imminent=1)
+_w15b = json.loads((r15b / "retry-window.json").read_text())["a"]
+check("U15b a re-stamp that DOES raise starts the raise from the fallback base: "
+      "hi 2 (a4 — and so a3 — unlanded), eff 1, booked max(1, 2-1)=1, nb "
+      "max(1, 2+1-1)=2 → {base: 2, park_pending: {spawn: 3, base: 1}} — the new "
+      "marker names the CURRENT pre-billed spawn and carries the OLD fallback, "
+      "never the raised base (MH2d: eff 2 → booked 1 counts the unearned raise "
+      "as ground → nb 3 and marker fallback 2 — the raise compounds)",
+      _w15b.get("base") == 2
+      and _w15b.get("park_pending") == {"spawn": 3, "base": 1},
+      json.dumps(_w15b))
+
+# ---------- est-sy342.161 item 3 (#978 follow-up FU-3): the same
+# `eff = _park_pending_base(d, hi)` line also serves the HAND-BACK call
+# (imminent=0), which U15/U15b did not pin. The reviewer read this branch
+# unprobed ("I did not probe it"); probed before shipping (t/probes/
+# probe_u15c.py): the U15 seed at imminent=0 settles to {base: 1} marker-less
+# at head, and MH2d keeps base 2 with the marker dropped — an unearned raise
+# made permanent. The natural reachable shape is a park respawn refused
+# before its log opens (door, seat or budget refusal) followed by the
+# hand-back; the pin is at the settled-entry face, so it holds whatever the
+# arrival route.
+r15c = fresh_run("u15-handback-settle")
+(r15c / "logs").mkdir()
+for _i15c in (0, 1):
+    (r15c / "logs" / f"a.a{_i15c}.log").write_text("x")
+(r15c / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() + 60.0, "attempts": 1, "base": 2,
+    "park_pending": {"spawn": 2, "base": 1}, "log": []}}))
+wf._retry_window_rebase_park(r15c, "a", "a", None, imminent=0)
+_w15c = json.loads((r15c / "retry-window.json").read_text())["a"]
+check("U15c (est-sy342.161 FU-3) the HAND-BACK call (imminent=0) settles an "
+      "UNEARNED raise on the same eff line: the U15 seed with hi 1 (a2 never "
+      "opened its log) gives eff 1, booked 1, nb max(1, 1+0-1)=1 → {base: 1} "
+      "and NO marker — the unearned raise forfeits at the hand-back face too "
+      "(MH2d: eff = cur_b keeps base 2, marker dropped — the unearned raise "
+      "becomes permanent; red under that mutation, shown in the receipt)",
+      _w15c.get("base") == 1 and "park_pending" not in _w15c, json.dumps(_w15c))
+
+# ---------- est-sy342.150 FU-B (#963 re-review follow-up): the boot gate is a
+# read path that writes, and BOTH writes must fail open (owner law: new
+# durable writes fail open). `_window_proven_respawns` persists the durable
+# revert of an unearned raise; the heal-save beside it in `_honor_retry_window`
+# was already unguarded on main. With the guards an ENOSPC on the revert or an
+# EROFS on the heal leaves the disk stale (the marker is inert while the entry
+# reads closed, and the next ladder save rebuilds it — 'inert until the next
+# save', FU-C's wording) while the gate still answers; without them the boot
+# dies on a disk fault during a read. The raisers replace the WRITE seams at
+# the call boundary — the real ENOSPC/EROFS sources (write_text / os.replace)
+# surface identically as OSError there.
+r16 = fresh_run("u16-revert-enospc")
+(r16 / "logs").mkdir()
+for _i16 in (0, 1):
+    (r16 / "logs" / f"a.a{_i16}.log").write_text("x")
+_SEED16 = {"a": {"deadline": time.time() - 5.0, "attempts": 1, "base": 2,
+                 "park_pending": {"spawn": 2, "base": 1}, "log": []}}
+(r16 / "retry-window.json").write_text(json.dumps(_SEED16))
+_orig_revert16 = wf._retry_window_park_revert
+def _revert_enospc(*a, **k):
+    raise OSError(errno.ENOSPC, "No space left on device")
+wf._retry_window_park_revert = _revert_enospc
+_blew16 = None
+try:
+    _gate16 = wf._honor_retry_window(unit_meta(r16), "a", None,
+                                     node={"id": "a", "retry": {"transient": 2}})
+except OSError as _e16:
+    _blew16 = _e16
+    _gate16 = "raised"
+finally:
+    wf._retry_window_park_revert = _orig_revert16
+check("U16 (FU-B) an ENOSPC on the durable revert FAILS OPEN: the boot gate "
+      "still answers (None — the reverted floor 1-1 bills zero, the cap is not "
+      "spent) instead of raising out of the read path, and the disk entry stays "
+      "exactly as seeded (raised base + marker: one pending raise, inert to "
+      "every reader and rebuilt by the next ladder save). No guard: OSError "
+      "escapes _window_proven_respawns and the boot dies",
+      _blew16 is None and _gate16 is None
+      and json.loads((r16 / "retry-window.json").read_text()) == _SEED16,
+      json.dumps({"blew": str(_blew16), "gate": _gate16,
+                  "file": json.loads((r16 / "retry-window.json").read_text())}))
+
+r16b = fresh_run("u16-heal-erofs")
+(r16b / "logs").mkdir()
+for _i16b in (0, 1, 2):
+    (r16b / "logs" / f"a.a{_i16b}.log").write_text("x")
+(r16b / "retry-window.json").write_text(json.dumps({"a": {
+    "deadline": time.time() - 5.0, "attempts": 1, "base": 0, "log": []}}))
+_orig_save16 = wf._retry_window_save
+def _save_erofs(*a, **k):
+    raise OSError(errno.EROFS, "Read-only file system")
+wf._retry_window_save = _save_erofs
+_blew16b = None
+try:
+    _gate16b = wf._honor_retry_window(unit_meta(r16b), "a", None,
+                                      node={"id": "a", "retry": {"transient": 2}})
+except OSError as _e16b:
+    _blew16b = _e16b
+    _gate16b = "raised"
+finally:
+    wf._retry_window_save = _orig_save16
+check("U16b (FU-B) an EROFS on the heal-save FAILS OPEN: the gate still answers "
+      "with the refusal the PROVEN count deserves (logs 0..2 over base 0 prove "
+      "2 spawns against cap 2 → the spent entry comes back and the caller "
+      "commits the exhausted verdict), while the disk keeps the stale 1 — a "
+      "lost heal under-counts for one boot at worst, never crashes it. No "
+      "guard: OSError escapes the gate",
+      _blew16b is None and isinstance(_gate16b, dict)
+      and _gate16b.get("attempts") == 2
+      and json.loads((r16b / "retry-window.json").read_text())["a"]["attempts"] == 1,
+      json.dumps({"blew": str(_blew16b), "gate": _gate16b,
+                  "file": json.loads((r16b / "retry-window.json").read_text())}))
+
+# ---------- est-sy342.150 FU-D (#963 hold FU-1 carried): the COMPOSED chain —
+# a park that hand-backs (re-base raises the base), THEN a later boot whose
+# first spawn is the est-sy342.122 lost increment and whose first rung is
+# again the park. U14g and U14i pin the two hold faces separately; this walks
+# them over ONE entry in sequence: the hand-back's raised base must become the
+# floor the later heal and the later stamp compute against, so the lost
+# increment books exactly one rung and the chain never manufactures an extra
+# spawn on either side (over-grant) or strands a billable spawn (over-refusal).
+r17, node17 = park_shape("u17-compose", 3, [("ratelimit", 1), ("transport", 2)])
+_w17a = json.loads((r17 / "retry-window.json").read_text())["a"]
+check("U17a (FU-D) boot 1's park RETURNED: the hand-back left {attempts: 1, "
+      "base: 1} — the park's respawn a2 re-based out, the one transient grant "
+      "booked, no marker (the composition's starting state at cap 3)",
+      _w17a.get("attempts") == 1 and _w17a.get("base") == 1
+      and "park_pending" not in _w17a, json.dumps(_w17a))
+_w17b = {}
+_made17 = []
+def spawn17(**kw):
+    _n17 = wf._spawn_floor_from_logs(r17, {"id": "a"}, None) + 1
+    if len(_made17) == 1:      # the park's own respawn: snapshot the stamped state
+        _w17b.update(json.loads((r17 / "retry-window.json").read_text())["a"])
+    _made17.append(_n17)
+    _alog(r17, None, _n17).write_text("x")
+    _c17 = "ratelimit" if len(_made17) == 1 else "transport"
+    return {"status": "failed", "error": "boom", "error_class": _c17,
+            "raw": BANNER10 if _c17 == "ratelimit" else "conn", "ms": 5,
+            "spawn": _n17, "skey": f"a#a{_n17}", "profile_home": None}
+_orig_rand17 = wf.random
+_oc17 = wf._attempt_api_calls
+wf._attempt_api_calls = lambda *a, **k: 0
+wf.random = random.Random(0.5)
+try:
+    _rec17 = wf._drive_retry_ladders(
+        unit_meta(r17, ratelimit_interval=0.05, ratelimit_jitter=0.0,
+                  retry_backoff=[0.01, 0.01]),
+        spawn17, "node", {"node": "a"}, node17)
+finally:
+    wf._attempt_api_calls, wf.random = _oc17, _orig_rand17
+check("U17b (FU-D) boot 2's first spawn (a3) dies on the banner — the LOST "
+      "INCREMENT face over the hand-back's raised base: the pre-ladder stamp "
+      "sees {attempts: 1, base: 1} beside hi 3 and books against the HEALED "
+      "count max(1, 3-1)=2 → nb max(1, 3+1-2)=2 with the marker "
+      "{spawn: 4, base: 1} — a3 stays billable under the raised base, it is "
+      "not re-based into park currency (the naive booked = cur_a form stamps "
+      "base 3 and strands a3, buying boot 2 one extra rung — the H1 face read "
+      "through a hand-back-raised base)",
+      _w17b.get("base") == 2
+      and _w17b.get("park_pending") == {"spawn": 4, "base": 1},
+      json.dumps(_w17b))
+_w17c = json.loads((r17 / "retry-window.json").read_text())["a"]
+check("U17c (FU-D) boot 2's saves rebuild the entry WITHOUT the marker: the "
+      "lost increment (a3) is booked by the transient entry's heal (proven "
+      "4-2 = 2 over the file's 1 — the rung count in U17d is its witness), the "
+      "settled provisional raise is never written back by the rung saves, and "
+      "the base holds at 2 — the file closes at {attempts: 3, base: 2} with no "
+      "`park_pending`",
+      _w17c.get("attempts") == 3 and _w17c.get("base") == 2
+      and "park_pending" not in _w17c, json.dumps(_w17c))
+check("U17d (FU-D) the composed chain grants EXACTLY the cap: boot 2 made "
+      "three spawns (a3 its dying first spawn, a4 the park's respawn, a5 the "
+      "one remaining rung), the drive ends `transport_exhausted` with NO "
+      "refusal stamp, and the entry closes at {attempts: 3, base: 2} — the "
+      "naive-booked or heal-less forms make a 4th spawn here",
+      _made17 == [3, 4, 5]
+      and _rec17.get("error_class") == "transport_exhausted"
+      and _rec17.get("refusal") is None
+      and _w17c.get("attempts") == 3 and _w17c.get("base") == 2,
+      json.dumps({"made": _made17,
+                  "final": {k: _rec17.get(k) for k in
+                            ("error_class", "attempts", "refusal")},
+                  "entry": _w17c}))
+_gate17 = wf._honor_retry_window(unit_meta(r17), "a", None, node=node17)
+_rec17e = wf._window_spent_record(node17, _gate17 or {})
+check("U17e (FU-D) boot 3 refuses honestly: the floor proves 5-2 = 3 grants "
+      "against cap 3 — `lifetime_cap_spent` naming the "
+      "3 grants actually made (1, 3, 5 — a1's rung, the lost increment, the "
+      "last rung), never the two park respawns the base absorbed",
+      isinstance(_gate17, dict)
+      and _rec17e.get("refusal") == "lifetime_cap_spent"
+      and "3 persisted re-spawn grant(s)" in _rec17e.get("error", ""),
+      json.dumps({k: _rec17e.get(k) for k in ("refusal", "attempts", "error")}))
 
 print("ALL PASS" if ok else "FAILURES PRESENT")
 sys.exit(0 if ok else 1)

@@ -2897,6 +2897,12 @@ def act_save(args):
     # a shelved graph whose gate can hold past an after-consumer's wall names
     # both numbers at SAVE time, before the trap is ever launched.
     _warn.extend(_common.wall_invariant_warnings(graph))
+    # est-orcj9.604 FU-4 (est-sy342.166): the implicit-fan-race advisory rides
+    # this SAME non-fatal save channel — a shelved wave that authors no quorum
+    # policy races at the implicit majority, and the author learns the tail can
+    # drop at SAVE time, not only at launch. Node-level truth is the EXPANDED
+    # graph (a fan inside an include is a fan the shelf will launch).
+    _warn.extend(_common.fan_default_race_warnings(_expanded))
     # est-kg3y s12: only an ENVELOPE entry declares a contract (meta is where
     # params live), so only it can disagree with its refs. A bare entry's
     # contract is wholly derived from refs — a bound bare save stays warning-free
@@ -3300,6 +3306,11 @@ def act_validate(args):
     # the prompt (no fan-out render stands in front of it) — the door calls the
     # SAME warn-only scan the fan-out render uses. Advisory, never a refusal.
     warnings.extend(_common.agent_goal_placeholder_warnings(graph))
+    # est-orcj9.604: a fan-out with no authored quorum policy takes the 2.0
+    # default RACE (n>=3 cancels its un-started items at the implicit majority)
+    # — the author learns the tail can drop BEFORE launch, on the same channel.
+    # Advisory, never a refusal: the default race and its cancels are unchanged.
+    warnings.extend(_common.fan_default_race_warnings(graph))
     if warnings:
         out["warnings"] = warnings
     return out
@@ -3966,12 +3977,13 @@ def _node_id_warnings(graph):
 def _launch_warnings(args, graph, lib_name):
     """One advisory composer for the launch path (act_run dry_run preview and
     _create_run): node-id advice (s12), the #475 wall-invariant law, the
-    est-orcj9.44 goal-placeholder warning, and the l8i unlabeled-shelf warning,
-    in that order. Warn, never block; callers
-    keep the #475 no-empty-key law at each site — run_warnings is set only
-    when this list is non-empty."""
+    est-orcj9.44 goal-placeholder warning, the est-orcj9.604 implicit-fan-race
+    warning, and the l8i unlabeled-shelf warning, in that order. Warn, never
+    block; callers keep the #475 no-empty-key law at each site — run_warnings
+    is set only when this list is non-empty."""
     return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
             + _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
+            + _common.fan_default_race_warnings(graph)        # est-orcj9.604: the default race is named, not silent
             + _unlabeled_shelf_warnings(args, graph, lib_name))
 
 
@@ -6659,6 +6671,12 @@ def act_amend(args):
     # node_rec), computed on the RESOLVED defs (what lands in graph.json), read-only.
     # dry_run returns here WITHOUT touching graph.json, amends.jsonl, or the runner.
     preview = amend_preview(r, new["nodes"], new.get("defaults"))
+    # est-orcj9.604 FU-4 (est-sy342.166): the implicit-fan-race advisory rides
+    # the amend submit exactly as it rides validate and run — an amendment that
+    # ADDS a no-policy racing fan names the dropped tail on the dry_run preview
+    # AND on the applied echo (key `amend_warnings`, set only when non-empty —
+    # the #475 no-empty-key law every other warnings site keeps).
+    _race_rows = _common.fan_default_race_warnings(new)
     # est-sy342.38 (PR #809 followup): the reset class is CERTAINED by the
     # runner state the preview observed — no "may", no silent survival.
     # will_reset_running names only real resets (moved def / dead spawn record
@@ -6708,6 +6726,8 @@ def act_amend(args):
                **preview,
                "hint": "nothing written — re-run without dry_run to apply"
                        + _rz_note + _liveness_hint_suffix(_liveness_notes)}
+        if _race_rows:
+            out["amend_warnings"] = _race_rows
         if _full:
             out["graph_diff"] = _graph_unified_diff(old, new)
         return out
@@ -6912,6 +6932,7 @@ def act_amend(args):
             # [{node, lane, dirty, bank_patch, bank_cmd}], the boot refusal's shape.
             **({"lane_wreckage": _lane_wreckage} if _lane_wreckage else {}),
             **({"knobs_frozen": _knobs_frozen} if _knobs_frozen else {}),
+            **({"amend_warnings": _race_rows} if _race_rows else {}),
             **preview}
 
 def act_stop(args):
@@ -6919,7 +6940,16 @@ def act_stop(args):
     if bad:
         return bad
     st = run_state(r)
-    if st and _common.run_is_terminal(st["status"]):
+    # est-sy342.151 (issue #849): a `failed` rollup while the runner is LIVE is
+    # not a closed run — one failed node + live siblings reads terminal, and
+    # stop.request is exactly the marker that live runner consumes at its
+    # boundary. Carve this out verbatim in the steer seam's shape (:6152): a
+    # doomed-by-abort run and every other terminal status keep their current
+    # answer; the rollup still answers stop once the runner is gone.
+    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
+                     and not (r / "stop.request").exists()
+                     and not _common.run_abort_flag(r))
+    if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     # est-orcj9.121: capture gateway custody at the stop seam, BEFORE the
     # marker — inside the handoff window a live runner can consume the marker
@@ -6979,7 +7009,33 @@ def act_kill(args):
         if not _common.spawn_record_live(r, nid):
             return {"error": f"unknown node {nid!r} in run {run_id}"}
     st = run_state(r)
-    if st and _common.run_is_terminal(st["status"]):
+    # est-sy342.151 (issue #849): `already` is answered from the TARGET NODE's
+    # own committed status, or from the run rollup ONLY when no runner is live
+    # to honor the marker. One failed node + live siblings rolls run_state up
+    # to `failed` (terminal) while those lanes are RUNNING — answering
+    # already:failed there lied about a running lane and disabled the
+    # operator's only sanctioned way to end a hung child for the rest of the
+    # run. est-sy342.160 F4: the deferral is for the FAILED rollup only, like
+    # act_stop's carve-out shape but NOT clause for clause — kill deliberately
+    # omits act_stop's abort clause. A run that already logged run.stopped
+    # while its runner exits reads every stop-cancelled lane as PENDING
+    # (node_rec demotes failed+cancelled), and a marker written there would
+    # last the whole run — a killed lane stays killed — against a verdict the
+    # rollup has already closed, so the pending-stop shape keeps act_stop's
+    # answer. The abort flag is the opposite case: it dooms the run to
+    # `failed` but never ends a live lane (wf.py never kills a lane for the
+    # flag), and a fan-out whose items_from resolves to [] with no else-arm
+    # dies fanout_empty and writes abort.json while siblings are still
+    # running. Refusing kill there leaves the operator no verb at all — stop
+    # refuses the same run — and the lane runs to its wall (20.6 s vs 1.6 s in
+    # the est-sy342.160 H1 probe). The #977 guarantee applies to abort-flagged
+    # runs too; the rollup still answers for a runner that is gone.
+    _node_st = ((st or {}).get("nodes", {}).get(nid) or {}).get("status")
+    if _node_st in ("done", "partial", "failed", "skipped"):   # committed lanes never re-spawn, and a kill there is a no-op (#4 vocabulary)
+        return {"ok": True, "already": _node_st}
+    _live_failure = (st and st["status"] == "failed" and st.get("runner_live")
+                     and not (r / "stop.request").exists())
+    if st and _common.run_is_terminal(st["status"]) and not _live_failure:
         return {"ok": True, "already": st["status"]}
     custody = _stop_custody(r, node=nid)   # est-orcj9.121: capture at the seam, before the marker
     kd = r / "kill"

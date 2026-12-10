@@ -88,6 +88,10 @@ for name, (body, why) in BAD.items():
     v = clg.violations(d / "changelog.d")
     check(f"check() refuses {name} ({why})", any(why in line and name in line for line in v), v)
     shutil.rmtree(d)
+d = tree({"3.md": "fix(ci): single-digit key from the forge's own PR counter\n"}, CHANGELOG)
+v = clg.violations(d / "changelog.d")
+check("check() accepts a single-digit forge-era PR number as a fragment key", not v, v)
+shutil.rmtree(d)
 d = tree({"dup-a.md": "feat: same words twice\n", "dup-b.md": "feat: same words twice\n"}, CHANGELOG)
 v = clg.violations(d / "changelog.d")
 check("check() refuses two fragments rendering to one entry",

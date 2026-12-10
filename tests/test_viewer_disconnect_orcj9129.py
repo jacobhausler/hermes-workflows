@@ -78,6 +78,7 @@ schemaless adoption never commits `done` over a disconnect capture.
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
 """
+import contextlib
 import json
 import os
 import sqlite3
@@ -1119,10 +1120,13 @@ REQ = {"type": "object", "required": ["verdict"]}
 FENCE_OK = 'Done.\n```json\n{"verdict": "ok"}\n```\n'
 
 
-def _drive_adopt_shape(tag, capture, schema, answer_json=None):
+def _drive_adopt_shape(tag, capture, schema, answer_json=None, tclass=None):
     """Return (rec, frames, sidx, target_terminal, decoy_terminal) for one
     adopted capture. `started_ns` rides the child dict (the est-c4wx4 R4
-    freshness anchor) so the workdir twin can harvest a fresh answer.json."""
+    freshness anchor) so the workdir twin can harvest a fresh answer.json.
+    `tclass` (est-sy342.148 item 1) forces `_typed_error_class`'s answer, which
+    on a real capture only a core -Q turn report can produce — the way to pin
+    the harvest returns' class ORDER without inventing a new capture shape."""
     with TemporaryDirectory(prefix="vd126fu-") as tdy:
         hx = Path(tdy)
         dbx = hx / "state.db"
@@ -1157,9 +1161,12 @@ def _drive_adopt_shape(tag, capture, schema, answer_json=None):
         metax = {"_run": runx, "hermes_bin": "/bin/false", "_spawn_n": {},
                  "_procs_lock": threading.Lock(), "_procs": {},
                  "_stop": threading.Event(), "node_timeout": 20}
+        _tcx = (contextlib.nullcontext() if tclass is None else
+                patch.object(wf, "_typed_error_class",
+                             lambda *a, **k: (tclass, f"forced {tclass}")))
         with _env({"HERMES_HOME": str(hx), "HERMES_WF_GATEWAY_SOCK": str(hx / "gw.sock")}), \
                 patch.object(wf, "_native_wake", return_value=None), \
-                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), _tcx:
             recx = wf._adopt_child(metax, nodex, None, childx, schema)
         frames = []
         for _ in range(50):             # the FakeGateway records after its ack
@@ -1447,23 +1454,25 @@ check("item 2 counter-pin: a print inside a PAIRED fenced block is still the ans
       str({k: _rec.get(k) for k in ("status", "error_class")})
       + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
 
-# the workdir twin of the same law, est-sy342.135 item 5 (review probe s3w):
+# the workdir twin of the same law, est-sy342.135 item 5 (review probe s5wd):
 # the same item-3 capture MINUS the fence with a valid <child_work_dir>/
 # answer.json. run_child's rc!=0 harvest branch commits the workdir twin with
-# the death's OWN class and the stamp (wf.py 14100-14108: `error_class:
-# eclass`, stamped under `eclass == "viewer_disconnect"`) for every harvest
-# source — the adopt face must be the same capture classified the same way
-# (est-2ek.1.541 R8 path-invariance). RED at origin/main: partial "schema",
-# no stamp, no dial — the N2 disease through the harvest branch: the re-drive
-# treats the row as an ordinary schema miss while the live turn sat undialled.
-import time as _time5  # noqa: E402
-_time5.sleep(0.0)   # keep the harness's own spawn anchor; the twin rides answer_json
+# the death's OWN class and the stamp (`error_class: eclass`, stamped under
+# `eclass == "viewer_disconnect"`) for every harvest source — the adopt face
+# must be the same capture classified the same way (est-2ek.1.541 R8
+# path-invariance). REGRESSION PIN, green at origin/main: #950's own FU-B rung
+# already keeps the class and the stamp at this return, so this leg never
+# reddened on main — it guards that rung against a later re-laundering (the
+# re-drive must not be able to read the row as an ordinary schema miss while
+# the live turn sits undialled). est-sy342.148 item 2 fixes the earlier claim
+# ("RED at origin/main") and drops this leg's dead `time.sleep(0.0)` anchor.
 _rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
     "s5wd", '{"note": "progress so far"}\n' + DISC_ERR + "\n\nsession_id: @SID@\n",
     REQ, answer_json='{"verdict": "ok", "files": []}')
-check("item 5: a schema-declined capture with the real print and a valid workdir twin "
-      "rides partial viewer_disconnect with the settlement (RED at origin/main: "
-      "partial schema, no stamp), not a laundered schema class",
+check("item 5 (regression pin): a schema-declined capture with the real print and a "
+      "valid workdir twin rides partial viewer_disconnect with the settlement (green "
+      "at origin/main — #950 FU-B's rung; reddens if that rung is lifted, per mutant "
+      "M5), not a laundered schema class",
       _rec.get("status") == "partial"
       and _rec.get("error_class") == "viewer_disconnect"
       and _gs_of(_rec).get("phase") == "settled_after_dial"
@@ -1471,6 +1480,435 @@ check("item 5: a schema-declined capture with the real print and a valid workdir
       and _dialled_once(_fr, _sid) and _term is True and _dterm is False,
       str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" frames={len(_fr)} term={_term}")
+
+# ---- est-sy342.148 items 4 and 5: the N4 cross-check on the ADOPT face ------
+# The reviewer's mutant MN4 deletes the `_death_print != eclass` cross-check
+# (est-sy342.135's equality guard) and the focused file stayed green: every
+# existing N4 leg drives `_classify_rc_output` directly and never reaches
+# `_adopt_child`, so the guard could die unnoticed. Item 4 supplies the missing
+# adopt-face leg; item 5 closes the divergence the same capture exposes.
+#
+# The capture is the reviewer's probe n4b: a VALID fenced answer, core's real
+# disconnect print, and a LATER machine marker (`Provider said: HTTP 503`)
+# beneath it. N4 ranks by POSITION, so the classifier answers the marker's
+# class — `transport` — while the print's own class is `viewer_disconnect`.
+# That leaves three possible adopt-face verdicts: `done` (the guard nulls the
+# print and the clean verdict survives — origin/main), the print's OWN class
+# (what mutant MN4 commits, against the later-fact law), or the CLASSIFIER's
+# class (what run_child's rc!=0 face commits, because it can see rc). Item 4
+# pins the first two apart; item 5 rules the third.
+MARKER_503 = "Provider said: HTTP 503 upstream unavailable"
+N4B_CAPTURE = FENCE_OK + DISC_ERR + "\n" + MARKER_503 + "\n"
+N4A_CAPTURE = "Working.\n" + DISC_ERR + "\n" + MARKER_503 + "\n"
+
+
+def _drive_run_child_shape(tag, capture, schema, tclass=None, answer_json=None):
+    """Return (rec, frames, sidx, target_terminal, spawns) for the rc-OBSERVABLE twin of
+    an adopt-face capture: the same bytes, but the child exits 1 so run_child
+    sees rc. The stub dies on the FIRST spawn (no tool progress => the transient
+    ladder never re-drives, pinned by the spawn count the leg asserts), and the
+    gateway row is seeded LIVE so a missing dial is an observation, not a seed."""
+    with TemporaryDirectory(prefix="vd148n4-") as tdz:
+        hz = Path(tdz)
+        dbz = hz / "state.db"
+        cz = sqlite3.connect(dbz)
+        cz.execute(SCHEMA)
+        cz.commit()
+        cz.close()
+        sidx = "local-" + tag.encode().hex()[:40]
+        seed(dbz, sidx, f"wf:n4z{tag}:work#a1", ended=None)             # LIVE turn
+        seed(dbz, "local-n4z-decoy", f"wf:n4z{tag}:work#a0", ended=None)
+        gwz = FakeGateway(hz / "gw.sock", dbz, settle_after_dial=True)
+        stubz = hz / "hermes_n4.py"
+        stubz.write_text("#!/usr/bin/env python3\nimport os, sys\n"
+                         "open(os.environ['VD148_LEDGER'], 'a').write('spawn\\n')\n"
+                         "sys.stdout.write(" + json.dumps(
+                             capture.replace("@SID@", sidx)) + ")\n"
+                         "sys.exit(1)\n")
+        stubz.chmod(0o755)
+        ledz = hz / "spawns.ledger"
+        ledz.write_text("")
+        os.environ["VD148_LEDGER"] = str(ledz)
+        runz = hz / "runs" / f"n4z{tag}"
+        (runz / "nodes").mkdir(parents=True)
+        (runz / "gates").mkdir()
+        nodez = {"id": "work", "type": "agent", "goal": "answer then die"}
+        if schema:
+            nodez["schema"] = schema
+        (runz / "graph.json").write_text(
+            json.dumps({"name": f"n4z{tag}", "nodes": [nodez]}))
+        metaz = {"_run": runz, "hermes_bin": str(stubz), "_spawn_n": {},
+                 "_procs_lock": threading.Lock(), "_procs": {},
+                 "_stop": threading.Event(), "node_timeout": 15}
+        if answer_json is not None:            # the workdir twin, one rung earlier
+            (runz / "work" / "work").mkdir(parents=True)
+            (runz / "work" / "work" / "answer.json").write_text(answer_json)
+        _tcz = (contextlib.nullcontext() if tclass is None else
+                patch.object(wf, "_typed_error_class",
+                             lambda *a, **k: (tclass, f"forced {tclass}")))
+        with _env({"HERMES_HOME": str(hz), "HERMES_WF_GATEWAY_SOCK": str(hz / "gw.sock")}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), _tcz:
+            recz = wf.run_child(metaz, nodez, {"work": nodez}, "answer then die", "",
+                                nodez.get("schema"), attempt=1, skey=f"wf:n4z{tag}:work")
+        for _ in range(50):             # the FakeGateway records after its ack
+            if gwz.frames:
+                break
+            time.sleep(0.02)
+        frames = list(gwz.frames)
+        gwz.stop()
+        czb = sqlite3.connect(dbz)
+        ends = dict(czb.execute("select id, ended_at from sessions").fetchall())
+        czb.close()
+        spawns = len([l for l in ledz.read_text().splitlines() if l.strip()])
+        return (recz, frames, sidx, ends.get(sidx) is not None, spawns)
+
+
+# Item 4 — the guard has an effect on this face: the print's OWN class may not
+# reach the record over a later machine marker, and it may not dial a turn the
+# marker says the child already reported. Item 5 rules the remaining choice:
+# the adopt face may not answer `done` either, because a real `Error: ` print
+# is death evidence whatever rc says and run_child's rc!=0 face types the same
+# capture `transport` — so the leg asserts the CLASSIFIER's class, and the two
+# faces meet. Both reversals redden this one leg: at origin/main it is `done`
+# (the cross-check nulled the print), under MN4 it is `viewer_disconnect` +
+# ONE dial + settled_after_dial (the print's own class won the contest that N4
+# had already judged).
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("n4bguard", N4B_CAPTURE, REQ)
+check("items 4+5 (N4 + the face divergence, adopt face): a real disconnect print UNDER "
+      "a later machine marker is demoted to the CLASSIFIER's class — partial, the "
+      "harvested fence rides, error_class transport, no gateway_settlement, 0 frames, "
+      "the LIVE row untouched (RED at origin/main: done with no class at all; RED "
+      "under mutant MN4: partial viewer_disconnect + ONE session.interrupt + "
+      "settled_after_dial)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "transport"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("n4bmarker", N4B_CAPTURE, REQ)
+check("item 4 twin (rc observable): the SAME capture run by run_child spawns ONCE and "
+      "commits the marker's class `transport` with no settlement fact and no dial — "
+      "the reference verdict the adopt face is measured against (green at origin/main; "
+      "the spawn count pins that no transient re-drive hides behind it)",
+      _spawnsz == 1 and _recz.get("status") == "partial"
+      and _recz.get("error_class") == "transport"
+      and (_recz.get("output") or {}).get("verdict") == "ok"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+# Item 5, schemaless twin (reviewer probe n4a): the same capture with no node
+# schema, so nothing is harvestable — the generic adopted-death return, where
+# run_child commits `failed transport` and origin/main's adopt face committed
+# `done`. REVERSAL: the MAINBYTES mutant (main's `_death_print != eclass` ->
+# None restored on the head tree) reddens this leg alone.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("n4aguard", N4A_CAPTURE, None)
+check("item 5 (schemaless twin, adopt face): the same print-plus-marker capture with no "
+      "harvestable answer commits failed transport with the settlement duty unowed — "
+      "no gateway_settlement, 0 frames, the LIVE row untouched (RED at origin/main: "
+      "done; RED under MAINBYTES)",
+      _rec.get("status") == "failed" and _rec.get("error_class") == "transport"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_recz2, _frz2, _sidz2, _termz2, _spawnsz2 = _drive_run_child_shape(
+    "n4amarker", N4A_CAPTURE, None)
+check("item 5 twin (rc observable, schemaless): the same capture exits 1 as failed "
+      "transport, ONE spawn, no settlement fact and no dial — so the two faces now "
+      "read the same death the same way (green at origin/main: this face always "
+      "typed it right; the leg is the other half of the pair)",
+      _spawnsz2 == 1 and _recz2.get("status") == "failed"
+      and _recz2.get("error_class") == "transport"
+      and "gateway_settlement" not in _recz2 and not _frz2
+      and _termz2 is False,
+      str({k: _recz2.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz2} frames={len(_frz2)} term={_termz2}")
+
+# est-sy342.148 item 3 — the untaken branch of the item-2 fence rule, the review's
+# hold probe i2c (`i2c_noschema_stray_print_laterfence`, verbatim): a paired fence
+# block, a STRAY opener, core's real print, then a closer that pairs with the stray.
+# Measured at 8f85e569 the print IS hidden — not by parity toggling (the disease
+# item 2 cured) but because the stray opener legitimately pairs with the later
+# closer, so the print sits inside a paired block. The adopt face therefore commits
+# `done` while run_child, which does not consult the print gate at all (rc is
+# visible), commits `partial viewer_disconnect` WITH the settlement duty. The cure
+# that would close the divergence (stop pairing) is the cure that makes
+# s10inside's quoted log vanish — measured, with this file's final legs against
+# origin/main's production bytes: both containment mutants (NOCONTAIN = drop the
+# containment scan; I2CFIX = pair fences locally) redden s10inside AND this leg,
+# nothing else (logs/r12_NOCONTAIN_mainfinal.log, logs/r12_I2CFIX_mainfinal.log:
+# 79/4, the two extra reds being the item-5 legs, which are red at main by
+# design). So the matcher stays at origin/main's bytes, changelog.d/964.md's
+# claim narrows (it said any single stray fence line; true only for a stray that
+# never gets a closer), and BOTH faces of the residual are pinned here: the adopt
+# leg is green at origin/main and at this head (a change detector — it reddens
+# under either containment mutant, and under nothing else), and the twin leg
+# records what the rc face does with the same bytes.
+I2C = "```\na\n```\n```\n" + DISC_ERR + "\n```\nmore\n```\n"
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("i2chide", I2C, None)
+check("item 3 (probe i2c, adopt face): a stray opener that pairs with a later closer "
+      "still hides the print inside that block — done, no error_class, no dial, the "
+      "LIVE row untouched (the narrowed claim; RED under the NOCONTAIN mutant, which is "
+      "the reading that would close the divergence and break s10inside)",
+      _rec.get("status") == "done" and "error_class" not in _rec
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_recy, _frY, _sidy, _termy, _spawnsy = _drive_run_child_shape("i2chide", I2C, None)
+check("item 3 twin (probe i2c, rc observable): the SAME capture exits 1 as failed "
+      "viewer_disconnect WITH the settlement duty and one dial, ONE spawn — the "
+      "divergence recorded on the reference face (green at origin/main; this face never "
+      "consults the print-suppression gate, so no fence mutant can move it: the "
+      "divergence is one-sided by construction)",
+      _spawnsy == 1 and _recy.get("status") == "failed"
+      and _recy.get("error_class") == "viewer_disconnect"
+      and (_recy.get("gateway_settlement") or {}).get("settled") is True
+      and _dialled_once(_frY, _sidy) and _termy is True,
+      str({k: _recy.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsy} frames={len(_frY)} term={_termy}")
+
+# est-sy342.148 item 1 — the harvest returns' class ORDER, pinned with a forced
+# `_typed_error_class` (the review's i5 kit). On a real capture tclass comes only
+# from the child's core -Q turn report, so the co-occurrence of a turn-budget
+# verdict and a real death print is reachable; which one names the record is a law,
+# and #964 shipped it as `death print first` on BOTH harvest returns while
+# run_child's rc!=0 harvest arm runs `tclass first`. Both orders are pinned here
+# (three adopt legs, two run twins), so neither side can silently flip: the death's
+# class survives the harvest (a budget verdict must not launder a live turn — the
+# stamp and the dial ride the class), and the reference face keeps its own order.
+# REVERSAL: the TCFIRST mutant swaps the adopt order (`(tclass or _death_print or
+# "unknown")`) and reddens exactly the three adopt legs (74/3, logs/r7b_tcfirst.log).
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "i5afence", FENCE_OK + DISC_ERR + "\n\nsession_id: @SID@\n", REQ, tclass="cap_exhausted")
+check("item 1 (i5a, second harvest return): a forced cap_exhausted tclass may not "
+      "launder the real print — partial viewer_disconnect, the fenced verdict riding, "
+      "WITH the settlement duty and one dial (RED under TCFIRST; green at origin/main "
+      "as a pin of the shipped order)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "viewer_disconnect"
+      and (_rec.get("gateway_settlement") or {}).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "i5bnotsent", FENCE_OK + "Error: Gateway disconnected; nothing was sent.\n"
+                  "\n\nsession_id: @SID@\n", REQ, tclass="cap_exhausted")
+check("item 1 widened by item 4 (i5b): the NOT_SENT print keeps its own class under a "
+      "forced cap_exhausted too — partial not_sent, UNSTAMPED (nothing was sent, no "
+      "duty), no frames, the LIVE row untouched (RED under TCFIRST)",
+      _rec.get("status") == "partial" and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "i5cworkdir", "Working on the task.\n" + DISC_ERR + "\n\nsession_id: @SID@\n", REQ,
+    answer_json='{"verdict": "ok"}', tclass="cap_exhausted")
+check("item 1 (i5c, FIRST harvest return — the workdir twin): the same order holds one "
+      "rung earlier — partial viewer_disconnect harvested from the workdir, class kept, "
+      "stamped, one dial (RED under TCFIRST; the s5wd twin of the same law)",
+      _rec.get("status") == "partial" and _rec.get("error_class") == "viewer_disconnect"
+      and (_rec.get("gateway_settlement") or {}).get("settled") is True
+      and _dialled_once(_fr, _sid) and _term is True,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz2, _sidz2, _termz2, _spawnsz2 = _drive_run_child_shape(
+    "i5atcap", FENCE_OK + DISC_ERR + "\n\nsession_id: @SID@\n", REQ, tclass="cap_exhausted")
+check("item 1 reference face (i5a): run_child's rc!=0 harvest arm keeps ITS order — the "
+      "budget verdict names the record (partial cap_exhausted, unstamped, no dial) — the "
+      "documented reverse of the adopt order, pinned so the two laws cannot be merged by "
+      "accident (green at origin/main)",
+      _spawnsz2 == 1 and _recz.get("status") == "partial"
+      and _recz.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _recz and not _frz2 and _termz2 is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz2} frames={len(_frz2)} term={_termz2}")
+
+_recz3, _frz3, _sidz3, _termz3, _spawnsz3 = _drive_run_child_shape(
+    "i5ctcap", "Working on the task.\n" + DISC_ERR + "\n\nsession_id: @SID@\n", REQ,
+    answer_json='{"verdict": "ok"}', tclass="cap_exhausted")
+check("item 1 reference face (i5c): the rc face answers the SAME shape differently again "
+      "— failed cap_exhausted, unstamped, no dial: its turn-budget rung sits BEFORE the "
+      "workdir-twin harvest, so a budget verdict outranks disk (the adopt face has no "
+      "budget rung to lose, which is why the two orders differ; green at origin/main)",
+      _spawnsz3 == 1 and _recz3.get("status") == "failed"
+      and _recz3.get("error_class") == "cap_exhausted"
+      and "gateway_settlement" not in _recz3 and not _frz3 and _termz3 is False,
+      str({k: _recz3.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz3} frames={len(_frz3)} term={_termz3}")
+
+# est-sy342.148 B1 (the re-review's U2/U3): the item-5 retype may not promote a
+# marker with NO typed class — `_classify_rc_output` answers `unknown` for
+# `Provider said: …`, and `"unknown"` is truthy, so a truthy retype lets the
+# declined-fence branch fall through and the generic death launder the
+# declined-answer fact (the validate errors) into `failed unknown`. The cure is
+# run_child's own `eclass == "unknown"` rung (wf.py:14403): a death print whose
+# class contest resolved to `unknown` is death EVIDENCE (`_dead`) but not a
+# class — the decline rung below it still answers `answer_schema_invalid`, and
+# the harvest rung keeps a typed turn-budget verdict instead of `unknown`.
+MARKER_UNK = "Provider said: the model refused the request body"
+U2_CAPTURE = 'Done.\n```json\n{"other": 1}\n```\n' + DISC_ERR + "\n" + MARKER_UNK + "\n"
+U3_CAPTURE = FENCE_OK + DISC_ERR + "\n" + MARKER_UNK + "\n"
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("u2declined", U2_CAPTURE, REQ)
+check("B1 (U2, adopt face): a declined fence + real print + later untyped marker keeps "
+      "the decline's own rung — failed answer_schema_invalid carrying the validate "
+      "errors, no death class, no settlement, no dial (RED at 13d56a6e: failed unknown)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "answer_schema_invalid"
+      and "schema validation" in str(_rec.get("error"))
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("u2declined", U2_CAPTURE, REQ)
+check("B1 twin (U2, rc observable): the SAME bytes exit 1 as failed "
+      "answer_schema_invalid, ONE spawn, no settlement, no dial — the reference the "
+      "adopt leg must match (green at origin/main: run_child's unknown rung already "
+      "kept the decline's fact; the head is what lost it)",
+      _spawnsz == 1 and _recz.get("status") == "failed"
+      and _recz.get("error_class") == "answer_schema_invalid"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "u3fencecap", U3_CAPTURE, REQ, tclass="cap_exhausted")
+check("B1 (U3, adopt face): a valid fence + real print + untyped marker under a forced "
+      "cap_exhausted keeps the TYPED verdict the harvest carries — partial "
+      "cap_exhausted, the fenced verdict riding, unstamped, no dial (RED at 13d56a6e: "
+      "partial unknown — the truthy retype outranked the turn report)",
+      _rec.get("status") == "partial"
+      and _rec.get("error_class") == "cap_exhausted"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape(
+    "u3fencecap", U3_CAPTURE, REQ, tclass="cap_exhausted")
+check("B1 twin (U3, rc observable): the SAME bytes commit partial cap_exhausted with "
+      "the verdict riding, no dial — run_child's documented tclass-first harvest order "
+      "(green at origin/main; the death-first twin is the i5a pair)",
+      _spawnsz == 1 and _recz.get("status") == "partial"
+      and _recz.get("error_class") == "cap_exhausted"
+      and (_recz.get("output") or {}).get("verdict") == "ok"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+# ---- est-sy342.163 item 1 (the #972 MERGE follow-up, surviving mutant M1): ----
+# the decline gate's `(not _dead or _asi)` conjunct is pinned by U5: prose
+# transcript (NO fence, so no declined answer either), core's real print, and a
+# later UNtyped marker, on a schema'd node. The print is demoted (the unknown
+# marker outranks it by position and `unknown` is not a class), `_dead` stays
+# death evidence, and the prose coercion is not a fenced answer — so the gate
+# may not decline: the fall-through commits the classifier's class, `failed
+# unknown`, exactly what run_child's rc!=0 twin commits for the same bytes (no
+# fence, so its answer_schema_invalid rung stays behind the fenced-only accept
+# rule). MEASURED: reverting the conjunct to bare `not _death_print` (mutant
+# M1) keeps forge/main's file at 87/0 — the only shape that moves the term is
+# this one (logs in the receipt). REVERSAL: mutant M1 reddens the adopt leg
+# alone (it commits `failed schema`, the pre-#972 value); the rc twin never
+# consults the print gate. The twin's claim inverts under mutant SERRANY (the
+# rc face's `if serr:` accept rule widened past the fenced-only law), which
+# reddens the twin leg alone.
+U5_CAPTURE = "Working on the task.\n" + DISC_ERR + "\n" + MARKER_UNK + "\n"
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape("u5prose", U5_CAPTURE, REQ)
+check("item 1 (U5, adopt face): prose + real print + later untyped marker on a schema'd "
+      "node commits failed unknown through the death path — the decline gate's "
+      "(not _dead or _asi) conjunct pinned (RED under mutant M1: failed schema)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "unknown"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+      + f" frames={len(_fr)} term={_term}")
+
+_recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape("u5prose", U5_CAPTURE, REQ)
+check("item 1 twin (U5, rc observable): the SAME bytes exit 1 as failed unknown, ONE "
+      "spawn, no settlement, no dial — the reference the adopt leg must match (green "
+      "at forge/main; RED under mutant SERRANY, the unfenced-coercion laundering of "
+      "the rc face)",
+      _spawnsz == 1 and _recz.get("status") == "failed"
+      and _recz.get("error_class") == "unknown"
+      and "gateway_settlement" not in _recz and not _frz
+      and _termz is False,
+      str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+      + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
+
+# ---- est-sy342.163 item 2 (the #972 MERGE follow-up's face split): the decline ----
+# rung vs a turn-budget verdict. The reviewer's X1/X6 measured forge/main: a
+# declined fence under a cap_exhausted turn report commits `answer_schema_invalid`
+# on the adopt face (the decline rung sits BEFORE the `tclass == "cap_exhausted"`
+# rung) while run_child commits `cap_exhausted` (its budget rung sits before
+# every harvest rung). The third face — the `schema` bucket: unfenced prose, no
+# death print at all (X7) — splits identically. (Prose WITH a real print does
+# NOT split even at forge/main: `_dead` with no fenced answer already refuses
+# the decline there — the conjunct this file's item-1 legs pin.) Cure: the
+# decline may not outrank a TYPED turn-budget verdict — the loop's own reason
+# names the death, and an unharvestable answer is expected collateral of a
+# capped turn — so the decline return falls through to the cap_exhausted rung
+# when (and only when) the turn report typed cap_exhausted. RED at forge/main:
+# the three adopt legs commit answer_schema_invalid / answer_schema_invalid /
+# schema; the three rc twins pin the reference order and are green at
+# forge/main by construction (the rung already precedes there). REVERSAL:
+# mutant TC-ALIGN (the new `tclass != "cap_exhausted"` conjunct dropped from
+# the head tree) reddens exactly the three adopt legs.
+X6_CAPTURE = 'Done.\n```json\n{"other": 1}\n```\n\nsession_id: @SID@\n'
+X7_CAPTURE = "Working on the task.\n" + MARKER_UNK + "\n"
+
+for _tag, _cap in (("x1declcap", U2_CAPTURE), ("x6declcap", X6_CAPTURE),
+                   ("x7prosecap", X7_CAPTURE)):
+    _rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(_tag, _cap, REQ,
+                                                        tclass="cap_exhausted")
+    check(f"item 2 ({_tag}, adopt face): a declined answer under a forced cap_exhausted "
+          "turn report commits failed cap_exhausted — the decline may not outrank the "
+          "loop's own budget verdict (RED at forge/main: the decline rung returned the "
+          "answer-quality class first; mutant TC-ALIGN, the conjunct dropped, redds "
+          "exactly these three adopt legs)",
+          _rec.get("status") == "failed"
+          and _rec.get("error_class") == "cap_exhausted"
+          and str(_rec.get("error", "")).startswith("adopted child hit its turn budget")
+          and "gateway_settlement" not in _rec and not _fr
+          and _term is False and _dterm is False,
+          str({k: _rec.get(k) for k in ("status", "error_class", "error")})[:300]
+          + f" frames={len(_fr)} term={_term}")
+
+for _tag, _cap in (("x1declcap", U2_CAPTURE), ("x6declcap", X6_CAPTURE),
+                   ("x7prosecap", X7_CAPTURE)):
+    _recz, _frz, _sidz, _termz, _spawnsz = _drive_run_child_shape(_tag, _cap, REQ,
+                                                                  tclass="cap_exhausted")
+    check(f"item 2 twin ({_tag}, rc observable): the SAME bytes exit 1 as failed "
+          "cap_exhausted, ONE spawn, no dial — run_child's documented budget-first "
+          "order is the reference the adopt face now meets (green at forge/main: the "
+          "rung already precedes on this face)",
+          _spawnsz == 1 and _recz.get("status") == "failed"
+          and _recz.get("error_class") == "cap_exhausted"
+          and "gateway_settlement" not in _recz and not _frz
+          and _termz is False,
+          str({k: _recz.get(k) for k in ("status", "error_class", "gateway_settlement")})
+          + f" spawns={_spawnsz} frames={len(_frz)} term={_termz}")
 
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)

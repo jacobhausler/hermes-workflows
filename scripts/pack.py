@@ -493,6 +493,30 @@ SOURCE_ONLY_TESTS = {
     # unpacked root and INSTALL.md's source-tree verification shows a false
     # red. Mirrored in tests/test_package_source_only_756.py (equality pin).
     "tests/test_ci_shard_rerun_sy342152.py": "reads source-only .github/workflows/ci.yml (shard rerun pin, est-sy342.152)",
+    # est-sy342.157 (FU-6 class guard): the sweep stopped following only
+    # scripts/ joins and now flags every tracked repo path a shipped test
+    # reads — the eighteen below are its harvest, each the B1 shape above one
+    # directory over (hosted gates green, crash at an unpacked root). The row
+    # names the read. Mirrored in the est-sy342.157 block of
+    # tests/test_package_source_only_756.py (equality pin).
+    "tests/test_docs_lint.py": "copies source-only docs/runtime/ and runs source-only tools/docs_lint.py",
+    "tests/test_examples_hw_gft.py": "reads source-only examples/build/rubric-repair.workflow.json",
+    "tests/test_mechanic_admission_gate_104.py": "reads source-only receipts/workflow-mechanic/admission-104.json and tests/fixtures/11-fake-hermes.py",
+    "tests/test_agent_experience_p01.py": "parses source-only tests/11-golden-solo.py (the golden-solo script is not release surface)",
+    "tests/test_golden_seat_no_inherited_identity_862.py": "executes and parses source-only tests/11-golden-solo.py and reads tests/golden_solo/v1.0.15.json",
+    "tests/test_bead_close_claim_13z1.py": "spawns source-only tests/fake_bd_close_13z1.py",
+    "tests/test_budget_fanout_gates_ps8i9.py": "spawns source-only tests/fake_bd_close_13z1.py",
+    "tests/test_skip_pass_bead_close_ikeon.py": "spawns source-only tests/fake_bd_close_13z1.py",
+    "tests/test_convoy_splice_ij0.py": "reads source-only tests/fixtures/convoy-wave1.json at module level",
+    "tests/test_quorum_flip_replay_eh1.py": "reads source-only tests/fixtures/replay/eh1_quorum_flip.json at module level",
+    "tests/test_examples_params_hw-nul.py": "walks source-only examples/diagrams/ (the rendered diagrams are not release surface)",
+    "tests/test_orphan_adopt_790c6ad.py": "executes source-only tests/stub_orphan_child.py",
+    "tests/test_11_integration_claim.py": "spawns source-only tests/fixtures/11-claim-wrapper.py and 11-fake-hermes.py",
+    "tests/test_11_integration_crash_resume.py": "spawns source-only tests/11-canary.py",
+    "tests/test_11_integration_golden.py": "spawns source-only tests/11-golden-solo.py and reads tests/golden_solo/v1.0.15.json",
+    "tests/test_11_integration_lane_supervisor.py": "spawns source-only tests/11-lane-supervisor.py",
+    "tests/test_11_integration_team.py": "spawns source-only tests/fixtures/11-fake-hermes.py",
+    "tests/test_harness_probe_and_park_races.py": "spawns source-only tests/fixtures/11-fake-hermes.py",
 }
 
 # Source-only SCRIPTS: repository/estate CI tooling that never travels in the

@@ -6,32 +6,46 @@
 # ephemeral runner for exactly that job, and dispatches the Nomad job
 # forgejo-job, which runs `forgejo-runner one-job` in host mode inside the
 # digest-pinned hw-ci image (.forgejo/image/). Nomad places it — saidin first,
-# failback haus-ubuntu then rhuidean — and reserves its CPU/memory (1.5 saidin
-# cores, 4 GiB, at most 16 at once). So a job's steps run directly in the image
-# as uid 1000: no job container, no docker socket.
+# failback haus-ubuntu then rhuidean — and reserves its CPU/memory (one saidin
+# core, 2 GiB, at most 20 at once — sized to the measured pass of 2026-12-09:
+# lanes realize 0.11-0.26 cores mean, est-mwm7b.6). So a job's steps run
+# directly in the image as uid 1000: no job container, no docker socket.
 #
 # What differs from the GitHub file, and why:
 # - 16 shard lanes, not 8. The suite is serial within a lane and the lanes are
 #   its only parallelism (suite.py header), so wall clock ~ setup + suite/N.
 # - No setup-* or clone/install steps: hw-ci bakes python 3.14, node 22, uv, gh
-#   and the pinned core. Every job asserts the image's baked pin
+#   and the pinned core. Every job that runs tests asserts the image's baked pin
 #   (/etc/hwci-hermes-pin) equals the HERMES_PIN in .github/workflows/ci.yml, so
-#   a re-pin without a rebuild is red instead of testing a stale core.
+#   a re-pin without a rebuild is red instead of testing a stale core. (`gates`
+#   runs no tests, so it does not assert it.)
 # - No hosted actions at all: checkout is a plain exact-sha git fetch, and the
 #   shard ledgers travel through the forge's own generic package registry
 #   (hw-ci-ledgers/<run id>/shard-N.tgz), because a run's jobs can land on
 #   different hosts. `gates` deletes its run's ledgers when green and sweeps
 #   any older than a day, so the store stays bounded.
-# - The once-per-run legs (plugin validate, desktop ESM parse, scrub audit)
-#   run once in `plugin-contract` instead of once per lane.
+# - The once-per-run legs (plugin validate, desktop ESM parse) run once in
+#   `plugin-contract` instead of once per lane.
 # The check named `gates` stays the required check; shard lanes are
 # informational, and `gates` demands both the merged ledger and the
 # plugin-contract leg by name.
+#
+# Why a preflight gates the fan-out (est-mwm7b.8): this build has no cancel
+# API, so cancel-in-progress is inert and every superseded amend used to pay
+# the full 18-alloc pass. `preflight` runs the cheap doomed-tree checks
+# (pack provenance, scrub, PR-tag audit — the classes that reddened whole
+# passes on 2026-12-08) and asks the forge whether this SHA is still worth a
+# pass (see .forgejo/scripts/ci_plan.py). The matrix and plugin-contract are
+# needs-gated on it, so `skip_lanes=true` costs 2 allocs (preflight + gates)
+# instead of 18, and a doomed tree dies at 1. Docs-only pushes to main are
+# additionally filtered at the trigger, because a merged docs push gates
+# nothing downstream.
 name: ci
 
 on:
   push:
     branches: [main]
+    paths-ignore: ['*.md', '**/*.md', 'docs/**']
   pull_request:
   workflow_dispatch: {}
 
@@ -44,8 +58,67 @@ env:
   LEDGERS: hw-ci-ledgers
 
 jobs:
+  preflight:
+    name: preflight
+    runs-on: hwci
+    timeout-minutes: 10
+    outputs:
+      skip_lanes: ${{ steps.plan.outputs.skip_lanes }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - name: Checkout (exact sha, no actions)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          git config --global --add safe.directory "$PWD"
+          git init -q .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c http.extraHeader="Authorization: Basic $AUTH" fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Image pin equals the CI pin
+        run: |
+          PIN=$(sed -n 's/^  HERMES_PIN: \([0-9a-f]\{40\}\).*/\1/p' .github/workflows/ci.yml)
+          IMG=$(cat /etc/hwci-hermes-pin)
+          echo "image pin=$IMG  ci.yml HERMES_PIN=$PIN  host=$(uname -n) uid=$(id -u)"
+          test -n "$PIN" && test "$IMG" = "$PIN"
+
+      - name: Release ZIP provenance (a doomed tree dies here for 1 alloc)
+        run: |
+          Z="$(mktemp -d)/preflight.zip"
+          python3 scripts/pack.py --output "$Z"
+          python3 scripts/pack.py --verify "$Z"
+
+      - name: Scrub audit (moved from plugin-contract)
+        run: python3 scripts/make_public.py "$(mktemp -d)/public-tree"
+
+      - name: "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"
+        # The forge is trunk (est-mwm7b R5), so `(open PR #NN)` tags name this
+        # forge repo's PRs. The job's own token reads them; no GitHub credential.
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: python3 scripts/pr_tag_audit.py --repo "$GITHUB_REPOSITORY" --forge "$GITHUB_SERVER_URL"
+
+      - name: Fan-out plan (skip superseded, duplicated, docs-only trees)
+        id: plan
+        env:
+          FORGE_TOKEN: ${{ github.token }}
+        run: |
+          python3 .forgejo/scripts/ci_plan.py --event "$GITHUB_EVENT_NAME" \
+            --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" \
+            --api "$GITHUB_SERVER_URL/api/v1" --server "$GITHUB_SERVER_URL" \
+            --token "$FORGE_TOKEN" --ref "$GITHUB_REF" \
+            --pr "${{ github.event.pull_request.number }}" \
+            --before "${{ github.event.before }}" \
+            --output "$GITHUB_OUTPUT"
+
   gates-shard:
     name: gates-shard (${{ matrix.shard }}/16)
+    needs: preflight
+    if: needs.preflight.outputs.skip_lanes != 'true'
     runs-on: hwci
     timeout-minutes: 20
     strategy:
@@ -74,7 +147,11 @@ jobs:
           test -n "$PIN" && test "$IMG" = "$PIN"
 
       - name: Suite shard
-        run: python3 scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS
+        # lane-time.py records realized user/sys CPU and peak RSS for the lane
+        # (est-mwm7b.6): the print lives in the task log, lane-resources.txt
+        # rides the ledger tgz. The suite command below stays byte-exact —
+        # tests/test_forgejo_ci_mwm7b.py pins it.
+        run: python3 .forgejo/scripts/lane-time.py --record "ci-out-shard-${{ matrix.shard }}" -- python3 scripts/suite.py . "ci-out-shard-${{ matrix.shard }}" --shard ${{ matrix.shard }}/$SHARDS
 
       - name: Publish the shard ledger (pass or fail)
         if: always()
@@ -93,6 +170,8 @@ jobs:
 
   plugin-contract:
     name: plugin-contract
+    needs: preflight
+    if: needs.preflight.outputs.skip_lanes != 'true'
     runs-on: hwci
     timeout-minutes: 10
     steps:
@@ -122,12 +201,9 @@ jobs:
           T=$(mktemp -d)
           cp desktop/plugin.js "$T/plugin.check.mjs" && node --check "$T/plugin.check.mjs"
 
-      - name: Scrub audit (private strings)
-        run: python3 scripts/make_public.py "$(mktemp -d)/public-tree"
-
   gates:
     name: gates
-    needs: [gates-shard, plugin-contract]
+    needs: [preflight, gates-shard, plugin-contract]
     if: always()
     runs-on: hwci
     timeout-minutes: 10
@@ -145,9 +221,19 @@ jobs:
           git checkout -q --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
 
+      - name: Demand the preflight leg
+        run: |
+          test "${{ needs.preflight.result }}" = "success" || {
+            echo "preflight leg did not pass (result=${{ needs.preflight.result }})";
+            exit 1; }
+
+      - name: Fan-out decision (loud marker)
+        run: echo "skip_lanes=${{ needs.preflight.outputs.skip_lanes }} reason=${{ needs.preflight.outputs.reason }}"
+
       - name: Fetch every shard ledger
         # A lane that never published leaves no dir, which the merge reports
         # as missing — the fan-in still refuses a partial run.
+        if: needs.preflight.outputs.skip_lanes != 'true'
         env:
           FJ: ${{ secrets.FJ_PACKAGES_TOKEN }}
         run: |
@@ -164,6 +250,7 @@ jobs:
       - name: Merge shard ledgers (full-contract fan-in)
         # Refuses: missing lane, incomplete done.json marker, empty ledger,
         # duplicate rows (suite.py --merge).
+        if: needs.preflight.outputs.skip_lanes != 'true'
         run: |
           dirs=""
           for i in $(seq 0 $((SHARDS - 1))); do
@@ -171,25 +258,19 @@ jobs:
           done
           python3 scripts/suite.py . ci-out --merge $dirs
 
-      - name: Release ZIP provenance (pack + ZIP-vs-blob at the stamped rev)
-        run: |
-          Z="$(mktemp -d)/release-ship.zip"
-          python3 scripts/pack.py --output "$Z"
-          python3 scripts/pack.py --verify "$Z"
-
       - name: Demand the plugin-contract leg
-        if: always()
+        # A lanes-skipped pass has no plugin-contract result to demand, and a
+        # FAILED preflight has none either — there the Demand-the-preflight-leg
+        # step above owns the story, and this step must not add the misleading
+        # second line 'plugin-contract leg did not pass (result=skipped)'
+        # (est-mwm7b.17 item 2). On every pass that ran the fan-out the demand
+        # fires even when a lane is red (always()), so the fan-in names the
+        # failed leg by name.
+        if: always() && needs.preflight.result == 'success' && needs.preflight.outputs.skip_lanes != 'true'
         run: |
           test "${{ needs.plugin-contract.result }}" = "success" || {
             echo "plugin-contract leg did not pass (result=${{ needs.plugin-contract.result }})";
             exit 1; }
-
-      - name: "PR-tag doc audit (CONTRIBUTING: stale open-PR tags block)"
-        # The forge is trunk (est-mwm7b R5), so `(open PR #NN)` tags name this
-        # forge repo's PRs. The job's own token reads them; no GitHub credential.
-        env:
-          FORGE_TOKEN: ${{ github.token }}
-        run: python3 scripts/pr_tag_audit.py --repo "$GITHUB_REPOSITORY" --forge "$GITHUB_SERVER_URL"
 
       - name: Drop this run's ledgers (green only)
         if: success()
@@ -206,8 +287,13 @@ jobs:
         run: |
           set -u
           API="$GITHUB_SERVER_URL/api/v1/packages/${GITHUB_REPOSITORY%%/*}"
-          curl -fsS -H "Authorization: token $FJ" "$API?type=generic&q=$LEDGERS&limit=50" > pkgs.json || exit 0
-          python3 .forgejo/scripts/ledger_sweep.py pkgs.json "$LEDGERS" \
+          # The helper pages the list itself until a page comes back empty: one
+          # page is the forge's page size, not the size of the store.
+          # The token is this step's env (its own $FJ), never argv: argv rides
+          # the helper's own procfs cmdline, readable by every same-uid process
+          # while it runs (est-mwm7b.13 MERGE-2). Which secret is here stays an
+          # owner call (est-mwm7b.14); only the channel changed.
+          python3 .forgejo/scripts/ledger_sweep.py --api "$API" --name "$LEDGERS" \
             | while read -r v; do
                 curl -s -o /dev/null -w "drop $v: %{http_code}\n" -X DELETE -H "Authorization: token $FJ" "$API/generic/$LEDGERS/$v"
               done

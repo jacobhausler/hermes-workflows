@@ -74,6 +74,21 @@ face, absolute or lazily anchored (xvii); and the terminal gate takes its own
 held-flock answer instead of spawning a lock-probe child, with the decision
 identical on the held, released and renamed-lock faces (xviii).
 
+est-sy342.149 FU-A (this lap): the (xix) leg pins that held-flock answer to
+the INODE — this process's flock rides a renamed-away lock path and a fresh
+uncontended file sits at the run's path (the #44 stranded-corpse face); the
+`noinode` mutant — claim busy on any open fd — reddens (xix) alone (72/72 at
+#965's head pinned nothing).
+
+est-sy342.164 (this lap, #976's untaken follow-ups): (xv) FU-1(b) SKIPs with a
+printed reason when an unpacked release ZIP has neither home of the #951 note,
+and stays strict in a checkout (FU-R5); leg (xx) restores the POSITIVE default
+$HERMES_HOME/gateway.sock dial that FU-5's explicit naming retired (FU-R4);
+the SOCK_BIND_DIRS registry is auto-collected through a socket.bind wrap, so a
+bind that skips registration cannot hide from the (wiring) FU-5 pin (FU-R3);
+the (wiring) FU-γ label names the unset face as the module-top note does
+(FU-R6).
+
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
 import asyncio
@@ -91,6 +106,20 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+# est-sy342.146 FU-γ: pin the managed-child env for THIS process, at module
+# top, before any leg can read it. WORKFLOW_CHILD_MANAGED=0 is the ONLY off
+# value (wf.py `_child_managed_requested`, ~L12894): UNSET means managed ON
+# (auto — the measured capability decides). So a bare run with the variable
+# unset reddens leg (xiv) exactly like a seat that exports 1 (this lane's
+# host does; scripts/suite.py exports 0 for its children): the REAL
+# _cli_help_probe fires before run_child's spawn does — popen_entry becomes
+# [None, ts], the pre-spawn placeholder the hook never saw — and the leg
+# reddens at ANY load (measured on origin/main's bytes: red 3/3 unset,
+# 1/1 with =1 — FU-R1, HOLD 7583646865). The leg's own _env manages only the
+# HERMES_*/WORKFLOW_* runtime keys, so it never covered this. The pin cures
+# both cases and makes the file seat-independent; the (wiring) FU-γ check
+# below refuses its removal.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, "/opt/hermes")
 import wf  # noqa: E402
@@ -120,6 +149,42 @@ SCHEMA = ("create table sessions (id text primary key, title text, model text, "
           "expiry_finalized int default 0)")
 
 AUTO_RESUME_REASONS = {"restart_timeout", "shutdown_timeout", "restart_interrupted"}
+
+
+# FU-5 (est-sy342.153): bind(2) caps an AF_UNIX path at ~108 bytes, and a lane
+# may export a DEEP TMPDIR — the recorded deep-TMPDIR run of this file at
+# #966's head reddened TWELVE legs with `OSError: AF_UNIX path too long`
+# (w8-base-settle-deeptmp.log), only (viii)'s socket immune because FU-6 had
+# given it a /tmp dir. Every bound path in this file therefore lives in a
+# SHORT, fixed dir of the file's own — never a leg's TMPDIR-derived home — and
+# the (wiring) FU-5 check below refuses a bound path that grows long or lands
+# back under TMPDIR.
+#
+# FU-R3 (est-sy342.164): the registry is NOT opt-in. socket.bind is wrapped
+# for this process, so every AF_UNIX bind records its directory in
+# SOCK_BIND_DIRS automatically — a future leg that binds and forgets to
+# register is still visible to the (wiring) FU-5 check (the HOLD's "invisible
+# to FU-5" face is closed by the wrap, not by memory). The two sites that
+# appended by hand (the fake gateway's start_socket and leg (iii)'s stale
+# socket) now rely on the wrap, and the (wiring) FU-5 check binds its own
+# never-registered probe socket to prove a forgetful bind cannot hide.
+import itertools as _it
+_SOCK_HOME_DIR = TemporaryDirectory(prefix="s", dir="/tmp")
+_SOCK_N = _it.count()
+SOCK_BIND_DIRS = []           # every dir this file ever bind()s a unix socket in
+
+_REAL_BIND = socket.socket.bind
+
+
+def _auto_register_bind(self, address):
+    # FU-R3: registration at the bind seam itself, so the registry cannot
+    # under-report; non-AF_UNIX binds pass through untouched.
+    if self.family == socket.AF_UNIX:
+        SOCK_BIND_DIRS.append(str(Path(os.fsdecode(os.fspath(address))).parent))
+    return _REAL_BIND(self, address)
+
+
+socket.socket.bind = _auto_register_bind
 
 
 class FakeGateway:
@@ -152,7 +217,7 @@ class FakeGateway:
         self.sock_frames = []
         self.verbs = set(verbs)
         self.answer_socket = answer_socket
-        self.sock_path = Path(home) / "gateway.sock"
+        self.sock_path = Path(_SOCK_HOME_DIR.name) / f"gw-{next(_SOCK_N)}.sock"
 
     # -- store -------------------------------------------------------------
     def seed(self, sid, title, running=False, pending=(), ended=None, origin="local",
@@ -233,7 +298,7 @@ class FakeGateway:
         except OSError:
             pass
         self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._srv.bind(str(self.sock_path))
+        self._srv.bind(str(self.sock_path))    # FU-R3: the wrap registers the dir
         self._srv.listen(8)
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -651,9 +716,9 @@ def leg_iii():
                 pending=[{"admission_id": "a-notice", "status": "queued"}])
         # Stale socket: bound once, then the listener closed and the FILE left
         # behind — lexists passes, connect is refused (the rotated-endpoint shape).
-        stale = home / "gateway.sock"
+        stale = Path(_SOCK_HOME_DIR.name) / "stale.sock"   # FU-5: short home, not the deep leg home
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.bind(str(stale))
+        s.bind(str(stale))                                  # FU-R3: the wrap registers the dir
         s.close()
         child = subprocess.Popen(["sleep", "31"], start_new_session=True)
         meta = meta_for(run)
@@ -1520,7 +1585,13 @@ def leg_xiv():
                 popen_entry.append(r[0] if r else None)
             return _real_popen(*args, **kwargs)
         try:
-            with _env({"HERMES_HOME": str(h)}), \
+            # FU-5 (est-sy342.153): this leg used to lean on the sock sitting
+            # at the production DEFAULT endpoint ($HERMES_HOME/gateway.sock) —
+            # exactly the TMPDIR-derived path that overflows bind(2) on a deep
+            # lane TMPDIR. The endpoint is now named explicitly; the dial face
+            # under test (spawn-seam settle over the fake gateway) is identical.
+            with _env({"HERMES_HOME": str(h),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                     patch.object(wf, "_native_wake", return_value=None), \
                     patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), \
                     patch.object(wf.subprocess, "Popen", _spy_popen):
@@ -1578,10 +1649,23 @@ def leg_xv():
     # The fragment has two shipped homes over its life: `changelog.d/951.md`
     # until the release fold consumes it, then the folded `CHANGELOG.md` entry.
     # Pinning the fragment path alone would make the NEXT release PR red on an
-    # introduced failure, so read whichever home exists.
+    # introduced failure, so read whichever home exists. FU-R5 (est-sy342.164):
+    # an UNPACKED RELEASE ZIP has neither home yet — pack.py ships no
+    # changelog.d/ and no release fold has run since the #951 merge, so the leg
+    # used to FAIL there (measured at forge/main 4970fcdb: the single red of
+    # the ZIP face, 1/79, while the checkout face was 0/79). The folded home is
+    # keyed on the entry's FIRST SENTENCE — a marker distinct from the two
+    # claim needles below, so a fold that dropped a claim sentence still
+    # reddens inside a checkout instead of laundering into a skip. Outside a
+    # checkout the leg prints its SKIP reason; inside one, a tree with no home
+    # is a FAIL, never a skip — the face under which the claim can expire.
     fp = ROOT / "changelog.d" / "951.md"
-    frag = (fp.read_text(encoding="utf-8") if fp.exists()
-            else (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    cl = ROOT / "CHANGELOG.md"
+    cl_txt = cl.read_text(encoding="utf-8") if cl.exists() else ""
+    in_tree = fp.exists()
+    folded_home = ("settle-lane follow-ups from the #941 review (est-sy342.125) land"
+                   in " ".join(cl_txt.split()))
+    frag = fp.read_text(encoding="utf-8") if in_tree else cl_txt
     # The CLAIM is the text, not its layout: flatten the wrapping, then close
     # the Python literal boundaries an adjacent-string claim is split by. And
     # the scanned text EXCLUDES this leg — a negative text pin that names its
@@ -1605,11 +1689,17 @@ def leg_xv():
           "(or lands after Popen) the child sees" not in flat
           and "That is the settle's OUTCOME at the seam, not its order against Popen" in flat,
           f"tail={flat[flat.index('(xiv) FU3'):][:420]!r}")
-    check("(xv) FU-1(b): the #951 release note — the in-tree fragment today, the folded CHANGELOG entry after a release — reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn; no shipped text still credits the ordering to 'independently by the child observing it'",
-          "independently by the child" not in ffrag
-          and "the ORDER is read at the `Popen` seam itself" in ffrag
-          and "cannot order the settle against the spawn" in ffrag,
-          f"tail={ffrag[-300:]!r}")
+    if in_tree or folded_home:
+        check("(xv) FU-1(b): the #951 release note — the in-tree fragment today, the folded CHANGELOG entry after a release — reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn; no shipped text still credits the ordering to 'independently by the child observing it'",
+              "independently by the child" not in ffrag
+              and "the ORDER is read at the `Popen` seam itself" in ffrag
+              and "cannot order the settle against the spawn" in ffrag,
+              f"tail={ffrag[-300:]!r}")
+    else:
+        check("(xv) est-sy342.164 FU-R5: FU-1(b) takes its SKIP only OUTSIDE a checkout — a tree with .git that finds neither home (no changelog.d/951.md fragment, no folded #951 bullet in CHANGELOG.md) has lost the claim outside a release fold and must FAIL, not skip (reversal: delete changelog.d/951.md from a checkout of this head — no fold has consumed it — and THIS check reddens while the ZIP face prints the SKIP below)",
+              not (ROOT / ".git").exists(),
+              f"no #951 home inside a checkout: {ROOT}")
+        print("SKIP (xv) FU-1(b): neither home — changelog.d/951.md is not shipped and the shipped CHANGELOG.md carries no folded #951 entry yet: this is an unpacked release ZIP. The claim stays pinned in every checkout and in every ZIP cut after the release fold.", flush=True)
     # The pin must also survive the fold: render the fragment exactly the way
     # the release assembler will, and read the same two claims out of the entry
     # it produces (once the fragment is gone the folded CHANGELOG is the source,
@@ -1634,6 +1724,24 @@ def leg_xv():
               and "cannot order the settle against the spawn" in ffold,
               f"rendered={ffold[-320:]!r}")
     else:
+        # est-sy342.149 FU-D: the skip is legitimate only OUTSIDE a checkout.
+        # The predicate keys on the checkout guard's own shape — (ROOT / ".git")
+        # present (the #956/#965 guard class) — plus the assembler, NOT on
+        # changelog.d/965.md: this file's fragment dies at the next release
+        # fold, so a fragment-keyed tooth expires there (FU-R2, HOLD
+        # 7583646865); the assembler lives the life of the source tree. When
+        # THIS branch fires on a tree that has .git AND
+        # scripts/changelog_assemble.py, the guard above misfired — the
+        # guard-never shape that went 0/0 silently at #965's head — and the
+        # fold face must REDDEN, not vanish behind a printed SKIP. The scripts
+        # join sits behind the guard operand so script_deps (B1) reads it as
+        # reachable only where a checkout is present, the est-sy342.87/#884
+        # shape — never by spelling the path non-literally to dodge the scan.
+        shipped = ((ROOT / ".git").exists()
+                   and (ROOT / "scripts" / "changelog_assemble.py").exists())
+        check("(xv) est-sy342.149 FU-D: the fold face skipped OUTSIDE a checkout only — a tree whose .git AND source-only assembler are both present yet took this SKIP has a misfired checkout guard (the guard-never shape) and must fail, not SKIP silently (reversal: force the else inside a checkout and THIS check reddens; the tooth survives every release fold that consumes changelog.d/965.md)",
+              not shipped,
+              f"fold face skipped while .git and the assembler were present: {shipped}")
         print("SKIP (xv) FU-1(b)-fold: no .git — unpacked-ZIP run, the source-only "
               "assembler is not shipped and the folded CHANGELOG is already read "
               "by the (xv) FU-1(b) claim above", flush=True)
@@ -1931,6 +2039,137 @@ def leg_xviii():
 
 
 # ============================================================================
+# (xix) est-sy342.149 FU-A — the FU-4 self-held answer is INODE-pinned, and
+# until this leg nothing pinned that. The mutant `noinode` (drop the dev/ino
+# comparison under `_LOCK_FD is not None` — claim busy on any open fd) stayed
+# 72/72 at #965's head: no shipped leg ever put THIS process's flock on a
+# RENAMED-away lock path, which is exactly the stranded-corpse shape #44's law
+# refuses to vouch for (the same dev/ino comparison `acquire_lock` uses
+# against a heal-replaced path). Here the runner's fd holds the OLD inode and
+# a FRESH, uncontended file sits at the run's lock path: the self-held claim
+# would say busy, the kernel says the PATH is free. On a `crashed:` close
+# live-ness flips the verdict, so the mutant reads running, skips the settle,
+# and reddens this leg; at head the comparison falls through to the real
+# probe (gate_calls 1), the close reads terminal, and the row settles.
+# ============================================================================
+def leg_xix():
+    global GW
+    import fcntl as _fc
+    wc = wf.wfcommon
+    real_ls = wc.runner_lock_state
+    with TemporaryDirectory(prefix="sy342-149-xix-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        run = Path(td) / "RUNFU4E"
+        (run / "nodes").mkdir(parents=True)
+        seed_terminal(run, reason="crashed: signal 11")
+        title_e = f"wf:{run.name}:nid:K5#a0"
+        gw.seed("k5", title_e, running=False,
+                pending=[{"admission_id": "a-k5", "status": "queued"}])
+        lock = run / "runner.lock"
+        fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+        _fc.flock(fd, _fc.LOCK_EX)          # the OLD inode — this process's flock
+        os.rename(str(lock), str(Path(td) / "corpse.lock"))
+        fresh = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+        os.close(fresh)                     # a FRESH inode at the path; nobody flocks it
+        calls = []
+
+        def spy_ls(r):
+            calls.append(Path(str(r)))
+            return real_ls(r)
+        gate_calls = probe_status = pre_status = None
+        try:
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None), \
+                    patch.object(wc, "runner_lock_state", spy_ls), \
+                    patch.object(wf, "_LOCK_FD", fd):
+                wf._end_run_turns(meta_for(run), why="fu4-e")
+                gate_calls = len(calls)
+                probe_status = (wc.run_state(Path(run), telemetry=False)
+                                or {}).get("status")
+                pre_status = (wc.run_state(
+                    Path(run), telemetry=False,
+                    lock_state=("busy", {"probe": "self-held"}))
+                    or {}).get("status")
+        finally:
+            _fc.flock(fd, _fc.LOCK_UN)
+            os.close(fd)
+        ev = settle_events(run)
+        check("(xix) est-sy342.149 FU-A: the stranded-corpse face — this process's flock rides a RENAMED-away lock path and a fresh uncontended file sits at the run's lock path — does NOT self-answer: the dev/ino comparison falls through to the real probe (gate_calls 1), the `crashed:` close reads terminal, and the row settles through the one path. The mutant noinode (comparison removed, busy claimed on any open fd) reddens THIS leg: the claimed busy reads running, skips the settle, and spawns no probe",
+              gate_calls == 1 and calls[0] == run
+              and len(ev) == 1
+              and ev[0]["rows"] == [srow(title_e, True, "settled_after_dial",
+                                         ["settled_after_dial"])]
+              and gw.live_queue("k5") == [],
+              f"calls={calls} gate={gate_calls} ev={ev} q={gw.live_queue('k5')}")
+        check("(xix) est-sy342.149 FU-A: on that face the precomputed 'busy' would have lied — the probed status is failed, the forced-busy read is running — the same lie shape (xviii)'s run_d pins for the unlocked path, now pinned against the inode guard itself",
+              probe_status == "failed" and pre_status == "running",
+              f"probe={probe_status} pre={pre_status}")
+        # FU-B (est-sy342.149): the FU-4 comment must state its own REACH —
+        # the fence reasons that release the lock BEFORE atexit. Wording drift
+        # (or #965's "every terminal exit" phrasing creeping back) reddens THIS
+        # check while the two behavioural checks above stay green: they cannot
+        # see a comment lie.
+        wsrc = Path(wf.__file__).read_text(encoding="utf-8", errors="replace")
+        _i = wsrc.index("# est-sy342.138 FU-4")
+        blk = wsrc[_i:wsrc.index("_ls = None", _i)]
+        check("(xix) est-sy342.149 FU-B: the FU-4 comment names the terminal-handoff fence and the fence reasons (`held at`, `blocked by`, `aborted by`, `graph stuck`) that release the lock BEFORE atexit, and admits #965's 'every terminal exit' overstated the reach — the wording's own removal redds THIS check (RED on origin/main: the block carries no reach sentence)",
+              all(t in blk for t in ("terminal-handoff fence", "`held at`",
+                                     "`blocked by`", "`aborted by`",
+                                     "`graph stuck`", "overstated")))
+        gw.stop_socket()
+
+
+# ============================================================================
+# (xx) est-sy342.164 FU-R4 — the DEFAULT control endpoint keeps a POSITIVE
+# test. The (xiv) leg once leaned on the fake gateway sitting at core's own
+# default, $HERMES_HOME/gateway.sock (see the FU-5 note inside leg (xiv));
+# FU-5 (#966) named the endpoint explicitly and the default face lost its only
+# dial. The hold asked whether another test still covers default-endpoint
+# resolution and it does not: at forge/main 4970fcdb a mutant that deletes the
+# `home / "gateway.sock"` candidate from wf.py's fallback tuple leaves this
+# file ALL PASS and test_viewer_disconnect_orcj9129.py 87/87 — that file pins
+# only the negative faces (no channel anywhere -> no_channel; a fixture-only
+# env name is not obeyed). A production candidate no test dials is exactly the
+# silent-face class. This leg pins the face at the settle's own seam. FU-5's
+# length law is honoured: the home is built under a fixed short /tmp dir (never
+# TMPDIR-derived), and the bind registers itself through the FU-R3 wrap.
+# ============================================================================
+def leg_xx():
+    global GW
+    with TemporaryDirectory(prefix="s", dir="/tmp") as td:   # FU-5: short, never TMPDIR
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.sock_path = home / "gateway.sock"    # core's OWN default endpoint
+        gw.start_socket()
+        gw.seed("s0", "wf:xx:nid#a0", running=False,
+                pending=[{"admission_id": "a-q", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home)}), \
+                patch.object(wf, "_native_wake", return_value=None), \
+                patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):
+            r = wf._gateway_turn_settle("wf:xx:nid#a0", home)
+        frame = gw.sock_frames[0] if gw.sock_frames else {}
+        check("(xx) FU-R4: with the seat knob unset the settle resolves core's OWN default endpoint — the session.interrupt envelope lands on $HERMES_HOME/gateway.sock and the readback settles the row (reversal: delete the home/gateway.sock candidate from wf.py's fallback tuple and this check reddens to no_channel while every named-knob leg stays green — the exact mutant that was suite-invisible at 4970fcdb)",
+              r["phase"] == "settled_after_dial" and r["settled"] is True
+              and frame.get("protocol") == 1
+              and frame.get("verb") == "session.interrupt"
+              and (frame.get("params") or {}).get("session_id") == "s0"
+              and len(gw.sock_frames) == 1,
+              f"r={r} frames={gw.sock_frames}")
+        check("(xx) FU-R4: the dial ran the fake core's one-shot semantics — the answering session.interrupt ENDED the row and took the queued notice terminal, so a boot finds no replay",
+              gw.live_queue("s0") == [] and gw.sessions["s0"]["ended_at"] is not None,
+              f"q={gw.live_queue('s0')} s={gw.sessions['s0']}")
+        check("(xx) FU-R4 + FU-R3: the default-endpoint bind registered itself with no manual append — the leg home is in SOCK_BIND_DIRS, so a future TMPDIR-derived home here would surface in the (wiring) FU-5 all() conjunct (this one is a fixed short /tmp dir, so it passes that conjunct too)",
+              str(home) in SOCK_BIND_DIRS,
+              f"bound={sorted(set(SOCK_BIND_DIRS))}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1949,12 +2188,63 @@ def leg_wiring():
     g = src.index("_settle_session_titles(", e)
     check("(wiring) the terminal settle runs inside _end_run_turns, after the exit dial",
           e < f < g < e + src[e:].index("def _settle_session_titles"))
+    # FU-5 (est-sy342.153): the AF_UNIX path-length pin. Every dir this file
+    # bound a socket in sits in SOCK_BIND_DIRS; all of them must be short and
+    # under /tmp — a TMPDIR-derived path is exactly what reddened twelve legs
+    # on a deep-TMPDIR lane at #966's head (recorded: 12/38, every failure
+    # `OSError: AF_UNIX path too long`). FU-R3 (est-sy342.164): the registry
+    # is auto-collected by the module-top bind() wrap, so a bind that skips
+    # registration cannot hide from this check — the probe below binds a fresh
+    # directory with no manual append and demands the registry grew.
+    _probe_dir = Path(_SOCK_HOME_DIR.name) / "fu-r3-probe"
+    _probe_dir.mkdir(exist_ok=True)
+    _ps = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    _ps.bind(str(_probe_dir / "p.sock"))                    # never appended by hand
+    _ps.close()
+    check("(wiring) est-sy342.153 FU-5 + est-sy342.164 FU-R3: bind() is wrapped, so an unregistered probe bind is in SOCK_BIND_DIRS, and every unix socket this run bound sits in a SHORT (<60B) dir under /tmp of the file's own, never a leg's TMPDIR-derived home — so a deep TMPDIR cannot red these legs again and a future leg cannot bind invisibly (reversals: unwrap socket.socket.bind and the probe dir is missing from the registry — THIS check reddens; point a leg's bind at its TMPDIR-derived home and the length/prefix conjunct reddens on top of the deep-TMPDIR leg failures it retires)",
+          getattr(socket.socket.bind, "__name__", "") == "_auto_register_bind"
+          and str(_probe_dir) in SOCK_BIND_DIRS
+          and bool(SOCK_BIND_DIRS)
+          and all(len(os.fsencode(p)) < 60 and p.startswith("/tmp")
+                  for p in SOCK_BIND_DIRS),
+          f"bound_dirs={sorted(set(SOCK_BIND_DIRS))}")
+    # FU-5 direct default probe (the length/prefix conjunct above is host-
+    # bounded — on a SHORT-TMPDIR host a home-derived default path passes
+    # them): construct a gateway over a deliberately long synthetic home and
+    # demand its default endpoint refuse the home. This reddens the
+    # revert-default mutant on EVERY host.
+    _deep = TemporaryDirectory(prefix="hw113deep-")
+    _home = Path(_deep.name) / ("nest-" * 8) / "home"
+    _home.mkdir(parents=True)          # the ctor opens state.db eagerly
+    _g = FakeGateway(_home, verbs=set())
+    check("(wiring) est-sy342.153 FU-5: a FakeGateway's DEFAULT endpoint is home-independent — a deliberately long synthetic home cannot push the bound path toward the AF_UNIX limit (reversal: defaulting sock_path back to $home/gateway.sock reddens THIS check even on a short-TMPDIR host; the whole-file 87-byte-TMPDIR run is the end-to-end proof: 12/38 at origin/main bytes, ALL PASS here)",
+          len(os.fsencode(str(_g.sock_path))) < 60
+          and not str(_g.sock_path).startswith(str(_home)),
+          f"sock={_g.sock_path} home={_home}")
+    # est-sy342.146 FU-γ: the seat-independence pin itself, text-pinned.
+    # FU-R6 (est-sy342.164): the label must frame the threat the way the
+    # module-top note (corrected by FU-R1) does — a seat exporting 1 is only
+    # half the face, since UNSET means managed-ON too and reddens leg (xiv)
+    # exactly the same. The conjunct below pins the corrected framing on the
+    # LABEL LINE ITSELF (an in-file needle that also sits on the conjunct's
+    # own line can never move — leg (xv) FU-1(a)'s own law): reverting the
+    # label to the exporting-1-only wording reddens THIS check.
+    self_src = Path(__file__).read_text(encoding="utf-8")
+    _anchor = 'os.environ["WORKFLOW_CHILD_MANAGED"] = "0"'
+    _la = "FU-γ: the f" "ile pins"        # split literal: this line cannot self-match
+    _lab = self_src[self_src.index(_la):]
+    _lab = _lab[:_lab.index("\n")]
+    check("(wiring) est-sy342.146 FU-γ: the file pins WORKFLOW_CHILD_MANAGED=0 at module top, before any leg runs — a seat exporting 1 OR LEAVING IT UNSET (managed-ON is the default; the measured capability decides) must not be able to redden leg (xiv) (removing the module-top assignment, or sinking it below a leg definition, reddens THIS check)",
+          _anchor in self_src
+          and self_src.index(_anchor) < self_src.index("def leg_i(")
+          and "OR LEAVING IT UNSET" in _lab)
 
 
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_xix,
+                leg_xx, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook

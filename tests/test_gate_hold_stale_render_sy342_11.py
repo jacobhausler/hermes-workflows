@@ -256,5 +256,65 @@ try:
 except Exception as exc:
     check("unparseable-exit leg runs", False, repr(exc))
 
+# ---- 8. est-sy342.155 FU-1 (MD2 survivor class): the arm keys on
+# `_terminal_status(reason)`, NOT on `not reason.startswith("held at")`. The
+# seven legs above seed only `done`, `held at <gate>`, and an unparseable
+# record — under mutant MD2 (arm := not reason.startswith("held at")) every
+# one of those keeps its verdict, so MD2 survives the battery (8/8 measured
+# on origin/main). A NON-terminal, non-held reason — `interrupted: runner
+# killed` (the `blocked: …` face reads the same; leg 9 pins it, est-sy342.165
+# FU-A) — would read terminal again
+# under MD2 and drop a live hold. This leg seeds exactly that reason with NO
+# run.* line in the tail, so the exit-doc arm is the sole decider: the wake
+# must be delivered with live wording. It is not reached in ordinary use (a
+# resume boot deletes runner_exit.json before any gate.held render), which is
+# why a pin, not a production change, is the close.
+try:
+    r = seed("interrupted-exit", [dict(GATE)],
+             events=[ev("gate.held", node="remit")])
+    held_face(r, GATE, 1764959006.0)
+    (r / "runner_exit.json").write_text(json.dumps(
+        {"reason": "interrupted: runner killed", "at": T2_ISO}))
+    n_before = len(POSTS)
+    v = notify_hold(r, "remit", GATE)
+    check("a gate.held over a NON-terminal, non-held `interrupted: runner "
+          "killed` runner_exit is LIVE, not a terminal drop (MD2 reddens "
+          "this leg and its `blocked: …` sibling leg 9 — est-sy342.155 FU-1)",
+          v == "delivered" and len(POSTS) == n_before + 1
+          and "gate_hold_stale" not in str(POSTS[-1]["text"])
+          and not any(w.get("funnel") == "suppressed" for w in wake_rows(r)),
+          f"{v} {wake_rows(r)}")
+except Exception as exc:
+    check("interrupted-exit leg runs", False, repr(exc))
+
+# ---- 9. est-sy342.165 FU-A: the `blocked: …` face, pinned. Under mutant MD3
+# (arm := not str(reason).startswith(("held at", "interrupted:"))) the three
+# `blocked: …` runner_exit write sites — `blocked: plugin version handshake`,
+# `blocked: lane wreckage …`, `blocked: proctree boot sweep …` — all read
+# terminal, and legs 1-8 seed only `done`, `held at <gate>`, `interrupted: …`
+# and an unparseable record, so MD3 survived #979 at 9 PASS / 0 FAIL, rc 0
+# (re-measured on forge/main 4970fcdb here). The face is not reached in
+# ordinary use either: a resume boot unlinks a non-terminal exit doc before any
+# gate.held render, so a pin — not a production change — is the close. Seed
+# the reason with NO run.* line in the tail so the exit-doc arm is the sole
+# decider: the wake must be delivered, worded live.
+try:
+    r = seed("blocked-exit", [dict(GATE)],
+             events=[ev("gate.held", node="remit")])
+    held_face(r, GATE, 1764959006.0)
+    (r / "runner_exit.json").write_text(json.dumps(
+        {"reason": "blocked: plugin version handshake", "at": T2_ISO}))
+    n_before = len(POSTS)
+    v = notify_hold(r, "remit", GATE)
+    check("a gate.held over a `blocked: plugin version handshake` runner_exit "
+          "is LIVE, not a terminal drop (MD3 reddens only this leg — "
+          "est-sy342.165 FU-A)",
+          v == "delivered" and len(POSTS) == n_before + 1
+          and "gate_hold_stale" not in str(POSTS[-1]["text"])
+          and not any(w.get("funnel") == "suppressed" for w in wake_rows(r)),
+          f"{v} {wake_rows(r)}")
+except Exception as exc:
+    check("blocked-exit leg runs", False, repr(exc))
+
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

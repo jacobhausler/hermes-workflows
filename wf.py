@@ -6033,8 +6033,21 @@ def _window_proven_respawns(run, node_id, index, entry):
     # be re-earned by the next boot's own first spawn.
     used = _park_pending_base(entry, hi)
     if used != base:
-        _retry_window_park_revert(
-            run, _retry_window_key({"node": node_id, "index": index}), entry, used)
+        # est-sy342.150 FU-B (#963 follow-up): fail OPEN. This is a READ path
+        # (the boot gate's floor) and the revert is a durable write; an ENOSPC
+        # or EROFS here must not crash the boot. The disk entry keeps its
+        # marker — one pending raise per entry. It is inert only while the
+        # ledger reads closed; on a live ledger this boot's first spawn takes
+        # the pre-billed number and re-earns the raise, and the next ladder
+        # save drops the marker while keeping that base: a lost revert
+        # under-bills at most one spawn (the over-grant side, at most one
+        # rung on a later boot). The in-memory floor below is already the
+        # reverted one, so this boot's answer is exact either way.
+        try:
+            _retry_window_park_revert(
+                run, _retry_window_key({"node": node_id, "index": index}), entry, used)
+        except OSError:
+            pass
     return max(0, hi - used)
 
 def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
@@ -6198,9 +6211,18 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         # full fresh ladder. A legacy entry without `base` gets no floor.
         proven = _window_proven_respawns(meta["_run"], node_id, index, d)
         if proven > seed:
-            _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
-                               proven, entries=d.get("log"),
-                               base=d.get("base"))
+            # est-sy342.150 FU-B (#963 follow-up): fail OPEN — this heal-save
+            # sits on the same boot-gate read path. A disk fault loses the
+            # heal for at most one boot (the next save re-derives it from the
+            # logs); the gate itself must still answer on the proven count it
+            # just computed, not crash a revival over a full or read-only
+            # filesystem.
+            try:
+                _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
+                                   proven, entries=d.get("log"),
+                                   base=d.get("base"))
+            except OSError:
+                pass
             d = {**d, "attempts": proven}
             seed = proven
         if usable and seed >= cap:
@@ -9449,6 +9471,10 @@ def _owner_turn_gate(meta, r):
         # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
         age = _turn_last_activity_age(rows)
         if age is not None and age >= _owner_turn_proof_s(meta):
+            # est-sy342.154 FU-D: `gateway_absent` names THIS proof alone —
+            # absent endpoint AND a stale row. The lane-kill record's weaker
+            # absence-only stamp is named `endpoint_absent`, so a reader
+            # grepping either key finds exactly one meaning.
             return {"pass": True, "proof": {
                 "proof": "gateway_absent", "waited_s": 0.0,
                 "row_age_s": round(age, 1),
@@ -9691,7 +9717,15 @@ def _end_run_turns(meta, why="term"):
         # the one part of that ride this process can answer without asking.
         # `_LOCK_FD` is the flock this runner took at admission, and
         # `_release_terminal_lock` closes it and clears the global on every
-        # release, so while it is open THIS process holds the flock. The claim
+        # release, so while it is open THIS process holds the flock. The reach
+        # of that answer, stated exactly (FU-B, est-sy342.149): only exits that
+        # STILL hold the lock when atexit run. A `held at`, `blocked by`,
+        # `aborted by` or `graph stuck` close releases it at the
+        # terminal-handoff fence in the run loop (`_release_terminal_lock` at
+        # the fence that prints that line) BEFORE atexit, so those exits still
+        # pay the real probe unless the on_exit re-admission retook the lock —
+        # #965's PR body said "every terminal exit" and overstated this.
+        # The claim
         # is INODE-pinned with the same dev/ino comparison `acquire_lock` uses
         # against a heal-replaced path (#44's stranded-corpse law): a holder of
         # a stranded corpse says nothing about the lock at this run's path, so
@@ -10298,7 +10332,13 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
         log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
         # est-sy342.5: the process kill is only half — dial this attempt's
         # owner-side turn through the merged cancel, by its own skey.
-        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        # est-sy342.154 FU-C: the same bare guard the lane-kill and wall-kill
+        # sites carry — a dial that dies never changes the tree verdict
+        # (leg K10 forces the seam to raise at both sites).
+        try:
+            _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+        except Exception:
+            pass
         if proof == "unknown":
             return ("fail", _proc_unreadable_record(pid, node["id"], spawn_no))
         rec = _left_live_record(pid, stuck,
@@ -10309,7 +10349,11 @@ def _account_tree(meta, node, index, spawn_no, pid, tree_seen, has_answer):
     log(run, ("item." if index is not None else "node.") + "tree_kill", **ev)
     # est-sy342.5: same on the proven-dead leg — a dead tree says nothing about
     # the turn, which the gateway runs outside this process tree entirely.
-    _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    # est-sy342.154 FU-C: guarded like the stuck leg above (leg K10).
+    try:
+        _end_lane_turns(meta, node=node, index=index, why="tree_kill")
+    except Exception:
+        pass
     extras = {"tree_descendants": sorted(known), "tree_proof": "dead"}
     if has_answer:
         # the harvest law: the answer rode stdout while the real work outlived
@@ -12485,11 +12529,19 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         #     message on ONE line (gateway_chat.py failed()), so the typed line
         #     IS that print — a quote of the death words on a LATER line under
         #     the trailing-block rule is prose like S5's;
-        # (c) fence (item 2, probe s10 family): the typed line must sit outside
-        #     the fenced answer — locate the fenced BLOCKS (a ``` line paired
-        #     with a later ``` line) instead of toggling parity from the
-        #     capture start, so an odd fence count before a real print (a
-        #     stray fence line) can no longer hide it.
+        # (c) fence (item 2, probe s10 family; claim narrowed by est-sy342.148
+        #     item 3): the typed line must sit outside the fenced answer —
+        #     locate the fenced BLOCKS (a ``` line paired with a later ``` line)
+        #     instead of toggling parity from the capture start, so a stray
+        #     fence line can no longer flip parity and hide a real print that
+        #     follows it. The pairing has an edge, and it is accepted rather
+        #     than cured (review hold probe i2c, pinned by the `i2chide` legs):
+        #     a stray opener that acquires a closer further down still brackets
+        #     the print inside a paired block, so this face keeps its `done`
+        #     while the rc face commits the death. The rule that would dissolve
+        #     it — treating an unclosed-before-print opener as unpaired — is
+        #     the rule that stops a quoted log from staying quoted (s10inside),
+        #     measured: mutants/no-containment runs redden that counter-pin.
         _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
         _ei = next((i for i in range(len(_ls) - 1, -1, -1)
                     if _ls[i].lower().startswith("error:")), -1)
@@ -12516,14 +12568,37 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # item 4 widens the gate to every class the trailing block types, holding
     # the class itself: `_death_print` is the one test every adopt face uses
     # to decide the class and the leg — non-NULL only when the capture really
-    # prints the death the classifier named, and it is that class. Settlement
-    # stays viewer_disconnect's alone: NOT_SENT proves nothing was sent and the
-    # refusal creates no in-flight turn, so neither owes a dial (the rc!=0
-    # face's law, adopted-face twin).
+    # prints a death, and the class it carries is the CLASSIFIER's answer.
+    # Settlement stays viewer_disconnect's alone: NOT_SENT proves nothing was
+    # sent and the refusal creates no in-flight turn, so neither owes a dial
+    # (the rc!=0 face's law, adopted-face twin).
     _death_print = _f2_real_error_print(out)
-    if _death_print != eclass:
-        _death_print = None
-    if _death_print and errs is not None and not errs:
+    _dead = _death_print is not None
+    if _dead and _death_print != eclass:
+        # est-sy342.148 item 5 (the #964 review's FU-5): the print's own class
+        # lost the position contest — a machine marker BELOW it is the later
+        # fact (N4), and that is exactly what `_classify_rc_output` just
+        # answered. Matching the classifier's verdict to the print instead of
+        # nulling the print laundered the death: the guard's `done` on this face
+        # is the divergence run_child does not have, because run_child can SEE
+        # rc and commits the marker's class (its rc!=0 harvest arm types
+        # `error_class: eclass`, unstamped). A real `Error: ` print is death
+        # evidence whatever rc says, so the demotion keeps the classifier's
+        # class — `transport` for the reviewer's probe n4a/n4b captures on both
+        # faces — and the stamp rule is untouched (viewer_disconnect's alone, so
+        # a marker-classed death owes no dial on either face). The quote law is
+        # intact: `_f2_real_error_print` still returns None unless the typed
+        # line IS the print, so an earlier quote never buys a class (item 1) and
+        # never dials a completed turn (the s9exact/s10inside legs). The demoted
+        # class is the classifier's answer only when it TYPED one: `unknown` is
+        # truthy but not a class, and promoting it would outrank the DECLINE rung
+        # below (B1, the re-review's U2: a declined fence + print + untyped
+        # marker must still answer `answer_schema_invalid`, run_child's own
+        # `eclass == "unknown"` rung, not launder the validate errors into
+        # `failed unknown`). The print stays DEATH EVIDENCE either way — `_dead`
+        # keeps the done-drop, only the CLASS is withheld.
+        _death_print = eclass if eclass != "unknown" else None
+    if _dead and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
@@ -12605,7 +12680,20 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # when the adopted capture prints one, the decline falls through too
         # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if not _death_print:
+        # est-sy342.163 item 2 (the #972 MERGE follow-up's face split): the
+        # decline may not outrank a TYPED turn-budget verdict. run_child's
+        # rc!=0 path puts its `tclass == "cap_exhausted"` rung BEFORE every
+        # harvest/decline rung, so a declined (or coerced) answer under a
+        # cap_exhausted turn report commits cap_exhausted there; on this face
+        # the decline rung sat above the budget rung and answered the
+        # answer-quality class first (reviewer probes X1/X6; X7 is the same
+        # split on the `schema` bucket). The loop's own reason names the death
+        # and an unharvestable answer is expected collateral of a capped turn,
+        # so under tclass == "cap_exhausted" the decline falls through to the
+        # budget rung below — the two faces meet on the verdict the core
+        # itself typed. Untyped reports (tclass None) keep the decline rung
+        # exactly as U2 pinned it.
+        if not _death_print and (not _dead or _asi) and tclass != "cap_exhausted":
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],
@@ -14117,13 +14205,27 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                        "viewer_pid": proc.pid}
                 if isinstance(_tc.get("cancel"), dict) \
                         and _tc["cancel"].get("endpoint") is False:
-                    _dr["gateway_absent"] = True   # honest absence: only the
+                    # est-sy342.154 FU-D: one meaning per key. The record
+                    # stamps the fact the dial actually PROVED (`endpoint:
+                    # False`), so it is named `endpoint_absent`; the re-drive
+                    # gate's `gateway_absent` stays the ONE name of the
+                    # stronger absence-PLUS-staleness PASS proof below.
+                    _dr["endpoint_absent"] = True  # honest absence: only the
                                                    # proven-absent face stamps
         return {"status": "failed",
                 "error": "killed by lane kill (action=kill)"
                          + ("" if not _dr else
+                            # est-sy342.154 FU-B: the drain claim is honest only
+                            # where a report actually spoke — an unresolved
+                            # session receipt. With NO session report at all
+                            # (no channel, or a receipt carrying none) nothing
+                            # was dialled or proven, so that face claims NOT
+                            # PROVEN ENDED too, naming the missing receipt; the
+                            # proven-absent face keeps its endpoint wording.
                             (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
-                             if _dr.get("gateway_absent")
+                             if _dr.get("endpoint_absent")
+                             else " — owner-side turn not proven ended (no cancel receipt)"
+                             if not _dr.get("sessions")
                              else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **sk, **evd,
