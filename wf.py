@@ -9016,8 +9016,14 @@ def _owner_turn_cancel_s(meta):
 # `_store_unopenable` law: sqlite raises the permanent shapes as
 # OperationalError AND as the DatabaseError base, so type-filtering loses
 # them). ONLY real lock contention is retryable — "database is locked" /
-# "database is busy" (a hot journal on a ro reader raises the locked shape
-# too, so the ladder below keeps its full shape under real contention);
+# "database is busy" (the ladder below keeps its full shape under that
+# contention). The hot-journal shape is NOT one of the lock shapes: measured
+# in the #944 review lane, a ro reader over a crashed writer's hot journal
+# raises `attempt to write a readonly database` (SQLITE_READONLY_ROLLBACK) —
+# a deterministic error, final at the first read there while pre-#944 paid
+# the full 12 (S12 pins it by message; the file shape is build-dependent:
+# sqlite 3.53.1 on this seat recovers ro reads over the same journal without
+# raising at all);
 # every other error — no such table, no such column, unable to open
 # database file (absent-permission or missing), file is not a database —
 # cannot heal by asking again, and asking twelve times turned one honest
@@ -9058,9 +9064,14 @@ def _lane_turn_rows(skey, home=None):
         return None, "absent"
     rows = None
     for _try in range(12):
-        # A ro reader on a writer's hot journal raises INSTANTLY (the 0.5 s
-        # busy timeout does not cover it — the same law _session_has_messages
-        # degrades on). A momentary lock is NOT the absence of the authority:
+        # Only the LOCKED shapes are retryable below (the 0.5 s busy timeout
+        # is contention's bound, not a licence to ladder on anything): a
+        # deterministic raise — including a ro reader's failed hot-journal
+        # recovery, `attempt to write a readonly database` on the build the
+        # #944 lane measured (pre-#944 paid 12 sleeps on it; S12 pins the
+        # message; other builds, incl. this seat's sqlite 3.53.1, recover ro
+        # without raising) — stops at the first read. A
+        # momentary lock is NOT the absence of the authority:
         # retry briefly, and only then report the honest `unreadable`. A
         # BILLING turn re-creates that hot journal every write (estate gateways
         # commit session rows every few seconds; the fake holder every 20 ms),

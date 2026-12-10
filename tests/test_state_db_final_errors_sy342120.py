@@ -456,11 +456,46 @@ def row_S9_carrier_readable(home):
           json.dumps(out)[:240])
 
 
+def row_S12_hot_journal(home):
+    import sqlite3
+    make_db(home)
+    # (a) classifier half, by MESSAGE (the leg's prescribed shape): the
+    # rollback-journal recovery failure a ro reader can raise over a crashed
+    # writer's hot journal is DETERMINISTIC. Measured per-shape: this seat's
+    # sqlite 3.53.1 recovers a ro hot-journal read WITHOUT raising (the #944
+    # review seat measured the raise on its build), so the file shape is
+    # version-dependent and the pin is the synthetic message, not a fixture.
+    check("S12a classifier: 'attempt to write a readonly database' is FINAL "
+          "(reversal: add the shape to _SQLITE_LOCK_SHAPES and this row "
+          "reddens)",
+          wf._sqlite_error_is_final(sqlite3.OperationalError(
+              "attempt to write a readonly database")) is True)
+    # (b) ladder half: the wall-kill gate read over that raise pays ZERO
+    # sleeps and degrades unreadable — the shape the OLD ladder comment
+    # ("a ro reader on a writer's hot journal raises INSTANTLY") wrongly
+    # suggested was lock-like. RED at origin/main: the pre-#944 ladder sleeps
+    # 12x on ANY sqlite3.Error (this leg is the deterministic-message
+    # sibling of S3's lock shapes).
+    rows, state = None, None
+    sleeps = []
+    with patch("sqlite3.connect",
+               RaiseConnect("attempt to write a readonly database")), \
+         patch.object(wf.time, "sleep", sleeps.append):
+        rows, state = wf._lane_turn_rows("wf:s12:n:", home)
+    check("S12b wall-kill gate read over the hot-journal shape: 0 retries, "
+          "state unreadable (RED at origin/main: 12 sleeps; reversal: "
+          "_SQLITE_LOCK_SHAPES gaining the readonly shape reddens this and "
+          "S12a)",
+          rows is None and state == "unreadable" and sleeps == [],
+          f"state={state} sleeps={len(sleeps)}")
+
+
 def main():
     rows = (row_S1_schema, row_S2_unreadable_file, row_S3_locked_still_retries,
             row_S4_end_run_turns, row_S5_old_schema_fallback, row_S6_strip_fold,
             row_S7_mirror_consumed, row_S8_dead_write,
             row_S10_events_is_dir, row_S11_events_unwritable,
+            row_S12_hot_journal,
             row_S9_carrier_readable)
     for fn in rows:
         home = Path(tempfile.mkdtemp(prefix="wf-sy342120-"))
