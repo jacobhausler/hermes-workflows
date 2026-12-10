@@ -75,6 +75,10 @@ SOURCE_ONLY_TESTS = {
     "tests/test_ship20_tray_order.mjs",
     "tests/test_terminal_partial_w2n08.mjs",
     "tests/test_refusal_render_zmpx8.mjs",
+    # est-sy342.152 (PR #974 re-review B1, mirrored pack.py row): the pin
+    # reads source-only .github/workflows/ci.yml, which the ZIP does not
+    # ship — shipped, it dies FileNotFoundError at an unpacked root.
+    "tests/test_ci_shard_rerun_sy342152.py",
 }
 # A shipped test that loads/executes `<root> / "scripts" / "<file>"` needs that file in the ZIP.
 # est-sy342.87: this spelling scan is REPLACED by the guard-aware dependency

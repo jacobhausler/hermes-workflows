@@ -487,6 +487,12 @@ SOURCE_ONLY_TESTS = {
     "tests/test_ship20_tray_order.mjs": "compares ordering with the source-only desktop/src/components/runtray.mjs mirror",
     "tests/test_terminal_partial_w2n08.mjs": "reads the source-only desktop/src/components/runtray.mjs mirror (w2N-08 mirror parity)",
     "tests/test_refusal_render_zmpx8.mjs": "executes the source-only tests/fixtures/refusal_capture.py read-model fixture",
+    # est-sy342.152 (PR #974 re-review B1): the shard-rerun pin reads
+    # .github/workflows/ci.yml, which the ZIP does not ship — the exact
+    # test_forgejo_ci_mwm7b shape: shipped, it dies FileNotFoundError at an
+    # unpacked root and INSTALL.md's source-tree verification shows a false
+    # red. Mirrored in tests/test_package_source_only_756.py (equality pin).
+    "tests/test_ci_shard_rerun_sy342152.py": "reads source-only .github/workflows/ci.yml (shard rerun pin, est-sy342.152)",
 }
 
 # Source-only SCRIPTS: repository/estate CI tooling that never travels in the
