@@ -49,6 +49,12 @@ Numbered checks map to the reconcile findings (est-4vnq):
          face (--forge, no --repo, no git remote); both expect exit 2 naming
          the failure, and the `if False:` mutant reddens both. The behaviour
          held at origin/main — the pin is what was missing.
+  EOF    est-mwm7b.15 FU-1 — this file's OWN final newline. The #980 squash
+         dropped it (its diff printed the no-newline-at-EOF marker) and no
+         gate in the repo
+         pins a source file's EOF, so the loss rode to main; the leg is
+         self-referential (the byte it checks carries the check) and reddens
+         both on a missing and on a doubled terminator.
 
 The script resolves ROOT from its own file location, so every scenario copies
 the minimum file set into a scratch dir and mutates THAT — the tree is never
@@ -678,6 +684,19 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
     finally:
         srv_g.shutdown()
         srv_g.server_close()
+
+# ---- EOF (est-mwm7b.15 FU-1): this file's own final newline. #980's squash
+# ended the file at `sys.exit(0 if ok else 1)` with no terminator
+# (`\ No newline at end of file` in its diff); origin/main had ended with `\n`,
+# and no gate in the repo pins a source file's EOF, so the loss rode to main.
+# The pin is self-referential by design: the byte it checks is the byte that
+# carries the check. Reversed, it reddens — main's bytes fail the endswith arm,
+# and a doubled terminator fails the `not endswith(b"\n\n")` arm (receipt's
+# mutation table), so neither half of the claim is decoration.
+_self_bytes = Path(__file__).resolve().read_bytes()
+check("EOF (FU-1 est-mwm7b.15) this test file ends with exactly one newline",
+      _self_bytes.endswith(b"\n") and not _self_bytes.endswith(b"\n\n"),
+      repr(_self_bytes[-40:]))
 
 print(f"TOTAL {count_pass} PASS {count_fail} FAIL")
 sys.exit(0 if ok else 1)
