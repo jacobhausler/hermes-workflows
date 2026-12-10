@@ -330,7 +330,12 @@ jobs:
           name: ci-out
           path: ci-out/
           # est-sy342.152: same rerun face as the shard uploads — a
-          # failed-jobs rerun replays this step (if: always()) against the
-          # first attempt's `ci-out`, and a duplicate-name refusal here
-          # redds gates even after a green merge.
+          # failed-jobs rerun replays this step (if: always()), and the
+          # action ACCEPTS the second same-name `ci-out` (run
+          # 48514673867: the attempt-2 upload landed beside attempt 1's,
+          # nothing refused it). Resolution keeps one artifact per name
+          # by highest id and ids are not time-ordered, so without
+          # overwrite a download can read the stale first-attempt ledger
+          # even after a green merge. overwrite makes the rerun replace
+          # its slot.
           overwrite: true

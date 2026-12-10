@@ -16,8 +16,11 @@ Pins (all offline; parse .github/workflows/ci.yml, no hosted API):
     allows; half-wired attempt naming is still a bug, so the fan-in side is
     checked too);
   * the gates job's merged-ledger upload (name `ci-out`, under if: always())
-    is rerun-safe the same way — a failed-jobs rerun replays that step and a
-    duplicate-name refusal there redds gates even after a green merge;
+    is rerun-safe the same way — a failed-jobs rerun replays that step and
+    the duplicate upload is accepted (the bead's run 48514673867 shows a
+    second same-name artifact landing beside the first), so without
+    overwrite the highest-id resolution can leave a stale first-attempt
+    merged ledger;
   * the fan-in keeps its shape: pattern download of ci-out-shard-* plus an
     explicit per-shard merge dir list (the shape the overwrite cure keeps
     single-artifact);
@@ -164,8 +167,9 @@ if shard_ups:
           f"with={shard_ups[0]['with']}")
 if merged_ups:
     check("a rerun of gates replaces the merged ledger (name ci-out is fixed "
-          "and the step is if: always(), so a duplicate-name refusal there "
-          "redds gates even after a green merge)",
+          "and the step is if: always(), so the rerun's duplicate upload is "
+          "accepted and the highest-id pick can leave a stale ledger even "
+          "after a green merge)",
           rerun_safe(merged_ups[0]),
           f"with={merged_ups[0]['with']}")
 
