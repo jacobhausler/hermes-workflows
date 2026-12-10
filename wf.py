@@ -9622,19 +9622,25 @@ def _settle_session_titles(run, homes, titles, why):
     home's phase (`phases`, in home order; `phase` is the final one) —
     est-sy342.125 review 6: after a fall-through the FIRST home's absence fact
     is on the record, not only the last answer — and the whole pass shares ONE
-    readback deadline (`wait_deadline` handed to each settle leg):
+    readback WINDOW (`wait_deadline` handed to each settle leg):
     est-sy342.125 FU1, a runner exit with many unconfirmed rows costs ONE
     bounded wait for the pass, not `_GATEWAY_SETTLE_WAIT_S` per row.
+    est-sy342.138 FU-2: that window ANCHORS AT THE FIRST DIAL — the shared
+    anchor rides as a one-slot list the settle fills when it computes its own
+    cap, so a row's bounded PRE-dial work (the store-read ladder, the #874
+    cancel budget) costs the pass its own time and not the first row's window
+    (the #951 hold's probe: a 1.2 s canonical cancel left the first row 0.8 s
+    of a 2.0 s window).
     Returns the rows."""
     out = []
-    pass_deadline = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    pass_anchor = [None]
     for t in titles:
         rec = {"settled": False, "phase": "no_home"}
         phases = []
         for i, home in enumerate(homes):
             try:
                 rec = _gateway_turn_settle(t, home,
-                                           wait_deadline=pass_deadline) or rec
+                                           wait_deadline=pass_anchor) or rec
             except Exception as exc:    # belt: the settle path is
                 rec = {"settled": False,        # never-raises by contract and
                        "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
@@ -11780,7 +11786,21 @@ def _gateway_turn_settle(title, home, wait_deadline=None):
     # window (never extends it): a row that arrives late into a settle pass
     # gets the REMAINING budget, and an absurd caller-side deadline still
     # cannot resurrect the unbounded wait the bound exists to prevent.
-    deadline = _cap if wait_deadline is None else min(float(wait_deadline), _cap)
+    # est-sy342.138 FU-2: the shared anchor may also arrive as a ONE-SLOT LIST
+    # (`[None]`): the leg that first reaches this line fills it with its own
+    # cap and waits its FULL window, so the pre-dial work cannot eat the window
+    # the pass exists to give the first row; every later leg is capped by that
+    # anchor exactly like a plain deadline — the pass pays ONE window of
+    # waiting, measured from the first dial. Both faces take the same `min`
+    # against `_cap` (leg (xvii) reddens if that floor is dropped).
+    if isinstance(wait_deadline, list):
+        if wait_deadline and wait_deadline[0] is not None:
+            deadline = min(float(wait_deadline[0]), _cap)
+        else:
+            deadline = _cap
+            wait_deadline[:] = [_cap]
+    else:
+        deadline = _cap if wait_deadline is None else min(float(wait_deadline), _cap)
     while time.monotonic() < deadline:
         time.sleep(0.5)
         try:

@@ -1590,6 +1590,101 @@ def leg_xv():
 
 
 # ============================================================================
+# (xvi) est-sy342.138 FU-2 — the shared readback window was anchored at the
+# settle walk's ENTRY, so the first row's OWN pre-dial work (the bounded
+# store-read ladder, the #874 canonical cancel budget) was charged against the
+# window that exists to give that row time: the hold's probe measured a 1.2 s
+# canonical cancel leaving 0.8 s of a 2.0 s window. The window now anchors at
+# the FIRST DIAL — the pass hands down a one-slot list and the leg that dials
+# fills it with its own cap — which keeps est-sy342.125 FU1's law (ONE window
+# of waiting per pass, every row still dialled once) and makes #951's fragment
+# sentence "the first row gets the window, late rows the remainder" literally
+# true. Fake clock, as (xiii): wait ticks and simulated elapsed, no wall clock.
+# ============================================================================
+def leg_xvi():
+    global GW
+    with TemporaryDirectory(prefix="sy342-138-xvi-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNFU2"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home, answer_socket=False)   # acks, never ends the
+        gw.start_socket()                                  # row: the wait is paid
+        t1 = f"wf:{run.name}:nid:W1#a0"
+        gw.seed("s1", t1, running=False,
+                pending=[{"admission_id": "a-1", "status": "queued"}])
+        st = {"now": 1000.0, "ticks": 0}
+
+        def mono():
+            return st["now"]
+
+        def adv(s):                             # every tick is one wait tick, as
+            st["ticks"] += 1                    # the real sleep would be
+            st["now"] += s
+
+        def costly(rows, h):                    # the canonical channel exists, is
+            st["now"] += 1.2                    # used, costs 1.2 s and does NOT
+            return {"sessions": [{"session_id": r["session_id"],             # settle
+                                  "outcome": "not_delivered",
+                                  "reason": "no receipt pair"} for r in rows]}
+        wake_costly = type("Costly", (), {
+            "cancel_attempts": staticmethod(costly),
+            "SCHEMA": {"session_id", "outcome", "reason", "admission_id"}})()
+        with _env({"HERMES_HOME": str(home),
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=wake_costly, wait=2.0), \
+                patch.object(wf.time, "monotonic", mono), \
+                patch.object(wf.time, "sleep", adv):
+            rows = wf._settle_session_titles(run, [home], [t1], why="fu2:one-row")
+        check("(xvi) FU-2 RED on origin/main: a row whose canonical cancel cost 1.2 s of a 2.0 s window got 0.8 s of wait (2 ticks, the anchor at the walk's entry); the FIRST dial now anchors the window, so the row is waited its full window (4 ticks) and the pass still ends inside pre-dial cost + ONE window (simulated elapsed 3.2 s)",
+              st["ticks"] == 4 and abs(st["now"] - 1003.2) < 1e-6,
+              f"ticks={st['ticks']} now={st['now']:.2f} rows={rows}")
+        check("(xvi) FU-2: shortening the wait never shortens the attempt — the row is dialled once, recorded honestly unsettled at the socket phase, and the canonical channel's own failure rides the record",
+              rows == [srow(t1, False, "cancel_dialled", ["cancel_dialled"])]
+              and len(gw.sock_frames) == 1
+              and len(settle_events(run)) == 1,
+              f"rows={rows} frames={len(gw.sock_frames)}")
+        # The multi-row face: every row pays its own pre-dial cost, and the pass
+        # still pays ONE window of waiting — anchored at the first dial.
+        run2 = Path(td) / "RUNFU2B"
+        run2.mkdir()
+        seed_terminal(run2)
+        titles = [f"wf:{run2.name}:nid:W{i}#a0" for i in (1, 2, 3)]
+        for i, t in enumerate(titles):
+            gw.seed(f"m{i}", t, running=False,
+                    pending=[{"admission_id": f"a-{i}", "status": "queued"}])
+        st.update(now=2000.0, ticks=0)
+        with _env({"HERMES_HOME": str(home),
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=wake_costly, wait=2.0), \
+                patch.object(wf.time, "monotonic", mono), \
+                patch.object(wf.time, "sleep", adv):
+            rows3 = wf._settle_session_titles(run2, [home], titles, why="fu2:three")
+        check("(xvi) FU-2 keeps est-sy342.125 FU1's law at the new anchor: three rows cost three dials and exactly ONE window of waiting (4 wait ticks), so the anchor moved the START of the budget and did not enlarge it (origin/main pays 2 ticks here — the window eaten by the first row's cancel)",
+              st["ticks"] == 4 and len(gw.sock_frames) == 4
+              and all(r["settled"] is False and r["phase"] == "cancel_dialled"
+                      for r in rows3)
+              and abs(st["now"] - 2005.6) < 1e-6,
+              f"ticks={st['ticks']} now={st['now']:.2f} frames={len(gw.sock_frames)}")
+        # The contract of the one-slot anchor itself, at the leg seam.
+        t4 = f"wf:{run2.name}:nid:W4#a0"
+        gw.seed("m4", t4, running=False,
+                pending=[{"admission_id": "a-4", "status": "queued"}])
+        st.update(now=3000.0, ticks=0)
+        anchor = [None]
+        with _env({"HERMES_HOME": str(home),
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None, wait=2.0), \
+                patch.object(wf.time, "monotonic", mono), \
+                patch.object(wf.time, "sleep", adv):
+            rec = wf._gateway_turn_settle(t4, home, wait_deadline=anchor)
+        check("(xvi) FU-2: the anchor is filled by the leg that dials, with that leg's OWN deadline (dial instant + `_GATEWAY_SETTLE_WAIT_S`), so a later row in the pass is capped by it — on origin/main a list deadline is not a deadline at all (`float([None])` explodes or is ignored)",
+              anchor == [3002.0] and rec["phase"] == "cancel_dialled"
+              and rec["settled"] is False,
+              f"anchor={anchor} rec={rec}")
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1613,7 +1708,7 @@ def leg_wiring():
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_xv, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
