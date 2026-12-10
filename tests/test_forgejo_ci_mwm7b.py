@@ -355,6 +355,11 @@ check("the PR-tag audit reads this forge's PRs with the job token, not a GitHub 
       and "GH_TOKEN" not in ci and "GH_READ_TOKEN" not in ci)
 check("the image push logs in as the token's own user",
       re.search(r"^\s+REGISTRY_USER: hwci-publish$", img, re.M) is not None and "forge_api_bot" not in img + ci)
+_push = one_step(img, "Build and push")
+check("the image push holds its registry token only in the step that uses it",
+      re.search(r"^ {8}env:$", _push, re.M) is not None
+      and re.search(r"^ {10}REGISTRY_TOKEN: \$\{\{ secrets\.FJ_PACKAGES_TOKEN \}\}$", _push, re.M) is not None
+      and re.search(r"^ {4}REGISTRY_TOKEN:", img, re.M) is None)
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import make_public  # noqa: E402
