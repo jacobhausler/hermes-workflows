@@ -12423,66 +12423,94 @@ def _wall_truth_phrase(acct):
     bits.append(f"died at effective {effective}s")
     return ", ".join(bits)
 
+#: est-sy342.127 (H2/FU-2/FU-3): the ONE `chat --help` wall for the whole runner,
+#: shared by both capability answers. It is the display-title probe's value: the
+#: real CLI on the seat this shipped from measured 3.2 s wall (2.6 s of it the
+#: interpreter's own import cost), so 30 s is ~9x headroom on a cold start while
+#: still bounding a wedged python so a probe can never eat a node's whole wall.
+_CLI_HELP_TIMEOUT_S = 30
+
+#: est-sy342.127 (H2): guards the help read AND the managed decision, so a fan-out
+#: of N parallel spawns costs ONE `chat --help` subprocess, not N probes. Re-entrant
+#: because the decision path takes the probe inside it.
+_CLI_HELP_LOCK = threading.RLock()
+_CLI_HELP = {}   # est-sy342.127 (H2): hermes_bin -> (rc, tokens, death); ONE read each
+
+
+def _cli_help_probe(_meta):
+    # est-sy342.127 (H2, hold FU-2): THE `chat --help` measurement of this runner —
+    # at most ONE per process (keyed by the bin it asks about), and every capability
+    # answer is derived from its text. The check, the probe and the set all happen
+    # inside _CLI_HELP_LOCK, so parallel spawn threads cannot each start their own
+    # read: a caller that arrives while a read is in flight waits on the lock and is
+    # handed the SAME text. Key membership, not truthiness: a dead read is an ANSWER
+    # and is never retried (est-sy342.12's once-not-retry-per-call law).
+    #
+    # Returns (rc, tokens, death): `death` is "" on a clean read, "timeout" when the
+    # wall fired, "error" for any other death (non-zero help, unreadable bin). Both
+    # answers below derive from this one read; they differ only in what a death
+    # MEANS to them, which stays caller-side (label = fail closed, execution shape =
+    # fail open).
+    bin_ = _meta["hermes_bin"]
+    with _CLI_HELP_LOCK:
+        if bin_ not in _CLI_HELP:
+            try:
+                r = subprocess.run([bin_, "chat", "--help"],
+                                   capture_output=True, text=True,
+                                   timeout=_CLI_HELP_TIMEOUT_S, input="")
+                if r.returncode == 0:
+                    # argparse help always exits 0, so a clean table with no flag is
+                    # a REAL negative — the pre-feature CLI, not a broken one.
+                    rec = (0, frozenset((r.stdout or "").split()), "")
+                else:
+                    # a non-zero help is a CLI that would die on every invocation:
+                    # undecidable, and it says nothing about any flag.
+                    rec = (r.returncode, frozenset(), "error")
+            except subprocess.TimeoutExpired:
+                rec = (None, frozenset(), "timeout")
+            except Exception:
+                rec = (None, frozenset(), "error")
+            _CLI_HELP[bin_] = rec
+        return _CLI_HELP[bin_]
+
+
 def _cli_display_title_capable(meta):
     # s20-label-child: MEASURED CLI capability, never a version guess — the same
     # law the gateway capability probe runs on. Probes `chat --help` on the
     # configured child CLI: argparse prints the flag table and exits before any
     # connection or gateway touch, so nothing launches. The check is an exact
-    # flag token in the help text. Any death (timeout, non-zero, unreadable
-    # output, weird bin) yields None = UNKNOWN — the caller fails closed instead
-    # of guessing. One probe per runner, cached in meta like the clamp cache.
-    # The cache distinguishes NEVER-PROBED from cached-UNKNOWN by key
-    # membership (est-sy342.12: a `meta.get(...) is None` read made the cached
-    # unknown indistinguishable from unset, so every refusal re-ran the bounded
-    # probe — the comment promised once, the code delivered a retry per call).
-    if "_dt_capable" in meta:
-        return meta["_dt_capable"]
-    try:
-        r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
-                           capture_output=True, text=True, timeout=30, input="")
-        # rc==0 with the exact token = capable; rc==0 without it = a genuinely
-        # pre-feature CLI (argparse help always exits 0, so a clean table with
-        # no flag is a real negative). ANY other outcome (non-zero help = a
-        # broken CLI that would die on every invocation, timeout, unreadable
-        # bin) is undecidable — the caller refuses the spawn rather than
-        # guessing, and the answer is cached so the refusal is once, not a
-        # retry storm.
-        cap = ("--display-title" in set((r.stdout or "").split())) if r.returncode == 0 else None
-    except Exception:
-        cap = None
-    meta["_dt_capable"] = cap
-    return cap
+    # flag token in the help text (exact token, never a substring: a prose
+    # "managed" or a `--managed-x` lookalike must not read as the flag). Any death
+    # (timeout, non-zero, unreadable output, weird bin) yields None = UNKNOWN — the
+    # caller fails closed instead of guessing. The read is the runner's ONE shared
+    # help probe (`_cli_help_probe`, lock-guarded, once per process).
+    rc, tokens, death = _cli_help_probe(meta)
+    if rc != 0 or death:
+        return None
+    return "--display-title" in tokens
 
 
-#: est-sy342.127: the `--managed` probe wall. The display-title probe measures
-#: 0.11 s against a real CLI (est-sy342.119 law's figure); 10 s is generous
-#: headroom and keeps a wedged python start from stalling the spawn.
-_MANAGED_PROBE_TIMEOUT_S = 10
-
-
-def _cli_child_managed_capable(meta):
+def _cli_child_managed_outcome(meta):
     # est-sy342.127: does THIS `hermes_bin`'s chat subcommand accept `--managed`?
-    # Same once-per-runner law as _cli_display_title_capable (key membership, not
-    # None — the answer is measured once and never re-asked), but the opposite
-    # failure direction. A CLI without the option refuses the flag at argparse, so
-    # a blind append could kill every spawn on an old seat — hence the probe. And
-    # every probe DEATH means NO flag: in-process children are today's behaviour,
-    # so the unknown answer is the unchanged shape and the spawn is never refused
-    # for the probe (fail OPEN). The display-title pair fails CLOSED because its
-    # absence changes the LABEL; here absence changes nothing at all.
-    if "_managed_capable" in meta:
-        return meta["_managed_capable"]
-    try:
-        r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
-                           capture_output=True, text=True,
-                           timeout=_MANAGED_PROBE_TIMEOUT_S, input="")
-        # exact-token match on split output (no substring false positive); a
-        # non-zero help is NOT a positive answer — the probe says nothing.
-        cap = r.returncode == 0 and "--managed" in set((r.stdout or "").split())
-    except Exception:
-        cap = False
-    meta["_managed_capable"] = bool(cap)
-    return meta["_managed_capable"]
+    # Derived from the runner's ONE shared help read (H2), so it rides the same
+    # once-per-process law as the display-title answer. Names the outcome instead of
+    # a bare bool so the decision site can log what it measured (FU-4):
+    # capable | absent | timeout | error.
+    #
+    # The failure direction is the opposite of display-title's, and it stays here at
+    # the consumer: a CLI without the option refuses the flag at argparse, so a blind
+    # append could kill every spawn on an old seat — hence the probe — and every
+    # probe DEATH means NO flag. In-process children are today's behaviour, so the
+    # unknown answer is the unchanged shape and the spawn is never refused for the
+    # probe (fail OPEN). The display-title pair fails CLOSED because its absence
+    # changes the LABEL; here absence changes nothing at all.
+    rc, tokens, death = _cli_help_probe(meta)
+    if death or rc != 0:
+        return death or "error"
+    return "capable" if "--managed" in tokens else "absent"
+
+
+_MANAGED_EVENT_KEY = "_managed_event_stamped"   # est-sy342.127 (FU-4): per-run memo
 
 
 def _child_managed_requested(meta):
@@ -12490,9 +12518,27 @@ def _child_managed_requested(meta):
     # it turns the feature off WITHOUT spawning the probe subprocess — an operator
     # disabling the feature must not keep paying for its measurement. Unset or
     # any other value means auto: the measured capability decides.
-    if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
-        return False
-    return _cli_child_managed_capable(meta)
+    #
+    # FU-4: whichever way the question is answered, the runner says so ONCE in
+    # events.jsonl. The latch rides the run's own meta (not a process global): a
+    # long-lived plugin process serving several runs answers for EACH of them, and
+    # the answer stays accurate when the runs pin different bins. One row per run,
+    # never one per spawn — and the row is written inside the same lock that guards
+    # the read, so three parallel roots cannot each stamp one.
+    if _MANAGED_EVENT_KEY not in meta:
+        with _CLI_HELP_LOCK:
+            if _MANAGED_EVENT_KEY not in meta:
+                if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
+                    outcome = "off"
+                else:
+                    outcome = _cli_child_managed_outcome(meta)
+                meta["_managed_outcome"] = outcome
+                run = meta.get("_run")
+                if run is not None:
+                    log(run, "dispatch.managed_probe", probe="chat --help",
+                        flag="--managed", outcome=outcome)
+                meta[_MANAGED_EVENT_KEY] = True
+    return meta["_managed_outcome"] == "capable"
 
 
 def _apply_park_cap(meta, node, index, wall, t0, reasons):

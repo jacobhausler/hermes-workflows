@@ -209,8 +209,15 @@ def normalize(value, paths):
         # filter is symmetric because the frozen baseline re-normalizes through
         # this function too. Probe presence is pinned by
         # tests/test_child_managed_sy342_127.py and tests/test_s20_label_child.py.
+        #
+        # est-sy342.127 (H2 rework): the matching `dispatch.managed_probe` EVENT
+        # (the FU-4 once-per-runner outcome receipt: capable|absent|timeout|error|
+        # off) is the same class of fact — the frozen v1.0.15 baseline predates it,
+        # and its PRESENCE, count and outcome are pinned by
+        # tests/test_child_managed_sy342_127.py leg J, not by the golden.
         value = [v for v in value
-                 if not (isinstance(v, dict) and v.get('argv') == ["chat", "--help"])]
+                 if not (isinstance(v, dict) and (v.get('argv') == ["chat", "--help"]
+                         or v.get('event') == 'dispatch.managed_probe'))]
         return [normalize(v, paths) for v in value]
     if isinstance(value, str):
         for prefix, replacement in paths:

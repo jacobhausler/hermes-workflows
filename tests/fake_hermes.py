@@ -11,13 +11,19 @@ import sys, os, json, time
 
 args = sys.argv[1:]
 if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
-    # display-title probe (_cli_display_title_capable) and the est-sy342.127
-    # managed probe (_cli_child_managed_capable) both read this table. Print
-    # the flags and exit 0 like the real argparse; write no logs, no answers.
+    # display-title answer and the est-sy342.127 managed answer are BOTH derived
+    # from this one table (_cli_help_probe — one read per runner, shared by
+    # _cli_display_title_capable and _child_managed_requested). Print the flags and
+    # exit 0 like the real argparse; write no logs, no answers, so a probe never
+    # looks like a spawn to a spawn-counting pin.
     # FAKE_DT_CAP=1 advertises --display-title; FAKE_MANAGED_CAP=1 advertises
+    # --managed; FAKE_MANAGED_NEARLINE=1 advertises a `--managed-x` lookalike and
+    # the bare word "managed" in prose but NOT the option (the exact-token law);
     # FAKE_DT_PROBE_FAIL=1 prints the table then dies (rc=3 — an UNRELIABLE
     # answer, not a silent one);
-    # FAKE_DT_PROBE_HANG=<sec> parks it before the table (for timeout legs).
+    # FAKE_DT_PROBE_HANG=<sec> parks it before the table (for timeout legs);
+    # FAKE_DT_PROBE_MS=<ms> parks it a short beat — wide enough that unlocked
+    # parallel spawn threads would each start their own read.
     # FAKE_DT_PROBE_LOG counts invocations — every help call, whichever probe
     # fired it (spawn-contract pins that assert exact probe counts set the
     # WORKFLOW_CHILD_MANAGED=0 off-switch for the legs they do not pin).
@@ -25,6 +31,8 @@ if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
     if _pl:
         with open(_pl, "a") as _f:
             _f.write("probe" + chr(10))
+    if os.environ.get("FAKE_DT_PROBE_MS"):
+        time.sleep(float(os.environ["FAKE_DT_PROBE_MS"]) / 1000.0)
     if os.environ.get("FAKE_DT_PROBE_HANG"):
         time.sleep(float(os.environ["FAKE_DT_PROBE_HANG"]))
     print("usage: fake hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
@@ -32,6 +40,12 @@ if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
         print("  --display-title LABEL   display-only session label (creation metadata)")
     if os.environ.get("FAKE_MANAGED_CAP") == "1":
         print("  --managed               run this turn in a managed out-of-process worker")
+    if os.environ.get("FAKE_MANAGED_NEARLINE") == "1":
+        # the near-miss table: a real option that LOOKS like the flag, and the word
+        # itself in prose. An exact-token check says NO; a substring check ships the
+        # flag onto a CLI that would refuse it at argparse.
+        print("  --managed-x             unrelated experimental switch")
+        print("  Notes: managed turns are tracked by the runner either way.")
     if os.environ.get("FAKE_DT_PROBE_FAIL") == "1":
         sys.exit(3)     # an UNRELIABLE table: it printed the list, THEN died. A
     sys.exit(0)         # probe that trusts stdout without the exit code would
