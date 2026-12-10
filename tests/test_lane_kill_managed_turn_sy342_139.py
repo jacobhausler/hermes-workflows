@@ -57,18 +57,34 @@ Legs:
      CHANGELOG (no other entry can trip or satisfy the pin — HOLD
      7582165292 B1), and an unlocatable folded entry reddens the leg rather
      than passing vacuously;
-  K7 (est-sy342.147 FU-2) the gateway-absent face: a dial that proves no
-     endpoint answers is claimed as "not proven ended", never as a live drain
-     (the re-drive gate's F4 draws the same distinction — an open row under an
-     absent gateway may be a fossil the dead CLI left);
+  K7 (est-sy342.147 FU-2, renamed key by est-sy342.154 FU-D) the gateway-absent
+     face: a dial that proves no endpoint answers is claimed as "not proven
+     ended", never as a live drain (the re-drive gate's F4 draws the same
+     distinction — an open row under an absent gateway may be a fossil the dead
+     CLI left). The record key is `endpoint_absent`: it names only the absence
+     the dial proved; `gateway_absent` stays the gate's absence-PLUS-staleness
+     pass proof (one meaning per key);
   K8 (est-sy342.147 FU-4) a raising dial never uncommits the kill: the
-     lane-kill site carries the same guard the wall-kill site already has.
+     lane-kill site carries the same guard the wall-kill site already has;
+  K9 (est-sy342.154 FU-A) the proven-absent stamp's predicate width: an EMPTY
+     cancel receipt ({} or None, the shape _turn_dial's `res or {}` produces)
+     proves nothing and must stamp no absence and claim no drain — only the
+     endpoint field answering False earns endpoint_absent;
+  K10 (est-sy342.154 FU-C) the two tree_kill sites inside the #61 completeness
+     gate (_account_tree) carry the same guard, forced at both the proven-dead
+     and the stuck face, with a control run pinning the guarded sites still
+     dial;
+  K6b (est-sy342.154 FU-1/FU-2) the K6 locator's scoping self-tested on
+     synthetic changelogs: sibling exclusion, banned-phrase exclusion, the
+     miss detail (never a whole-file fallback), root-scoped post-fold reads,
+     and the documented blank-line split of a folded bullet.
 """
 import json
 import os
 import shutil
 import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -81,6 +97,11 @@ sys.path.insert(0, str(ROOT))
 import wf  # noqa: E402
 
 FAILS = []
+
+# Sentinel for FakeGateway's `receipt` override (leg K9): absent means the
+# verb answers with its normal session report; a passed value is returned
+# verbatim after the dials are recorded — the empty-receipt face.
+_NO_RECEIPT_OVERRIDE = object()
 
 DDL = ("create table if not exists sessions (id text primary key,"
        " title text, model text, billing_provider text,"
@@ -185,12 +206,16 @@ class FakeGateway:
     SCHEMA = "wake-native-admission/v1"
     CANCEL_SCHEMA = "wake-native-cancel/v1"
 
-    def __init__(self, db, settle=True, reason="readback_idle", endpoint=True):
+    def __init__(self, db, settle=True, reason="readback_idle", endpoint=True,
+                 receipt=_NO_RECEIPT_OVERRIDE):
         self.db, self.settle, self.reason = Path(db), settle, reason
         # wake_native's absent-gateway shape: discover() found nothing, every
         # session comes back unresolved with reason no_endpoint, and the report
         # itself answers `endpoint: False` (K7).
         self.endpoint = endpoint
+        # K9 (est-sy342.154 FU-A): the empty-receipt face — the verb saw the
+        # entries and brought back {} (or None) and nothing else.
+        self.receipt = receipt
         self.dials, self.budgets = [], []
 
     def deliver(self, sid, text, tid, home):
@@ -198,9 +223,12 @@ class FakeGateway:
 
     def cancel_attempts(self, entries, home, budget_s=None):
         self.budgets.append(budget_s)
-        sess = []
         for e in entries:
             self.dials.append(e.get("session_id"))
+        if self.receipt is not _NO_RECEIPT_OVERRIDE:
+            return self.receipt
+        sess = []
+        for e in entries:
             if self.settle:
                 c = sqlite3.connect(str(self.db), timeout=2.0)
                 c.execute("update sessions set ended_at=? where id=? and ended_at is null",
@@ -221,9 +249,11 @@ def setup(home, with_db=True, extra_env=None):
     home = Path(home)
     home.mkdir(parents=True, exist_ok=True)
     run = home / "workflows" / "k1"
-    (run / "nodes").mkdir(parents=True)
-    (run / "gates").mkdir()
-    (run / "kill").mkdir()
+    # exist_ok: K9/K10 re-setup inside one leg to get a fresh meta between
+    # sub-runs (the tracked-pid set lives in meta memory)
+    (run / "nodes").mkdir(parents=True, exist_ok=True)
+    (run / "gates").mkdir(exist_ok=True)
+    (run / "kill").mkdir(exist_ok=True)
     (run / "run.json").write_text(json.dumps({"name": "k1", "node_timeout": 30,
                                               "started": "2099-01-01T00:00:00+00:00"}))
     binp = home / "fake_cli.py"
@@ -355,8 +385,11 @@ def row_K3_no_authority(home):
 def row_K5_mirror_is_not_proof(home):
     """The no-channel face: the authority is there (state.db) but the cancel
     channel is not. Nothing is dialled and nothing is stamped — the row stays
-    open — so the record has to say the turn is DRAINING and name the missing
-    receipt, instead of the pre-fix `killed` that implied the lane had ended."""
+    open. Est-sy342.147 stopped the pre-fix `killed` from implying the lane had
+    ended; est-sy342.154 FU-B corrects the claim IT makes: nothing was dialled
+    or proven here, so the honest statement is NOT PROVEN ENDED, naming the
+    missing receipt — never a live drain (the drain wording belongs to a face
+    whose report spoke, leg K2)."""
     home, run, db, meta = setup(home)
     global _META
     _META = meta
@@ -371,8 +404,11 @@ def row_K5_mirror_is_not_proof(home):
     check("K5 with no channel the row is NOT stamped by the runner (no proof, no "
           "stamp — the honest shape of a turn nobody settled)",
           get_row(db, title)[0] is None, repr(get_row(db, title)))
-    check("K5 the error text still says the turn is draining",
-          "still draining" in (rec.get("error") or ""), json.dumps(rec.get("error")))
+    err5 = rec.get("error") or ""
+    check("K5 the error text claims the end NOT PROVEN, never a drain (est-sy342.154 FU-B: RED at origin/main — this face said 'gateway turn still draining' although nothing was dialled or proven)",
+          "not proven ended" in err5 and "still draining" not in err5
+          and "no gateway endpoint" not in err5 and "no cancel receipt" in err5,
+          json.dumps(err5))
 
 
 def row_K4_core_worker(home):
@@ -437,20 +473,36 @@ def row_K4_core_worker(home):
           rec.get("error_class") == "killed", json.dumps(rec.get("error_class")))
 
 
-def _k6_shipped_962_text():
+def _k6_shipped_962_text(text=None, root=None):
     """(text, miss_detail) — the shipped #962 entry ALONE: the live fragment
     while it exists, else the folded CHANGELOG.md bullet(s) carrying both
     '(est-sy342.139)' and 'xfail leg'. The post-fold scoping is the HOLD
     7582165292 B1 cure: reading the whole changelog let the folded #968 entry
     itself trip the banned-phrase check, and let ANY later entry satisfy the
     re-measure check. text is None only when the folded entry cannot be
-    located — the leg then FAILS with the detail, never passes vacuously."""
-    frag = ROOT / "changelog.d" / "962.md"
-    if frag.exists():
-        return frag.read_text(), None
+    located — the leg then FAILS with the detail, never passes vacuously.
+
+    est-sy342.154 FU-1: `text` forces the scan on a caller-supplied
+    CHANGELOG body and `root` re-anchors the fragment/CHANGELOG lookups, so
+    leg K6b can self-test the scoping on synthetic trees (the shipped
+    behavior at the defaults is byte-identical). FU-2 robustness note: the
+    fold renders a blank fragment line as whitespace-only, and the
+    continuation test below requires line.strip(), so a folded #962 entry
+    HAND-EDITED into two paragraphs SPLITS at the blank line and only the
+    first paragraph is read. Today's fragment is one paragraph, and a split
+    that strands a locator or claim word turns the leg RED with a miss
+    detail or a failed re-measure check — loud, never a vacuous pass; leg
+    K6b pins this truncation shape.
+    """
+    root = Path(root) if root is not None else ROOT
+    if text is None:
+        frag = root / "changelog.d" / "962.md"
+        if frag.exists():
+            return frag.read_text(), None
+        text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     blocks = []
     cur = []
-    for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+    for line in text.splitlines():
         if line[:2] in ("- ", "* "):
             if cur:
                 blocks.append("\n".join(cur))
@@ -501,13 +553,69 @@ def row_K6_docs_truth(home):
           norm[norm.find("xfail leg"):][:200])
 
 
-def row_K7_gateway_absent_wording(home):
-    """FU-2 (est-sy342.147): the gateway-absent face. wake_native's no-endpoint
-    shape (endpoint: False, every session unresolved with reason no_endpoint)
-    PROVES no owner process answers — the same proof the re-drive gate's F4
-    (wf.py `_owner_turn_gate`) skips on. A killed lane's open row under an
-    absent gateway may be a fossil the dead CLI left, so the record must claim
-    the end NOT PROVEN, never a live drain."""
+def row_K6b_locator_scope(home):
+    """FU-1 + FU-2 (est-sy342.154): the locator's scoping, self-tested. On the
+    unfolded tree and the plain fold, mutant mB (the locator without the
+    (est-sy342.139) conjunct) and mutant mA (whole-CHANGELOG fallback on a
+    miss) both stayed green — only a reviewer editing the real CHANGELOG by
+    hand caught them. This leg feeds SYNTHETIC changelogs through the same
+    code the shipped leg uses and forces each scoping claim: (1) a sibling
+    carrying the locator words plus the re-measure words but not the bead id
+    is EXCLUDED (mB dies here); (2) the banned phrase in a sibling is IGNORED
+    (any match-broadening dies here); (3) no #962 bullet at all yields the
+    MISS detail, not the whole file (mA dies here); (4) the post-fold branch
+    reads the CHANGELOG.md under the ROOT IT IS GIVEN (a root-ignoring
+    fallback dies on the nonce); (5) FU-2: a fold-blank line (rendered
+    two spaces) inside the bullet SPLITS it — only the first paragraph is
+    read, so a hand-edited two-paragraph folded entry strands the words past
+    the blank and the shipped leg goes red loudly rather than reading half a
+    bullet vacuously (the lenient-continuation mutant dies here)."""
+    header = "# Changelog\n\n## 99.0.0 - synthetic\n\n"
+    real = ("- Real (est-sy342.139) nonce-k6b-7f3a: the xfail leg documents the\n"
+            "  core gap and is re-measured when core changes.\n")
+    sib_mB = ("- Sibling mB (est-sy342.7): the xfail leg needs its own re-measure note.\n")
+    sib_banned = ("- Sibling banned (est-sy342.8): this leg reddens the moment core makes it pass.\n")
+    body_a = header + real + sib_mB + sib_banned
+    text_a, miss_a = _k6_shipped_962_text(text=body_a)
+    check("K6b the locator hits the #962 bullet and EXCLUDES a sibling carrying the locator+re-measure words without the bead id (RED under mutant mB: dropping the (est-sy342.139) conjunct lets the sibling in)",
+          miss_a is None and isinstance(text_a, str)
+          and "nonce-k6b-7f3a" in text_a and "est-sy342.7" not in text_a,
+          json.dumps({"miss": miss_a, "text": (text_a or "")[:200]}))
+    check("K6b the banned phrase in a sibling is IGNORED — the returned text is scoped to the located entry (RED under any matcher that widens past the locator conjuncts)",
+          "reddens the moment core makes it pass" not in " ".join((text_a or "").split()).lower(),
+          json.dumps((text_a or "")[:200]))
+    text_b, miss_b = _k6_shipped_962_text(text=header + sib_mB + sib_banned)
+    check("K6b a changelog with no #962 bullet yields the MISS detail naming the locator, never the whole file (RED under mutant mA: a whole-CHANGELOG fallback on a miss re-opens HOLD 7582165292 B1)",
+          text_b is None and isinstance(miss_b, str) and "est-sy342.139" in miss_b,
+          json.dumps({"text": (text_b or "")[:120], "miss": (miss_b or "")[:160]}))
+    fold_root = Path(home) / "fold"
+    (fold_root / "changelog.d").mkdir(parents=True)     # no 962.md: the post-fold shape
+    (fold_root / "CHANGELOG.md").write_text(body_a, encoding="utf-8")
+    text_c, miss_c = _k6_shipped_962_text(root=fold_root)
+    check("K6b the post-fold branch reads the CHANGELOG.md under the GIVEN root (RED if the scan ignores `root` and re-anchored lookups drift to the real repo tree — the synthetic nonce proves the read)",
+          miss_c is None and "nonce-k6b-7f3a" in (text_c or "")
+          and "est-sy342.7" not in text_c,
+          json.dumps({"miss": miss_c, "text": (text_c or "")[:160]}))
+    split = (header + "- Real (est-sy342.139): the xfail leg documents the core gap.\n"
+             "  \n"
+             "  RE-MEASURE when core changes nonce-k6b-7f3d.\n")
+    text_d, miss_d = _k6_shipped_962_text(text=split)
+    check("K6b a fold-blank line (two spaces) inside the bullet SPLITS it — only the first paragraph is read, documenting why the folded #962 entry must stay one paragraph (RED under a lenient-continuation mutant; under a stranding hand-edit the shipped leg fails its re-measure check, loud, not vacuous)",
+          miss_d is None and isinstance(text_d, str) and "core gap" in text_d
+          and "nonce-k6b-7f3d" not in text_d,
+          json.dumps({"miss": miss_d, "text": (text_d or "")[:200]}))
+
+
+def row_K7_endpoint_absent_wording(home):
+    """FU-2 (est-sy342.147) + FU-D (est-sy342.154): the gateway-absent face.
+    wake_native's no-endpoint shape (endpoint: False, every session unresolved
+    with reason no_endpoint) PROVES no owner process answers — the same proof
+    the re-drive gate's F4 (wf.py `_owner_turn_gate`) skips on. A killed lane's
+    open row under an absent gateway may be a fossil the dead CLI left, so the
+    record must claim the end NOT PROVEN, never a live drain. FU-D renamed the
+    record key to `endpoint_absent`: it claims the absence the dial itself
+    proved, while `gateway_absent` names only the gate's stronger
+    absence-PLUS-staleness pass proof."""
     home, run, db, meta = setup(home)
     global _META
     _META = meta
@@ -518,8 +626,9 @@ def row_K7_gateway_absent_wording(home):
         rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
     dr = rec.get("turn_draining") or {}
     err = rec.get("error") or ""
-    check("K7 an endpoint:False dial stamps the claim gateway_absent and still names the no_endpoint reason (RED at origin/main: the face is indistinguishable from a live drain)",
-          dr.get("gateway_absent") is True and dr.get("reasons") == ["no_endpoint"]
+    check("K7 an endpoint:False dial stamps the claim endpoint_absent (est-sy342.154 FU-D: one meaning per key; RED at origin/main: the record reused the gate's gateway_absent name) and still names the no_endpoint reason (RED at origin/main: the face is indistinguishable from a live drain)",
+          dr.get("endpoint_absent") is True and "gateway_absent" not in dr
+          and dr.get("reasons") == ["no_endpoint"]
           and dr.get("dial") == [title], json.dumps(dr))
     check("K7 the error text words the claim 'not proven ended' and does NOT say the turn is draining (RED at origin/main: it says still draining)",
           "not proven ended" in err and "still draining" not in err,
@@ -563,11 +672,138 @@ def row_K8_dial_raise_never_uncommits(home):
               json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")}))
 
 
+def row_K9_empty_receipt_is_not_proof(home):
+    """FU-A (est-sy342.154): width pin on the proven-absent predicate.
+    `_turn_dial` maps a None cancel to {} (`res or {}`), so an empty receipt
+    reaches the record's stamp check as {} — indistinguishable from a report
+    that carries no endpoint field at all. The stamp must key on the ENDPOINT
+    field ANSWERING `False`: an empty receipt proves nothing, so it claims
+    neither an absence (no endpoint_absent stamp) nor a drain (the FU-B
+    no-cancel-receipt wording), only that the receipt is missing. Both faces:
+    a cancel_attempts that returns {} and one that returns None. Without this
+    leg the `is False` predicate width is unpinned — a mutant reading "no
+    endpoint key" as "endpoint: False" stays green on every other leg."""
+    global _META
+    for receipt in ({}, None):
+        tag = "dict" if isinstance(receipt, dict) else "None"
+        home, run, db, meta = setup(home)
+        _META = meta
+        title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+        put_row(db, title, sid)
+        gw = FakeGateway(db, settle=False, reason="transport_error",
+                         receipt=receipt)
+        # clear the previous sub-run's kill marker: a marker standing at entry
+        # would take run_child's pre-spawn branch and never reach the site
+        (run / "kill" / "n1.json").unlink(missing_ok=True)
+        with patch.object(wf, "_WAKE_NATIVE", gw), patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+            rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
+        dr = rec.get("turn_draining") or {}
+        err = rec.get("error") or ""
+        check(f"K9[{tag}] the dial reaches the verb and an empty receipt is reported as the missing proof it is",
+              gw.dials == [sid] and dr.get("reasons") == ["no_cancel_receipt"]
+              and dr.get("sessions") == [] and dr.get("dial") == [title],
+              json.dumps({"dials": gw.dials, "dr": dr}))
+        check(f"K9[{tag}] an empty receipt stamps NO absence claim (RED under an is-not-True / key-absence mutant: the stamp would read the missing endpoint field as proof it answered False)",
+              "endpoint_absent" not in dr and "gateway_absent" not in dr,
+              json.dumps(dr))
+        check(f"K9[{tag}] the wording on this face is the missing-receipt claim, not a drain and not the proven-absent claim",
+              "not proven ended" in err and "still draining" not in err
+              and "no gateway endpoint" not in err and "no cancel receipt" in err,
+              json.dumps(err))
+        check(f"K9[{tag}] an unsettled empty receipt leaves the row open and the death keeps its class",
+              get_row(db, title)[0] is None and rec.get("status") == "failed"
+              and rec.get("error_class") == "killed",
+              json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
+
+
+def row_K10_account_tree_sites_guarded(home):
+    """FU-C (est-sy342.154): the two tree_kill sites inside the #61
+    completeness gate (`_account_tree`) dialled UNGUARDED — the same shape
+    FU-4 cured at the lane-kill site (leg K8). Force the dial seam to raise
+    at both faces that reach a site (proven-dead, stuck), driving the gate
+    itself; the RuntimeError must not escape and the kill verdict must be
+    byte-faithful to the un-raised shape. A control run with the real dial
+    pins the sites are live — a guard must never hide a removed call (the
+    leg-K3-of-the-wallkill-file contract, drawn for the guards)."""
+    global _META
+    home, run, db, meta = setup(home)
+    _META = meta
+    title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+    (run / "nodes" / "n1.json").write_text(json.dumps(
+        {"status": "running", "skey": "wf:k1:n1", "profile_home": str(home)}))
+
+    def _boom(*a, **k):
+        raise RuntimeError("probe: the dial blew up at the tree_kill site")
+
+    outs = {}
+    for face in ("dead", "stuck"):
+        # fresh meta per face: the tracked-pid set is run-memory and a reaped
+        # face-1 child would otherwise fail the face-2 pgid walk closed
+        home, run, db, meta = setup(home)
+        _META = meta
+        put_row(db, title, sid)
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                 start_new_session=True)
+        with patch.object(wf, "_WAKE_NATIVE", FakeGateway(db, settle=True)), \
+             patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+             patch.object(wf, "_turn_dial", _boom), \
+             patch.object(wf, "_tree_quiesce",
+                          lambda known, pgid, hold, proof, _f=face, _c=child.pid:
+                          (_f, [_c])):
+            raised, verdict = None, "ESCAPED"
+            try:
+                verdict = wf._account_tree(meta, {"id": "n1"}, None, 0, child.pid,
+                                           set(), False)
+            except RuntimeError as e:
+                raised = e
+        outs[face] = (raised, verdict)
+        child.kill()
+        child.wait()
+    for face in ("dead", "stuck"):
+        raised, verdict = outs[face]
+        check(f"K10[{face}] a raising dial never escapes the tree_kill site (RED at origin/main: the unguarded site propagates the RuntimeError out of the completeness gate)",
+              raised is None, repr(raised))
+        if face == "dead":
+            check(f"K10[{face}] the guard changes no verdict: the proven-dead face still fails the exit-0 record and names the descendants",
+                  isinstance(verdict, tuple) and verdict[0] == "failed"
+                  and verdict[1].get("tree_proof") == "dead"
+                  and isinstance(verdict[1].get("tree_descendants"), list)
+                  and len(verdict[1]["tree_descendants"]) >= 1,
+                  json.dumps(verdict, default=str)[:300])
+        else:
+            check(f"K10[{face}] the guard changes no verdict: the stuck face still fails typed left_live_descendants",
+                  isinstance(verdict, tuple) and verdict[0] == "fail"
+                  and (verdict[1] or {}).get("error_class") == "left_live_descendants",
+                  json.dumps(verdict, default=str)[:300])
+    # control: without the boom the gate still dials this lane's row and
+    # stamps the verdict — the guard never silences the live dial.
+    home, run, db, meta = setup(home)
+    _META = meta
+    put_row(db, title, sid)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                             start_new_session=True)
+    gw = FakeGateway(db, settle=True)
+    with patch.object(wf, "_WAKE_NATIVE", gw), patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "_tree_quiesce",
+                      lambda known, pgid, hold, proof, _c=child.pid: ("dead", [_c])):
+        wf._account_tree(meta, {"id": "n1"}, None, 0, child.pid, set(), False)
+    child.kill()
+    child.wait()
+    check("K10 control the guarded sites still dial: one node.turn_cancel why=tree_kill naming this lane's title (a guard must not hide a dead call)",
+          gw.dials == [sid]
+          and [(e.get("why"), e.get("dialed")) for e in events(run, "node.turn_cancel")]
+              == [("tree_kill", [title])],
+          json.dumps({"dials": gw.dials}) + " " + json.dumps(events(run, "node.turn_cancel"))[:200])
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
                row_K5_mirror_is_not_proof, row_K4_core_worker,
-               row_K6_docs_truth, row_K7_gateway_absent_wording,
-               row_K8_dial_raise_never_uncommits):
+               row_K6_docs_truth, row_K7_endpoint_absent_wording,
+               row_K8_dial_raise_never_uncommits,
+               row_K6b_locator_scope,
+               row_K9_empty_receipt_is_not_proof,
+               row_K10_account_tree_sites_guarded):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")

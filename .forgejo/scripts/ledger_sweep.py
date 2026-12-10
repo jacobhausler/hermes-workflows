@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Print the ledger-ledger versions the forge still holds for NAME, oldest page first.
+"""Print the ledger versions the forge still holds for NAME, oldest page first.
 
 est-mwm7b.1 F3: the forge's package-version list is paged, and one page is the
 forge's page size, not the size of the store — so fetch pages until one comes
@@ -13,17 +13,25 @@ naming the URL and ends the sweep with what it has, as main's `|| exit 0` did:
 a dead forge is not a CI failure, it is a ledger nobody sweeps — but it is not
 allowed to be invisible either. The DELETE legs stay in the workflow, which is
 where the forge token is already scoped.
+
+The list token arrives in the environment under TOKEN_ENV and has no argv
+channel at all: /proc/<pid>/cmdline is readable by every same-uid process for
+the helper's whole life (est-mwm7b.13 MERGE-2).
 """
 # ruff: allow
 import argparse
 import json
+import os
 import sys
 import urllib.request
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 MAX_AGE_S = 86400
 PAGE_LIMIT = 50
 MAX_PAGES = 30
+# The env name the sweep step exports the forge token under (its `FJ`).
+TOKEN_ENV = "FJ"
 
 
 def _created(row):
@@ -62,7 +70,11 @@ def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
     exact-name rows. A page that cannot be read prints one stderr line naming
     the URL and re-raises: a dead route is visible in the job log, and the
     sweep still fails open."""
-    url = f"{api.rstrip('/')}?type=generic&q={name}&page={page}&limit={limit}"
+    # q is percent-encoded: harmless for the constant name today, and the seam
+    # where a name from config could otherwise reshape the query
+    # (est-mwm7b.13 MERGE-3).
+    url = (f"{api.rstrip('/')}?type=generic&q={quote(name, safe='')}"
+           f"&page={page}&limit={limit}")
     req = urllib.request.Request(url)
     if token:
         req.add_header("Authorization", f"token {token}")
@@ -76,10 +88,10 @@ def _fetch_page(api, name, page, token=None, limit=PAGE_LIMIT):
 
 def stale_versions(fetcher, name, now=None, max_pages=MAX_PAGES):
     """Versions to drop, paging `fetcher(page) -> rows` until a page comes back
-    empty. Deduplicated by version string, so a forge that ignores the `page`
-    parameter terminates on the repeated page instead of looping forever;
-    `max_pages` is the outer bound, and reaching it warns instead of silently
-    under-reporting."""
+    empty or is not a list at all. Deduplicated by version string, so a forge that
+    ignores the `page` parameter terminates on the repeated page instead of looping
+    forever; `max_pages` is the outer bound, and reaching it warns instead of
+    silently under-reporting."""
     now = datetime.now(timezone.utc) if now is None else now
     seen, out = set(), []
     for page in range(1, max_pages + 1):
@@ -87,6 +99,14 @@ def stale_versions(fetcher, name, now=None, max_pages=MAX_PAGES):
             rows = fetcher(page)
         except (OSError, ValueError):
             break
+        if not isinstance(rows, list):
+            # A page that is not a list is not the list: an error route answering
+            # 200 with {"message": …} would otherwise be paged to the bound and
+            # reported with the long-store warning, as if the store were merely
+            # big. Stop on the spot, visibly (est-mwm7b.13 MERGE-3).
+            print(f"ledger_sweep: page {page} answered a non-list body "
+                  f"({type(rows).__name__}); the sweep stops here", file=sys.stderr)
+            return out
         if not rows:
             return out
         for ver in stale(rows, name, now):
@@ -104,10 +124,10 @@ def main(argv=None, fetcher=None, now=None, out=None):
     ap.add_argument("--api", required=True,
                     help="the forge's package base, $SERVER/api/v1/packages/<owner>")
     ap.add_argument("--name", required=True, help="the ledger package name")
-    ap.add_argument("--token", help="the forge token for the list call (the workflow's $FJ)")
-    args = ap.parse_args(argv)
+    args = ap.parse_args(argv)  # no --token option: the token rides TOKEN_ENV
     if fetcher is None:
-        fetcher = lambda page: _fetch_page(args.api, args.name, page, args.token)  # noqa: E731
+        fetcher = lambda page: _fetch_page(args.api, args.name, page,  # noqa: E731
+                                           os.environ.get(TOKEN_ENV))
     print("\n".join(stale_versions(fetcher, args.name, now)), file=out or sys.stdout)
     return 0
 
