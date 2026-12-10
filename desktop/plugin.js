@@ -3294,7 +3294,9 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // instead of hard-clipping at the divider (24 D3).
   `[data-wf-width="narrow"] .wf-fleet-title { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: break-word; line-height: 1.3; }\n` +
   `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +
+  // The fact takes only what the status word leaves (basis 0): the word keeps
+  // its full width, and gives ground only when it alone overflows the row.
+  `.wf-fleet-fact > .wf-fleet-run { flex: 1 1 0; }\n` +
   // Compact: the open square is hidden, so its 44px track goes with it — the
   // trailing › sits flush at the content edge instead of 58px inside it.
   `[data-wf-width="compact"] .wf-fleet-grid { grid-template-columns: auto; column-gap: 0; }\n` +
