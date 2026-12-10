@@ -39,6 +39,12 @@ live gateway, no listeners):
      the cache-set all happen under one lock, so a caller that arrives while a
      read is in flight waits and is handed the same text;
   H. a 3-ITEM FAN-OUT (the other concurrent shape): same law, same single read;
+  G2/H2 (est-sy342.139 FU-B). the same two concurrent shapes with
+     `display_title` set — the path that takes the ONE read at the PLAN site,
+     outside the managed decision's own lock: still ONE `chat --help` for the
+     whole runner. These are the pin for the helper's own `_CLI_HELP_LOCK`
+     (legs G/H cannot see it: under `lock_probe_only` — the helper's lock
+     nullcontext, the decision lock kept — they stay green and G2/H2 read 3/3);
   I. the near-miss table (`--managed-x` plus the word "managed" in prose, no
      exact token) -> NO flag: the check is exact-token, never a substring;
   J. the runner EVENT for the probe (dispatch.managed_probe) is written ONCE
@@ -78,7 +84,7 @@ FAILED = []
 SWITCH_KEYS = ("FAKE_MANAGED_CAP", "FAKE_DT_PROBE_FAIL", "FAKE_DT_PROBE_HANG",
                "FAKE_ARGV_LOG", "FAKE_DT_PROBE_LOG", "WORKFLOW_CHILD_MANAGED",
                "HERMES_HOME", "WF_RUNS_ROOT", "FAKE_LOG", "WORKFLOW_DOOR",
-               "FAKE_MANAGED_NEARLINE", "FAKE_DT_PROBE_MS")
+               "FAKE_MANAGED_NEARLINE", "FAKE_DT_PROBE_MS", "FAKE_DT_CAP")
 
 
 def check(ok, msg, detail=""):
@@ -378,6 +384,48 @@ check(all("--managed" in l for l in _lines),
       "H: all three fan-item argvs carry the flag", [mask(l) for l in _lines])
 check(_probes == 1,
       "H/H2: a THREE-ITEM FAN-OUT = ONE `chat --help` (same single read)", _probes)
+
+# ---- G2/H2 (est-sy342.139 FU-B): the SAME shapes on the DISPLAY-TITLE path ----
+# G and H pin the ONE read through the managed decision, and that decision owns a
+# lock of its own (the check-set-and-stamp at `_child_managed_requested`). The
+# display-title answer is taken at the plan site, OUTSIDE that lock, so its only
+# serialization is the helper's own `_CLI_HELP_LOCK`. Under the `lock_probe_only`
+# mutant — the helper's lock replaced by a nullcontext, the managed-decision lock
+# kept — legs G and H stay green (the decision lock still admits one reader) while
+# the race probe reads 3/3 here: three threads reach the plan site, each finds the
+# memo empty, each starts the 700 ms read. These two legs are the pin for the
+# helper's own lock on that path (FAKE_DT_CAP=1 advertises the pair,
+# FAKE_DT_PROBE_MS holds the read open across the wave).
+_rdir, _lines, _probes, _p = run_shape(
+    "managed71-dt-parallel",
+    [{"id": f"r{i}", "type": "agent", "goal": f"GOAL-DTR{i}", "display_title": f"label-r{i}"}
+     for i in (1, 2, 3)],
+    {"FAKE_MANAGED_CAP": "1", "FAKE_DT_CAP": "1", "FAKE_DT_PROBE_MS": "700"})
+check(len(_lines) == 3, "G2: all three labelled parallel roots spawned",
+      (_p.returncode, len(_lines)))
+check(all("--display-title" in l for l in _lines),
+      "G2: all three concurrent argvs carry the pair (the cached answer served "
+      "every root)", [mask(l)[-4:] for l in _lines])
+check(_probes == 1,
+      "G2/FU-B: THREE PARALLEL LABELLED SPAWNS = ONE `chat --help` (the helper's "
+      "own lock, not the managed decision's)", _probes)
+
+_rdir, _lines, _probes, _p = run_shape(
+    "managed71-dt-fan",
+    [{"id": "fan", "type": "agent", "goal": "GOAL-DTF", "display_title": "label-fan",
+      "fanout": {"items": [{"goal": f"GOAL-DTF-{i}"} for i in (1, 2, 3)],
+                 "quorum_mode": "all"}}],
+    {"FAKE_MANAGED_CAP": "1", "FAKE_DT_CAP": "1", "FAKE_DT_PROBE_MS": "700"})
+check(len(_lines) == 3, "H2: all three labelled fan items spawned",
+      (_p.returncode, len(_lines)))
+# `display_title` is a NODE field (a fan item carries no label of its own), so
+# every item of the labelled fan node rides the same pair — the label law is the
+# gateway's fresh-only stamp, the probe-count law is what this leg pins.
+check(all("--display-title" in l for l in _lines),
+      "H2: all three labelled fan-item argvs carry the pair", [mask(l)[-4:] for l in _lines])
+check(_probes == 1,
+      "H2/FU-B: a THREE-ITEM LABELLED FAN-OUT = ONE `chat --help` (same lock, "
+      "display-title face)", _probes)
 
 # ---- I: the near-miss table — exact token, never a substring ----
 run, cap, pl, meta = setup()

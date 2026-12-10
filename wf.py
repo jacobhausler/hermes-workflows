@@ -7168,7 +7168,8 @@ _RESUME_STRIPPED_FLAGS = ("--max-turns", "--run-budget", "--reasoning",
 
 def _titled_session_row_read(title, home=None):
     """(exists, transient_failure): the tri-state row-existence evidence of
-    `_titled_session_row_exists` PLUS the reason a None happened, read from
+    the resume-face strip (bd_2026-11-13-aryh) PLUS the reason a None
+    happened, read from
     THIS read's own exception. `transient_failure` is True only when the
     raise is real lock contention (`_sqlite_error_is_final` law — the same
     classifier every state.db ladder uses); every deterministic shape
@@ -7177,7 +7178,14 @@ def _titled_session_row_read(title, home=None):
     SECOND connect running the proxy query `select 1 from sessions limit 0`
     — blind to the shape its own read hits: a `sessions` table without a
     `title` column passes the proxy and paid the 0.2 s re-probe for a
-    deterministic `no such column`. One read, no second connect."""
+    deterministic `no such column`. One read, no second connect.
+    est-sy342.140 FU-3: the one-call wrapper `_titled_session_row_exists`
+    is deleted (zero production callers; the fold itself is the interpreter).
+    A zero-message row COUNTS: the titled-create convoy lands server-side
+    after the client gave up (core branch fix/titled-create-convoy-retry
+    field data), and that is exactly the row the next spawn re-enters — the
+    DECISION is the fold's, not this probe's (est-orcj9.596). The WHY behind
+    a None (final vs lock) is this tuple's second half."""
     if not title:
         return None, False
     import sqlite3
@@ -7197,22 +7205,6 @@ def _titled_session_row_read(title, home=None):
         return None, not _sqlite_error_is_final(e)
     except Exception:
         return None, False
-
-
-def _titled_session_row_exists(title, home=None):
-    """Row-existence evidence for the resume-face strip (bd_2026-11-13-aryh):
-    True when the exact `--continue <title>` key already has a sessions row,
-    False when it has none, None when the evidence is unavailable (missing db,
-    unreadable db, query failure). A zero-message row COUNTS: the titled-create
-    convoy lands server-side after the client gave up (core branch
-    fix/titled-create-convoy-retry field data), and that is exactly the row the
-    next spawn re-enters. Three-state on purpose: the DECISION is the fold's, not
-    this probe's — _resume_face_strip_evidence reads every candidate home and
-    interprets (est-orcj9.596): a missing db is definitive no-row, a present-but-
-    unreadable one is unknown, and the caller fails CLOSED on unknown only where
-    its run's spawn-ledger proves a prior dispatch of the skey. The WHY behind a
-    None (final vs lock) rides `_titled_session_row_read`."""
-    return _titled_session_row_read(title, home)[0]
 
 
 # est-orcj9.596: one bounded re-read of a present-but-unreadable db. The filed
@@ -9106,8 +9098,10 @@ def _owner_turn_cancel_s(meta):
 # database` (SQLITE_READONLY_ROLLBACK, errorcode 776): rollback recovery
 # needs to write and a ro connection cannot, so the raise is deterministic
 # and final at the first read (pre-#944 paid the full 12; S12/S12c pin the
-# message and the shape). The raise is universal across sqlite builds —
-# recovery must write, and no ro connection can; a journal whose header was
+# message and the shape). It is the documented SQLite case — the rescode
+# exists precisely for a hot journal that needs rollback while the
+# database reads read-only — so no per-build verification is owed; a
+# journal whose header was
 # never synced is NOT hot — invisible to every reader, it reads normally);
 # every other error — no such table, no such column, unable to open
 # database file (absent-permission or missing), file is not a database —
@@ -9154,8 +9148,8 @@ def _lane_turn_rows(skey, home=None):
         # deterministic raise — including a ro reader's failed hot-journal
         # recovery, `attempt to write a readonly database`
         # (SQLITE_READONLY_ROLLBACK; pre-#944 paid 12 sleeps on it; S12
-        # pins the message, S12c the real fixture — the raise is universal
-        # across sqlite builds: a hot journal forces recovery, which a ro
+        # pins the message, S12c the real fixture — a documented
+        # SQLite case: a hot journal forces recovery, which a ro
         # connection cannot write; a journal whose header was never synced
         # is not hot and reads normally) — stops at the first read. A
         # momentary lock is NOT the absence of the authority:
@@ -12312,32 +12306,45 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     eclass, marker = _classify_rc_output(out)
 
     def _f2_real_error_print(cap):
-        # est-sy342.126 FU-A: the rc-unobservable demotion needs core's REAL
-        # death print, not a quote of one. rc is unobservable here, so the
-        # capture is the only evidence — and _typed_trailing_death FALLS BACK
-        # to the last line when no `Error:` line exists, so a SUCCESS capture
-        # that quotes both disconnect clauses gets typed as a death under that
-        # fallback (the review's S5: a reply's closing line quoting the
-        # sentence; S6: a quote inside the node's own fenced answer, typed
-        # after an unrelated `Error:` banner). Reuse the trailing-block rules:
-        # require err_i >= 0 (a real `Error: ` print — core's rc=1 face always
-        # emits one and it is never inside the answer) and the typed line
-        # OUTSIDE the last fenced block (a line inside it is the answer).
+        # est-sy342.126 FU-A (sibling classes per est-sy342.135 item 4): the
+        # rc-unobservable demotion needs core's REAL death print, not a quote
+        # of one, and it returns the death's OWN class. rc is unobservable
+        # here, so the capture is the only evidence — and _typed_trailing_death
+        # FALLS BACK to the last line when no `Error:` line exists, so a SUCCESS
+        # capture that quotes both disconnect clauses gets typed as a death
+        # under that fallback (the review's S5: a reply's closing line quoting
+        # the sentence; S6: a quote inside the node's own fenced answer, typed
+        # after an unrelated `Error:` banner). est-sy342.119 FU-4/#950 covered
+        # only viewer_disconnect, and the same done/schema coercion launders the
+        # sibling words the trailing block types — the NOT_SENT print and the
+        # resume-policy refusal — so the gate returns WHICHEVER class the print
+        # carries; the caller matches it against the classifier's own verdict
+        # before anything may demote, so an earlier quote can never outrank a
+        # later machine marker (N4 holds). The exact rules, est-sy342.135:
+        # (a) the capture must carry a real `Error: ` print — core's rc=1 face
+        #     always emits one and it is never inside the answer;
+        # (b) exact (item 1, probe s9): core prints its death as `Error: ` +
+        #     message on ONE line (gateway_chat.py failed()), so the typed line
+        #     IS that print — a quote of the death words on a LATER line under
+        #     the trailing-block rule is prose like S5's;
+        # (c) fence (item 2, probe s10 family): the typed line must sit outside
+        #     the fenced answer — locate the fenced BLOCKS (a ``` line paired
+        #     with a later ``` line) instead of toggling parity from the
+        #     capture start, so an odd fence count before a real print (a
+        #     stray fence line) can no longer hide it.
         _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
         _ei = next((i for i in range(len(_ls) - 1, -1, -1)
                     if _ls[i].lower().startswith("error:")), -1)
         if _ei < 0:
-            return False
+            return None
         _d = _typed_trailing_death(_ls, _ei)
-        if not (_d and _d[0] == "viewer_disconnect"):
-            return False
-        _inside = False
-        for _i in range(_d[1] + 1):
-            if _ls[_i].startswith("```"):
-                _inside = not _inside
-                if _i == _d[1]:
-                    return False
-        return not _inside
+        if not _d or _d[1] != _ei:
+            return None
+        _dfence = [i for i, _l in enumerate(_ls) if _l.startswith("```")]
+        for _j in range(0, len(_dfence) - 1, 2):
+            if _dfence[_j] < _d[1] < _dfence[_j + 1]:
+                return None
+        return _d[0]
     # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
     # finished answer. With no node schema the prose coercion validated empty
     # (errs == []) and the done branch below fired BEFORE any rc
@@ -12347,10 +12354,18 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # est-jam8 no-laundering law, one rung earlier). est-sy342.126 FU-A pins
     # the gate to the real print: without it, an honest completion that merely
     # QUOTES the sentence lost its verdict, its class went terminal, and the
-    # dial cancelled an open turn that had already completed. `_disc_print` is
-    # the one test every adopt face uses to decide the class and the leg.
-    _disc_print = eclass == "viewer_disconnect" and _f2_real_error_print(out)
-    if _disc_print and errs is not None and not errs:
+    # dial cancelled an open turn that had already completed. est-sy342.135
+    # item 4 widens the gate to every class the trailing block types, holding
+    # the class itself: `_death_print` is the one test every adopt face uses
+    # to decide the class and the leg — non-NULL only when the capture really
+    # prints the death the classifier named, and it is that class. Settlement
+    # stays viewer_disconnect's alone: NOT_SENT proves nothing was sent and the
+    # refusal creates no in-flight turn, so neither owes a dial (the rc!=0
+    # face's law, adopted-face twin).
+    _death_print = _f2_real_error_print(out)
+    if _death_print != eclass:
+        _death_print = None
+    if _death_print and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
@@ -12393,15 +12408,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             _rec = {"status": "partial",
                     "error": f"adopted child answer failed schema validation: {errs} "
                              "(answer harvested from workdir)",
-                    # est-sy342.126 FU-B: the death's class survives the harvest
-                    # and the settlement leg fires — this return is the same
-                    # face as run_child's harvest-adopted partial
-                    # (wf.py:13779-13790), which keeps the class and stamps.
-                    # `unknown` here re-read as an ordinary re-drive while the
-                    # live turn stayed undialled behind the harvest.
-                    "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
+                    # est-sy342.126 FU-B (widened by est-sy342.135 item 4): the
+                    # death's class survives the harvest and, for
+                    # viewer_disconnect, the settlement leg fires — this return
+                    # is the same face as run_child's harvest-adopted partial
+                    # (its N2 arm keeps `eclass` and stamps only the disconnect
+                    # class). `unknown` here re-read as an ordinary re-drive
+                    # while the live turn stayed undialled behind the harvest.
+                    "error_class": _death_print or (tclass or "unknown"),
                     "ms": ms, "final": final_reply, **hv_wd, **evd}
-            if _disc_print:
+            if _death_print == "viewer_disconnect":
                 _stamp_adopt_settlement(_rec)
             return _rec
         # est-fjac6 (#616 residual 2 — path-invariance, est-2ek.1.541 R8): the
@@ -12423,8 +12439,15 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # skipped the settlement leg. Type the death first: fall through to
         # the death path below, which commits viewer_disconnect with the
         # settlement (the schema'd twin of F2's no-schema disease).
+        # est-sy342.135 item 3 (the #950 review's FU-3, probe s11) extends the
+        # same law to the DECLINED fence: the decline may not outrank a real
+        # death print either. run_child's rc!=0 twin reaches its
+        # answer_schema_invalid rung only `if eclass == "unknown"` — a capture
+        # that prints core's disconnect commits viewer_disconnect there — so
+        # when the adopted capture prints one, the decline falls through too
+        # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if _asi or not _disc_print:
+        if not _death_print:
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],
@@ -12433,12 +12456,13 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     if hv:
         _rec = {"status": "partial", "error": "adopted child died before exit was observable "
                 f"(answer harvested from {_harvest_source(hv)})",
-                # est-sy342.126 FU-B: class kept, duty owed — the harvested
-                # answer does not cancel the settlement leg, exactly as
-                # run_child's N2 face stamps its harvest partial.
-                "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
+                # est-sy342.126 FU-B (widened by est-sy342.135 item 4): class
+                # kept, duty owed — the harvested answer does not cancel the
+                # settlement leg, exactly as run_child's N2 face keeps the
+                # class and stamps only viewer_disconnect.
+                "error_class": _death_print or (tclass or "unknown"),
                 "ms": ms, "final": final_reply, **hv, **evd}
-        if _disc_print:
+        if _death_print == "viewer_disconnect":
             _stamp_adopt_settlement(_rec)
         return _rec
     if tclass == "cap_exhausted":
@@ -13082,8 +13106,17 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
             _strip = {"evidence": _why, "title": _rt, "dropped": _dropped}
     # s20-label-child fail-closed twin: whatever happened between plan and here,
     # a not-capable measurement must NEVER reach Popen with the pair in argv.
-    if (node.get("display_title") and meta.get("_dt_capable") is False
-            and "--display-title" in cmd):
+    # est-sy342.139 FU-A: the guard used to test `meta.get("_dt_capable")`, a key
+    # NOTHING writes since the capability read moved into the runner's ONE shared
+    # help probe — the twin could never fire, so the fail-closed law rode only the
+    # plan site above. It now reads the SAME shared probe result the plan site
+    # read (`_cli_display_title_capable` is a cache hit on `_CLI_HELP`; no second
+    # `chat --help`), which is also what #770's contract wants: the argv is planned
+    # from the cached probe result and never re-probed. An `is False` test keeps the
+    # death face (None = undecidable) out of the refusal — that face died typed
+    # above, and a re-drive must never see a refusal the measurement did not make.
+    if (node.get("display_title") and "--display-title" in cmd
+            and _cli_display_title_capable(meta) is False):
         # exec(x243): dispatch.fail twin folded into the typed record (see the
         # probe-death site above) — the node.failed commit is the one channel.
         return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
@@ -13883,9 +13916,43 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         if _kt:
             evd.pop("tree_pids", None)
             evd.update(_kt)
-        return {"status": "failed", "error": "killed by lane kill (action=kill)",
+        # est-sy342.139 FU-C: the quiesce above reaches the runner's OWN tree.
+        # A managed child's turn runs in a worker the GATEWAY owns, so no signal
+        # from here may touch it (gateway law: that lifecycle belongs to the
+        # gateway, and the runner holds no pid authority over it anyway — the
+        # #874 cancel receipt reports a generation, never a pid). The lane's
+        # owner-side half is the canonical #874 cancel verb for the node's
+        # admitted session: the SAME dial every other kill site already makes
+        # (the wall-kill site below, the adopt site, the completeness gate, the
+        # runner-exit pass), attributed by the dead attempt's own skey and
+        # bounded by the verb's own wait for the row to read terminal
+        # (`owner_turn_cancel_s`) — so a managed lane kill never reports a dead
+        # lane over a turn still acting (the #948 probe: `killed` committed
+        # 06:11:55Z, the worker and its `sleep 600` alive 45 s later). A dial
+        # that did not PROVE settlement is typed `turn_draining`, naming the
+        # sessions the verb could not settle and the pid the runner DID own; with
+        # no canonical authority the record keeps its exact pre-fix bytes.
+        _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        _dr = None
+        if _tc:
+            _reps = [r for r in ((_tc.get("cancel") or {}).get("sessions") or [])
+                     if isinstance(r, dict)]
+            if not _reps or not all(r.get("outcome") in _TURN_SETTLED for r in _reps):
+                _dr = {"sessions": [r.get("session_id") for r in _reps],
+                       "dial": _tc.get("dialed"),
+                       # a dial with NO session report is the no-channel face: the
+                       # runner stamped nothing and proved nothing, so say which
+                       # receipt is missing rather than report an empty list
+                       "reasons": ([r.get("reason") for r in _reps]
+                                   or ["no_cancel_receipt"]),
+                       "viewer_pid": proc.pid}
+        return {"status": "failed",
+                "error": "killed by lane kill (action=kill)"
+                         + (" — gateway turn still draining" if _dr else ""),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
-                "final": final_reply, **sk, **evd}
+                "final": final_reply, **sk, **evd,
+                **({"turn_cancel": _tc} if _tc else {}),
+                **({"turn_draining": _dr} if _dr else {})}
     if ceiling_hit:
         # HW-CEIL: attempt end IS the child tree's end — prove it the way the
         # wall-kill quarantine demands (_wait_pids_dead re-walk), then commit
@@ -15195,9 +15262,18 @@ def _redrive_front_gate(meta, kind, ident, node):
                         "retry_refused": ot["refused"],
                         "owner_turn": dict(ot.get("payload") or {}),
                         "attempts_log": [entry], "attempts": 0, "ms": 0}
-            log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
-                **(ident or {}))      # the fence ran and passed — evidence,
-            # not a silent spawn (R8's law for the in-ladder gate)
+            # est-sy342.129 (MERGE FU-2) extends to the PASS path per
+            # est-sy342.140 FU-2: a fence that PASSED must not die on its
+            # own evidence append — the verdict stands, the event is
+            # evidence (same never-raises law and same bare-Exception
+            # reason: a stream fault raises ValueError, not OSError).
+            try:
+                log(run, kind + ".redrive_gated", owner_turn=ot.get("proof"),
+                    **(ident or {}))      # the fence ran and passed — evidence,
+            except Exception:
+                pass                      # not a silent spawn (R8's law for
+            # the in-ladder gate; S15 pins the guard, the reversal is
+            # removing it)
     return None
 
 

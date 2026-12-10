@@ -238,16 +238,20 @@ check("T2 the strip's probe RESULT rides the attempt record, not only events.jso
                                    "dropped": ["--provider", "-m"]}, res2)
 
 # ---- T3: the probe fails open on absent evidence --------------------------------
+# est-sy342.140 FU-3 (operator ruling): the one-call wrapper
+# `_titled_session_row_exists` is deleted — zero production callers on fresh
+# main (only these legs; the fold itself reads `_titled_session_row_read`
+# directly, wf.py). The legs now go through the live helper and take [0].
 bad = HOME / "bad-home"; bad.mkdir()
 (bad / "state.db").write_bytes(b"not a sqlite database at all")
 check("T3 corrupt db -> evidence unavailable (None), never False",
-      wf._titled_session_row_exists("wf:x:p#a0", home=bad) is None)
+      wf._titled_session_row_read("wf:x:p#a0", home=bad)[0] is None)
 ghost = HOME / "ghost-home"; ghost.mkdir()
 check("T3 missing db -> None",
-      wf._titled_session_row_exists("wf:x:p#a0", home=ghost) is None)
-check("T3 empty title -> None", wf._titled_session_row_exists("", home=HOME) is None)
+      wf._titled_session_row_read("wf:x:p#a0", home=ghost)[0] is None)
+check("T3 empty title -> None", wf._titled_session_row_read("", home=HOME)[0] is None)
 check("T3 live db, row absent -> False (creation face keeps the pairs)",
-      wf._titled_session_row_exists("wf:never#was#a0", home=HOME) is False)
+      wf._titled_session_row_read("wf:never#was#a0", home=HOME)[0] is False)
 
 # ---- T4: the probe is EXACT-title: a '#a0' row must not strip a '#a1' creation ---
 r4 = mkrun("aryh-attempt")

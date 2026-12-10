@@ -13,29 +13,31 @@ paid the full ladder on every refusal (24 sleeps per refused redrive prefix:
 durable corruption on every pinned spawn. The legs count SLEEPS and probe
 calls through patched seams — never elapsed time.
 
-Legs and their reversals (receipt shows each reversal run):
+Legs and their reversals (receipt shows each reversal run). Labels name the
+base the leg was RED on — never bare "origin/main" for a fix already shipped
+(est-sy342.140 FU-D: #944 and #952 are on main, so the old labels read false):
   S1 redrive front over a schema-mismatched state.db: refusal preserved,
-     ZERO ladder sleeps (RED at origin/main: 24 sleeps).
+     ZERO ladder sleeps (RED at pre-#944 main: 24 sleeps).
      Reversal A: `_front_gate_prior_attempt` -> always False (fence deleted):
      S1/S2/S9 die.
   S2 front gate over a chmod-000 (present-but-unreadable) state.db: refusal
-     preserved, ZERO sleeps (RED at origin/main: 24 sleeps).
+     preserved, ZERO sleeps (RED at pre-#944 main: 24 sleeps).
   S3 a genuinely locked db (every read raises `database is locked` /
      `database is busy`) still pays the FULL 12-sleep ladder (pin; reversal:
      an empty lock-shape tuple zeroes it).
   S4 `_end_run_turns`' exit-dial ladder over a schema-mismatched db: ZERO
-     sleeps (RED at origin/main: 12 sleeps).
+     sleeps (RED at pre-#944 main: 12 sleeps).
   S5 the old-schema `no such column` FALLBACK (tool_call_count absent,
      api-only select) still answers `ok` with zero sleeps (pin: the
      classifier must stay BEHIND the inner fallback, not replace it).
   S6 pinned-spawn fold: (a) durable corruption answers `unknown` with ZERO
-     re-probe sleeps (RED at origin/main: one 0.2 s retry per unreadable
+     re-probe sleeps (RED at pre-#944 main: one 0.2 s retry per unreadable
      home); (b) a transient `database is locked` STILL takes the bounded
      re-probe (est-sy342.119 item 5 F3: the lock must stay retryable
      through the same classifier — pin, and reversal B: treat locked as
      final and S6b goes to 0 sleeps); (c) est-sy342.129 HOLD FU-2: the
      fold's OWN read classifies — a `sessions` table without a `title`
-     column answers `unknown` with ZERO sleeps (RED at origin/main: the
+     column answers `unknown` with ZERO sleeps (RED at pre-#952 main: the
      second-connect proxy passes and pays the 0.2 s re-probe).
   (S7/S8 — item 5's mirror-consumed proof and item 7's dead-write removal —
    shipped in the same #944 merge, above this file's S9 section.)
@@ -48,7 +50,7 @@ Legs and their reversals (receipt shows each reversal run):
   S10/S11 (est-sy342.129 MERGE FU-2, the review probe's C5a/C5b): a refused
      re-drive whose `node.retry_refused` append raises (events.jsonl is a
      directory / chmod-000) still RETURNS the typed precondition refusal —
-     the record is the verdict, the event is evidence. RED at origin/main:
+     the record is the verdict, the event is evidence. RED at pre-#952 main:
      IsADirectoryError / PermissionError escapes and the ladder caller
      gets an untyped exception (reversal: delete the guard around the
      append and these two legs go red at head).
@@ -62,21 +64,34 @@ Legs and their reversals (receipt shows each reversal run):
      patches. A DELETE-journal db whose writer is SIGKILLed mid-transaction
      leaves a journal carrying the header magic (the writer synced it), and
      the wall-kill read answers `unreadable` with ZERO sleeps — the
-     SQLITE_READONLY_ROLLBACK shape, final at the first read on every build.
+     SQLITE_READONLY_ROLLBACK shape, final at the first read (the
+     documented case, not a per-build coin-flip).
      A journal whose header was never synced is not hot and reads normally.
      Green at origin/main like S12a/S12b (the classifier shipped with
-     #944); the M5 shape reversal reddens it. The fixture leg is
-     wall-bounded < 5 s or the leg dies (the shape is hermetic only at
-     that size).
-  S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
+     #944); the M5 shape reversal reddens it. est-sy342.140 FU-C: the
+     writer is reaped in a finally on every exit path (the bare assert and
+     the bare wall assert used to orphan the 60 s sleeper), and the wall
+     is printed, not asserted — the sub-5 s bound was a timing bet that
+     never reddened.
+  S14/S15 (est-sy342.140 HOLD FU-1/FU-2): S14 raises ValueError from the
+     refusal-path append — the pin the bare-Exception guard's stated reason
+     lacked (the except-OSError reversal reddens S14 alone). S15 drives the
+     PASS path with an unwritable events.jsonl — a passed fence must
+     proceed, not escape untyped (RED at origin/main; the reversal is
+     removing the guard).
+   S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
      and this file's S12 comment carry the measured law and refuse the
-     retired build-dependence and `3.53.x` clauses (a later edit cannot
-     re-publish them with the behaviour tests green). The changelog.d/952.md
-     half is fold-tolerant: a present fragment must be clean, an absent one
-     (released) passes with a note.
+     retired build-dependence, `3.53.x` and build-universality clauses
+     (est-sy342.140 FU-A: "universal across sqlite builds" overclaimed the
+     one build it was measured on; cite the documented rescode instead).
+     The phrase test is comment-wrap tolerant. A later edit cannot
+     re-publish any of them with the behaviour tests green. The
+     changelog.d/952.md half is fold-tolerant: a present fragment must be
+     clean, an absent one (released) passes with a note.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -207,7 +222,7 @@ def row_S1_schema(home):
           and out.get("retry_refused") == "evidence_unreadable"
           and len(events(r, "node.retry_refused")) == 1, json.dumps(out)[:200])
     check("S1 ZERO ladder sleeps over a schema-mismatched db "
-          "(red at origin/main: 24 — the front read plus the gate's own read)",
+          "(red at pre-#944 main: 24 — the front read plus the gate's own read)",
           sleeps == [], f"sleeps={len(sleeps)}")
 
 
@@ -226,7 +241,7 @@ def row_S2_unreadable_file(home):
           and out.get("retry_refused") == "evidence_unreadable"
           and len(events(r, "node.retry_refused")) == 1, json.dumps(out)[:200])
     check("S2 ZERO ladder sleeps over an unreadable file "
-          "(red at origin/main: 24)", sleeps == [], f"sleeps={len(sleeps)}")
+          "(red at pre-#944 main: 24)", sleeps == [], f"sleeps={len(sleeps)}")
 
 
 # ------------------------------------------------------------------ S3: contention still ladders
@@ -255,7 +270,7 @@ def row_S4_end_run_turns(home):
          patch.object(wf.time, "sleep", sleeps.append):
         wf._end_run_turns(meta_for(r), why="S4")
     check("S4 the exit-dial ladder over a schema-mismatched db: ZERO sleeps, "
-          "silent degradation unchanged (red at origin/main: 12)",
+          "silent degradation unchanged (red at pre-#944 main: 12)",
           sleeps == [], f"sleeps={len(sleeps)}")
 
 
@@ -291,7 +306,7 @@ def row_S6_strip_fold(home):
     with patch.object(wf.time, "sleep", sleeps.append):
         ev = wf._resume_face_strip_evidence("wf:x:gone#a0", prof, runner_home=run_h)
     check("S6a durable corruption: the fold answers unknown (None) with ZERO "
-          "re-probe sleeps (red at origin/main: one 0.2 s retry per unreadable "
+          "re-probe sleeps (red at pre-#944 main: one 0.2 s retry per unreadable "
           "home — the pinned-spawn ladder tax, est-sy342.119 item 1 / F1)",
           ev is None and sleeps == [], f"ev={ev} sleeps={len(sleeps)}")
 
@@ -326,7 +341,7 @@ def row_S6_strip_fold(home):
     with patch.object(wf.time, "sleep", sleeps.append):
         ev = wf._resume_face_strip_evidence("wf:x:notitle#a0", nc, runner_home=nc)
     check("S6c sessions table without a title column: the fold answers "
-          "unknown (None) with ZERO re-probe sleeps (RED at origin/main: the "
+          "unknown (None) with ZERO re-probe sleeps (RED at pre-#952 main: the "
           "proxy query sees the table, calls the deterministic `no such "
           "column` transient, and pays one 0.2 s re-probe; reversal: "
           "reintroduce the second-connect proxy and this row goes red)",
@@ -375,7 +390,7 @@ def row_S8_dead_write(home):
                                         "profile_home": str(home)})
     check("S8 the endpoint-absent dial still short-circuits the fossil row to "
           "proof gateway_absent WITHOUT the dead meta stamp (red at "
-          "origin/main: meta carries _wake_native_endpoint)",
+          "pre-#944 main: meta carried _wake_native_endpoint)",
           ot.get("pass") and (ot.get("proof") or {}).get("proof") == "gateway_absent"
           and "_wake_native_endpoint" not in meta,
           f"meta_keys={sorted(k for k in meta if k.startswith('_wake'))}")
@@ -412,7 +427,7 @@ def row_S10_events_is_dir(home):
     out = _front_events_unwritable(home, "dir", seed)
     check("S10 refused re-drive returns the typed precondition/evidence_"
           "unreadable record when events.jsonl is a directory (C5a: the "
-          "retry_refused append raises IsADirectoryError; RED at origin/"
+          "retry_refused append raises IsADirectoryError; RED at pre-#952 "
           "main: the exception escapes and the verdict reaches the caller "
           "untyped)",
           isinstance(out, dict) and out.get("error_class") == "precondition"
@@ -433,11 +448,81 @@ def row_S11_events_unwritable(home):
     out = _front_events_unwritable(home, "perm", seed)
     check("S11 refused re-drive returns the typed refusal when events.jsonl "
           "is chmod-000 (C5b: the retry_refused append raises PermissionError;"
-          " RED at origin/main: IsADirectoryError/PermissionError escapes)",
+          " RED at pre-#952 main: IsADirectoryError/PermissionError escapes)",
           isinstance(out, dict) and out.get("error_class") == "precondition"
           and out.get("retry_refused") == "evidence_unreadable"
           and out.get("status") == "failed" and "raised" not in out,
           json.dumps(out)[:200])
+
+
+# ------------------------------------------------- S14 (est-sy342.140 FU-1): ValueError append
+def row_S14_valueerror_append(home):
+    # The HOLD's FU-1: the refusal-path guard names its reason (a closed
+    # stream raises ValueError, not OSError) and S10/S11 only exercise the
+    # OSError shapes — the hold's M1b mutation (guard -> `except OSError`)
+    # stayed green. This leg raises ValueError from the append itself; the
+    # typed refusal must still come back. Reversal (receipt): the guard ->
+    # except-OSError mutation reddens THIS row while S10/S11 stay green.
+    r = run_dir(home, "rs14")
+    (r / "nodes").mkdir(parents=True, exist_ok=True)
+    (r / "nodes" / "n.redrive-history.jsonl").write_text("{}\n")
+    c = sqlite3.connect(str(Path(home) / "state.db"))
+    c.execute("create table sessions (title text)")   # present, no id/ended_at
+    c.commit(); c.close()
+    nw1, nw2 = no_wake_native()
+
+    def boom(*a, **k):
+        raise ValueError("I/O operation on closed file")
+    with patch.object(wf, "hermes_home", lambda: Path(home)), \
+         patch.object(wf, "_node_route_home", lambda node: str(home)), \
+         nw1, nw2, patch.object(wf.time, "sleep", lambda s: None), \
+         patch.object(wf.wfcommon, "append_event", boom):
+        try:
+            out = wf._redrive_front_gate(meta_for(r), "node", {"node": "n"}, {"id": "n"})
+        except Exception as e:                        # record, do not hide
+            out = {"raised": type(e).__name__}
+    check("S14 refused re-drive survives an event append that raises "
+          "ValueError (est-sy342.140 FU-1: pins the refusal-path guard's "
+          "stated reason — the fault need not be an OSError; the "
+          "guard-to-except-OSError reversal reddens THIS row while S10/S11 "
+          "stay green)",
+          isinstance(out, dict) and out.get("error_class") == "precondition"
+          and out.get("retry_refused") == "evidence_unreadable"
+          and "raised" not in out,
+          json.dumps(out)[:200])
+
+
+# ------------------------------------- S15 (est-sy342.140 FU-2): PASS-path append never-raises
+def row_S15_pass_path_events_unwritable(home):
+    # The HOLD's FU-2: the pass-path redrive_gated append was unguarded — a
+    # fence that PASSED escaped as an untyped exception when the evidence
+    # append raises (events.jsonl directory shape, chmod-000 too). Same law
+    # as the refusal path: the verdict stands, the event is evidence. RED
+    # at origin/main: IsADirectoryError escapes the gate.
+    db = make_db(home)
+    put_row(db, "wf:rs15:n:f00d0002#a0", api=3, ended=None,
+            la=time.time() - 999)                    # fossil open row
+    r = run_dir(home, "rs15")
+    (r / "events.jsonl").mkdir()                     # append raises IsADirectoryError
+    fake = FakeDialNoEndpoint({"endpoint": False,
+                               "sessions": [{"title": "wf:rs15:n:f00d0002#a0",
+                                             "outcome": "refused",
+                                             "reason": "no_endpoint"}]})
+    with patch.object(wf, "hermes_home", lambda: Path(home)), \
+         patch.object(wf, "_node_route_home", lambda node: str(home)), \
+         patch.object(wf, "_WAKE_NATIVE", fake), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf.time, "sleep", lambda s: None):
+        try:
+            out = wf._redrive_front_gate(meta_for(r), "node", {"node": "n"}, {"id": "n"})
+            raised = None
+        except Exception as e:
+            out, raised = None, type(e).__name__
+    check("S15 a PASSED fence proceeds when the redrive_gated append raises "
+          "(est-sy342.140 FU-2: the pass path carries the same never-raises "
+          "law — the gate returns None so the ladder runs; RED at "
+          "origin/main: IsADirectoryError escapes untyped)",
+          out is None and raised is None, f"raised={raised}")
 
 
 # ------------------------------------------------------------------ S9: carrier over readable row
@@ -485,9 +570,9 @@ def row_S12_hot_journal(home):
     make_db(home)
     # (a) classifier half, by MESSAGE: the rollback-journal recovery failure
     # a ro reader raises over a HOT journal (header magic present — the
-    # writer synced it) is DETERMINISTIC, final at the first read, on every
-    # sqlite build — recovery is SQLITE_READONLY_ROLLBACK (errorcode 776),
-    # it must write and a ro connection cannot. A journal whose header was
+    # writer synced it) is DETERMINISTIC, final at the first read — the
+    # documented SQLITE_READONLY_ROLLBACK case (errorcode 776): recovery
+    # must write and a ro connection cannot. A journal whose header was
     # never synced is NOT hot, invisible to every reader, and reads
     # normally: that cold shape (not a build difference) is what the lane's
     # earlier zero-header fixture read clean. The pin stays the synthetic
@@ -529,7 +614,7 @@ def row_S12c_real_hot_journal(home):
     # header — that leaves a HOT journal (magic present). The first read
     # must attempt rollback recovery, a ro connection cannot write, and the
     # read raises `attempt to write a readonly database`
-    # (SQLITE_READONLY_ROLLBACK, errorcode 776) at ANY sqlite version, so
+    # (SQLITE_READONLY_ROLLBACK, errorcode 776) — the documented case, so
     # the ladder pays ZERO sleeps and the fold answers `unreadable`.
     t0 = time.monotonic()
     Path(home).mkdir(parents=True, exist_ok=True)
@@ -553,59 +638,87 @@ c.execute('update sessions set last_activity_description = randomblob(1024)')
 print('ready', flush=True)
 time.sleep(60)
 """], stdout=subprocess.PIPE, text=True)
-    assert child.stdout.readline().strip() == "ready"
-    jr = Path(str(db) + "-journal")
-    deadline = time.monotonic() + 3.0
-    while time.monotonic() < deadline:
+    # est-sy342.140 FU-C: the writer is reaped on EVERY exit path. The bare
+    # assert below used to leave a 60 s sleeper holding the db, the hot
+    # journal and an orphan process behind a crash — and the crash hid S9.
+    try:
+        ready = child.stdout.readline().strip() == "ready"
+        check("S12c fixture writer reported ready (FU-C reversal: break the "
+              "ready line and THIS row FAILs, the finally reaps the writer, "
+              "and the file still reaches S9)", ready)
+        if not ready:
+            return
+        jr = Path(str(db) + "-journal")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            try:
+                # 512-byte header + one full 4096-byte page record + 28-byte
+                # rollrecord: the spill is real, the journal is master-hot.
+                if jr.exists() and jr.stat().st_size >= 512 + 4096 + 28:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.005)
+        os.kill(child.pid, signal.SIGKILL)
+        child.wait()
+        head = jr.read_bytes()[:8] if jr.exists() else b""
+        check("S12c fixture: the SIGKILLed writer left a HOT journal "
+              "(header magic d9d505f9 present — a zero-header journal is COLD "
+              "and reads normally, which is what the earlier lane fixture was)",
+              head == JOURNAL_MAGIC,
+              f"journal_head={head.hex()} size={jr.stat().st_size if jr.exists() else 'absent'}")
+        # The raise itself, unpached: the fold's own select over mode=ro.
+        code = None
         try:
-            # 512-byte header + one full 4096-byte page record + 28-byte
-            # rollrecord: the spill is real, the journal is master-hot.
-            if jr.exists() and jr.stat().st_size >= 512 + 4096 + 28:
-                break
+            r = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            r.execute("select id, title, api_call_count, tool_call_count,"
+                      " last_activity_at from sessions"
+                      " where ended_at is null and title >= ? and title < ?",
+                      ("wf:s12c:n:", "wf:s12c:n;")).fetchall()
+            check("S12c ro read over the hot journal raises", False, "read returned rows")
+        except sqlite3.Error as e:
+            code = getattr(e, "sqlite_errorcode", None)
+            check("S12c ro read over the hot journal raises SQLITE_READONLY_ROLLBACK "
+                  "(errorcode 776) — the documented case, not a build coin-flip",
+                  "attempt to write a readonly database" in str(e).lower()
+                  and code == 776,
+                  f"exc={type(e).__name__} errcode={code} msg={e}")
+        sleeps = []
+        with patch.object(wf.time, "sleep", sleeps.append):
+            rows, state = wf._lane_turn_rows("wf:s12c:n:", home)
+        check("S12c wall-kill gate read over the REAL hot journal: state "
+              "unreadable, ZERO sleeps (green at origin/main — #944's classifier "
+              "is there; teeth: the M5 shape reversal reddens this with S12a/S12b)",
+              rows is None and state == "unreadable" and sleeps == [],
+              f"state={state} sleeps={len(sleeps)}")
+    finally:
+        # Idempotent with the mid-body kill; covers the early-return and any
+        # exception path (the orphan the review named).
+        try:
+            child.kill()
         except OSError:
             pass
-        time.sleep(0.005)
-    os.kill(child.pid, signal.SIGKILL)
-    child.wait()
-    head = jr.read_bytes()[:8] if jr.exists() else b""
-    check("S12c fixture: the SIGKILLed writer left a HOT journal "
-          "(header magic d9d505f9 present — a zero-header journal is COLD "
-          "and reads normally, which is what the earlier lane fixture was)",
-          head == JOURNAL_MAGIC,
-          f"journal_head={head.hex()} size={jr.stat().st_size if jr.exists() else 'absent'}")
-    # The raise itself, unpached: the fold's own select over mode=ro.
-    code = None
-    try:
-        r = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-        r.execute("select id, title, api_call_count, tool_call_count,"
-                  " last_activity_at from sessions"
-                  " where ended_at is null and title >= ? and title < ?",
-                  ("wf:s12c:n:", "wf:s12c:n;")).fetchall()
-        check("S12c ro read over the hot journal raises", False, "read returned rows")
-    except sqlite3.Error as e:
-        code = getattr(e, "sqlite_errorcode", None)
-        check("S12c ro read over the hot journal raises SQLITE_READONLY_ROLLBACK "
-              "(errorcode 776) — universal, not build-dependent",
-              "attempt to write a readonly database" in str(e).lower()
-              and code == 776,
-              f"exc={type(e).__name__} errcode={code} msg={e}")
-    sleeps = []
-    with patch.object(wf.time, "sleep", sleeps.append):
-        rows, state = wf._lane_turn_rows("wf:s12c:n:", home)
-    check("S12c wall-kill gate read over the REAL hot journal: state "
-          "unreadable, ZERO sleeps (green at origin/main — #944's classifier "
-          "is there; teeth: the M5 shape reversal reddens this with S12a/S12b)",
-          rows is None and state == "unreadable" and sleeps == [],
-          f"state={state} sleeps={len(sleeps)}")
+        child.wait()
     wall = time.monotonic() - t0
-    check("S12c fixture is hermetic and fast (wall-bound 5 s — the operator's "
-          "budget for carrying a real-fixture leg at all)", wall < 5.0,
-          f"wall={wall:.2f}s")
+    # est-sy342.140 FU-C: the wall is REPORTED, not asserted. The old
+    # `wall < 5.0` leg was a timing bet measured at 0.17-0.80 s — it never
+    # reddened, so it was decor, and a loaded CI box could have reddened a
+    # hermetic-fixture claim it cannot actually defend. The leg's real
+    # bounds are the 3.0 s journal-poll deadline and the finally reap.
+    print(f"note: S12c real-fixture wall={wall:.2f}s")
 
 
 def _slice_between(src, start_tok, end_tok, where):
-    i = src.index(start_tok)
-    j = src.index(end_tok, i)
+    # est-sy342.140 FU-B: a missing anchor is a check(...) FAIL, not a
+    # ValueError traceback. The raw `str.index` form made a later reword of
+    # any pinned sentence crash the whole file at S13 — and S9 trails S13
+    # in main()'s order, so the crash hid the remaining legs.
+    try:
+        i = src.index(start_tok)
+        j = src.index(end_tok, i)
+    except ValueError as e:
+        check(f"S13 slice of the {where}: anchors present ({e})", False)
+        return None
     assert j > i, where
     return src[i:j]
 
@@ -618,31 +731,52 @@ def row_S13_comment_law(home):
     src = (ROOT / "wf.py").read_text()
     clf = _slice_between(src, "# The DECIDER is the message",
                          "# every other error", "classifier block")
-    ladder_start = src.index("def _lane_turn_rows")
-    lad = _slice_between(src[ladder_start:],
-                         "# Only the LOCKED shapes are retryable below",
-                         "# momentary lock is NOT", "ladder block")
+    lad = None
+    try:
+        ladder_start = src.index("def _lane_turn_rows")
+    except ValueError:
+        check("S13 slice of the ladder block: anchor `def _lane_turn_rows` "
+              "present in wf.py", False)
+    else:
+        lad = _slice_between(src[ladder_start:],
+                             "# Only the LOCKED shapes are retryable below",
+                             "# momentary lock is NOT", "ladder block")
     tsrc = Path(__file__).resolve().read_text()
     s12 = _slice_between(tsrc, "def row_S12_hot_journal",
                          "JOURNAL_MAGIC = ", "S12 comment")
-    banned = ("3.53", "build-dependent", "build dependence")
+    banned = ("3.53", "build-dependent", "build dependence",
+              # est-sy342.140 FU-A: the build-UNIVERSALITY claims go the same
+              # way — measured on one build, but true by the pager design the
+              # SQLITE_READONLY_ROLLBACK rescode records. Cite the documented
+              # case; do not overclaim past the citation.
+              "universal across", "every sqlite build", "any sqlite version",
+              "on every build")
     required = ("SQLITE_READONLY_ROLLBACK", "never synced")
     ok = True
     detail = []
+
+    def fold(region):
+        # comment-wrap-tolerant: a banned phrase split across comment lines
+        # is still the phrase ("on every\n# sqlite build").
+        return re.sub(r"\s+", " ", re.sub(r"#\s*", " ", region)).lower()
+
     for label, region in (("classifier", clf), ("ladder", lad), ("s12-comment", s12)):
-        low = region.lower()
+        if region is None:
+            continue        # the missing slice already printed its FAIL row
+        low = fold(region)
         hits = [b for b in banned if b in low]
         miss = [r for r in required if r.lower() not in low]
         if hits or miss:
             ok = False
             detail.append(f"{label}: forbidden={hits} missing={miss}")
     check("S13 hot-journal comment law: both wf.py blocks and the S12 "
-          "comment refuse the build-dependence and 3.53.x clauses and state "
-          "SQLITE_READONLY_ROLLBACK + the never-synced cold shape (RED at "
-          "held head 19752539)", ok, "; ".join(detail))
+          "comment refuse the build-dependence, 3.53.x and build-universality "
+          "clauses (est-sy342.140 FU-A) and state SQLITE_READONLY_ROLLBACK + "
+          "the never-synced cold shape (RED at held head 19752539; RED at "
+          "pre-FU-A main on the universality half)", ok, "; ".join(detail))
     frag = ROOT / "changelog.d" / "952.md"
     if frag.exists():
-        flow = frag.read_text().lower()
+        flow = fold(frag.read_text())
         fhits = [b for b in banned if b in flow]
         check("S13 changelog half: the fragment carries the same law (fold-"
               "tolerant: absent after release = pass; RED at held head "
@@ -657,6 +791,7 @@ def main():
             row_S4_end_run_turns, row_S5_old_schema_fallback, row_S6_strip_fold,
             row_S7_mirror_consumed, row_S8_dead_write,
             row_S10_events_is_dir, row_S11_events_unwritable,
+            row_S14_valueerror_append, row_S15_pass_path_events_unwritable,
             row_S12_hot_journal, row_S12c_real_hot_journal, row_S13_comment_law,
             row_S9_carrier_readable)
     for fn in rows:
