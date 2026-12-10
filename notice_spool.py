@@ -13,11 +13,14 @@ turn per notice. This module holds the batching half of the fix at ONE seam:
   * the door's `transform_tool_result` appends the digest — at most once per
     window, urgent events (`run.failed`, `node.action_required`, `gate.held`)
     at the next tool boundary, `run.done` and friends aging first (H1/H2).
-    The digest SETTLES at the next seam, not at its own return: core's first-
-    string-wins can discard this registrant's placement, so an offered digest
-    stays claimed and re-offerable until a seam that cannot be outvoted (a
-    second boundary, the context fold, or the turn-end fold's POST) re-presents
-    it (est-sy342.117 item 2).
+    The settle point depends on the `transform_tool_result` registrant set AT
+    that boundary (est-sy342.117 item 2, HOLD 7571632201 shape (b)): a single-
+    registrant install — the default, this plugin the only registrant — keeps
+    main's settle-at-RETURN (returning a string IS placement: core has no
+    other string to adopt). Only where another registrant exists can core's
+    first-string-wins discard this placement, and only there the digest stays
+    claimed and re-offerable until a seam that cannot be outvoted (a second
+    boundary, the context fold, or the turn-end fold's POST) re-presents it.
   * the door's `post_llm_call` clears the marker and folds EVERYTHING still
     spooled for the owner into ONE coalesced wake — never one per run (H4).
   * nothing is lost: every spool entry is claimed by atomic rename and every
@@ -817,24 +820,47 @@ def _settle_all(entries, route):
             continue
 
 
-# est-sy342.117 item 2 (#893 FU3 bullet 2): tool_boundary used to settle BEFORE
-# core placed the string. transform_tool_result is first-string-wins (every
-# registrant runs; core adopts the first string returned — tools/calls.py), so a
-# second registrant ordered ahead would discard our digest while its entries were
-# already settled: delivered:true in the ledger, never seen by the owner, never
-# re-driven. The digest is therefore now RE-OFFERABLE: tool_boundary stamps its
-# claims with `digest_offered` and settles nothing; the NEXT seam decides:
+# est-sy342.117 item 2 (#893 FU3 bullet 2; HOLD 7571632201 shape (b)): core
+# runs EVERY transform_tool_result registrant and adopts the FIRST string it
+# gets back (tools/calls.py `next(r for r in hook_results if isinstance(r,
+# str))`), so a second registrant ordered ahead can discard our placement. A
+# settle before placement would then record delivered:true for a digest the
+# owner never saw. The cure is CONDITIONED on the registrant set at the
+# boundary: a SINGLE-registrant install (the default — this plugin the only
+# registrant, so our returned string IS the placed one) keeps origin/main's
+# settle-at-RETURN and the exactly-once presentation. Only when ANOTHER
+# registrant is present does the digest go RE-OFFERABLE: tool_boundary stamps
+# its claims with `digest_offered` and settles nothing; the NEXT seam decides:
 #   * the next tool boundary re-appends the pending digest to its own string
-#     (a second placement chance; normal config: the digest shows once more) and
+#     (a second placement chance; that install shows the digest once more) and
 #     settles it there;
 #   * the next turn_start folds it into the turn's context (settle turn-context);
 #   * the turn_end fold re-claims it into the coalesced WAKE (a POST — placement
 #     cannot be outvoted there; settle fold);
 #   * a claimed-then-crashed offer requeues under CLAIM_STALE_S like any claim.
-# Loss now requires the competing registrant to win TWO consecutive boundaries;
-# the ledger never claims delivered for a digest that only ever had the one
-# discardable placement.
+# On a competing install, loss now requires the other registrant to win TWO
+# consecutive boundaries; the ledger never claims delivered for a digest that
+# only ever had the one discardable placement. An unreadable registrant set
+# fails toward main's behaviour (settle at return).
 _DIGEST_OFFER_FIELD = "digest_offered"
+
+
+def _competitor_present():
+    """True only when core's LIVE `transform_tool_result` registrant set shows
+    ANOTHER registrant besides this plugin. Read at the boundary — never cached
+    at import: a plugin (un)load changes the set mid-session and both settle
+    rules must follow it. `tool_boundary` runs inside this plugin's own
+    registrant, so the snapshot contains it: ``len >= 2`` is exactly "another
+    registrant is present at this boundary". Unreadable (no hermes_cli in this
+    process, a floor core without the accessor, a force-reload midpoint that
+    shows no registrations) → False: fail toward origin/main's settle-at-return
+    (est-sy342.117 item 2; private core read, allow-listed in
+    tests/test_private_core_imports.py)."""
+    try:
+        from hermes_cli.plugins import iter_hook_callbacks
+        return len(tuple(iter_hook_callbacks("transform_tool_result"))) >= 2
+    except Exception:
+        return False
 
 
 def _digest_offers(root, key):
@@ -1093,13 +1119,16 @@ def tool_boundary(result, session_id, conversation_id=None):
     """`transform_tool_result` handler body: the mid-turn digest (H1). Returns
     the replacement string with the digest appended, or None (leave the result
     byte-identical). The claim happens only once the digest will be returned.
-    est-sy342.117 item 2: nothing settles here — core adopts the FIRST string
-    any registrant returns (tools/calls.py), so settling at the return would
-    record delivered:true for a digest a differently-ordered registrant could
-    discard. New claims carry `digest_offered` and stay claimed; the next seam
-    (boundary / context fold / turn-end fold) re-presents and settles them.
-    A re-offered digest rides this string too: normal config shows it once
-    more; a swallowed first placement is what that second ride cures."""
+    est-sy342.117 item 2 (HOLD 7571632201 shape (b)): the settle point is
+    CONDITIONED on core's live registrant set at this boundary. SINGLE
+    registrant (the default install): the fresh claims settle AT this return —
+    core has no other string to adopt, so returning the digest IS placement,
+    and it goes out exactly ONCE (origin/main's law). ANOTHER registrant
+    present: core adopts the first string of all registrants (tools/calls.py),
+    so this placement may be discarded — fresh claims carry `digest_offered`
+    and stay claimed, and the next seam (boundary / context fold / turn-end
+    fold) re-presents and settles them. A re-offered digest rides this string
+    too: a swallowed first placement is what that second ride cures."""
     try:
         if _COMMON is None or not session_id or not isinstance(result, str):
             return None
@@ -1108,6 +1137,7 @@ def tool_boundary(result, session_id, conversation_id=None):
             for root in roots:
                 _note_alias(root, conversation_id, session_id)
         refresh_busy(session_id)
+        competing = _competitor_present()
         prior, fresh = [], []
         for root, key in _owner_keys(roots, session_id, conversation_id):
             prior.extend(_digest_offers(root, key))
@@ -1116,12 +1146,15 @@ def tool_boundary(result, session_id, conversation_id=None):
         # _take; one presentation and one settle row must still cover it.
         _seen_paths = {e["_claimed_path"] for e in prior}
         fresh = [e for e in fresh if e["_claimed_path"] not in _seen_paths]
-        for e in fresh:
-            _stamp_digest_offer(e)
         if not prior and not fresh:
             return None
         if prior:
             _settle_all(prior, "digest")      # settles on its SECOND placement ride
+        if competing:
+            for e in fresh:
+                _stamp_digest_offer(e)        # re-offerable: this placement can be outvoted
+        else:
+            _settle_all(fresh, "digest")      # sole registrant: this return IS placement
         return result + _SPILL_SEP + render(prior + fresh)
     except Exception:
         return None
