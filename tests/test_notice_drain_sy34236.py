@@ -747,5 +747,109 @@ except Exception as exc:
     check("T6 both-pins product-scheduler negative control runs", False,
           repr(exc))
 
+# --------------------------- FU-B (est-sy342.132): live JOIN across an in-flight FOLD
+# The wedged witness above blocks the drain worker on the NATIVE leg. FU-B: the
+# other legitimate in-flight seat for a worker — the spool's OFFER-seam fold
+# (est-sy342.96: the sweep folds an older pending entry for the same owner
+# inside the same attempt, bounded by OFFER_FOLD_DEADLINE_S) — had no live
+# probe at all. A close boundary joining while that fold sits on the spool's
+# wake lane must return on the JOIN's own bound (bounded, fail-open: it may
+# not wait the fold out, and it must not kill the fold), the forced inline
+# drain must pass through the in-flight fold without stranding or duplicating
+# anything (the instance identity is the tid; the offer's `_tid_present` check
+# collapses the worker's later write into the inline drain's), and after the
+# release every instance must hold exactly one delivered row.
+try:
+    sp7 = wf._notice_spool()
+    assert sp7 is not None, "spool loader returned None"
+    owner7 = "drain-sy342-36"
+    r7h = seed("foldjoin-holder", [{"id": "g1", "type": "gate", "question": "q?",
+                                    "options": ["y"]}])
+    r7w = seed("foldjoin-worker", [{"id": "x", "type": "agent", "goal": "g"}])
+    ev7 = threading.Event()
+
+    class _Fold7:                        # the spool's own fold-wake lane
+        SCHEMA = "fold7/v0"
+
+        def __init__(self):
+            self.calls = []
+
+        def deliver(self, sid, text, tid, home):
+            self.calls.append(tid)
+            if len(self.calls) == 1:
+                ev7.wait(15)             # the first fold blocks: the probe's in-flight
+            return {"outcome": "delivered", "status": "queued", "admission_id": "fold7"}
+
+    fold7 = _Fold7()
+    _prev_nw7 = getattr(sp7, "_NW", None)
+    sp7._NW = fold7
+    sp7.stamp_busy(owner7)                            # H3: owner mid-turn
+    with redirect_stdout(DN):
+        v7 = wf.notify(r7h, "gate.held", key="g1:h", node="g1")
+    check("FU-B setup: a busy owner spools an entry; its fold lane has not been touched",
+          v7 == "spooled" and fold7.calls == [], f"verdict={v7}")
+    # The offer-seam sweep folds what the coalescing laws make ready: an entry
+    # past ENTRY_MAX_AGE_S (a stale-marker fold needs the marker gone). Age the
+    # holder so the worker's own attempt legitimately sits inside its fold.
+    _root7 = sp7._roots_for()[0]
+    _key7 = sp7._safe(owner7)
+    _e7 = sorted((_root7 / "o" / _key7 / "e").glob("*.json"))
+    assert len(_e7) == 1, f"holder entry setup: {_e7}"
+    _d7 = json.loads(_e7[0].read_text())
+    _d7["ts"] = time.time() - (sp7.ENTRY_MAX_AGE_S + 30)
+    _e7[0].write_text(json.dumps(_d7))
+    commit_failed(r7w, "x")
+    _pw7 = wf._native_wake
+    wf._native_wake = lambda: Fake()                  # the runner legs land fast; only the fold blocks
+    with redirect_stdout(DN):
+        wf._notify_node_failure(r7w, "x", handoff=True)   # the worker now sits in the fold
+    _old_to7 = wf._NOTICE_DRAIN_JOIN_TIMEOUT_S
+    wf._NOTICE_DRAIN_JOIN_TIMEOUT_S = 0.2
+    t0 = time.monotonic()
+    wf._notice_drain_join(r7w)
+    el7 = time.monotonic() - t0
+    _st7 = wf._NOTICE_DRAINS.get(str(r7w))
+    _alive7 = bool(_st7 and _st7.get("thread") and _st7["thread"].is_alive())
+    check(f"FU-B: the join across an in-flight offer-seam fold returns on the join bound ({el7:.2f}s), "
+          "NOT on the fold — and the worker is still alive at the return (the non-vacuity witness: "
+          "if the fold had already landed, the thread would have exited; RED under an unbounded-join "
+          "reversal, which waits the fold out)",
+          el7 < 2.0 and _alive7, f"elapsed={el7:.3f} alive={_alive7}")
+    out7 = io.StringIO()
+    t1 = time.monotonic()
+    with redirect_stdout(out7):
+        wf._notice_last_boundary_drain(r7w, {"nodes": nodes_of(r7w)},
+                                       close_detail="", close_verdict=None)
+    el7b = time.monotonic() - t1
+    check("FU-B: the forced inline drain passes through the in-flight fold — it neither "
+          "re-folds the claimed entry nor waits the fold's deadline (the claim took it out of "
+          "pending; a fold-deadline wait here would put the fold's own window on the close path)",
+          el7b < 3.0, f"{el7b:.3f}s")
+    ev7.set()
+    wf._notice_drain_join(r7w, timeout=15)
+    wf._NOTICE_DRAIN_JOIN_TIMEOUT_S = _old_to7
+    with redirect_stdout(DN):
+        sp7.turn_end(session_id=owner7, platform="local")   # the next owner seam digests the spooled x
+    _dl7h = [w for w in wake_rows(r7h) if w.get("delivered") is True]
+    _dl7w = [w for w in wake_rows(r7w) if w.get("delivered") is True]
+    check("FU-B: after the release, the folded holder notice settled EXACTLY ONCE (one "
+          "delivered row, one POST for its tid — the worker's fold landed; nothing re-folded it)",
+          len(_dl7h) == 1 and len(set(fold7.calls)) == 2,
+          f"holder={_dl7h} posts={fold7.calls}")
+    check("FU-B: the worker's instance and the inline drain's re-send collapsed to ONE entry and "
+          "ONE delivered row (tid identity + _tid_present; no duplicate owner turn out of the "
+          "forced interleave) — and the spool drains empty, nothing stranded",
+          len(_dl7w) == 1 and len(fold7.calls) == 2
+          and sum(sp7._pending_count(_r7, sp7._safe(owner7))
+                  for _r7 in sp7._roots_for()) == 0
+          and all(sp7._list_names(_r7, sp7._safe(owner7), "c") == []
+                  for _r7 in sp7._roots_for()),
+          f"worker={_dl7w} posts={len(fold7.calls)}")
+    wf._native_wake = _pw7
+    sp7._NW = _prev_nw7
+except Exception as exc:
+    check("FU-B live fold-join probe runs", False, repr(exc))
+
+
 print("ALL PASS" if ok else "SOME FAILED")
 sys.exit(0 if ok else 1)

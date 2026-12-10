@@ -1129,10 +1129,11 @@ if _bind13 is not None:
 
 # 13c. est-sy342.117 item 3 (#893 FU2) — SECOND SPOOL ROOT. offer() led with
 # run.parent/.notice-spool; the door's hooks scan only the resolved runs root
-# and the launch root. A run dir OUTSIDE both (relocated/re-driven run, a
-# WF_RUNS_ROOT move after launch) got entries the door never digested. The
-# cure: the spool writes only under a scanned root. This drives the REAL
-# notify seam with an out-of-root run dir.
+# and the launch root. A run dir OUTSIDE both (a relocated/re-driven run —
+# est-sy342.132 FU-A: the runner fixes its env at launch, so this is
+# relocation, not a `WF_RUNS_ROOT` edit after it) got entries the door never
+# digested. The cure: the spool writes only under a scanned root. This drives
+# the REAL notify seam with an out-of-root run dir.
 ELSE = HOME / "elsewhere"
 rX = ELSE / "i9bn0-outruns"
 (rX / "nodes").mkdir(parents=True)

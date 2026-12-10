@@ -3081,6 +3081,13 @@ _NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
 # the spool's own presence in front of one number. Leg 12h of
 # tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
 # knob you widen without widening this bound turns that leg RED on purpose.
+# The ladder term is the SUM OF ALL THREE delays (7.5) although one in-call
+# attempt sleeps only the 2 inter-attempt gaps (0.5 + 2.0): the tail rung is
+# deliberate conservatism (est-sy342.132 FU-C, ruling recorded here) — a
+# deferred re-drive at the drain tail re-arms the ladder, so one notice
+# lifetime can legitimately burn the full 3-rung sequence across its attempts,
+# and a join bound that reserved only the in-call gaps would fail open into a
+# redundant inline re-send while a legitimate re-drive is still in flight.
 _NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5 + 5.0
 
 

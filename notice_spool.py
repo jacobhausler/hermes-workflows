@@ -1014,12 +1014,15 @@ def _write_root(roots):
     door scans. offer()'s roots lead with `run.parent/.notice-spool` (runner
     truth), but the door's hooks scan `_roots_for()` — the resolved runs root
     and the launch root — and never a directory it has not been told about.
-    A run dir living outside both (a relocated/re-driven run, a
-    `WF_RUNS_ROOT` change after launch) therefore used to get entries the door
-    could not digest: only that runner's later offers swept them, and each one
-    rode FU1's stranding. A run.parent root that IS a scanned root still wins
-    (the standard shape, zero change); otherwise the first scanned root takes
-    the write, and with no resolvable scanned root the old behaviour stands."""
+    A run dir OUTSIDE both (a relocated/re-driven run whose new parent is
+    neither of this process's roots — est-sy342.132 FU-A: the runner fixes
+    its env at launch, so a `WF_RUNS_ROOT` edit after launch is NOT a shape
+    this process can produce; relocation is the live face) therefore used to
+    get entries the door could not digest: only that runner's later offers
+    swept them, and each one rode FU1's stranding. A run.parent root that IS
+    a scanned root still wins (the standard shape, zero change); otherwise
+    the first scanned root takes the write, and with no resolvable scanned
+    root the old behaviour stands."""
     scanned = set(_roots_for())
     for r in roots:
         if r in scanned:
