@@ -51,6 +51,16 @@ ordinary, so an aligned fixture cannot tell the joins apart); the empty-log twin
 documents why it owes none. N3 is the E2 leg: the runner-level LIVE-row shape,
 where the dial itself — not just a settled readback — is what the leg asserts.
 
+est-sy342.119 (the #934 follow-ups) rides the same file: N2 seeds the row LIVE
+so the harvest face asserts the DIAL, not just the join (F4); N2d pins the
+RAW-RECORD (on_exit) face of the launched-title join — launched #a1 at
+spawn_no=2, where the bare-`skey` mutant (M3) and a counter re-derivation both
+join the wrong row; FU-2 pins the strict-id refusal that keeps `#` out of a
+join base, which is what makes the last-#a split total; FU-3/N2f pin that a
+corrupt truthy non-string `skey` answers an empty title and an honest
+no_title settlement instead of raising TypeError; and N2e pins F2 — a
+schemaless adoption never commits `done` over a disconnect capture.
+
 Pure stdlib, hermetic temp homes only, no door verbs, no network.
 Run: python3 tests/test_viewer_disconnect_orcj9129.py
 """
@@ -609,7 +619,13 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
     c3.commit()
     c3.close()
     N2_SID = "local-" + "n2" * 24 + "00"
-    seed(db3, N2_SID, "wf:n2adopt:work#a1", ended=time.time())   # drained, no dial owed
+    # est-sy342.119 F4: the row is LIVE (was: seeded already-terminal — that
+    # proved the title join resolves but left the DIAL itself unpinned on this
+    # face, so lifting _stamp_disconnect_settlement off the harvest path
+    # changed nothing). A FakeGateway control channel is the named route, so
+    # the leg asserts the cancel frame itself, like E2 does for run_child.
+    seed(db3, N2_SID, "wf:n2adopt:work#a1", ended=None)          # LIVE turn
+    gwn2 = FakeGateway(h3 / "gw.sock", db3, settle_after_dial=True)
     stub3 = h3 / "hermes_viewer.py"
     stub3.write_text("#!/usr/bin/env python3\n"
                      "import json, os, sys\n"
@@ -634,26 +650,40 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
     meta3 = {"_run": run3, "hermes_bin": str(stub3), "_spawn_n": {},
              "_procs_lock": threading.Lock(), "_procs": {},
              "_stop": threading.Event(), "node_timeout": 15}
-    with _env({"HERMES_HOME": str(h3)}), patch.object(wf, "_native_wake", return_value=None):
+    with _env({"HERMES_HOME": str(h3), "HERMES_WF_GATEWAY_SOCK": str(h3 / "gw.sock")}), \
+            patch.object(wf, "_native_wake", return_value=None), \
+            patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0):    # bounded, not the 30 s default
         rec3 = wf.run_child(meta3, node3, {"work": node3}, "answer then die", "",
                             node3["schema"], attempt=1, skey="wf:n2adopt:work")
     spawns3 = [l for l in led3.read_text().splitlines() if l.strip()]
     gs3 = rec3.get("gateway_settlement") or {}
+    for _ in range(50):                 # the FakeGateway records after its ack
+        if gwn2.frames:
+            break
+        time.sleep(0.02)
+    _f3 = gwn2.frames[0] if gwn2.frames else {}
     check("N2: the answer is still harvested on the adopted face (status partial, "
           "the fenced output rides)",
           rec3.get("status") == "partial"
           and (rec3.get("output") or {}).get("verdict") == "harvested", str(rec3)[:300])
-    check("N2: the adopted partial carries the class AND the settlement leg — "
-          "gateway_settlement for this attempt's row (RED at the #913 head: absent)",
+    check("N2 (F4): the adopted partial carries the class AND the settlement DIAL — "
+          "the LIVE row under this attempt's title is cancelled ONCE and reads "
+          "terminal (RED if _stamp_disconnect_settlement is lifted off the harvest "
+          "face; the old already-terminal seed could not see that mutation)",
           rec3.get("error_class") == "viewer_disconnect"
           and gs3.get("session_id") == N2_SID and gs3.get("settled") is True
-          and gs3.get("phase") == "already_terminal", str(gs3))
+          and gs3.get("phase") == "settled_after_dial"
+          and len(gwn2.frames) == 1
+          and _f3.get("verb") == "session.interrupt"
+          and (_f3.get("params") or {}).get("session_id") == N2_SID,
+          str((gs3, gwn2.frames[:1])))
     check("N2: one spawn, and the partial's error names the session and its "
           "settlement state like the generic face does",
           spawns3 == ["wf:n2adopt:work#a1"]
           and "wf:n2adopt:work#a1" in (rec3.get("error") or "")
           and "settlement verified" in (rec3.get("error") or ""),
           str((spawns3, rec3.get("error", "")))[:300])
+    gwn2.stop()
 
 # ---- N2b (est-sy342.111, the #934 re-review's B1): the ADOPTED-DEATH face ----
 # The third face of the same duty. A respawned runner ADOPTS a live orphan (its
@@ -664,8 +694,9 @@ with TemporaryDirectory(prefix="vd129n2-") as td3:
 # At the held head eee1ba8c this record committed `viewer_disconnect` with
 # `gateway_settlement` absent, 0 cancel frames and the row still live — the
 # reviewer's own fixture (hw-lanes/pr934/t/review/probe_adopt.py, ev/adopt-*.json).
-# Ported here as the committed leg. Unlike the N2 partial (a drained row), this
-# row is LIVE, so the leg asserts the DIAL itself, like E2: the leg goes red if
+# Ported here as the committed leg. Like the F4-reworked N2 partial (which now
+# seeds the row LIVE so the dial is asserted on that face too), this row is
+# LIVE, so the leg asserts the DIAL itself, like E2: the leg goes red if
 # the `_stamp_disconnect_settlement` call is removed from `_adopt_child`.
 with TemporaryDirectory(prefix="vd129n2b-") as td4:
     h4 = Path(td4)
