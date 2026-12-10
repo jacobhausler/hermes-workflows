@@ -841,19 +841,44 @@ door._notice_turn_end(session_id=OWNER, platform="local")
 # Every ladder attempt goes through offer(), and offer's own owner sweep can pay
 # OFFER_FOLD_DEADLINE_S on BOTH rungs (the native rung, then the legacy rung)
 # before it returns. The bound is attempts x per-attempt ceiling + the in-call
-# delay ladder, so a bound that omits the fold budget joins short of a scan that
-# is legitimately inside a fold, times out fail-open, and forces an inline
-# re-send. Static pin against the spool's own default: the two modules cannot
-# drift silently.
+# delay ladder + the render margin, so a bound that omits any term joins short of
+# a scan that is legitimately inside a fold, times out fail-open, and forces an
+# inline re-send. est-sy342.117 item 5: this leg is a DRIFT PIN, not a restatement
+# — it reads every term LIVE (wake_native.DISCOVER_TIMEOUT_S, ADMIT_DEADLINE_S,
+# wf.WAKE_NATIVE_ATTEMPTS_DEFAULT, wf.WAKE_NATIVE_RETRY_DELAYS, the spool's
+# OFFER_FOLD_DEADLINE_S) and pins EQUALITY with the arithmetic the wf.py comment
+# claims, the 5 s render margin included. Widen any knob (or shrink the bound)
+# and this leg goes RED until the constant and its comment are re-ruled together.
+# No leg drives a real drain join across an in-flight fold (#930 receipt note):
+# that stays a live-probe item; this leg is the static half of that promise.
+_wn_spec = importlib.util.spec_from_file_location("wn_12h", BUILD / "wake_native.py")
+assert _wn_spec is not None and _wn_spec.loader is not None
+wn = importlib.util.module_from_spec(_wn_spec)
+_wn_spec.loader.exec_module(wn)
 _spool_fold = float(getattr(sp, "OFFER_FOLD_DEADLINE_S", 0.0))
-_native_attempt = 2.0 + 60.0                    # wake_native DISCOVER + ADMIT ceiling
-_delay_ladder = 0.5 + 2.0 + 5.0                 # the in-call redrive delays
-_join_need = 3 * (_native_attempt + 2 * _spool_fold) + _delay_ladder
-check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S covers 3 attempts x (the native per-call "
-      "ceiling + 2x the offer-seam fold budget) — RED on origin/main: the fold budget "
-      "is absent from the per-attempt ceiling",
-      wf._NOTICE_DRAIN_JOIN_TIMEOUT_S >= _join_need,
-      f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s needs>={_join_need}s fold={_spool_fold}s")
+_attempts = int(wf.WAKE_NATIVE_ATTEMPTS_DEFAULT)
+_per_attempt = wn.DISCOVER_TIMEOUT_S + wn.ADMIT_DEADLINE_S + 2 * _spool_fold
+_delay_ladder = sum(wf.WAKE_NATIVE_RETRY_DELAYS)
+_render_margin = 5.0                    # the margin the wf.py comment claims
+_join_need = _attempts * _per_attempt + _delay_ladder + _render_margin
+check("12h: _NOTICE_DRAIN_JOIN_TIMEOUT_S EQUALS the arithmetic its comment claims — "
+      "attempts x (live DISCOVER + live ADMIT + 2x the live offer-seam fold budget) + "
+      "the full live retry-delay ladder + the 5 s render margin (drift pin: any knob "
+      "moves this leg RED until the bound moves with it; RED on origin/main: the "
+      "render margin was claimed but never added, and every term was a hardcoded "
+      "restatement of the constant it was checking)",
+      abs(wf._NOTICE_DRAIN_JOIN_TIMEOUT_S - _join_need) < 1e-9,
+      f"bound={wf._NOTICE_DRAIN_JOIN_TIMEOUT_S}s arithmetic={_join_need}s "
+      f"(attempts={_attempts} per_attempt={_per_attempt}s ladder={_delay_ladder}s "
+      f"fold={_spool_fold}s margin={_render_margin}s)")
+check("12h: the crash net stays above one bounded fold's worst-case wall — "
+      "CLAIM_STALE_S > DISCOVER + ADMIT + FOLD_WAKE_TIMEOUT_S (a live worker must "
+      "never be requeued out from under its landing; est-sy342.117 item 6 pins the "
+      "margin the sweep_owner docstring claims, read live)",
+      sp.CLAIM_STALE_S > wn.DISCOVER_TIMEOUT_S + wn.ADMIT_DEADLINE_S
+      + sp.FOLD_WAKE_TIMEOUT_S,
+      f"CLAIM_STALE_S={sp.CLAIM_STALE_S} worst_wall="
+      f"{wn.DISCOVER_TIMEOUT_S + wn.ADMIT_DEADLINE_S + sp.FOLD_WAKE_TIMEOUT_S}s")
 
 # 12i. est-sy342.96 item 3 / #893 FU5 — a partial `enabled_hooks` allow-list must
 # not keep the notice STAMPER without a DRAIN. pre_llm_call alone stamps the owner
