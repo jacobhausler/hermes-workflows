@@ -3331,8 +3331,8 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // evidence column takes the width — it is the sentence. Each row is its own
   // grid, so the stage and count tracks are FIXED (a word never breaks
   // mid-letter in the 420px drawer) and the evidence track takes the rest.
-  `.wf-steer { display: grid; grid-template-columns: 96px 132px minmax(0,1fr); }` +
-  `.wf-steer > * { padding: 14px 10px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
+  `.wf-steer { display: grid; grid-template-columns: 84px 124px minmax(0,1fr); }` +
+  `.wf-steer > * { padding: 14px 8px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
   `.wf-steer > :nth-child(-n+2) { white-space: nowrap; }` +
   `.wf-steer > :first-child { font-weight: 600; }` +
   `.wf-steer.is-head > * { padding-top: 8px; padding-bottom: 8px; font-weight: 600; white-space: nowrap; }` +
@@ -3356,17 +3356,20 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // placed EXPLICITLY: round 3's auto-placement slotted the canvas into a
   // 320px track the moment the in-record rail went display:none, and the 12-
   // node graph fell to a one-column list at 2560.
-  `.wf-rec-body[data-wf-drawer="column"] { display: grid; grid-template-columns: minmax(0,1fr) 420px; gap: 0; align-items: start; }` +
+  // 460px, not item 7's 380/420: the node panel's widest honest content is
+  // the steer ledger, whose one-line header ('Stage · Exact count · ID ·
+  // Evidence and consequence') needs ~430px of track — at 420 it clipped.
+  `.wf-rec-body[data-wf-drawer="column"] { display: grid; grid-template-columns: minmax(0,1fr) 460px; gap: 0; align-items: start; }` +
   `.wf-rec-body[data-wf-drawer="column"][data-wf-width="xxwide"] { grid-template-columns: minmax(0,1fr) 520px; }` +
   `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-canvas { grid-column: 1; grid-row: 1; min-width: 0; }` +
   // The drawer column sticks to the top of the scroll box and scrolls on its
   // own, so a long node panel never drags the graph out of the fold with it.
   `.wf-rec-body[data-wf-drawer="column"] > .wf-rec-drawer, .wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-drawer { grid-column: 2; grid-row: 1; position: sticky; top: 0; align-self: start; min-width: 0; max-height: calc(100vh - 96px); overflow-y: auto; border-left: 1px solid var(--wf-rule); }` +
-  // Wide tier (900-1499) with a node picked: the drawer is 420px — the
-  // Complete tier's own floor — laid OVER the canvas's right edge. The canvas
+  // Wide tier (900-1499) with a node picked: the drawer is 460px (above the
+  // Complete tier's 420 floor) laid OVER the canvas's right edge. The canvas
   // spans both tracks, so the graph keeps its packing; the drawer carries the
   // canvas ground and a hairline, never a scrim.
-  `.wf-rec-body[data-wf-drawer="overlay"] { display: grid; grid-template-columns: minmax(0,1fr) 420px; gap: 0; align-items: start; }` +
+  `.wf-rec-body[data-wf-drawer="overlay"] { display: grid; grid-template-columns: minmax(0,1fr) 460px; gap: 0; align-items: start; }` +
   `.wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-canvas { grid-column: 1 / -1; grid-row: 1; min-width: 0; }` +
   `.wf-rec-body[data-wf-drawer="overlay"] > .wf-rec-drawer { z-index: 4; max-height: calc(100vh - 136px); background: var(--wf-canvas); }` +
   // ---- r4:record: drawer summary, empty graph --------------------------------
@@ -5397,11 +5400,11 @@ function NodePanel({ detail }) {
     ? box('flex flex-col',
         steerRow('Stage', 'Exact count · ID', 'Evidence and consequence', true),
         steerRow('queued', String(unk(steerN('queued'))),
-          steerHas('queued') ? 'queued — not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
+          steerHas('queued') ? 'not received or acted on yet' : steerZero('queued') ? 'nothing queued' : 'queue count not recorded'),
         steerRow('prepared', String(unk(steerN('baked'))),
-          steerHas('baked') ? 'baked into a child prompt — consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
+          steerHas('baked') ? 'baked into a prompt · consumption unknown' : steerZero('baked') ? 'nothing baked into a prompt yet' : 'bake count not recorded'),
         steerRow('consumed', String(unk(steerN('consumed'))),
-          steerHas('consumed') ? 'consumed by a child turn — intended result not established' : steerZero('consumed') ? 'not consumed yet — no turn has read it' : 'consumption not recorded'),
+          steerHas('consumed') ? 'read by a child turn · intended result not established' : steerZero('consumed') ? 'not consumed · no turn has read it' : 'consumption not recorded'),
         // Honest absence for the header's second half, stated ONCE for the
         // whole ledger rather than as three dashes in three cells.
         box('wf-steer-note', 'no steer receipt IDs in this build — counts only'))
