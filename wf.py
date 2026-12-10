@@ -18854,23 +18854,57 @@ def main(run_id):
                     and not _pre_maybe \
                     and (_selfserve or _pick_gate is None):
                 if pump_mode:
-                    # Same service predicate, pump scope: the ONLY legal action
-                    # is to hand the run back to the outer pass, which park_gate
-                    # does on this verdict. A plain hold can never reach here on
-                    # a pump pass — `_pick_gate` counts the very gate whose park
-                    # is pumping, so the last conjunct reads False unless the
-                    # deferred hold resolves without the operator.
-                    return "serve_hold"
-                _deferred_holds.discard(_dh["id"])
-                _ans = gate_answer_valid(run, _dh, rs.byid)
-                if _ans is not None:
-                    _gate_release_commit(run, _dh, rs.byid, _ans)
+                    # Same service predicate, pump scope, but the unwind is
+                    # gated on serving WITHOUT parking (HOLD 7582749989 R1).
+                    # Handing the run back is still the ONLY legal pump action
+                    # — park_gate unwinds on this verdict and the outer pass
+                    # serves — yet the outer re-entry parks with
+                    # `pump=(_pump if _live() else None)`: with no lane live it
+                    # parks SYNCHRONOUSLY until the dwell lands, and a pump
+                    # pass serves no wait gate either. Unwinding while the
+                    # dwell still runs therefore starves every OTHER parked
+                    # machine gate of polls for the rest of the dwell while
+                    # its anchored deadline keeps running — it dies on
+                    # re-park before its first probe where main released it by
+                    # check. Return the handback only when the outer serve
+                    # commits this pass: a valid answer (immediate commit), no
+                    # `hold_timeout` (a plain hold's pump-less park returns
+                    # `held` on its first iteration — no dwell to park over,
+                    # main's quiescent plain-hold exit, never a raise), or the
+                    # dwell landed by park_gate's own arithmetic
+                    # (`int(now - since) >= hold_timeout`) read from the
+                    # hold's announce-seeded face. A missing, unreadable or
+                    # since-less face is NOT servable from pump scope:
+                    # park_gate's since-less rule re-clocks a FRESH hold
+                    # (since at the serve pass), so its whole dwell would be
+                    # that synchronous park — the R1 shape re-anchored. Keep
+                    # pumping instead; service then falls to a later re-entry
+                    # once the pumping park unwinds, exactly how main serves
+                    # an aged deferred hold. A plain hold still never reaches
+                    # this arm on a pump pass — `_pick_gate` counts the very
+                    # gate whose park is pumping, so the last conjunct reads
+                    # False unless the deferred hold resolves without the
+                    # operator.
+                    _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
+                    _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
+                    _hht = _dh.get("hold_timeout")
+                    if (gate_answer_valid(run, _dh, rs.byid) is not None
+                            or _hht is None
+                            or (isinstance(_hsn, (int, float))
+                                and int(time.time() - _hsn) >= _hht)):
+                        return "serve_hold"
+                    _dh = None   # dwell running or face unreadable: keep pumping
+                if _dh is not None:
+                    _deferred_holds.discard(_dh["id"])
+                    _ans = gate_answer_valid(run, _dh, rs.byid)
+                    if _ans is not None:
+                        _gate_release_commit(run, _dh, rs.byid, _ans)
+                        continue
+                    _r = park_gate(run, _dh, rs.byid, consume_markers,
+                                   kind="hold", pump=(_pump if _live() else None))
+                    if _r == "stopped": return "stopped"
+                    if _r == "held": return f"held at {_dh['id']}"
                     continue
-                _r = park_gate(run, _dh, rs.byid, consume_markers,
-                               kind="hold", pump=(_pump if _live() else None))
-                if _r == "stopped": return "stopped"
-                if _r == "held": return f"held at {_dh['id']}"
-                continue
 
         # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
         # when several gates are simultaneously ready (branch twins), the pick is the

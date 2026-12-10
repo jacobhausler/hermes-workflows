@@ -208,6 +208,30 @@ Legs:
       keeps the original `started` and `deadline`, so the unwind costs elapsed
       time, never a fresh window). Red at 2ebe971e and red again with only the
       hunk reverted.
+  (u) HOLD 7582749989 R1 — the regression the leg-T cure introduced against
+      main: an UNWIND while the hold's dwell is still running hands the outer
+      pass a SYNCHRONOUS hold park (`pump` is None once the sibling retired),
+      so any machine gate that does NOT depend on the hold gets no polls for
+      the rest of the dwell while its anchored deadline keeps running — it
+      dies on re-park before its first probe, where main polls through and
+      releases by check. W1 is independent (no `after`); its check turns true
+      only once X's lane has FULLY RETIRED (the marker rides the executor
+      seam after `_drive`'s finally popped the live-id, so `check true`
+      implies the retirement is observable to the next pump pass, which runs
+      at the top of the same park-loop iteration as the probe at its tail).
+      H's dwell (8 s) outlives W1's window (6 s) exactly when the polls stop:
+      at `6e626cc7` the unconditional `serve_hold` unwinds at retirement +
+      one pump tick, the outer re-entry parks H synchronously to +8 s, and
+      the anchored re-park reads `now >= deadline (+6.3 s)` before its first
+      probe — `gate.wait_timeout(W1)`, run FAILED (the reviewer's
+      `r2/probe_r2.py SHAPE=indep` order). With the gated unwind the pump
+      keeps polling, W1 releases by check MID-DWELL, the hold then serves on
+      a quiescent outer pass, and the run closes `done` — the order on main
+      and on the cured engine. The wall-clock drivers are only the declared
+      dwell and window, burned by the red face; the single sliver the red
+      face yields to is a marker write landing between one iteration's pump
+      pass and its probe (the pump precedes the probe in the same iteration
+      otherwise), a sub-millisecond window per poll.
 
 Driven in-process like tests/test_rework_bounded_790.py; fake CLI children only;
 fresh scratch HOME per leg (issue #651 residency).
@@ -2388,6 +2412,174 @@ check("legT honest tail: publish started exactly once and the run closed done; "
       and len(ev_ix(o["ev"], "node.started", node="X")) == 1
       and len(ev_ix(o["ev"], "node.started", node="mid")) == 1,
       (len(t_start), o["status"]))
+shutil.rmtree(root, ignore_errors=True)
+
+# ------------------------------------- leg (u): an INDEPENDENT parked gate vs
+# the served hold's dwell (R1 of HOLD 7582749989 — the regression leg T's cure
+# introduced against main; see the module docstring). W1 (no `after`) parks
+# WITH the pump while X's worker is latched on the park row; X retires inside
+# the park; the check turns true only at the retirement instant (executor
+# seam, after the finally popped the live-id). H's 8 s dwell outlives W1's
+# 6 s window exactly when the unwind stops the polls: the unconditional
+# serve_hold at 6e626cc7 loses W1, the gated unwind and main both release it
+# by check mid-dwell and close done.
+CHECK_MARK = ('import pathlib, sys; '
+              'sys.exit(0 if pathlib.Path(sys.argv[1]).is_file() else 1)')
+DEF_U = [{"id": "H", "type": "gate", "question": "Q?", "options": ["go"],
+          "hold_timeout": 8, "default_option": "go"},
+         {"id": "X", "type": "agent", "goal": "X-work"},
+         {"id": "W1", "type": "gate",
+          "wait": {"until_argv": [sys.executable, "-c", CHECK_MARK,
+                                  "x-retired.marker"],
+                   "every_s": 1, "timeout_s": 6}},
+         {"id": "publish", "type": "agent", "after": ["H"],
+          "goal": "PUBLISH-work"}]
+
+
+def drive_indwell(rid, graph, live_id, park_id, marker_name):
+    """drive_livepark's latch (LIVE_ID's worker blocks on an event until the
+    scheduler commits `gate.parked(park_id)`) plus a retirement marker: the
+    machine gate's check turns true on `marker_name`, written at the executor
+    seam AFTER `_drive` fully returned — done record committed, `finally`
+    popped the live-id. `check true` therefore implies the retirement is
+    visible to the next pump pass, and the pump pass runs at the top of the
+    park-loop iteration whose probe sits at its tail: the leg's faces are
+    event-ordered, not timed."""
+    root, runs = fresh(rid)
+    r = runs / rid
+    (r / "graph.json").write_text(json.dumps({"nodes": graph}))
+    (r / "run.json").write_text(json.dumps({"hermes_bin": FAKE,
+                                            "concurrency": 4}))
+    env = pin_env(dict(os.environ, HERMES_HOME=str(root)), runs, home=root)
+    env["FAKE_LOG"] = str(root / "fake.log")
+    env["FAKE_PROMPT_LOG"] = str(root / "prompts.log")
+    env["FAKE_ATTEMPT_DIR"] = str(root / "attempts")
+    forcing = {"held": 0, "released_at": "", "timed_out": False,
+               "first_park_ts": 0.0, "parked_rows": 0}
+    ev_rel = threading.Event()
+    _park_rows = [0]
+    _marker_written = [False]
+    marker = r / marker_name
+    orig_ran = wf.run_agent_node
+    orig_log = wf.log
+    orig_tpe = wf.ThreadPoolExecutor
+
+    def ran_wrapper(*a, **k):
+        node = a[3] if len(a) > 3 else k.get("node")
+        if node is not None and node.get("id") == live_id \
+                and not forcing["held"]:
+            # live, record still a pre-commit claim: the lane may only run
+            # once the scheduler has parked the machine gate over it
+            forcing["held"] = 1
+            if not ev_rel.wait(60):
+                forcing["timed_out"] = True
+                forcing["released_at"] = "seam-timeout-60s"
+        return orig_ran(*a, **k)
+
+    def log_wrapper(p, event, **kw):
+        orig_log(p, event, **kw)
+        if event == "gate.parked" and kw.get("node") == park_id:
+            _park_rows[0] += 1
+            if _park_rows[0] == 1:
+                forcing["first_park_ts"] = time.time()
+                forcing["released_at"] = f"gate.parked({park_id})"
+                ev_rel.set()
+
+    def tracked_executor(*a, **kw):
+        ex = orig_tpe(*a, **kw)
+        real_submit = ex.submit
+
+        def submit(fn, *sa, **skw):
+            def traced():
+                try:
+                    return fn(*sa, **skw)
+                finally:
+                    # the retirement instant: `_drive` fully returned (done
+                    # committed, finally popped the live-id) — the check may
+                    # now turn true (est-sy342.29's executor-seam law)
+                    if not _marker_written[0]:
+                        _marker_written[0] = True
+                        marker.write_text("retired\n")
+            return real_submit(traced, *sa, **skw)
+
+        ex.submit = submit
+        return ex
+
+    if wf._LOCK_FD is not None:
+        os.close(wf._LOCK_FD)
+        setattr(wf, "_LOCK_FD", None)
+    wf._EXIT_WRITTEN[0] = False
+    try:
+        wf.run_agent_node = ran_wrapper
+        wf.log = log_wrapper
+        wf.ThreadPoolExecutor = tracked_executor
+        with patch.dict(os.environ, env, clear=True):
+            wf.main(rid)
+    finally:
+        wf.run_agent_node, wf.log, wf.ThreadPoolExecutor = \
+            orig_ran, orig_log, orig_tpe
+        ev_rel.set()
+        if wf._LOCK_FD is not None:
+            os.close(wf._LOCK_FD)
+            setattr(wf, "_LOCK_FD", None)
+        wf._EXIT_WRITTEN[0] = False
+    forcing["parked_rows"] = _park_rows[0]
+    return root, runs, forcing
+
+
+root, runs, u_force = drive_indwell("indep_gate_dwell_77",
+                                    [dict(n) for n in DEF_U],
+                                    live_id="X", park_id="W1",
+                                    marker_name="x-retired.marker")
+o = observe(root, runs, "indep_gate_dwell_77")
+ur = runs / "indep_gate_dwell_77"
+u_held = ev_ix(o["ev"], "gate.held", node="H")
+u_auto = ev_ix(o["ev"], "gate.auto_released", node="H")
+u_park = ev_ix(o["ev"], "gate.parked", node="W1")
+u_tout = ev_ix(o["ev"], "gate.wait_timeout", node="W1")
+u_start = ev_ix(o["ev"], "node.started", node="publish")
+u_rel = [(i, o["ev"][i].get("by"))
+         for i in ev_ix(o["ev"], "gate.released", node="W1")]
+_umirror = ur / "gates" / "W1.parked.json"
+u_mirror = json.loads(_umirror.read_text()) if _umirror.exists() else {}
+check("legU the independent-gate window was pinned: X's worker was held while "
+      "the scheduler committed gate.parked(W1) exactly once and the lane "
+      "retired inside that park (no seam timeout)",
+      u_force["held"] == 1 and not u_force["timed_out"]
+      and u_force["released_at"] == "gate.parked(W1)"
+      and u_force["parked_rows"] == 1,
+      u_force)
+check("legU the independent machine gate never timed out: no "
+      "gate.wait_timeout(W1) and the run closed done — the served hold's "
+      "dwell must not cost a parked gate that does not depend on it its "
+      "polls (R1 red face at 6e626cc7: parked < wait_timeout, run FAILED)",
+      not u_tout and o["status"] == "done", (u_tout, o["status"]))
+check("legU W1 released by CHECK while the hold's dwell was still running: "
+      "gate.held(H) < gate.parked(W1) < first gate.released(W1) by=check < "
+      "gate.auto_released(H) — on main and on the cure the gate is released "
+      "by its check before the hold auto-releases, not by the clock",
+      u_held and u_park and u_rel and u_auto
+      and u_rel[0][1] == "check"
+      and u_held[0] < u_park[0] < u_rel[0][0] < u_auto[0]
+      and not u_tout,
+      (u_held, u_park, u_rel, u_auto, u_tout))
+check("legU the single park kept its own clock: one gate.parked(W1) row and "
+      "the park mirror is that first park's released face (started within "
+      "0.5 s of the row instant, deadline within the declared timeout_s + 1 s "
+      "of it) — the cure never traded parked polls for a re-park window",
+      len(u_park) == 1 and u_mirror.get("state") == "released"
+      and abs(float(u_mirror.get("started", -1e18))
+              - u_force["first_park_ts"]) < 0.5
+      and 0.0 <= float(u_mirror.get("deadline", -1e18))
+              - u_force["first_park_ts"] <= 6.0 + 1.0,
+      (u_mirror.get("started"), u_mirror.get("deadline"),
+       u_force["first_park_ts"], u_mirror.get("state")))
+check("legU honest tail: publish started exactly once, only after the hold's "
+      "auto-release, and the run closed done; X started once",
+      len(u_start) == 1 and o["status"] == "done"
+      and u_auto and u_auto[0] < u_start[0]
+      and len(ev_ix(o["ev"], "node.started", node="X")) == 1,
+      (len(u_start), o["status"]))
 shutil.rmtree(root, ignore_errors=True)
 
 print(f"{total - fails}/{total} checks passed")
