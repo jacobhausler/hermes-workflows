@@ -5982,7 +5982,7 @@ def _window_proven_respawns(run, node_id, index, entry):
     hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
     return max(0, hi - base) if hi >= 0 else 0
 
-def _retry_window_rebase_park(run, key, node_id, index):
+def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
     """est-sy342.128 (FU-1, #940 MERGE review): re-base a window that survived a
     ratelimit park.
 
@@ -6005,7 +6005,19 @@ def _retry_window_rebase_park(run, key, node_id, index):
     legacy entry with no `base`, a CLOSED generation (`attempts` <= 0, the P40
     zeroing) and an unreadable log floor all stay as they are. Call it AFTER
     `_retry_window_keep` — a verdict that cleared the window has nothing left to
-    re-base."""
+    re-base.
+
+    est-sy342.143 (FU-A, #957 MERGE review): `imminent` counts the spawns the
+    caller is about to make WITHOUT ever booking them as transient grants —
+    `_ratelimit_park` passes 1 for each of its own respawns. The hand-back call
+    only runs when the park RETURNS; a runner SIGKILLed while a parked child
+    runs leaves the park's already-opened log beside an UNRAISED base, and the
+    next boot's floor bills that spawn exactly like the P1 disk state this
+    helper was built to erase (review probe P1e). Pre-stamping with
+    `imminent=1` writes the same value the post-spawn re-base would (the
+    imminent spawn counted into the high-water), so the two call sites are
+    idempotent over each other and the kill face leaves the entry already
+    right."""
     if key is None or run is None:
         return
     with _WINDOW_LOCK:
@@ -6019,7 +6031,7 @@ def _retry_window_rebase_park(run, key, node_id, index):
         hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
         if hi < 0:
             return
-        nb = max(cur_b, hi - cur_a)
+        nb = max(cur_b, hi + imminent - cur_a)
         if nb == cur_b:
             return
         w[key] = {**d, "base": nb}
@@ -14475,6 +14487,20 @@ def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
         # that law was bought separately and stays intact.
         meta.setdefault("_rl_timeout_cap", {})[key] = park_deadline
         hint = _resume_hint_block(run, node, ev_kw.get("index"), attempts_log)   # #130
+        # est-sy342.143 (FU-A, #957 MERGE review): stamp the park high-water
+        # BEFORE the parked respawn opens its log. The hand-back re-base at
+        # `_transient_retry`'s park return only runs if THIS runner lives to
+        # it; a kill while the parked child runs would otherwise leave the
+        # park's spawn billable to the transient window (probe P1e:
+        # {attempts:1, base:0} beside logs a0..a2 — the next boot heals to 2
+        # and refuses `lifetime_cap_spent` for a grant the ladder never
+        # spent). `imminent=1` writes exactly what the post-spawn hand-back
+        # would, so this pre-stamp and that call are idempotent over each
+        # other. No window / no live grant / partner-keyed site -> no-op
+        # (same laws as the helper).
+        _retry_window_rebase_park(run, _retry_window_key(ev_kw),
+                                  str(ev_kw.get("node")), ev_kw.get("index"),
+                                  imminent=1)
         r = respawn(resume_preamble=hint) if hint else respawn()
     _merge_attempts(r, attempts_log)
     if r.get("status") == "failed" and r.get("error_class") == "ratelimit" \
