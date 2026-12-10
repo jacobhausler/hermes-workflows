@@ -1640,6 +1640,19 @@ def leg_xv():
               and "cannot order the settle against the spawn" in ffold,
               f"rendered={ffold[-320:]!r}")
     else:
+        # est-sy342.149 FU-D: the skip is legitimate only for the unpacked
+        # package, which ships NEITHER the source-only assembler NOR this
+        # face's fragment (changelog.d/965.md is at the tree root today, and
+        # scripts/changelog_assemble.py is exactly the SOURCE_ONLY pair
+        # tests/test_package_source_only_756.py polices). A tree that ships
+        # BOTH without a .git is the guard-never shape — the mutant that went
+        # 0/0 silently at #965's head — and the fold face must REDDEN there,
+        # not vanish behind a printed SKIP.
+        shipped = ((ROOT / "scripts" / "changelog_assemble.py").exists()
+                   and (ROOT / "changelog.d" / "965.md").exists())
+        check("(xv) est-sy342.149 FU-D: the fold face skipped OUTSIDE a checkout only — an unpacked package ships neither the assembler nor changelog.d/965.md; a tree that ships BOTH while .git reads missing is the guard-never shape and must fail, not SKIP silently (reversal: force the else inside a checkout and THIS check reddens; at #965's head the same mutant stayed 0/0)",
+              not shipped,
+              f"assembler+965.md shipped without .git: {shipped}")
         print("SKIP (xv) FU-1(b)-fold: no .git — unpacked-ZIP run, the source-only "
               "assembler is not shipped and the folded CHANGELOG is already read "
               "by the (xv) FU-1(b) claim above", flush=True)
