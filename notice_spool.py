@@ -435,6 +435,8 @@ def claim(root, key, name):
         except OSError:
             pass
         return None
+    _fold_stale_mark(entry)             # est-sy342.11 item 1: re-read the run's
+    # record AT THE FOLD CLAIM — a gate.held spooled live may be history now.
     try:                                  # when the claim happened (stale-claim law)
         entry["claimed_ts"] = _now()
         with open(dst, "w", encoding="utf-8") as f:
@@ -510,6 +512,92 @@ def _settle(entry, route, fold=None):
 
 
 # ---------- rendering (H1 marker + one line per run + "+N more") ----------
+
+def _exit_reason_terminal(reason):
+    """est-sy342.11 item 1 (HOLD 7577320839, B1): a runner_exit.json names a
+    TERMINAL close only when its `reason` is terminal under the SAME law as
+    wf.py's `_terminal_status` (done / stopped / 'crashed:' /
+    'blocked by failed ' / 'aborted by ' / 'graph stuck'). A plain hold gate
+    (no hold_timeout) parks and the runner exits 'held at <gate>' while the
+    gate is STILL pending, so the file's existence alone is not terminality
+    proof — the spool would mark a live hold run_terminal. Mirrored here, not
+    imported: the runner imports the spool, never the reverse. FU-d may fold
+    the render-point sibling (`wf._gate_hold_staleness`) onto this helper;
+    keep the closed set in lockstep with `_terminal_status`."""
+    r = str(reason or "")
+    return (r in ("done", "stopped") or r.startswith("crashed:")
+            or r.startswith("blocked by failed ") or r.startswith("aborted by ")
+            or r == "graph stuck")
+
+
+def _gate_held_history(entry):
+    """est-sy342.11 item 1 residual: a gate.held notice is a FACT AT OFFER
+    TIME; spooled behind a busy owner's turn it can reach the fold after its
+    gate was released or its run went terminal. The spool's render-point
+    sibling (`wf._gate_hold_staleness`, the #890 drop) sits at the RUNNER's
+    notify seam and never sees an already-spooled entry, so the fold re-reads
+    the run's own committed record — the same bytes and the same law: an
+    efp-valid answer under the CURRENT definition (`gate_answer_valid`; an
+    amend invalidates the old answer, a re-held gate stays live) names the
+    release; `runner_exit.json` (the durable close stamp) names the terminal
+    verdict only when its `reason` is terminal under `_exit_reason_terminal`
+    (a `held at <gate>` exit is a LIVE park, not a close — est-sy342.11 item
+    1 / B1); failing that, a terminal lifecycle line as the NEWEST fact in
+    the bounded events tail names it. Live or unprovable (unreadable store) -> None: fail
+    open exactly like the render point — a marked-live wake is harmless, a
+    silently dropped transition is the incident class. Returns
+    'superseded_at_<iso>' / 'run_terminal_at_<iso>' ('?' where the record
+    carries no time)."""
+    try:
+        common = _COMMON
+        if common is None or entry.get("event") != "gate.held":
+            return None
+        gate_id = entry.get("gate")
+        run = Path(str(entry.get("run_dir") or ""))
+        if not isinstance(gate_id, str) or not gate_id or not run.is_dir():
+            return None
+        g = _load_json(run / "graph.json", {})
+        nodes = g.get("nodes") if isinstance(g, dict) else None
+        if not isinstance(nodes, list) or not nodes:
+            return None                     # store unreadable: fail open
+        byid = {n["id"]: n for n in nodes if isinstance(n, dict) and n.get("id")}
+        gdef = byid.get(gate_id)
+        if isinstance(gdef, dict) and gdef.get("type") == "gate":
+            ans = common.gate_answer_valid(run, gdef, byid)
+            if isinstance(ans, dict):
+                return f"superseded_at_{ans.get('at') or '?'}"
+        exit_doc = _load_json(run / "runner_exit.json", None)
+        if (isinstance(exit_doc, dict)
+                and _exit_reason_terminal(exit_doc.get("reason"))):
+            return f"run_terminal_at_{exit_doc.get('at') or '?'}"
+        for ev in reversed(common.tail_events(run, limit=400)):
+            e = ev.get("event") if isinstance(ev, dict) else None
+            if e in ("run.done", "run.failed", "run.partial"):
+                return f"run_terminal_at_{ev.get('ts') or '?'}"
+            if e in ("run.started", "run.resumed", "gate.released"):
+                break                       # live after the last lifecycle line
+        return None
+    except Exception:
+        return None
+
+
+def _fold_stale_mark(entry):
+    """Annotate a spooled gate.held whose hold is provably history at the
+    fold. The bead allows drop OR supersede-marked delivery; the mark keeps
+    the exactly-once settle semantics intact (the entry is still claimed and
+    settled once — a silent drop here would re-open the wake-vanished-with-
+    no-row class the est-mnd funnel laws close). Idempotent across re-claims
+    and re-offers: one marker, never stacked."""
+    try:
+        hist = _gate_held_history(entry)
+        if hist:
+            text = str(entry.get("text") or "")
+            if "gate_hold_stale=" not in text:
+                entry["text"] = f"{text} [gate_hold_stale={hist}]"
+    except Exception:
+        pass
+    return entry
+
 
 def render(entries):
     """The digest block. One line per RUN: a run with several notices gets one
@@ -845,22 +933,45 @@ def _settle_all(entries, route):
 _DIGEST_OFFER_FIELD = "digest_offered"
 
 
+_OWN_REGISTRANT = None           # this plugin's own transform_tool_result cb
+
+
+def bind_own_registrant(fn):
+    """Door registration seam (`register()` in __init__.py): the spool learns
+    WHICH callback this plugin placed in core's `transform_tool_result` set,
+    so the re-offer rule can key on registrant ORDER (est-sy342.132 FU-3).
+    Unbound (a floor core, a spec-load harness that never registers): the
+    reader falls back to the presence rule."""
+    global _OWN_REGISTRANT
+    _OWN_REGISTRANT = fn
+
+
 def _competitor_present():
     """True only when core's LIVE `transform_tool_result` registrant set shows
-    ANOTHER registrant besides this plugin. Read at the boundary — never cached
-    at import: a plugin (un)load changes the set mid-session and both settle
-    rules must follow it. `tool_boundary` runs inside this plugin's own
-    registrant, so the snapshot contains it: ``len >= 2`` is exactly "another
-    registrant is present at this boundary". Unreadable (no hermes_cli in this
-    process, a floor core without the accessor, a force-reload midpoint that
-    shows no registrations) → False: fail toward origin/main's settle-at-return
-    (est-sy342.117 item 2; private core read, allow-listed in
-    tests/test_private_core_imports.py)."""
+    a registrant that can DISCARD our placement. Core adopts the FIRST string
+    of all registrants, so a registrant ordered AFTER ours can never swallow
+    ours (est-sy342.132 FU-3: the presence rule `len >= 2` re-offered on that
+    shape too and presented each digest twice — probe `comp_after`: one
+    presentation on main, two at #943's head). With our own callback
+    identified in the snapshot, re-offer iff our index > 0. Our callback not
+    in the snapshot (a force-reload midpoint, the hook un-registered
+    mid-turn): False — nothing read as ahead of us can be settled. Unbound
+    (no registrant bound, a core without the accessor): the presence rule
+    `len >= 2` stands. An unreadable set → False: fail toward origin/main's
+    settle-at-return (est-sy342.117 item 2; private core read, allow-listed
+    in tests/test_private_core_imports.py)."""
     try:
         from hermes_cli.plugins import iter_hook_callbacks
-        return len(tuple(iter_hook_callbacks("transform_tool_result"))) >= 2
+        snapshot = tuple(iter_hook_callbacks("transform_tool_result"))
     except Exception:
         return False
+    own = _OWN_REGISTRANT
+    if own is not None:
+        for _i, _cb in enumerate(snapshot):
+            if _cb is own:
+                return _i > 0
+        return False
+    return len(snapshot) >= 2
 
 
 def _digest_offers(root, key):
@@ -869,6 +980,7 @@ def _digest_offers(root, key):
     for name in _list_names(root, key, "c"):
         e = _entry_load(root, key, name, "c")
         if isinstance(e, dict) and e.get(_DIGEST_OFFER_FIELD):
+            _fold_stale_mark(e)         # est-sy342.11 item 1 at the re-offer seam
             e["_claimed_path"] = str(_entry_path(root, key, name, "c"))
             e["_root_key"] = (str(root), key)
             out.append(e)
@@ -921,12 +1033,15 @@ def _write_root(roots):
     door scans. offer()'s roots lead with `run.parent/.notice-spool` (runner
     truth), but the door's hooks scan `_roots_for()` — the resolved runs root
     and the launch root — and never a directory it has not been told about.
-    A run dir living outside both (a relocated/re-driven run, a
-    `WF_RUNS_ROOT` change after launch) therefore used to get entries the door
-    could not digest: only that runner's later offers swept them, and each one
-    rode FU1's stranding. A run.parent root that IS a scanned root still wins
-    (the standard shape, zero change); otherwise the first scanned root takes
-    the write, and with no resolvable scanned root the old behaviour stands."""
+    A run dir OUTSIDE both (a relocated/re-driven run whose new parent is
+    neither of this process's roots — est-sy342.132 FU-A: the runner fixes
+    its env at launch, so a `WF_RUNS_ROOT` edit after launch is NOT a shape
+    this process can produce; relocation is the live face) therefore used to
+    get entries the door could not digest: only that runner's later offers
+    swept them, and each one rode FU1's stranding. A run.parent root that IS
+    a scanned root still wins (the standard shape, zero change); otherwise
+    the first scanned root takes the write, and with no resolvable scanned
+    root the old behaviour stands."""
     scanned = set(_roots_for())
     for r in roots:
         if r in scanned:
@@ -953,6 +1068,10 @@ def offer(owner_sid, rec, text, tid, run, platform=None):
         if not _is_busy(roots, owner_sid):
             return None
         entry = {"tid": tid, "event": rec.get("event"), "run_id": rec.get("run_id"),
+                 # est-sy342.11 item 1: the gate subject rides so the FOLD can
+                 # re-read the gate's answer face (gate.held is the only event
+                 # whose record lives under the gate id; others pass None).
+                 "gate": rec.get("gate") if isinstance(rec, dict) else None,
                  "run_dir": str(run), "owner": str(owner_sid), "platform": platform,
                  # F4 at the persistence point: the spool file is on disk, so the
                  # text lands bearer-redacted (the wake.jsonl settle row mirrors

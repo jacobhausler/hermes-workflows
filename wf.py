@@ -3081,6 +3081,13 @@ _NOTICE_DRAINS = {}                     # str(run) -> one drain slot per run
 # the spool's own presence in front of one number. Leg 12h of
 # tests/test_notice_batch_i9bn0.py reads the real knobs and goes RED on any drift; a
 # knob you widen without widening this bound turns that leg RED on purpose.
+# The ladder term is the SUM OF ALL THREE delays (7.5) although one in-call
+# attempt sleeps only the 2 inter-attempt gaps (0.5 + 2.0): the tail rung is
+# deliberate conservatism (est-sy342.132 FU-C, ruling recorded here) — a
+# deferred re-drive at the drain tail re-arms the ladder, so one notice
+# lifetime can legitimately burn the full 3-rung sequence across its attempts,
+# and a join bound that reserved only the in-call gaps would fail open into a
+# redundant inline re-send while a legitimate re-drive is still in flight.
 _NOTICE_DRAIN_JOIN_TIMEOUT_S = 3 * (62.0 + 2 * 10.0) + 7.5 + 5.0
 
 
@@ -3502,8 +3509,10 @@ def _gate_hold_staleness(run, key, node, graph):
 def _gate_hold_pointers(run, event, key, node, graph, rows):
     """E13: a hold notice carries its payload instead of pointing at status
     — the gate id, a diff-first verdict over the fields a re-fire moved,
-    the dwell age since the hold (the park marker's clock, else the last
-    notice for this gate), then the rendered question/options/context. The
+    the hold's own entry timestamp (est-sy342.11 item 2: gate_held_at, ISO
+    UTC, from the park marker's clock else the last notice for this gate)
+    and the dwell age derived from it, then the rendered
+    question/options/context. The
     values are read at THIS point from the run's committed graph.json (the
     same fact source the identity already rides), JSON-quoted inert fields:
     AUTHORITY LAW r5 keeps its single author — the call site passes no text,
@@ -3563,9 +3572,20 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         dwell = None
         hm = jload(run / "gates" / f"{gate_id}.held.json", {}) or {}
         since = hm.get("since") if isinstance(hm, dict) else None
+        held_at = None
         if isinstance(since, (int, float)):
+            # est-sy342.11 item 2: the hold's OWN entry timestamp, ISO UTC,
+            # straight from the run's park marker (epoch) — a dwell alone
+            # makes the owner re-derive the start from the row's ts, which
+            # stamps the NOTICE time, not the hold's.
+            try:
+                held_at = datetime.fromtimestamp(
+                    float(since), timezone.utc).isoformat(timespec="seconds")
+            except (OverflowError, OSError, ValueError):
+                held_at = None
             dwell = max(0, int(time.time() - float(since)))
         elif isinstance(prev_ts, str):
+            held_at = prev_ts          # no marker: the run's own last hold row
             try:
                 _p = datetime.fromisoformat(prev_ts.replace("Z", "+00:00"))
                 if _p.tzinfo is None:
@@ -3576,6 +3596,7 @@ def _gate_hold_pointers(run, event, key, node, graph, rows):
         pairs = [("gate_id", gate_id), ("gate_hold_diff", diff)]
         if isinstance(gdef, dict) and isinstance(gdef.get("hold_timeout"), (int, float)):
             pairs.append(("gate_hold_timeout_s", gdef["hold_timeout"]))
+        pairs.append(("gate_held_at", held_at))
         pairs.append(("gate_hold_dwell_s", dwell))
         pairs.append(("gate_question", q))
         pairs.append(("gate_options", o))
