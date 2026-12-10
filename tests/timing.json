@@ -1891,8 +1891,8 @@
   },
   {
     "case": "test_resume_override_aryh.py",
-    "wall_s": 20.0,
-    "timeout_s": 61
+    "wall_s": 13.0,
+    "timeout_s": 39
   },
   {
     "case": "test_resume_spawn_log_hls8y.py",
@@ -2390,6 +2390,11 @@
     "timeout_s": 6
   },
   {
+    "case": "test_spawn_spacing_40zxg22.py",
+    "wall_s": 16.6,
+    "timeout_s": 50
+  },
+  {
     "case": "test_sprint101_A-door.py",
     "wall_s": 0.2,
     "timeout_s": 1
@@ -2438,6 +2443,11 @@
     "case": "test_start_verb.py",
     "wall_s": 0.5,
     "timeout_s": 2
+  },
+  {
+    "case": "test_state_db_final_errors_sy342120.py",
+    "wall_s": 4.6,
+    "timeout_s": 14
   },
   {
     "case": "test_status_clock_fold_sy34220.py",
@@ -2701,8 +2711,8 @@
   },
   {
     "case": "test_viewer_disconnect_orcj9129.py",
-    "wall_s": 8.7,
-    "timeout_s": 27
+    "wall_s": 9.8,
+    "timeout_s": 30
   },
   {
     "case": "test_wait_payload_76.py",
