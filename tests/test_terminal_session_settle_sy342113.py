@@ -80,6 +80,15 @@ uncontended file sits at the run's path (the #44 stranded-corpse face); the
 `noinode` mutant — claim busy on any open fd — reddens (xix) alone (72/72 at
 #965's head pinned nothing).
 
+est-sy342.164 (this lap, #976's untaken follow-ups): (xv) FU-1(b) SKIPs with a
+printed reason when an unpacked release ZIP has neither home of the #951 note,
+and stays strict in a checkout (FU-R5); leg (xx) restores the POSITIVE default
+$HERMES_HOME/gateway.sock dial that FU-5's explicit naming retired (FU-R4);
+the SOCK_BIND_DIRS registry is auto-collected through a socket.bind wrap, so a
+bind that skips registration cannot hide from the (wiring) FU-5 pin (FU-R3);
+the (wiring) FU-γ label names the unset face as the module-top note does
+(FU-R6).
+
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
 import asyncio
@@ -2213,11 +2222,22 @@ def leg_wiring():
           and not str(_g.sock_path).startswith(str(_home)),
           f"sock={_g.sock_path} home={_home}")
     # est-sy342.146 FU-γ: the seat-independence pin itself, text-pinned.
+    # FU-R6 (est-sy342.164): the label must frame the threat the way the
+    # module-top note (corrected by FU-R1) does — a seat exporting 1 is only
+    # half the face, since UNSET means managed-ON too and reddens leg (xiv)
+    # exactly the same. The conjunct below pins the corrected framing on the
+    # LABEL LINE ITSELF (an in-file needle that also sits on the conjunct's
+    # own line can never move — leg (xv) FU-1(a)'s own law): reverting the
+    # label to the exporting-1-only wording reddens THIS check.
     self_src = Path(__file__).read_text(encoding="utf-8")
     _anchor = 'os.environ["WORKFLOW_CHILD_MANAGED"] = "0"'
-    check("(wiring) est-sy342.146 FU-γ: the file pins WORKFLOW_CHILD_MANAGED=0 at module top, before any leg runs — a seat exporting 1 must not be able to redden leg (xiv) (removing the module-top assignment, or sinking it below a leg definition, reddens THIS check)",
+    _la = "FU-γ: the f" "ile pins"        # split literal: this line cannot self-match
+    _lab = self_src[self_src.index(_la):]
+    _lab = _lab[:_lab.index("\n")]
+    check("(wiring) est-sy342.146 FU-γ: the file pins WORKFLOW_CHILD_MANAGED=0 at module top, before any leg runs — a seat exporting 1 OR LEAVING IT UNSET (managed-ON is the default; the measured capability decides) must not be able to redden leg (xiv) (removing the module-top assignment, or sinking it below a leg definition, reddens THIS check)",
           _anchor in self_src
-          and self_src.index(_anchor) < self_src.index("def leg_i("))
+          and self_src.index(_anchor) < self_src.index("def leg_i(")
+          and "OR LEAVING IT UNSET" in _lab)
 
 
 if __name__ == "__main__":
