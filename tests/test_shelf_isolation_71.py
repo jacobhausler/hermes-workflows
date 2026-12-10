@@ -271,24 +271,28 @@ check("S3 every in-process door writer pins WF_RUNS_ROOT + settings.runs_root", 
 #               without a reviewer ever seeing a verb. The harness inherits the CALLER's
 #               env, so the exposure belongs to whoever pulled it in.
 #   subprocess  a spawn of `str(BUILD / "wf.py"), "run"|"dispatch"` that carries the
-#               caller's identity: a literal env built from os.environ — `dict(os.environ…)`,
-#               `{**os.environ…}`, bare `os.environ`, `os.environ.copy()` — or a spawn call
-#               naming no `env=` keyword at all (plain inheritance; the call is read from
-#               the launch verb to its closing paren). Measured at SUBPROC_INHERIT_COUNT
-#               files — far too many to freeze by name without burying the rule in a list —
-#               so this route is pinned as a SHRINK-ONLY COUNT the leg computes, never a
-#               number copied into a comment. A new file that spawns `wf.py` with an
-#               inheriting env reddens it; one helper call, or a filtered spawn env, keeps
-#               it green — and because a `<=` cap can never go red at zero, every counted
-#               spelling is fixture-pinned in S6c.
-# The counted spellings are LITERALS: an env assembled in a variable that never names
-# os.environ in a counted spelling (a comprehension filter under its own name) is
-# invisible either way — that is the boundary this comment states instead of pretending
-# to see; a spawn env that strips the HERMES_*/WF_* families sits inside it, clean by
-# construction (`_FILTERED_ENV` names that shape and the S6c negative fixture pins that
-# the leg really skips it). A launch verb assembled at runtime (an f-string, a getattr)
-# is the other one. A new route joins _INPROC_LAUNCH or the census regexes and a frozen
-# set.
+#               caller's identity, read AT THE SPAWN ITSELF (est-sy342.153 FU-D — the
+#               match used to be per FILE, so an `env=dict(os.environ…)` on an unrelated
+#               subprocess counted a file whose door spawn env was filtered): the spawn
+#               call region names a literal env built from os.environ — `dict(os.environ…)`,
+#               `{**os.environ…}`, bare `os.environ`, `os.environ.copy()` — names a
+#               variable bound to one (`e = dict(os.environ)` + `env=e`, FU-A shape 1),
+#               names no `env=` keyword at all (plain inheritance), or the launch pattern
+#               sits in an argv variable and the spawn call naming it (`subprocess.run(cmd)`)
+#               carries no `env=` (FU-A shape 2). Every region is read from the call's
+#               launch verb (or its open paren, for the argv-variable shape) to the
+#               closing paren. Measured at SUBPROC_INHERIT_COUNT files — far too many to
+#               freeze by name without burying the rule in a list — so this route is
+#               pinned as a SHRINK-ONLY COUNT the leg computes, never a number copied
+#               into a comment. A new file that spawns `wf.py` with an inheriting env
+#               reddens it; one helper call, or a filtered spawn env, keeps it green —
+#               and because a `<=` cap can never go red at zero, every counted spelling
+#               is fixture-pinned in S6c, and so is the filtered clean shape.
+# The boundary that stays invisible: an env assembled in a variable through a spelling
+# that is not counted (a comprehension filter under its own name — clean by construction
+# anyway — or a helper call like `env=scrubbed_env()`), and a launch verb assembled at
+# runtime (an f-string, a getattr). A new route joins _INPROC_LAUNCH or the census
+# regexes and a frozen set.
 #
 # FU-B: the caps turn "may only SHRINK" from prose into a check. Every entry is re-read:
 # it must still exist, must still launch by the route that froze it, and must NOT have
@@ -327,27 +331,58 @@ CALLER_SCRUB_LEDGER_HARNESS = {
     "test_fan_storm_recovery_scf34.py",
     "test_golden_seat_no_inherited_identity_862.py",
 }
-# FU-B: today's debt, frozen (55 in-process, 7 through a harness, 115 files with an
+# FU-B: today's debt, frozen (55 in-process, 7 through a harness, 132 files with an
 # inheriting `wf.py run|dispatch` spawn). A new entry reddens the cap leg; paying debt
 # off lowers the cap in the SAME commit.
 CALLER_SCRUB_CAPS = {"in-process": 55, "harness": 7}
-# est-sy342.141 FU-C, HOLD 7580221659 cure (a): 115, measured on fresh origin/main
-# d8080f2b (2026-12-10) with exactly this predicate — disjoint by first match: 98
-# `env=dict(os.environ…)`, 13 `env={**os.environ…}`, 2 `env=os.environ.copy()`, 0 bare
-# `env=os.environ`, and 2 files whose spawn call names no `env=` at all
-# (test_node_id_advisory.py:135, test_quorum_cause_guard_6226.py:170). The number is
-# re-derivable on any tree without retyping the predicate: extract the commit
-# (`git -C <lane worktree> archive origin/main | tar -x -C <dir>`), copy this file over
-# <dir>/tests/test_shelf_isolation_71.py, and run it — the S6d label prints the live
-# count beside the cap on every run, PASS included.
-SUBPROC_INHERIT_COUNT = 115
+# est-sy342.141 FU-C + est-sy342.153 FU-A/FU-D re-measure: 132, measured on fresh
+# origin/main 8c15127f (2026-12-10) with exactly this predicate — disjoint by first
+# match: 115 spawns whose env rides a variable bound to a counted spelling (copy
+# closure included: `e = dict(env)` carries what `env` carries; one of them hangs
+# off an argv-variable spawn call — test_native_live_fanout.py), 7 `env=dict(os.environ…)`,
+# 6 `env={**os.environ…}`, 2 `env=os.environ.copy()`, 0 bare `env=os.environ`, and 2
+# files whose spawn call names no `env=` at all (test_node_id_advisory.py:135,
+# test_quorum_cause_guard_6226.py:170). 115 -> 132 is a RE-MEASURE, not growth: the
+# widened predicate catches 18 files whose env-variable / argv-variable shapes the old
+# file-level literal regex never saw, and the per-spawn read drops 1 overcount
+# (test_seat_live_g2xx.py: its literal sits on an unrelated Popen; the door spawn env
+# is a scrubbed helper call). The number is re-derivable on any tree without retyping
+# the predicate: extract the commit (`git -C <lane worktree> archive origin/main |
+# tar -x -C <dir>`), copy this file over <dir>/tests/test_shelf_isolation_71.py, and
+# run it — the S6d label prints the live count beside the cap on every run, PASS
+# included.
+SUBPROC_INHERIT_COUNT = 132
 _INPROC_LAUNCH = ("act_run(", '"action": "run"', "'action': 'run'",
                   "act_dispatch(", '"action": "dispatch"', "'action': 'dispatch'")
 _SUBPROC_LAUNCH = re.compile(r"""/\s*["']wf\.py["']\s*\)?\s*,\s*["'](?:run|dispatch)["']""")
 _INHERITING_ENV = re.compile(
     r"""\benv\s*=\s*(?:dict\(\s*os\.environ\b|\{\s*\*\*\s*os\.environ\b|os\.environ\b)""")
 _ANY_ENV_KW = re.compile(r"\benv\s*=(?!=)")
-_FILTERED_ENV = re.compile(r"""startswith\(\(?\(?[^)]*['"](HERMES_|WF_)""")
+# est-sy342.153 FU-A (shape 1): a name bound to a counted spelling carries it — `e =
+# dict(os.environ)` beside `env=e` on the door spawn is the caller's identity under a
+# quieter name. Dotted names ride too (`self.env = {**os.environ…}` + `env=self.env`).
+# FU-B: the old `_FILTERED_ENV` constant was decorative (the predicate never consulted
+# it; only a self-check did) and is deleted — the filtered clean shape is pinned by its
+# fixture, which the leg really skips.
+_ENV_VAR_ASSIGN = re.compile(
+    r"""\b([\w.]+)\s*=\s*(?:dict\(\s*os\.environ\b|\{\s*\*\*\s*os\.environ\b|os\.environ\b)""")
+# A copy of a carrier carries: `env = dict(os.environ, …)` then `e = dict(env)` then
+# `env=e` is the same identity two hops down — the closure runs to fixpoint so
+# renaming a copy cannot hide the caller. A comprehension filter or a helper call
+# under its own name is NOT a copy spelling, so the scrubbed shapes stay clean.
+_ENV_COPY = re.compile(
+    r"""(?<![\w.])([\w.]+)\s*=\s*(?:dict\(\s*([\w.]+)\b|\{\s*\*\*\s*([\w.]+)\b"""
+    r"""|([\w.]+)\.copy\(\))""")
+# The `env=` keyword's value word (one optional copy wrapper deep, dotted allowed):
+# `env=e`, `env=self.env`, `env=dict(env, **extra)`.
+_ENV_KW_VALUE = re.compile(r"\benv\s*=\s*(?:dict\(\s*|\{\s*\*\*\s*)?([\w.]+)\b")
+# est-sy342.153 FU-A (shape 2): an argv held in a variable. The launch pattern sits
+# inside an `<name> = [` assignment and the SPAWN CALL naming that variable gets the
+# region read — no `env=` there is plain inheritance.
+_ARGV_PREFIX = re.compile(r"\s*(\w+)\s*=\s*[\[\(]")
+_SPAWN_ON_ARGV = re.compile(
+    r"(?:subprocess\.(?:run|Popen|call|check_call|check_output)|\bPopen\b"
+    r"|\.run_progress_walled)\s*\(\s*")
 
 
 def _spawn_call_region(text, launch_end, cap=1500):
@@ -370,20 +405,89 @@ def _spawn_call_region(text, launch_end, cap=1500):
     return None
 
 
+def _env_carriers(text):
+    """Every name that carries an env built from os.environ: single-hop bindings to a
+    counted spelling (`e = dict(os.environ)`, `self.env = {**os.environ…}`) plus the
+    copy closure — `e = dict(env)` / `e = {**env…}` / `e = env.copy()` carries what
+    `env` carries — run to fixpoint. A comprehension filter or a helper call under its
+    own name is not a copy spelling, so scrubbed envs stay out (est-sy342.153 FU-A)."""
+    carriers = {m.group(1) for m in _ENV_VAR_ASSIGN.finditer(text)}
+    for _ in range(10):
+        grew = False
+        for m in _ENV_COPY.finditer(text):
+            src = m.group(2) or m.group(3) or m.group(4)
+            if m.group(1) not in carriers and src in carriers:
+                carriers.add(m.group(1))
+                grew = True
+        if not grew:
+            break
+    return carriers
+
+
+def _region_inherits(region, carriers):
+    """True when a spawn-call region carries the caller's env: no `env=` keyword at
+    all, a counted literal spelling, or an `env=` naming a carrier (through one
+    optional copy wrapper: `env=dict(env, **extra)`)."""
+    if not _ANY_ENV_KW.search(region):
+        return True
+    if _INHERITING_ENV.search(region):
+        return True
+    return any(m.group(1) in carriers for m in _ENV_KW_VALUE.finditer(region))
+
+
+def _argv_var_at(text, start):
+    """The variable whose assignment list/tuple contains a launch pattern at `start`
+    (`cmd = [..., "wf.py", "run", ...]`), read from the assignment line: the same
+    line first, then up to three earlier lines for a list that opens above. None
+    when the pattern is not inside such an assignment."""
+    line_start = text.rfind("\n", 0, start) + 1
+    am = _ARGV_PREFIX.match(text[line_start:start])
+    if am:
+        return am.group(1)
+    head = line_start - 1 if line_start else -1
+    for _ in range(3):
+        if head < 0:
+            return None
+        prev = text.rfind("\n", 0, head)
+        am = _ARGV_PREFIX.match(text[prev + 1:start])
+        if am:
+            return am.group(1)
+        head = prev
+    return None
+
+
 def _inherits_env(text):
     """True when a `wf.py run|dispatch` spawn in this file carries the caller's
-    identity through the environment: a literal env built from os.environ
-    (`dict(os.environ…)`, `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`)
-    anywhere in the file, or a spawn call that names no `env=` keyword at all —
-    plain inheritance (est-sy342.141 FU-C, HOLD 7580221659 cure (a)). Every
-    spelling is fixture-pinned in S6c so this predicate cannot silently go blind;
-    the variable-carried env is the stated boundary."""
-    if _INHERITING_ENV.search(text):
-        return True
+    identity through the environment — read AT THE SPAWN, not at the file
+    (est-sy342.153 FU-D; est-sy342.141 FU-C, HOLD 7580221659 cure (a)). A spawn
+    inherits when its call region names no `env=` keyword at all (plain
+    inheritance), a counted literal env built from os.environ (`dict(os.environ…)`,
+    `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`), or an `env=` naming
+    a variable bound to one (`e = dict(os.environ)` + `env=e`, FU-A shape 1). When
+    the launch pattern sits in an argv variable instead of the call, the spawn call
+    naming that variable gets the same region read (FU-A shape 2). A filtered
+    spawn env on the door call is clean, and a counted `env=` on an UNRELATED
+    subprocess no longer condemns the file. Every spelling is fixture-pinned in
+    S6c, so this predicate cannot silently go blind; an env assembled in a variable
+    through an uncounted spelling is the stated boundary."""
+    carriers = _env_carriers(text)
     for m in _SUBPROC_LAUNCH.finditer(text):
         region = _spawn_call_region(text, m.end())
-        if region is not None and not _ANY_ENV_KW.search(region):
-            return True
+        if region is not None:
+            if _region_inherits(region, carriers):
+                return True
+            continue
+        var = _argv_var_at(text, m.start())
+        if var is None:
+            continue
+        for sm in _SPAWN_ON_ARGV.finditer(text):
+            after = sm.end() + len(var)
+            if not text.startswith(var, sm.end()) \
+                    or (after < len(text) and (text[after].isalnum() or text[after] == "_")):
+                continue
+            sregion = _spawn_call_region(text, after)
+            if sregion is None or _region_inherits(sregion, carriers):
+                return True
     return False
 
 
@@ -477,9 +581,10 @@ check("S6b each set sits exactly AT its cap, so the next entry reddens the leg a
        "harness": (len(CALLER_SCRUB_LEDGER_HARNESS), CALLER_SCRUB_CAPS["harness"])})
 check("S6d the boundary FU-C asked to state is stated as a number that may only SHRINK: "
       f"{len(_subproc)} files (cap {SUBPROC_INHERIT_COUNT}) launch the door as a `wf.py "
-      "run|dispatch` subprocess that inherits the caller's env — a literal env built "
-      "from os.environ or a spawn call naming no env= keyword (est-sy342.141 FU-C, "
-      "HOLD 7580221659 cure (a))",
+      "run|dispatch` subprocess whose OWN call inherits the caller's env — a literal env "
+      "built from os.environ at the spawn, an env riding a variable bound to one, a spawn "
+      "call naming no env= keyword, or an argv variable spawned without one "
+      "(est-sy342.141 FU-C, HOLD 7580221659 cure (a); est-sy342.153 FU-A/FU-D)",
       len(_subproc) <= SUBPROC_INHERIT_COUNT,
       f"{len(_subproc)}: " + ", ".join(n for n in _subproc if n not in CALLER_SCRUB_LEDGER)[:400]
       + " — one `wf_caller_scrub.scrub_caller_identity()` beside the spec-load, or a filtered "
@@ -540,8 +645,10 @@ check("S6c …and the clean shapes stay clean: the helper call, the marker, and 
 # FU-C's subprocess teeth (est-sy342.141, HOLD 7580221659 cure (a)): a `<=` cap can
 # never go red at zero, so every counted spelling is pinned here instead of trusted.
 # One fixture per inheriting spelling must be COUNTED in the subprocess set; the
-# filtered-env fixture must NOT be, and doubles as the live use of `_FILTERED_ENV`
-# (it was dead bytes) — the leg asserts the constant recognises this very body.
+# filtered-env fixture and the unrelated-counting-call fixture must NOT be (est-sy342.153
+# FU-A widens the spellings, FU-D the clean shapes; FU-B deleted the decorative
+# `_FILTERED_ENV` constant — the leg's behaviour, not a regex echo, is what the
+# fixtures pin).
 _SPAWN = 'subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "g.json"]'
 _SUBPROC_TEETH = (
     ("env=dict(os.environ…)", "test_subproc_env_dict.py", _SPAWN + ", env=dict(os.environ))"),
@@ -549,9 +656,17 @@ _SUBPROC_TEETH = (
     ("env=os.environ", "test_subproc_env_bare.py", _SPAWN + ", env=os.environ)"),
     ("env=os.environ.copy()", "test_subproc_env_copy.py", _SPAWN + ", env=os.environ.copy())"),
     ("no env= keyword at all", "test_subproc_env_implicit.py", _SPAWN + ", timeout=30)"),
+    ("env=<var> bound to dict(os.environ…)", "test_subproc_env_var.py",
+     "e = dict(os.environ)\n" + _SPAWN + ", env=e)"),
+    ("argv held in a variable, spawned with no env=", "test_subproc_env_argvvar.py",
+     'cmd = [sys.executable, str(BUILD / "wf.py"), "run", "g.json"]\nsubprocess.run(cmd)\n'),
 )
 _FNAME, _FBODY = "test_subproc_env_filtered.py", (
     _SPAWN + ',\n    env={k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))})')
+_NNAME, _NBODY = "test_subproc_env_unrelated.py", (
+    'subprocess.run(["echo", "hi"], env=dict(os.environ))\n'
+    + _SPAWN + ', env={k: v for k, v in os.environ.items()'
     ' if not k.startswith(("HERMES_", "WF_"))})')
 _subproc_blind, _filtered_wrong = [], []
 for _label, _n, _body in _SUBPROC_TEETH:
@@ -559,15 +674,22 @@ for _label, _n, _body in _SUBPROC_TEETH:
         _subproc_blind.append(_label)
 if _FNAME in _scrub_audit({_FNAME: _FBODY})[2]:
     _filtered_wrong.append("the filtered-env fixture was counted")
-if not _FILTERED_ENV.search(_FBODY):
-    _filtered_wrong.append("_FILTERED_ENV does not recognise the fixture's filter spelling")
-check("S6c …and the subprocess leg counts every inheriting spelling — `dict(os.environ…)`, "
-      "`{**os.environ…}`, bare `os.environ`, `os.environ.copy()`, and a spawn call naming "
-      "no `env=` keyword — while a filtered spawn env stays clean, so the predicate cannot "
-      "silently go blind (est-sy342.141 FU-C, HOLD 7580221659 cure (a))",
-      not _subproc_blind and not _filtered_wrong,
-      "not counted: " + ", ".join(_subproc_blind)
-      + ("; " if _subproc_blind and _filtered_wrong else "") + "; ".join(_filtered_wrong))
+if _NNAME in _scrub_audit({_NNAME: _NBODY})[2]:
+    _filtered_wrong.append("the file whose counted env sits on an UNRELATED subprocess "
+                           "and whose door spawn env is filtered was counted (FU-D)")
+_S6C_BITS = []
+if _subproc_blind:
+    _S6C_BITS.append("not counted: " + ", ".join(_subproc_blind))
+if _filtered_wrong:
+    _S6C_BITS.append("clean shape miscounted: " + "; ".join(_filtered_wrong))
+check("S6c …and the subprocess leg counts every inheriting spelling AT ITS OWN SPAWN — "
+      "`dict(os.environ…)`, `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`, a "
+      "spawn call naming no `env=` keyword, an env carried in a variable bound to a "
+      "counted spelling, and an argv variable spawned with no env= — while a filtered "
+      "spawn env and an unrelated subprocess's counted env stay clean, so the predicate "
+      "cannot silently go blind (est-sy342.141 FU-C, HOLD 7580221659 cure (a); "
+      "est-sy342.153 FU-A/FU-B/FU-C/FU-D)",
+      not _subproc_blind and not _filtered_wrong, " / ".join(_S6C_BITS))
 
 # FU-B's own teeth: the three ledger assertions must each fire on the mutation they claim
 # to catch. Driven through the same function over a one-entry fixture ledger, so the law

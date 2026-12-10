@@ -74,6 +74,12 @@ face, absolute or lazily anchored (xvii); and the terminal gate takes its own
 held-flock answer instead of spawning a lock-probe child, with the decision
 identical on the held, released and renamed-lock faces (xviii).
 
+est-sy342.149 FU-A (this lap): the (xix) leg pins that held-flock answer to
+the INODE — this process's flock rides a renamed-away lock path and a fresh
+uncontended file sits at the run's path (the #44 stranded-corpse face); the
+`noinode` mutant — claim busy on any open fd — reddens (xix) alone (72/72 at
+#965's head pinned nothing).
+
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
 import asyncio
@@ -91,6 +97,20 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
+# est-sy342.146 FU-γ: pin the managed-child env for THIS process, at module
+# top, before any leg can read it. WORKFLOW_CHILD_MANAGED=0 is the ONLY off
+# value (wf.py `_child_managed_requested`, ~L12894): UNSET means managed ON
+# (auto — the measured capability decides). So a bare run with the variable
+# unset reddens leg (xiv) exactly like a seat that exports 1 (this lane's
+# host does; scripts/suite.py exports 0 for its children): the REAL
+# _cli_help_probe fires before run_child's spawn does — popen_entry becomes
+# [None, ts], the pre-spawn placeholder the hook never saw — and the leg
+# reddens at ANY load (measured on origin/main's bytes: red 3/3 unset,
+# 1/1 with =1 — FU-R1, HOLD 7583646865). The leg's own _env manages only the
+# HERMES_*/WORKFLOW_* runtime keys, so it never covered this. The pin cures
+# both cases and makes the file seat-independent; the (wiring) FU-γ check
+# below refuses its removal.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, "/opt/hermes")
 import wf  # noqa: E402
@@ -120,6 +140,21 @@ SCHEMA = ("create table sessions (id text primary key, title text, model text, "
           "expiry_finalized int default 0)")
 
 AUTO_RESUME_REASONS = {"restart_timeout", "shutdown_timeout", "restart_interrupted"}
+
+
+# FU-5 (est-sy342.153): bind(2) caps an AF_UNIX path at ~108 bytes, and a lane
+# may export a DEEP TMPDIR — the recorded deep-TMPDIR run of this file at
+# #966's head reddened TWELVE legs with `OSError: AF_UNIX path too long`
+# (w8-base-settle-deeptmp.log), only (viii)'s socket immune because FU-6 had
+# given it a /tmp dir. Every bound path in this file therefore lives in a
+# SHORT, fixed dir of the file's own — never a leg's TMPDIR-derived home — and
+# the (wiring) FU-5 check below refuses a bound path that grows long or lands
+# back under TMPDIR. Leg (iii)'s stale socket is registered explicitly: its
+# bind predates the gateway.
+import itertools as _it
+_SOCK_HOME_DIR = TemporaryDirectory(prefix="s", dir="/tmp")
+_SOCK_N = _it.count()
+SOCK_BIND_DIRS = []           # every dir this file ever bind()s a unix socket in
 
 
 class FakeGateway:
@@ -152,7 +187,7 @@ class FakeGateway:
         self.sock_frames = []
         self.verbs = set(verbs)
         self.answer_socket = answer_socket
-        self.sock_path = Path(home) / "gateway.sock"
+        self.sock_path = Path(_SOCK_HOME_DIR.name) / f"gw-{next(_SOCK_N)}.sock"
 
     # -- store -------------------------------------------------------------
     def seed(self, sid, title, running=False, pending=(), ended=None, origin="local",
@@ -233,6 +268,7 @@ class FakeGateway:
         except OSError:
             pass
         self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        SOCK_BIND_DIRS.append(str(self.sock_path.parent))
         self._srv.bind(str(self.sock_path))
         self._srv.listen(8)
         threading.Thread(target=self._serve, daemon=True).start()
@@ -651,8 +687,9 @@ def leg_iii():
                 pending=[{"admission_id": "a-notice", "status": "queued"}])
         # Stale socket: bound once, then the listener closed and the FILE left
         # behind — lexists passes, connect is refused (the rotated-endpoint shape).
-        stale = home / "gateway.sock"
+        stale = Path(_SOCK_HOME_DIR.name) / "stale.sock"   # FU-5: short home, not the deep leg home
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        SOCK_BIND_DIRS.append(str(stale.parent))
         s.bind(str(stale))
         s.close()
         child = subprocess.Popen(["sleep", "31"], start_new_session=True)
@@ -1520,7 +1557,13 @@ def leg_xiv():
                 popen_entry.append(r[0] if r else None)
             return _real_popen(*args, **kwargs)
         try:
-            with _env({"HERMES_HOME": str(h)}), \
+            # FU-5 (est-sy342.153): this leg used to lean on the sock sitting
+            # at the production DEFAULT endpoint ($HERMES_HOME/gateway.sock) —
+            # exactly the TMPDIR-derived path that overflows bind(2) on a deep
+            # lane TMPDIR. The endpoint is now named explicitly; the dial face
+            # under test (spawn-seam settle over the fake gateway) is identical.
+            with _env({"HERMES_HOME": str(h),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                     patch.object(wf, "_native_wake", return_value=None), \
                     patch.object(wf, "_GATEWAY_SETTLE_WAIT_S", 5.0), \
                     patch.object(wf.subprocess, "Popen", _spy_popen):
@@ -1634,6 +1677,24 @@ def leg_xv():
               and "cannot order the settle against the spawn" in ffold,
               f"rendered={ffold[-320:]!r}")
     else:
+        # est-sy342.149 FU-D: the skip is legitimate only OUTSIDE a checkout.
+        # The predicate keys on the checkout guard's own shape — (ROOT / ".git")
+        # present (the #956/#965 guard class) — plus the assembler, NOT on
+        # changelog.d/965.md: this file's fragment dies at the next release
+        # fold, so a fragment-keyed tooth expires there (FU-R2, HOLD
+        # 7583646865); the assembler lives the life of the source tree. When
+        # THIS branch fires on a tree that has .git AND
+        # scripts/changelog_assemble.py, the guard above misfired — the
+        # guard-never shape that went 0/0 silently at #965's head — and the
+        # fold face must REDDEN, not vanish behind a printed SKIP. The scripts
+        # join sits behind the guard operand so script_deps (B1) reads it as
+        # reachable only where a checkout is present, the est-sy342.87/#884
+        # shape — never by spelling the path non-literally to dodge the scan.
+        shipped = ((ROOT / ".git").exists()
+                   and (ROOT / "scripts" / "changelog_assemble.py").exists())
+        check("(xv) est-sy342.149 FU-D: the fold face skipped OUTSIDE a checkout only — a tree whose .git AND source-only assembler are both present yet took this SKIP has a misfired checkout guard (the guard-never shape) and must fail, not SKIP silently (reversal: force the else inside a checkout and THIS check reddens; the tooth survives every release fold that consumes changelog.d/965.md)",
+              not shipped,
+              f"fold face skipped while .git and the assembler were present: {shipped}")
         print("SKIP (xv) FU-1(b)-fold: no .git — unpacked-ZIP run, the source-only "
               "assembler is not shipped and the folded CHANGELOG is already read "
               "by the (xv) FU-1(b) claim above", flush=True)
@@ -1931,6 +1992,91 @@ def leg_xviii():
 
 
 # ============================================================================
+# (xix) est-sy342.149 FU-A — the FU-4 self-held answer is INODE-pinned, and
+# until this leg nothing pinned that. The mutant `noinode` (drop the dev/ino
+# comparison under `_LOCK_FD is not None` — claim busy on any open fd) stayed
+# 72/72 at #965's head: no shipped leg ever put THIS process's flock on a
+# RENAMED-away lock path, which is exactly the stranded-corpse shape #44's law
+# refuses to vouch for (the same dev/ino comparison `acquire_lock` uses
+# against a heal-replaced path). Here the runner's fd holds the OLD inode and
+# a FRESH, uncontended file sits at the run's lock path: the self-held claim
+# would say busy, the kernel says the PATH is free. On a `crashed:` close
+# live-ness flips the verdict, so the mutant reads running, skips the settle,
+# and reddens this leg; at head the comparison falls through to the real
+# probe (gate_calls 1), the close reads terminal, and the row settles.
+# ============================================================================
+def leg_xix():
+    global GW
+    import fcntl as _fc
+    wc = wf.wfcommon
+    real_ls = wc.runner_lock_state
+    with TemporaryDirectory(prefix="sy342-149-xix-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        run = Path(td) / "RUNFU4E"
+        (run / "nodes").mkdir(parents=True)
+        seed_terminal(run, reason="crashed: signal 11")
+        title_e = f"wf:{run.name}:nid:K5#a0"
+        gw.seed("k5", title_e, running=False,
+                pending=[{"admission_id": "a-k5", "status": "queued"}])
+        lock = run / "runner.lock"
+        fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+        _fc.flock(fd, _fc.LOCK_EX)          # the OLD inode — this process's flock
+        os.rename(str(lock), str(Path(td) / "corpse.lock"))
+        fresh = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+        os.close(fresh)                     # a FRESH inode at the path; nobody flocks it
+        calls = []
+
+        def spy_ls(r):
+            calls.append(Path(str(r)))
+            return real_ls(r)
+        gate_calls = probe_status = pre_status = None
+        try:
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None), \
+                    patch.object(wc, "runner_lock_state", spy_ls), \
+                    patch.object(wf, "_LOCK_FD", fd):
+                wf._end_run_turns(meta_for(run), why="fu4-e")
+                gate_calls = len(calls)
+                probe_status = (wc.run_state(Path(run), telemetry=False)
+                                or {}).get("status")
+                pre_status = (wc.run_state(
+                    Path(run), telemetry=False,
+                    lock_state=("busy", {"probe": "self-held"}))
+                    or {}).get("status")
+        finally:
+            _fc.flock(fd, _fc.LOCK_UN)
+            os.close(fd)
+        ev = settle_events(run)
+        check("(xix) est-sy342.149 FU-A: the stranded-corpse face — this process's flock rides a RENAMED-away lock path and a fresh uncontended file sits at the run's lock path — does NOT self-answer: the dev/ino comparison falls through to the real probe (gate_calls 1), the `crashed:` close reads terminal, and the row settles through the one path. The mutant noinode (comparison removed, busy claimed on any open fd) reddens THIS leg: the claimed busy reads running, skips the settle, and spawns no probe",
+              gate_calls == 1 and calls[0] == run
+              and len(ev) == 1
+              and ev[0]["rows"] == [srow(title_e, True, "settled_after_dial",
+                                         ["settled_after_dial"])]
+              and gw.live_queue("k5") == [],
+              f"calls={calls} gate={gate_calls} ev={ev} q={gw.live_queue('k5')}")
+        check("(xix) est-sy342.149 FU-A: on that face the precomputed 'busy' would have lied — the probed status is failed, the forced-busy read is running — the same lie shape (xviii)'s run_d pins for the unlocked path, now pinned against the inode guard itself",
+              probe_status == "failed" and pre_status == "running",
+              f"probe={probe_status} pre={pre_status}")
+        # FU-B (est-sy342.149): the FU-4 comment must state its own REACH —
+        # the fence reasons that release the lock BEFORE atexit. Wording drift
+        # (or #965's "every terminal exit" phrasing creeping back) reddens THIS
+        # check while the two behavioural checks above stay green: they cannot
+        # see a comment lie.
+        wsrc = Path(wf.__file__).read_text(encoding="utf-8", errors="replace")
+        _i = wsrc.index("# est-sy342.138 FU-4")
+        blk = wsrc[_i:wsrc.index("_ls = None", _i)]
+        check("(xix) est-sy342.149 FU-B: the FU-4 comment names the terminal-handoff fence and the fence reasons (`held at`, `blocked by`, `aborted by`, `graph stuck`) that release the lock BEFORE atexit, and admits #965's 'every terminal exit' overstated the reach — the wording's own removal redds THIS check (RED on origin/main: the block carries no reach sentence)",
+              all(t in blk for t in ("terminal-handoff fence", "`held at`",
+                                     "`blocked by`", "`aborted by`",
+                                     "`graph stuck`", "overstated")))
+        gw.stop_socket()
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -1949,12 +2095,42 @@ def leg_wiring():
     g = src.index("_settle_session_titles(", e)
     check("(wiring) the terminal settle runs inside _end_run_turns, after the exit dial",
           e < f < g < e + src[e:].index("def _settle_session_titles"))
+    # FU-5 (est-sy342.153): the AF_UNIX path-length pin. Every dir this file
+    # ever bound a socket in is registered in SOCK_BIND_DIRS; all of them must
+    # be short and under /tmp — a TMPDIR-derived path is exactly what reddened
+    # twelve legs on a deep-TMPDIR lane at #966's head (recorded: 12/38, every
+    # failure `OSError: AF_UNIX path too long`).
+    check("(wiring) est-sy342.153 FU-5: every unix socket this run bound sits in a SHORT (<60B) dir under /tmp of the file's own, never a leg's TMPDIR-derived home — so a deep TMPDIR cannot red these legs again (reversal: point the gateway's default sock_path back under the leg home and THIS check reddens, on top of the deep-TMPDIR leg failures it retires)",
+          bool(SOCK_BIND_DIRS)
+          and all(len(os.fsencode(p)) < 60 and p.startswith("/tmp")
+                  for p in SOCK_BIND_DIRS),
+          f"bound_dirs={sorted(set(SOCK_BIND_DIRS))}")
+    # FU-5 direct default probe (the length/prefix conjunct above is host-
+    # bounded — on a SHORT-TMPDIR host a home-derived default path passes
+    # them): construct a gateway over a deliberately long synthetic home and
+    # demand its default endpoint refuse the home. This reddens the
+    # revert-default mutant on EVERY host.
+    _deep = TemporaryDirectory(prefix="hw113deep-")
+    _home = Path(_deep.name) / ("nest-" * 8) / "home"
+    _home.mkdir(parents=True)          # the ctor opens state.db eagerly
+    _g = FakeGateway(_home, verbs=set())
+    check("(wiring) est-sy342.153 FU-5: a FakeGateway's DEFAULT endpoint is home-independent — a deliberately long synthetic home cannot push the bound path toward the AF_UNIX limit (reversal: defaulting sock_path back to $home/gateway.sock reddens THIS check even on a short-TMPDIR host; the whole-file 87-byte-TMPDIR run is the end-to-end proof: 12/38 at origin/main bytes, ALL PASS here)",
+          len(os.fsencode(str(_g.sock_path))) < 60
+          and not str(_g.sock_path).startswith(str(_home)),
+          f"sock={_g.sock_path} home={_home}")
+    # est-sy342.146 FU-γ: the seat-independence pin itself, text-pinned.
+    self_src = Path(__file__).read_text(encoding="utf-8")
+    _anchor = 'os.environ["WORKFLOW_CHILD_MANAGED"] = "0"'
+    check("(wiring) est-sy342.146 FU-γ: the file pins WORKFLOW_CHILD_MANAGED=0 at module top, before any leg runs — a seat exporting 1 must not be able to redden leg (xiv) (removing the module-top assignment, or sinking it below a leg definition, reddens THIS check)",
+          _anchor in self_src
+          and self_src.index(_anchor) < self_src.index("def leg_i("))
 
 
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_xix,
+                leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
