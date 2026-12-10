@@ -5264,21 +5264,27 @@ def is_external_kill(reason):
 # answers with and the wave consults at dispatch, so the door's reply and the
 # scheduler's behavior cannot drift out of each other. The reply:
 #   preserved {stem: rec} — committed done/partial/skipped facts under a
-#       CURRENT efp. Only static rosters: an `items_from` list rides an
-#       upstream record's OUTPUT, which can move under a byte-identical efp
-#       (bd_2026-11-13-cj2 leg D — efp hashes the node def, not the produced
-#       items), so a dynamic leg re-launches as one fresh captured pair
-#       (#692-F) and claiming preservation there overstates the evidence.
+#       CURRENT efp. A STATIC roster's identity is its 1:1 mapping onto an
+#       index of the graph itself. A DYNAMIC (`items_from`) roster's identity
+#       is the dispatch-input capture instead (est-sy342.137): the efp hashes
+#       the node def, not the produced items (bd_2026-11-13-cj2 leg D), so a
+#       dynamic leg is claimed only when its record's base execution key names
+#       a capture slot at that index whose value equals the roster value this
+#       wave would dispatch there (`_dynamic_leg_is_bound`). An unbound dynamic
+#       leg — or one under a roster that cannot be resolved from disk — still
+#       re-launches as one fresh captured pair (#692-F) and claiming it
+#       overstates the evidence.
 #   failed [paths]       — committed `failed` facts (a cancel straggler's
 #       failed+cancelled record is the same kind of fact: replaying it would
 #       erase a decision this ledger already made). Any roster: a failed
 #       record's bytes stand as the verdict whether or not the leg is
 #       re-drivable; the caller archives and unlinks before the re-drive.
-#   started [stems]      — `running` markers under a CURRENT efp (static
-#       rosters): the leg STARTED and its commit never finished. A marker is
-#       the only evidence a wave may be interrupted at, and the only kind
-#       that ENTAILS loss when destroyed — which is why the recovery
-#       exemption keys on it and never on an absence.
+#   started [stems]      — `running` markers under a CURRENT efp: the leg
+#       STARTED and its commit never finished. A marker is the only evidence a
+#       wave may be interrupted at, and the only kind that ENTAILS loss when
+#       destroyed — which is why the recovery exemption keys on it and never on
+#       an absence. Static rosters always; a dynamic roster's markers ride the
+#       same bind as its done rows.
 # THE LEDGER NAME LAW (exact-head holds 1 and 2 on #835). A fan's item record
 # is named `<full node id>.<decimal index>.json`, and a node id may legally
 # carry dots and digits (the validator's charset is [A-Za-z0-9_.-] with an
@@ -5322,16 +5328,108 @@ def fan_item_record_paths(r, node_id):
             out.append((_idx, p))
     return out
 
-def fan_item_replay_scan(r, byid, node, memo=None):
+def fan_replay_roster(r, byid, node, memo=None):
+    """The roster a re-launching wave would dispatch for one fan, rebuilt from
+    the bytes on disk, or None when it cannot be proven. A static def answers
+    from the graph itself. A dynamic (`items_from`) roster resolves through the
+    ONE reference law (`resolve_ref`) against its producer's committed record as
+    `node_rec` reads it, so a producer that is stale, absent, interrupted or
+    failed yields None, and a ref whose root is not a node the graph owns (a
+    gate answer, a malformed path) yields None the same way. None is the honest
+    absence: an unprovable roster claims nothing. est-sy342.137."""
+    fo = node.get("fanout") or {}
+    if isinstance(fo.get("items"), list):
+        return fo["items"]
+    ref = fo.get("items_from")
+    if not isinstance(ref, str) or not ref:
+        return None
+    root = ref.split(".", 1)[0]
+    nd = byid.get(root)
+    if not isinstance(nd, dict):
+        return None
+    st, rec = node_rec(r, nd, byid, memo=memo)
+    if st not in ("done", "partial"):
+        return None
+    try:
+        v = resolve_ref({root: (rec or {}).get("output")}, ref, byid=byid)
+    except Exception:
+        return None
+    return v if isinstance(v, list) else None
+
+
+def _item_bytes(value):
+    """Canonical JSON of one dispatch value — the comparison the carrier's own
+    bytes were written with (`json.dumps(..., separators=(",", ":"))` after the
+    persisted-item policy clip). Unrepresentable values fall back to `repr`, so
+    the compare is strict in both directions: an exotic object never 'equals'
+    its own absence."""
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        return "\0repr\0" + repr(value)
+
+
+def _dynamic_leg_is_bound(irec, slots, roster, _idx):
+    """est-sy342.137: the ONE proof that a DYNAMIC fan leg is the leg the run's
+    own dispatch-input capture holds: the record's base execution key names a
+    capture slot at that canonical index, and the value in that slot equals the
+    roster value this wave would dispatch there. That bind — not the efp — is
+    what makes the row's identity decidable: the efp hashes the NODE DEF, so a
+    producer whose OUTPUT moved under a byte-identical efp leaves the row's
+    meaning unproven (bd_2026-11-13-cj2 leg D), and the capture is the only
+    artifact that recorded the bytes the leg was actually launched on. A missing
+    artifact, a foreign key, a same-key value conflict or a moved roster value
+    all read UNBOUND, and an unbound leg claims nothing."""
+    if slots is None or roster is None:
+        return False
+    try:
+        i = int(_idx)
+    except (TypeError, ValueError):
+        return False
+    if not (0 <= i < len(roster)):
+        return False
+    sk = irec.get("skey")
+    if not (isinstance(sk, str) and sk):
+        return False
+    found, captured = fanout_input_value(slots, _idx, sk.split("#a", 1)[0])
+    return bool(found) and _item_bytes(captured) == _item_bytes(roster[i])
+
+
+def fan_item_replay_scan(r, byid, node, memo=None, items=None):
     n = byid[node["id"]]
     preserved, failed, started = {}, [], []
     # est-cj2-dyn-efp (static-scoping precedent): the FAILED delete-set is a
-    # ledger row for ANY fan, but a replay claim exists only where a record
-    # maps 1:1 onto an index of the graph itself — see the docstring. A
-    # dynamic roster therefore contributes only its failed legs; its done and
-    # `running` rows are not claims at all (exact-head hold 2: claiming them
-    # advertised item bytes the wholesale re-launch overwrites).
+    # ledger row for ANY fan, but a replay claim exists only where a record's
+    # identity is decidable — for a static roster, the 1:1 mapping onto an
+    # index of the graph itself (see the docstring); for a dynamic roster, the
+    # dispatch-input capture binding the row to the bytes it was launched on
+    # (`_dynamic_leg_is_bound`, est-sy342.137). Unbound dynamic legs contribute
+    # only their failed rows, exactly as before: claiming them advertised item
+    # bytes the wholesale re-launch overwrites (exact-head hold 2 on #820).
+    # `items` is the roster the CALLER would dispatch (the scheduler hands in
+    # its own resolved list — the dispatch value, the strongest evidence);
+    # None makes the scan rebuild it from disk, so the door and the wave read
+    # the same claim set from the same bytes. A roster that cannot be resolved
+    # yields no dynamic claim at all.
     static_roster = isinstance((node.get("fanout") or {}).get("items"), list)
+    # The bind context — the roster this wave would dispatch plus the capture
+    # artifact — is read at the first DYNAMIC candidate, never up front: a fresh
+    # wave has no item rows at all, and the frozen read seams count every
+    # `jload`, so an eager read would bill two records to a dispatch that needs
+    # neither. `ctx["roster"]` starts as the CALLER's roster when it handed one
+    # in (the scheduler's dispatch values); None probes the disk.
+    ctx = {"roster": items, "slots": None, "probed": False}
+
+    def _bound(irec, _idx):
+        if not ctx["probed"]:
+            ctx["probed"] = True
+            if ctx["roster"] is None:
+                ctx["roster"] = fan_replay_roster(r, byid, node, memo=memo)
+            ctx["slots"] = (None if ctx["roster"] is None
+                            else fanout_inputs_read(r, n["id"]))
+        return _dynamic_leg_is_bound(irec, ctx["slots"], ctx["roster"], _idx)
+
     for _idx, p in fan_item_record_paths(r, n["id"]):
         try:
             irec = json.loads(p.read_text(encoding="utf-8"))
@@ -5340,23 +5438,23 @@ def fan_item_replay_scan(r, byid, node, memo=None):
         if irec.get("status") == "failed":
             failed.append(p)            # Path: the caller archives and unlinks
             continue
-        if not static_roster:
-            continue                    # est-sy342.40 (exact-head hold 2): a
-                                        # dynamic leg is NEVER replayed, so it
-                                        # can be neither a preserved fact nor
-                                        # an exempt marker. The efp check
-                                        # below could not have proven such a
-                                        # row anyway (an items_from roster
-                                        # rides an upstream record's OUTPUT,
-                                        # which can move under a byte-
-                                        # identical efp) — gating only the
-                                        # CHECK let unverified done rows out
-                                        # as `preserved` while dispatch re-
-                                        # launched and re-committed exactly
-                                        # those bytes: the door advertised
-                                        # item bytes it overwrote (main's
-                                        # false claim). Only the delete-set
-                                        # above is shape-free.
+        if not static_roster and not _bound(irec, _idx):
+            continue                    # est-sy342.40 (exact-head hold 2): an
+                                        # unbound dynamic leg is NEVER replayed,
+                                        # so it can be neither a preserved fact
+                                        # nor an exempt marker. The efp check
+                                        # below cannot prove such a row (an
+                                        # items_from roster rides an upstream
+                                        # record's OUTPUT, which can move under
+                                        # a byte-identical efp) — gating only
+                                        # the CHECK let unverified done rows
+                                        # out as `preserved` while dispatch
+                                        # re-launched and re-committed exactly
+                                        # those bytes: the door advertised item
+                                        # bytes it overwrote (main's false
+                                        # claim). The bind above is what lets a
+                                        # dynamic row be claimed honestly; only
+                                        # the delete-set is shape-free.
         if not record_efp_valid(irec, byid, n, memo=memo):
             continue
         if irec.get("status") in ("done", "partial", "skipped"):
