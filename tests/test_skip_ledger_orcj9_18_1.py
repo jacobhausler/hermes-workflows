@@ -399,7 +399,16 @@ _f3 = _fx("census-fs-loop-inside.json", [
 _f4 = _fx("census-fs-noloop.json", [
     {k: (v if k != "rework" else None) for k, v in n.items() if k != "rework"}
     for n in _FS_BASE])
-rc, rows = census_rows("--graph", _f1, _f2, _f3, _f4)
+# est-sy342.131 FU-1: the loop ABOVE the guard. C2 re-drives A — an ANCESTOR of
+# the guard, not the guard itself — so the re-pass re-evaluates T while C2's
+# prior-round `done` stands and the debt still materialises. The face the #947
+# re-review's mutant M2 (`rework.to == n["id"]`) survives: both legs above loop
+# to the guard itself, so only this one separates "loops to the guard" from
+# "loops anywhere at/above it".
+_f5 = _fx("census-fs-above.json", [
+    {**n, "rework": {**n["rework"], "to": "A"}} if n["id"] == "C2" else n
+    for n in _FS_BASE])
+rc, rows = census_rows("--graph", _f1, _f2, _f3, _f4, _f5)
 _by = {(r["path"].rsplit("/", 1)[-1]): r for r in rows if r.get("class") == "AT_RISK"}
 check("census rework leg: FS (C1 loops to A above, C2 loops to the guard) reports T AT_RISK",
       rc == 0 and _by.get("census-fs.json", {}).get("node") == "T"
@@ -414,6 +423,13 @@ check("census rework leg: a loop landing INSIDE the arm (to M, below the guard) 
 check("census rework leg: the same guard with NO rework loop is NOT reported "
       "(the prune default kept: a fully-dying arm still closes done)",
       "census-fs-noloop.json" not in _by, str(rows))
+check("census rework leg: a loop ABOVE the guard (FS variant, C2.rework.to = A) "
+      "reports T AT_RISK with the looping reviewer (est-sy342.131 FU-1 — the face "
+      "mutant M2 survives: narrowing the census to `rework.to == n[\"id\"]` reds HERE "
+      "and only HERE among the rework legs)",
+      _by.get("census-fs-above.json", {}).get("node") == "T"
+      and _by["census-fs-above.json"]["consumers"] == ["C2"]
+      and _by["census-fs-above.json"]["rework"] == ["C2"], str(rows))
 
 # ---------- 12. a shipped example's happy path reaches WORKFLOW_DONE (H2) ----------
 # Drives examples/release/submit-pr.workflow.json through the REAL runner on the
