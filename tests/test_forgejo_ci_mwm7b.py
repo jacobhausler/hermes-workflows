@@ -118,6 +118,13 @@ def job_keys(text, job_id):
     return own
 
 
+def flat(text):
+    """the file as one stream of prose: comment markers folded away and every run
+    of whitespace collapsed, so a phrase pinned in header comment does not depend
+    on where the wrapper broke the line."""
+    return re.sub(r"\s+", " ", re.sub(r"(?m)^\s*#\s?", "", text))
+
+
 # Host mode: the estate ops dispatcher runs each job as one Nomad alloc of
 # the digest-pinned hw-ci image, so no job here names a container; the baked
 # pin assertion below is what ties the run to the right image.
@@ -199,6 +206,14 @@ check("every job that runs tests asserts the image's baked pin, and compares it"
 check("image build reads the same pin", pin_expr in img)
 m = re.search(r"^  HERMES_PIN: ([0-9a-f]{40})", gh, re.M)
 check("the GitHub ci.yml still writes HERMES_PIN where the expression reads it", m is not None)
+
+# The claim the headers make. `gates` runs no tests and does not assert the
+# baked pin, which is correct — so the headers may not say "every job".
+PIN_CLAIM = "every job that runs tests asserts the image's baked pin"
+for path, text in ((CI, ci), (IMG, img)):
+    words = flat(text).lower()
+    check(f"{path.name}: header says '{PIN_CLAIM}'",
+          PIN_CLAIM in words and "every job asserts" not in words and "every ci job asserts" not in words)
 
 for path in sorted(WF_DIR.glob("*.yml")):
     text = path.read_text(encoding="utf-8")
