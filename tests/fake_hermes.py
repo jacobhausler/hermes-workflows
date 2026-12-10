@@ -10,19 +10,32 @@ Every invocation appends one line to $FAKE_LOG so tests can count spawns.
 import sys, os, json, time
 
 args = sys.argv[1:]
-if args[:2] == ["chat", "--help"]:   # s20-label-child capability probe (wf.py
-    # _cli_display_title_capable): print the flag table and exit 0 like the real
-    # argparse; write no logs, no answers. FAKE_DT_CAP=1 advertises the flag.
+if args[:2] == ["chat", "--help"]:   # capability probes (wf.py): the s20
+    # display-title probe (_cli_display_title_capable) and the est-sy342.127
+    # managed probe (_cli_child_managed_capable) both read this table. Print
+    # the flags and exit 0 like the real argparse; write no logs, no answers.
+    # FAKE_DT_CAP=1 advertises --display-title; FAKE_MANAGED_CAP=1 advertises
+    # FAKE_DT_PROBE_FAIL=1 prints the table then dies (rc=3 — an UNRELIABLE
+    # answer, not a silent one);
+    # FAKE_DT_PROBE_HANG=<sec> parks it before the table (for timeout legs).
+    # FAKE_DT_PROBE_LOG counts invocations — every help call, whichever probe
+    # fired it (spawn-contract pins that assert exact probe counts set the
+    # WORKFLOW_CHILD_MANAGED=0 off-switch for the legs they do not pin).
     _pl = os.environ.get("FAKE_DT_PROBE_LOG")
     if _pl:
         with open(_pl, "a") as _f:
             _f.write("probe" + chr(10))
-    if os.environ.get("FAKE_DT_PROBE_FAIL") == "1":
-        sys.exit(3)
+    if os.environ.get("FAKE_DT_PROBE_HANG"):
+        time.sleep(float(os.environ["FAKE_DT_PROBE_HANG"]))
     print("usage: fake hermes chat [-h] [--query-file PATH] [--oneshot] [-Q]")
     if os.environ.get("FAKE_DT_CAP") == "1":
         print("  --display-title LABEL   display-only session label (creation metadata)")
-    sys.exit(0)
+    if os.environ.get("FAKE_MANAGED_CAP") == "1":
+        print("  --managed               run this turn in a managed out-of-process worker")
+    if os.environ.get("FAKE_DT_PROBE_FAIL") == "1":
+        sys.exit(3)     # an UNRELIABLE table: it printed the list, THEN died. A
+    sys.exit(0)         # probe that trusts stdout without the exit code would
+                        # ride the flag into a broken seat.
 _FAKE_HOME = os.environ.get("HERMES_HOME") or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tmp-fake-home")
 os.makedirs(_FAKE_HOME, exist_ok=True)
 if "--query-file" in args:

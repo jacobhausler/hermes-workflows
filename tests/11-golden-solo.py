@@ -192,8 +192,25 @@ def normalize(value, paths):
                                         # WORKFLOW_MAX_DEPTH, so a baseline launched without the knob
                                         # could never carry it — value is a harness choice, presence
                                         # is a contract (test_nested_depth_knob_sy342110).
+                 'managed',             # est-sy342.127 sanctioned delta: the spawn-time execution
+                                        # verdict (the --managed argv decision) rides spawn and
+                                        # committed records. The frozen v1.0.15 baseline predates the
+                                        # feature, and the golden's hermes_bin does not advertise the
+                                        # option — the probe MEASURES it off, so the child argv bytes
+                                        # are unchanged (legs B/D of the pin file). PRESENCE and the
+                                        # verdict law are proven by
+                                        # tests/test_child_managed_sy342_127.py, not by the golden.
                  'session_id','ui_session_id'}}   # harness session stamp = owner provenance, volatile
     if isinstance(value, list):
+        # est-sy342.127 sanctioned delta: the `chat --help` capability probes
+        # (display-title, managed) are MEASUREMENTS, not spawns — they earn no
+        # spawn-trace row (same law as the probe-branch log silence in
+        # fake_hermes). The argv shape is the fixed two-token list, and the
+        # filter is symmetric because the frozen baseline re-normalizes through
+        # this function too. Probe presence is pinned by
+        # tests/test_child_managed_sy342_127.py and tests/test_s20_label_child.py.
+        value = [v for v in value
+                 if not (isinstance(v, dict) and v.get('argv') == ["chat", "--help"])]
         return [normalize(v, paths) for v in value]
     if isinstance(value, str):
         for prefix, replacement in paths:

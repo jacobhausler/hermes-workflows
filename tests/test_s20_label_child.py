@@ -64,6 +64,11 @@ import wfcommon  # noqa: E402
 
 FAILED = []
 PROBE_KEYS = ("LC_DT_CAP", "LC_DT_PROBE_FAIL", "LC_DT_PROBE_LOG")
+# est-sy342.127: the managed-execution probe rides the SAME `chat --help` call
+# this file counts (its once-per-runner law is pinned by
+# tests/test_child_managed_sy342_127.py). The operator off-switch keeps this
+# file's exact probe counts and argv bytes at the pre-managed contract.
+os.environ["WORKFLOW_CHILD_MANAGED"] = "0"
 
 
 def check(ok, msg, detail=""):

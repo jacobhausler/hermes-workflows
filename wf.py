@@ -5303,7 +5303,7 @@ def _node_file(node, index):
     return node["id"] + (f".{index}" if index is not None else "")
 
 def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, started=None,
-                       prompt_path=None, started_ns=None):
+                       prompt_path=None, started_ns=None, managed=None):
     """Q1 spawn-time record, written at TWO instants of every spawn (est-w95h7):
     BEFORE the exec with pid=None (the started marker: a crash anywhere after it
     settles from this file's own name) and again after the exec with the proven
@@ -5318,6 +5318,9 @@ def write_spawn_record(run, node, byid, index, spawn_no, argv, lp, pid, skey, st
            "fp_rule_version": FP_RULE_VERSION}
     if started_ns is not None:                 # est-c4wx4 R4: ns spawn instant — the adopted-death
         rec["started_ns"] = started_ns         # mtime anchor `started` alone cannot prove
+    if managed is not None:                    # est-sy342.127: WHICH EXECUTION this spawn
+        rec["managed"] = bool(managed)         # asked for (the --managed argv verdict);
+                                               # None = pre-127 caller, field absent
     rec.update(_profile_evidence(node))
     if prompt_path:
         rec["prompt_path"] = str(prompt_path)   # A1: the prompt as sent, durable in logs/
@@ -12364,6 +12367,47 @@ def _cli_display_title_capable(meta):
     return cap
 
 
+#: est-sy342.127: the `--managed` probe wall. The display-title probe measures
+#: 0.11 s against a real CLI (est-sy342.119 law's figure); 10 s is generous
+#: headroom and keeps a wedged python start from stalling the spawn.
+_MANAGED_PROBE_TIMEOUT_S = 10
+
+
+def _cli_child_managed_capable(meta):
+    # est-sy342.127: does THIS `hermes_bin`'s chat subcommand accept `--managed`?
+    # Same once-per-runner law as _cli_display_title_capable (key membership, not
+    # None — the answer is measured once and never re-asked), but the opposite
+    # failure direction. A CLI without the option refuses the flag at argparse, so
+    # a blind append could kill every spawn on an old seat — hence the probe. And
+    # every probe DEATH means NO flag: in-process children are today's behaviour,
+    # so the unknown answer is the unchanged shape and the spawn is never refused
+    # for the probe (fail OPEN). The display-title pair fails CLOSED because its
+    # absence changes the LABEL; here absence changes nothing at all.
+    if "_managed_capable" in meta:
+        return meta["_managed_capable"]
+    try:
+        r = subprocess.run([meta["hermes_bin"], "chat", "--help"],
+                           capture_output=True, text=True,
+                           timeout=_MANAGED_PROBE_TIMEOUT_S, input="")
+        # exact-token match on split output (no substring false positive); a
+        # non-zero help is NOT a positive answer — the probe says nothing.
+        cap = r.returncode == 0 and "--managed" in set((r.stdout or "").split())
+    except Exception:
+        cap = False
+    meta["_managed_capable"] = bool(cap)
+    return meta["_managed_capable"]
+
+
+def _child_managed_requested(meta):
+    # WORKFLOW_CHILD_MANAGED=0 is the operator off-switch (the ONLY off value):
+    # it turns the feature off WITHOUT spawning the probe subprocess — an operator
+    # disabling the feature must not keep paying for its measurement. Unset or
+    # any other value means auto: the measured capability decides.
+    if os.environ.get("WORKFLOW_CHILD_MANAGED", "") == "0":
+        return False
+    return _cli_child_managed_capable(meta)
+
+
 def _apply_park_cap(meta, node, index, wall, t0, reasons):
     # wf159c finding 1 (wall-clamp), the ONE law both run_child sites ride:
     # after a credential park, the remaining wall IS the per-spawn timeout for
@@ -12724,6 +12768,18 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # probe-death site above) — the node.failed commit is the one channel.
         return _spawn_denial(spawn_no, f"spawn failed ({spawn_no}x): display-title pair "
                                        "reached the argv under a not-capable CLI measurement")
+    # est-sy342.127: run this child's turn OUT OF PROCESS (`--managed`, the M1
+    # step of the gateway layer-e ladder — issue #849 comment 7573250569: owner
+    # control p50 42-75 ms against 431 ms-3.7 s in process, zero create failures
+    # at 24 lanes) when, and only when, the configured CLI advertises the option
+    # (measured probe, cached once per runner). Any probe death means NO flag —
+    # the spawn rides today's in-process argv (fail open, never a refused
+    # spawn). WORKFLOW_CHILD_MANAGED=0 turns it off without probing. The
+    # decision is stamped on the spawn records below so forensics can tell which
+    # execution this spawn asked for; nothing else in argv moves.
+    _managed = _child_managed_requested(meta)
+    if _managed:
+        cmd += ["--managed"]
     lp = spawn_log_path(run, node, index, spawn_no)   # Q1: per-spawn stdout capture
     report_path = lp.with_name(lp.name.replace(".log", ".turn.json"))  # core -Q turn report
     # B1 cooperative steer (feedback #13/#40): bake this node's addressed inbox
@@ -13111,7 +13167,7 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                 # stamps the proven pid over the marker.
                 try:
                     write_spawn_record(run, node, byid, index, spawn_no, cmd, lp, None,
-                                       skey, prompt_path=str(pp))
+                                       skey, prompt_path=str(pp), managed=_managed)
                 except OSError as e:
                     logf.close()
                     return _spawn_denial(spawn_no, f"started marker could not be written: {e}",
@@ -13220,7 +13276,8 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                                              # stamps it; _adopt_harvest_anchor reads it)
         try:
             write_spawn_record(run, node, byid, index, spawn_no, spawn_cmd, lp, proc.pid, skey,
-                               started_iso, prompt_path=str(pp), started_ns=started_ns)
+                               started_iso, prompt_path=str(pp), started_ns=started_ns,
+                               managed=_managed)
         except Exception as e:
             log(run, "spawn.record.error", node=node["id"], error=f"{type(e).__name__}: {e}")
         # #8 spawn-ledger: the child is legible from the moment its spawn record is.
@@ -13228,7 +13285,9 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                    attempt=attempt)
         evd = {"log_path": str(lp), "prompt_path": str(pp), "pid": proc.pid,
                "spawn_cmd": spawn_cmd, "started": started_iso, "started_ns": started_ns,
-               "spawn": spawn_no, **route}
+               "managed": bool(_managed), "spawn": spawn_no, **route}
+        # (est-sy342.127: `managed` rides the spawn-evidence block so the
+        # COMMITTED record keeps the execution verdict, not just the marker)
         if _strip:   # est-sy342.101: the strip's probe result rides every return
             evd["resume_strip"] = _strip   # of this spawn, not only events.jsonl
         extended = False
