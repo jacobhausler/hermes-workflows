@@ -15,6 +15,16 @@ Numbered checks map to the reconcile findings (est-4vnq):
   C1-C3  state machine, exercised with a deterministic fake `gh` (never the
          network): merged -> exit 1 + rewrite owed; closed -> exit 1; all open
          -> exit 0.
+  G1-G9  est-mwm7b.9 — two-forge provenance after the 2026-12-08 trunk cutover
+         (the forge restarted numbering at #1): GitHub-era tags resolve from a
+         committed snapshot (scripts/pr_tag_inventory.json — GitHub state read
+         at commit time; forge CI holds no GitHub credential), forge-era tags
+         keep the live read, an unresolvable tag still fails closed naming the
+         tag, and --retire shrinks the snapshot as docs drop tags.
+         G1/G2/G3/G7/G7b/G8/G8b are red on the pre-fix script (it ignored the
+         snapshot file and --retire); G4/G5/G6/G9 are control legs pinning
+         that the live read, the shipped-row inverse law, and the committed
+         snapshot's own hygiene survive the mechanism.
 
 The script resolves ROOT from its own file location, so every scenario copies
 the minimum file set into a scratch dir and mutates THAT — the tree is never
@@ -81,16 +91,30 @@ def make_tree(tmp: Path, readme_mut=None) -> Path:
 # ages to nothing and would go the suite blind (observed at c09c2fc: after the #47
 # ageing, B1 saw exit 0 instead of the no-gh exit 2 and C0 crashed on an empty tag
 # set).)
-DOC_ONLY_TAG_ROW = ("| `someday_hypothetical_action` | *(open PR #47)* A deliberately hypothetical "
-                    "action that ACTIONS must never dispatch — the sanctioned doc-only tag shape "
-                    "this fixture injects. |")
+def doc_only_tag_row(num: int = 47) -> str:
+    return ("| `someday_hypothetical_action` | *(open PR #%d)* A deliberately hypothetical "
+            "action that ACTIONS must never dispatch — the sanctioned doc-only tag shape "
+            "this fixture injects. |" % num)
 
 
-def add_doc_only_tag(text: str) -> str:
-    """Insert DOC_ONLY_TAG_ROW as the last row of the tool action table."""
+DOC_ONLY_TAG_ROW = doc_only_tag_row()
+
+
+def add_doc_only_tag(text: str, num: int = 47) -> str:
+    """Insert DOC_ONLY_TAG_ROW(num) as the last row of the tool action table."""
     needle = "\n\nPlus a `/wf`"
     assert needle in text, "README lost the end-of-table anchor the fixture injects at"
-    return text.replace(needle, "\n" + DOC_ONLY_TAG_ROW + needle, 1)
+    return text.replace(needle, "\n" + doc_only_tag_row(num) + needle, 1)
+
+
+def write_inventory(tree: Path, tags: dict) -> Path:
+    """Write a GitHub-era snapshot into the copied tree — the address the audit
+    reads it at, next to the script (est-mwm7b.9). make_tree never copies the
+    COMMITTED snapshot, so every scenario controls its own provenance surface;
+    G9 pins the committed file's shape separately."""
+    p = tree / "scripts" / "pr_tag_inventory.json"
+    p.write_text(json.dumps({"schema": 1, "tags": tags}, indent=2) + "\n", encoding="utf-8")
+    return p
 
 
 def make_fake_gh(tmp: Path, states: dict) -> Path:
@@ -320,6 +344,164 @@ with tempfile.TemporaryDirectory(prefix=".tmp-prtag-", dir=ROOT / "tests") as td
     finally:
         srv.shutdown()
         srv.server_close()
+
+    # ---- G: two-forge provenance (est-mwm7b.9). The forge restarted its PR
+    # counter at #1 at the 2026-12-08 trunk cutover, so a GitHub-era tag 404s
+    # there — and a 404 is not "closed": the old audit failed the whole run
+    # closed (exit 2) on every tree carrying such a tag. The audit now reads
+    # provenance from a committed snapshot (scripts/pr_tag_inventory.json:
+    # GitHub state read at commit time, no GitHub credential needed in forge
+    # CI), keeps the live forge read for forge-era tags, and --retire shrinks
+    # the snapshot as docs drop tags. G1/G2/G3/G7/G7b/G8/G8b are red on the
+    # pre-fix script; G4/G5/G6 are controls proving the live read and the
+    # shipped-row inverse law keep their teeth.
+    g_states: dict = {}
+
+    class _FakeForgeG(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 — stdlib handler name
+            m = re.fullmatch(rf"/api/v1/repos/{re.escape(REPO)}/pulls/(\d+)", self.path)
+            spec = g_states.get(int(m.group(1))) if m else None
+            if spec is None or isinstance(spec, int):
+                self.send_response(spec or 404)
+                self.end_headers()
+                return
+            body = json.dumps({"number": int(m.group(1)), "merged": spec == "MERGED",
+                               "state": "open" if spec == "OPEN" else "closed"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    srv_g = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _FakeForgeG)
+    threading.Thread(target=srv_g.serve_forever, daemon=True).start()
+    forge_g = f"http://127.0.0.1:{srv_g.server_address[1]}"
+    genv = {k: v for k, v in NO_GH.items() if "proxy" not in k.lower()}
+    gargv = ["--repo", REPO, "--forge", forge_g]
+    try:
+        # G1: snapshot-OPEN GitHub-era tag, the forge has no such PR (404) ->
+        # exit 0 resolved from the snapshot (was exit 2 — closed conflated
+        # with does-not-exist).
+        tree = make_tree(tdp / "g1", lambda s: add_doc_only_tag(s, 901))
+        write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"}})
+        r = run_audit(tree, genv, gargv)
+        check("G1 GitHub-era tag resolves from the snapshot where the forge 404s",
+              r.returncode == 0 and "OK" in r.stdout and "snapshot" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+
+        # G2: snapshot-MERGED tag fails as an honest STALE tag (exit 1, rewrite
+        # owed, provenance named) — never the exit-2 conflation.
+        tree = make_tree(tdp / "g2", lambda s: add_doc_only_tag(s, 901))
+        write_inventory(tree, {"901": {"state": "MERGED", "checked": "2026-12-09"}})
+        r = run_audit(tree, genv, gargv)
+        check("G2 snapshot-MERGED tag fails stale with the rewrite owed and named provenance",
+              r.returncode == 1 and "#901 is MERGED" in r.stdout and "shipped in" in r.stdout
+              and "snapshot state read 2026-12-09" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r}")
+
+        # G3: an unresolvable tag (no snapshot entry, forge 404) still fails
+        # closed, names the tag, and points at the snapshot as the remedy.
+        tree = make_tree(tdp / "g3", lambda s: add_doc_only_tag(s, 901))
+        write_inventory(tree, {})
+        r = run_audit(tree, genv, gargv)
+        check("G3 unresolvable tag fails closed (exit 2) naming the tag and the inventory remedy",
+              r.returncode == 2 and "#901" in r.stdout and "pr_tag_inventory.json" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
+
+        # G4/G5: forge-era tags (no snapshot entry) keep the LIVE forge read —
+        # OPEN passes, MERGED fails with the rewrite owed; neither claims the
+        # snapshot. (G5 is the item's "a forge PR that genuinely closed on the
+        # forge still fails" leg; G6 below is its shipped-row twin.)
+        tree = make_tree(tdp / "g4", lambda s: add_doc_only_tag(s, 901))
+        g_states[901] = "OPEN"
+        r = run_audit(tree, genv, gargv)
+        check("G4 forge-era tag still resolves by the live forge read (OPEN -> exit 0)",
+              r.returncode == 0 and "OK" in r.stdout and "snapshot" not in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r}")
+        g_states[901] = "MERGED"
+        r = run_audit(tree, genv, gargv)
+        check("G5 forge-era MERGED tag fails live with the rewrite owed and no snapshot claim",
+              r.returncode == 1 and "#901 is MERGED" in r.stdout
+              and "snapshot state read" not in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r}")
+
+        # G6: a GENUINELY OPEN PR tag (live forge OPEN, snapshot OPEN) on a
+        # shipped action row still fails — the offline inverse law outranks
+        # every provenance path (est-4vnq finding 2 survives est-mwm7b.9).
+        g_states[901] = "OPEN"
+        tree = make_tree(tdp / "g6", lambda s: add_doc_only_tag(s, 901).replace(
+            "| `run` | Launch a graph from",
+            "| `run` | *(open PR #901)* Launch a graph from", 1))
+        write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"}})
+        r = run_audit(tree, genv, gargv)
+        check("G6 open PR #901 (live OPEN + snapshot OPEN) cannot save a shipped-row tag",
+              r.returncode == 1 and "`run`" in r.stdout and "dispatched" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r}")
+
+        # G7: --retire drops snapshot entries whose tags left the docs,
+        # offline (no gh, no forge), naming each drop and rewriting the file.
+        tree = make_tree(tdp / "g7", lambda s: add_doc_only_tag(s, 901))
+        inv = write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"},
+                                     "902": {"state": "CLOSED", "checked": "2026-12-09"}})
+        r = run_audit(tree, NO_GH, ["--repo", REPO, "--retire"])
+        shrunk = json.loads(inv.read_text(encoding="utf-8"))
+        check("G7 --retire drops entries whose tags left the docs (offline, names the drop)",
+              r.returncode == 0 and "#902" in r.stdout and list(shrunk["tags"]) == ["901"],
+              f"exit={r.returncode} out={r.stdout!r} tags={list(shrunk['tags'])}")
+
+        # G7b: every entry referenced -> nothing dropped; the shrink reads the
+        # docs, it does not prune on a hunch; schema and note survive.
+        tree = make_tree(tdp / "g7b", lambda s: add_doc_only_tag(add_doc_only_tag(s, 902), 901))
+        inv = write_inventory(tree, {"901": {"state": "OPEN", "checked": "2026-12-09"},
+                                     "902": {"state": "CLOSED", "checked": "2026-12-09"}})
+        r = run_audit(tree, NO_GH, ["--repo", REPO, "--retire"])
+        kept = json.loads(inv.read_text(encoding="utf-8"))
+        check("G7b --retire keeps every entry whose tag the docs still carry",
+              r.returncode == 0 and sorted(kept["tags"]) == ["901", "902"]
+              and kept.get("schema") == 1,
+              f"exit={r.returncode} out={r.stdout!r} tags={sorted(kept.get('tags', {}))}")
+
+        # G8: a malformed snapshot is REFUSED by --retire, never clobbered
+        # (self-cleaning must not mean self-deleting on a transient parse bug).
+        tree = make_tree(tdp / "g8", lambda s: add_doc_only_tag(s, 901))
+        inv = write_inventory(tree, {"902": {"state": "CLOSED", "checked": "2026-12-09"}})
+        broken = inv.read_text(encoding="utf-8")[:-2]  # truncate mid-object
+        inv.write_text(broken, encoding="utf-8")
+        r = run_audit(tree, NO_GH, ["--repo", REPO, "--retire"])
+        check("G8 --retire refuses a malformed snapshot (exit 2) leaving the bytes untouched",
+              r.returncode == 2 and "malformed" in r.stdout and inv.read_text(encoding="utf-8") == broken,
+              f"exit={r.returncode} out={r.stdout!r}")
+
+        # G8b: the audit itself fails EVERY tag closed on a malformed snapshot
+        # even when the forge would answer OPEN — a snapshot that cannot be
+        # trusted has checked nothing (fail closed, like no-gh).
+        r = run_audit(tree, genv, gargv)
+        check("G8b audit fails closed (exit 2) on a malformed snapshot despite a live OPEN",
+              r.returncode == 2 and "malformed" in r.stdout and "#901" in r.stdout,
+              f"exit={r.returncode} out={r.stdout!r} err={r.stderr[:200]!r}")
+
+        # G9: the COMMITTED snapshot (repo root) is schema-clean when present;
+        # it is source-only data, so an unpacked release-ZIP root legitimately
+        # lacks it (the audit then answers live, exactly like pre-cutover).
+        invp = ROOT / "scripts" / "pr_tag_inventory.json"
+        if invp.is_file():
+            raw = json.loads(invp.read_text(encoding="utf-8"))
+            check("G9 committed GitHub-era snapshot carries schema=1 and usable entries",
+                  raw.get("schema") == 1 and isinstance(raw.get("tags"), dict)
+                  and all(re.fullmatch(r"\d+", str(k)) for k in raw["tags"])
+                  and all(isinstance(v, dict)
+                          and str(v.get("state", "")).upper() in ("OPEN", "MERGED", "CLOSED")
+                          and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(v.get("checked", "")))
+                          for v in raw["tags"].values()),
+                  raw)
+        else:
+            check("G9 GitHub-era snapshot absent at an unpacked root (source-only by design)", True)
+    finally:
+        srv_g.shutdown()
+        srv_g.server_close()
 
 print(f"TOTAL {count_pass} PASS {count_fail} FAIL")
 sys.exit(0 if ok else 1)
