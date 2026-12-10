@@ -12312,32 +12312,39 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     eclass, marker = _classify_rc_output(out)
 
     def _f2_real_error_print(cap):
-        # est-sy342.126 FU-A: the rc-unobservable demotion needs core's REAL
-        # death print, not a quote of one. rc is unobservable here, so the
-        # capture is the only evidence — and _typed_trailing_death FALLS BACK
-        # to the last line when no `Error:` line exists, so a SUCCESS capture
-        # that quotes both disconnect clauses gets typed as a death under that
-        # fallback (the review's S5: a reply's closing line quoting the
-        # sentence; S6: a quote inside the node's own fenced answer, typed
+        # est-sy342.126 FU-A (sibling classes per est-sy342.135 item 4): the
+        # rc-unobservable demotion needs core's REAL death print, not a quote
+        # of one, and it returns the death's OWN class. rc is unobservable
+        # here, so the capture is the only evidence — and _typed_trailing_death
+        # FALLS BACK to the last line when no `Error:` line exists, so a SUCCESS
+        # capture that quotes both disconnect clauses gets typed as a death
+        # under that fallback (the review's S5: a reply's closing line quoting
+        # the sentence; S6: a quote inside the node's own fenced answer, typed
         # after an unrelated `Error:` banner). Reuse the trailing-block rules:
         # require err_i >= 0 (a real `Error: ` print — core's rc=1 face always
         # emits one and it is never inside the answer) and the typed line
         # OUTSIDE the last fenced block (a line inside it is the answer).
+        # FU-4/#950 covered only viewer_disconnect, and the same done/schema
+        # coercion launders the sibling words the trailing block types — the
+        # NOT_SENT print and the resume-policy refusal — so the gate returns
+        # WHICHEVER class the print carries; the caller matches it against the
+        # classifier's own verdict before anything may demote, so an earlier
+        # quote can never outrank a later machine marker (N4 holds).
         _ls = [l.strip() for l in (cap or "").splitlines() if l.strip()]
         _ei = next((i for i in range(len(_ls) - 1, -1, -1)
                     if _ls[i].lower().startswith("error:")), -1)
         if _ei < 0:
-            return False
+            return None
         _d = _typed_trailing_death(_ls, _ei)
-        if not (_d and _d[0] == "viewer_disconnect"):
-            return False
+        if not _d:
+            return None
         _inside = False
         for _i in range(_d[1] + 1):
             if _ls[_i].startswith("```"):
                 _inside = not _inside
                 if _i == _d[1]:
-                    return False
-        return not _inside
+                    return None
+        return None if _inside else _d[0]
     # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
     # finished answer. With no node schema the prose coercion validated empty
     # (errs == []) and the done branch below fired BEFORE any rc
@@ -12347,10 +12354,18 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     # est-jam8 no-laundering law, one rung earlier). est-sy342.126 FU-A pins
     # the gate to the real print: without it, an honest completion that merely
     # QUOTES the sentence lost its verdict, its class went terminal, and the
-    # dial cancelled an open turn that had already completed. `_disc_print` is
-    # the one test every adopt face uses to decide the class and the leg.
-    _disc_print = eclass == "viewer_disconnect" and _f2_real_error_print(out)
-    if _disc_print and errs is not None and not errs:
+    # dial cancelled an open turn that had already completed. est-sy342.135
+    # item 4 widens the gate to every class the trailing block types, holding
+    # the class itself: `_death_print` is the one test every adopt face uses
+    # to decide the class and the leg — non-NULL only when the capture really
+    # prints the death the classifier named, and it is that class. Settlement
+    # stays viewer_disconnect's alone: NOT_SENT proves nothing was sent and the
+    # refusal creates no in-flight turn, so neither owes a dial (the rc!=0
+    # face's law, adopted-face twin).
+    _death_print = _f2_real_error_print(out)
+    if _death_print != eclass:
+        _death_print = None
+    if _death_print and errs is not None and not errs:
         errs = None
     if errs is not None and not errs:
         try: os.unlink(report_path)
@@ -12393,15 +12408,16 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
             _rec = {"status": "partial",
                     "error": f"adopted child answer failed schema validation: {errs} "
                              "(answer harvested from workdir)",
-                    # est-sy342.126 FU-B: the death's class survives the harvest
-                    # and the settlement leg fires — this return is the same
-                    # face as run_child's harvest-adopted partial
-                    # (wf.py:13779-13790), which keeps the class and stamps.
-                    # `unknown` here re-read as an ordinary re-drive while the
-                    # live turn stayed undialled behind the harvest.
-                    "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
+                    # est-sy342.126 FU-B (widened by est-sy342.135 item 4): the
+                    # death's class survives the harvest and, for
+                    # viewer_disconnect, the settlement leg fires — this return
+                    # is the same face as run_child's harvest-adopted partial
+                    # (its N2 arm keeps `eclass` and stamps only the disconnect
+                    # class). `unknown` here re-read as an ordinary re-drive
+                    # while the live turn stayed undialled behind the harvest.
+                    "error_class": _death_print or (tclass or "unknown"),
                     "ms": ms, "final": final_reply, **hv_wd, **evd}
-            if _disc_print:
+            if _death_print == "viewer_disconnect":
                 _stamp_adopt_settlement(_rec)
             return _rec
         # est-fjac6 (#616 residual 2 — path-invariance, est-2ek.1.541 R8): the
@@ -12431,7 +12447,7 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         # when the adopted capture prints one, the decline falls through too
         # and the identical capture lands the identical class on both faces.
         _asi = _schema_failed_answer(out, harvest_schema)
-        if not _disc_print:
+        if not _death_print:
             return {"status": "failed", "error": f"adopted child answer failed schema validation: {errs}",
                     "error_class": "answer_schema_invalid" if _asi else "schema",
                     "output": parsed, "raw": (out or "")[-2000:],
@@ -12440,12 +12456,13 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
     if hv:
         _rec = {"status": "partial", "error": "adopted child died before exit was observable "
                 f"(answer harvested from {_harvest_source(hv)})",
-                # est-sy342.126 FU-B: class kept, duty owed — the harvested
-                # answer does not cancel the settlement leg, exactly as
-                # run_child's N2 face stamps its harvest partial.
-                "error_class": "viewer_disconnect" if _disc_print else (tclass or "unknown"),
+                # est-sy342.126 FU-B (widened by est-sy342.135 item 4): class
+                # kept, duty owed — the harvested answer does not cancel the
+                # settlement leg, exactly as run_child's N2 face keeps the
+                # class and stamps only viewer_disconnect.
+                "error_class": _death_print or (tclass or "unknown"),
                 "ms": ms, "final": final_reply, **hv, **evd}
-        if _disc_print:
+        if _death_print == "viewer_disconnect":
             _stamp_adopt_settlement(_rec)
         return _rec
     if tclass == "cap_exhausted":

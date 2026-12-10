@@ -1311,5 +1311,55 @@ check("item 3: an adopted DECLINED fence over core's real print commits "
       str({k: _rec.get(k) for k in ("status", "error_class", "gateway_settlement")})
       + f" frames={len(_fr)} term={_term}")
 
+# ---- est-sy342.135 item 4 (the #950 review's FU-4, probes s15/s16): sibling ----
+# death words on the adopt face. F2 and FU-C cover viewer_disconnect; the same
+# done/schema coercion launders the OTHER classes the trailing block types.
+# run_child types them off _classify_rc_output before any schema bucket, so the
+# adopt face must too: NOT_SENT's print commits failed not_sent (and NOT_SENT
+# owes no settlement — its own words prove nothing was sent, so there is no
+# in-flight turn to dial, exactly like the rc!=0 face), and the core's
+# resume-policy refusal commits route_inexpressible, not `schema`. A valid
+# fence surviving either print rides the harvest partial with the class kept —
+# run_child's N2 law, adopted-face twin. RED at origin/main: the NOT_SENT
+# captures commit done (the prose/valid-fence coercion validated), the refusal
+# commits failed schema; 0 frames either way, the LIVE row never touched.
+# REVERSAL: restoring `_d[0] == "viewer_disconnect"` in _f2_real_error_print
+# (and the `eclass == "viewer_disconnect"` gate) reddens these three legs only.
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s15notsent", "Working.\n" + NOTS_ERR + "\n\nsession_id: @SID@\n", None)
+check("item 4: a schemaless adopted NOT_SENT print commits failed not_sent, not done "
+      "(RED at origin/main: done — the coercion laundered the death), and owes no "
+      "settlement (nothing was sent: no frame, no gateway_settlement, row stays live)",
+      _rec.get("status") == "failed" and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)} term={_term}")
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s14notfence", FENCE_OK + NOTS_ERR + "\n\nsession_id: @SID@\n", REQ)
+check("item 4: a valid fence surviving the NOT_SENT print harvests as partial not_sent, "
+      "not done (run_child's N2 law on the adopted face; RED at origin/main: done)",
+      _rec.get("status") == "partial"
+      and (_rec.get("output") or {}).get("verdict") == "ok"
+      and _rec.get("error_class") == "not_sent"
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class", "output")})[:200])
+
+_rec, _fr, _sid, _term, _dterm = _drive_adopt_shape(
+    "s16refusal", "Working.\nError: Resume retains gateway session policy; creation "
+                  "overrides are unsupported on resume.\n", REQ)
+check("item 4: a schema'd adopted capture printing the core's resume-policy refusal "
+      "commits route_inexpressible, not failed schema (RED at origin/main: schema), "
+      "with no settlement and no dial (the refusal creates no in-flight turn)",
+      _rec.get("status") == "failed"
+      and _rec.get("error_class") == "route_inexpressible"
+      and str(_rec.get("error", "")).startswith("adopted child died (rc unobservable")
+      and "gateway_settlement" not in _rec and not _fr
+      and _term is False and _dterm is False,
+      str({k: _rec.get(k) for k in ("status", "error_class")})
+      + f" gs={'gateway_settlement' in _rec} frames={len(_fr)}")
+
 print(f"TOTAL {total - fails} PASS, {fails} FAIL", flush=True)
 raise SystemExit(1 if fails else 0)
