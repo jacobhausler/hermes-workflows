@@ -57,10 +57,13 @@ Legs:
      CHANGELOG (no other entry can trip or satisfy the pin — HOLD
      7582165292 B1), and an unlocatable folded entry reddens the leg rather
      than passing vacuously;
-  K7 (est-sy342.147 FU-2) the gateway-absent face: a dial that proves no
-     endpoint answers is claimed as "not proven ended", never as a live drain
-     (the re-drive gate's F4 draws the same distinction — an open row under an
-     absent gateway may be a fossil the dead CLI left);
+  K7 (est-sy342.147 FU-2, renamed key by est-sy342.154 FU-D) the gateway-absent
+     face: a dial that proves no endpoint answers is claimed as "not proven
+     ended", never as a live drain (the re-drive gate's F4 draws the same
+     distinction — an open row under an absent gateway may be a fossil the dead
+     CLI left). The record key is `endpoint_absent`: it names only the absence
+     the dial proved; `gateway_absent` stays the gate's absence-PLUS-staleness
+     pass proof (one meaning per key);
   K8 (est-sy342.147 FU-4) a raising dial never uncommits the kill: the
      lane-kill site carries the same guard the wall-kill site already has.
 """
@@ -501,13 +504,16 @@ def row_K6_docs_truth(home):
           norm[norm.find("xfail leg"):][:200])
 
 
-def row_K7_gateway_absent_wording(home):
-    """FU-2 (est-sy342.147): the gateway-absent face. wake_native's no-endpoint
-    shape (endpoint: False, every session unresolved with reason no_endpoint)
-    PROVES no owner process answers — the same proof the re-drive gate's F4
-    (wf.py `_owner_turn_gate`) skips on. A killed lane's open row under an
-    absent gateway may be a fossil the dead CLI left, so the record must claim
-    the end NOT PROVEN, never a live drain."""
+def row_K7_endpoint_absent_wording(home):
+    """FU-2 (est-sy342.147) + FU-D (est-sy342.154): the gateway-absent face.
+    wake_native's no-endpoint shape (endpoint: False, every session unresolved
+    with reason no_endpoint) PROVES no owner process answers — the same proof
+    the re-drive gate's F4 (wf.py `_owner_turn_gate`) skips on. A killed lane's
+    open row under an absent gateway may be a fossil the dead CLI left, so the
+    record must claim the end NOT PROVEN, never a live drain. FU-D renamed the
+    record key to `endpoint_absent`: it claims the absence the dial itself
+    proved, while `gateway_absent` names only the gate's stronger
+    absence-PLUS-staleness pass proof."""
     home, run, db, meta = setup(home)
     global _META
     _META = meta
@@ -518,8 +524,9 @@ def row_K7_gateway_absent_wording(home):
         rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
     dr = rec.get("turn_draining") or {}
     err = rec.get("error") or ""
-    check("K7 an endpoint:False dial stamps the claim gateway_absent and still names the no_endpoint reason (RED at origin/main: the face is indistinguishable from a live drain)",
-          dr.get("gateway_absent") is True and dr.get("reasons") == ["no_endpoint"]
+    check("K7 an endpoint:False dial stamps the claim endpoint_absent (est-sy342.154 FU-D: one meaning per key; RED at origin/main: the record reused the gate's gateway_absent name) and still names the no_endpoint reason (RED at origin/main: the face is indistinguishable from a live drain)",
+          dr.get("endpoint_absent") is True and "gateway_absent" not in dr
+          and dr.get("reasons") == ["no_endpoint"]
           and dr.get("dial") == [title], json.dumps(dr))
     check("K7 the error text words the claim 'not proven ended' and does NOT say the turn is draining (RED at origin/main: it says still draining)",
           "not proven ended" in err and "still draining" not in err,
@@ -566,7 +573,7 @@ def row_K8_dial_raise_never_uncommits(home):
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
                row_K5_mirror_is_not_proof, row_K4_core_worker,
-               row_K6_docs_truth, row_K7_gateway_absent_wording,
+               row_K6_docs_truth, row_K7_endpoint_absent_wording,
                row_K8_dial_raise_never_uncommits):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:

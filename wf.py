@@ -9449,6 +9449,10 @@ def _owner_turn_gate(meta, r):
         # (hold 7542353791 F4: the no-skip wait drove 150 s / 78 s walls).
         age = _turn_last_activity_age(rows)
         if age is not None and age >= _owner_turn_proof_s(meta):
+            # est-sy342.154 FU-D: `gateway_absent` names THIS proof alone —
+            # absent endpoint AND a stale row. The lane-kill record's weaker
+            # absence-only stamp is named `endpoint_absent`, so a reader
+            # grepping either key finds exactly one meaning.
             return {"pass": True, "proof": {
                 "proof": "gateway_absent", "waited_s": 0.0,
                 "row_age_s": round(age, 1),
@@ -14117,13 +14121,18 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                        "viewer_pid": proc.pid}
                 if isinstance(_tc.get("cancel"), dict) \
                         and _tc["cancel"].get("endpoint") is False:
-                    _dr["gateway_absent"] = True   # honest absence: only the
+                    # est-sy342.154 FU-D: one meaning per key. The record
+                    # stamps the fact the dial actually PROVED (`endpoint:
+                    # False`), so it is named `endpoint_absent`; the re-drive
+                    # gate's `gateway_absent` stays the ONE name of the
+                    # stronger absence-PLUS-staleness PASS proof below.
+                    _dr["endpoint_absent"] = True  # honest absence: only the
                                                    # proven-absent face stamps
         return {"status": "failed",
                 "error": "killed by lane kill (action=kill)"
                          + ("" if not _dr else
                             (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
-                             if _dr.get("gateway_absent")
+                             if _dr.get("endpoint_absent")
                              else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **sk, **evd,
