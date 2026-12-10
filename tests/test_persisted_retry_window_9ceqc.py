@@ -557,14 +557,16 @@ try:
     check("U14g a kill between the stamp and the spawn's log open leaves NOTHING "
           "billable: the stamped raise carries `park_pending` naming the spawn it "
           "pre-billed (2), the boot-side gate reverts it (no heal, no refusal on "
-          "the reverted base), and the boot makes ONE spawn — its own first spawn "
+          "the reverted base) and WIPES the marker — one entry never carries two "
+          "pending raises — and the boot makes ONE spawn — its own first spawn "
           "fills the grant, the rung the honoured raise would spend is already spent",
           _w14g.get("attempts") == 1 and _w14g.get("base") == 1
           and isinstance(_w14g.get("park_pending"), dict)
           and _w14g["park_pending"].get("spawn") == 2
           and _out14g.get("gate") is None and _out14g.get("boot_spawns") == [2]
           and (_out14g.get("window_after") or {}).get("attempts") == 2
-          and (_out14g.get("window_after") or {}).get("base") == 0,
+          and (_out14g.get("window_after") or {}).get("base") == 0
+          and "park_pending" not in (_out14g.get("window_after") or {}),
           json.dumps({"entry": _w14g, "boot": _out14g}))
 
     # U14h — and a park that RECOVERS after being pre-stamped must still CLEAR
