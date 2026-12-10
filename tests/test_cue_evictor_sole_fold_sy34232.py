@@ -11,9 +11,18 @@ own evictor stops dropping the paired _CUE_PUBLISHED snapshot. If it ever goes
 red, take one of the two documented cures: re-guard the publish inside the
 fold's lock, or sweep _CUE_PUBLISHED orphans in the expiry scan.
 
-Static scope (AST): an evictor that reaches the dict through an alias
+est-sy342.134 (the #949 review's items 1-2) widened this file from a scan of
+`wf.py` alone to a scan of every production module, closed the two removal
+spellings the AST walk used to walk past, tightened the conjoined leg to the
+loop that actually does the eviction, and cut the declaration allowance from
+"any module-scope empty-dict rebind" to the ONE birth statement the comment
+claims. The detector is exercised on FIXTURE sources too — a guard that only
+ever sees the one tree it was written against has never been tested.
+
+Detector scope (AST): an evictor that reaches the dict through an ALIAS
 (`d = _CUE_FETCHERS; d.pop(k)`) is invisible here, same as everywhere a grep
-would reach.
+would reach. Every other removal spelling the review could write down is
+caught, and the fixtures below are the proof.
 """
 import ast
 import pathlib
@@ -25,7 +34,13 @@ tree = ast.parse((ROOT / "wf.py").read_text())
 DICT = "_CUE_FETCHERS"
 PUBLISHED = "_CUE_PUBLISHED"
 FOLD = "_cue_fold_due"
-EVICT_METHODS = {"pop", "popitem", "clear"}
+# `__delitem__` is the dunder a `del d[k]` compiles down to: written out, it is
+# the SAME eviction with a louder name, and the #949 review's probe H showed the
+# method set reading only the three friendly names let it through (est-sy342.134
+# item 1). The functional family (`dict.pop(_CUE_FETCHERS, k)`) is the other
+# spelling of the same act and is matched by _FUNNEL_TYPES below.
+EVICT_METHODS = {"pop", "popitem", "clear", "__delitem__"}
+_FUNNEL_TYPES = {"dict", "builtins"}
 
 checks = 0
 fails = []
@@ -43,12 +58,21 @@ def _is_dict_name(node):
     return isinstance(node, ast.Name) and node.id == DICT
 
 
-def evictors():
-    """Every key-removing touch of _CUE_FETCHERS: `del _CUE_FETCHERS[...]`,
-    `del _CUE_FETCHERS`, `_.pop/popitem/clear(...)`, and rebinding
-    `_CUE_FETCHERS = ...` (a rebinding drops every key). Returns
-    (kind, lineno, enclosing_function_or_None)."""
+def _is_funnel_type(node):
+    """The callee of `dict.pop(_CUE_FETCHERS, …)` / `dict.__delitem__(…, k)`."""
+    return isinstance(node, ast.Name) and node.id in _FUNNEL_TYPES
+
+
+def evictors(root=None):
+    """Every key-removing touch of _CUE_FETCHERS in the tree rooted at `root`
+    (default: the whole module set this file scans). Recognised shapes:
+      `del _CUE_FETCHERS[...]` / `del _CUE_FETCHERS`            -> "del"
+      `_CUE_FETCHERS.pop/popitem/clear/__delitem__(…)`          -> "<m>()"
+      `dict.pop(_CUE_FETCHERS, …)` and friends                  -> "<m>()"
+      `_CUE_FETCHERS = …` (a rebinding drops every key)          -> "rebind"
+    Returns (kind, lineno, enclosing_function_or_None)."""
     found = []
+    roots = [tree] if root is None else list(root)
 
     def visit(node, fn):
         for child in ast.iter_child_nodes(node):
@@ -58,7 +82,12 @@ def evictors():
                     if _is_dict_name(t) or (isinstance(t, ast.Subscript) and _is_dict_name(t.value)):
                         kind = "del"
             elif isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute) \
-                    and child.func.attr in EVICT_METHODS and _is_dict_name(child.func.value):
+                    and child.func.attr in EVICT_METHODS and (
+                        _is_dict_name(child.func.value)
+                        # the functional spelling: the dict is the FIRST argument
+                        # and the callee is the type, not an instance
+                        or (_is_funnel_type(child.func.value) and child.args
+                            and _is_dict_name(child.args[0]))):
                 kind = child.func.attr + "()"
             elif isinstance(child, (ast.Assign, ast.AnnAssign)):
                 tgts = child.targets if isinstance(child, ast.Assign) else [child.target]
@@ -69,35 +98,110 @@ def evictors():
             visit(child, child.name if isinstance(
                 child, (ast.FunctionDef, ast.AsyncFunctionDef)) else fn)
 
-    visit(tree, None)
+    for r in roots:
+        visit(r, None)
     return found
 
 
-def fold_body():
-    for n in ast.walk(tree):
+def fold_body(node=None):
+    """The fold's body — the LAST module-level definition wins in Python, which
+    is what the fixtures rely on to override the well-formed one."""
+    found = None
+    for n in ast.walk(tree if node is None else node):
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == FOLD:
-            return n
+            found = n
+    return found
+
+
+def _enclosing_loop(node, top):
+    """The nearest For/While/AsyncFor ancestor of `node` inside `top`, or None.
+    Identity-compared against the sibling's loop, so a pop in a DIFFERENT loop
+    never counts as conjoined (est-sy342.134 item 2)."""
+    parents = {}
+    for p in ast.walk(top):
+        for c in ast.iter_child_nodes(p):
+            parents[c] = p
+    cur = node
+    while cur is not None and cur is not top:
+        if isinstance(cur, (ast.For, ast.AsyncFor, ast.While)):
+            return cur
+        cur = parents.get(cur)
     return None
+
+
+def conjoined(fold):
+    """True when one and the same LOOP both removes a _CUE_FETCHERS key and pops
+    the paired _CUE_PUBLISHED snapshot. The #949 review's item 2: the old leg
+    accepted a pop ANYWHERE in the fold, so moving it out of the expiry loop —
+    the exact edit that orphans a snapshot for every key the loop skips — kept
+    the leg green."""
+    if fold is None:
+        return False
+    drop_loops, pub_loops = set(), set()
+    for n in ast.walk(fold):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
+                and n.func.attr in EVICT_METHODS and _is_dict_name(n.func.value):
+            loop = _enclosing_loop(n, fold)
+            if loop is not None:
+                drop_loops.add(id(loop))
+        elif isinstance(n, (ast.Delete,)):
+            for t in n.targets:
+                if isinstance(t, ast.Subscript) and _is_dict_name(t.value):
+                    loop = _enclosing_loop(n, fold)
+                    if loop is not None:
+                        drop_loops.add(id(loop))
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
+                and n.func.attr in EVICT_METHODS and isinstance(n.func.value, ast.Name) \
+                and n.func.value.id == PUBLISHED:
+            loop = _enclosing_loop(n, fold)
+            if loop is not None:
+                pub_loops.add(id(loop))
+    return bool(drop_loops & pub_loops)
+
+
+def decl_lines(root):
+    """Linenos of every module-scope `_CUE_FETCHERS = {}` (the empty-dict birth)."""
+    out = []
+    for n in ast.walk(root):
+        if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict) and not n.value.keys \
+                and any(_is_dict_name(t) for t in n.targets):
+            out.append(n.lineno)
+    return sorted(out)
+
+
+def scan(root):
+    """The whole verdict over one parsed tree: (decls, in_fold, outside, fold).
+    The declaration allowance is the FIRST module-scope birth only — a second
+    module-scope reset to {} drops every live key and is an evictor, which is
+    what the "exactly one" comment already promises (est-sy342.134 item 2)."""
+    ev = evictors([root])
+    in_fold = [e for e in ev if e[2] == FOLD]
+    decls = decl_lines(root)
+    birth = {decls[0]} if decls else set()
+    outside = [e for e in ev if e[2] != FOLD
+               and not (e[0] == "rebind" and e[2] is None and e[1] in birth)]
+    return decls, in_fold, outside, fold_body(root)
+
+
+def production_sources():
+    """Every shipped .py outside tests/ — the modules the guard must read. The
+    #949 review's item 1: the scan used to be wf.py alone, so an evictor added
+    in another module was invisible to a guard whose whole claim is uniqueness."""
+    out = []
+    for p in sorted(ROOT.rglob("*.py")):
+        rel = p.relative_to(ROOT)
+        parts = rel.parts
+        if parts[0] == "tests" or any(part.startswith(".") for part in parts):
+            continue
+        out.append(rel.as_posix())
+    return out
 
 
 CURE = ("a second _CUE_FETCHERS evictor appeared — the PR #810 precondition fired: "
         "re-guard the publish at the fold, or sweep _CUE_PUBLISHED orphans in the "
         "expiry scan (docstring of _cue_fold_due; est-sy342.32)")
 
-ev = evictors()
-in_fold = [e for e in ev if e[2] == FOLD]
-
-# The declaration `_CUE_FETCHERS = {}` at module scope is the dict's birth, not
-# an eviction: exactly one module-scope rebind whose value is an empty dict is
-# allowed. Any other rebind (or a non-empty one) drops keys and counts.
-decl_linenos = set()
-for n in ast.walk(tree):
-    if isinstance(n, ast.Assign) and isinstance(n.value, ast.Dict) and not n.value.keys \
-            and any(_is_dict_name(t) for t in n.targets):
-        decl_linenos.add(n.lineno)
-
-outside = [e for e in ev if e[2] != FOLD
-           and not (e[0] == "rebind" and e[2] is None and e[1] in decl_linenos)]
+_decl, in_fold, outside, fold = scan(tree)
 
 check("the fold evicts: _cue_fold_due contains a _CUE_FETCHERS removal",
       bool(in_fold),
@@ -106,19 +210,111 @@ check("the fold evicts: _cue_fold_due contains a _CUE_FETCHERS removal",
 check("the fold is the ONLY evictor: no removal of _CUE_FETCHERS outside _cue_fold_due",
       not outside,
       "found: " + ", ".join(f"{k} at wf.py:{ln}" for k, ln, _ in outside) + " — " + CURE)
+check("exactly ONE module-scope birth statement exists (the comment's 'exactly one')",
+      len(_decl) == 1,
+      f"found {_decl} — a second `_CUE_FETCHERS = {{}}` at module scope is a wipe, "
+      "not a birth")
+check("the fold's evictor is conjoined: one loop drops BOTH the fetcher and its "
+      "_CUE_PUBLISHED snapshot",
+      conjoined(fold),
+      "the fold evicts fetchers without popping published keys IN THE SAME LOOP — orphan "
+      "snapshots would already never be revisited (the #810 adversarial probe's shape; "
+      "est-sy342.134 item 2: a pop parked in another loop is the same orphaning edit)")
 
-fold = fold_body()
-pub_pops = []
-if fold is not None:
-    for n in ast.walk(fold):
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) \
-                and n.func.attr in ("pop", "popitem") and isinstance(n.func.value, ast.Name) \
-                and n.func.value.id == PUBLISHED:
-            pub_pops.append(n.lineno)
-check("the fold's evictor is conjoined: the same loop drops the _CUE_PUBLISHED snapshot",
-      fold is not None and bool(pub_pops),
-      "the fold evicts fetchers without popping published keys — orphan snapshots "
-      "would already never be revisited (the #810 adversarial probe's shape)")
+# ---- est-sy342.134 item 1: the guard now covers the WHOLE production surface ----
+_prod = production_sources()
+_namers = [rel for rel in _prod
+           if DICT in (ROOT / rel).read_text(encoding="utf-8", errors="replace")]
+check("the scan sees every production module, not just wf.py",
+      "wf.py" in _prod and len(_prod) > 1,
+      f"production .py files scanned: {len(_prod)}")
+check("wf.py is the ONLY production module that names _CUE_FETCHERS at all",
+      _namers == ["wf.py"],
+      f"namers: {_namers} — an evictor written in another module would join the fold's "
+      "dict from outside the fold's lock (" + CURE + ")")
+_multi = [rel for rel in _namers if rel != "wf.py"]
+if _multi:
+    check("…and no such second module evicts today", False, f"evictors in {_multi}")
+else:
+    check("…and no such second module evicts today",
+          not any(scan(ast.parse((ROOT / rel).read_text()))[2] for rel in _multi))
+
+# ---- the detector's own teeth: fixtures the OLD detector walked past ----
+_FOLD_OK = '''
+_CUE_FETCHERS = {}
+_CUE_PUBLISHED = {}
+
+def _cue_fold_due():
+    for k in list(_CUE_FETCHERS):
+        del _CUE_FETCHERS[k]
+        _CUE_PUBLISHED.pop(k, None)
+'''
+
+
+def _fx(body):
+    return ast.parse(_FOLD_OK + body)
+
+
+_PROBE_H = '''
+def _probe_h(k):
+    _CUE_FETCHERS.__delitem__(k)
+'''
+_FUNC = '''
+def _func(k):
+    dict.pop(_CUE_FETCHERS, k)
+'''
+_FUNC_CLEAR = '''
+def _func2():
+    dict.clear(_CUE_FETCHERS)
+'''
+_SECOND_DECL = '''
+_CUE_FETCHERS = {}
+'''
+_POP_OUT_OF_LOOP = '''
+def _cue_fold_due():
+    for k in list(_CUE_FETCHERS):
+        del _CUE_FETCHERS[k]
+    for k in gone:
+        _CUE_PUBLISHED.pop(k, None)
+'''
+_NESTED_OK = '''
+def _cue_fold_due():
+    for k in list(_CUE_FETCHERS):
+        try:
+            del _CUE_FETCHERS[k]
+        finally:
+            _CUE_PUBLISHED.pop(k, None)
+'''
+
+_, _h_in, _h_out, _h_fold = scan(_fx(_PROBE_H))
+check("fixture: a written-out __delitem__ counts as an evictor (probe H, #949 item 1)",
+      any(k == "__delitem__()" for k, _, _ in _h_out),
+      f"outside={_h_out} — the fold stopped being the sole evictor and the guard said nothing")
+
+_, _, _f_out, _ = scan(_fx(_FUNC))
+check("fixture: the functional spelling dict.pop(_CUE_FETCHERS, k) counts as an evictor",
+      any(k == "pop()" for k, _, _ in _f_out),
+      f"outside={_f_out}")
+
+_, _, _fc_out, _ = scan(_fx(_FUNC_CLEAR))
+check("fixture: dict.clear(_CUE_FETCHERS) counts as an evictor",
+      any(k == "clear()" for k, _, _ in _fc_out), f"outside={_fc_out}")
+
+_f_dups, _, _dup_out, _ = scan(_fx(_SECOND_DECL))
+check("fixture: a SECOND module-scope reset to {} is an evictor, not a birth",
+      len(_f_dups) == 2 and any(k == "rebind" for k, _, _ in _dup_out),
+      f"decls={_f_dups} outside={_dup_out} — a wipe would have hidden behind the birth allowance")
+
+_, _, _, _split_fold = scan(_fx(_POP_OUT_OF_LOOP))
+check("fixture: a _CUE_PUBLISHED pop parked OUTSIDE the expiry loop fails the conjoined leg",
+      conjoined(_split_fold) is False,
+      "the leg accepted a fold that orphans the snapshot for every key the loop skips "
+      "(est-sy342.134 item 2)")
+
+_, _, _, _ok_fold = scan(_fx(_NESTED_OK))
+check("fixture control: the well-formed fold passes the conjoined leg",
+      conjoined(_ok_fold) is True,
+      "the tightened leg rejected the shape the real fold has — the pin is broken, not the fold")
 
 print(f"{checks} checks, {len(fails)} failures")
 sys.exit(1 if fails else 0)

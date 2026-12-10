@@ -57,6 +57,7 @@ import atexit
 import importlib.util
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -763,6 +764,60 @@ if _b12 is not None:
           "S12 the builder never mutates the DOOR's own env (the session join "
           "still reads it there — the S9 served route is intact)")
     env(HERMES_SESSION_ID=None)
+
+# ---------- S13: the shared helper has teeth under a SOLO poison (FU-D) ----------
+# #945 replaced this file's inline pin-clearing with the shared helper, and the
+# review of that PR read the call and found it doing nothing: the file clears the
+# nesting pins itself at S2, and its sandbox state.db holds no row an ambient
+# session id could match, so the helper's extra scrubs rode nothing. Main behaves
+# the same, so the PR lost no coverage — it just never GAINED any here. This leg
+# supplies the missing shape: seed a row the ambient env CAN name, poison with
+# the SESSION ID ALONE (no nesting pins at all), and show both halves — the
+# poison really reaches the door, and one helper call removes it.
+_c13 = sqlite3.connect(HOME / "state.db")
+_c13.execute("insert into sessions values ('sess-solo-poison',?,'cli', null, 1.0)",
+             (f"wf:{top_rid}:a:0#a1",))
+_c13.commit()
+_c13.close()
+env(WF_RUN_DEPTH=None, WF_RUN_ID=None, HERMES_WF_RUN_DIR=None,
+    HERMES_SESSION_ID="sess-solo-poison", HERMES_UI_SESSION_ID="sess-solo-poison")
+out, _ = capture_launch({"graph": one_graph("s13a")})
+check(out.get("run_id") and out.get("depth") == 2 and out.get("parent_run_id") == top_rid,
+      "S13 a SOLO session-id poison reaches the door: with NO nesting pins, an ambient "
+      "HERMES_SESSION_ID whose row names a run joins that record and the launch is a "
+      "CHILD at depth 2 — the exposure the shared helper exists to remove, and the shape "
+      "the WF-pair poison could not show (est-sy342.141 FU-D)")
+kill_run(out.get("run_id"))
+_cleared = _caller_scrub.scrub_caller_identity()
+out, _ = capture_launch({"graph": one_graph("s13b")})
+check(out.get("run_id") and "depth" not in out and not out.get("parent_run_id"),
+      "S13 one helper call and the same launch is a FRESH top-level family again — the "
+      "call in this file now has teeth of its own (est-sy342.141 FU-D; reversal: drop "
+      "the call, or make it pop nothing, and THIS check reddens while every other leg "
+      "stays green)")
+check(set(_cleared) >= {"HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "WF_RUN_ID",
+                        "WF_RUN_DEPTH"},
+      "S13 the helper names both session-id spellings and both nesting pins, so a served "
+      "shell of either kind and a child shell both scrub clean on one call")
+env(HERMES_SESSION_ID=None, HERMES_UI_SESSION_ID=None)
+
+# ---------- S14: the law the depth-only clause states is pinned in the docs (FU-A) ----------
+# references/operations.md carries the knob paragraph that FU-1 rewrote, and a law
+# that lives only in prose can be dropped by a later edit with nothing red. The leg
+# locates the shipped bullet and requires the depth-only clause IN IT — and the same
+# predicate must REJECT the bullet with the clause cut, so the leg tests the law
+# rather than praying at a substring (est-sy342.141 FU-A).
+_DOC14 = (BUILD / "references" / "operations.md").read_text(encoding="utf-8")
+_BULL14 = next((ln for ln in _DOC14.splitlines() if "**The nesting-depth knob" in ln), "")
+_DEPTH_ONLY14 = re.compile(r"a depth-only `WF_RUN_DEPTH` pin[^;]*?\bIGNORED\b[^.]*?"
+                           r"buys top-level depth", re.S)
+check(_BULL14 != "" and bool(_DEPTH_ONLY14.search(_BULL14)),
+      "S14 references/operations.md still states the depth-only clause S2/FU5 proves: a "
+      "lone WF_RUN_DEPTH pin is IGNORED and buys top-level depth, not nesting credit")
+_CUT14 = _DEPTH_ONLY14.sub("the caller is not a child", _BULL14, count=1)
+check(_CUT14 != _BULL14 and not _DEPTH_ONLY14.search(_CUT14),
+      "S14 the docs predicate has teeth: the same bullet with the depth-only clause "
+      "rewritten away fails it, so a docs edit that deletes the law cannot pass this leg")
 
 print(f"\n{'ALL ' + str(ok) + ' CHECKS PASSED' if not failures else str(len(failures)) + ' FAILURE(S)'}")
 if failures:

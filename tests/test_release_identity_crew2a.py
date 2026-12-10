@@ -53,8 +53,16 @@ def check(label: str, cond: bool, detail: object = "") -> None:
     fails += 0 if cond else 1
 
 
+CREW2A_ROOTS = []
+
+
 def tmp() -> Path:
-    return Path(tempfile.mkdtemp(prefix="crew2a-"))
+    """Every scratch root this file makes, registered - est-sy342.142 item 1: the
+    tail cleanup named five of them by hand and left the rest (measured: 12
+    `crew2a-*` dirs surviving a green run)."""
+    d = Path(tempfile.mkdtemp(prefix="crew2a-"))
+    CREW2A_ROOTS.append(d)
+    return d
 
 
 CHANGELOG = ("# Changelog\n\n"
@@ -374,5 +382,15 @@ check("changelog.d/README teaches the bump classes and plan",
 for d in (rO, rF, rU, rL, g):
     shutil.rmtree(d.parent, ignore_errors=True)
 shutil.rmtree(g.parent, ignore_errors=True)
+# ---- est-sy342.142 item 1 (from #958's FU-6 face): every root this file made is
+# gone before it reports. The leg runs AFTER the sweep, so a file that stops
+# cleaning reds HERE - the fan42 pattern, over a registry instead of a name list.
+for _root in CREW2A_ROOTS:
+    shutil.rmtree(_root, ignore_errors=True)
+check("FU-6 hygiene: every crew2a-* scratch root this test made is gone at exit ("
+      f"{len(CREW2A_ROOTS)} roots registered)",
+      not any(_r.exists() for _r in CREW2A_ROOTS),
+      [str(_r) for _r in CREW2A_ROOTS if _r.exists()])
+
 print(("ALL PASS" if fails == 0 else f"{fails} FAILED") + f": release identity law ({total} checks)")
 sys.exit(1 if fails else 0)
