@@ -71,6 +71,16 @@ def check(label, cond, detail=""):
 
 
 tmp = Path(tempfile.mkdtemp(prefix="wf-xfcps-"))
+# est-sy342.118 item 2 (v2.7.0 release review): hermetic to the CALLER. This file
+# launches through the real door (door_launch patches only its run root); a
+# workflow child's shell carries HERMES_SESSION_ID naming a wf: session whose run
+# lives in ANOTHER runs root, and the depth gate fails CLOSED on that proven-but-
+# unreadable parent (caller-run-record-unreadable on every act_run). Scrub the
+# caller's nesting identity — the suite strips HERMES_SESSION_* per case; a test
+# launch is a FRESH top-level family, never a continuation of the shell.
+for _scrub_k in ("HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "HERMES_WF_RUN_ID",
+                 "HERMES_WF_RUN_DIR", "WF_RUN_ID", "WF_RUN_DEPTH"):
+    os.environ.pop(_scrub_k, None)
 OWNER = {"session_id": "xfcps-session", "ui_session_id": "xfcps-ui",
          "platform": "api_server"}
 

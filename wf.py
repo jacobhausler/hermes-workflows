@@ -17170,8 +17170,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
                     # claims nobody) ride every probe spawn, so a callback can bind
                     # to the run's native identity with ambient residue unable to
                     # vote; HERMES_HOME is not touched (routing, not privileges).
+                    # est-sy342.118 item 1 adds the ONE deletion to that law: a
+                    # probe is a non-agent runner descendant, so the ambient
+                    # HERMES_SESSION_ID is stripped from its env — an id it never
+                    # owns would outrank the run's depth pins in the door's gate
+                    # (the runner already dropped it at boot; stated explicitly
+                    # at the seam so the law survives any future env re-bake).
+                    _probe_env = {k: v for k, v in os.environ.items()
+                                  if k != "HERMES_SESSION_ID"}
                     cp = _aux_run(w["until_argv"], timeout=budget, cwd=str(run),
-                                  env={**os.environ, "HERMES_WF_RUN_DIR": str(run),
+                                  env={**_probe_env, "HERMES_WF_RUN_DIR": str(run),
                                        "HERMES_WF_RUN_ID": run.name, **_routing["env"]})
                     last = {"last_exit": cp.returncode, "check_budget_s": budget,
                             "stdout_tail": cp.stdout[-400:], "stderr_tail": cp.stderr[-400:]}
@@ -17520,6 +17528,17 @@ def main(run_id):
     # operator may list under `terminal.client_env_passthrough` to let a
     # served node's Bash-spawned `wf.py dispatch` carry its depth.
     _meta_depth = meta.get("depth")
+    # est-sy342.118 item 1 (operator ruling on the #916 follow-up): the runner
+    # is NOT an agent. Drop core's last-bound HERMES_SESSION_ID from this
+    # process's environment at boot so every NON-AGENT child that copies it
+    # (machine-gate until_argv probes, helper commands) launches without an id
+    # the door's depth gate would rank ABOVE these pins: an inherited id joins
+    # whatever session it names, proves the caller NOT a child, and admits a
+    # past-cap level — the under-count this cure ends. A door-spawned boot gets
+    # the same drop from _spawn_runner's env build; a direct CLI boot carries
+    # the invoking shell's own id, which is exactly the residue a runner must
+    # not keep. Agent children rebind their own id as today.
+    os.environ.pop("HERMES_SESSION_ID", None)
     os.environ["WF_RUN_DEPTH"] = str(_meta_depth
                                      if isinstance(_meta_depth, int)
                                      and not isinstance(_meta_depth, bool)

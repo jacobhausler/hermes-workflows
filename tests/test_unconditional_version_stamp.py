@@ -31,6 +31,18 @@ if os.environ.get("WF_TEST_BUILD") and not (BUILD / "fake").exists():
 
 ROOT = BUILD.parent
 sys.path.insert(0, str(ROOT))
+# est-sy342.118 item 2 (v2.7.0 release review): hermetic to the CALLER. A workflow
+# child's shell carries HERMES_SESSION_ID naming a wf: session whose run lives in
+# ANOTHER runs root; the depth gate (this file launches through the real door) ranks
+# that proven row above everything and fails CLOSED when its record is not under the
+# scratch WF_RUNS_ROOT — caller-run-record-unreadable on every act_run. Scrub the
+# caller's nesting identity: suite.py strips HERMES_SESSION_* for every case, and the
+# nesting pins join them — a test launch is a FRESH top-level family, never a
+# continuation of the shell that runs the test.
+for _scrub_k in ("HERMES_SESSION_ID", "HERMES_UI_SESSION_ID", "HERMES_WF_RUN_ID",
+                 "HERMES_WF_RUN_DIR", "WF_RUN_ID", "WF_RUN_DEPTH"):
+    os.environ.pop(_scrub_k, None)
+os.environ.setdefault("WF_OWNER_SESSION", "")
 HOME = BUILD / "home_uvs"
 # est-iftr3 (#763 ask a): declare this fixture's runs ephemeral test children.
 # WF_TEST_SCRATCH=1 in the launch env makes the door COMMIT `ephemeral_test` to
