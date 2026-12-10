@@ -71,6 +71,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, "/opt/hermes")
 import wf  # noqa: E402
 import wake_native  # noqa: E402
+import wfcommon  # noqa: E402
 
 fails = total = 0
 
@@ -920,6 +921,105 @@ def leg_vii():
 
 
 # ============================================================================
+# (viii) est-sy342.124 FU-B — HOME fall-through on DEFINITE ABSENCE. Both
+# settle passes hand the titles a two-home list (the attempt's profile home,
+# the runner's home). A first home that answers a DEFINITE-ABSENCE phase
+# (`store_absent`: no state.db at all; `store_unopenable:*`: a file sqlite
+# cannot read as a database) proves nothing about the SECOND home's store —
+# the prior attempt may have spawned there. On origin/main the fall-through
+# breaks on any non-`no_row` phase, so a definite-absent first home leaves
+# the runner-home row unsettled and revivable: the same disease through a
+# different door. A phase that IS an answer (`ambiguous_rows`: the store
+# spoke, custody law stops) must NOT fall through — the cure's width is
+# exactly the absence family, not "any failure".
+# ============================================================================
+def leg_viii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-viii-") as td:
+        absent = Path(td) / "home-absent"
+        absent.mkdir()                       # a real dir, NO state.db
+        unopen = Path(td) / "home-unopen"
+        unopen.mkdir()
+        (unopen / "state.db").write_bytes(b"not a database at all")
+        home, run = Path(td) / "home-run", Path(td) / "RUNH"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)                   # terminal: the exit shape is legit
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        # A. store_absent first base: the row lives in the runner home.
+        t_a = f"wf:{run.name}:nid:A9#a0"
+        gw.seed("s0", t_a, running=False,
+                pending=[{"admission_id": "a-n0", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [absent, home], [t_a], why="leg-viii-absent")
+        check("(viii) a DEFINITE-ABSENT first home (no state.db) falls through: the "
+              "runner-home row is reached and settled — on origin/main the walk "
+              "breaks on store_absent and the row stays revivable",
+              rows == [{"title": t_a, "settled": True, "phase": "settled_after_dial"}],
+              f"rows={rows}")
+        # B. store_unopenable first base: same law, the other permanent shape.
+        t_b = f"wf:{run.name}:nid:A9#a1"
+        gw.seed("s1", t_b, running=False,
+                pending=[{"admission_id": "a-n1", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [unopen, home], [t_b], why="leg-viii-unopen")
+        check("(viii) an UNOPENABLE first home (a file sqlite cannot read) falls "
+              "through identically — definite absence is definite absence",
+              rows == [{"title": t_b, "settled": True, "phase": "settled_after_dial"}],
+              f"rows={rows}")
+        # C. width pin: a home that ANSWERS (ambiguous_rows) stops the walk —
+        # the runner-home copy of the title must stay untouched, and the
+        # recorded phase stays the custody answer, not the second home's.
+        amb = Path(td) / "home-amb"
+        amb.mkdir()
+        am = FakeGateway(amb, verbs={"session.interrupt"})   # no socket: none dialled
+        t_c = f"wf:{run.name}:nid:A9#a2"
+        am.seed("x0", t_c, running=False)
+        am.seed("x1", t_c, running=False)                    # two rows: ambiguous
+        gw.seed("s2", t_c, running=False,
+                pending=[{"admission_id": "a-n2", "status": "queued"}])
+        frames_before = len(gw.sock_frames)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [amb, home], [t_c], why="leg-viii-amb")
+        check("(viii) the cure is the ABSENCE family, not 'any failure': an "
+              "ambiguous-rows answer is an ANSWER — the walk stops there, the "
+              "runner-home row is never dialled",
+              rows == [{"title": t_c, "settled": False, "phase": "ambiguous_rows"}]
+              and len(gw.sock_frames) == frames_before
+              and gw.sessions["s2"]["ended_at"] is None
+              and gw.live_queue("s2") == [{"admission_id": "a-n2", "status": "queued"}],
+              f"rows={rows} frames={gw.sock_frames[frames_before:]}")
+        # D. every home definite-absent, no row anywhere: bounded (ONE try per
+        # home) and honestly recorded — the last home's absence phase rides
+        # the row, and no dial happened.
+        t_d = f"wf:{run.name}:nid:A9#a3"
+        gw.seed("s3", t_d, running=False,
+                pending=[{"admission_id": "a-n3", "status": "queued"}])
+        frames_before = len(gw.sock_frames)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [absent, unopen], [t_d], why="leg-viii-none")
+        check("(viii) all-absent homes stay bounded and honest: settled false, the "
+              "final absence phase, zero dials (never an unbounded home walk)",
+              rows == [{"title": t_d, "settled": False, "phase": "store_unopenable"}]
+              or (rows == [{"title": t_d, "settled": False,
+                            "phase": rows[0]["phase"]}]
+                  and rows[0]["settled"] is False
+                  and (rows[0]["phase"] == "store_absent"
+                       or rows[0]["phase"].startswith("store_unopenable")))
+              and len(gw.sock_frames) == frames_before
+              and gw.live_queue("s3") != [],
+              f"rows={rows}")
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -941,7 +1041,8 @@ def leg_wiring():
 
 
 if __name__ == "__main__":
-    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii, leg_wiring):
+    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
+                leg_viii, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
