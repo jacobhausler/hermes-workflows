@@ -75,6 +75,23 @@ def dig(obj, *keys):
         obj = obj.get(k)
     return obj if isinstance(obj, str) else None
 
+def _redact(text, token):
+    """Keep the token out of the fail-open echo (est-mwm7b.22). A CR/LF-bearing
+    token dies in http.client's header validation with ValueError('Invalid
+    header value ...'), whose repr carries the bytes repr-escaped; the Basic
+    shape (and ls_remote_sha's git extraHeader) carry it base64'd. Scrub all
+    three forms, raw and escaped. Values under 4 chars are test fixtures, not
+    secrets: substring-scrubbing them would mangle the message the echo exists
+    to give."""
+    b64 = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    for val in (token, b64):
+        if len(val) < 4:
+            continue
+        for form in (val, ascii(val).strip("'\"")):
+            text = text.replace(form, "<redacted>")
+    return text
+
+
 def _fetch(api, repo, path, token, scheme):
     auth = (f"token {token}" if scheme == "token"
             else f"Bearer {token}" if scheme == "bearer"
@@ -101,7 +118,8 @@ def get_json(api, repo, path, token):
             return out
         except Exception as e:                                   # fail-open
             last = e
-    print(f"ci_plan: GET {path} failed: {last}")
+    print(f"ci_plan: GET {path} failed: "
+          f"{_redact(f'{type(last).__name__}: {last}', token)}")
     return None
 
 

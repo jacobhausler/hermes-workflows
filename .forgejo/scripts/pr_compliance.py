@@ -145,6 +145,22 @@ def _auth(scheme, token):
     return f"token {token}" if scheme == "token" else f"Bearer {token}"
 
 
+def _redact(text, *values):
+    """Scrub secret bytes out of an error text (est-mwm7b.22). A token carrying
+    CR/LF dies in http.client's header validation with ValueError('Invalid
+    header value ...'), and that repr carries the token — repr-escaped, so a
+    newline appears as backslash-n and the raw value does not occur in the
+    text at all. Scrub both forms of every value. Values under 4 chars are
+    test fixtures, not secrets: substring-scrubbing them would mangle the
+    message the echo exists to give."""
+    for val in values:
+        if not val or len(val) < 4:
+            continue
+        for form in (val, ascii(val).strip("'\"")):
+            text = text.replace(form, "<redacted>")
+    return text
+
+
 def _open(url, token):
     """One GET, trying the auth shapes in order and remembering the winner.
     Raises GateError naming the LAST failure — never returns None, because a
@@ -154,8 +170,9 @@ def _open(url, token):
     tried = list(_SCHEMES[start:]) + list(_SCHEMES[:start])
     last = "no auth shape attempted"
     for scheme in tried:
+        header = _auth(scheme, token)
         req = urllib.request.Request(url, headers={
-            "Accept": "application/json", "Authorization": _auth(scheme, token)})
+            "Accept": "application/json", "Authorization": header})
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:  # noqa: S310 - the api base is the workflow's own forge URL
                 body = json.loads(resp.read().decode("utf-8"))
@@ -163,9 +180,17 @@ def _open(url, token):
             last = f"HTTP {exc.code}"
         except (urllib.error.URLError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
-            last = f"{type(reason).__name__}: {reason}"
+            last = _redact(f"{type(reason).__name__}: {reason}", header, token)
         except ValueError as exc:
-            last = f"reply is not JSON ({type(exc).__name__}: {exc})"
+            msg = _redact(str(exc), header, token)
+            # Two faces reach this arm: a malformed reply (json.loads) and a
+            # malformed OUTGOING header (http.client rejects CR/LF in a value
+            # before the request goes out). The second one carried the token
+            # bytes into the FAIL-CLOSED print (est-mwm7b.22) — name the
+            # header, never the value, and do not call it a JSON problem.
+            last = (f"Authorization header rejected before the request went out: {msg}"
+                    if "header" in msg.lower()
+                    else f"reply is not JSON ({type(exc).__name__}: {msg})")
         else:
             _STATE["scheme"] = scheme      # remember the shape this server accepts
             return body
