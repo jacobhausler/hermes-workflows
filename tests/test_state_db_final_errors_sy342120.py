@@ -78,7 +78,13 @@ base the leg was RED on — never bare "origin/main" for a fix already shipped
      lacked (the except-OSError reversal reddens S14 alone). S15 drives the
      PASS path with an unwritable events.jsonl — a passed fence must
      proceed, not escape untyped (RED at origin/main; the reversal is
-     removing the guard).
+     removing the guard). S15 also asserts the fence RAN
+     (est-sy342.146 FU-β: FakeDialNoEndpoint.calls non-empty — without it
+     the `_front_gate_prior_attempt` always-False bypass kept S15 green
+     while the fence never ran). S15b (est-sy342.146 FU-α) drives the PASS
+     path with a ValueError from wfcommon.append_event: the guard's stated
+     bare-Exception breadth had no test — the except-OSError narrowing of
+     the pass guard reddens S15b alone).
    S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
      and this file's S12 comment carry the measured law and refuse the
      retired build-dependence, `3.53.x` and build-universality clauses
@@ -521,8 +527,56 @@ def row_S15_pass_path_events_unwritable(home):
     check("S15 a PASSED fence proceeds when the redrive_gated append raises "
           "(est-sy342.140 FU-2: the pass path carries the same never-raises "
           "law — the gate returns None so the ladder runs; RED at "
-          "origin/main: IsADirectoryError escapes untyped)",
-          out is None and raised is None, f"raised={raised}")
+          "origin/main: IsADirectoryError escapes untyped). The "
+          "fence-ran assert (est-sy342.146 FU-β): the dial must have "
+          "happened — without it the `always-False` bypass of "
+          "_front_gate_prior_attempt kept this row green while the "
+          "fence never ran at all",
+          out is None and raised is None and bool(fake.calls),
+          f"raised={raised} fence_calls={fake.calls}")
+
+
+# ---------------------------- S15b (est-sy342.146 FU-α): PASS-path ValueError
+def row_S15b_pass_path_valueerror(home):
+    # est-sy342.146 FU-α (same shape as #952 HOLD FU-1): the pass guard's
+    # comment names its bare-Exception reason (a stream fault raises
+    # ValueError, not OSError), but S15 drives only the directory
+    # (IsADirectoryError) face — the `except OSError` narrowing of the PASS
+    # guard stayed green at #961's head. This leg raises ValueError from
+    # wfcommon.append_event on the PASS path; the passed fence must still
+    # return None. Reversal (receipt): narrowing the pass guard to
+    # `except OSError` reddens THIS row alone. The chmod-000 face is
+    # probe-proven at head and left unpinned (the bead's optional half).
+    db = make_db(home)
+    put_row(db, "wf:rs15b:n:f00d0003#a0", api=3, ended=None,
+            la=time.time() - 999)                    # fossil open row
+    r = run_dir(home, "rs15b")
+    (r / "nodes" / "n.redrive-history.jsonl").write_text("{}\n")
+    fake = FakeDialNoEndpoint({"endpoint": False,
+                               "sessions": [{"title": "wf:rs15b:n:f00d0003#a0",
+                                             "outcome": "refused",
+                                             "reason": "no_endpoint"}]})
+
+    def boom(*a, **k):
+        raise ValueError("I/O operation on closed file")
+    with patch.object(wf, "hermes_home", lambda: Path(home)), \
+         patch.object(wf, "_node_route_home", lambda node: str(home)), \
+         patch.object(wf, "_WAKE_NATIVE", fake), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf.time, "sleep", lambda s: None), \
+         patch.object(wf.wfcommon, "append_event", boom):
+        try:
+            out = wf._redrive_front_gate(meta_for(r), "node", {"node": "n"}, {"id": "n"})
+            raised = None
+        except Exception as e:                        # record, do not hide
+            out, raised = None, type(e).__name__
+    check("S15b a PASSED fence proceeds when the redrive_gated append raises "
+          "ValueError (est-sy342.146 FU-α: pins the pass guard's stated "
+          "bare-Exception breadth — the except-OSError narrowing reddens "
+          "THIS row while S10/S11/S14/S15 stay green; FU-β: the fence RAN, "
+          "so the pass is not a bypass)",
+          out is None and raised is None and bool(fake.calls),
+          f"raised={raised} fence_calls={fake.calls}")
 
 
 # ------------------------------------------------------------------ S9: carrier over readable row
@@ -792,6 +846,7 @@ def main():
             row_S7_mirror_consumed, row_S8_dead_write,
             row_S10_events_is_dir, row_S11_events_unwritable,
             row_S14_valueerror_append, row_S15_pass_path_events_unwritable,
+            row_S15b_pass_path_valueerror,
             row_S12_hot_journal, row_S12c_real_hot_journal, row_S13_comment_law,
             row_S9_carrier_readable)
     for fn in rows:
