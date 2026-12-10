@@ -820,8 +820,12 @@ for _ in range(50):
     time.sleep(0.2)
 check(_s13b_stopped, "S13 the s13b relaunch is stopped BY THE LEG: the run reaches "
                      "status 'stopped' (act_stop's signature), not a self-completion "
-                     f"{st.get('status')!r} — the atexit sweep is a backstop, not a plan "
-                     "(est-sy342.153 FU-6)")
+                     "— the atexit sweep is a backstop, not a plan (est-sy342.153 FU-6)")
+if not _s13b_stopped:
+    # est-sy342.162 FU-3: the observed status is failure detail, not label text —
+    # interpolated, a PASS line read "not a self-completion 'stopped'" and
+    # contradicted itself on the very status that justified the pass.
+    print("  S13 detail: observed terminal status", repr(st.get("status")))
 env(HERMES_SESSION_ID=None, HERMES_UI_SESSION_ID=None)
 
 # ---------- S14: the law the depth-only clause states is pinned in the docs (FU-A) ----------
