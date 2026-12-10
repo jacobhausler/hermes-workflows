@@ -172,9 +172,63 @@ check("a lane publishes even when its suite died",
 FETCH = "Fetch every shard ledger"
 MERGE = "Merge shard ledgers (full-contract fan-in)"
 LOOP = "seq 0 $((SHARDS - 1))"
+DIRS_LINE = '            dirs="$dirs ci-out-shard-$i"'
 check("gates fetches every lane's ledger", LOOP in run_text(one_step(ci, FETCH)))
 check("gates merges every lane (the merge loop, not just the fetch loop)",
       LOOP in run_text(one_step(ci, MERGE)) and "--merge $dirs" in run_text(one_step(ci, MERGE)))
+
+
+def loop_body(shell):
+    """the body of the step's `for i in $(seq 0 $((SHARDS - 1))); do … done` loop,
+    or None when the shell has no such loop."""
+    m = re.search(r"(?m)^([ ]*)for i in \$\(seq 0 \$\(\(SHARDS - 1\)\)\); do\n(.*?)^\1done$",
+                  shell, re.S)
+    return m.group(2) if m else None
+
+
+# How the merge loop can quietly stop covering the matrix: a skip in the body or a
+# conditional around the dirs line. Naming only the `seq` bound let
+# `[ "$i" = 15 ] && continue` sit there green — the fan-in then refused the missing
+# lane instead of merging every lane, and the contract saw nothing (est-mwm7b.13 FU-1).
+LOOP_SKIP = re.compile(r"\b(?:continue|break|if|elif|else|case|fi|test)\b")
+LOOP_FILTER = re.compile(r"(?m)^\s*\[")
+
+
+def merge_loop_offences(text):
+    """why the merge loop could skip a lane, as a list (empty = the loop is a
+    straight line over every `$i`)."""
+    body = loop_body(run_text(one_step(text, MERGE)))
+    if body is None:
+        return ["the merge step has no for loop over range(SHARDS)"]
+    bad = []
+    m = LOOP_SKIP.search(body)
+    if m:
+        bad.append(f"skip keyword `{m.group(0)}` in the loop body")
+    m = LOOP_FILTER.search(body)
+    if m:
+        bad.append("a `[ … ]` filter in the loop body")
+    if DIRS_LINE.strip() not in body:
+        bad.append(f"dirs is not built from every $i (want the verbatim `{DIRS_LINE.strip()}`)")
+    return bad
+
+
+def mutate(text, kind):
+    """a copy of the workflow with one review-named defect pasted in, so a leg can
+    show its own teeth: the mutant must redden the rule that claims to catch it."""
+    if kind == "merge-continue":
+        return text.replace(DIRS_LINE, '            [ "$i" = 15 ] && continue\n' + DIRS_LINE, 1)
+    if kind == "merge-test-filter":
+        return text.replace(DIRS_LINE,
+                            '            test "$i" = 15 || ' + DIRS_LINE.strip() + '  # filtered', 1)
+    raise AssertionError(f"unknown mutation {kind!r}")
+
+
+check("the merge loop is a straight line over every lane: no skip, no filter, dirs from every $i",
+      not merge_loop_offences(ci), "; ".join(merge_loop_offences(ci)))
+check("…and the merge pin has teeth: a `[ \"$i\" = 15 ] && continue` or a `test`-guarded dirs "
+      "line reddens it (FU-1)",
+      any("skip keyword" in o for o in merge_loop_offences(mutate(ci, "merge-continue")))
+      and bool(merge_loop_offences(mutate(ci, "merge-test-filter"))))
 check("gates needs both legs and demands plugin-contract",
       "needs: [gates-shard, plugin-contract]" in ci
       and 'needs.plugin-contract.result }}\" = \"success\"' in ci)
