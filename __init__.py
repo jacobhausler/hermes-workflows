@@ -3300,6 +3300,11 @@ def act_validate(args):
     # the prompt (no fan-out render stands in front of it) — the door calls the
     # SAME warn-only scan the fan-out render uses. Advisory, never a refusal.
     warnings.extend(_common.agent_goal_placeholder_warnings(graph))
+    # est-orcj9.604: a fan-out with no authored quorum policy takes the 2.0
+    # default RACE (n>=3 cancels its un-started items at the implicit majority)
+    # — the author learns the tail can drop BEFORE launch, on the same channel.
+    # Advisory, never a refusal: the default race and its cancels are unchanged.
+    warnings.extend(_common.fan_default_race_warnings(graph))
     if warnings:
         out["warnings"] = warnings
     return out
@@ -3966,12 +3971,13 @@ def _node_id_warnings(graph):
 def _launch_warnings(args, graph, lib_name):
     """One advisory composer for the launch path (act_run dry_run preview and
     _create_run): node-id advice (s12), the #475 wall-invariant law, the
-    est-orcj9.44 goal-placeholder warning, and the l8i unlabeled-shelf warning,
-    in that order. Warn, never block; callers
-    keep the #475 no-empty-key law at each site — run_warnings is set only
-    when this list is non-empty."""
+    est-orcj9.44 goal-placeholder warning, the est-orcj9.604 implicit-fan-race
+    warning, and the l8i unlabeled-shelf warning, in that order. Warn, never
+    block; callers keep the #475 no-empty-key law at each site — run_warnings
+    is set only when this list is non-empty."""
     return (_node_id_warnings(graph) + _common.wall_invariant_warnings(graph)
             + _common.agent_goal_placeholder_warnings(graph)  # est-orcj9.44: warn, never refuse
+            + _common.fan_default_race_warnings(graph)        # est-orcj9.604: the default race is named, not silent
             + _unlabeled_shelf_warnings(args, graph, lib_name))
 
 
