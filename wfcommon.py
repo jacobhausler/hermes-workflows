@@ -5370,7 +5370,17 @@ def _item_bytes(value):
         return "\0repr\0" + repr(value)
 
 
-def _dynamic_leg_is_bound(irec, slots, roster, _idx):
+def item_dispatch_digest(value):
+    """est-sy342.158 (#969 FU-2): SHA-256 hex of one dispatch value's canonical
+    bytes — the SAME canonicalization the carrier compares with (`_item_bytes`,
+    post persisted-item policy). Fixed width at any size, so it fits the
+    committed item record even when the bounded capture artifact could not
+    carry the value itself: the commit stamps this digest, and a later resume
+    binds the leg by comparing it to the roster value rebuilt from disk."""
+    return hashlib.sha256(_item_bytes(value).encode("utf-8")).hexdigest()
+
+
+def _dynamic_leg_is_bound(irec, slots, roster, _idx, scope=None):
     """est-sy342.137: the ONE proof that a DYNAMIC fan leg is the leg the run's
     own dispatch-input capture holds: the record's base execution key names a
     capture slot at that canonical index, and the value in that slot equals the
@@ -5378,10 +5388,20 @@ def _dynamic_leg_is_bound(irec, slots, roster, _idx):
     what makes the row's identity decidable: the efp hashes the NODE DEF, so a
     producer whose OUTPUT moved under a byte-identical efp leaves the row's
     meaning unproven (bd_2026-11-13-cj2 leg D), and the capture is the only
-    artifact that recorded the bytes the leg was actually launched on. A missing
-    artifact, a foreign key, a same-key value conflict or a moved roster value
-    all read UNBOUND, and an unbound leg claims nothing."""
-    if slots is None or roster is None:
+    artifact that recorded the bytes the leg was actually launched on.
+
+    est-sy342.158 (FU-2): the capture is SIZE-BOUNDED (16 KB slot, 64 KB doc),
+    so it can legitimately hold no slot for a large leg — a missing slot no
+    longer unbinds a leg whose committed record carries its dispatch digest:
+    the record's stamped digest equal to the rebuilt roster value is the same
+    claim at fixed cost, and it is scoped to the record's own key family
+    (`scope`), so a copied row cannot claim a sibling's slot lineage. A slot
+    that EXISTS under this record's key but DISAGREES with the roster is the
+    drift law talking — the value moved, and no stale digest overrules it:
+    UNBOUND. A foreign key, a moved roster value, or a record with neither a
+    matching slot nor a matching digest all read UNBOUND, and an unbound leg
+    claims nothing."""
+    if roster is None:
         return False
     try:
         i = int(_idx)
@@ -5392,8 +5412,19 @@ def _dynamic_leg_is_bound(irec, slots, roster, _idx):
     sk = irec.get("skey")
     if not (isinstance(sk, str) and sk):
         return False
-    found, captured = fanout_input_value(slots, _idx, sk.split("#a", 1)[0])
-    return bool(found) and _item_bytes(captured) == _item_bytes(roster[i])
+    base_sk = sk.split("#a", 1)[0]
+    if slots is not None:
+        found, captured = fanout_input_value(slots, _idx, base_sk)
+        if found:
+            return _item_bytes(captured) == _item_bytes(roster[i])
+    dg = irec.get("idig")
+    if not (isinstance(dg, str) and dg):
+        return False
+    if scope is not None:
+        run_name, node_id = scope
+        if not base_sk.startswith(f"{skey_base_for(run_name, node_id, i)}:{i}:"):
+            return False                          # foreign key, never a claim
+    return dg == item_dispatch_digest(roster[i])
 
 
 def fan_item_replay_scan(r, byid, node, memo=None, items=None):
@@ -5428,7 +5459,8 @@ def fan_item_replay_scan(r, byid, node, memo=None, items=None):
                 ctx["roster"] = fan_replay_roster(r, byid, node, memo=memo)
             ctx["slots"] = (None if ctx["roster"] is None
                             else fanout_inputs_read(r, n["id"]))
-        return _dynamic_leg_is_bound(irec, ctx["slots"], ctx["roster"], _idx)
+        return _dynamic_leg_is_bound(irec, ctx["slots"], ctx["roster"], _idx,
+                                     scope=(r.name, n["id"]))
 
     for _idx, p in fan_item_record_paths(r, n["id"]):
         try:
