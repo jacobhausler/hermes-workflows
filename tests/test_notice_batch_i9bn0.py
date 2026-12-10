@@ -648,7 +648,20 @@ check("M2 seam: announce + three hold entries of one instance = ONE spool entry,
       len(_gh) == 1
       and len([p for p in entries() if p.name.endswith("-" + _gh[0] + ".json")]) == 1
       and len(runner_wake.calls) == _w0, f"tids={_gh}")
+# B1 (est-sy342.11 item 1, HOLD 7577320839): a plain hold gate parks and the
+# runner EXITS with `held at <gate>` — runner_exit.json sits beside a LIVE
+# hold, so the fold of THIS entry must carry no staleness mark. RED at
+# ba6e2e80: _gate_held_history counted the file alone and worded the live
+# hold as run_terminal.
+_p0m2 = len(spool_wake.calls)
 door._notice_turn_end(session_id=OWNER, platform="local")
+_txm2 = spool_wake.calls[-1]["text"] if len(spool_wake.calls) > _p0m2 else None
+check("M2 seam: the fold of a hold entry whose runner wrote runner_exit.json "
+      "reason 'held at approve' while the gate is still pending carries NO "
+      "gate_hold_stale — a 'held at' exit is not terminal under the same law "
+      "as wf._terminal_status (RED at ba6e2e80: the fold worded a live hold "
+      "run_terminal)",
+      _txm2 is not None and "gate_hold_stale" not in _txm2, str(_txm2)[:240])
 
 # 12d/12e. Composition seam M3 + the grouped digest pointer. A busy owner's
 # terminal ladder returns "spooled" and must EXEMPT the carried instance: no

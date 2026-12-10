@@ -513,6 +513,23 @@ def _settle(entry, route, fold=None):
 
 # ---------- rendering (H1 marker + one line per run + "+N more") ----------
 
+def _exit_reason_terminal(reason):
+    """est-sy342.11 item 1 (HOLD 7577320839, B1): a runner_exit.json names a
+    TERMINAL close only when its `reason` is terminal under the SAME law as
+    wf.py's `_terminal_status` (done / stopped / 'crashed:' /
+    'blocked by failed ' / 'aborted by ' / 'graph stuck'). A plain hold gate
+    (no hold_timeout) parks and the runner exits 'held at <gate>' while the
+    gate is STILL pending, so the file's existence alone is not terminality
+    proof — the spool would mark a live hold run_terminal. Mirrored here, not
+    imported: the runner imports the spool, never the reverse. FU-d may fold
+    the render-point sibling (`wf._gate_hold_staleness`) onto this helper;
+    keep the closed set in lockstep with `_terminal_status`."""
+    r = str(reason or "")
+    return (r in ("done", "stopped") or r.startswith("crashed:")
+            or r.startswith("blocked by failed ") or r.startswith("aborted by ")
+            or r == "graph stuck")
+
+
 def _gate_held_history(entry):
     """est-sy342.11 item 1 residual: a gate.held notice is a FACT AT OFFER
     TIME; spooled behind a busy owner's turn it can reach the fold after its
@@ -522,9 +539,11 @@ def _gate_held_history(entry):
     the run's own committed record — the same bytes and the same law: an
     efp-valid answer under the CURRENT definition (`gate_answer_valid`; an
     amend invalidates the old answer, a re-held gate stays live) names the
-    release; `runner_exit.json` (the durable close stamp) or a terminal
-    lifecycle line as the NEWEST fact in the bounded events tail names the
-    terminal verdict. Live or unprovable (unreadable store) -> None: fail
+    release; `runner_exit.json` (the durable close stamp) names the terminal
+    verdict only when its `reason` is terminal under `_exit_reason_terminal`
+    (a `held at <gate>` exit is a LIVE park, not a close — est-sy342.11 item
+    1 / B1); failing that, a terminal lifecycle line as the NEWEST fact in
+    the bounded events tail names it. Live or unprovable (unreadable store) -> None: fail
     open exactly like the render point — a marked-live wake is harmless, a
     silently dropped transition is the incident class. Returns
     'superseded_at_<iso>' / 'run_terminal_at_<iso>' ('?' where the record
@@ -547,10 +566,10 @@ def _gate_held_history(entry):
             ans = common.gate_answer_valid(run, gdef, byid)
             if isinstance(ans, dict):
                 return f"superseded_at_{ans.get('at') or '?'}"
-        if (run / "runner_exit.json").is_file():
-            exit_doc = _load_json(run / "runner_exit.json", None)
-            at = exit_doc.get("at") if isinstance(exit_doc, dict) else None
-            return f"run_terminal_at_{at or '?'}"
+        exit_doc = _load_json(run / "runner_exit.json", None)
+        if (isinstance(exit_doc, dict)
+                and _exit_reason_terminal(exit_doc.get("reason"))):
+            return f"run_terminal_at_{exit_doc.get('at') or '?'}"
         for ev in reversed(common.tail_events(run, limit=400)):
             e = ev.get("event") if isinstance(ev, dict) else None
             if e in ("run.done", "run.failed", "run.partial"):
