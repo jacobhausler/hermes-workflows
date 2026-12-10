@@ -44,17 +44,27 @@ scripts/pr_tag_inventory.json: GitHub-era tag numbers with the GitHub state
 read at commit time via `gh pr view N --repo <owner>/<name> --json
 state,mergedAt` and the read date. A tag listed there resolves from the
 snapshot (no GitHub credential in forge CI — owner ruling); a tag not listed
-keeps the live read above. A malformed snapshot makes every tag unverifiable
+keeps the live read above. The snapshot is consulted ONLY under --forge: the
+missing GitHub credential is the fact it encodes, and on the GitHub path a live
+`gh pr view` outranks an as-of-date entry — a snapshot OPEN cannot launder a
+merge, a snapshot MERGED cannot age a live PR (est-mwm7b.11 FU-1). Under
+--forge the snapshot answers only against the forge's affirmative 404 ("not this
+forge's PR"), so the repo must resolve on that path: any other forge failure is
+an unread state, and an unread state has never proven the entry's number absent
+from the forge. A malformed snapshot makes every tag unverifiable
 (exit 2, fail closed like no-gh). A snapshot OPEN is an as-of-date reading: it
 goes stale silently when the PR later closes, so the aging commit that rewrites
 the doc line deletes the entry — or run --retire below. --retire is the
 one-command shrink: it drops every entry whose tag no longer appears in the
-scanned docs and rewrites the file (REFUSED, exit 2, on a malformed snapshot —
-it never clobbers data it could not parse). Number collisions (one integer, a
-PR on each forge) resolve GitHub-era while the entry lives — such a doc line is
-ambiguous anyway; retire the stale entry or reword the doc to name the forge
-PR. The snapshot is source-only (deliberately not in pack.py's include list):
-release-tooling data, not plugin runtime.
+scanned docs, drops a non-numeric key (such a key poisons the whole snapshot,
+so keeping it made --retire unable to repair the state — FU-4), and rewrites the
+file (REFUSED, exit 2, on a malformed snapshot — it never clobbers data it could
+not parse). Number collisions (one integer, a PR on each forge) are REFUSED:
+that is the 404 rule above read the other way, so a number that resolves on both
+forges fails closed as the ambiguous doc line it is — drop the snapshot entry or
+reword the tag to name the forge PR (FU-3). The snapshot is source-only
+(deliberately not in pack.py's include list): release-tooling data, not plugin
+runtime.
 """
 import importlib.util
 import json
@@ -81,6 +91,16 @@ TABLE_END = "Plus a `/wf`"
 INVENTORY = ROOT / "scripts" / "pr_tag_inventory.json"
 INVENTORY_SCHEMA = 1
 CUTOVER = "2026-12-08"  # trunk moved to the forge; its PR counter restarted at #1
+# The forge's affirmative "no PR of this number HERE" answer (HTTP 404), as
+# forged below. state() may trust a snapshot entry only against THIS face
+# (est-mwm7b.11 FU-3): any other forge failure is an unread state, and an unread
+# state has never proven the snapshot's number absent from the forge.
+FORGE_ABSENT_PREFIX = "forge answered HTTP 404"
+
+
+def forge_reports_absent(why: str) -> bool:
+    """True when a forge failure reason is the 404 'not this forge's PR' face."""
+    return why.startswith(FORGE_ABSENT_PREFIX)
 
 
 def dispatched_actions() -> set:
@@ -162,7 +182,7 @@ def forge_state(server: str, repo: str, n: int, token: str | None) -> tuple:
             # forge restarted numbering at #1 at the 2026-12-08 cutover, so a
             # GitHub-era number cannot exist there. Name the remedy, never the
             # closed/does-not-exist conflation.
-            return None, (f"forge answered HTTP 404 — no PR of this number on the forge; if the "
+            return None, (f"{FORGE_ABSENT_PREFIX} — no PR of this number on the forge; if the "
                           f"tag predates the {CUTOVER} trunk cutover it is GitHub-era and needs a "
                           f"{INVENTORY.name} entry")
         return None, f"forge answered HTTP {exc.code}"
@@ -216,7 +236,10 @@ def do_retire(hits: list) -> int:
     appears in the scanned docs, and rewrite the file. Offline, idempotent,
     self-cleaning — the snapshot shrinks on its own as tags age out, so the
     GitHub-era surface can never accrete. A malformed snapshot is REFUSED
-    (exit 2), never clobbered; unparseable keys are kept rather than dropped."""
+    (exit 2), never clobbered. A non-numeric key is REPAIRED, not kept
+    (est-mwm7b.11 FU-4): inventory_data reads the whole snapshot as malformed on
+    such a key, so keeping it meant --retire could never repair the state it
+    names — every tag stayed unverifiable."""
     if not INVENTORY.is_file():
         print(f"pr_tag_audit --retire: no {INVENTORY.relative_to(ROOT)} — nothing to retire")
         return 0
@@ -232,10 +255,13 @@ def do_retire(hits: list) -> int:
               f"schema=1 'tags' object; the file was left untouched")
         return 2
     referenced = {n for _, _, nums in hits for n in nums}
-    keep, dropped = {}, []
+    keep, dropped, repaired = {}, [], []
     for key, entry in raw["tags"].items():
         m = re.fullmatch(r"\d+", str(key))
-        if m and int(m.group(0)) not in referenced:
+        if not m:
+            repaired.append(str(key))  # a defect, not a tag: no numeric tag can
+            continue                    # ever name it, so it can never age out
+        if int(m.group(0)) not in referenced:
             dropped.append(int(m.group(0)))
         else:
             keep[key] = entry
@@ -243,10 +269,13 @@ def do_retire(hits: list) -> int:
     out["schema"] = INVENTORY_SCHEMA
     out["tags"] = keep
     INVENTORY.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    dropped.sort()  # TOTAL order: ascending PR number — a deterministic report line
+    dropped.sort()   # TOTAL order: ascending PR number — a deterministic report line
+    repaired.sort()  # TOTAL order: lexicographic by key — same reason
     names = ", ".join(f"#{n}" for n in dropped) if dropped else "none"
+    fixed = ("; repaired non-numeric key(s) " + ", ".join(repr(k) for k in repaired)
+             if repaired else "")
     print(f"pr_tag_audit --retire: dropped {len(dropped)} entry(ies) ({names}); "
-          f"{len(keep)} remain — snapshot at {INVENTORY.relative_to(ROOT)}")
+          f"{len(keep)} remain{fixed} — snapshot at {INVENTORY.relative_to(ROOT)}")
     return 0
 
 
@@ -310,44 +339,78 @@ def main() -> int:
     gh_missing = False
     forge_token = os.environ.get("FORGE_TOKEN") or None
 
-    def state(n: int) -> str | None:
+    def live_state(n: int) -> str | None:
+        """The LIVE answer for this invocation's source: the --forge pulls read,
+        else `gh pr view`. A failure names itself in why_cache (or raises the
+        gh_missing flag) and answers None — an unread state is never a guess."""
         nonlocal gh_missing
-        if n in inv_unusable:
-            why_cache[n] = f"GitHub-era snapshot entry unusable ({inv_unusable[n]})"
-            return None
-        if n in inventory:
-            # Provenance = membership: the entry was minted GitHub-era, so the
-            # GitHub state read at commit time answers, not the forge's 404.
-            s, checked = inventory[n]
-            inv_resolved[n] = checked
-            return s
         if repo is None:
             # per-tag diagnostics promise (finding 3) — the live read needs a
-            # repo; the snapshot above never does (offline-decidable).
+            # repo. Under --forge that reaches the snapshot too: the entry
+            # answers only against the forge's 404, so an unresolved repo is an
+            # unread state, never a proven absence (FU-3).
             why_cache[n] = "repo unresolved: no --repo and no git remote; pass --repo owner/name"
             return None
-        if forge:
-            if n not in state_cache:
+        if n not in state_cache:
+            if forge:
                 state_cache[n], why = forge_state(forge, repo, n, forge_token)
                 if why:
                     why_cache[n] = why
-            return state_cache[n]
-        if n not in state_cache:
-            if gh_missing:
-                return None
-            try:
-                r = subprocess.run(["gh", "pr", "view", str(n), "--repo", repo,
-                                    "--json", "state,mergedAt", "-q",
-                                    'if (.mergedAt != null and .mergedAt != "") then "MERGED" else .state end'],
-                                   capture_output=True, text=True)
-            except FileNotFoundError:
-                # the docstring promise: missing gh is exit 2 with named
-                # diagnostics, never an uncaught traceback / exit 1 (finding 3,
-                # observed on base f83e5d0 with PATH devoid of gh)
-                gh_missing = True
-                return None
-            state_cache[n] = r.stdout.strip() if r.returncode == 0 else None
+            else:
+                if gh_missing:
+                    return None
+                try:
+                    r = subprocess.run(["gh", "pr", "view", str(n), "--repo", repo,
+                                        "--json", "state,mergedAt", "-q",
+                                        'if (.mergedAt != null and .mergedAt != "") then "MERGED" else .state end'],
+                                       capture_output=True, text=True)
+                except FileNotFoundError:
+                    # the docstring promise: missing gh is exit 2 with named
+                    # diagnostics, never an uncaught traceback / exit 1 (finding 3,
+                    # observed on base f83e5d0 with PATH devoid of gh)
+                    gh_missing = True
+                    return None
+                state_cache[n] = r.stdout.strip() if r.returncode == 0 else None
         return state_cache[n]
+
+    def state(n: int) -> str | None:
+        if n in inv_unusable:
+            # FU-2: one defective entry marks exactly that number unverifiable —
+            # even while the live source answers OPEN for it. The guard stays on
+            # BOTH paths: refusing is fail-closed, so a broken entry can neither
+            # launder a merge nor go unnoticed on the path that has a credential.
+            why_cache[n] = f"GitHub-era snapshot entry unusable ({inv_unusable[n]})"
+            return None
+        if not forge:
+            # FU-1 (est-mwm7b.11): the snapshot is a no-GitHub-credential device,
+            # so a listed entry answers ONLY under --forge. On the GitHub path the
+            # live read is available and fresher: an entry minted as OPEN must not
+            # outrank the merge that happened after the snapshot was taken.
+            return live_state(n)
+        if n in inventory:
+            s, checked = inventory[n]
+            live = live_state(n)
+            if live is not None:
+                # FU-3: the forge restarted numbering at #1 at CUTOVER, so one
+                # integer can be a PR on EACH forge. Answering GitHub-era there
+                # hid a forge merge behind a stale OPEN; the doc line is
+                # ambiguous, so refuse the number instead of picking a forge.
+                why_cache[n] = (f"#{n} resolves on both forges — the GitHub-era snapshot says "
+                                f"{s} (read {checked}) and the forge says {live}; the doc line is "
+                                f"ambiguous: drop the {INVENTORY.name} entry or reword the tag "
+                                f"to name the forge PR")
+                return None
+            if not forge_reports_absent(why_cache.get(n, "")):
+                # Only the forge's affirmative "not this forge's PR" lets the
+                # snapshot answer. Any other failure is an unread state, and an
+                # unread state proves nothing about the entry's number.
+                return None
+            # Provenance = membership: the entry was minted GitHub-era and the
+            # forge confirms it has no such PR, so the GitHub state read at
+            # commit time answers, not the 404.
+            inv_resolved[n] = checked
+            return s
+        return live_state(n)
 
     problems, unverifiable = [], []
     for rel, line_no, nums in hits:

@@ -3470,9 +3470,14 @@ def _gate_hold_staleness(run, key, node, graph):
         (wfcommon.gate_answer_valid — the door's release record, the gate's
         own liveness predicate; an amend invalidates a stale answer, so a
         re-held gate stays live);
-      * a committed terminal verdict: runner_exit.json on disk (the durable
-        close stamp; a resume boot deletes it), or the newest lifecycle fact
-        in the bounded events tail being run.done/run.failed/run.partial
+      * a committed terminal verdict: a runner_exit.json whose `reason` is
+        terminal under `_terminal_status` (the durable close stamp; est-
+        sy342.144 FU-d folded this arm off the bare existence predicate —
+        a `held at <gate>` park leaves the file beside a LIVE hold and an
+        unparseable record names no verdict, so both read live, in lockstep
+        with the spool fold's `_exit_reason_terminal` mirror; a resume boot
+        deletes the file), or the newest lifecycle fact in the bounded
+        events tail being run.done/run.failed/run.partial
         (a run.resumed or gate answer event after it means the run is live
         again — the tail adjudicates by the NEWEST fact, not by presence).
     """
@@ -3493,7 +3498,8 @@ def _gate_hold_staleness(run, key, node, graph):
             ans = wfcommon.gate_answer_valid(run, gdef, byid)
             if isinstance(ans, dict):
                 return (f"gate_hold_stale=superseded_at_{ans.get('at') or '?'}")
-        if (run / "runner_exit.json").exists():
+        _exit_doc = jload(run / "runner_exit.json", None)
+        if isinstance(_exit_doc, dict) and _terminal_status(_exit_doc.get("reason")):
             return "gate_hold_stale=run_terminal"
         for ev in reversed(wfcommon.tail_events(run, limit=400)):
             e = ev.get("event") if isinstance(ev, dict) else None
@@ -14082,9 +14088,20 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # lane over a turn still acting (the #948 probe: `killed` committed
         # 06:11:55Z, the worker and its `sleep 600` alive 45 s later). A dial
         # that did not PROVE settlement is typed `turn_draining`, naming the
-        # sessions the verb could not settle and the pid the runner DID own; with
-        # no canonical authority the record keeps its exact pre-fix bytes.
-        _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        # sessions the verb could not settle and the pid the runner DID own;
+        # with no canonical authority the record keeps its exact pre-fix bytes.
+        # est-sy342.147 FU-4: the same guard the wall-kill site below carries —
+        # a dial that dies never changes the kill's verdict (today nothing in
+        # the owner-side half raises; the pin forces the seam anyway, leg K8).
+        # est-sy342.147 FU-2: an `endpoint: False` report PROVES no owner
+        # process answers (wake_native's discover() shape — the same proof the
+        # re-drive gate's F4 skips on), so a killed row under it is claimed as
+        # NOT PROVEN ENDED, never as a live drain: a fossil the dead CLI left
+        # open reads identical to a turn that is (leg K7).
+        try:
+            _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        except Exception:
+            _tc = None
         _dr = None
         if _tc:
             _reps = [r for r in ((_tc.get("cancel") or {}).get("sessions") or [])
@@ -14098,9 +14115,16 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                        "reasons": ([r.get("reason") for r in _reps]
                                    or ["no_cancel_receipt"]),
                        "viewer_pid": proc.pid}
+                if isinstance(_tc.get("cancel"), dict) \
+                        and _tc["cancel"].get("endpoint") is False:
+                    _dr["gateway_absent"] = True   # honest absence: only the
+                                                   # proven-absent face stamps
         return {"status": "failed",
                 "error": "killed by lane kill (action=kill)"
-                         + (" — gateway turn still draining" if _dr else ""),
+                         + ("" if not _dr else
+                            (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
+                             if _dr.get("gateway_absent")
+                             else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **sk, **evd,
                 **({"turn_cancel": _tc} if _tc else {}),
@@ -16311,6 +16335,21 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             #       and exempt from a cutoff this boot owes nothing to —
             #       cancelling it DESTROYS the one ledger row whose loss
             #       entails it, overwriting the evidence the recovery reads.
+            # A DYNAMIC roster is NOT exempt from this scan (est-sy342.137): the
+            # crash → `wait` → resume path relaunched and re-committed the DONE
+            # legs of an `items_from` fan (field incident rc11-p1, run
+            # 20261210-035701-hw-rc11-p1 items 3–8), because the scan scoped its
+            # claims to static defs. The claim gate is the dispatch-input
+            # capture, not the def: a dynamic leg is seeded only where the scan
+            # can bind its record to the captured bytes for the value this wave
+            # would dispatch at that index — so a roster that moved still
+            # re-launches wholesale (the #692-F law), and a roster that did not
+            # keeps its receipts byte-exact. The pool's SUBMISSION order is
+            # untouched on purpose: the seeding alone is what returns the freed
+            # slots to unfinished work, and promoting `running` markers ahead of
+            # never-started legs would change WHICH leg a live cutoff catches —
+            # the outcome the S law pins at M2/M3/M5 in
+            # tests/test_fan_redrive_preserve_sy342_40.py.
             # Why scan-time and not "the source of the crossing row" (the
             # exact-head hold on #820 at 5e77dbaf): seeding interleaves with
             # live work under the pool, so the LAST COUNTED receipt
@@ -16323,24 +16362,23 @@ def run_agent_node(run, meta, byid, node, outputs, steering):
             replayed_idx = set()
             started_marker = set()
             _never = threading.Event()          # wave-local: never set
-            if not dynamic_fanout:
-                _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
-                    run, byid, node)
-                for _stem, _irec in _pres.items():
-                    if not (0 <= int(_stem) < len(items)):
-                        continue            # roster shrank under a drifted def
-                    _i = int(_stem)
-                    results[_i] = {"status": _irec.get("status"), "item": items[_i],
-                                   "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
-                                   "attempts": _irec.get("attempts") or 0,
-                                   "attempts_log": _irec.get("attempts_log") or [],
-                                   "skey": _irec.get("skey"),
-                                   "log_path": _irec.get("log_path"),
-                                   "replayed": True}
-                    replayed_idx.add(_i)
-                    if _irec.get("status") == "done":
-                        done_count[0] += 1
-                started_marker = {int(s) for s in _started_legs}
+            _pres, _failed_legs, _started_legs = wfcommon.fan_item_replay_scan(
+                run, byid, node, items=(items if dynamic_fanout else None))
+            for _stem, _irec in _pres.items():
+                if not (0 <= int(_stem) < len(items)):
+                    continue            # roster shrank under a drifted def
+                _i = int(_stem)
+                results[_i] = {"status": _irec.get("status"), "item": items[_i],
+                               "output": _irec.get("output"), "ms": _irec.get("ms") or 0,
+                               "attempts": _irec.get("attempts") or 0,
+                               "attempts_log": _irec.get("attempts_log") or [],
+                               "skey": _irec.get("skey"),
+                               "log_path": _irec.get("log_path"),
+                               "replayed": True}
+                replayed_idx.add(_i)
+                if _irec.get("status") == "done":
+                    done_count[0] += 1
+            started_marker = {int(s) for s in _started_legs if 0 <= int(s) < len(items)}
             # A cutoff whose quorum is satisfied by the standing receipts
             # ALONE fires the same cancel branch the first live completion
             # would fire: the replayed legs do NOT skip the transition, they
@@ -17595,6 +17633,16 @@ def park_gate(run, gate, byid, consume_markers, kind=None, pump=None):
             _pv = pump()
             if _pv in ("stopped", "reloaded", "budget_exhausted"):
                 return _pv
+            if _pv == "serve_hold":
+                # est-sy342.77 B1 (HOLD 7580849902): a deferred SELF-SERVE hold
+                # became servable while THIS park polls, and a pump pass may not
+                # serve it (est-sy342.31: no service from pump mode, no nested
+                # park) — so unwind the park instead of burning the deadline.
+                # The gate stays `pending`: the caller's `continue` re-derives,
+                # the pass-head re-entry serves the hold, and this gate's next
+                # park takes the `_repark` anchor below — the unwind costs this
+                # park's own elapsed window, never a fresh one.
+                return "released"
             if node_rec(run, gate, byid)[0] != "pending":
                 return "released"   # settled out-of-band; top of loop re-derives
         if hold and ht is None and pump is None:
@@ -18976,7 +19024,18 @@ def main(run_id):
         # (the pick's hold branch re-marks it every pass).
         if _retired_after_sample():
             continue
-        if _deferred_holds and not pump_mode:
+        # est-sy342.77 B1 (HOLD 7580849902): the re-entry also runs on a PUMP
+        # pass, but only to UNWIND, never to serve — and only while the pump is
+        # inside a machine gate's park (`_parked_gates` non-empty, which is
+        # exactly "some wait gate is polling right now"). A machine gate that
+        # parks WITH the pump around a deferred hold re-enters this pass-head
+        # arm on every poll and never reaches the service point at all, so a
+        # hold that has become servable mid-park starves to the gate's deadline
+        # (the live-sibling interleaving: leg T). Inside a HOLD's own pump park
+        # the arm stays closed: that park serves itself at its own expiry, and
+        # unwinding it would re-park over the same hold (the pick re-adds it
+        # every pass) for churn, never for service.
+        if _deferred_holds and (not pump_mode or _parked_gates):
             _pre_maybe = [n for n in rs.nodes if kind(n).spawns is True
                           and states[n["id"]] == "pending"
                           and not _live_ids.get(n["id"])
@@ -19009,18 +19068,80 @@ def main(run_id):
                                and deps_ok(n)
                                and (not n.get("requires") or deps_res(n))
                                and n["id"] not in _deferred_holds), None)
-            if _dh is not None and not _live() and not _pre_maybe \
+            # est-sy342.77 REOPEN (hosted main run 48499512346 @5d95dfef):
+            # `not _live()` is not quiescence. `_drive` commits the lane's
+            # done record inside `run_agent_node` and pops its live-id only
+            # when that call returns, so a pass head inside that gap reads
+            # the record SETTLED with the lane still LIVE: the staleness
+            # gate stays silent (a durable done is settled), the old
+            # conjunct handed the pass to the pick, and the pick parked the
+            # machine gate — which no pump pass can serve around a deferred
+            # hold (est-sy342.31) — so its deadline expired before the
+            # hold's service: the reopen's FAIL order (leg S pins the
+            # window). A SELF-SERVE hold therefore also leads when every
+            # ledger-live lane reads settled at this pass head: those lanes
+            # are retiring — there is nothing for this park to bind — and
+            # the park runs WITH THE PUMP, so reap and newly-ready spawns
+            # keep flowing while its own dwell lands. A plain hold's law is
+            # unchanged (B2 above; leg O still pins it).
+            _relax = (_selfserve and _live()
+                      and all(states.get(nid) in ("done", "skipped")
+                              for nid in list(_live_ids)))
+            if _dh is not None and (not _live() or _relax) \
+                    and not _pre_maybe \
                     and (_selfserve or _pick_gate is None):
-                _deferred_holds.discard(_dh["id"])
-                _ans = gate_answer_valid(run, _dh, rs.byid)
-                if _ans is not None:
-                    _gate_release_commit(run, _dh, rs.byid, _ans)
+                if pump_mode:
+                    # Same service predicate, pump scope, but the unwind is
+                    # gated on serving WITHOUT parking (HOLD 7582749989 R1).
+                    # Handing the run back is still the ONLY legal pump action
+                    # — park_gate unwinds on this verdict and the outer pass
+                    # serves — yet the outer re-entry parks with
+                    # `pump=(_pump if _live() else None)`: with no lane live it
+                    # parks SYNCHRONOUSLY until the dwell lands, and a pump
+                    # pass serves no wait gate either. Unwinding while the
+                    # dwell still runs therefore starves every OTHER parked
+                    # machine gate of polls for the rest of the dwell while
+                    # its anchored deadline keeps running — it dies on
+                    # re-park before its first probe where main released it by
+                    # check. Return the handback only when the outer serve
+                    # commits this pass: a valid answer (immediate commit), no
+                    # `hold_timeout` (a plain hold's pump-less park returns
+                    # `held` on its first iteration — no dwell to park over,
+                    # main's quiescent plain-hold exit, never a raise), or the
+                    # dwell landed by park_gate's own arithmetic
+                    # (`int(now - since) >= hold_timeout`) read from the
+                    # hold's announce-seeded face. A missing, unreadable or
+                    # since-less face is NOT servable from pump scope:
+                    # park_gate's since-less rule re-clocks a FRESH hold
+                    # (since at the serve pass), so its whole dwell would be
+                    # that synchronous park — the R1 shape re-anchored. Keep
+                    # pumping instead; service then falls to a later re-entry
+                    # once the pumping park unwinds, exactly how main serves
+                    # an aged deferred hold. A plain hold still never reaches
+                    # this arm on a pump pass — `_pick_gate` counts the very
+                    # gate whose park is pumping, so the last conjunct reads
+                    # False unless the deferred hold resolves without the
+                    # operator.
+                    _hmk = jload(run / "gates" / f"{_dh['id']}.held.json", {}) or {}
+                    _hsn = _hmk.get("since") if isinstance(_hmk, dict) else None
+                    _hht = _dh.get("hold_timeout")
+                    if (gate_answer_valid(run, _dh, rs.byid) is not None
+                            or _hht is None
+                            or (isinstance(_hsn, (int, float))
+                                and int(time.time() - _hsn) >= _hht)):
+                        return "serve_hold"
+                    _dh = None   # dwell running or face unreadable: keep pumping
+                if _dh is not None:
+                    _deferred_holds.discard(_dh["id"])
+                    _ans = gate_answer_valid(run, _dh, rs.byid)
+                    if _ans is not None:
+                        _gate_release_commit(run, _dh, rs.byid, _ans)
+                        continue
+                    _r = park_gate(run, _dh, rs.byid, consume_markers,
+                                   kind="hold", pump=(_pump if _live() else None))
+                    if _r == "stopped": return "stopped"
+                    if _r == "held": return f"held at {_dh['id']}"
                     continue
-                _r = park_gate(run, _dh, rs.byid, consume_markers,
-                               kind="hold")
-                if _r == "stopped": return "stopped"
-                if _r == "held": return f"held at {_dh['id']}"
-                continue
 
         # est-1n7gx (collapse-to-one law): declaration-order contract, named here —
         # when several gates are simultaneously ready (branch twins), the pick is the
