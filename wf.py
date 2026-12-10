@@ -9317,8 +9317,16 @@ def _end_run_turns(meta, why="term"):
     # exit, untouched.
     _terminal = False
     try:
+        # est-sy342.124 FU-C: telemetry=False — the gate reads ONLY `status`,
+        # which run_state derives BEFORE its telemetry branch; the fold would
+        # read the clock ledger and compute per-node clocks that nothing on
+        # this path ever touches, on every exit with open rows (SIGTERM
+        # included), before the first child signal. The lock probe run_state
+        # needs for `live` rides either way; the gate's decision is identical
+        # under both flags (pinned by leg (x)).
         _terminal = wfcommon.run_is_terminal(
-            (wfcommon.run_state(Path(run)) or {}).get("status"))
+            (wfcommon.run_state(Path(run), telemetry=False) or {})
+            .get("status"))
     except Exception:
         _terminal = False
     if _terminal:
@@ -9341,7 +9349,9 @@ def _settle_session_titles(run, homes, titles, why):
     through `_gateway_turn_settle`: the canonical #874 cancel first, the
     control-socket fallback second, and the row readback as the only
     settlement proof; a row already terminal costs zero dials (`already_
-    terminal`), and a title this home's store never knew (`no_row`) is retried
+    terminal`), and a title this home's store never knew or could not know
+    (`no_row`, `store_absent`, `store_unopenable:*` — the definite-absence
+    family, est-sy342.124 FU-B) is retried
     against the next candidate home at most once per remaining home. A
     SETTLED row has no running turn and no live queue row: wake_native reports
     `settled` only on an affirmative idle readback whose post-action queue
@@ -9359,7 +9369,17 @@ def _settle_session_titles(run, homes, titles, why):
             except Exception as exc:    # belt: the settle path is
                 rec = {"settled": False,        # never-raises by contract and
                        "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
-            if rec.get("phase") != "no_row" or i + 1 >= len(homes):
+            # est-sy342.124 FU-B: DEFINITE absence proves nothing about the
+            # next home's store — the prior attempt may have spawned under
+            # it — so the whole absence family (`no_row`, `store_absent`,
+            # `store_unopenable:*`, all answers that say "this store cannot
+            # hold the row at all") falls through. A phase that IS an answer
+            # (`read_failed:*` — a lock; `ambiguous_rows` — the store spoke
+            # and custody law stops) keeps the walk stopped, as on main.
+            _ph = str(rec.get("phase"))
+            if not (_ph in ("no_row", "store_absent")
+                    or _ph.startswith("store_unopenable")) \
+                    or i + 1 >= len(homes):
                 break
         out.append({"title": t, "settled": bool(rec.get("settled")),
                     "phase": str(rec.get("phase"))})

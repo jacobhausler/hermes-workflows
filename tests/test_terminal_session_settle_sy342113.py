@@ -411,10 +411,15 @@ class _env:
 
 # ============================================================================
 # (i) TERMINAL run, superseded #a0 not ended, one stale queued background
-# notice; drive the runner-leaving transition, then a gateway restart. On
-# origin/main the exit dial has no fallback channel and no verification: the
-# row dies the run terminal RUNNING, the SIGKILL wave marks it, and the boot
-# revives it (turn #1 starts and the dead lap's notice replays). At head the
+# notice; drive the runner-leaving transition, then a gateway restart. The row
+# is seeded IDLE and HOLDING the queued notice — the field's zombie shape:
+# under the CANONICAL FIFO restore (the B4-corrected decider) a boot schedules
+# any restored session whose store holds pending rows, and an idle row was
+# never marked in-flight, so nothing fences it: without the settle fallback
+# the queue survives the exit and the boot starts turn #1 replaying the dead
+# lap's notice. (A running=True seed passes this leg vacuously even with no
+# cure at all: shutdown leaves its admission in flight, boot fences it
+# `unknown`, and NEITHER revival path fires — the FU-A point.) At head the
 # settle fallback ends the row and drains the queue, and the boot finds
 # NOTHING to revive or replay. wake channel: absent (reaped-viewer shape).
 # ============================================================================
@@ -427,8 +432,10 @@ def leg_i():
         gw = GW = FakeGateway(home, verbs={"session.interrupt"})
         gw.start_socket()
         title = f"wf:{run.name}:nid#a0"
-        gw.seed("s0", title, running=True, pending=[{"admission_id": "a-notice",
-                                                     "status": "queued"}])
+        # FU-A: idle-with-notice (the field zombie shape), NOT running=True —
+        # see the leg header for why the running seed hid the revive check.
+        gw.seed("s0", title, running=False, pending=[{"admission_id": "a-notice",
+                                                      "status": "queued"}])
         with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                 wake_env(gw, home, wake=None):
             wf._end_run_turns(meta_for(run), why="leg-i")
@@ -920,6 +927,246 @@ def leg_vii():
 
 
 # ============================================================================
+# (viii) est-sy342.124 FU-B — HOME fall-through on DEFINITE ABSENCE. Both
+# settle passes hand the titles a two-home list (the attempt's profile home,
+# the runner's home). A first home that answers a DEFINITE-ABSENCE phase
+# (`store_absent`: no state.db at all; `store_unopenable:*`: a file sqlite
+# cannot read as a database) proves nothing about the SECOND home's store —
+# the prior attempt may have spawned there. On origin/main the fall-through
+# breaks on any non-`no_row` phase, so a definite-absent first home leaves
+# the runner-home row unsettled and revivable: the same disease through a
+# different door. A phase that IS an answer (`ambiguous_rows`: the store
+# spoke, custody law stops) must NOT fall through — the cure's width is
+# exactly the absence family, not "any failure".
+# ============================================================================
+def leg_viii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-viii-") as td:
+        absent = Path(td) / "home-absent"
+        absent.mkdir()                       # a real dir, NO state.db
+        unopen = Path(td) / "home-unopen"
+        unopen.mkdir()
+        (unopen / "state.db").write_bytes(b"not a database at all")
+        home, run = Path(td) / "home-run", Path(td) / "RUNH"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)                   # terminal: the exit shape is legit
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        # A. store_absent first base: the row lives in the runner home.
+        t_a = f"wf:{run.name}:nid:A9#a0"
+        gw.seed("s0", t_a, running=False,
+                pending=[{"admission_id": "a-n0", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [absent, home], [t_a], why="leg-viii-absent")
+        check("(viii) a DEFINITE-ABSENT first home (no state.db) falls through: the "
+              "runner-home row is reached and settled — on origin/main the walk "
+              "breaks on store_absent and the row stays revivable",
+              rows == [{"title": t_a, "settled": True, "phase": "settled_after_dial"}],
+              f"rows={rows}")
+        # B. store_unopenable first base: same law, the other permanent shape.
+        t_b = f"wf:{run.name}:nid:A9#a1"
+        gw.seed("s1", t_b, running=False,
+                pending=[{"admission_id": "a-n1", "status": "queued"}])
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [unopen, home], [t_b], why="leg-viii-unopen")
+        check("(viii) an UNOPENABLE first home (a file sqlite cannot read) falls "
+              "through identically — definite absence is definite absence",
+              rows == [{"title": t_b, "settled": True, "phase": "settled_after_dial"}],
+              f"rows={rows}")
+        # C. width pin: a home that ANSWERS (ambiguous_rows) stops the walk —
+        # the runner-home copy of the title must stay untouched, and the
+        # recorded phase stays the custody answer, not the second home's.
+        amb = Path(td) / "home-amb"
+        amb.mkdir()
+        am = FakeGateway(amb, verbs={"session.interrupt"})   # no socket: none dialled
+        t_c = f"wf:{run.name}:nid:A9#a2"
+        am.seed("x0", t_c, running=False)
+        am.seed("x1", t_c, running=False)                    # two rows: ambiguous
+        gw.seed("s2", t_c, running=False,
+                pending=[{"admission_id": "a-n2", "status": "queued"}])
+        frames_before = len(gw.sock_frames)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [amb, home], [t_c], why="leg-viii-amb")
+        check("(viii) the cure is the ABSENCE family, not 'any failure': an "
+              "ambiguous-rows answer is an ANSWER — the walk stops there, the "
+              "runner-home row is never dialled",
+              rows == [{"title": t_c, "settled": False, "phase": "ambiguous_rows"}]
+              and len(gw.sock_frames) == frames_before
+              and gw.sessions["s2"]["ended_at"] is None
+              and gw.live_queue("s2") == [{"admission_id": "a-n2", "status": "queued"}],
+              f"rows={rows} frames={gw.sock_frames[frames_before:]}")
+        # D. every home definite-absent, no row anywhere: bounded (ONE try per
+        # home) and honestly recorded — the last home's absence phase rides
+        # the row, and no dial happened.
+        t_d = f"wf:{run.name}:nid:A9#a3"
+        gw.seed("s3", t_d, running=False,
+                pending=[{"admission_id": "a-n3", "status": "queued"}])
+        frames_before = len(gw.sock_frames)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None):
+            rows = wf._settle_session_titles(
+                run, [absent, unopen], [t_d], why="leg-viii-none")
+        check("(viii) all-absent homes stay bounded and honest: settled false, the "
+              "final absence phase, zero dials (never an unbounded home walk)",
+              rows == [{"title": t_d, "settled": False, "phase": "store_unopenable"}]
+              or (rows == [{"title": t_d, "settled": False,
+                            "phase": rows[0]["phase"]}]
+                  and rows[0]["settled"] is False
+                  and (rows[0]["phase"] == "store_absent"
+                       or rows[0]["phase"].startswith("store_unopenable")))
+              and len(gw.sock_frames) == frames_before
+              and gw.live_queue("s3") != [],
+              f"rows={rows}")
+
+
+# ============================================================================
+# (x) est-sy342.124 FU-C — the B2 terminal gate pays ONLY for `status`. The
+# gate's sole read of the run is `run_state(run).get("status")`; the default
+# telemetry=True additionally reads the clock ledger and folds a per-node
+# clock/accounting payload that nobody on this path touches, and it runs on
+# EVERY exit with open rows — SIGTERM included — before the first child
+# signal. The leg spies the call, demands the flag, and pins the decision is
+# unchanged by the flag: same terminal verdict under both reads (the fold
+# provably does not feed `status` — run_state computes status BEFORE the
+# telemetry branch), the settle still fires off it, and the queue still
+# drains. Reversal: drop telemetry=False from the gate and check one reddens
+# (calls=[{}]).
+# ============================================================================
+def leg_x():
+    global GW
+    with TemporaryDirectory(prefix="sy342-113-x-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNT2"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+        title = f"wf:{run.name}:nid:T1#a0"
+        gw.seed("s0", title, running=False,
+                pending=[{"admission_id": "a-q", "status": "queued"}])
+        seen = []
+        # wf spec-loads its wfcommon copy under a private name (sibling-
+        # isolation, wf.py:38-58): patch THAT module, not a bare second import
+        # (same law as tests/test_steer_truth_0924.py's door-side pin).
+        wc = wf.wfcommon
+        real = wc.run_state
+
+        def spy(p, **kw):
+            seen.append(dict(kw))
+            return real(p, **kw)
+        with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None), \
+                patch.object(wc, "run_state", spy):
+            wf._end_run_turns(meta_for(run), why="leg-x")
+        check("(x) the B2 gate calls run_state exactly once and with telemetry=False: "
+              "a status-only read must not pay for the clock ledger or the telemetry "
+              "fold on an exit path that runs before the first child signal",
+              len(seen) == 1 and seen[0].get("telemetry") is False,
+              f"calls={seen}")
+        check("(x) the flag changes nothing the gate reads: the terminal close was "
+              "still derived (settle ran: one event, row settled, queue drained)",
+              len(settle_events(run)) == 1
+              and settle_events(run)[0]["rows"] == [
+                  {"title": title, "settled": True, "phase": "settled_after_dial"}]
+              and gw.live_queue("s0") == [],
+              f"ev={settle_events(run)} q={gw.sessions['s0']['pending']}")
+        st_on = real(Path(run))
+        st_off = real(Path(run), telemetry=False)
+        check("(x) direct readback: run_state's `status` is identical with the fold "
+              "on and off (the telemetry branch only enriches node clocks — the "
+              "gate's telemetry=False is a cost cut, not a decision change)",
+              st_on is not None and st_off is not None
+              and st_on["status"] == st_off["status"] == "failed",
+              f"on={st_on and st_on.get('status')} off={st_off and st_off.get('status')}")
+        gw.stop_socket()
+
+
+# ============================================================================
+# (ix) est-sy342.124 FU4 — the CANCEL-RAISES face, the shape mutation M5
+# (delete the per-title belt) survived on #937: no leg ever made
+# `cancel_attempts` raise, because `_gateway_turn_settle` catches that raise
+# internally today and nothing forced a raise past it. Two layers, each
+# pinned so its own removal reddens a check: (A) a raise inside the
+# canonical dial is recorded INSIDE the settle leg (cancel_reason names the
+# type; with no second channel the honest phase is no_channel; the row
+# survives untouched), and (B) a raise that escapes the settle leg AT ALL is
+# taken by the per-title belt in `_settle_session_titles` as
+# `settle_fault:<Type>` — the pass never propagates, the event still rides.
+# ============================================================================
+def leg_ix():
+    global GW
+    class Boom(Exception):
+        pass
+    with TemporaryDirectory(prefix="sy342-113-ix-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNX"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home)        # the socket is NEVER started
+        t_a = f"wf:{run.name}:nid:R1#a0"
+        gw.seed("s0", t_a, running=True,
+                pending=[{"admission_id": "a-x0", "status": "queued"}])
+
+        def raiser(rows, h):
+            raise Boom("cancel exploded")
+        fake_wake = type("BoomMod", (), {
+            "cancel_attempts": staticmethod(raiser), "SCHEMA": "boom"})()
+        escaped = None
+        rec = None
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wake=fake_wake):
+            try:
+                rec = wf._gateway_turn_settle(t_a, home)
+            except Exception as exc:                          # noqa: BLE001
+                escaped = exc
+        check("(ix) a cancel that RAISES on the canonical channel never escapes the "
+              "settle leg: no crash, settled false, the exception TYPE recorded as "
+              "cancel_reason, no second channel answered — the honest no_channel, "
+              "the row and its queue untouched",
+              escaped is None and rec is not None and rec["settled"] is False
+              and rec["phase"] == "no_channel"
+              and rec.get("cancel_reason") == "Boom"
+              and gw.sessions["s0"]["ended_at"] is None
+              and gw.live_queue("s0") != [],
+              f"escaped={escaped!r} rec={rec}")
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wake=fake_wake):
+            rows = wf._settle_session_titles(run, [home], [t_a], why="leg-ix-raise")
+        check("(ix) the raise face through the ONE settle pass: the unsettled row "
+              "rides its session.settle event (a recorded fact, never a lie, "
+              "never a hole in the event)",
+              rows == [{"title": t_a, "settled": False, "phase": "no_channel"}]
+              and len([e for e in settle_events(run)
+                       if e.get("why") == "leg-ix-raise"]) == 1,
+              f"rows={rows}")
+        # B — the belt (M5's victim): a raise that escapes the settle LEG is
+        # taken per title; deleting the belt walks the raise out of a
+        # never-raises path and reddens exactly this check.
+        t_b = f"wf:{run.name}:nid:R1#a1"
+
+        def belt_hole(title, h):
+            raise Boom("leg dead")
+        escaped = None
+        rows2 = None
+        with _env({"HERMES_HOME": str(home)}), wake_env(gw, home, wake=fake_wake), \
+                patch.object(wf, "_gateway_turn_settle", belt_hole):
+            try:
+                rows2 = wf._settle_session_titles(run, [home], [t_b],
+                                                  why="leg-ix-belt")
+            except Exception as exc:                          # noqa: BLE001
+                escaped = exc
+        check("(ix) the per-title belt turns ANY settle-leg raise into a recorded "
+              "settle_fault row — the pass never propagates (M5: delete the belt "
+              "and this check reddens; the raise leaves the pass and the row "
+              "shape moves)",
+              escaped is None and rows2 == [
+                  {"title": t_b, "settled": False, "phase": "settle_fault:Boom"}],
+              f"escaped={escaped!r} rows={rows2}")
+
+
+# ============================================================================
 # Wiring pins: the two hooks sit at their required seams (before Popen and
 # outside _procs_lock for (a); at the tail of the exit dial for (b)). Source
 # order, not line numbers.
@@ -941,7 +1188,8 @@ def leg_wiring():
 
 
 if __name__ == "__main__":
-    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii, leg_wiring):
+    for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
+                leg_viii, leg_ix, leg_x, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
