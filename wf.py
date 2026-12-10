@@ -9710,7 +9710,15 @@ def _end_run_turns(meta, why="term"):
         # the one part of that ride this process can answer without asking.
         # `_LOCK_FD` is the flock this runner took at admission, and
         # `_release_terminal_lock` closes it and clears the global on every
-        # release, so while it is open THIS process holds the flock. The claim
+        # release, so while it is open THIS process holds the flock. The reach
+        # of that answer, stated exactly (FU-B, est-sy342.149): only exits that
+        # STILL hold the lock when atexit run. A `held at`, `blocked by`,
+        # `aborted by` or `graph stuck` close releases it at the
+        # terminal-handoff fence in the run loop (`_release_terminal_lock` at
+        # the fence that prints that line) BEFORE atexit, so those exits still
+        # pay the real probe unless the on_exit re-admission retook the lock —
+        # #965's PR body said "every terminal exit" and overstated this.
+        # The claim
         # is INODE-pinned with the same dev/ino comparison `acquire_lock` uses
         # against a heal-replaced path (#44's stranded-corpse law): a holder of
         # a stranded corpse says nothing about the lock at this run's path, so
