@@ -3716,7 +3716,12 @@ function routeEdge(x1, y1, x2, y2, rects, skip) {
     }
     return null
   }
-  if (x2 > x1 + 48) {
+  // r4:record: the forward test is 'room for a lane' (>16px: the lane sits
+  // 8px clear of both ports), not 'more than one gutter'. GraphView's column
+  // gutter IS 48px, so with '> 48' every adjacent-column edge (x2 - x1 == 48)
+  // fell into the band-wrap branch and swept the full canvas width to the
+  // right gutter and back — frame 16's and frame 20's wire cage.
+  if (x2 > x1 + 16) {
     const clear = lane => !segBlocked(x1, y1, lane, y1) && !segBlocked(lane, y1, lane, y2) && !segBlocked(lane, y2, x2, y2)
     const mid = Math.round((x1 + x2) / 2)
     const cands = [mid]
