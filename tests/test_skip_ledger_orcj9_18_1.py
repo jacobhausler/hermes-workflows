@@ -611,6 +611,46 @@ check("F1 read: the pending-lane refused close reads failed WITH the rows via th
       and [x.get("pruned") for x in st["skip_ledger"]] == ["go"],
       f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
 
+# ---------- 17. est-sy342.131 FU-2/FU-3: each ledger arm stands alone ----------
+# The #947 re-review's mutant M5 (delete the flip inside the `run.partial` EVENT
+# branch) survived this file: every capped leg carries a `budget_exhausted`
+# runner_exit verdict, whose own arm flips — and (FU-3) that arm READ a ledger
+# the event branch had computed, so its truth was inherited from the last event
+# being run.partial. One leg per arm, each with the other arm unreachable.
+def _retain(r, trailing=None, keep_exit=True, reason="budget_exhausted"):
+    """Rewrite a debt-refused capped close into retained bytes: drop the
+    run.blocked line, write the bare `run.partial` line the pre-law runner
+    committed, optionally TRAIL that close with a later event (the runner logs
+    `run.resumed` when a closed run is re-driven), and keep / rewrite / delete
+    runner_exit.json."""
+    _p = r / "events.jsonl"
+    _lines = [l for l in _p.read_text().splitlines() if '"run.blocked"' not in l]
+    _lines.append(json.dumps({"event": "run.partial", "ts": "2026-12-10T00:00:01+00:00"}))
+    if trailing:
+        _lines.append(json.dumps({"event": trailing, "ts": "2026-12-10T00:00:02+00:00"}))
+    _p.write_text("\n".join(_lines) + "\n")
+    _xp = r / "runner_exit.json"
+    if keep_exit:
+        _x = json.loads(_xp.read_text())
+        _x["reason"] = reason
+        _xp.write_text(json.dumps(_x))
+    else:
+        _xp.unlink()
+    return r
+
+
+# FU-2: no exit verdict at all, so the EVENT branch is the only code left that
+# can turn this cold read into `failed`. The pending `post`/`late` lanes keep the
+# all-settled branch (which recomputes the ledger itself) out of reach.
+r = _retain(_cap14("nopid", False, downstream=True)[0], keep_exit=False)
+st = status(r)
+check("FU-2 read: with NO runner_exit.json the run.partial event branch is the only flip — failed WITH the rows, never partial",
+      not (r / "runner_exit.json").exists()
+      and events(r)[-1].get("event") == "run.partial"
+      and st["status"] == "failed"
+      and [x.get("pruned") for x in st.get("skip_ledger") or []] == ["go"],
+      f"{st.get('status')} {str(st.get('skip_ledger'))[:160]}")
+
 
 print(f"TOTAL {len(FAILS)} FAILS {len(FAILS)}")
 sys.exit(1 if FAILS else 0)
