@@ -345,13 +345,18 @@ CALLER_SCRUB_LEDGER_HARNESS = {
 # off lowers the cap in the SAME commit.
 CALLER_SCRUB_CAPS = {"in-process": 55, "harness": 7}
 # est-sy342.141 FU-C + est-sy342.153 FU-A/FU-D re-measure: 132, measured on fresh
-# origin/main 8c15127f (2026-12-10) with exactly this predicate — disjoint by first
-# match: 115 spawns whose env rides a variable bound to a counted spelling (copy
+# origin/main 8c15127f (2026-12-10) with exactly this predicate — disjoint by FIRST
+# counted spawn, the category being the counted spelling at that spawn: 115 spawns
+# whose env rides a variable bound to a counted spelling (copy
 # closure included: `e = dict(env)` carries what `env` carries; one of them hangs
 # off an argv-variable spawn call — test_native_live_fanout.py), 7 `env=dict(os.environ…)`,
 # 6 `env={**os.environ…}`, 2 `env=os.environ.copy()`, 0 bare `env=os.environ`, and 2
 # files whose spawn call names no `env=` at all (test_node_id_advisory.py:135,
-# test_quorum_cause_guard_6226.py:170). 115 -> 132 is a RE-MEASURE, not growth: the
+# test_quorum_cause_guard_6226.py:170). The merge note had verified only the total;
+# est-sy342.162 note 4 closes that gap by re-deriving all six numbers at forge/main
+# 4970fcdb — 115/7/6/2/0/2 confirmed, and the est-sy342.162 F1 statement-anchor keeps
+# the 132-file set itself identical.
+# 115 -> 132 is a RE-MEASURE, not growth: the
 # widened predicate catches 18 files whose env-variable / argv-variable shapes the old
 # file-level literal regex never saw, and the per-spawn read drops 1 overcount
 # (test_seat_live_g2xx.py: its literal sits on an unrelated Popen; the door spawn env
@@ -373,14 +378,22 @@ _ANY_ENV_KW = re.compile(r"\benv\s*=(?!=)")
 # FU-B: the old `_FILTERED_ENV` constant was decorative (the predicate never consulted
 # it; only a self-check did) and is deleted — the filtered clean shape is pinned by its
 # fixture, which the leg really skips.
+# est-sy342.162 F1: both binders are anchored to the START OF A STATEMENT
+# ((?m)^[ \t]*). A keyword argument `foo(..., env=dict(os.environ))` is a VALUE at an
+# unrelated call, not a binding — unanchored, it made the name `env` a carrier for the
+# whole file, so a door spawn fed by a filtered variable of the same name was still
+# counted (overcount, the safe direction; the shape is fixture-pinned as a clean case
+# in the S6c subprocess leg). The anchor changed no file's verdict on the recorded
+# tree: the counted set at forge/main 4970fcdb is byte-identical before and after
+# (receipt census diff), exactly as the #975 merge note predicted.
 _ENV_VAR_ASSIGN = re.compile(
-    r"""\b([\w.]+)\s*=\s*(?:dict\(\s*os\.environ\b|\{\s*\*\*\s*os\.environ\b|os\.environ\b)""")
+    r"""(?m)^[ \t]*([\w.]+)\s*=\s*(?:dict\(\s*os\.environ\b|\{\s*\*\*\s*os\.environ\b|os\.environ\b)""")
 # A copy of a carrier carries: `env = dict(os.environ, …)` then `e = dict(env)` then
 # `env=e` is the same identity two hops down — the closure runs to fixpoint so
 # renaming a copy cannot hide the caller. A comprehension filter or a helper call
 # under its own name is NOT a copy spelling, so the scrubbed shapes stay clean.
 _ENV_COPY = re.compile(
-    r"""(?<![\w.])([\w.]+)\s*=\s*(?:dict\(\s*([\w.]+)\b|\{\s*\*\*\s*([\w.]+)\b"""
+    r"""(?m)^[ \t]*([\w.]+)\s*=\s*(?:dict\(\s*([\w.]+)\b|\{\s*\*\*\s*([\w.]+)\b"""
     r"""|([\w.]+)\.copy\(\))""")
 # The `env=` keyword's value word (one optional copy wrapper deep, dotted allowed):
 # `env=e`, `env=self.env`, `env=dict(env, **extra)`.
@@ -654,10 +667,12 @@ check("S6c …and the clean shapes stay clean: the helper call, the marker, and 
 # FU-C's subprocess teeth (est-sy342.141, HOLD 7580221659 cure (a)): a `<=` cap can
 # never go red at zero, so every counted spelling is pinned here instead of trusted.
 # One fixture per inheriting spelling must be COUNTED in the subprocess set; the
-# filtered-env fixture and the unrelated-counting-call fixture must NOT be (est-sy342.153
+# filtered-env fixture, the unrelated-counting-call fixture, and the keyword-re-bound
+# fixture must NOT be (est-sy342.153
 # FU-A widens the spellings, FU-D the clean shapes; FU-B deleted the decorative
 # `_FILTERED_ENV` constant — the leg's behaviour, not a regex echo, is what the
-# fixtures pin).
+# fixtures pin; est-sy342.162 F1 anchors the binders to statement starts and pins the
+# keyword shape that unanchored binders miscounted).
 _SPAWN = 'subprocess.run([sys.executable, str(BUILD / "wf.py"), "run", "g.json"]'
 _SUBPROC_TEETH = (
     ("env=dict(os.environ…)", "test_subproc_env_dict.py", _SPAWN + ", env=dict(os.environ))"),
@@ -677,6 +692,16 @@ _NNAME, _NBODY = "test_subproc_env_unrelated.py", (
     'subprocess.run(["echo", "hi"], env=dict(os.environ))\n'
     + _SPAWN + ', env={k: v for k, v in os.environ.items()'
     ' if not k.startswith(("HERMES_", "WF_"))})')
+# est-sy342.162 F1: the keyword argument env=dict(os.environ) on an UNRELATED call
+# re-bound to a filtered dict two lines later. Unanchored binders read the keyword
+# as a statement binding, the name `env` becomes a carrier for the whole file, and
+# the door spawn's `env=env` is counted though the value is filtered — so this
+# shape must stay clean.
+_ONNAME, _ONBODY = "test_subproc_env_kwnamed.py", (
+    'subprocess.run(["echo", "hi"], env=dict(os.environ))\n'
+    'env = {k: v for k, v in os.environ.items()'
+    ' if not k.startswith(("HERMES_", "WF_"))}\n'
+    + _SPAWN + ", env=env)")
 _subproc_blind, _filtered_wrong = [], []
 for _label, _n, _body in _SUBPROC_TEETH:
     if _n not in _scrub_audit({_n: _body})[2]:
@@ -686,6 +711,10 @@ if _FNAME in _scrub_audit({_FNAME: _FBODY})[2]:
 if _NNAME in _scrub_audit({_NNAME: _NBODY})[2]:
     _filtered_wrong.append("the file whose counted env sits on an UNRELATED subprocess "
                            "and whose door spawn env is filtered was counted (FU-D)")
+if _ONNAME in _scrub_audit({_ONNAME: _ONBODY})[2]:
+    _filtered_wrong.append("an unrelated call's KEYWORD env=dict(os.environ) was read "
+                           "as a binding, so the name env carried the whole file and the "
+                           "filtered door spawn `env=env` was counted (est-sy342.162 F1)")
 _S6C_BITS = []
 if _subproc_blind:
     _S6C_BITS.append("not counted: " + ", ".join(_subproc_blind))
@@ -695,9 +724,10 @@ check("S6c …and the subprocess leg counts every inheriting spelling AT ITS OWN
       "`dict(os.environ…)`, `{**os.environ…}`, bare `os.environ`, `os.environ.copy()`, a "
       "spawn call naming no `env=` keyword, an env carried in a variable bound to a "
       "counted spelling, and an argv variable spawned with no env= — while a filtered "
-      "spawn env and an unrelated subprocess's counted env stay clean, so the predicate "
+      "spawn env, an unrelated subprocess's counted env, and an unrelated call's keyword "
+      "`env=` re-bound to a filtered dict stay clean, so the predicate "
       "cannot silently go blind (est-sy342.141 FU-C, HOLD 7580221659 cure (a); "
-      "est-sy342.153 FU-A/FU-B/FU-C/FU-D)",
+      "est-sy342.153 FU-A/FU-B/FU-C/FU-D; est-sy342.162 F1)",
       not _subproc_blind and not _filtered_wrong, " / ".join(_S6C_BITS))
 
 # FU-B's own teeth: the three ledger assertions must each fire on the mutation they claim
