@@ -157,7 +157,10 @@ const activeTabOf = tree => {
     assert.deepEqual(rows[0], ['Stage', 'Exact count · ID', 'Evidence and consequence'],
       `the header row names the three columns on one line: ${JSON.stringify(rows[0])}`)
     const body = rows.slice(1)
-    assert.deepEqual(body.map(r => r[0]), ['prepared', 'baked', 'consumed'], 'steer ledger keeps the stage order, one stage per row')
+    // RC11 round 4 (11 delta 1): the user word follows the stage — queued keeps
+    // its own word and 'prepared' names the BAKED fact (spec: 'prepared =
+    // source stage baked'); the counts below keep their queued/baked/consumed order.
+    assert.deepEqual(body.map(r => r[0]), ['queued', 'prepared', 'consumed'], 'steer ledger keeps the stage order, one stage per row')
     assert.deepEqual(body.map(r => r[1]), ['2', '2', '1'], 'the exact count is its OWN cell, never a word glued into the stage')
     assert.ok(body.every(r => r[2].length > 0), 'every stage row states its evidence and consequence')
   }
@@ -423,7 +426,7 @@ const activeTabOf = tree => {
   const ledger = walk(tree)
     .filter(n => typeof n.props?.className === 'string' && /\bwf-steer\b/.test(n.props.className) && Array.isArray(n.props.children))
     .map(row => row.props.children.map(c => (c && typeof c.props?.children === 'string') ? c.props.children : ''))
-  assert.deepEqual(ledger.slice(1).map(r => [r[0], r[1]]), [['prepared', '3'], ['baked', '1'], ['consumed', '0']],
+  assert.deepEqual(ledger.slice(1).map(r => [r[0], r[1]]), [['queued', '3'], ['prepared', '1'], ['consumed', '0']],
     'steer ledger renders with a real zero — recorded zeros are facts, not fabrications')
   assert.ok(ledger.length === 4 && ledger[0][0] === 'Stage', 'one header row above three stage rows')
   assert.ok(t.includes('"reason": "ratelimit"') && t.includes('"backoff_s": 300'), 'parked renders its recorded reason and backoff')

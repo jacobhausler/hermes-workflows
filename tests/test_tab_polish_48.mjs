@@ -521,12 +521,15 @@ const cardProps = (def, st, gate, selected = false, hovered = false) =>
   mod.$selRun.set('r')
   const page = mod.WorkflowsPage()
   assert.ok(page, 'WorkflowsPage renders with a selected run')
-  // RC11 (F3): the gradient plate is deleted — the header rides ONE 1px rule
-  // in the state accent (the keyed model still drives its colour, rows above).
-  // RC11 parity lap: state accents moved onto the registered --wf-status-*
-  // floors — the rule must read a registered tone var, either family.
+  // RC11 (F3): the gradient plate is deleted. RC11 round 4: the 1px accent
+  // strip that replaced it is deleted too — three record frames read it as an
+  // unexplained second top rule — and the run's state colour rides the ONE
+  // header row's status word (item 6: 'the status word is the first coloured
+  // text in the row'), on a registered tone var, either family.
   const bars = findBy(page, n => n.props?.style?.height === 1 && /var\(--(?:ui|wf)-/.test(String(n.props.style.background)))
-  assert.ok(bars.length >= 1, 'the tab header strip renders the state-keyed 1px accent rule (no gradient plate)')
+  assert.equal(bars.length, 0, 'no 1px accent strip above the header (no gradient plate, no second top rule)')
+  const word = findBy(page, n => n.props?.className === 'wf-rec-status' && /var\(--(?:ui|wf)-/.test(String(n.props?.style?.color)))
+  assert.ok(word.length >= 1, 'the header status word carries the state tone (registered tone var)')
   const stripText = textOf(page)
   assert.ok(stripText.includes('my run'), 'strip names the run')
   assert.ok(/animate-pulse/.test(
