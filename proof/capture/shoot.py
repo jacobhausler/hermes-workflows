@@ -14,6 +14,7 @@ Binary discovery order: $CHROME, then the usual suspects
 Exits nonzero if any shot failed.
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -26,6 +27,16 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+
+
+def write_manifest(out_dir, manifest):
+    """ROUND-2 §0 cure, second half: the manifest is flushed after EVERY shot,
+    atomically (tmp + os.replace), so a lap that dies halfway still carries the
+    identity of every PNG it actually wrote."""
+    tmp = out_dir / "manifest.json.tmp"
+    tmp.write_text(json.dumps(manifest, indent=1))
+    os.replace(tmp, out_dir / "manifest.json")
+
 
 # (state param, page note) — the matrix mirrors SHOOT.md; keep in step.
 STATES = [
@@ -102,9 +113,20 @@ def main():
             fails += 0 if ok else 1
             print(("ok  " if ok else "FAIL") + f"  {png.name}"
                   + ("" if ok else f"  rc={p.returncode} {p.stderr[-300:]}"))
-            manifest["shots"].append({"file": png.name, "state": state, "width": w,
-                                      "note": note, "url": url.replace(f"127.0.0.1:{port}", "LOCAL")})
-    (args.out / "manifest.json").write_text(json.dumps(manifest, indent=1))
+            row = {"file": png.name, "state": state, "width": w,
+                   "note": note, "url": url.replace(f"127.0.0.1:{port}", "LOCAL")}
+            # ROUND-2 §0 (identity cure, operator: "hash each PNG into the
+            # manifest as written"): the hash is computed from the BYTES ON
+            # DISK at the instant the shot lands, so a later score can name the
+            # exact file its pixels came from. A shot that never landed gets no
+            # hash — an absent hash is honest absence, never a placeholder.
+            if ok:
+                row["sha256"] = hashlib.sha256(png.read_bytes()).hexdigest()
+                row["bytes"] = png.stat().st_size
+            manifest["shots"].append(row)
+            # Written after EVERY shot (atomic tmp+rename): a crash mid-lap
+            # leaves the provenance of the shots that did land, not an empty file.
+            write_manifest(args.out, manifest)
     srv.shutdown()
     print(f"{len(wanted) * len(widths) - fails}/{len(wanted) * len(widths)} shots written; manifest: {args.out / 'manifest.json'}")
     sys.exit(1 if fails else 0)

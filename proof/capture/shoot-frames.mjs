@@ -270,14 +270,31 @@ const tokensLive = !!(tokenProbe.pluginRootFound && tokenProbe.wf_canvas && toke
 // ---- frame loop -------------------------------------------------------------------
 fs.mkdirSync(OUT, { recursive: true })
 const rows = []
+const manifestBody = () => ({
+  head,
+  capture_tree: captureTree,
+  plugin_sha256: pluginSha,
+  browser: { product: ver.product, userAgent: ver.userAgent },
+  tokens_live: tokensLive,
+  token_probe: tokenProbe,
+  frames: rows
+})
+// ROUND-2 §0 cure: the manifest is flushed after EVERY frame (atomic
+// tmp+rename), so a lap that dies halfway still names every PNG it wrote.
+const writeManifest = () => {
+  const tmp = path.join(OUT, 'manifest.json.tmp')
+  fs.writeFileSync(tmp, JSON.stringify(manifestBody(), null, 1))
+  fs.renameSync(tmp, path.join(OUT, 'manifest.json'))
+}
 for (const f of FRAMES) {
   if (ONLY && !ONLY.has(f.frame)) continue
   if (f.unsupported) {
     rows.push({
-      frame: f.frame, shot: null, state: f.state, viewport: { w: f.w, h: f.h },
+      frame: f.frame, shot: null, shot_sha256: null, state: f.state, viewport: { w: f.w, h: f.h },
       theme: f.theme, motion: f.motion || 'no-preference', closest: !!f.closest,
       unsupported: f.unsupported, browser_product: ver.product, notes: f.notes || ''
     })
+    writeManifest()
     console.log('skip ' + f.frame + '  (unsupported)')
     continue
   }
@@ -296,7 +313,7 @@ for (const f of FRAMES) {
     { name: 'prefers-reduced-motion', value: f.motion || 'no-preference' }
   ] })
   await send('Page.navigate', { url })
-  let ready = null, probe = null, err = null, png = null, instrumentScrolled = null
+  let ready = null, probe = null, err = null, png = null, instrumentScrolled = null, shotSha = null
   try {
     for (let i = 0; i < 60 && !ready; i++) {
       ready = await evalJson('window.__fxReady || null')
@@ -327,10 +344,15 @@ for (const f of FRAMES) {
     png = path.join(OUT, f.frame)
     fs.writeFileSync(png, Buffer.from(shot.data, 'base64'))
     if (!fs.statSync(png).isFile() || fs.statSync(png).size < 1000) throw new Error('screenshot too small')
+    // ROUND-2 §0 (identity cure): the hash rides the row the moment the PNG
+    // lands, computed from the bytes on disk — the scorer's identity gate has
+    // something to compare that the driver could not have invented.
+    if (!shotSha) shotSha = crypto.createHash('sha256').update(fs.readFileSync(png)).digest('hex')
   } catch (e) { err = String(e.message || e) }
   rows.push({
     frame: f.frame,
     shot: err || !png ? null : png,
+    shot_sha256: err ? null : shotSha,
     state: f.state,
     params: Object.fromEntries(qs),
     viewport: { w: f.w, h: f.h },
@@ -343,19 +365,11 @@ for (const f of FRAMES) {
     instrument_scrolled: instrumentScrolled,
     motion_probe: probe && { reduced: probe.reduced, anims: probe.anims, declared: probe.declared, keyframes: probe.keyframes }
   })
+  writeManifest()
   console.log((err ? 'FAIL ' : 'ok   ') + f.frame + (err ? `  ${err}` : ''))
 }
 
-const manifest = {
-  head,
-  capture_tree: captureTree,
-  plugin_sha256: pluginSha,
-  browser: { product: ver.product, userAgent: ver.userAgent },
-  tokens_live: tokensLive,
-  token_probe: tokenProbe,
-  frames: rows
-}
-fs.writeFileSync(path.join(OUT, 'manifest.json'), JSON.stringify(manifest, null, 1))
+writeManifest()
 console.log(`manifest: ${path.join(OUT, 'manifest.json')}  (tokens_live=${tokensLive})`)
 ws.close(); chrome.kill(); srv.close()
 process.exit(rows.some(r => r.frame && (ONLY ? ONLY.has(r.frame) : true) && !r.shot && !r.unsupported && !/skipped/.test(r.notes)) ? 1 : 0)
