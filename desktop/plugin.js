@@ -2653,11 +2653,21 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
 // left a second toast under the door after the first one was answered.
 const $toastHost = atom(null)
 
+/** Clip to n characters with one ellipsis (r4:toasttray copy budget). */
+function clipChars(text, n) {
+  const t = String(text || '')
+  return t.length <= n ? t : `${t.slice(0, n - 1).trimEnd()}…`
+}
+
 function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
   const gate = run.held_gate || {}
   const requester = gateRequester(gate, run.owner)
   const dwell = heldFor(run)
   const where = [displayTitle(run), gate.id].filter(Boolean).join(' / ')
+  // RC-10 copy budget: the provenance line is <=64 characters as TEXT, not
+  // only as clipped pixels (the 104-char line wrapped three rows); the full
+  // run / gate pair rides the title attribute.
+  const ageLine = clipChars(dwell ? `held ${dwell} · ${where}` : where, 64)
   return jsxs('div', {
     role: 'status', 'data-wf-toast': 'held', className: 'wf-toast',
     // Fixed placement rides inline: the sheet styles plugin classes only and
@@ -2671,7 +2681,7 @@ function HeldToast({ run, more = 0, onDismiss, onAnswer }) {
       jsx('div', { className: 'wf-toast-question wf-toast-strong',
         children: gate.question || `gate · ${gate.id || 'unknown'}` }, 'tt-question'),
       jsx('div', { className: 'wf-toast-line wf-toast-meta', title: where,
-        children: dwell ? `held ${dwell} · ${where}` : where }, 'tt-age'),
+        children: ageLine }, 'tt-age'),
       more > 0 ? jsx('div', { className: 'wf-toast-line wf-toast-meta',
         children: `+${more} more held` }, 'tt-more') : null,
       jsxs('div', { className: 'wf-toast-actions', children: [
