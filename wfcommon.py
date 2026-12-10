@@ -6714,7 +6714,7 @@ def fan_default_race_warnings(nodes):
         else:
             continue
         rows.append({"node": n.get("id"), "field": "fanout",
-                     "msg": f"fan-out wave {wave}: un-started items are cancelled "
+                     "msg": f"fan-out: {wave}: un-started items are cancelled "
                             f"once that majority lands (stopped before launch, "
                             f"excluded from failure math); " + _FAN_DEFAULT_RACE_OPTOUT})
     return rows

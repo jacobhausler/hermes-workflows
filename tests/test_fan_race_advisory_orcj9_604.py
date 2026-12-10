@@ -118,6 +118,21 @@ rows = F([fan(items=[str(i) for i in range(9)])])
 check("9-item fan warns at the 5-of-9 majority (the measured crew-sweep shape)",
       len(rows) == 1 and "5 of 9" in rows[0]["msg"], rows)
 
+# (2b) FU-2 (est-sy342.166, #981 review): the prefix stammered. The wave phrase
+# already names the wave ("the 9-item wave …", "items_from sizes the wave …"),
+# so composing "fan-out wave {wave}" read "fan-out wave the 9-item wave races".
+# Pin the fixed prefix on BOTH wave shapes — RED on the stuttering main, which
+# starts the msg with "fan-out wave ".
+_rows = F([fan(items=[str(i) for i in range(9)])])
+check("FU-2: the literal-wave row reads 'fan-out: the 9-item wave …' (no 'fan-out wave' stutter)",
+      len(_rows) == 1 and _rows[0]["msg"].startswith("fan-out: ")
+      and not _rows[0]["msg"].startswith("fan-out wave"), _rows)
+_rows = F([{"id": "crew", "type": "agent",
+            "fanout": {"items_from": "collect.items", "goal": "Sweep {item}"}}])
+check("FU-2: the items_from row reads 'fan-out: items_from sizes the wave …' (same stutter face)",
+      len(_rows) == 1 and _rows[0]["msg"].startswith("fan-out: ")
+      and not _rows[0]["msg"].startswith("fan-out wave"), _rows)
+
 # (3) LITERAL n<=2 is SILENT — the wave waits for every item, nothing can drop
 check("2-item fan stays silent (the runner waits for every item)",
       F([fan(items=["a", "b"])]) == [])
