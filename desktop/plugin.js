@@ -3328,9 +3328,12 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // r4:record (11 deltas 5-9): ONE rule per row (the row's own border-top plus
   // the cell border-bottom painted a 1px PAIR 3px apart), the ONE divider
   // token, primary ink on every cell, the deck's ~48px row pitch, and the
-  // evidence column takes the width (1 : 1 : 3) — it is the sentence.
-  `.wf-steer { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,3fr); }` +
-  `.wf-steer > * { padding: 14px 12px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: anywhere; }` +
+  // evidence column takes the width — it is the sentence. Each row is its own
+  // grid, so the stage and count tracks are FIXED (a word never breaks
+  // mid-letter in the 420px drawer) and the evidence track takes the rest.
+  `.wf-steer { display: grid; grid-template-columns: 96px 132px minmax(0,1fr); }` +
+  `.wf-steer > * { padding: 14px 10px; border-bottom: 1px solid var(--wf-rule); font-size: var(--wf-body-text); color: var(--ui-text-primary); min-width: 0; overflow-wrap: break-word; }` +
+  `.wf-steer > :nth-child(-n+2) { white-space: nowrap; }` +
   `.wf-steer > :first-child { font-weight: 600; }` +
   `.wf-steer.is-head > * { padding-top: 8px; padding-bottom: 8px; font-weight: 600; white-space: nowrap; }` +
   `.wf-steer-num { font-variant-numeric: var(--wf-numerals); }` +
@@ -4011,8 +4014,8 @@ function ItemCard({ runId, def, row, picked, nodeSelected, ms }) {
   const neverSet = typeof NEVER_LAUNCHED !== 'undefined' ? NEVER_LAUNCHED.get(runId) : null
   const never = (itemSt === 'pending' || itemSt === 'waiting') && !!neverSet
     && (neverSet.has(`${def.id}:${row.label}`) || neverSet.has(`${def.id}:${row.index}`))
-  const itemTone = itemSt === 'cancelled' || itemSt === 'skipped' || itemSt === 'stopped' || itemSt === 'waiting'
-    ? NODE_TONE.skipped.color : (NODE_TONE[itemSt] || NODE_TONE.pending).color
+  const itemTone = itemSt === 'cancelled' || itemSt === 'skipped' || itemSt === 'stopped' || itemSt === 'waiting' || itemSt === 'pending'
+    ? NODE_TONE.skipped.color : (NODE_TONE[itemSt] || NODE_TONE.skipped).color
   const itemGlyph = { running: '\u203a', held: '\u25c7', failed: '!', done: '\u2713', partial: '!', stopped: '\u25a1',
     skipped: '\u25a1', cancelled: '\u25a1', pending: '\u22ef', waiting: '\u22ef' }[itemSt] || '\u22ef'
   return jsxs('button', {
@@ -4672,7 +4675,14 @@ function RecordHeader({ detail }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [copied, setCopied] = useState('')
   const sid = ownerStoredSessionId(detail?.owner)
-  const tone = NODE_TONE[String(detail.status || '').toLowerCase()] || NODE_TONE.pending
+  // r4:record: a status with no tone row (interrupted, stale) or the pending
+  // row — whose colour is the WIRE floor, #1d263c on the canvas — reads the
+  // neutral 'stopped' ink: '! Interrupted' painted 1.2:1 on frame 13.
+  const stallAt = !runIsTerminal(detail) && detail.runner_live === false && String(detail.status) !== 'running' ? parseTime(detail.metrics?.last_activity) : 0
+  const stallStart = parseTime(detail.started)
+  const stalledMs = stallAt && stallStart && stallAt > stallStart ? stallAt - stallStart : 0
+  const toneKey = String(detail.status || '').toLowerCase()
+  const tone = NODE_TONE[toneKey] && toneKey !== 'pending' && toneKey !== 'waiting' ? NODE_TONE[toneKey] : (NODE_TONE.stopped || NODE_TONE.pending)
   const goNode = nodeId => applyNavVisit(detail.id, nodeId)
   const back = () => {
     const prior = navTrail.visits.filter(v => v.run && v.view !== 'session').slice(0, -1).at(-1)
@@ -4710,7 +4720,11 @@ function RecordHeader({ detail }) {
       jsx('span', { key: 'name', className: 'wf-rec-name', title: displayTitle(detail), children: displayTitle(detail) }),
       templateTag(detail) ? jsx('span', { key: 'tmpl', className: 'wf-rec-tmpl', title: 'template', children: templateTag(detail) }) : null,
       jsx('span', { key: 'owner', className: 'wf-rec-tmpl', title: 'launched by this agent', children: `@${originLabel(detail.owner, detail.owner_profile)}` }),
-      jsx('span', { key: 'elapsed', className: 'wf-rec-num', title: 'run wall clock', children: `run ${runClock(detail).label || '—'}` }),
+      // r4:record: a runner-gone run's clock stops at its last activity (the
+      // summary's Elapsed cell says the same), never a dead wall counting on.
+      stalledMs
+        ? jsx('span', { key: 'elapsed', className: 'wf-rec-num', title: 'run clock, stopped at the last recorded activity', children: `run ${fmtDur(stalledMs)} · stalled` })
+        : jsx('span', { key: 'elapsed', className: 'wf-rec-num', title: 'run wall clock', children: `run ${runClock(detail).label || '—'}` }),
       // Main's record-header ledger survives inside the one row: the run's own
       // vitals when the record publishes them, and the running record's LIVE
       // span, whose honest dash the metrics-missing law pins
@@ -4994,6 +5008,9 @@ function RunSummary({ detail, variant = 'strip' }) {
   const clk = runClock(detail)
   const terminal = runIsTerminal(detail)
   const m = detail.metrics || null
+  const stallAt = !terminal && detail.runner_live === false && String(detail.status) !== 'running' ? parseTime(m?.last_activity) : 0
+  const stallStart = parseTime(detail.started)
+  const stalledMs = stallAt && stallStart && stallAt > stallStart ? stallAt - stallStart : 0
   const cell = (lab, value, extra) => jsxs('div', { className: 'wf-rec-cell', children: [
     jsx('span', { className: 'wf-rec-cell-label', children: lab }),
     jsx('span', { className: 'wf-rec-cell-value', title: typeof value === 'string' ? value : undefined, children: value }, lab),
@@ -5015,8 +5032,9 @@ function RunSummary({ detail, variant = 'strip' }) {
   const when = ago(detail.updated)
   const whenText = !when ? 'when the record closed' : when === 'now' ? 'just now' : `${when} ago`
   const now = held ? `gate ${held.id} — awaiting answer`
-    : String(detail.status) === 'running' && live ? `Now: ${live.id} — ${activityLabel(idleS(m))}`
-    : String(detail.status) === 'running' ? 'Now: between nodes'
+    // The cell's label already says 'Now'; the value does not repeat it.
+    : String(detail.status) === 'running' && live ? `${live.id} — ${activityLabel(idleS(m))}`
+    : String(detail.status) === 'running' ? 'between nodes'
     : bad ? `Failed: ${bad.id} — ${detail.error_class || detail.runner_exit?.reason || 'class unrecorded'}`
     : capped ? `Closed at the budget cap${never ? ` · ${never} never launched` : ''}`
     : terminal ? `Done · finished ${whenText}`
@@ -5039,13 +5057,17 @@ function RunSummary({ detail, variant = 'strip' }) {
     return jsxs('div', { className: 'wf-rec-cell', children: [
       jsx('span', { className: 'wf-rec-cell-label', children: 'Nodes' }),
       jsx('div', { className: 'wf-rec-census', children: [...counts].map(([st0, n]) => jsx('span', {
-        style: { color: (NODE_TONE[st0] || NODE_TONE.pending).color }, children: `${n} ${String(statusLabel(st0)).toLowerCase()}`
+        style: { color: (NODE_TONE[st0] && st0 !== 'pending' && st0 !== 'waiting' ? NODE_TONE[st0] : (NODE_TONE.stopped || NODE_TONE.pending)).color },
+        children: `${n} ${String(statusLabel(st0)).toLowerCase()}`
       }, st0)) })
     ] }, 'census')
   })() : null
   return jsxs('div', { className: 'wf-rec-summary' + (drawer ? ' is-drawer' : ''), role: 'group', 'aria-label': 'Run summary', children: [
     cell('Progress', `${done} / ${total || '—'} nodes`, bar),
-    cell('Elapsed', clk.label ? `${clk.label}${terminal && clk.label ? ' wall' : ''}` : '—'),
+    // r4:record: a run whose runner is gone has not been running since its
+    // last recorded activity — its clock freezes THERE and says why, instead
+    // of counting a dead run's wall to now.
+    cell('Elapsed', stalledMs ? `${fmtDur(stalledMs)} · stalled` : clk.label ? `${clk.label}${terminal && clk.label ? ' wall' : ''}` : '—'),
     cell('Cost', m && m.cost != null ? (m.cost > 0 ? usd(m.cost) : hasRecordedActivity(m) ? 'included' : '—') : '—'),
     jsxs('div', { className: 'wf-rec-cell is-now', children: [
       jsx('span', { className: 'wf-rec-cell-label', children: String(detail.status) === 'running' ? 'Now' : bad ? 'Failed' : 'End' }),
