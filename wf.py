@@ -12346,13 +12346,11 @@ def _adopt_child(meta, node, index, child, schema, fo_cancel=None):
         _d = _typed_trailing_death(_ls, _ei)
         if not _d or _d[1] != _ei:
             return None
-        _inside = False
-        for _i in range(_d[1] + 1):
-            if _ls[_i].startswith("```"):
-                _inside = not _inside
-                if _i == _d[1]:
-                    return None
-        return None if _inside else _d[0]
+        _dfence = [i for i, _l in enumerate(_ls) if _l.startswith("```")]
+        for _j in range(0, len(_dfence) - 1, 2):
+            if _dfence[_j] < _d[1] < _dfence[_j + 1]:
+                return None
+        return _d[0]
     # est-sy342.119 F2 (the #934 carry): a disconnect capture is NEVER a
     # finished answer. With no node schema the prose coercion validated empty
     # (errs == []) and the done branch below fired BEFORE any rc
