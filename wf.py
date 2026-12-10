@@ -5950,6 +5950,46 @@ def _retry_window_clear(run, key):
             except OSError:
                 pass
 
+def _park_pending_base(entry, hi):
+    """est-sy342.143 (H2, #963 re-review): the `base` a reader must USE. A
+    pre-respawn park stamp raises the base for a respawn that has not happened
+    yet and rides `park_pending` = {spawn: the number that respawn will take,
+    base: the value to fall back to}. Until that spawn's log exists on disk the
+    raise is unearned, so the fallback IS the base; once the log exists the
+    raise is exactly what the post-spawn re-base would have written."""
+    if not isinstance(entry, dict):
+        return None
+    base = entry.get("base")
+    pend = entry.get("park_pending")
+    if type(base) is not int or not isinstance(pend, dict):
+        return base
+    ps, pb = pend.get("spawn"), pend.get("base")
+    if type(ps) is not int or type(pb) is not int:
+        return base
+    return base if hi >= ps else pb
+
+
+def _retry_window_park_revert(run, key, entry, base):
+    """Persist the revert of an unearned park raise. It has to be DURABLE: a
+    resumed boot numbers its own first spawn exactly where the killed respawn
+    left off, so a reader that only lowered the value in memory would see the
+    raise re-earned by a spawn that is not the pre-billed one. Drops the marker
+    either way — one entry, one pending raise, no unbounded growth."""
+    if key is None or run is None:
+        return
+    with _WINDOW_LOCK:
+        w = _retry_window_load(run)
+        d = w.get(key)
+        if not isinstance(d, dict) or d.get("park_pending") != entry.get("park_pending") \
+                or d.get("base") != entry.get("base"):
+            return                      # a later writer already settled it
+        nd = {k: v for k, v in d.items() if k != "park_pending"}
+        nd["base"] = base
+        w[key] = nd
+        tmp = run / (RETRY_WINDOW_FILE + ".tmp")
+        tmp.write_text(json.dumps(w))
+        os.replace(tmp, run / RETRY_WINDOW_FILE)
+
 def _window_proven_respawns(run, node_id, index, entry):
     """est-sy342.122: the respawn count a restart may TRUST — the spawns the
     run's own log files prove UNDER THE CURRENT WINDOW: the highest spawn
@@ -5980,9 +6020,18 @@ def _window_proven_respawns(run, node_id, index, entry):
     if type(base) is not int or type(attempts) is not int or attempts <= 0:
         return 0
     hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
-    return max(0, hi - base) if hi >= 0 else 0
+    if hi < 0:
+        return 0
+    # est-sy342.143 (H2): a park raise whose respawn never landed is NOT a base
+    # yet. Read the fallback and make the revert durable, so the number cannot
+    # be re-earned by the next boot's own first spawn.
+    used = _park_pending_base(entry, hi)
+    if used != base:
+        _retry_window_park_revert(
+            run, _retry_window_key({"node": node_id, "index": index}), entry, used)
+    return max(0, hi - used)
 
-def _retry_window_rebase_park(run, key, node_id, index):
+def _retry_window_rebase_park(run, key, node_id, index, imminent=0):
     """est-sy342.128 (FU-1, #940 MERGE review): re-base a window that survived a
     ratelimit park.
 
@@ -6001,11 +6050,47 @@ def _retry_window_rebase_park(run, key, node_id, index):
 
     Only ever RAISES the base (never lowers it), so the error direction stays
     under-grant, and a window whose grants already cover every spawn on disk is
-    left byte-identical. Same no-floor laws as `_window_proven_respawns`: a
+    left byte-identical. The ONE lowering is the revert of a provisional raise
+    whose respawn never landed (below): it returns the entry to the base it held
+    before that stamp, which raises the proven count — the same under-grant side.
+    Same no-floor laws as `_window_proven_respawns`: a
     legacy entry with no `base`, a CLOSED generation (`attempts` <= 0, the P40
     zeroing) and an unreadable log floor all stay as they are. Call it AFTER
     `_retry_window_keep` — a verdict that cleared the window has nothing left to
-    re-base."""
+    re-base.
+
+    est-sy342.143 (FU-A, #957 MERGE review): `imminent` counts the spawns the
+    caller is about to make WITHOUT ever booking them as transient grants —
+    `_ratelimit_park` passes 1 for each of its own respawns. The hand-back call
+    only runs when the park RETURNS; a runner SIGKILLed while a parked child
+    runs leaves the park's already-opened log beside an UNRAISED base, and the
+    next boot's floor bills that spawn exactly like the P1 disk state this
+    helper was built to erase (review probe P1e). Pre-stamping with
+    `imminent=1` writes the same value the post-spawn re-base would (the
+    imminent spawn counted into the high-water), so the two call sites are
+    idempotent over each other and the kill face leaves the entry already
+    right.
+
+    est-sy342.143 re-review (#963 HOLD 7579381916) narrowed that pre-stamp in two
+    ways, both against the over-grant direction:
+      • H1 — at the pre-spawn site the excess of on-disk spawns over `base +
+        attempts` is the est-sy342.122 lost increment, i.e. a grant the ledger
+        has not booked YET, not park currency. `_drive_retry_ladders`' first
+        rung IS the park, so a resumed boot whose own first spawn dies on the
+        banner would otherwise re-base that spawn out of the window and spend a
+        second transient rung in the same boot. The raise is therefore computed
+        against the HEALED count (`max(attempts, hi - base)`), which is what the
+        ladder entry's own heal will book moments later. The hand-back site is
+        unchanged: after a park that RETURNED, the excess is provably the
+        park's respawns.
+      • H2 — the stamp runs before the respawn's log exists, and `respawn()`
+        waits behind the admission-door gate and the global seat wait first. A
+        SIGKILL inside that window would leave the base raised for a spawn that
+        never happened, and the next boot's first spawn takes exactly that
+        number — so the raise rides `park_pending` (the spawn number it
+        pre-billed plus the fallback base) and every reader honours it only once
+        that log exists, reverting it durably when it does not (a memory-only
+        revert would be re-earned by the later spawn)."""
     if key is None or run is None:
         return
     with _WINDOW_LOCK:
@@ -6019,10 +6104,29 @@ def _retry_window_rebase_park(run, key, node_id, index):
         hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
         if hi < 0:
             return
-        nb = max(cur_b, hi - cur_a)
-        if nb == cur_b:
+        # H2 (#963 re-review): an earlier provisional raise settles against the
+        # disk truth FIRST, so a re-stamp can never compound onto a raise whose
+        # respawn never landed.
+        eff = _park_pending_base(d, hi)
+        # H1 (#963 re-review): the pre-spawn site must agree with the entry heal
+        # a resumed boot performs. Spawns on disk beyond `base` that the ledger
+        # has not booked are FILLED grants (est-sy342.122), not park currency,
+        # so booking them is what caps the raise; stamping `hi + 1 - attempts`
+        # over a stale count re-bases the resumed boot's own billable spawn into
+        # park currency and hands that boot one extra transient rung. The
+        # hand-back site (imminent=0) keeps the plain form: there the excess is
+        # provably THIS park's respawns (probe P1, #940 review FU-1).
+        booked = max(cur_a, hi - eff) if imminent > 0 else cur_a
+        nb = max(eff, hi + imminent - booked)
+        nd = {k: v for k, v in d.items() if k != "park_pending"}
+        nd["base"] = nb
+        if imminent > 0 and nb > eff:
+            # H2: the raise is PRECONDITIONAL on the spawn landing — the entry
+            # names the number it pre-billed and the base to fall back to.
+            nd["park_pending"] = {"spawn": hi + imminent, "base": eff}
+        if nd == d:
             return
-        w[key] = {**d, "base": nb}
+        w[key] = nd
         tmp = run / (RETRY_WINDOW_FILE + ".tmp")
         tmp.write_text(json.dumps(w))
         os.replace(tmp, run / RETRY_WINDOW_FILE)
@@ -9577,9 +9681,37 @@ def _end_run_turns(meta, why="term"):
         # included), before the first child signal. The lock probe run_state
         # needs for `live` rides either way; the gate's decision is identical
         # under both flags (pinned by leg (x)).
+        # est-sy342.138 FU-4 (perf, est-sy342.125 item 5): the lock PROBE is
+        # the one part of that ride this process can answer without asking.
+        # `_LOCK_FD` is the flock this runner took at admission, and
+        # `_release_terminal_lock` closes it and clears the global on every
+        # release, so while it is open THIS process holds the flock. The claim
+        # is INODE-pinned with the same dev/ino comparison `acquire_lock` uses
+        # against a heal-replaced path (#44's stranded-corpse law): a holder of
+        # a stranded corpse says nothing about the lock at this run's path, so
+        # it falls through to the real probe. When it does apply, a probe child
+        # can only ever read EWOULDBLOCK on that inode — the busy-family word
+        # `_classify_lock_word` itself returns for a denied probe (`ledger_pids`
+        # decorates only the published detail, which this gate discards with the
+        # rest of the read) — so the state goes in and the exit path spawns no
+        # probe child (measured on this seat: one probe is ~49 ms of interpreter
+        # start, and it sat on every terminal exit that owed a settle). The
+        # precompute never claims `free` without looking: `live` feeds the
+        # `crashed:` -> failed flip (wfcommon.run_state), so an unheld, released
+        # or renamed lock still gets the real probe.
+        _ls = None
+        if _LOCK_FD is not None:
+            try:
+                _path_ino, _ours = (os.stat(str(Path(run) / "runner.lock")),
+                                    os.fstat(_LOCK_FD))
+                if ((_path_ino.st_dev, _path_ino.st_ino)
+                        == (_ours.st_dev, _ours.st_ino)):
+                    _ls = ("busy", {"probe": "self-held"})
+            except OSError:
+                _ls = None
         _terminal = wfcommon.run_is_terminal(
-            (wfcommon.run_state(Path(run), telemetry=False) or {})
-            .get("status"))
+            (wfcommon.run_state(Path(run), telemetry=False,
+                                lock_state=_ls) or {}).get("status"))
     except Exception:
         _terminal = False
     if _terminal:
@@ -9616,19 +9748,25 @@ def _settle_session_titles(run, homes, titles, why):
     home's phase (`phases`, in home order; `phase` is the final one) —
     est-sy342.125 review 6: after a fall-through the FIRST home's absence fact
     is on the record, not only the last answer — and the whole pass shares ONE
-    readback deadline (`wait_deadline` handed to each settle leg):
+    readback WINDOW (`wait_deadline` handed to each settle leg):
     est-sy342.125 FU1, a runner exit with many unconfirmed rows costs ONE
     bounded wait for the pass, not `_GATEWAY_SETTLE_WAIT_S` per row.
+    est-sy342.138 FU-2: that window ANCHORS AT THE FIRST DIAL — the shared
+    anchor rides as a one-slot list the settle fills when it computes its own
+    cap, so a row's bounded PRE-dial work (the store-read ladder, the #874
+    cancel budget) costs the pass its own time and not the first row's window
+    (the #951 hold's probe: a 1.2 s canonical cancel left the first row 0.8 s
+    of a 2.0 s window).
     Returns the rows."""
     out = []
-    pass_deadline = time.monotonic() + _GATEWAY_SETTLE_WAIT_S
+    pass_anchor = [None]
     for t in titles:
         rec = {"settled": False, "phase": "no_home"}
         phases = []
         for i, home in enumerate(homes):
             try:
                 rec = _gateway_turn_settle(t, home,
-                                           wait_deadline=pass_deadline) or rec
+                                           wait_deadline=pass_anchor) or rec
             except Exception as exc:    # belt: the settle path is
                 rec = {"settled": False,        # never-raises by contract and
                        "phase": f"settle_fault:{type(exc).__name__}"}  # stays that way
@@ -11774,7 +11912,21 @@ def _gateway_turn_settle(title, home, wait_deadline=None):
     # window (never extends it): a row that arrives late into a settle pass
     # gets the REMAINING budget, and an absurd caller-side deadline still
     # cannot resurrect the unbounded wait the bound exists to prevent.
-    deadline = _cap if wait_deadline is None else min(float(wait_deadline), _cap)
+    # est-sy342.138 FU-2: the shared anchor may also arrive as a ONE-SLOT LIST
+    # (`[None]`): the leg that first reaches this line fills it with its own
+    # cap and waits its FULL window, so the pre-dial work cannot eat the window
+    # the pass exists to give the first row; every later leg is capped by that
+    # anchor exactly like a plain deadline — the pass pays ONE window of
+    # waiting, measured from the first dial. Both faces take the same `min`
+    # against `_cap` (leg (xvii) reddens if that floor is dropped).
+    if isinstance(wait_deadline, list):
+        if wait_deadline and wait_deadline[0] is not None:
+            deadline = min(float(wait_deadline[0]), _cap)
+        else:
+            deadline = _cap
+            wait_deadline[:] = [_cap]
+    else:
+        deadline = _cap if wait_deadline is None else min(float(wait_deadline), _cap)
     while time.monotonic() < deadline:
         time.sleep(0.5)
         try:
@@ -14542,6 +14694,23 @@ def _ratelimit_park(meta, r, respawn, ev, ev_kw, node=None, cancel=None,
         # that law was bought separately and stays intact.
         meta.setdefault("_rl_timeout_cap", {})[key] = park_deadline
         hint = _resume_hint_block(run, node, ev_kw.get("index"), attempts_log)   # #130
+        # est-sy342.143 (FU-A, #957 MERGE review): stamp the park high-water
+        # BEFORE the parked respawn opens its log. The hand-back re-base at
+        # `_transient_retry`'s park return only runs if THIS runner lives to
+        # it; a kill while the parked child runs would otherwise leave the
+        # park's spawn billable to the transient window (probe P1e:
+        # {attempts:1, base:0} beside logs a0..a2 — the next boot heals to 2
+        # and refuses `lifetime_cap_spent` for a grant the ladder never
+        # spent). `imminent=1` writes what the post-spawn hand-back would once
+        # the spawn lands, so this pre-stamp and that call are idempotent over
+        # each other; the re-review's two narrowings keep the stamp on the
+        # under-grant side (the raise is computed against the HEALED grant
+        # count, and it rides `park_pending` so it binds only once that spawn's
+        # log exists — see `_retry_window_rebase_park`). No window / no live
+        # grant / partner-keyed site -> no-op (same laws as the helper).
+        _retry_window_rebase_park(run, _retry_window_key(ev_kw),
+                                  str(ev_kw.get("node")), ev_kw.get("index"),
+                                  imminent=1)
         r = respawn(resume_preamble=hint) if hint else respawn()
     _merge_attempts(r, attempts_log)
     if r.get("status") == "failed" and r.get("error_class") == "ratelimit" \

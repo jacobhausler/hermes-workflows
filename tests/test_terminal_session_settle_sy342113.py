@@ -56,12 +56,23 @@ answer — the walk stops; MB4 reddens exactly it); leg (i)'s queue claim moves 
 a PRE-BOOT read (the boot's own replay also drains — a post-boot read is
 vacuous under MA); the settle row grows per-home `phases` (review 6 — the first
 home's absence stays on the record after a fall-through); (xi) pins the
-_settle_superseded_spawns docstring law; (xii) captures the REAL
-SQLITE_READONLY_DBMOVED shape hermetically and pins its classification (review
+_settle_superseded_spawns docstring law; (xii) captures the REAL read-failure
+shape hermetically — 776 = SQLITE_READONLY_ROLLBACK, the code the field actually
+shows, not the DBMOVED name #941 cited — and pins its classification (review
 7); (xiii) bounds the socket-fallback wait with ONE shared deadline per settle
 pass (FU1 — origin/main pays the window per row); (xiv) pins the run_child call
 site BEHAVIOURALLY, ordering included (FU3 — the source-text pin alone cannot
 see a call that does not happen or lands after Popen).
+
+est-sy342.138 (this file's follow-up lap on the #951 MERGE verdict): the marker
+leg's claim is narrowed to what it can observe (xv) — the child's read proves the
+settle RAN and ended the prior row before the child looked, never the order
+against `Popen` (only the seam spy orders that); the shared window moves to an
+anchor set at the FIRST dial, so a row's own pre-dial work cannot eat the first
+row's window (xvi); the row's own window is the CAP on every shared-deadline
+face, absolute or lazily anchored (xvii); and the terminal gate takes its own
+held-flock answer instead of spawning a lock-probe child, with the decision
+identical on the held, released and renamed-lock faces (xviii).
 
 Run: python3 tests/test_terminal_session_settle_sy342113.py
 """
@@ -1333,8 +1344,8 @@ def leg_xii():
               err is not None and wf._store_unopenable(err) is False,
               f"err={err!r}")
         # And the walk itself over the captured store: an ANSWER (read_failed)
-        # stops the walk; the runner home's row stays untouched — the DBMOVED
-        # family is no absence, so no fall-through.
+        # stops the walk; the runner home's row stays untouched — a read failure
+        # is no absence, so no fall-through.
         home, run = Path(td) / "home-run", Path(td) / "RUNL12"
         home.mkdir(); run.mkdir()
         seed_terminal(run)
@@ -1506,11 +1517,15 @@ def leg_xiv():
               "marker still reads '1'",
               bool(popen_entry) and all(e is not None for e in popen_entry),
               f"popen_entry={popen_entry}")
-        check("(xiv) FU3: the superseded settle runs at the run_child spawn seam BEFORE "
-              "Popen — the child itself observed the prior attempt's row already ended "
-              "(marker '1'); on a settle that does not run (or lands after Popen) the "
-              "child sees '0' and this leg reddens while every direct-call leg stays "
-              "green (reversal M7)", marker == "1", f"marker={marker!r}")
+        check("(xiv) FU3 + est-sy342.138 FU-1: the superseded settle RAN and ended the "
+              "prior attempt's row BEFORE THE CHILD READ IT — the stub's own marker is "
+              "'1'. That is the settle's OUTCOME at the seam, not its order against "
+              "Popen (the marker is written seconds later, in the child's first "
+              "seconds: AFTERPOPEN moved the call after Popen/register and this check "
+              "stayed green 5/5); the ORDER is the seam spy's claim above. On a settle "
+              "that does not run at all the child sees '0' and this leg reddens while "
+              "every direct-call leg stays green (reversal M7DEL)",
+              marker == "1", f"marker={marker!r}")
         se = [e for e in settle_events(run) if str(e.get("why", "")).startswith("superseded")]
         check("(xiv) FU3: the pass records its session.settle event at the seam with the "
               "settled row, and only the PRIOR attempt was dialled (the current #a1 row "
@@ -1521,6 +1536,376 @@ def leg_xiv():
                                          ["settled_after_dial"])]
               and gw.live_queue("s1") == [{"admission_id": "a-next", "status": "queued"}],
               f"se={se} s1={gw.sessions['s1']['pending']}")
+        gw.stop_socket()
+
+
+# ============================================================================
+# (xv) est-sy342.138 FU-1 — the ordering-claim WORDING, pinned mechanically.
+# The child marker cannot order the settle against `Popen`: the #951 hold
+# measured AFTERPOPEN (the call moved to just after Popen/register inside
+# `_procs_lock`) and the marker stayed '1' on 5/5 runs, because the marker is
+# written in the child's first seconds — always after the fork. Three shipped
+# texts claimed more than that (the MERGE verdict's list): the (xiv) marker
+# check, the release fragment, and this file's own header for leg (xii), which
+# named the captured read failure by the DBMOVED name the capture disproved. A
+# wording site has no behaviour to run, so it gets a text pin over the shipped
+# sources: RED on origin/main, where the false claims sit.
+# ============================================================================
+def leg_xv():
+    import re
+    src = (ROOT / "tests" / "test_terminal_session_settle_sy342113.py").read_text(encoding="utf-8")
+    # The fragment has two shipped homes over its life: `changelog.d/951.md`
+    # until the release fold consumes it, then the folded `CHANGELOG.md` entry.
+    # Pinning the fragment path alone would make the NEXT release PR red on an
+    # introduced failure, so read whichever home exists.
+    fp = ROOT / "changelog.d" / "951.md"
+    frag = (fp.read_text(encoding="utf-8") if fp.exists()
+            else (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    # The CLAIM is the text, not its layout: flatten the wrapping, then close
+    # the Python literal boundaries an adjacent-string claim is split by. And
+    # the scanned text EXCLUDES this leg — a negative text pin that names its
+    # own needle is a pin that can never move. The cut runs to the next
+    # top-level statement, so it holds whatever order the legs land in (a
+    # stage that has not added leg (xvi) yet must not break the pin).
+    a = src.index("\ndef leg_xv(")
+    nl = src.index("\n", a + 1)                        # past the def line
+    m = re.search(r"^\S", src[nl + 1:], re.M)
+    b = nl + 1 + (m.start() if m else len(src) - nl - 1)
+    cut = src[:a] + src[b:]
+    flat = " ".join((re.sub(r'"\s*"', "", " ".join(cut.split()))
+                    .replace('"', "").replace("#", "")).split())
+    ffrag = " ".join(frag.split())
+    hdr = flat[:flat.index("def check(")]
+    check("(xv) FU-1(c): the header names leg (xii)'s capture for the shape it recorded — the real read-failure code 776 = SQLITE_READONLY_ROLLBACK — and not the DBMOVED name #941 cited",
+          "captures the REAL SQLITE_READONLY_DBMOVED shape" not in hdr
+          and "776 = SQLITE_READONLY_ROLLBACK, the code the field actually shows" in hdr,
+          f"hdr_tail={hdr[-300:]!r}")
+    check("(xv) FU-1(a): the (xiv) marker check no longer claims that a settle which 'lands after Popen' would redden it; the marker records the settle's OUTCOME at the seam (it ran, and the prior row was ended before the child read it) and the seam spy owns the ORDER",
+          "(or lands after Popen) the child sees" not in flat
+          and "That is the settle's OUTCOME at the seam, not its order against Popen" in flat,
+          f"tail={flat[flat.index('(xiv) FU3'):][:420]!r}")
+    check("(xv) FU-1(b): the #951 release note — the in-tree fragment today, the folded CHANGELOG entry after a release — reads the ORDER at the `Popen` seam and states plainly that the child's marker cannot order the settle against the spawn; no shipped text still credits the ordering to 'independently by the child observing it'",
+          "independently by the child" not in ffrag
+          and "the ORDER is read at the `Popen` seam itself" in ffrag
+          and "cannot order the settle against the spawn" in ffrag,
+          f"tail={ffrag[-300:]!r}")
+    # The pin must also survive the fold: render the fragment exactly the way
+    # the release assembler will, and read the same two claims out of the entry
+    # it produces (once the fragment is gone the folded CHANGELOG is the source,
+    # which is what `frag` already read). The assembler itself is SOURCE-ONLY
+    # (scripts/pack.py SOURCE_ONLY_SCRIPTS) while this test ships, so the fold
+    # face sits behind the checkout guard `script_deps` recognises — the
+    # est-sy342.87 / #884 shape — otherwise an unpacked package dies at the
+    # load and the sweep in tests/test_package_source_only_756.py reddens
+    # (HOLD 7579869083 B1). The face keeps its teeth: CI and every local run
+    # execute this file from a checkout, where the guard is true and the
+    # frag951_main reversal still reddens it.
+    if (ROOT / ".git").exists():
+        import importlib.util as _il
+        _sp = _il.spec_from_file_location("clga_for_fold", ROOT / "scripts" / "changelog_assemble.py")
+        _cl = _il.module_from_spec(_sp)
+        _sp.loader.exec_module(_cl)
+        folded = _cl.entry(fp.read_text(encoding="utf-8")) if fp.exists() else frag
+        ffold = " ".join(folded.split())
+        check("(xv) FU-1(b)-fold: the claim survives the release fold — the entry the assembler renders from the fragment carries the same two sentences and still not the false one",
+              "independently by the child" not in ffold
+              and "the ORDER is read at the `Popen` seam itself" in ffold
+              and "cannot order the settle against the spawn" in ffold,
+              f"rendered={ffold[-320:]!r}")
+    else:
+        print("SKIP (xv) FU-1(b)-fold: no .git — unpacked-ZIP run, the source-only "
+              "assembler is not shipped and the folded CHANGELOG is already read "
+              "by the (xv) FU-1(b) claim above", flush=True)
+    check("(xv) FU-1: leg (xii)'s inline claim leans on the shape it captured (a read failure is no absence), not on the uncaptured family name",
+          "DBMOVED family" not in flat
+          and "no absence, so no fall-through" in flat,
+          f"ctx={[l for l in src.splitlines() if 'no absence' in l]}")
+
+
+# ============================================================================
+# (xvi) est-sy342.138 FU-2 — the shared readback window was anchored at the
+# settle walk's ENTRY, so the first row's OWN pre-dial work (the bounded
+# store-read ladder, the #874 canonical cancel budget) was charged against the
+# window that exists to give that row time: the hold's probe measured a 1.2 s
+# canonical cancel leaving 0.8 s of a 2.0 s window. The window now anchors at
+# the FIRST DIAL — the pass hands down a one-slot list and the leg that dials
+# fills it with its own cap — which keeps est-sy342.125 FU1's law (ONE window
+# of waiting per pass, every row still dialled once) and makes #951's fragment
+# sentence "the first row gets the window, late rows the remainder" literally
+# true. Fake clock, as (xiii): wait ticks and simulated elapsed, no wall clock.
+# ============================================================================
+def leg_xvi():
+    global GW
+    with TemporaryDirectory(prefix="sy342-138-xvi-") as td:
+        home, run = Path(td) / "home", Path(td) / "RUNFU2"
+        home.mkdir(); run.mkdir()
+        seed_terminal(run)
+        gw = GW = FakeGateway(home, answer_socket=False)   # acks, never ends the
+        gw.start_socket()                                  # row: the wait is paid
+        t1 = f"wf:{run.name}:nid:W1#a0"
+        gw.seed("s1", t1, running=False,
+                pending=[{"admission_id": "a-1", "status": "queued"}])
+        st = {"now": 1000.0, "ticks": 0}
+
+        def mono():
+            return st["now"]
+
+        def adv(s):                             # every tick is one wait tick, as
+            st["ticks"] += 1                    # the real sleep would be
+            st["now"] += s
+
+        def costly(rows, h):                    # the canonical channel exists, is
+            st["now"] += 1.2                    # used, costs 1.2 s and does NOT
+            return {"sessions": [{"session_id": r["session_id"],             # settle
+                                  "outcome": "not_delivered",
+                                  "reason": "no receipt pair"} for r in rows]}
+        wake_costly = type("Costly", (), {
+            "cancel_attempts": staticmethod(costly),
+            "SCHEMA": {"session_id", "outcome", "reason", "admission_id"}})()
+        with _env({"HERMES_HOME": str(home),
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=wake_costly, wait=2.0), \
+                patch.object(wf.time, "monotonic", mono), \
+                patch.object(wf.time, "sleep", adv):
+            rows = wf._settle_session_titles(run, [home], [t1], why="fu2:one-row")
+        check("(xvi) FU-2 RED on origin/main: a row whose canonical cancel cost 1.2 s of a 2.0 s window got 0.8 s of wait (2 ticks, the anchor at the walk's entry); the FIRST dial now anchors the window, so the row is waited its full window (4 ticks) and the pass still ends inside pre-dial cost + ONE window (simulated elapsed 3.2 s)",
+              st["ticks"] == 4 and abs(st["now"] - 1003.2) < 1e-6,
+              f"ticks={st['ticks']} now={st['now']:.2f} rows={rows}")
+        check("(xvi) FU-2: shortening the wait never shortens the attempt — the row is dialled once, recorded honestly unsettled at the socket phase, and the canonical channel's own failure rides the record",
+              rows == [srow(t1, False, "cancel_dialled", ["cancel_dialled"])]
+              and len(gw.sock_frames) == 1
+              and len(settle_events(run)) == 1,
+              f"rows={rows} frames={len(gw.sock_frames)}")
+        # The multi-row face: every row pays its own pre-dial cost, and the pass
+        # still pays ONE window of waiting — anchored at the first dial.
+        run2 = Path(td) / "RUNFU2B"
+        run2.mkdir()
+        seed_terminal(run2)
+        titles = [f"wf:{run2.name}:nid:W{i}#a0" for i in (1, 2, 3)]
+        for i, t in enumerate(titles):
+            gw.seed(f"m{i}", t, running=False,
+                    pending=[{"admission_id": f"a-{i}", "status": "queued"}])
+        st.update(now=2000.0, ticks=0)
+        with _env({"HERMES_HOME": str(home),
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=wake_costly, wait=2.0), \
+                patch.object(wf.time, "monotonic", mono), \
+                patch.object(wf.time, "sleep", adv):
+            rows3 = wf._settle_session_titles(run2, [home], titles, why="fu2:three")
+        check("(xvi) FU-2 keeps est-sy342.125 FU1's law at the new anchor: three rows cost three dials and exactly ONE window of waiting (4 wait ticks), so the anchor moved the START of the budget and did not enlarge it (origin/main pays 2 ticks here — the window eaten by the first row's cancel)",
+              st["ticks"] == 4 and len(gw.sock_frames) == 4
+              and all(r["settled"] is False and r["phase"] == "cancel_dialled"
+                      for r in rows3)
+              and abs(st["now"] - 2005.6) < 1e-6,
+              f"ticks={st['ticks']} now={st['now']:.2f} frames={len(gw.sock_frames)}")
+        # The contract of the one-slot anchor itself, at the leg seam.
+        t4 = f"wf:{run2.name}:nid:W4#a0"
+        gw.seed("m4", t4, running=False,
+                pending=[{"admission_id": "a-4", "status": "queued"}])
+        st.update(now=3000.0, ticks=0)
+        anchor = [None]
+        with _env({"HERMES_HOME": str(home),
+                   "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                wake_env(gw, home, wake=None, wait=2.0), \
+                patch.object(wf.time, "monotonic", mono), \
+                patch.object(wf.time, "sleep", adv):
+            rec = wf._gateway_turn_settle(t4, home, wait_deadline=anchor)
+        check("(xvi) FU-2: the anchor is filled by the leg that dials, with that leg's OWN deadline (dial instant + `_GATEWAY_SETTLE_WAIT_S`), so a later row in the pass is capped by it — on origin/main a list deadline is not a deadline at all (`float([None])` explodes or is ignored)",
+              anchor == [3002.0] and rec["phase"] == "cancel_dialled"
+              and rec["settled"] is False,
+              f"anchor={anchor} rec={rec}")
+        gw.stop_socket()
+
+
+# ============================================================================
+# (xvii) est-sy342.138 FU-3 — the `_cap` FLOOR on the shared deadline. origin/main
+# already wrote `min(wait_deadline, _cap)`, but no leg pinned it: the hold's
+# mutation UNCAPPED (drop the `min`) stayed green, so the guard that stops a
+# caller-side deadline from resurrecting the unbounded wait was unprotected.
+# These faces pin the floor on BOTH deadline shapes (an absolute float, and the
+# lazily anchored one-slot list from (xvi)) plus the zero-wait face. Green on
+# origin/main BY CONSTRUCTION (the behaviour is unchanged — this closes a
+# coverage gap); red under UNCAPPED, and red under IGNORE-CALLER.
+# ============================================================================
+def leg_xvii():
+    global GW
+    with TemporaryDirectory(prefix="sy342-138-xvii-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, answer_socket=False)
+        gw.start_socket()
+        t = "wf:xvii:nid:C1#a0"
+        gw.seed("c1", t, running=False,
+                pending=[{"admission_id": "a-c", "status": "queued"}])
+        st = {"now": 1000.0, "ticks": 0}
+
+        def mono():
+            return st["now"]
+
+        def adv(s):
+            st["ticks"] += 1
+            st["now"] += s
+            if st["ticks"] > 40:            # an uncapped mutant would otherwise
+                raise RuntimeError("UNCAPPED")   # spin the fake clock forever
+        for label, wd, want_ticks in (
+                ("absolute far-future deadline", st["now"] + 3600.0, 4),
+                ("lazily anchored slot seeded 1000 s ahead", [2000.0], 4)):
+            st.update(now=1000.0, ticks=0)
+            st["err"] = None
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None, wait=2.0), \
+                    patch.object(wf.time, "monotonic", mono), \
+                    patch.object(wf.time, "sleep", adv):
+                try:
+                    rec = wf._gateway_turn_settle(t, home, wait_deadline=wd)
+                except RuntimeError as exc:               # the UNCAPPED guard
+                    st["err"], rec = str(exc), {}
+            check(f"(xvii) FU-3: the row's own `_GATEWAY_SETTLE_WAIT_S` is the CAP on the {label}: the wait is 4 ticks / 2.0 s, never the caller's horizon (reversal UNCAPPED drops the `min` and pays 3600 s of exit path)",
+                  st["err"] is None and st["ticks"] == want_ticks
+                  and rec.get("phase") == "cancel_dialled"
+                  and rec.get("settled") is False,
+                  f"err={st['err']} ticks={st['ticks']} now={st['now']:.1f} rec={rec}")
+            if isinstance(wd, list):
+                check("(xvii) FU-3: a leg that could NOT use the shared anchor (its own window ended first) leaves the anchor as it found it — the pass keeps the earliest deadline, not the latest",
+                      wd == [2000.0], f"anchor={wd}")
+        # An expired deadline is a ZERO wait on both shapes — the row is still
+        # dialled (the deadline shortens waits, never attempts) and the shared
+        # anchor is not overwritten by a leg that could not use it.
+        for label, wd in (("absolute", 999.0), ("lazily anchored slot", [999.0])):
+            st.update(now=1000.0, ticks=0)
+            with _env({"HERMES_HOME": str(home),
+                       "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                    wake_env(gw, home, wake=None, wait=2.0), \
+                    patch.object(wf.time, "monotonic", mono), \
+                    patch.object(wf.time, "sleep", adv):
+                rec = wf._gateway_turn_settle(t, home, wait_deadline=wd)
+            check(f"(xvii) FU-3: an expired {label} deadline reads a zero wait with the honest dialled-but-unproven record (reversal IGNORE-CALLER waits the row's whole window and re-inflates the pass bound)",
+                  st["ticks"] == 0 and rec["phase"] == "cancel_dialled"
+                  and rec["settled"] is False,
+                  f"ticks={st['ticks']} rec={rec}")
+        gw.stop_socket()
+
+
+# ============================================================================
+# (xviii) est-sy342.138 FU-4 (est-sy342.125 item 5, the perf leg) — the B2
+# terminal gate asks run_state for the run's own state, and the only liveness
+# input to that read is the runner-lock probe: a `sys.executable -c` child
+# (measured on this seat: ~49 ms of interpreter start, plus a /proc/locks read)
+# spawned on EVERY terminal exit that owed a settle. When the caller IS the
+# holder there is nothing to ask: the kernel refuses the probe's flock on the
+# same inode, and `busy` is the only answer it can print. The gate now hands
+# that answer in — guarded by the same dev/ino check `acquire_lock` uses, so a
+# holder of a heal-stranded corpse says nothing. `live` feeds the `crashed:` ->
+# failed flip, so the leg pins the decision on both faces: the precompute must
+# never launder a live runner into a dead one, and must never claim certainty
+# about a lock it does not hold.
+# ============================================================================
+def leg_xviii():
+    global GW
+    import fcntl as _fc
+    wc = wf.wfcommon
+    real_ls = wc.runner_lock_state
+    with TemporaryDirectory(prefix="sy342-138-xviii-") as td:
+        home = Path(td) / "home"
+        home.mkdir()
+        gw = GW = FakeGateway(home, verbs={"session.interrupt"})
+        gw.start_socket()
+
+        def drive(run, title, sid, held, reason="blocked by failed: nid"):
+            """One `_end_run_turns` over a terminal close, with `held` being the
+            real thing: this process flocks the run's own runner.lock. Inside
+            the same context, two reads of the SAME bytes — the probe's and the
+            precompute's — are what the leg compares decisions on."""
+            (run / "nodes").mkdir(parents=True, exist_ok=True)
+            seed_terminal(run, reason=reason)
+            gw.seed(sid, title, running=False,
+                    pending=[{"admission_id": f"a-{sid}", "status": "queued"}])
+            lock = run / "runner.lock"
+            fd = os.open(str(lock), os.O_CREAT | os.O_RDWR, 0o644)
+            if held:
+                _fc.flock(fd, _fc.LOCK_EX)      # HELD, as the runner holds it at
+            box = {"calls": []}                 # admission; else the lock is free
+
+            def spy_ls(r):
+                box["calls"].append(Path(str(r)))
+                return real_ls(r)
+            try:
+                with _env({"HERMES_HOME": str(home),
+                           "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
+                        wake_env(gw, home, wake=None), \
+                        patch.object(wc, "runner_lock_state", spy_ls), \
+                        patch.object(wf, "_LOCK_FD", fd if held else None):
+                    wf._end_run_turns(meta_for(run), why="fu4")
+                    box["gate_calls"] = len(box["calls"])
+                    box["probe_status"] = (wc.run_state(Path(run), telemetry=False)
+                                           or {}).get("status")
+                    box["pre_status"] = (wc.run_state(
+                        Path(run), telemetry=False,
+                        lock_state=("busy", {"probe": "self-held"}))
+                        or {}).get("status")
+            finally:
+                _fc.flock(fd, _fc.LOCK_UN)
+                os.close(fd)
+            box["events"] = settle_events(run)
+            box["queue"] = gw.live_queue(sid)
+            box["row_ended"] = gw.sessions[sid]["ended_at"] is not None
+            return box
+
+        run_a = Path(td) / "RUNFU4A"
+        title_a = f"wf:{run_a.name}:nid:K1#a0"
+        bx_a = drive(run_a, title_a, "k1", held=True)
+        check("(xviii) FU-4 RED on origin/main: the terminal gate spawned a lock-probe child to learn that the flock this process is itself holding is held — the self-held answer needs no probe",
+              bx_a["gate_calls"] == 0, f"probe_calls={bx_a['calls']}")
+        check("(xviii) FU-4: the decision the probe would have given is the decision the gate took — the terminal close was derived, the row settled through the one path, its queue drained",
+              bx_a["probe_status"] == bx_a["pre_status"] == "failed"
+              and len(bx_a["events"]) == 1
+              and bx_a["events"][0]["rows"] == [
+                  srow(title_a, True, "settled_after_dial", ["settled_after_dial"])]
+              and bx_a["queue"] == [],
+              f"bx={bx_a}")
+        run_b = Path(td) / "RUNFU4B"
+        bx_b = drive(run_b, f"wf:{run_b.name}:nid:K2#a0", "k2", held=False)
+        check("(xviii) FU-4: when this process does NOT hold the lock the gate asks — the probe lands on this run's lock path (gate_calls 1), and the settlement rides that face too (reversal ALWAYS-BUSY skips the probe on a lock it never held)",
+              bx_b["gate_calls"] == 1
+              and bx_b["calls"][0] == run_b
+              and len(bx_b["events"]) == 1 and bx_b["queue"] == [],
+              f"bx={bx_b}")
+        # The `live`-fed shape the bead named: a `crashed:` close flips to failed
+        # (terminal) ONLY while the runner is not live. Held → running → the gate
+        # stands off; free → flipped → the settle runs. The precompute may not
+        # move that line in either direction.
+        run_c = Path(td) / "RUNFU4C"
+        bx_c = drive(run_c, f"wf:{run_c.name}:nid:K3#a0", "k3", held=True,
+                     reason="crashed: signal 11")
+        check("(xviii) FU-4: a `crashed:` close with THIS runner holding the lock reads live, so the gate does NOT settle (B2: a live run's turns stand) and the precomputed read agrees with the probed one",
+              bx_c["events"] == [] and bx_c["row_ended"] is False
+              and bx_c["probe_status"] == bx_c["pre_status"] == "running"
+              and bx_c["gate_calls"] == 0,
+              f"bx={bx_c}")
+        run_d = Path(td) / "RUNFU4D"
+        bx_d = drive(run_d, f"wf:{run_d.name}:nid:K4#a0", "k4", held=False,
+                     reason="crashed: signal 11")
+        check("(xviii) FU-4: the same `crashed:` close with the lock FREE reads the flip (interrupted -> failed, terminal) and DOES settle — and on THAT face the precomputed 'busy' would have lied (it reads running, non-terminal), which is exactly why the answer is only handed in when the fd proves this process holds the lock",
+              bx_d["probe_status"] == "failed" and bx_d["pre_status"] == "running"
+              and len(bx_d["events"]) == 1 and bx_d["queue"] == []
+              and bx_d["gate_calls"] == 1,
+              f"bx={bx_d}")
+        # The invariant the whole precompute stands on, in the shipped source:
+        # no path leaves `_LOCK_FD` pointing at a flock it has released.
+        wsrc = (ROOT / "wf.py").read_text(encoding="utf-8")
+        orphans = []
+        i = -1
+        while True:
+            i = wsrc.find("fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)", i + 1)
+            if i < 0:
+                break
+            if "_LOCK_FD = None" not in wsrc[i:i + 200]:
+                orphans.append(wsrc[max(0, i - 120):i].count("\n"))
+        check("(xviii) FU-4: every unlock of `_LOCK_FD` in wf.py clears the global within its own block, so `_LOCK_FD is not None` means HELD — the fact the gate now acts on",
+              wsrc.count("fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)") >= 1
+              and orphans == [],
+              f"unlocks={wsrc.count('fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)')} orphan_lines={orphans}")
         gw.stop_socket()
 
 
@@ -1548,7 +1933,7 @@ def leg_wiring():
 if __name__ == "__main__":
     for leg in (leg_i, leg_ii, leg_iii, leg_iv, leg_v, leg_vi, leg_vii,
                 leg_viii, leg_ix, leg_x, leg_xi, leg_xii, leg_xiii,
-                leg_xiv, leg_wiring):
+                leg_xiv, leg_xv, leg_xvi, leg_xvii, leg_xviii, leg_wiring):
         try:
             leg()
         except AttributeError as exc:           # RED on origin/main, leg (ii)'s hook
