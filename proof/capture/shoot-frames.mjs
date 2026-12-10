@@ -38,17 +38,20 @@ const CH = process.env.CHROME || '/opt/hermes/tools/chromium-1254/chrome-linux64
 const D = { w: 1440, h: 1000 }
 export const FRAMES = [
   { frame: '01-fleet-dark.png', state: 'fleet', ...D, theme: 'dark',
-    notes: 'fleet landing, dark: census + hygiene pills, held/interrupted groups, record page for demo-hold' },
+    notes: 'fleet landing, dark: run-derived counts on the filter chips, held/interrupted/finished '
+      + 'groups with a failed row, the held row answering inline, composer tray held collapsed '
+      + '(CG-1/CG-2/CG-3/CG-4 fixture lap)' },
   { frame: '02-fleet-light.png', state: 'fleet', ...D, theme: 'light',
     notes: 'same fleet state under the RC11 light host vars (theme=light fixture override)' },
   { frame: '03-gate-held.png', state: 'gate-held', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'Asks pill opens the gate modal: question + enabled options, unanswered' },
+    notes: 'the held row Answer\u2026 control opens the gate modal OVER THE LANDING (no record '
+      + 'navigation): question + enabled options, unanswered (CG-1)' },
   { frame: '04-gate-answering.png', state: 'gate-answering', run: 'demo-hold', ...D, theme: 'dark', hang: true,
     notes: 'approve clicked with the gate door hanging: pending tier, options disabled while the POST is in flight' },
   { frame: '05-gate-answered-receipt.png', state: 'gate-answered', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'approve answered inline on the record page: receipt-in-place + ledger line' },
   { frame: '06-toast.png', state: 'toast', run: 'demo-hold', ...D, theme: 'dark',
-    notes: 'gate answered through the Asks modal: host.notify resume toast (fixture stand-in renders the plugin action row)' },
+    notes: 'gate answered through the row door: host.notify resume toast (fixture stand-in renders the plugin action row)' },
   { frame: '07-toast-click-through.png', state: 'toast-clicked', run: 'demo-hold', ...D, theme: 'dark',
     notes: 'toast action clicked: gateViewAction selects the run/gate and host.navigate records the hash' },
   { frame: '08-retry-before-inert.png', state: 'error', run: 'demo-hold', ...D, theme: 'dark',
@@ -82,11 +85,11 @@ export const FRAMES = [
   { frame: '22-reduced-motion.png', state: 'fleet', run: 'demo-steer', open: true, ...D, theme: 'dark', motion: 'reduce',
     notes: 'genuine reduced-motion rendering of the RUNNING scene (demo-steer record) under prefers-reduced-motion: reduce emulation: matchMedia true, admitted classes resolve to none — the calm render, pixels of its own; motion_probe carries the proof' },
   { frame: '23-fleet-640.png', state: 'fleet', w: 640, h: 1024, theme: 'dark',
-    notes: 'no-wrap band at 640' },
+    notes: 'no-wrap band at 640: rail tier — 13px two-line rows, no ledger, no provenance, count line instead of chips' },
   { frame: '24-fleet-720.png', state: 'fleet', w: 720, h: 1024, theme: 'dark',
-    notes: 'responsive band at 720' },
+    notes: 'responsive band at 720: compact tier — ledger as one 11px tabular value line, trailing ›, chips on one scroll line' },
   { frame: '25-fleet-792.png', state: 'fleet', w: 792, h: 1024, theme: 'dark',
-    notes: 'ding-width band at 792' },
+    notes: 'ding-width band at 792: compact tier at the dock width' },
   { frame: '26-graph-empty.png', state: 'fleet', run: 'demo-nograph', open: true, ...D, theme: 'dark',
     notes: 'record page for a run with no published graph: No graph yet' },
   { frame: 'fleet-filmstrip.png', state: 'fleet', w: 2400, h: 300, theme: 'dark', closest: true,

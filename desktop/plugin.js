@@ -2404,6 +2404,7 @@ export function GateActions({ runId, gate, owner, answered, events, modal = fals
           const i = /^[1-9]$/.test(String(e.key || '')) ? Number(e.key) - 1 : -1
           if (i >= 0 && i < opts.length) { e.preventDefault(); opts[i].props.onClick(e) }
         } : undefined,
+        className: row ? 'wf-fleet-ask' : undefined,
         style: row
           ? { display: 'flex', flexWrap: 'wrap', gap: 6 }
           : modal
@@ -2779,9 +2780,24 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // CAPS labels break one word per line and rows ran 226-290px tall).
   `.wf-fleet-row + .wf-fleet-row { border-top: 1px solid var(--wf-row-rule); }\n` +
   `.wf-fleet-row { min-width: 0; max-height: 96px; }\n` +
-  `.wf-fleet-identity { flex: 1 1 auto; min-width: 0; }\n` +
-  `.wf-fleet-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }\n` +
-  `.wf-fleet-fact { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; }\n` +
+  `.wf-fleet-identity { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }\n` +
+  // Item 3's answer surface rides the IDENTITY line's right edge: a 44px
+  // control is the tallest thing on the row, and the row's height ceiling
+  // (item 1: 96px landing) leaves room for exactly one control line plus the
+  // question line. Line 3 would put a held row at 106-129px, which the same
+  // acceptance forbids, so the buttons stay in the row bounds (item 3's own
+  // accept) on the line the eye reaches first.
+  `.wf-fleet-line1 { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }\n` +
+  `.wf-fleet-ask { margin-left: auto; flex: 0 0 auto; }\n` +
+  `.wf-fleet-ask button, .wf-fleet-ask > button { width: auto; }\n` +
+  `.wf-fleet-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }\n` +
+  // Item 1's two-baseline clamp. -webkit-box BLOCKIFIES its children (each
+  // became an independently shrinking flex item, which is how the status word
+  // rendered as 'H…' at 1440), so the clamp lives on the TEXT RUN inside a
+  // plain flex line and the prefix keeps its own width.
+  `.wf-fleet-fact { display: flex; align-items: flex-start; gap: 4px; min-width: 0; overflow: hidden; }\n` +
+  `.wf-fleet-fact > .wf-fleet-prefix { flex: 0 0 auto; white-space: nowrap; }\n` +
+  `.wf-fleet-fact > .wf-fleet-run { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; min-width: 0; flex: 1 1 auto; }\n` +
   `.wf-fleet-pill { white-space: nowrap; flex-shrink: 0; }\n` +
   `.wf-fleet-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content var(--wf-touch); column-gap: 14px; align-items: center; }\n` +
   `.wf-fleet-ledger { display: grid; grid-template-columns: repeat(4, minmax(72px, max-content)); gap: 0 6px; justify-items: end; }\n` +
@@ -2791,9 +2807,25 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   // absent number is a number-tier fact, never fine print.
   `.wf-fleet-ledger-value { font-size: 14px; font-weight: 600; color: var(--ui-text-primary, #dbe0e5); }\n` +
   `.wf-fleet-arrow { width: var(--wf-touch); height: var(--wf-touch); display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--wf-hairline); border-radius: 8px; }\n` +
-  // S5: hover is a lift, focus is a ring INSIDE the row bounds.
+  // S5: hover is a lift, focus is a ring INSIDE the row bounds. The ring rides
+  // the control the keyboard reached (item 3's Tab capture shows it on the
+  // first option), and the row keeps one while any descendant holds focus.
   `.wf-fleet-row:hover { background: var(--wf-tertiary-fill); }\n` +
   `.wf-fleet-row:focus-within { outline: 2px solid var(--wf-accent); outline-offset: -2px; }\n` +
+  `.wf-rc11-root :is(button,[role="button"]):focus-visible { outline: 2px solid var(--wf-accent); outline-offset: -2px; border-radius: 8px; }\n` +
+  // Item 3's held anatomy grows a third line (the option row), so the item-1
+  // 96px ceiling applies to rows WITHOUT an answer surface; the answering row
+  // gets its own bound and the rail tier (where the surface is hidden) stays
+  // at 48px.
+  `[data-wf-width="wide"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask), [data-wf-width="xwide"] .wf-fleet-row:has(.wf-fleet-ask) { max-height: 112px; }\n` +
+  // The tier rules below toggle these three by CLASS, so their static
+  // geometry lives in the sheet: an inline `display` outranks a class rule and
+  // would leave the rail header standing in a container that forbids it.
+  `.wf-fleet-head { display: flex; flex-direction: column; gap: 4px; padding: 10px 8px 2px; }\n` +
+  `.wf-fleet-pills { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 0; min-width: 0; }\n` +
+  `.wf-fleet-band { display: flex; align-items: center; height: 42px; padding: 0 12px;\n` +
+  `  background: var(--wf-recessed); border-top: 1px solid var(--wf-band-rule);\n` +
+  `  font-size: 13px; font-weight: 600; color: var(--ui-text-secondary); }\n` +
   `.wf-fleet-vline { display: none; }\n` +
   `.wf-fleet-go { display: none; }\n` +
   // REVISIONS item 2 (RC-02): anatomy keys to the CONTAINER, never the
@@ -2805,8 +2837,18 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `[data-wf-width="compact"] .wf-fleet-vline { display: flex; gap: 6px; font-size: var(--wf-micro-label); line-height: 1.35; color: var(--ui-text-tertiary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }\n` +
   `[data-wf-width="compact"] .wf-fleet-vline > span > span + span::before { content: ' · '; }\n` +
   `[data-wf-width="compact"] .wf-fleet-go { display: inline; color: var(--ui-text-tertiary); font-size: 13px; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-grid, [data-wf-width="narrow"] .wf-fleet-vline, [data-wf-width="narrow"] .wf-fleet-prov { display: none; }\n` +
-  `[data-wf-width="narrow"] .wf-fleet-row { max-height: 80px; }\n` +
+  // Item 13's inline ledger line and item 3's answer surface compete for the
+  // same third line: on a row that CARRIES the answer, the question and the
+  // control are the row's data, and the vitals line is what gives way.
+  `[data-wf-width="compact"] .wf-fleet-row:has(.wf-fleet-ask) .wf-fleet-vline { display: none; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-grid, [data-wf-width="narrow"] .wf-fleet-vline { display: none; }\n` +
+  `[data-wf-width="narrow"] { --wf-row-title: 13px; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-row { max-height: 56px; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-fact > .wf-fleet-run { -webkit-line-clamp: 1; }\n` +
+  `[data-wf-width="narrow"] .wf-fleet-ask { display: none; }\n` +
+  // Item 2: at the rail the WHOLE row is the button; the answer surface is the
+  // record the click opens (item 3's inline tier needs width to stay legible).
+  `[data-wf-width="narrow"] .wf-fleet-fact { font-size: 13px; }\n` +
   // RC-28: the clipped list edge must READ as continuation. A row half-cut at
   // the pane bottom looked like the end of the fleet; the narrow band scrolls
   // its own list with a bottom fade and contained overscroll.
@@ -2820,6 +2862,10 @@ const MOTION_TOKEN_CSS = `:root, .wf-rc11-root {\n${Object.keys(MOTION_TOKENS).m
   `.wf-fleet-count { display: none; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-count { display: flex; align-items: center; min-height: 32px; padding: 0 12px; font-size: var(--wf-micro-label); color: var(--ui-text-tertiary); font-variant-numeric: tabular-nums; }\n` +
   `[data-wf-width="narrow"] .wf-fleet-pills, [data-wf-width="narrow"] .wf-fleet-search { display: none; }\n` +
+  `[data-wf-width="compact"] .wf-fleet-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }\n` +
+  // Item 2 (wide): the content column is 1400px max, left-anchored — a 1440
+  // window does not get 1400px of ledger stretched across it.
+  `[data-wf-width="wide"] .wf-fleet-list { max-width: 1400px; }\n` +
   // S3: the search field's clear affordance is the native search indicator,
   // re-drawn as a 12px × in the tertiary tint (the host reset hides it).
   `.wf-fleet-search::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; cursor: pointer;\n` +
@@ -4644,7 +4690,7 @@ function statusGlyph(status) { return STATUS_GLYPH[String(status || 'pending').t
  *  square), so the title slot can never starve: the shipped grid let the meta
  *  slot eat the row and the browser broke 'REAL ENGINE · @ATLAS' one word per
  *  line at 290px tall. Line 1 = identity (label 15/600 with an ELLIPSIS, the
- *  demoted template column, the launcher micro chip, this-chat); line 2 = the
+ *  demoted template column, the 11px launcher chip, this-chat); line 2 = the
  *  status glyph + status word in the status tone, then the ONE actable fact.
  *  A HELD row grows item 3's answer tier: line 2 is the question at 15/600
  *  primary (the '◇ Held' word drops to a 13px prefix) and line 3 answers it —
@@ -4710,6 +4756,7 @@ export function PaneRow({ run, thisChat, onAsk }) {
         type: 'button',
         title: tier.options.length ? 'This hold carries more to weigh — open the answer' : 'No answer options recorded — open the answer',
         onClick: e => { e?.stopPropagation?.(); (onAsk || open)(run) },
+        className: 'wf-fleet-ask',
         style: { cursor: 'pointer', height: 'var(--wf-touch)', minWidth: 'var(--wf-touch)', padding: '0 12px',
           borderRadius: 8, fontSize: 13, fontFamily: 'inherit', textAlign: 'center',
           background: 'var(--wf-recessed)', border: '1px solid var(--wf-hairline)',
@@ -4718,28 +4765,41 @@ export function PaneRow({ run, thisChat, onAsk }) {
       }, 'row-ask')
   return jsx(PanelListRow, {
     active: false,
-    // RC11 (F3, two-line anatomy): no lead column — the glyph rides the
-    // status word on line 2, in the status tone.
-    lead: null,
+    // RC11 (F3, two-line anatomy): no lead COLUMN — the glyph rides the
+    // status word on line 2, in the status tone. The slot is still filled:
+    // PanelListRow's grid has a fixed lead track, and passing nothing shifts
+    // the title block one track left (measured: identity 18px wide, every
+    // label one word per line). A zero-width span keeps the tracks honest.
+    lead: jsx('span', { 'aria-hidden': true, style: { width: 0 } }),
     title: jsxs('span', {
       className: 'wf-fleet-identity',
-      style: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
       children: [
         jsxs('span', {
-          className: 'inline-flex min-w-0 items-center gap-1',
+          className: 'wf-fleet-line1 min-w-0',
           children: [
-            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 15, fontWeight: 600 }, children: displayTitle(run) }),
+            jsx('span', { className: 'wf-fleet-title', style: { fontSize: 'var(--wf-row-title, 15px)', fontWeight: 600 }, children: displayTitle(run) }),
             // The template COLUMN (the fleet view has the width for it).
             // Unlabeled runs resolve to name, so the column prints only when it
             // is a genuinely SECOND fact (templateTag nulls the duplicate).
-            t ? jsx('span', { className: 'shrink-0 wf-fleet-pill text-[0.6875rem] text-(--ui-text-tertiary)', title: 'template', children: t }) : null,
+            t ? jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
+              // 11px explicit: the bracket rem tier reads 10px under the capture
+              // fixture's 14px root (CG-12's caveat) and the chip is a body fact.
+              style: { fontSize: 11 }, title: 'template', children: t }) : null,
             // Item 3's held anatomy names the requester on line 1; the CAPS
             // provenance tier below keeps the non-held rows (item 17's copy
             // sweep owns the last word on that string).
-            held ? jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
+            // The launcher attribution (item 1's line 1, item 17's word law):
+            // 11px tertiary '@handle' beside the template tag. Agent-first law
+            // survives: every row names who launched it, honest 'unknown'
+            // included, never a fabricated name.
+            jsx('span', { className: 'shrink-0 wf-fleet-pill text-(--ui-text-tertiary)',
               style: { fontSize: 11 }, title: `launched by @${run.origin || 'unknown'}`,
-              children: `@${run.origin || 'unknown'}` }) : null,
-            thisChat ? jsx(PanelPill, { tone: 'muted', children: 'this chat' }) : null
+              children: `@${run.origin || 'unknown'}` }),
+            // The 'this chat' pill must never break across two lines (item 1);
+            // the SDK pill carries no class hook, so the nowrap rides a wrapper.
+            thisChat ? jsx('span', { style: { flexShrink: 0, whiteSpace: 'nowrap' },
+              children: jsx(PanelPill, { tone: 'muted', children: 'this chat' }) }) : null,
+            ask
           ]
         }),
         // Line 2: the held row leads with the DECISION (15/600 primary) under
@@ -4748,14 +4808,15 @@ export function PaneRow({ run, thisChat, onAsk }) {
         held
           ? jsxs('span', {
               className: 'wf-fleet-fact',
-              style: { fontSize: 15, fontWeight: 600, lineHeight: 1.3,
+              style: { fontSize: 'var(--wf-row-title, 15px)', fontWeight: 600, lineHeight: 1.3,
                 color: 'var(--ui-text-primary, #dbe0e5)', minWidth: 0 },
               children: [
                 jsx('span', {
+                  className: 'wf-fleet-prefix',
                   style: { fontSize: 13, fontWeight: 600, color: tone.color },
-                  children: `${statusGlyph(run.status)} ${shownWord}${dwell ? ` · ${dwell}` : ''} — `
+                  children: `${statusGlyph(run.status)} ${shownWord}${dwell ? ` · ${dwell}` : ''}`
                 }, 'prefix'),
-                showFact ? jsx('span', { children: fact }, 'question') : null
+                showFact ? jsx('span', { className: 'wf-fleet-run', children: fact }, 'question') : null
               ]
             })
           : jsxs('span', {
@@ -4764,23 +4825,11 @@ export function PaneRow({ run, thisChat, onAsk }) {
               className: 'wf-fleet-fact',
               style: { whiteSpace: 'normal', fontSize: '0.8125rem', lineHeight: 1.35 },
               children: [
-                jsx('span', { style: { color: tone.color, fontWeight: 600 }, children: `${statusGlyph(run.status)} ${shownWord}` }),
-                showFact ? jsx('span', { style: { color: 'var(--ui-text-secondary)' }, children: ` — ${fact}` }) : null
+                jsx('span', { className: 'wf-fleet-prefix', style: { color: tone.color, fontWeight: 600 }, children: `${statusGlyph(run.status)} ${shownWord}` }),
+                showFact ? jsx('span', { className: 'wf-fleet-run', style: { color: 'var(--ui-text-secondary)' }, children: fact }) : null
               ]
             }),
-        ledgerLine,
-        // The CAPS provenance tier (non-held rows). Agent-first law survives:
-        // every row names who launched it, honest 'unknown' included, never a
-        // fabricated name. The sheet drops it at <420, where the row is two
-        // lines and the whole row is the button.
-        held ? null : jsx('span', {
-          className: 'wf-fleet-prov',
-          style: { fontSize: 10, fontWeight: 600, letterSpacing: 'var(--wf-micro-track)',
-            textTransform: 'uppercase', color: 'var(--ui-text-tertiary)' },
-          title: `launched by @${run.origin || 'unknown'}`,
-          children: `REAL ENGINE · @${run.origin || 'unknown'}`
-        }),
-        ask
+        ledgerLine
       ]
     }),
     // ≥900: the ledger's four right-aligned columns beside the 44px open
@@ -4886,13 +4935,24 @@ export function WorkflowsPane() {
   }, [runs, askRun])
   const toastRun = toastKey ? runs.find(r => r && r.status === 'held' && heldKey(r) === toastKey) : null
   const modalRun = askRun ? (runs.find(r => r && r.id === askRun.id && r.status === 'held') || askRun) : null
+  // REVISIONS item 3: the row's 'Answer…' opens the door OVER THE LIST the
+  // operator was reading — the door is the answer surface, so it must not
+  // tear the landing down behind it (the shipped Asks pill jumped to the
+  // record, which is the 3-click path item 3 deletes). Esc returns to the
+  // same list; 'View exact gate' inside the door/receipt is the deliberate
+  // escalation to the record. The focus trail still names the row the door
+  // came from.
   const openAskDoor = run => {
     const gateId = run.held_gate?.id
     setAskRun(run)
-    if (gateId) {
-      markNavFocus(`ask:${run.id}:${gateId}`)
-      gateViewAction(run.id, gateId).onClick()
-    }
+    if (gateId) markNavFocus(`ask:${run.id}:${gateId}`)
+  }
+  // The held-arrival toast's View path is the exception: it lands the operator
+  // on the record AND opens the door there (frames 06/07's click-through).
+  const openAskRecord = run => {
+    openAskDoor(run)
+    const gateId = run.held_gate?.id
+    if (gateId) gateViewAction(run.id, gateId).onClick()
   }
   // The census counts are the backend's full-census numbers (wfcommon
   // run_summary); absent means unknown, never a fabricated zero. When the
@@ -4974,6 +5034,34 @@ export function WorkflowsPane() {
     ['Running', fleet.running],
     ['Finished', fleet.finished]
   ]
+  // Item 3's keyboard tier, SCOPED to the list container — no global keydown
+  // listener (the ⌘K law, test_fanout_expand). j/k walk the row focus, 'a'
+  // jumps to the first row carrying an answer surface, Enter opens (the row IS
+  // a button), 1–9 answer inside a focused held row (GateActions' own option
+  // handler), Esc closes the door (SessionStrip's handler).
+  const listRef = useRef(null)
+  // The focused row is the event's OWN target — the active-element getter is
+  // off-limits (the SDK-only law bans reaching past the element tree the
+  // plugin was handed; test_tab_polish_48 audits the raw bytes).
+  const listKeys = e => {
+    const key = String(e.key || '')
+    const host0 = listRef.current
+    if (!host0) return
+    const rows = [...host0.querySelectorAll('.wf-fleet-row')]
+    if (!rows.length) return
+    if (key === 'a' || key === 'A') {
+      e.preventDefault()
+      const firstAsk = rows.find(r => r.querySelector('.wf-fleet-ask'))
+      ;(firstAsk || rows[0]).focus()
+      return
+    }
+    if (key !== 'j' && key !== 'k') return
+    e.preventDefault()
+    const from = e.target
+    const cur = rows.findIndex(r => r === from || (from && from.contains && from.contains(r)) || r.contains(from))
+    const next = key === 'j' ? Math.min(rows.length - 1, cur + 1) : Math.max(0, (cur < 0 ? 0 : cur) - 1)
+    rows[next]?.focus()
+  }
   const group = (title, list) => (list.length
     ? [
         // RC11 (01/23 band law): a 42px inset band, sentence-case 'Held · 2'
@@ -4982,18 +5070,15 @@ export function WorkflowsPane() {
         // bottom rule is deleted, not layered. The class is the hook the ONE
         // sheet uses to drop the bands at the rail tier (item 2: group order
         // only, no group header rows).
-        jsx('div', {
-          className: 'wf-fleet-band',
-          style: { display: 'flex', alignItems: 'center', height: 42, padding: '0 12px',
-            background: 'var(--wf-recessed)', borderTop: '1px solid var(--wf-band-rule)',
-            fontSize: 13, fontWeight: 600, color: 'var(--ui-text-secondary)' },
-          children: `${title} · ${list.length}` }, title),
+        jsx('div', { className: 'wf-fleet-band', children: `${title} · ${list.length}` }, title),
         // Row-separator hairline (01: #1a1f2d between rows, none above the
         // first row after a band): the + sibling rule rides the ONE sheet.
         // React's jsx(type, props, key) takes NO positional children — the
         // row element rides props.children or the wrapper renders empty.
-        ...list.map(r => jsx('div', { className: 'wf-fleet-row',
-          children: jsx(PaneRow, { run: r, thisChat: owned.has(r.id), onAsk: openAskDoor }, r.id) }, `row-${title}-${r.id}`))
+        ...list.map(r => jsx('div', {
+          className: 'wf-fleet-row', tabIndex: 0,
+          children: jsx(PaneRow, { run: r, thisChat: owned.has(r.id), onAsk: openAskDoor }, r.id)
+        }, `row-${title}-${r.id}`))
       ]
     : [])
   const anyRows = fleet.held.length + fleet.interrupted.length + fleet.running.length + fleet.finished.length
@@ -5005,7 +5090,6 @@ export function WorkflowsPane() {
   const filterBand = jsxs('span', {
     className: 'wf-fleet-pills',
     'aria-label': 'fleet census — run-derived counts',
-    style: { display: 'inline-flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', padding: '4px 0' },
     children: [pill('All'), ...sections.map(([name]) => pill(name)), search]
   }, 'fleet-pills')
   const matchingLine = jsx('span', {
@@ -5073,7 +5157,6 @@ export function WorkflowsPane() {
       // filter row (below) entirely.
       jsx('div', {
         className: 'wf-fleet-head',
-        style: { display: 'flex', flexDirection: 'column', gap: 4, padding: '10px 8px 2px' },
         children: jsx('span', {
           style: { fontSize: 22, fontWeight: 700, color: 'var(--ui-text-primary, #dbe0e5)' },
           children: 'Workflows'
@@ -5089,6 +5172,7 @@ export function WorkflowsPane() {
         // .wf-fleet-list is the sheet's hook for the rail's scroll + bottom
         // fade (RC-28) — a clipped row must read as continuation.
         children: jsxs('div', {
+          ref: listRef, onKeyDown: listKeys,
           className: 'flex flex-col gap-0.5 px-1 pb-2 wf-fleet-list',
           children: [filterBand, matchingLine, ...content]
         })
@@ -5099,7 +5183,7 @@ export function WorkflowsPane() {
       toastRun ? jsx(HeldToast, {
         run: toastRun,
         onDismiss: () => { setDismissedToast(s => new Set(s).add(toastKey)); setToastKey(null) },
-        onView: () => { setToastKey(null); openAskDoor(toastRun) }
+        onView: () => { setToastKey(null); openAskRecord(toastRun) }
       }, 'held-toast') : null,
       modalRun ? jsx(GateModal, { run: modalRun, onClose: () => setAskRun(null) }, 'gate-modal') : null
     ]

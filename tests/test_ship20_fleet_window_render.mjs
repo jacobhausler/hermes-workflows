@@ -100,7 +100,7 @@ assert.ok(!/\bUnowned\b|\bLive ·|\bAsks ·/.test(t), 'no second census grammar 
 const door = buttons(pane).find(b => String(b.props.children) === 'Answer…')
 assert.ok(door, 'the held row carries its answer door (one click, in the row)')
 door.props.onClick({ stopPropagation: () => {} })
-assert.deepEqual(sdkMod.NAVIGATIONS, ['/workflows'], 'the door selects the record it answers')
+assert.deepEqual(sdkMod.NAVIGATIONS, [], 'the row door opens OVER THE LANDING — no record navigation (item 3)')
 assert.match(t, /Held · 1/, 'RC11 (01/23 band law): the held decision renders under the sentence-case group band (pills 1:1 with sections)')
 
 // -- 3. cold mount: unknown data answers 'runs unknown', zero fabricated ------

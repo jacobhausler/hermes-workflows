@@ -24,42 +24,104 @@ export const LIST_EXTRA = {
   runs: [
     {
       id: 'demo-fan24', name: 'demo-fan24', status: 'done', terminal: true,
-      runner_live: false, started: null, owner: { session_id: 'chat:demo-fan24-owner' },
+      runner_live: false, started: T - 10800, owner: { session_id: 'chat:demo-fan24-owner' },
       nodes_done: 3, nodes_skipped: 0, nodes_total: 3, updated: T + 5,
-      description: 'RC11 capture fixture — 24-item directive fanstrip',
+      description: 'Nightly lane review — 24-item directive fanstrip',
       owner_profile: 'gault',
+      metrics: { tokens_in: 12400000, tokens_out: 640000, api_calls: 182, tool_calls: 96,
+        cost: 3.42, last_activity: T - 900 },
       runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: 'f0123456789abcde' }
     },
     {
+      id: 'demo-crash', name: 'demo-crash', status: 'failed', terminal: true,
+      runner_live: false, started: T - 4200, owner: { session_id: 'chat:demo-crash-owner' },
+      nodes_done: 1, nodes_skipped: 0, nodes_total: 4, updated: T + 1,
+      description: 'Ingest sweep failed on the enrich node',
+      owner_profile: 'quill',
+      // CG-3 (WORKLIST §4): the pack had no failed row, so the red '!' tier was
+      // unprovable on every fleet frame. One terminal failure with its own
+      // reason line and its own magnitudes.
+      metrics: { tokens_in: 300000, tokens_out: 9000, api_calls: 7, tool_calls: 2,
+        cost: 0.04, last_activity: T - 900 },
+      runner_exit: { reason: 'child agent died mid-node (exit 137)',
+        at: '2026-12-05T20:00:00+00:00', graph_fingerprint: '9f8e7d6c5b4a3928' }
+    },
+    {
       id: 'demo-sparse12', name: 'demo-sparse12', status: 'held', terminal: false,
-      runner_live: true, started: null, owner: { session_id: 'chat:demo-sparse12-owner' },
+      runner_live: true, started: T - 5400, owner: { session_id: 'chat:demo-sparse12-owner' },
       nodes_done: 6, nodes_skipped: 2, nodes_total: 12, updated: T + 4,
-      description: 'RC11 capture fixture — twelve-node tone sweep',
+      description: 'Twelve-node tone sweep — held at the merge gate',
       owner_profile: 'birgit',
+      // CG-4: seeded magnitudes (cost 0 over recorded activity is the
+      // seat-billed specimen — the ledger must read 'included', never '—').
+      metrics: { tokens_in: 4100000, tokens_out: 210000, api_calls: 63, tool_calls: 31,
+        cost: 0, last_activity: T - 45 },
       held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'], context: 'Sparse-tier remedy specimen: all twelve nodes earn Complete tier.' }
     },
     {
       id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false,
-      runner_live: true, started: null, owner: { session_id: 'chat:demo-steer-owner' },
+      runner_live: true, started: T - 1800, owner: { session_id: 'chat:demo-steer-owner' },
       nodes_done: 1, nodes_skipped: 0, nodes_total: 2, updated: T + 3,
-      description: 'RC11 capture fixture — steer ledger',
-      owner_profile: 'nynaeve'
+      description: 'Composer steer ledger — tune pass running',
+      owner_profile: 'nynaeve',
+      metrics: { tokens_in: 18000000, tokens_out: 1200000, api_calls: 154, tool_calls: 88,
+        cost: 12.08, last_activity: T - 12 }
     },
     {
       id: 'demo-stale', name: 'demo-stale', status: 'interrupted', terminal: false,
-      runner_live: false, started: null, owner: { session_id: 'chat:demo-stale-owner' },
+      runner_live: false, started: T - 7200, owner: { session_id: 'chat:demo-stale-owner' },
       nodes_done: 2, nodes_skipped: 0, nodes_total: 4, updated: T + 2,
-      description: 'RC11 capture fixture — runner stale mid-run',
-      owner_profile: 'lan'
+      description: 'Runner died mid-run — two nodes ended, two never launched',
+      owner_profile: 'lan',
+      metrics: { tokens_in: 900000, tokens_out: 40000, api_calls: 21, tool_calls: 9,
+        cost: 0.31, last_activity: T - 5400 }
     },
     {
       id: 'demo-nograph', name: 'demo-nograph', status: 'done', terminal: true,
       runner_live: false, started: null, owner: null,
       nodes_done: 0, nodes_skipped: 0, nodes_total: 0, updated: T + 1,
-      description: 'RC11 capture fixture — no graph published',
+      description: 'Published nothing — the no-graph specimen keeps no metrics',
       runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: '0123456789abcdef' }
     }
   ]
+}
+
+// CG-4 (WORKLIST §4): the GENERATED payload rows arrive with an empty metric
+// block, so the ledger's value tier — and the exact-vs-illustrative split the
+// deck's own frames depend on — never renders. LIST_PATCH overlays
+// seeded facts onto the generated rows BY ID at boot (payloads.mjs is a baked
+// artifact and stays byte-exact); the values are fixture vocabulary, the same
+// kind as the invented session ids the bake already carries.
+export const LIST_PATCH = {
+  'demo-hold': {
+    started: T - 7200,
+    description: 'Isolated review workflow — held at the sign-off gate',
+    metrics: { tokens_in: 18000000, tokens_out: 1200000, api_calls: 154, tool_calls: 71,
+      cost: 0, last_activity: T - 90 }
+  },
+  'demo-incident': {
+    started: T - 6600,
+    description: 'Failed on the reconcile node — blocked downstream',
+    metrics: { tokens_in: 2600000, tokens_out: 130000, api_calls: 44, tool_calls: 18,
+      cost: 1.05, last_activity: T - 1800 }
+  },
+  'demo-budge': {
+    started: T - 3600,
+    description: 'Closed at the budget cap — partial',
+    metrics: { tokens_in: 7400000, tokens_out: 380000, api_calls: 121, tool_calls: 60,
+      cost: 24.00, last_activity: T - 600 }
+  },
+  'demo-scan': {
+    started: T - 10800,
+    description: 'Inventory scan — finished with no metrics published',
+    metrics: {}
+  },
+  'demo-archive': {
+    started: T - 86400,
+    description: 'Nightly archive pass — finished',
+    metrics: { tokens_in: 1500000, tokens_out: 70000, api_calls: 28, tool_calls: 12,
+      cost: 0.62, last_activity: T - 82800 }
+  }
 }
 
 const node = (id, status, after) => ({ type: 'agent', status, after: after || undefined,
@@ -69,10 +131,10 @@ export const DETAILS_EXTRA = {
   'demo-fan24': {
     id: 'demo-fan24', name: 'demo-fan24', status: 'done', terminal: true, runner_live: false,
     started: null, owner: { session_id: 'chat:demo-fan24-owner' }, nodes_done: 3, nodes_skipped: 0,
-    nodes_total: 3, updated: T + 5, description: 'RC11 capture fixture — 24-item directive fanstrip',
+    nodes_total: 3, updated: T + 5, description: 'Nightly lane review — 24-item directive fanstrip',
     owner_profile: 'gault',
     runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: 'f0123456789abcde' },
-    graph: { name: 'demo-fan24', description: 'RC11 capture fixture — 24-item directive fanstrip',
+    graph: { name: 'demo-fan24', description: 'Nightly lane review — 24-item directive fanstrip',
       nodes: [
         { id: 'brief', type: 'agent', goal: 'Brief the board TELEMETRY-EMIT' },
         { id: 'fan', type: 'agent', after: ['brief'], goal: 'Review every lane TELEMETRY-EMIT', fanout: { items: 24 } },
@@ -92,10 +154,10 @@ export const DETAILS_EXTRA = {
   'demo-sparse12': {
     id: 'demo-sparse12', name: 'demo-sparse12', status: 'held', terminal: false, runner_live: true,
     started: null, owner: { session_id: 'chat:demo-sparse12-owner' }, nodes_done: 6, nodes_skipped: 2,
-    nodes_total: 12, updated: T + 4, description: 'RC11 capture fixture — twelve-node tone sweep',
+    nodes_total: 12, updated: T + 4, description: 'Twelve-node tone sweep — held at the merge gate',
     owner_profile: 'birgit',
     held_gate: { id: 'merge', question: 'Merge the sweep after review?', options: ['approve', 'hold'], context: 'Sparse-tier remedy specimen: all twelve nodes earn Complete tier.' },
-    graph: { name: 'demo-sparse12', description: 'RC11 capture fixture — twelve-node tone sweep',
+    graph: { name: 'demo-sparse12', description: 'Twelve-node tone sweep — held at the merge gate',
       nodes: [
         { id: 'intake', type: 'agent', goal: 'Take in the order book TELEMETRY-EMIT' },
         { id: 'triage', type: 'agent', after: ['intake'], goal: 'Triage the queue TELEMETRY-EMIT' },
@@ -129,9 +191,9 @@ export const DETAILS_EXTRA = {
   'demo-steer': {
     id: 'demo-steer', name: 'demo-steer', status: 'running', terminal: false, runner_live: true,
     started: null, owner: { session_id: 'chat:demo-steer-owner' }, nodes_done: 1, nodes_skipped: 0,
-    nodes_total: 2, updated: T + 3, description: 'RC11 capture fixture — steer ledger',
+    nodes_total: 2, updated: T + 3, description: 'Composer steer ledger — tune pass running',
     owner_profile: 'nynaeve',
-    graph: { name: 'demo-steer', description: 'RC11 capture fixture — steer ledger',
+    graph: { name: 'demo-steer', description: 'Composer steer ledger — tune pass running',
       nodes: [
         { id: 'plan', type: 'agent', goal: 'Plan the pass TELEMETRY-EMIT' },
         { id: 'tune', type: 'agent', after: ['plan'], goal: 'Tune the deck TELEMETRY-EMIT' }
@@ -148,9 +210,9 @@ export const DETAILS_EXTRA = {
   'demo-stale': {
     id: 'demo-stale', name: 'demo-stale', status: 'interrupted', terminal: false, runner_live: false,
     started: null, owner: { session_id: 'chat:demo-stale-owner' }, nodes_done: 2, nodes_skipped: 0,
-    nodes_total: 4, updated: T + 2, description: 'RC11 capture fixture — runner stale mid-run',
+    nodes_total: 4, updated: T + 2, description: 'Runner died mid-run — two nodes ended, two never launched',
     owner_profile: 'lan',
-    graph: { name: 'demo-stale', description: 'RC11 capture fixture — runner stale mid-run',
+    graph: { name: 'demo-stale', description: 'Runner died mid-run — two nodes ended, two never launched',
       nodes: [
         { id: 'fetch', type: 'agent', goal: 'Fetch the feed TELEMETRY-EMIT' },
         { id: 'index', type: 'agent', after: ['fetch'], goal: 'Index the corpus TELEMETRY-EMIT' },
@@ -170,9 +232,9 @@ export const DETAILS_EXTRA = {
   'demo-nograph': {
     id: 'demo-nograph', name: 'demo-nograph', status: 'done', terminal: true, runner_live: false,
     started: null, owner: null, nodes_done: 0, nodes_skipped: 0, nodes_total: 0, updated: T + 1,
-    description: 'RC11 capture fixture — no graph published',
+    description: 'Published nothing — no graph was recorded',
     runner_exit: { reason: 'done', at: '2026-12-05T20:00:00+00:00', graph_fingerprint: '0123456789abcdef' },
-    graph: { name: 'demo-nograph', description: 'RC11 capture fixture — no graph published', nodes: [] },
+    graph: { name: 'demo-nograph', description: 'Published nothing — no graph was recorded', nodes: [] },
     nodes: {},
     events: [{ ts: '2026-12-05T20:00:00+00:00', event: 'run.started' }],
     gate: null, metrics: {}

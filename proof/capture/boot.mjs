@@ -9,13 +9,22 @@ import { mount, schedule } from './stubs/react.mjs'
 import { jsx, jsxs } from 'react/jsx-runtime'
 import plugin from '../../desktop/plugin.js'
 import { LIST as GEN_LIST, EMPTY_LIST, DETAILS as GEN_DETAILS, FOCUS } from './mock/payloads.mjs'
-import { LIST_EXTRA, DETAILS_EXTRA } from './mock/extra.mjs'
+import { LIST_EXTRA, DETAILS_EXTRA, LIST_PATCH } from './mock/extra.mjs'
 
 // Handwritten runs (mock/extra.mjs) ride beside the generated ones so the
 // frame states (24-item fanstrip, 12-node sweep, steer ledger, stale runner,
 // no-graph specimen) render against the shipped read-model shapes.
-const LIST = { runs: [...GEN_LIST.runs, ...LIST_EXTRA.runs] }
-const DETAILS = { ...GEN_DETAILS, ...DETAILS_EXTRA }
+//
+// CG-4 (WORKLIST §4): the bake ships an empty metric block, so the ledger's
+// value tier never renders. LIST_PATCH overlays seeded magnitudes onto the
+// generated rows by id — payloads.mjs is a baked artifact and stays byte-exact;
+// the patch is the fixture's own seam.
+const patchRow = r => (r && LIST_PATCH[r.id] ? { ...r, ...LIST_PATCH[r.id] } : r)
+const LIST = { runs: [...GEN_LIST.runs.map(patchRow), ...LIST_EXTRA.runs] }
+const DETAILS = {
+  ...Object.fromEntries(Object.entries(GEN_DETAILS).map(([k, v]) => [k, patchRow(v)])),
+  ...DETAILS_EXTRA
+}
 
 const q = new URLSearchParams(location.search)
 const state = q.get('state') || 'fleet'
@@ -175,8 +184,13 @@ const nodePill = id => app.querySelector(`[data-node="${id}"] button[data-graph-
 // pixels of its own. The retry transition rides the record (the driver sends
 // ?open=1 for that frame), where the chip's disappearance is a visible delta.
 const NO_ROW = ['empty', 'skeleton', 'error', 'directive', 'inchat-expanded', 'fanstrip']
+// CG-1: the gate/toast frames are LANDING frames with a door over them (their
+// targets show the fleet behind the scrim, not a record). The row click that
+// opens a record belongs to the frames whose target IS a record.
+const DOOR_STATES = ['gate-held', 'gate-answering', 'toast']
 function stage () {
   if (NO_ROW.includes(state)) return
+  if (DOOR_STATES.includes(state)) return
   // RC11 re-roll (cause 1): fleet-state frames capture the LANDING with no
   // selection — the record is opened only by deliberate navigation, which the
   // shot map marks with ?open=1 (frames 13/16/19/26 show a record on purpose).
@@ -194,20 +208,43 @@ function expandFan () {
     throw new Error('fixture: no fan-out disclosure control')
   }
 }
-function openAsks () {
-  const b = btnMatching(/^Asks\b/)
-  if (!b) throw new Error('fixture: no Asks pill on the hygiene strip')
-  b.click()
+// CG-1 (WORKLIST §4): the Asks pill is gone (REVISIONS item 9 deleted the
+// hygiene strip) and the answer surface moved INTO the held row. The driver
+// therefore opens the door the operator uses: a gate with context or a 4th
+// option answers through the row's 'Answer…' control; a ≤3-option gate without
+// context answers on its inline option buttons.
+function openAskDoor () {
+  const door = btnMatching(/^Answer\b/)
+  if (!door) throw new Error('fixture: no answer door on the held row')
+  door.click()
 }
 function clickAnswer () {
-  const b = btnLabeled('approve')
+  // Option labels are the recorded strings on the door/record tiers, and the
+  // row tier sentence-cases them (item 3): match either shape, first option
+  // wins, and fail loudly when no approve control exists at all.
+  const b = [...app.querySelectorAll('button')]
+    .find(x => /^approve\b/i.test(x.textContent.trim()) || /\bApprove\b/.test(x.textContent.trim()))
   if (!b) throw new Error('fixture: approve option not on screen')
   b.click()
 }
+// CG-9 / CG-2: the TRAY header disclosure is the tray. The old step hit the
+// Pill disclosure ('Expand the node strip'), which never opened the tray, so
+// frame 17 proved nothing and the fleet frames kept the strip in whatever
+// state the mount left it.
+// The disclosure is a role=button DIV (RunTrayRow), not a <button> — CG-9's
+// original miss was reaching for the Pill disclosure in the rail instead.
+const trayHeader = () => app.querySelector('[role="button"][title="Toggle the running-workflow tray"]')
 function openTray () {
-  const b = app.querySelector('button[aria-label^="Expand the node strip"]')
-  if (!b) throw new Error('fixture: no tray disclosure in the composer strip')
-  b.click()
+  const b = trayHeader()
+  if (!b) throw new Error('fixture: no tray header in the composer strip')
+  if (b.getAttribute('aria-expanded') !== 'true') b.click()
+}
+// CG-2: tray parity belongs to 17/20. Every other frame holds it COLLAPSED,
+// through the same disclosure a human would use, so the landing gets its
+// height back instead of spending ~90px on an open tray it never shows.
+function holdTrayCollapsed () {
+  const b = trayHeader()
+  if (b && b.getAttribute('aria-expanded') === 'true') b.click()
 }
 function expandCard () {
   const b = app.querySelector('button[aria-label="Expand workflow card"]')
@@ -229,14 +266,18 @@ function clickToastAction () {
 // frame states need, and window.__fxReady names the state ONLY after the
 // deepest step settles (the driver waits on it before probing and shooting).
 const STEPS = []
+// CG-2: every frame but the tray's own holds the composer tray collapsed.
+if (state !== 'tray-expanded') STEPS.push(holdTrayCollapsed)
 if (!NO_ROW.includes(state)) STEPS.push(stage)
 switch (state) {
   case 'panel': STEPS.push(() => (nodePill(nodeSel) || nodeEl(nodeSel))?.click()); break
   case 'fleet-expanded': STEPS.push(expandFan); break
   case 'gate-answered': STEPS.push(clickAnswer); break
-  case 'gate-held': STEPS.push(openAsks); break
-  case 'gate-answering': case 'toast': STEPS.push(openAsks, clickAnswer); break
-  case 'toast-clicked': STEPS.push(openAsks, clickAnswer, clickToastAction); break
+  case 'gate-held': STEPS.push(openAskDoor); break
+  case 'gate-answering': case 'toast': STEPS.push(openAskDoor, clickAnswer); break
+  // The click-through frame opens the RECORD (that is its subject), so the
+  // gate card is already on screen — no door step.
+  case 'toast-clicked': STEPS.push(clickAnswer, clickToastAction); break
   case 'tray-expanded': STEPS.push(openTray); break
   case 'inchat-expanded': STEPS.push(expandCard); break
   case 'fanstrip': STEPS.push(expandCard, () => (nodePill(nodeSel) || nodeEl(nodeSel))?.click(), () => {
