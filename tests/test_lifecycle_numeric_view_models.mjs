@@ -113,21 +113,20 @@ const { Vitals } = new Function('EDGE_TONE', 'METER_TONE', 'jsx', 'jsxs', 'Fragm
 {
   const now = () => Date.now() / 1000
   const t = row => texts(Vitals({ m: row, live: true, cost: true }))
-  // 2.1 (D8/G8-075): the heartbeat pulses on the REGISTERED fresh/quiet
-  // classes through the shared allocator — the host animate-pulse literal is
-  // retired; the known/unknown activity law is unchanged (and now enforced).
+  // r4:motion (REVISIONS item 18, RC-19): the pulse moves only the GLYPH.
+  // The heartbeat is the idle-seconds NUMBER, so it never carries a pulse
+  // class — fresh, quiet or unknown; the running glyph (Dot) owns the admitted
+  // fresh/quiet pulse (pinned in test_tab_polish_48). This replaces the 2.1
+  // D8 law that pulsed the word.
   const pulses = row => walk(Vitals({ m: row, live: true, cost: true }))
-    .filter(n => /wf-pulse-(fresh|quiet)/.test(String(n.props?.className || ''))).length
-  const pulseClass = row => walk(Vitals({ m: row, live: true, cost: true }))
-    .map(n => String(n.props?.className || '')).filter(c => /wf-pulse-/.test(c))
+    .filter(n => /wf-pulse-|animate-/.test(String(n.props?.className || ''))).length
 
-  // fresh: <=5 s activity — the seconds ride and the glyph pulses
+  // fresh: <=5 s activity — the seconds ride, still
   assert.ok(t({ last_activity: now() - 3, api_calls: 4 }).some(x => /^\d?s$/.test(x)), 'fresh heartbeat shows seconds')
-  assert.equal(pulses({ last_activity: now() - 3 }), 1, 'fresh (<=5 s) activity pulses')
-  assert.ok(pulseClass({ last_activity: now() - 3 }).some(c => c.includes('wf-pulse-fresh')), 'fresh rides the registered --dur-pulse-fresh class')
-  // quiet: >5 s — known alive still pulses (the table admits the quiet pulse)
-  assert.equal(pulses({ last_activity: now() - 31 }), 1, 'quiet (>5 s) known activity still pulses')
-  assert.ok(pulseClass({ last_activity: now() - 31 }).some(c => c.includes('wf-pulse-quiet')), 'quiet rides the registered --dur-pulse-quiet class, not the fresh one')
+  assert.equal(pulses({ last_activity: now() - 3 }), 0, 'fresh (<=5 s) seconds never pulse: a number is data, not a beacon')
+  // quiet: >5 s — the number speaks, the word stays still
+  assert.ok(t({ last_activity: now() - 31 }).some(x => /^\d+s$/.test(x)), 'quiet heartbeat shows seconds')
+  assert.equal(pulses({ last_activity: now() - 31 }), 0, 'quiet (>5 s) seconds never pulse either')
   // unknown: invalid / future stamps — NOTHING pulses, the cell is a dash, never 'live'
   assert.equal(pulses({ last_activity: 'yesterday' }), 0, 'invalid stamp must not pulse')
   assert.equal(pulses({ last_activity: now() + 120 }), 0, 'FUTURE stamp is clock skew: activity unknown, must not fake fresh')
