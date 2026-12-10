@@ -412,10 +412,15 @@ class _env:
 
 # ============================================================================
 # (i) TERMINAL run, superseded #a0 not ended, one stale queued background
-# notice; drive the runner-leaving transition, then a gateway restart. On
-# origin/main the exit dial has no fallback channel and no verification: the
-# row dies the run terminal RUNNING, the SIGKILL wave marks it, and the boot
-# revives it (turn #1 starts and the dead lap's notice replays). At head the
+# notice; drive the runner-leaving transition, then a gateway restart. The row
+# is seeded IDLE and HOLDING the queued notice — the field's zombie shape:
+# under the CANONICAL FIFO restore (the B4-corrected decider) a boot schedules
+# any restored session whose store holds pending rows, and an idle row was
+# never marked in-flight, so nothing fences it: without the settle fallback
+# the queue survives the exit and the boot starts turn #1 replaying the dead
+# lap's notice. (A running=True seed passes this leg vacuously even with no
+# cure at all: shutdown leaves its admission in flight, boot fences it
+# `unknown`, and NEITHER revival path fires — the FU-A point.) At head the
 # settle fallback ends the row and drains the queue, and the boot finds
 # NOTHING to revive or replay. wake channel: absent (reaped-viewer shape).
 # ============================================================================
@@ -428,8 +433,10 @@ def leg_i():
         gw = GW = FakeGateway(home, verbs={"session.interrupt"})
         gw.start_socket()
         title = f"wf:{run.name}:nid#a0"
-        gw.seed("s0", title, running=True, pending=[{"admission_id": "a-notice",
-                                                     "status": "queued"}])
+        # FU-A: idle-with-notice (the field zombie shape), NOT running=True —
+        # see the leg header for why the running seed hid the revive check.
+        gw.seed("s0", title, running=False, pending=[{"admission_id": "a-notice",
+                                                      "status": "queued"}])
         with _env({"HERMES_HOME": str(home), "HERMES_WF_GATEWAY_SOCK": str(gw.sock_path)}), \
                 wake_env(gw, home, wake=None):
             wf._end_run_turns(meta_for(run), why="leg-i")
