@@ -234,7 +234,9 @@ check("S1d the second same-pass spawn's RECORDED reservation sits exactly one "
       "instants. Reversal: `slot + interval` -> `slot` in `_spawn_space_gate` "
       "collapses the lattice to -1.000 and reddens S1d, S2b, S5b and S6's bound "
       "together; a mutant that returns the charge without sleeping it reddens "
-      "the covers-the-charge half here alone)",
+      "the covers-the-charge half here, and — cross-process — S2f's span floor, "
+      "added by est-sy342.130 FU-5 because this in-process half was the wake "
+      "claim's only teeth)",
       r is None and sv1 is not None and sv2 is not None
       and abs((sv2 - sv1) - INTERVAL) <= 0.002
       and _charged > 0 and dt2 >= _charged / 1000.0 - 0.05,
@@ -310,6 +312,21 @@ check("S2d each runner's waits are loud on its own ledger (>=2 door.spacing rows
 check("S2e still exactly one new seats-dir file after the cross-process fan",
       STAMP.exists() and sorted(p.name for p in SEATS.iterdir()) == ["spawn-stamp.txt"],
       str(sorted(p.name for p in SEATS.iterdir())))
+check("S2f the six cross-process starts are themselves spaced: the last start "
+      "lands at least four intervals past the first (est-sy342.130 FU-5: S2b's "
+      "re-base moved the pool claim onto the recorded lattice, which pinned the "
+      "BOOKINGS but left the cross-process SLEEP unpinned — the wake half of "
+      "the claim had no teeth outside a process until now. Unlike the old "
+      "`min(gap)` form this is a one-sided floor: each child's start is its own "
+      "post-call print, a late wake can only pull the SPAN down when the child "
+      "holding the EARLIEST slot wakes latest, and the 1.0 s allowance covers "
+      "one full interval of wake latency — no two-sided reordering bet lives "
+      "here. Reversal: a spacing gate that books and reports the charge but "
+      "skips the park clusters all six starts at the entry (span ~0.05, and a "
+      "1/10-park form reads ~0.5) — the cross-process half of that reddening "
+      "lives here, and the in-process half is S1d's covers-the-charge leg)",
+      len(starts) == 6 and starts[-1] - starts[0] >= 5 * INTERVAL - 1.0,
+      f"span={starts[-1] - starts[0]:.2f}")
 
 # ---------------- S3 corrupt / empty / far-future stamps never block --------
 # H2 (review follow-up 2): never-block is proved from the door's OWN decision
