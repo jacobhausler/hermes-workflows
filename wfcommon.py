@@ -6697,6 +6697,61 @@ def agent_goal_placeholder_warnings(nodes):
     return rows
 
 
+_FAN_DEFAULT_RACE_OPTOUT = (
+    "author \"quorum_mode\":\"all\" to wait for every item (a sweep, census or "
+    "ledger must not drop a lane), or an explicit \"quorum\" to name the bar "
+    "(advisory, execution unchanged)"
+)
+
+
+def fan_default_race_warnings(nodes):
+    """est-orcj9.604: advisory {node, field, msg} rows for every fan-out that
+    takes the IMPLICIT race — no `quorum` and no `quorum_mode` authored. The
+    flipped 2.0 default (bd_2026-11-13-eh1) is a RACE, not a wait: a wave of
+    n>=3 commits at the majority (n//2+1) and cancels its UN-STARTED items the
+    moment that majority lands, so an author who wrote a sweep, census or
+    ledger wave silently loses its tail (measured: two 9-item crew sweeps lost
+    4 un-started items each to 'stopped before launch'). The row names the
+    node, the majority bar and the opt-out. A literal `items` list reports its
+    concrete count and stays silent at n<=2 (where the runner waits for every
+    item); an `items_from` fan warns on any size because the wave count is
+    unknown at admission. Warn, never refuse: the default race and every
+    cancel behaviour stand, and an intentional race stays legal — the row
+    simply says how to opt out. Accepts a node list or a graph object, like
+    agent_goal_placeholder_warnings."""
+    if isinstance(nodes, dict):
+        nodes = nodes.get("nodes")
+    rows = []
+    if not isinstance(nodes, list):
+        return rows
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        fo = n.get("fanout")
+        if not isinstance(fo, dict):
+            continue
+        if fo.get("quorum") is not None or fo.get("quorum_mode") is not None:
+            continue                                    # authored policy: silent
+        items = fo.get("items")
+        if isinstance(items, list):
+            n_wave = len(items)
+            if n_wave < FANOUT_DEFAULT_RACE_MIN_ITEMS:
+                continue                                # n<=2 waits for every item
+            wave = (f"the {n_wave}-item wave races at the implicit majority "
+                    f"({n_wave // 2 + 1} of {n_wave} = n//2+1)")
+        elif isinstance(fo.get("items_from"), str):
+            wave = (f"items_from sizes the wave at launch, so a wave of >="
+                    f"{FANOUT_DEFAULT_RACE_MIN_ITEMS} items races at the implicit "
+                    "majority (n//2+1)")
+        else:
+            continue
+        rows.append({"node": n.get("id"), "field": "fanout",
+                     "msg": f"fan-out wave {wave}: un-started items are cancelled "
+                            f"once that majority lands (stopped before launch, "
+                            f"excluded from failure math); " + _FAN_DEFAULT_RACE_OPTOUT})
+    return rows
+
+
 def validate_graph_warnings(nodes):
     """hw-udg: SEMANTIC lints for the validate action's warnings
     channel — advisory {node, field, msg} rows, NEVER fatal (host-dependent paths
