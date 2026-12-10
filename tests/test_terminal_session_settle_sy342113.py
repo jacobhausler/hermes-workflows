@@ -1275,12 +1275,16 @@ def leg_xi():
 # cannot: OperationalError('attempt to write a readonly database'). What the
 # field ACTUALLY carries is recorded as the answer: extended code 776
 # (SQLITE_READONLY_ROLLBACK = 8 | 3<<8), NOT 1032 (SQLITE_READONLY_DBMOVED =
-# 8 | 4<<8) — the DBMOVED code never appeared in any construction (journal
+# 8 | 4<<8). The measured law, per the #951 re-review: 1032 IS producible — a
+# long-lived rw connection that writes after its db file has been unlinked
+# raises the same message — but it is NOT reachable on the settle's read path,
+# which opens a fresh `mode=ro` connection per read and only SELECTs (journal
 # readable: read OK; journal unlinked: read OK; journal unreadable: 776). The
-# named-code claim is therefore DROPPED, and the real shape is pinned by its
-# class, its message, and the classifier's decision — the code number itself
-# is reported, not asserted: sqlite builds vary the extended-code face, the
-# message is what the walk depends on.
+# named-code claim is therefore DROPPED, and the classification holds either
+# way, because 776 and 1032 carry the IDENTICAL message; what the pins read is
+# the class, the message, and the classifier's decision — the code number
+# itself is reported, not asserted: sqlite builds vary the extended-code face,
+# the message is what the walk depends on.
 # ============================================================================
 def leg_xii():
     global GW
