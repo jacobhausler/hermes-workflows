@@ -48,7 +48,21 @@ Legs:
      pre-fix bytes (no turn_cancel, no turn_draining) — the honest-absence law
      every other kill site rides, and the pin that this cure costs a
      kill-without-a-gateway nothing;
-  K4 (XFAIL, core) the gateway-owned worker is gone inside the kill contract.
+  K4 (XFAIL, core) the gateway-owned worker is gone inside the kill contract;
+  K6 (est-sy342.147 FU-1) the docs-truth pins: the XFAIL marker and the shipped
+     #962 text say the leg DOCUMENTS the core gap and is re-measured when core
+     changes — neither promises the leg reddens the moment core passes it,
+     because this file fakes the gateway and no core landing can flip it. The
+     post-fold fallback reads ONLY the folded #962 entry, never the whole
+     CHANGELOG (no other entry can trip or satisfy the pin — HOLD
+     7582165292 B1), and an unlocatable folded entry reddens the leg rather
+     than passing vacuously;
+  K7 (est-sy342.147 FU-2) the gateway-absent face: a dial that proves no
+     endpoint answers is claimed as "not proven ended", never as a live drain
+     (the re-drive gate's F4 draws the same distinction — an open row under an
+     absent gateway may be a fossil the dead CLI left);
+  K8 (est-sy342.147 FU-4) a raising dial never uncommits the kill: the
+     lane-kill site carries the same guard the wall-kill site already has.
 """
 import json
 import os
@@ -171,8 +185,12 @@ class FakeGateway:
     SCHEMA = "wake-native-admission/v1"
     CANCEL_SCHEMA = "wake-native-cancel/v1"
 
-    def __init__(self, db, settle=True, reason="readback_idle"):
+    def __init__(self, db, settle=True, reason="readback_idle", endpoint=True):
         self.db, self.settle, self.reason = Path(db), settle, reason
+        # wake_native's absent-gateway shape: discover() found nothing, every
+        # session comes back unresolved with reason no_endpoint, and the report
+        # itself answers `endpoint: False` (K7).
+        self.endpoint = endpoint
         self.dials, self.budgets = [], []
 
     def deliver(self, sid, text, tid, home):
@@ -196,7 +214,7 @@ class FakeGateway:
                 sess.append({"session_id": e.get("session_id"), "title": e.get("title"),
                              "outcome": "unresolved", "reason": self.reason,
                              "cancelled_admissions": []})
-        return {"schema": self.CANCEL_SCHEMA, "endpoint": True, "sessions": sess}
+        return {"schema": self.CANCEL_SCHEMA, "endpoint": self.endpoint, "sessions": sess}
 
 
 def setup(home, with_db=True, extra_env=None):
@@ -361,7 +379,14 @@ def row_K4_core_worker(home):
     """XFAIL (core): the gateway-owned worker, not the row. The holder is
     double-forked into its own session, so no part of the runner's tree quiesce
     can reach it — exactly the estate probe's `agent.managed_worker` + its
-    `sleep 600`. The kill contract is the note's ~2 s."""
+    `sleep 600`. The kill contract is the note's ~2 s.
+
+    This marker DOCUMENTS THE CORE GAP; it does not track core, and it must be
+    RE-MEASURED WHEN CORE CHANGES. The leg fakes the gateway in-process —
+    FakeGateway.cancel_attempts writes only sqlite and the file imports no core
+    module — so a core landing can never flip this leg by itself (the XPASS
+    branch below only fires if the FAKE's shape drifts). Removing the marker is
+    a live-gateway re-measurement, not a green run here (est-sy342.147 FU-1)."""
     home, run, db, meta = setup(home)
     global _META
     _META = meta
@@ -412,9 +437,137 @@ def row_K4_core_worker(home):
           rec.get("error_class") == "killed", json.dumps(rec.get("error_class")))
 
 
+def _k6_shipped_962_text():
+    """(text, miss_detail) — the shipped #962 entry ALONE: the live fragment
+    while it exists, else the folded CHANGELOG.md bullet(s) carrying both
+    '(est-sy342.139)' and 'xfail leg'. The post-fold scoping is the HOLD
+    7582165292 B1 cure: reading the whole changelog let the folded #968 entry
+    itself trip the banned-phrase check, and let ANY later entry satisfy the
+    re-measure check. text is None only when the folded entry cannot be
+    located — the leg then FAILS with the detail, never passes vacuously."""
+    frag = ROOT / "changelog.d" / "962.md"
+    if frag.exists():
+        return frag.read_text(), None
+    blocks = []
+    cur = []
+    for line in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if line[:2] in ("- ", "* "):
+            if cur:
+                blocks.append("\n".join(cur))
+            cur = [line]
+        elif line[:1].isspace() and line.strip() and cur:
+            cur.append(line)
+        else:
+            if cur:
+                blocks.append("\n".join(cur))
+            cur = []
+    if cur:
+        blocks.append("\n".join(cur))
+    hits = [b for b in blocks
+            if "(est-sy342.139)" in b
+            and "xfail leg" in " ".join(b.split()).lower()]
+    if not hits:
+        return None, (f"no CHANGELOG.md bullet carries both '(est-sy342.139)' "
+                      f"and 'xfail leg' ({len(blocks)} top-level bullets scanned)")
+    return "\n".join(hits), None
+
+
+def row_K6_docs_truth(home):
+    """FU-1 (est-sy342.147): the shipped text may not promise that the XFAIL
+    tracks core. This file fakes the gateway (FakeGateway.cancel_attempts
+    writes only sqlite; no core module is imported), so no core landing can
+    redden or XPASS the leg by itself — the honest claims are 'documents the
+    core gap' and 're-measure when core changes'. Reads the fragment while it
+    exists and, once the release fold deletes it, ONLY the folded #962 entry
+    — never the whole changelog, so no other entry can trip or satisfy the
+    pin (HOLD 7582165292 B1) — and an unlocatable folded entry reddens the
+    leg instead of passing vacuously (the same rule #904's HOLD filed, at
+    its sturdier form)."""
+    k4_doc = " ".join((row_K4_core_worker.__doc__ or "").split()).lower()
+    check("K6 the K4 docstring says the marker documents the core gap and is re-measured when core changes (RED at origin/main: the leg was sold as a core tracker)",
+          "documents the core gap" in k4_doc and "re-measure" in k4_doc,
+          k4_doc[:240])
+    text, miss = _k6_shipped_962_text()
+    if text is None:
+        check("K6 the folded #962 entry is locatable post-fold (RED when the bullet carrying '(est-sy342.139)' and 'xfail leg' is absent from CHANGELOG.md: the pin fails outright, never passes vacuously)",
+              False, miss)
+        return
+    norm = " ".join(text.split()).lower()
+    check("K6 the shipped #962 text does not promise the leg reddens the moment core makes it pass (RED at origin/main: it does)",
+          "reddens the moment core makes it pass" not in norm,
+          norm[norm.find("xfail leg"):][:200])
+    check("K6 the shipped #962 text states the re-measure law instead",
+          "documents the core gap" in norm and "re-measure" in norm,
+          norm[norm.find("xfail leg"):][:200])
+
+
+def row_K7_gateway_absent_wording(home):
+    """FU-2 (est-sy342.147): the gateway-absent face. wake_native's no-endpoint
+    shape (endpoint: False, every session unresolved with reason no_endpoint)
+    PROVES no owner process answers — the same proof the re-drive gate's F4
+    (wf.py `_owner_turn_gate`) skips on. A killed lane's open row under an
+    absent gateway may be a fossil the dead CLI left, so the record must claim
+    the end NOT PROVEN, never a live drain."""
+    home, run, db, meta = setup(home)
+    global _META
+    _META = meta
+    title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+    put_row(db, title, sid)
+    gw = FakeGateway(db, settle=False, reason="no_endpoint", endpoint=False)
+    with patch.object(wf, "_WAKE_NATIVE", gw), patch.object(wf, "_WAKE_NATIVE_TRIED", True):
+        rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
+    dr = rec.get("turn_draining") or {}
+    err = rec.get("error") or ""
+    check("K7 an endpoint:False dial stamps the claim gateway_absent and still names the no_endpoint reason (RED at origin/main: the face is indistinguishable from a live drain)",
+          dr.get("gateway_absent") is True and dr.get("reasons") == ["no_endpoint"]
+          and dr.get("dial") == [title], json.dumps(dr))
+    check("K7 the error text words the claim 'not proven ended' and does NOT say the turn is draining (RED at origin/main: it says still draining)",
+          "not proven ended" in err and "still draining" not in err,
+          json.dumps(err))
+    check("K7 the death keeps its terminal class either way",
+          rec.get("status") == "failed" and rec.get("error_class") == "killed",
+          json.dumps({k: rec.get(k) for k in ("status", "error_class")}))
+
+
+def row_K8_dial_raise_never_uncommits(home):
+    """FU-4 (est-sy342.147): the wall-kill site wraps its `_end_lane_turns`
+    call in a bare guard ('a failed dial never changes the timeout verdict');
+    the lane-kill site had none. `_turn_dial` swallows the verb's own errors
+    today, so the forcing patches the dial seam itself — the guard is for the
+    SITE, whatever raises inside the owner-side half."""
+    home, run, db, meta = setup(home)
+    global _META
+    _META = meta
+    title, sid = "wf:k1:n1#a0", "s-wf:k1:n1#a0"
+    put_row(db, title, sid)
+    raised = None
+    rec = None
+
+    def _boom(*a, **k):
+        raise RuntimeError("probe: the dial blew up")
+
+    with patch.object(wf, "_WAKE_NATIVE", FakeGateway(db, settle=True)), \
+         patch.object(wf, "_WAKE_NATIVE_TRIED", True), \
+         patch.object(wf, "_turn_dial", _boom):
+        try:
+            rec = drive_kill(run, home, "n1", "KILL-NOW", "wf:k1:n1")
+        except RuntimeError as e:
+            raised = e
+    check("K8 a raising dial never escapes the lane-kill site (RED at origin/main: the unguarded site propagates the RuntimeError out of run_child and the killed record never commits)",
+          raised is None and rec is not None, repr(raised))
+    if rec is not None:
+        check("K8 the kill still commits: terminal class kept, and with the dial dead nothing is claimed (honest absence, the pre-fix bytes)",
+              rec.get("status") == "failed" and rec.get("error_class") == "killed"
+              and "turn_cancel" not in rec and "turn_draining" not in rec
+              and rec.get("error") == "killed by lane kill (action=kill)",
+              json.dumps({k: rec.get(k) for k in ("status", "error_class", "error")}))
+
+
 def main():
     for fn in (row_K1_settling_dial, row_K2_unsetting_dial, row_K3_no_authority,
-               row_K5_mirror_is_not_proof, row_K4_core_worker):
+               row_K5_mirror_is_not_proof, row_K4_core_worker,
+               row_K6_docs_truth, row_K7_gateway_absent_wording,
+               row_K8_dial_raise_never_uncommits):
         home = Path(tempfile.mkdtemp(prefix="wf-sy342-139-"))
         try:
             fn(home / "seat")

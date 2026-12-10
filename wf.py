@@ -14088,9 +14088,20 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
         # lane over a turn still acting (the #948 probe: `killed` committed
         # 06:11:55Z, the worker and its `sleep 600` alive 45 s later). A dial
         # that did not PROVE settlement is typed `turn_draining`, naming the
-        # sessions the verb could not settle and the pid the runner DID own; with
-        # no canonical authority the record keeps its exact pre-fix bytes.
-        _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        # sessions the verb could not settle and the pid the runner DID own;
+        # with no canonical authority the record keeps its exact pre-fix bytes.
+        # est-sy342.147 FU-4: the same guard the wall-kill site below carries —
+        # a dial that dies never changes the kill's verdict (today nothing in
+        # the owner-side half raises; the pin forces the seam anyway, leg K8).
+        # est-sy342.147 FU-2: an `endpoint: False` report PROVES no owner
+        # process answers (wake_native's discover() shape — the same proof the
+        # re-drive gate's F4 skips on), so a killed row under it is claimed as
+        # NOT PROVEN ENDED, never as a live drain: a fossil the dead CLI left
+        # open reads identical to a turn that is (leg K7).
+        try:
+            _tc = _end_lane_turns(meta, node=node, index=index, why="lane_kill")
+        except Exception:
+            _tc = None
         _dr = None
         if _tc:
             _reps = [r for r in ((_tc.get("cancel") or {}).get("sessions") or [])
@@ -14104,9 +14115,16 @@ def run_child(meta, node, byid, goal, context, schema, attempt_note="", steering
                        "reasons": ([r.get("reason") for r in _reps]
                                    or ["no_cancel_receipt"]),
                        "viewer_pid": proc.pid}
+                if isinstance(_tc.get("cancel"), dict) \
+                        and _tc["cancel"].get("endpoint") is False:
+                    _dr["gateway_absent"] = True   # honest absence: only the
+                                                   # proven-absent face stamps
         return {"status": "failed",
                 "error": "killed by lane kill (action=kill)"
-                         + (" — gateway turn still draining" if _dr else ""),
+                         + ("" if not _dr else
+                            (" — owner-side turn not proven ended (no gateway endpoint answers; the open row may be a fossil)"
+                             if _dr.get("gateway_absent")
+                             else " — gateway turn still draining")),
                 "error_class": "killed", "raw": (out or "")[-2000:], "ms": ms,
                 "final": final_reply, **sk, **evd,
                 **({"turn_cancel": _tc} if _tc else {}),
