@@ -5897,6 +5897,23 @@ def _retry_window_clear(run, key):
             except OSError:
                 pass
 
+def _window_proven_respawns(run, node_id, index):
+    """est-sy342.122: the respawn count a restart may TRUST — the spawns the
+    run's own log files prove (est-hls8y's floor is the same ground truth the
+    spawn-number allocator uses). The window file's `attempts` counts respawns
+    GRANTED and is persisted BEFORE the sleep that precedes the respawn it
+    grants; a SIGKILL between that respawn's Popen and the next rung's save
+    leaves disk state that undercounts actual spawns by one — on disk
+    indistinguishable from an unfilled grant. A boot seeding from the file
+    alone then fulfills the phantom-unfilled grant AND its ladder grants one
+    more: a 4th spawn against cap 3 (field: hosted run 48413931506 attempt 1;
+    measured 2/41 serial hermetic laps at main tip fa2b357e, attributed to the
+    resumed boot's post-grant re-spawn). A pre-exec denial that opened its log
+    counts as made — the seed never undercounts toward over-spawning; the bias
+    is under-grant, the same direction as the est-9qhpf refusal."""
+    hi = _spawn_floor_from_logs(run, {"id": node_id}, index)
+    return hi if hi > 0 else 0
+
 def _retry_window_keep(meta, wkey, r):
     """est-9ceqc: the window survives iff the node settled on the same
     transient death the ladder was retrying (or its exhausted verdict) — a
@@ -5935,8 +5952,19 @@ def _honor_retry_window(meta, node_id, index=None, cancel=None, node=None):
         return None
     if first_sighting and node is not None:
         seed = d.get("attempts")
+        seed = seed if type(seed) is int and seed > 0 else 0
         cap = _retry_caps(node)[0]
-        if type(seed) is int and seed >= cap:
+        # est-sy342.122: the spawn-log floor outranks the file when a SIGKILL
+        # lost an increment between a rung's respawn and the next save — heal
+        # the file and refuse on the proven count, so the boot neither fulfills
+        # a phantom-unfilled grant nor lets its ladder re-grant it.
+        proven = _window_proven_respawns(meta["_run"], node_id, index)
+        if proven > seed:
+            _retry_window_save(meta["_run"], wkey, d.get("deadline", 0.0),
+                               proven, entries=d.get("log"))
+            d = {**d, "attempts": proven}
+            seed = proven
+        if seed >= cap:
             return d          # spent lifetime cap: the caller must not spawn
     deadline = d.get("deadline")
     if not isinstance(deadline, (int, float)) or isinstance(deadline, bool) \
@@ -14040,6 +14068,20 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
     if isinstance(_seed, dict) and type(_seed.get("attempts")) is int \
             and _seed["attempts"] > 0:
         ladder_attempts = _seed["attempts"]
+    # est-sy342.122: the spawn-log floor outranks the file. A SIGKILL between a
+    # rung's respawn (already Popen'd, counted GRANTED by the pre-sleep save)
+    # and the next rung's save leaves the file one below the spawns that
+    # happened; seeding from the file alone lets a resumed boot grant the rung
+    # the dead boot already spent. Heal the file to the proven count so every
+    # later reader agrees.
+    if wkey:
+        _proven = _window_proven_respawns(run, str(ev_kw.get("node")),
+                                          ev_kw.get("index"))
+        if _proven > ladder_attempts:
+            _retry_window_save(run, wkey,
+                               (_seed or {}).get("deadline", time.time()),
+                               _proven, entries=(_seed or {}).get("log"))
+            ladder_attempts = _proven
     while (r.get("status") == "failed" and r.get("error_class") in _RETRYABLE_CLASSES
            and ladder_attempts < cap):
         if meta["_stop"].is_set():
@@ -14134,6 +14176,16 @@ def _transient_retry(meta, r, respawn, ev, ev_kw, node=None, cancel=None):
         r["owner_turn"] = ot_proof   # est-sy342.102 F3: the proof is true of the
                                      # RUN — the merged record carries it, as the
                                      # bounded ladder's winner record does
+    # est-sy342.122: a floor-seeded spent cap runs ZERO rungs here — the deaths
+    # this boot never laddered would leave the record `attempts` at the raw
+    # spawn count with an empty ledger (the disease est-9qhpf I2 named for the
+    # refusal shape, arriving through the ladder instead). Carry the persisted
+    # ledger — the healed count and the log entries agree with the run's own
+    # logs. A legacy entry without `log` stays honestly empty (same law as
+    # _window_spent_record's docstring).
+    if not attempts_log and ladder_attempts > 0 and isinstance(_seed, dict) \
+            and _seed.get("log"):
+        attempts_log = list(_seed["log"])
     _merge_attempts(r, attempts_log)
     # est-ja41: transport_exhausted is the LADDER's own verdict — "this
     # ladder spent its respawns on the same dead model". An inherited park
