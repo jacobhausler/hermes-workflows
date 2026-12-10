@@ -68,9 +68,11 @@ base the leg was RED on — never bare "origin/main" for a fix already shipped
      documented case, not a per-build coin-flip).
      A journal whose header was never synced is not hot and reads normally.
      Green at origin/main like S12a/S12b (the classifier shipped with
-     #944); the M5 shape reversal reddens it. The fixture leg is
-     wall-bounded < 5 s or the leg dies (the shape is hermetic only at
-     that size).
+     #944); the M5 shape reversal reddens it. est-sy342.140 FU-C: the
+     writer is reaped in a finally on every exit path (the bare assert and
+     the bare wall assert used to orphan the 60 s sleeper), and the wall
+     is printed, not asserted — the sub-5 s bound was a timing bet that
+     never reddened.
   S13 (est-sy342.129 refix B1 item 1): both wf.py hot-journal comment blocks
      and this file's S12 comment carry the measured law and refuse the
      retired build-dependence, `3.53.x` and build-universality clauses
@@ -560,54 +562,74 @@ c.execute('update sessions set last_activity_description = randomblob(1024)')
 print('ready', flush=True)
 time.sleep(60)
 """], stdout=subprocess.PIPE, text=True)
-    assert child.stdout.readline().strip() == "ready"
-    jr = Path(str(db) + "-journal")
-    deadline = time.monotonic() + 3.0
-    while time.monotonic() < deadline:
+    # est-sy342.140 FU-C: the writer is reaped on EVERY exit path. The bare
+    # assert below used to leave a 60 s sleeper holding the db, the hot
+    # journal and an orphan process behind a crash — and the crash hid S9.
+    try:
+        ready = child.stdout.readline().strip() == "ready"
+        check("S12c fixture writer reported ready (FU-C reversal: break the "
+              "ready line and THIS row FAILs, the finally reaps the writer, "
+              "and the file still reaches S9)", ready)
+        if not ready:
+            return
+        jr = Path(str(db) + "-journal")
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            try:
+                # 512-byte header + one full 4096-byte page record + 28-byte
+                # rollrecord: the spill is real, the journal is master-hot.
+                if jr.exists() and jr.stat().st_size >= 512 + 4096 + 28:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.005)
+        os.kill(child.pid, signal.SIGKILL)
+        child.wait()
+        head = jr.read_bytes()[:8] if jr.exists() else b""
+        check("S12c fixture: the SIGKILLed writer left a HOT journal "
+              "(header magic d9d505f9 present — a zero-header journal is COLD "
+              "and reads normally, which is what the earlier lane fixture was)",
+              head == JOURNAL_MAGIC,
+              f"journal_head={head.hex()} size={jr.stat().st_size if jr.exists() else 'absent'}")
+        # The raise itself, unpached: the fold's own select over mode=ro.
+        code = None
         try:
-            # 512-byte header + one full 4096-byte page record + 28-byte
-            # rollrecord: the spill is real, the journal is master-hot.
-            if jr.exists() and jr.stat().st_size >= 512 + 4096 + 28:
-                break
+            r = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
+            r.execute("select id, title, api_call_count, tool_call_count,"
+                      " last_activity_at from sessions"
+                      " where ended_at is null and title >= ? and title < ?",
+                      ("wf:s12c:n:", "wf:s12c:n;")).fetchall()
+            check("S12c ro read over the hot journal raises", False, "read returned rows")
+        except sqlite3.Error as e:
+            code = getattr(e, "sqlite_errorcode", None)
+            check("S12c ro read over the hot journal raises SQLITE_READONLY_ROLLBACK "
+                  "(errorcode 776) — the documented case, not a build coin-flip",
+                  "attempt to write a readonly database" in str(e).lower()
+                  and code == 776,
+                  f"exc={type(e).__name__} errcode={code} msg={e}")
+        sleeps = []
+        with patch.object(wf.time, "sleep", sleeps.append):
+            rows, state = wf._lane_turn_rows("wf:s12c:n:", home)
+        check("S12c wall-kill gate read over the REAL hot journal: state "
+              "unreadable, ZERO sleeps (green at origin/main — #944's classifier "
+              "is there; teeth: the M5 shape reversal reddens this with S12a/S12b)",
+              rows is None and state == "unreadable" and sleeps == [],
+              f"state={state} sleeps={len(sleeps)}")
+    finally:
+        # Idempotent with the mid-body kill; covers the early-return and any
+        # exception path (the orphan the review named).
+        try:
+            child.kill()
         except OSError:
             pass
-        time.sleep(0.005)
-    os.kill(child.pid, signal.SIGKILL)
-    child.wait()
-    head = jr.read_bytes()[:8] if jr.exists() else b""
-    check("S12c fixture: the SIGKILLed writer left a HOT journal "
-          "(header magic d9d505f9 present — a zero-header journal is COLD "
-          "and reads normally, which is what the earlier lane fixture was)",
-          head == JOURNAL_MAGIC,
-          f"journal_head={head.hex()} size={jr.stat().st_size if jr.exists() else 'absent'}")
-    # The raise itself, unpached: the fold's own select over mode=ro.
-    code = None
-    try:
-        r = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=0.5)
-        r.execute("select id, title, api_call_count, tool_call_count,"
-                  " last_activity_at from sessions"
-                  " where ended_at is null and title >= ? and title < ?",
-                  ("wf:s12c:n:", "wf:s12c:n;")).fetchall()
-        check("S12c ro read over the hot journal raises", False, "read returned rows")
-    except sqlite3.Error as e:
-        code = getattr(e, "sqlite_errorcode", None)
-        check("S12c ro read over the hot journal raises SQLITE_READONLY_ROLLBACK "
-              "(errorcode 776) — the documented case, not a build coin-flip",
-              "attempt to write a readonly database" in str(e).lower()
-              and code == 776,
-              f"exc={type(e).__name__} errcode={code} msg={e}")
-    sleeps = []
-    with patch.object(wf.time, "sleep", sleeps.append):
-        rows, state = wf._lane_turn_rows("wf:s12c:n:", home)
-    check("S12c wall-kill gate read over the REAL hot journal: state "
-          "unreadable, ZERO sleeps (green at origin/main — #944's classifier "
-          "is there; teeth: the M5 shape reversal reddens this with S12a/S12b)",
-          rows is None and state == "unreadable" and sleeps == [],
-          f"state={state} sleeps={len(sleeps)}")
+        child.wait()
     wall = time.monotonic() - t0
-    check("S12c fixture is hermetic and fast (wall-bound 5 s — the operator's "
-          "budget for carrying a real-fixture leg at all)", wall < 5.0,
-          f"wall={wall:.2f}s")
+    # est-sy342.140 FU-C: the wall is REPORTED, not asserted. The old
+    # `wall < 5.0` leg was a timing bet measured at 0.17-0.80 s — it never
+    # reddened, so it was decor, and a loaded CI box could have reddened a
+    # hermetic-fixture claim it cannot actually defend. The leg's real
+    # bounds are the 3.0 s journal-poll deadline and the finally reap.
+    print(f"note: S12c real-fixture wall={wall:.2f}s")
 
 
 def _slice_between(src, start_tok, end_tok, where):
